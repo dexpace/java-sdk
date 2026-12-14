@@ -22,7 +22,9 @@ and meets each external text the requirement names. It loads `java-sdk-verifying
    `grep -noE 'RFC[ -]?[0-9]+|WHATWG|W3C|ISO-[0-9]+|OpenTelemetry|UCUM' docs/product-spec.md` lists
    the external texts the spec names, each on its line. What the SDK sends or reads takes
    `references/conformance.md#wire-rule-through-every-library` and
-   `references/conformance.md#wire-rule-read-back`.
+   `references/conformance.md#wire-rule-read-back`, telemetry named for an OpenTelemetry
+   convention `references/conformance.md#otel-names-follow-the-convention`, and an auth scheme's
+   handler `references/conformance.md#auth-scheme-input-crossings`.
 5. A behaviour change amends its requirement as `CLAUDE.md` says. A behaviour the change adds that
    no requirement covers is named in the report, and each sentence the change writes in the spec
    takes `references/claims-and-process.md#normative-sentence-probed`.
@@ -57,3 +59,34 @@ case's result on both trees.
   split-after-decode and `Set-Cookie` joining (dexpace/morphic#1757).
 - **Probe.** List each transport's decoded value beside the requirement's rule, and each cited
   section read whole.
+
+## Hold telemetry named for an OpenTelemetry convention to that convention's text
+`otel-names-follow-the-convention`
+
+- **Rule.** A span or instrument named after an OpenTelemetry semantic convention
+  (`http.client.request.duration`, an HTTP client span) takes that convention's unit and required
+  attributes and sets error status as it says, read against the convention text
+  (`docs/product-spec.md` OBS-32, as #338 amends it).
+- **Why.** The duration histogram records `ms` where the convention says seconds (#263); spans
+  never record `http.response.status_code` or mark a 4xx or 5xx as an error (#262).
+- **Probe.** At `941cb74`, `git grep -n -A2 'http.client.request.duration' -- 'sdk-core/src/main/*.kt'`
+  prints `unit = "ms"` in both instrumentation steps, and
+  `git grep -n -e 'setError(' -e 'setAttribute(' -- '*/src/main/*.kt' | grep -v 'fun set'`
+  prints nothing.
+
+## Check an auth scheme at each crossing of its optional inputs, and put its header on a Request
+`auth-scheme-input-crossings`
+
+- **Rule.** A change to a scheme handler
+  (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt`,
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BasicChallengeHandler.kt`, AUTH-14 to
+  AUTH-22 in `docs/product-spec.md`) is read against RFC 7616 or RFC 7617 at each crossing of its
+  optional inputs: `-sess` with and without `qop`; `isProxy` with origin-form, absolute-form and
+  `CONNECT` targets; `charset` with non-ASCII username, realm and password; a credential holding
+  the scheme's delimiter (`:` in a Basic user-id). Each crossing's test sets the emitted header on a
+  `Request`, whose validation a string assertion skips.
+- **Why.** `MD5-sess` without `qop` hashed a `cnonce` it never sent (#288); a `CONNECT` proxy
+  challenge rendered the root path as its `uri` (#290); `José` yielded a header `Request` rejects
+  (#251).
+- **Probe.** At `941cb74`, `DigestChallengeHandler("user", "pw")` given `realm`, `nonce` and
+  `algorithm=MD5-sess` without `qop` returns a header with no `cnonce`.

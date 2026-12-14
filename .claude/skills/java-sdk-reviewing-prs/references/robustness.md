@@ -20,7 +20,10 @@ reaches the caller as its contract says, and no credential leaves where it belon
 5. Credential hygiene: carry a credential (an `Authorization` or `Proxy-Authorization` header, a
    token, a password, a cookie) through each path the change touches, and read each log line,
    `toString()`, exception message, metric and redirected request for it; it appears redacted, or
-   not at all (`java-sdk-designing-code`).
+   not at all (`.claude/skills/java-sdk-designing-code/references/design-rules.md#credentials-stay-with-the-seed-origin`,
+   `.claude/skills/java-sdk-designing-code/references/design-rules.md#secrets-leave-only-through-a-redactor`,
+   `.claude/skills/java-sdk-designing-code/references/design-rules.md#redactor-masks-what-it-cannot-parse`,
+   `.claude/skills/java-sdk-designing-code/references/deciding-once.md#redirect-safety-at-the-choke-point`).
 6. Reach each guard from every input route, the routes a change joins included
    (`references/robustness.md#new-route-open-bugs`), and read a guard of a boundary whole after its
    last design change (`references/robustness.md#boundary-guard-read-whole`).
