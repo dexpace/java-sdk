@@ -37,7 +37,11 @@ public sealed class JsonField<out T> {
         override fun toString(): String = "Null"
     }
 
-    /** The value bound to `T`. Bounded `T : Any`, so `Known(null)` cannot alias [Null]. */
+    /**
+     * The value bound to `T`. Bounded `T : Any`, so `Known(null)` cannot alias [Null]. A
+     * `Known(RawJson.Null)`, possible only for a `JsonField<RawJson>`, is written as a JSON `null` and
+     * so reads back as [Null].
+     */
     public data class Known<out T : Any>(public val value: T) : JsonField<T>()
 
     /**

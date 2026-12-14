@@ -149,6 +149,12 @@ public class JacksonSerde private constructor(
          * on a mapper that already has it is harmless (a no-op under Jackson's default duplicate-module
          * handling).
          *
+         * As with [OpenEnumModule], when [mapper] does not already carry [JsonFieldModule], the one
+         * registered here takes precedence over any `JsonField` or `RawJson` (de)serializer [mapper]'s own
+         * modules provide. To customise them, annotate the property with `@JsonSerialize` /
+         * `@JsonDeserialize(using = ...)`, which Jackson checks before module handlers, or register the
+         * custom module on the returned serde's [mapper].
+         *
          * The caller-owned-stream contract on [Serializer.serialize] / [Deserializer.deserialize]
          * holds regardless of the mapper's `AUTO_CLOSE_TARGET`/`AUTO_CLOSE_SOURCE` settings: the
          * stream overloads drive a per-call generator/parser with auto-close disabled, so the
