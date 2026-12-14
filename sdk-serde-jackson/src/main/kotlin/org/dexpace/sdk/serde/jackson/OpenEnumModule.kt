@@ -44,7 +44,8 @@ import java.lang.reflect.Modifier
  * deserializer holds the resolved method and reports itself cachable, so Jackson's deserializer
  * cache keeps it. A type without a suitable factory fails as an invalid definition naming the type,
  * and a failure raised by the factory, or by the type's own initialization, surfaces as a mapping
- * exception chaining it. The shipped consumer keep-rules retain `of(String)` on every `OpenEnum`
+ * exception chaining it; so does a `null` returned by the factory, which must build an instance
+ * for every string. The shipped consumer keep-rules retain `of(String)` on every `OpenEnum`
  * subtype so the lookup survives R8/ProGuard shrinking.
  *
  * [JacksonObjectMappers.defaultObjectMapper] and `JacksonSerde.from` register this module; register
@@ -144,7 +145,11 @@ internal class OpenEnumDeserializer internal constructor(
         val raw = p.text
         val cause =
             try {
-                return factory.invoke(null, raw) as OpenEnum<*, *>?
+                val decoded = factory.invoke(null, raw) as OpenEnum<*, *>?
+                if (decoded != null) return decoded
+                // A Java factory can return null despite its declared type. That is a broken factory,
+                // not a decoded JSON null, so it fails like any other factory problem.
+                IllegalStateException("${handledType().name}.$FACTORY_NAME(String) returned null.")
             } catch (e: InvocationTargetException) {
                 e.targetException ?: e
             } catch (e: ReflectiveOperationException) {

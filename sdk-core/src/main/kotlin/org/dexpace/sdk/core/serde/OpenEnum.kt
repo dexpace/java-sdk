@@ -58,9 +58,9 @@ import java.util.function.Function
  * ```
  *
  * The public static `of(String)` factory (`@JvmStatic` in a Kotlin companion) is the codec
- * convention: serde adapters build instances through it and encode [rawValue] back. The adapter
- * never checks whether a value is known; the consumer decides whether to branch on the total
- * [value] or to demand a [known] variant.
+ * convention: serde adapters build instances through it and encode [rawValue] back, so it must return
+ * an instance for every string, never `null`. The adapter never checks whether a value is known; the
+ * consumer decides whether to branch on the total [value] or to demand a [known] variant.
  *
  * Instances are immutable. Equality is by concrete type **and** [rawValue]: two instances of the
  * same type carrying the same string are equal, while two different open-enum types that happen

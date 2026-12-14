@@ -8,10 +8,18 @@
 package org.dexpace.sdk.serde.jackson
 
 import com.fasterxml.jackson.core.JsonGenerator
+import com.fasterxml.jackson.core.JsonParser
+import com.fasterxml.jackson.core.JsonToken
+import com.fasterxml.jackson.databind.DeserializationContext
 import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.databind.JavaType
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.SerializerProvider
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
+import com.fasterxml.jackson.databind.annotation.JsonSerialize
 import com.fasterxml.jackson.databind.deser.DefaultDeserializationContext
+import com.fasterxml.jackson.databind.deser.DeserializationProblemHandler
+import com.fasterxml.jackson.databind.deser.std.StdDeserializer
 import com.fasterxml.jackson.databind.json.JsonMapper
 import com.fasterxml.jackson.databind.module.SimpleModule
 import com.fasterxml.jackson.databind.ser.std.StdSerializer
@@ -24,6 +32,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -82,6 +91,69 @@ class OpenEnumModuleTest {
                 return Strict(value)
             }
         }
+    }
+
+    /** A factory that returns `null` for one input, as a careless Java factory could. */
+    class NullFactory private constructor(
+        rawValue: String,
+    ) : OpenEnum<Tier.Known, Tier.Value>(rawValue, DESCRIPTOR) {
+        companion object {
+            private val DESCRIPTOR =
+                Descriptor(Tier.Known.entries, Tier.Value.entries, Tier.Value.UNKNOWN) { it.wireValue }
+
+            @JvmStatic fun of(value: String): NullFactory? = if (value == "none") null else NullFactory(value)
+        }
+    }
+
+    /** Customised per type through annotations, which Jackson consults before any module handler. */
+    @JsonSerialize(using = ShoutingSerializer::class)
+    @JsonDeserialize(using = LowercasingDeserializer::class)
+    class Annotated private constructor(
+        rawValue: String,
+    ) : OpenEnum<Tier.Known, Tier.Value>(rawValue, DESCRIPTOR) {
+        companion object {
+            private val DESCRIPTOR =
+                Descriptor(Tier.Known.entries, Tier.Value.entries, Tier.Value.UNKNOWN) { it.wireValue }
+
+            @JvmStatic fun of(value: String): Annotated = Annotated(value)
+        }
+    }
+
+    /** Writes an [Annotated] value upper-cased, so the annotation's serializer is observable. */
+    class ShoutingSerializer : StdSerializer<Annotated>(Annotated::class.java) {
+        override fun serialize(
+            value: Annotated,
+            gen: JsonGenerator,
+            provider: SerializerProvider,
+        ) {
+            gen.writeString(value.rawValue.uppercase())
+        }
+    }
+
+    /** Reads an [Annotated] value lower-cased, so the annotation's deserializer is observable. */
+    class LowercasingDeserializer : StdDeserializer<Annotated>(Annotated::class.java) {
+        override fun deserialize(
+            p: JsonParser,
+            ctxt: DeserializationContext,
+        ): Annotated = Annotated.of(p.text.lowercase())
+    }
+
+    /** Recovers from a non-string [Tier] token and from a failing [Strict] factory with fallbacks. */
+    class FallbackHandler : DeserializationProblemHandler() {
+        override fun handleUnexpectedToken(
+            ctxt: DeserializationContext,
+            targetType: JavaType,
+            t: JsonToken,
+            p: JsonParser,
+            failureMsg: String?,
+        ): Any? = if (targetType.rawClass == Tier::class.java) Tier.of("fallback") else NOT_HANDLED
+
+        override fun handleInstantiationProblem(
+            ctxt: DeserializationContext,
+            instClass: Class<*>,
+            argument: Any?,
+            t: Throwable,
+        ): Any? = if (instClass == Strict::class.java) Strict.of("fallback:$argument") else NOT_HANDLED
     }
 
     /** Declares `of(String)` as an instance member, so there is no static factory to call. */
@@ -154,6 +226,8 @@ class OpenEnumModuleTest {
     data class Misdeclared(val kind: CompanionOnly)
 
     data class WithInstanceFactory(val kind: InstanceFactory)
+
+    data class WithNullFactory(val kind: NullFactory)
 
     data class WithWideFactory(val kind: WideFactory)
 
@@ -295,6 +369,10 @@ class OpenEnumModuleTest {
         val firstMessage = causeMessages(first)
         assertTrue(firstMessage.contains(Drifted::class.java.name), firstMessage)
         assertTrue(firstMessage.contains("[BRONZE]"), firstMessage)
+        // The ExceptionInInitializerError is unwrapped: the mapping exception chains the descriptor's
+        // own failure directly, and its message carries the descriptor's reason.
+        assertIs<IllegalArgumentException>(first.cause?.cause, firstMessage)
+        assertTrue(first.message!!.contains("mirror no known variant"), first.message)
 
         // Later decodes find the class unusable (NoClassDefFoundError): still a serde failure.
         val second =
@@ -405,6 +483,64 @@ class OpenEnumModuleTest {
                 .createInstance(mapper.deserializationConfig, null, null)
         val type = mapper.constructType(Tier::class.java)
 
-        assertSame(context.findRootValueDeserializer(type), context.findRootValueDeserializer(type))
+        val resolved = context.findRootValueDeserializer(type)
+        assertIs<OpenEnumDeserializer>(resolved)
+        assertSame(resolved, context.findRootValueDeserializer(type))
+    }
+
+    @Test
+    fun `a factory returning null fails as a DeserializationException, not as a decoded null`() {
+        assertEquals("ok", serde.deserializer.deserialize("\"ok\"", NullFactory::class.java).rawValue)
+
+        val topLevel =
+            assertFailsWith<DeserializationException> {
+                serde.deserializer.deserialize("\"none\"", NullFactory::class.java)
+            }
+        val asField =
+            assertFailsWith<DeserializationException> {
+                serde.deserializer.deserialize("""{"kind":"none"}""", WithNullFactory::class.java)
+            }
+
+        for (failure in listOf(topLevel, asField)) {
+            val message = causeMessages(failure)
+            assertTrue(message.contains("${NullFactory::class.java.name}.of(String) returned null"), message)
+            assertFalse(message.contains("JSON literal null"), message)
+        }
+    }
+
+    @Test
+    fun `per-type serializer and deserializer annotations take precedence over the module`() {
+        val decoded = serde.deserializer.deserialize("\"GOLD\"", Annotated::class.java)
+
+        assertEquals("gold", decoded.rawValue)
+        assertEquals(Tier.Known.GOLD, decoded.known())
+        assertEquals("\"GOLD\"", encode(Annotated.of("gold")))
+    }
+
+    @Test
+    fun `a registered problem handler can recover from a non-string token and a failing factory`() {
+        val recovering =
+            JacksonSerde.from(JacksonObjectMappers.defaultObjectMapper().addHandler(FallbackHandler())).deserializer
+
+        assertEquals(Tier.of("fallback"), recovering.deserialize("1", Tier::class.java))
+        assertEquals(
+            Tier.of("fallback"),
+            recovering.deserialize("""{"name":"ada","tier":true}""", Account::class.java).tier,
+        )
+        assertEquals(Strict.of("fallback:forbidden"), recovering.deserialize("\"forbidden\"", Strict::class.java))
+        assertEquals(
+            Strict.of("fallback:io"),
+            recovering.deserialize("""{"level":"io"}""", Restricted::class.java).level,
+        )
+    }
+
+    @Test
+    fun `serde built from a bare caller mapper still rejects non-string tokens`() {
+        // A bare mapper leaves scalar coercion on; the open-enum deserializer checks the token itself.
+        val fromBare = JacksonSerde.from(ObjectMapper(), registerTristate = false).deserializer
+
+        for (token in listOf("1", "true")) {
+            assertFailsWith<DeserializationException>(token) { fromBare.deserialize(token, Tier::class.java) }
+        }
     }
 }
