@@ -20,9 +20,9 @@ modules.
      signature the dump loses (`references/api-lessons.md#dump-removals-listed-as-breaking`) or a
      parameter added (`references/api-lessons.md#added-parameter-moves-default-stub`);
    - **source**, which the dump misses or shows as an addition: a `@Throws` added or dropped
-     (`references/api-lessons.md#throws-change-breaks-java-source`), or an abstract member added,
-     which an implementation compiled before meets as `AbstractMethodError` once the SDK calls it
-     (`references/api-lessons.md#abstract-member-breaks-implementers`);
+     (`references/api-lessons.md#throws-change-breaks-java-source`), an abstract member added,
+     which an old implementation meets as `AbstractMethodError`, or a `protected` member widened to
+     `public` (`references/api-lessons.md#abstract-member-breaks-implementers`);
    - **behaviour**, which no signature shows
      (`references/api-lessons.md#behaviour-break-needs-bang`).
 3. Write it for a Java caller too: `@JvmOverloads` on defaulted parameters, `@JvmStatic` on
