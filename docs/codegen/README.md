@@ -1,45 +1,47 @@
-# Codegen design specs
+# Codegen design docs
 
-This directory holds **design specifications** for the future dexpace code generator — the
-component that, given an API description, will emit the typed service/operation layer that sits
-on top of `sdk-core`. Nothing here is generator code. There is no KotlinPoet, no emitter, and no
-generated source in the repository; these documents define the *target shape* of the code the
-generator will eventually produce and explain how that shape binds to the runtime that already
-ships in `sdk-core`.
+Design docs for the service/operation layer that a future dexpace code generator would emit on top
+of `sdk-core`. No generator, emitter, or generated source exists in this repository. Each doc
+defines the target shape of generated code and how it binds to the runtime on `main`.
 
-Every Kotlin/Java snippet in these specs is **illustrative target output** — what the generator
-should emit — not code compiled in this repo. The snippets reference real `sdk-core` types
-(`HttpClient`, `ResponseHandler`, `ParsedResponse`, `Paginator`, `PaginationStrategy`, `Serde`,
-the `CallContext` chain, `Tristate`, `Request`/`Response`) so the design stays anchored to the
-runtime that exists today.
+**Not normative.** Code generation is outside the scope of the normative
+[product spec](../product-spec.md), which "does not define a code-generation layer or DTO model; it
+specifies the runtime primitives generated code would rely on". These docs are design notes built
+on those primitives. Where a doc disagrees with the product spec or with the runtime, the doc is
+wrong. Requirement ids cited here (`HTTP-44`, `SERDE-28`, `PIPE-13`, …) refer to the product spec.
 
-For the broader survey that motivates building our own generator, see
-[`../refs-comparison.md`](../refs-comparison.md). For the runtime layering these specs build on,
-see [`../architecture.md`](../architecture.md), [`../http.md`](../http.md), and
-[`../pipelines.md`](../pipelines.md).
+Every Kotlin snippet is illustrative target output and is not compiled by the build. The
+snippets were checked to compile with kotlinc 2.4 against the `sdk-core` and
+`sdk-serde-jackson` sources on `main` when they were written, using stub params and model classes.
 
-## Specs
+## Docs
 
-| Spec | Topic |
+| Doc | Topic |
 |---|---|
-| [service-method-tiers.md](service-method-tiers.md) | Two-tier raw/cooked service methods over the `ResponseHandler` / `ParsedResponse` seam. |
-| [typed-page-classes.md](typed-page-classes.md) | Page types whose `nextPage()` rebuilds a typed params object, not a URL string, tied to `Paginator` and the strategy set. |
-| [operation-overloads.md](operation-overloads.md) | Curation rules for the per-operation overload set — one canonical method plus a small, fixed convenience set instead of the full parameter cross-product. |
-| [sub-service-tree.md](sub-service-tree.md) | The lazily-instantiated sub-service accessor tree (`client.foo().bar()`) and how the root reuses the raw-response implementation. |
+| [service-method-tiers.md](service-method-tiers.md) | Each operation in a raw tier (`ParsedResponse<T>`) and a cooked tier (`T`). The cooked tier delegates to the raw tier, and errors are mapped by the existing status-aware handler (`jsonHandlerOrThrow`). |
+| [operation-overloads.md](operation-overloads.md) | The curated overload set: a canonical `(params, options)` method, its no-options twin, and at most one convenience pair, never the cross-product. |
+| [sub-service-tree.md](sub-service-tree.md) | The lazily built `client.foo().bar()` accessor tree, its lock-free lazy mode, and the dependencies threaded down it. |
 
-## How the specs fit together
+## How they fit together
 
-The four specs describe one cohesive generated layer:
+- The **sub-service tree** is the entry surface: `client.<resource>()` accessors, built lazily.
+- Each leaf service exposes its **operations in two tiers**, raw and cooked. The cooked tier
+  delegates to the raw tier.
+- Every operation in every tier has the same **curated overload set**, and every member of that set
+  passes per-call `RequestOptions` through to the pipeline.
 
-- The **sub-service tree** is the entry surface: `client.<resource>()` accessors, lazily built.
-- Each leaf service exposes **operations**, each generated in **two tiers** (raw and cooked).
-- Each operation has a **curated overload set** rather than the full cross-product.
-- List operations additionally emit a **typed page class** that drives `Paginator` and rebuilds
-  the next request from typed params.
+These docs elaborate recommendations B6 (raw/cooked tiers), B9 (curated overloads), and B10 (lazy
+sub-service tree) from [openai-java-deep-dive.md](../openai-java-deep-dive.md).
 
-They share two cross-cutting dependencies that are *not yet* in the tree and are tracked
-separately:
+Typed page classes (#56) are not designed here. The codegen-facing pagination shape is being
+decided in #461 and #462.
 
-- **OperationParams SPI** — the typed, builder-backed params object per operation, which both
-  the overload set and typed-page rebuild lean on.
-- The generator itself (KotlinPoet-based), per [`../refs-comparison.md`](../refs-comparison.md).
+## Open decisions these docs depend on
+
+| Decision | What it affects here |
+|---|---|
+| #471: async execution strategy | Whether the async mirror of each tier and of the tree is generated |
+| #472: retire the recovery chain and the context chain | Whether generated operations promote a per-call context (`toRequestContext`) or only call `toRequest` |
+| #467: one configuration model, richer per-call `RequestOptions` | What the trailing `options` argument carries, and how the root client is configured |
+| #466: Serde-encoded body at assembly, per-operation metadata | How a params class builds its body and request; not the tier or overload shape |
+| PR #148: four-state `JsonField` | The field representation inside params classes (`Tristate` today) |
