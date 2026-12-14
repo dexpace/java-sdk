@@ -67,9 +67,9 @@ yourself. These rules are the ways that reading still lies.
   error (an `e:` line), `No tests found for given includes`, a task failing before the test task
   ran, `Ran 0 tests`, an `ERROR` naming `unittest.loader._FailedTest`, and a run an outer `timeout`
   ended (exit 124 or 137) are no verdict. Adjust a mutant until it compiles.
-- **Why.** Unused variables and imports made build failures read as "not caught"
-  (dexpace/morphic#321, dexpace/morphic#322) and as "killed" with no failure listed
-  (dexpace/morphic#1100); a run `timeout` ended on a hanging test exited 124 printing no failure
+- **Why.** Unused variables and imports turned the mutants into build failures, read as "not
+  caught" (dexpace/morphic#321, dexpace/morphic#322) and as "killed" with no failure listed
+  (dexpace/morphic#1100); a `timeout` on a hanging test exited 124, printing no failure
   (dexpace/morphic#1585).
 - **Probe.** Plant `Thread.sleep(60_000)` in a test of `<FQCN>`:
   `timeout 5 ./gradlew :<module>:test --tests '<FQCN>' --rerun; echo $?` prints 124 and names no
@@ -138,7 +138,7 @@ yourself. These rules are the ways that reading still lies.
   found a check no test held, which none of them had planted (dexpace/morphic#1191,
   dexpace/morphic#1216).
 - **Probe.** Run
-  `git grep -lF '<condition the change adds>' <head> -- '*.py' '*.sh' '*.txt' ':!<file the condition is in>'`
+  `git grep -lF '<condition the change adds>' <head> -- '*.py' '*.sh' '*.txt' '*.patch' '*.diff' ':!<file the condition is in>'`
   to show whether a set survives; the report lists each condition the diff adds beside its plant.
 
 ## Rerun only the plants a merge or commit can have changed
