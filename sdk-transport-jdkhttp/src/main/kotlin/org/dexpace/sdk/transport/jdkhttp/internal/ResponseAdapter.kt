@@ -63,6 +63,7 @@ internal class ResponseAdapter(
         // close-on-throw guard for cross-transport parity. `Status.fromCode` is total and never
         // throws, but the body-wrap and builder calls still can.
         val body: InputStream = jdkResponse.body()
+        var sdkBody: SdkResponseBody? = null
         return try {
             val headersBuilder = Headers.Builder()
             // HttpResponse.headers().map() returns a Map<String, List<String>> with case-insensitive
@@ -77,19 +78,31 @@ internal class ResponseAdapter(
             val mediaType = parseContentType(headers.get("Content-Type"))
             val contentLength = parseContentLength(headers.get("Content-Length"))
             val bufferedSource = Io.provider.source(body)
-            val sdkBody: SdkResponseBody = SdkResponseBody.create(bufferedSource, mediaType, contentLength)
+            val created = SdkResponseBody.create(bufferedSource, mediaType, contentLength)
+            sdkBody = created
             SdkResponse.builder()
                 .request(sdkRequest)
                 .protocol(toSdkProtocol(jdkResponse.version()))
                 .status(Status.fromCode(jdkResponse.statusCode()))
                 .headers(headers)
-                .body(sdkBody)
+                .body(created)
                 .build()
         } catch (t: Throwable) {
+            // Once the SDK body exists it owns the stream, so close it first: its own close settles
+            // its bookkeeping (such as the opt-in leak tracker), so a body released here is never
+            // reported as leaked. The stream close that follows always runs, and is an idempotent
+            // no-op when the body already released it. Close failures ride along as suppressed: the
+            // original throwable is the meaningful signal. Mirrors the OkHttp transport.
             try {
-                body.close()
-            } catch (_: IOException) {
-                // Suppress close failures — the original throwable is the meaningful signal.
+                sdkBody?.close()
+            } catch (closeError: Throwable) {
+                t.addSuppressed(closeError)
+            } finally {
+                try {
+                    body.close()
+                } catch (closeError: IOException) {
+                    t.addSuppressed(closeError)
+                }
             }
             throw t
         }

@@ -33,6 +33,7 @@ concerns.
     - [Internal Visibility](#internal-visibility)
     - [Cancellation](#cancellation)
     - [Lifecycle](#lifecycle)
+    - [Leak Detection](#leak-detection)
 - [File Inventory](#file-inventory)
 
 ---
@@ -679,6 +680,11 @@ What this means for consumers:
   cancellation propagation for free — `Job` cancellation interrupts the blocked thread,
   which the SDK handles per the convention above.
 
+The convention covers calls the SDK makes on a caller's thread. The opt-in leak detector's
+reaper is the exception: it is an SDK-owned daemon that is never shut down and runs no
+caller's work, so it deliberately ignores interrupts and keeps draining (see
+[Leak Detection](#leak-detection), spec OBS-43).
+
 ### Lifecycle
 
 `HttpClient` and `AsyncHttpClient` extend `java.lang.AutoCloseable`. The interfaces ship a
@@ -729,6 +735,76 @@ calls is undefined — implementations may throw or return an error response, bu
 does not mandate a specific failure mode. Callers should not reuse a closed transport;
 they should construct a fresh one.
 
+### Leak Detection
+
+Closing a response body is the caller's job (see [Response Lifecycle](#response-lifecycle)).
+An opt-in, log-only detector (spec OBS-41..OBS-43) helps callers find the places where they
+forget. It is internal to `sdk-core` (`instrumentation.LeakDetector`). Its only public surface
+is two well-known configuration keys:
+
+| Key (env / system property)                                                         | Effect                                                    |
+|-------------------------------------------------------------------------------------|-----------------------------------------------------------|
+| `DEXPACE_LEAK_DETECTION` / `dexpace.leak.detection`                                 | Turns detection on (strict `true`; default off)           |
+| `DEXPACE_LEAK_DETECTION_CAPTURE_STACK` / `dexpace.leak.detection.capture.stack`     | Also records each resource's creation stack               |
+
+- **Resolution.** Both keys are read once through the global `Configuration`, when the
+  detector class initialises on the first response body or SSE stream. Any failure there leaves
+  detection off: a `SecurityException`, a `LinkageError` because `slf4j-api` is absent at runtime,
+  and even a `VirtualMachineError`. Containing fatal errors breaks the SDK's usual rule on purpose:
+  a throw from a class initialiser leaves the class unusable for the life of the process, so one
+  transient `StackOverflowError` or `OutOfMemoryError` during the first body creation would make
+  every later `ResponseBody.create` fail with `NoClassDefFoundError`, even with detection off.
+  After that one-time resolution, while detection is off, `track()` is a single static read that
+  returns `null`: no allocation, no lock, and no SLF4J logger is touched.
+- **Wiring.** `ResponseBody.create` (the factory both transports use) and `SseStream` register
+  themselves at construction. They deregister inside their existing `closed.compareAndSet`
+  close paths, including `SseStream`'s end-of-stream and mid-stream-failure releases, before
+  they release the underlying handle, so a closed resource is never reported even when that
+  release throws. `LoggableResponseBody` releases its delegate through the delegate's own
+  `close()` (BODY-23), including on the drain's full-capture and read-failure paths, so a
+  logged body is deregistered too. When a transport fails to build the SDK response after
+  creating the body, it closes that body rather than only the native handle.
+- **Mechanism.** Each tracked resource gets a `PhantomReference` on one process-wide
+  `ReferenceQueue`, so it works on JDK 8 with no `Cleaner`. The live set is a
+  `ConcurrentHashMap.newKeySet()`. Each tracker is removed from it at most once, by whichever of
+  `close()` and the reaper gets there first, which guarantees at most one report. A single daemon thread,
+  `dexpace-leak-detector`, drains the queue. It starts lazily under a `ReentrantLock`, at most
+  once per loaded copy of `sdk-core` (in practice once per process; an application that loads
+  `sdk-core` through several class loaders gets one per loader, as with the process-wide retry
+  scheduler), and is never shut down, the same pattern as that scheduler. Like
+  `java.lang.ref.Cleaner`'s thread, it swallows interrupts, logger failures and any other error,
+  so nothing short of the VM's death stops it; after an unexpected failure it pauses for 10 ms,
+  so a failure that keeps recurring cannot spin a core. It resets its context class loader to
+  `sdk-core`'s own and clears any MDC it inherited, so it neither pins the first registering
+  caller's context class loader nor reports with that caller's MDC. Other state a thread copies
+  from its creator stays: that caller's thread group (or the one a security manager picks), its
+  priority, its inheritable thread-locals and, on runtimes that still record one, its
+  access-control context. If the thread cannot be started (for example
+  `OutOfMemoryError: unable to create native thread`), resource creation still succeeds: the
+  resource is simply not tracked, detection stays off for the rest of the process (later
+  creations take the same single static read as a never-enabled detector), and one
+  `WARN` with event `resource.leak.reaper_failed` says so, logged on the registering caller's
+  thread. Only another `VirtualMachineError` from the start propagates to that caller; it marks
+  nothing failed, so the next registration retries.
+- **Log-only.** A leak is a single `WARN` with event `resource.leak` and a `resource` field,
+  emitted on the reaper thread through the SLF4J logger
+  `org.dexpace.sdk.core.instrumentation.LeakDetector`. That name is a literal, so it survives
+  R8/ProGuard renaming. When stack capture is on, the creation site is attached as the cause.
+  The detector never closes, releases, or reads the leaked resource, so program behaviour is
+  the same with it on or off, apart from the report and the rare fatal `VirtualMachineError`
+  from starting the reaper (above), which only an enabled detector can hit.
+- **Caveats.** Reports depend on the GC: late, or never on a quiet heap. `ContextStore` holds a
+  registered context's request and response strongly (CTX-19), so a body whose call context
+  was never closed is reported only after that context is evicted past the store's cap. Bodies
+  built outside `ResponseBody.create`, such as custom subclasses, are not tracked. An
+  `SseStream` is tracked on its own, so a stream dropped without its own `close()` is reported
+  even when the response it wraps was closed directly; close the stream, which closes the
+  response, rather than the response alone. Because the reaper is never stopped, it keeps its
+  own copy of `sdk-core` loaded, as the retry scheduler does once started. In a container that hot-redeploys
+  an application bundling `sdk-core`, each redeploy with detection on leaves one reaper thread
+  and that copy's class loader behind; enable detection in development or staging, or load
+  `sdk-core` from a shared library.
+
 ---
 
 ## File Inventory
@@ -752,7 +828,7 @@ they should construct a fresh one.
 | `pagination`         | Page (Closeable; raw per-page Response), PageInfo, CloseablePages, Paginator, AsyncPaginator, PaginationStrategy, Cursor/PageNumber/LinkHeader strategies, PagedIterable, PageWalker (internal) |
 | `client`             | HttpClient, AsyncHttpClient                                                                      |
 | `serde`              | Serde, Serializer, Deserializer, Tristate, OpenEnum                                              |
-| `instrumentation`    | InstrumentationContext, Span, NoopSpan, NoopInstrumentationContext, Tracer, TracingScope, TraceIdType, ClientLogger |
+| `instrumentation`    | InstrumentationContext, Span, NoopSpan, NoopInstrumentationContext, Tracer, TracingScope, TraceIdType, ClientLogger, LeakDetector (internal) |
 | `instrumentation.metrics` | Meter, LongCounter, DoubleHistogram, NoopMeter                                              |
 | `config`             | Configuration, ConfigurationBuilder                                                              |
 | `generics`           | Builder                                                                                          |

@@ -382,6 +382,45 @@ val request = Request.builder()
     .build()
 ```
 
+### Find response bodies that are never closed
+
+An unclosed response body holds its pooled connection until something breaks. Turn on the opt-in leak
+detector to find the call sites, typically in development or a staging environment:
+
+```bash
+export DEXPACE_LEAK_DETECTION=true
+export DEXPACE_LEAK_DETECTION_CAPTURE_STACK=true   # optional: record where each leaked body was created
+# or as JVM system properties:
+java -Ddexpace.leak.detection=true -Ddexpace.leak.detection.capture.stack=true ...
+```
+
+When a response body (built by `ResponseBody.create`, as both bundled transports do) or an `SseStream`
+is garbage-collected without being closed, the SDK logs one `WARN` with event `resource.leak` and a
+`resource` field naming the type, through the SLF4J logger `org.dexpace.sdk.core.instrumentation.LeakDetector`
+(a fixed name that survives R8/ProGuard shrinking; filtering on the `resource.leak` event works too). With
+stack capture on, the creation stack is attached as the cause. The detector only logs: it never closes
+anything, so you still have to close the body yourself.
+
+- **Read once.** Both keys go through the layered `Configuration` lookup
+  (`Configuration.DEXPACE_LEAK_DETECTION`, `Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK`). They are
+  read once from the global configuration, when the process creates its first response body or SSE stream.
+  Set them, or call `Configuration.setGlobalConfiguration(...)`, before then. If reading them fails, for any
+  reason, detection stays off and the body is created as usual.
+- **Cost.** With detection off, a body pays a single static read. With it on, each body or stream registers
+  a phantom reference and a single daemon thread (`dexpace-leak-detector`) logs the reports. Stack capture
+  also records a stack trace per resource. If that thread cannot be started (for example
+  `OutOfMemoryError: unable to create native thread`), the body is still created: detection turns itself off
+  and logs one `WARN` with event `resource.leak.reaper_failed`. Only another fatal JVM error (a
+  `VirtualMachineError`) while starting it reaches your call, and the next body retries the start. The
+  thread is never stopped, so in a container that hot-redeploys an application bundling `sdk-core`, each
+  redeploy with detection on leaves one thread (and its class loader) behind: enable detection in
+  development or staging there.
+- **Silence is not proof.** A report needs a GC to find the body unreachable, which can happen late or
+  never on a quiet heap. A response whose call context was never closed stays pinned by the
+  `ContextStore` until that context is evicted. Custom `ResponseBody` subclasses are not tracked.
+- **Close the stream, not just the response.** An `SseStream` is tracked on its own, so dropping one without
+  closing it is reported even if you closed the response it wraps. Closing the stream closes the response.
+
 ## Pipeline stages
 
 Steps execute in declaration order of `Stage.entries`. Pillar stages (`isPillar = true`) admit exactly one step; non-pillar stages admit any number, ordered by `append` and `prepend`.
@@ -419,7 +458,7 @@ See [docs/pipelines.md](docs/pipelines.md) for the step-author walkthrough.
 | `io` | `Source`, `Sink`, `Buffer`, `BufferedSource`, `BufferedSink`, `IoProvider`, `Io`, `TeeSink`. |
 | `instrumentation` | `ClientLogger` (zero-alloc disabled path), `LoggingEvent`, `UrlRedactor`, `Tracer` / `NoopTracer`, `Span` / `NoopSpan`, `InstrumentationContext`. |
 | `instrumentation.metrics` | `Meter`, `LongCounter`, `DoubleHistogram`, `NoopMeter`. |
-| `config` | `Configuration` (system-property + env-var layered lookup), `ConfigurationBuilder`. |
+| `config` | `Configuration` (system-property + env-var layered lookup, plus well-known keys such as `MAX_RETRY_ATTEMPTS`, the proxy variables, and the `DEXPACE_LEAK_DETECTION` switches), `ConfigurationBuilder`. |
 | `util` | `Clock`, `Uuids` (non-blocking v4), `DateTimeRfc1123`, `RetryUtils`, `ProxyOptions`, `Futures`. |
 | `generics` | `Builder<T>` — the generic builder interface every SDK builder implements. |
 

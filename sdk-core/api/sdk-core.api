@@ -281,6 +281,8 @@ public final class org/dexpace/sdk/core/client/HttpClient$DefaultImpls {
 
 public final class org/dexpace/sdk/core/config/Configuration {
 	public static final field Companion Lorg/dexpace/sdk/core/config/Configuration$Companion;
+	public static final field DEXPACE_LEAK_DETECTION Ljava/lang/String;
+	public static final field DEXPACE_LEAK_DETECTION_CAPTURE_STACK Ljava/lang/String;
 	public static final field HTTPS_PROXY Ljava/lang/String;
 	public static final field HTTP_PROXY Ljava/lang/String;
 	public static final field LOG_LEVEL Ljava/lang/String;

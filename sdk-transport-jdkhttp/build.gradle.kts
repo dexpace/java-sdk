@@ -49,6 +49,8 @@ dependencies {
     implementation(project(":sdk-core"))
 
     testImplementation(kotlin("test"))
+    // `withProvider { ... }` and the other scoped test seams.
+    testImplementation(testFixtures(project(":sdk-core")))
     testImplementation(project(":sdk-io-okio3"))
     // MockWebServer ships in the OkHttp project but is a generic HTTP test server — it works
     // with any HTTP client, including `java.net.http.HttpClient`. The transport module under

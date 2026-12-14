@@ -54,8 +54,10 @@ class LoggableResponseBodyTest {
 
     /**
      * A body that fits the (unbounded) cap and whose source's [close] throws every time it is
-     * called, counting invocations. Models a delegate whose handle is not safe to close twice and
-     * whose close can fail — exercises the full-capture path's best-effort, single-close behavior.
+     * called, counting invocations. Its own close releases that source (BODY-15), so the throw
+     * surfaces from the delegate's close too. Models a delegate whose handle is not safe to close
+     * twice and whose close can fail — exercises the full-capture path's best-effort, single-close
+     * behavior.
      */
     private fun fullyCapturedBodyWithThrowingClose(
         text: String,
@@ -76,7 +78,9 @@ class LoggableResponseBodyTest {
 
             override fun source(): BufferedSource = throwingOnClose
 
-            override fun close() {}
+            override fun close() {
+                throwingOnClose.close()
+            }
         }
     }
 
@@ -115,12 +119,12 @@ class LoggableResponseBodyTest {
     // ----- existing regression: drain failure during read -----
 
     @Test
-    fun `close after drain failure does not double-close the delegate`() {
-        // Regression: drainAndCache previously left delegateClosed=false on the failure
-        // path, so wrapper.close() would call delegate.close() after .use{} had already
-        // closed the source (and, by ownership, the delegate). Some sockets / streams
-        // throw on double-close — the bug only surfaced when both a drain failure and a
-        // subsequent close() happened on the same response.
+    fun `close after drain failure closes the delegate exactly once`() {
+        // A read failure releases the delegate during the drain (not just the source it read
+        // from: the delegate's own close is what settles its bookkeeping, e.g. a leak tracker) and
+        // marks it closed, so a later wrapper.close() must not close it again — some sockets /
+        // streams throw on double-close. The bug this guards against only surfaces when both a
+        // drain failure and a subsequent close() happen on the same response.
         val seed = Io.provider.buffer().also { it.writeUtf8("ignored") }
         val sourceCloseCount = AtomicInteger(0)
         val throwingSource =
@@ -146,29 +150,34 @@ class LoggableResponseBodyTest {
 
                 override fun close() {
                     delegateCloseCount.incrementAndGet()
+                    throwingSource.close()
                 }
             }
 
         val wrapper = LoggableResponseBody(delegate)
         assertFailsWith<IOException> { wrapper.source() }
+        assertEquals(1, delegateCloseCount.get(), "the failed drain must release the delegate")
 
         wrapper.close()
 
         assertEquals(
             1,
-            sourceCloseCount.get(),
-            "the source's .use{} should close the source exactly once on the failure path",
-        )
-        assertEquals(
-            0,
             delegateCloseCount.get(),
-            "wrapper.close() must not call delegate.close() after a drain failure — " +
-                "the source's close (via .use{}) already owns the delegate-close responsibility",
+            "wrapper.close() must not close the delegate again after the failed drain released it",
         )
+        assertEquals(1, sourceCloseCount.get(), "the source is closed once, through the delegate")
     }
 
     @Test
-    fun `close after successful drain does not call delegate close`() {
+    fun `close after successful drain closes the delegate exactly once`() {
+        val sourceCloseCount = AtomicInteger(0)
+        val backing = Io.provider.buffer().also { it.writeUtf8("hello") }
+        val countingSource =
+            object : BufferedSource by backing {
+                override fun close() {
+                    sourceCloseCount.incrementAndGet()
+                }
+            }
         val delegateCloseCount = AtomicInteger(0)
         val delegate =
             object : ResponseBody() {
@@ -176,22 +185,40 @@ class LoggableResponseBodyTest {
 
                 override fun contentLength(): Long = 5
 
-                override fun source(): BufferedSource = Io.provider.buffer().also { it.writeUtf8("hello") }
+                override fun source(): BufferedSource = countingSource
 
                 override fun close() {
                     delegateCloseCount.incrementAndGet()
+                    countingSource.close()
                 }
             }
 
         val wrapper = LoggableResponseBody(delegate)
         assertEquals("hello", wrapper.source().readUtf8())
+        assertEquals(1, delegateCloseCount.get(), "a full capture must release the delegate during the drain")
+
         wrapper.close()
 
         assertEquals(
-            0,
+            1,
             delegateCloseCount.get(),
-            "wrapper.close() must not call delegate.close() after a successful drain",
+            "wrapper.close() must not close the delegate again after a successful drain",
         )
+        assertEquals(1, sourceCloseCount.get(), "the source is closed once, through the delegate")
+    }
+
+    @Test
+    fun `bounded body that fits the cap closes the shared source exactly once`() {
+        // A delegate whose source() returns one shared source and whose close() closes it: the
+        // fits-cap drain closes the delegate, which closes that source; wrapper.close() is a no-op.
+        val sourceCloseCount = AtomicInteger(0)
+        val wrapper = LoggableResponseBody.bounded(SharedSourceBody("hello", sourceCloseCount), Io.provider, 8L)
+
+        assertContentEquals("hello".toByteArray(Charsets.UTF_8), wrapper.snapshot(8))
+        wrapper.close()
+
+        assertEquals(1, sourceCloseCount.get(), "the shared source must be closed exactly once")
+        assertEquals("hello", wrapper.source().readUtf8(), "the captured body stays readable after close")
     }
 
     @Test

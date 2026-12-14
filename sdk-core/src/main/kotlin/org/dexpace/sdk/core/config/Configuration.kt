@@ -175,6 +175,25 @@ public class Configuration internal constructor(
         /** Standard environment variable for the comma-separated no-proxy host list. */
         public const val NO_PROXY: String = "NO_PROXY"
 
+        /**
+         * Enables the opt-in, log-only resource leak detector when `true` (strict boolean; default
+         * `false`). When on, a response body built by `ResponseBody.create` (as both bundled
+         * transports do) or an SSE stream that is garbage-collected without being closed is logged
+         * once at `WARN`. Nothing is ever closed on the caller's behalf. Set it as an environment
+         * variable or as the `dexpace.leak.detection` system property. The value is read once from
+         * the global configuration, when the process creates its first response body or SSE stream,
+         * so set it before then. A failure to read it leaves detection off.
+         */
+        public const val DEXPACE_LEAK_DETECTION: String = "DEXPACE_LEAK_DETECTION"
+
+        /**
+         * When `true` alongside [DEXPACE_LEAK_DETECTION], records where each tracked resource was
+         * created and attaches that stack to its leak report (strict boolean; default `false`). This
+         * costs a stack capture per tracked resource. System-property form:
+         * `dexpace.leak.detection.capture.stack`. Read once, like [DEXPACE_LEAK_DETECTION].
+         */
+        public const val DEXPACE_LEAK_DETECTION_CAPTURE_STACK: String = "DEXPACE_LEAK_DETECTION_CAPTURE_STACK"
+
         @Volatile
         private var global: Configuration = Configuration(emptyMap())
 
