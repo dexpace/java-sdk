@@ -680,6 +680,11 @@ What this means for consumers:
   cancellation propagation for free — `Job` cancellation interrupts the blocked thread,
   which the SDK handles per the convention above.
 
+The convention covers calls the SDK makes on a caller's thread. The opt-in leak detector's
+reaper is the exception: it is an SDK-owned daemon that is never shut down and runs no
+caller's work, so it deliberately ignores interrupts and keeps draining (see
+[Leak Detection](#leak-detection), spec OBS-43).
+
 ### Lifecycle
 
 `HttpClient` and `AsyncHttpClient` extend `java.lang.AutoCloseable`. The interfaces ship a
@@ -743,13 +748,19 @@ is two well-known configuration keys:
 | `DEXPACE_LEAK_DETECTION_CAPTURE_STACK` / `dexpace.leak.detection.capture.stack`     | Also records each resource's creation stack               |
 
 - **Resolution.** Both keys are read once through the global `Configuration`, when the
-  detector class initialises on the first response body or SSE stream. A failing lookup leaves
-  detection off. While it is off, `track()` is a single static read that returns `null`: no
-  allocation, no lock, and no SLF4J logger is touched.
+  detector class initialises on the first response body or SSE stream. Any lookup or setup
+  failure (a `SecurityException`, a `LinkageError` such as a missing SLF4J binding) leaves
+  detection off; only a `VirtualMachineError` propagates. After that one-time resolution, while
+  detection is off, `track()` is a single static read that returns `null`: no allocation, no
+  lock, and no SLF4J logger is touched.
 - **Wiring.** `ResponseBody.create` (the factory both transports use) and `SseStream` register
   themselves at construction. They deregister inside their existing `closed.compareAndSet`
-  close paths, including `SseStream`'s end-of-stream release, so a closed resource is never
-  reported. No transport change is needed.
+  close paths, including `SseStream`'s end-of-stream and mid-stream-failure releases, before
+  they release the underlying handle, so a closed resource is never reported even when that
+  release throws. `LoggableResponseBody` releases its delegate through the delegate's own
+  `close()` (BODY-23), including on the drain's full-capture and read-failure paths, so a
+  logged body is deregistered too. When a transport fails to build the SDK response after
+  creating the body, it closes that body rather than only the native handle.
 - **Mechanism.** Each tracked resource gets a `PhantomReference` on one process-wide
   `ReferenceQueue`, so it works on JDK 8 with no `Cleaner`. The live set is a
   `ConcurrentHashMap.newKeySet()`. Each tracker is removed from it exactly once, by either
@@ -757,14 +768,23 @@ is two well-known configuration keys:
   `dexpace-leak-detector`, drains the queue. It starts lazily under a `ReentrantLock`, at most
   once per VM, and is never shut down, the same pattern as the process-wide retry scheduler.
   Like `java.lang.ref.Cleaner`'s thread, it swallows interrupts and logger failures, so neither
-  can stop it.
-- **Log-only.** A leak is a single `WARN` with event `resource.leak` and a `resource` field. When
-  stack capture is on, the creation site is attached as the cause. The detector never closes,
-  releases, or reads the leaked resource, so program behaviour is the same with it on or off.
+  can stop it. If the thread cannot be started (for example `OutOfMemoryError: unable to create
+  native thread`), resource creation still succeeds: the resource is simply not tracked,
+  detection stays off for the rest of the process, and one `WARN` with event
+  `resource.leak.reaper_failed` says so.
+- **Log-only.** A leak is a single `WARN` with event `resource.leak` and a `resource` field,
+  emitted on the reaper thread through the SLF4J logger
+  `org.dexpace.sdk.core.instrumentation.LeakDetector`. That name is a literal, so it survives
+  R8/ProGuard renaming. When stack capture is on, the creation site is attached as the cause.
+  The detector never closes, releases, or reads the leaked resource, so program behaviour is
+  the same with it on or off.
 - **Caveats.** Reports depend on the GC: late, or never on a quiet heap. `ContextStore` holds a
   registered context's request and response strongly (CTX-19), so a body whose call context
   was never closed is reported only after that context is evicted past the store's cap. Bodies
-  built outside `ResponseBody.create`, such as custom subclasses, are not tracked.
+  built outside `ResponseBody.create`, such as custom subclasses, are not tracked. An
+  `SseStream` is tracked on its own, so a stream dropped without its own `close()` is reported
+  even when the response it wraps was closed directly; close the stream, which closes the
+  response, rather than the response alone.
 
 ---
 

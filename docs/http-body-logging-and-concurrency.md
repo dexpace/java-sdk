@@ -367,7 +367,7 @@ private fun ensureCaptured(): Buffer {
     return lock.withLock {
         captured?.let { return it }    // Re-check under lock
         check(!closed) { "LoggableResponseBody was closed before the body was read; nothing to capture." }
-        drainAndCache()                // closes the delegate via use {}; caches partial bytes + error on failure
+        drainAndCache()                // closes the delegate on a fits-cap capture or a read failure; caches partial bytes + error
     }
 }
 ```

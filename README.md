@@ -395,10 +395,11 @@ java -Ddexpace.leak.detection=true -Ddexpace.leak.detection.capture.stack=true .
 ```
 
 When a response body (built by `ResponseBody.create`, as both bundled transports do) or an `SseStream`
-is garbage-collected without being closed, the SDK logs one `WARN` with event `resource.leak` through
-the SLF4J logger `org.dexpace.sdk.core.instrumentation.LeakDetector`. With stack capture on, the creation
-stack is attached as the cause. The detector only logs: it never closes anything, so you still have to
-close the body yourself.
+is garbage-collected without being closed, the SDK logs one `WARN` with event `resource.leak` and a
+`resource` field naming the type, through the SLF4J logger `org.dexpace.sdk.core.instrumentation.LeakDetector`
+(a fixed name that survives R8/ProGuard shrinking; filtering on the `resource.leak` event works too). With
+stack capture on, the creation stack is attached as the cause. The detector only logs: it never closes
+anything, so you still have to close the body yourself.
 
 - **Read once.** Both keys go through the layered `Configuration` lookup
   (`Configuration.DEXPACE_LEAK_DETECTION`, `Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK`). They are
@@ -406,10 +407,13 @@ close the body yourself.
   Set them, or call `Configuration.setGlobalConfiguration(...)`, before then.
 - **Cost.** With detection off, a body pays a single static read. With it on, each body or stream registers
   a phantom reference and a single daemon thread (`dexpace-leak-detector`) logs the reports. Stack capture
-  also records a stack trace per resource.
+  also records a stack trace per resource. If that thread cannot be started, nothing fails: detection turns
+  itself off and logs one `WARN` with event `resource.leak.reaper_failed`.
 - **Silence is not proof.** A report needs a GC to find the body unreachable, which can happen late or
   never on a quiet heap. A response whose call context was never closed stays pinned by the
   `ContextStore` until that context is evicted. Custom `ResponseBody` subclasses are not tracked.
+- **Close the stream, not just the response.** An `SseStream` is tracked on its own, so dropping one without
+  closing it is reported even if you closed the response it wraps. Closing the stream closes the response.
 
 ## Pipeline stages
 
