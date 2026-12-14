@@ -294,8 +294,9 @@ merge says nothing about it. These rules are the ways a merge loses one side.
 - **Why.** Twelve of 26 open PRs conflicted with a head, each conflict their own with `main`, and
   none left a tree to test (dexpace/morphic#1583).
 - **Probe.** With
-  `c() { git merge-tree --write-tree --name-only "$1" "$2" | sed '1d;/^$/,$d' | sort; }`,
-  `comm -23 <(c <head> <pr head>) <(c origin/main <pr head>)` prints what the head adds.
+  `conflicted_paths() { git merge-tree --write-tree --name-only "$1" "$2" | sed '1d;/^$/,$d' | sort; }`,
+  `comm -23 <(conflicted_paths <head> <pr head>) <(conflicted_paths origin/main <pr head>)` prints
+  what the head adds.
 
 ## Run a joint claim on the other PR's head where its own conflicts leave no tree
 `claim-on-the-other-heads-tree`
