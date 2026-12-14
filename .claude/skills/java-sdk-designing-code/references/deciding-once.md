@@ -11,17 +11,15 @@ design rules.
 - **Rule.** Before writing a status set, throwable classifier, re-send check, backoff formula,
   limit, default or constant, `git grep` the modules for code that already decides it (`Status`,
   `RetryPolicySupport`, `IDEMPOTENT_METHODS`) and call it. A value two sites need is declared
-  once, in the narrowest scope both reach (an `internal const`, `gradle/libs.versions.toml`);
-  where both retry stacks, both transports, or a sync step and its async mirror need it, both
-  call one definition.
+  once, in the narrowest scope both reach (an `internal const`, `gradle/libs.versions.toml`), so
+  both retry stacks, both transports, or a sync step and its async mirror call one definition.
 - **Why.** The two retry stacks drifted on defaults, jitter and 408 until #97 (#38);
   `HttpExceptionFactory` keeps 20 private `SC_*` status constants beside `Status` (#339); the
-  8 KiB pump size is declared five times (#348).
+  8 KiB pump size is declared seven times (#348).
 - **Probe.** At `941cb74`,
   `grep -c 'private const val SC_' sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/HttpExceptionFactory.kt`
-  prints 20, and
-  `git grep -nE '(CHUNK|SCRATCH|SEGMENT)[A-Z_]* *(: *(Int|Long))? *= *8 \* 1024' -- 'sdk-*/src/main/**.kt'`
-  lists five declarations.
+  prints 20, and `git grep -nE '= *(8 \* 1024|8192L?)$' -- 'sdk-*/src/main/**.kt'` lists seven
+  pump-size declarations beside two 8 KiB limits.
 
 ## Decide once the precedence of the keys a log event merges from several sources
 `one-precedence-for-merged-keys`
@@ -38,15 +36,16 @@ design rules.
   `./gradlew :sdk-core:test --tests 'org.dexpace.sdk.core.instrumentation.LoggingEventTest'`
   fails `event name wins over a colliding globalContext event key, emitted once()`.
 
-## Decide at the model, on every entry path, what a reference transport cannot send
+## Reject at the model, on every path into a `Request`, what the spec has it reject
 `model-rejects-what-a-transport-rejects`
 
-- **Rule.** A header, URL or body a `Request` builder accepts is one both reference transports send
-  unchanged (`docs/product-spec.md` XCUT-18, HTTP-17, HTTP-47): `sdk-core` rejects a header byte
-  outside printable ASCII, a body on GET, HEAD or TRACE, and a URL that is not a URI. A check added
-  at one entry path holds at every other: `add`, `set`, `addAll`, `addUnsafeNonAscii`,
-  `headers(Headers)`, each `url` overload, `ETag.parse`. Until #455's conformance suite lands, a
-  test builds the bad value through each path.
+- **Rule.** Every path into a `Request` rejects what the model must (`docs/product-spec.md`
+  XCUT-18, HTTP-7, HTTP-17, HTTP-47): a header-name byte outside printable ASCII, a value byte
+  outside it bar HTAB, a body on GET, HEAD, TRACE or CONNECT, a URL that is no absolute URI. A
+  check at one path holds at every other: `add`, `set`, `addAll`, `headers(Headers)` carrying an
+  inbound `addUnsafeNonAscii` value, each `url` overload, `ETag.parse`. Transports keep the
+  TRANSPORT-11 and TRANSPORT-12 drops. Until #455's suite lands, a test builds each bad value
+  through each path.
 - **Why.** CR/LF header names (#140) and a GET body (#135) built, then OkHttp threw where the JDK
   transport dropped them; non-ASCII headers built and both transports dropped them (#207).
 - **Probe.** At `941cb74`,
@@ -61,28 +60,30 @@ design rules.
   what the pipeline sees (decompression, retries, follow-ups, what a timeout bounds, body
   framing), decide whether the SDK or the client owns each, and set each one the SDK contract
   contradicts (`docs/product-spec.md` TRANSPORT-2, TRANSPORT-5), so both reference transports
-  match. A test sends one exchange through both, past each default, until #455's suite does.
+  match. Test each as
+  `.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md#transport-test-at-the-wire`
+  says.
 - **Why.** A managed `OkHttpTransport` re-sends a POST after a 503 with `Retry-After: 0` (#274); a
   gzip body reaches callers decoded on OkHttp, raw on the JDK transport (#212).
 - **Probe.** Against `MockWebServer` at `941cb74`, through `OkHttpTransport.builder()`, a POST
   answered 503 with `Retry-After: 0`, then 200, reaches the server twice; a gzip body of
   `hello` reads as 5 bytes through `OkHttpTransport` and 25 through `JdkHttpTransport`.
 
-## Write once, in sdk-core, the logic and helpers both transport modules need
+## Write once what transport and adapter modules would each copy, and share it
 `shared-transport-logic-in-core`
 
-- **Rule.** Code and tests that would read the same in `sdk-transport-okhttp` and
-  `sdk-transport-jdkhttp`, bar the native call, live once in `sdk-core`; each transport keeps only
-  its native mapping. Before writing a private helper in a transport or adapter, search
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util` and the sibling module, and call what is
+- **Rule.** Code that would read the same in two transport or adapter modules, bar the native
+  call, lives once in `sdk-core`, and a test they would copy is written once, in #455's shared
+  suite; each module keeps only its native mapping. Before writing a private helper in one, search
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util` and the sibling modules, and call what is
   there. Where it is `internal`, which stops at its module, widen it in `sdk-core` with `apiDump`
-  rather than copy it (#455 proposes the shape).
+  rather than copy it.
 - **Why.** The dropped-header warning dedup, its cap and its test were copied into both transports
   (#390); private `closeQuietly` copies sit beside the one in
   `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Closeables.kt` (#396); both transports
   declare the same private `NonProxyHostSelector` (#392).
-- **Probe.** `git grep -nE 'fun (closeQuietly|failedFuture)\b|class NonProxyHostSelector' -- '*/src/main/*.kt'`
-  lists each copy beside the shared `closeQuietly`.
+- **Probe.** `git grep -nE 'fun (<T> )?(closeQuietly|failed|failedFuture)\b|class NonProxyHostSelector' -- '*/src/main/*.kt'`
+  lists each copy beside the shared `closeQuietly` and `Futures.failed`.
 
 ## Hold each redirect safety property on the path every request takes
 `redirect-safety-at-the-choke-point`
