@@ -33,6 +33,7 @@ concerns.
     - [Internal Visibility](#internal-visibility)
     - [Cancellation](#cancellation)
     - [Lifecycle](#lifecycle)
+    - [Leak Detection](#leak-detection)
 - [File Inventory](#file-inventory)
 
 ---
@@ -729,6 +730,42 @@ calls is undefined — implementations may throw or return an error response, bu
 does not mandate a specific failure mode. Callers should not reuse a closed transport;
 they should construct a fresh one.
 
+### Leak Detection
+
+Closing a response body is the caller's job (see [Response Lifecycle](#response-lifecycle)).
+An opt-in, log-only detector (spec OBS-41..OBS-43) helps callers find the places where they
+forget. It is internal to `sdk-core` (`instrumentation.LeakDetector`). Its only public surface
+is two well-known configuration keys:
+
+| Key (env / system property)                                                         | Effect                                                    |
+|-------------------------------------------------------------------------------------|-----------------------------------------------------------|
+| `DEXPACE_LEAK_DETECTION` / `dexpace.leak.detection`                                 | Turns detection on (strict `true`; default off)           |
+| `DEXPACE_LEAK_DETECTION_CAPTURE_STACK` / `dexpace.leak.detection.capture.stack`     | Also records each resource's creation stack               |
+
+- **Resolution.** Both keys are read once through the global `Configuration`, when the
+  detector class initialises on the first response body or SSE stream. A failing lookup leaves
+  detection off. While it is off, `track()` is a single static read that returns `null`: no
+  allocation, no lock, and no SLF4J logger is touched.
+- **Wiring.** `ResponseBody.create` (the factory both transports use) and `SseStream` register
+  themselves at construction. They deregister inside their existing `closed.compareAndSet`
+  close paths, including `SseStream`'s end-of-stream release, so a closed resource is never
+  reported. No transport change is needed.
+- **Mechanism.** Each tracked resource gets a `PhantomReference` on one process-wide
+  `ReferenceQueue`, so it works on JDK 8 with no `Cleaner`. The live set is a
+  `ConcurrentHashMap.newKeySet()`. Each tracker is removed from it exactly once, by either
+  `close()` or the reaper, which guarantees at most one report. A single daemon thread,
+  `dexpace-leak-detector`, drains the queue. It starts lazily under a `ReentrantLock`, at most
+  once per VM, and is never shut down, the same pattern as the process-wide retry scheduler.
+  Like `java.lang.ref.Cleaner`'s thread, it swallows interrupts and logger failures, so neither
+  can stop it.
+- **Log-only.** A leak is a single `WARN` with event `resource.leak` and a `resource` field. When
+  stack capture is on, the creation site is attached as the cause. The detector never closes,
+  releases, or reads the leaked resource, so program behaviour is the same with it on or off.
+- **Caveats.** Reports depend on the GC: late, or never on a quiet heap. `ContextStore` holds a
+  registered context's request and response strongly (CTX-19), so a body whose call context
+  was never closed is reported only after that context is evicted past the store's cap. Bodies
+  built outside `ResponseBody.create`, such as custom subclasses, are not tracked.
+
 ---
 
 ## File Inventory
@@ -752,7 +789,7 @@ they should construct a fresh one.
 | `pagination`         | Page (Closeable; raw per-page Response), PageInfo, CloseablePages, Paginator, AsyncPaginator, PaginationStrategy, Cursor/PageNumber/LinkHeader strategies, PagedIterable, PageWalker (internal) |
 | `client`             | HttpClient, AsyncHttpClient                                                                      |
 | `serde`              | Serde, Serializer, Deserializer, Tristate, OpenEnum                                              |
-| `instrumentation`    | InstrumentationContext, Span, NoopSpan, NoopInstrumentationContext, Tracer, TracingScope, TraceIdType, ClientLogger |
+| `instrumentation`    | InstrumentationContext, Span, NoopSpan, NoopInstrumentationContext, Tracer, TracingScope, TraceIdType, ClientLogger, LeakDetector (internal) |
 | `instrumentation.metrics` | Meter, LongCounter, DoubleHistogram, NoopMeter                                              |
 | `config`             | Configuration, ConfigurationBuilder                                                              |
 | `generics`           | Builder                                                                                          |
