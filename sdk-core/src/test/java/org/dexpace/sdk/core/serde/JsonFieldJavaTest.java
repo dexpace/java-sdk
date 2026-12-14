@@ -12,6 +12,7 @@ import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -77,6 +78,17 @@ final class JsonFieldJavaTest {
         assertEquals(new JsonField.Raw(RawJson.Num.of("1.10")), raw);
         assertEquals(known, fromTristate);
         assertSame(JsonField.Null.INSTANCE, ofNullable);
+    }
+
+    @Test
+    void foldSelectsTheBranchForEachState() {
+        List<JsonField<Integer>> states = Arrays.asList(
+                JsonField.missing(), JsonField.nullValue(), JsonField.known(7), JsonField.raw(RawJson.Num.of("1.10")));
+        List<String> folded = new ArrayList<>();
+        for (JsonField<Integer> state : states) {
+            folded.add(state.fold(() -> "missing", () -> "null", value -> "known " + (value + 1), raw -> "raw " + raw));
+        }
+        assertEquals(Arrays.asList("missing", "null", "known 8", "raw 1.10"), folded);
     }
 
     @Test
