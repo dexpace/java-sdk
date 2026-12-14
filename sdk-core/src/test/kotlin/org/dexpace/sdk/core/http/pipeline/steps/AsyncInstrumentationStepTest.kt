@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.pipeline.steps
 
 import org.dexpace.sdk.core.client.AsyncHttpClient
+import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.AsyncHttpPipelineBuilder
@@ -103,6 +104,53 @@ class AsyncInstrumentationStepTest {
         assertEquals("GET", kv["http.request.method"])
         assertEquals(200L, kv["http.response.status_code"])
         assertNotNull(kv["http.response.duration_ms"])
+    }
+
+    @Test
+    fun `URL-valued response headers are logged with their query redacted`() {
+        // OBS-17: the async path shares the sync path's redaction policy, so a Location /
+        // Content-Location value carrying an OAuth code is logged redacted, never verbatim.
+        val fakeSlf4j = FakeSlf4jLogger("test.async.instrumentation.location")
+        val clientLogger = ClientLogger.forTesting(fakeSlf4j)
+        val fakeAsync =
+            AsyncHttpClient { request ->
+                val fake =
+                    FakeHttpClient().enqueue {
+                        status(201)
+                            .header("Location", "https://app.example.com/cb?code=SECRET")
+                            .header("Content-Location", "/cb?code=SECRET")
+                    }
+                CompletableFuture.completedFuture(fake.execute(request))
+            }
+        val pipeline =
+            AsyncHttpPipelineBuilder(fakeAsync)
+                .append(
+                    DefaultAsyncInstrumentationStep(
+                        options =
+                            HttpInstrumentationOptions(
+                                logLevel = HttpLogLevel.HEADERS,
+                                allowedHeaderNames =
+                                    HttpInstrumentationOptions.DEFAULT_ALLOWED_HEADERS +
+                                        HttpHeaderName.CONTENT_LOCATION,
+                            ),
+                        logger = clientLogger,
+                    ),
+                )
+                .build()
+
+        pipeline.sendAsync(getRequest("https://api.example.com/x")).join().close()
+
+        val responseRecord =
+            fakeSlf4j.records.last { rec ->
+                rec.keyValues.any { it.key == "event" && it.value == "http.response" }
+            }
+        val kv = responseRecord.keyValues.associate { it.key to it.value }
+        assertEquals("https://app.example.com/cb?code=***", kv["http.response.header.location"])
+        assertEquals("/cb?***", kv["http.response.header.content-location"])
+        assertFalse(
+            fakeSlf4j.records.any { rec -> rec.keyValues.any { (it.value as? String)?.contains("SECRET") == true } },
+            "no logged field may carry the raw query value",
+        )
     }
 
     @Test
