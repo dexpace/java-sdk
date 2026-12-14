@@ -32,6 +32,7 @@ import com.fasterxml.jackson.databind.DeserializationContext
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.JavaType
 import com.fasterxml.jackson.databind.JsonDeserializer
+import com.fasterxml.jackson.databind.JsonMappingException
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
@@ -52,6 +53,7 @@ import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -294,6 +296,56 @@ class JsonFieldModuleTest {
 
     data class Graph(val first: JsonField<Node> = JsonField.Missing, val nodes: List<Node> = emptyList())
 
+    /**
+     * Setter-bound with a float, so the bind runs over the buffered parser and skips an unknown member
+     * with `skipChildren` (a creator-bound bean buffers unknown members itself instead).
+     */
+    @JsonPropertyOrder("price", "name", "r")
+    class Product {
+        var price: Double? = null
+        var name: String? = null
+        var r: RawJson? = null
+    }
+
+    /** Each JsonField paired with a plain property of the same element type. */
+    data class NativeNumbers(
+        val v: JsonField<Map<String, Any>> = JsonField.Missing,
+        val p: Map<String, Any> = emptyMap(),
+        val nv: JsonField<Number> = JsonField.Missing,
+        val np: Number? = null,
+        val jv: JsonField<JsonNode> = JsonField.Missing,
+        val jp: JsonNode? = null,
+        val dv: JsonField<Double> = JsonField.Missing,
+        val dp: Double? = null,
+    )
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    @JsonSubTypes(JsonSubTypes.Type(value = BadDog::class, name = "dog"))
+    sealed class BadAnimal
+
+    /** A malformed date pattern, which Jackson only meets when it resolves the subtype during a read. */
+    data class BadDog(
+        @field:JsonFormat(pattern = "yyyy-MM-dd'") val born: LocalDate,
+    ) : BadAnimal()
+
+    data class BadPet(val pet: JsonField<BadAnimal> = JsonField.Missing)
+
+    data class PlainBadPet(val pet: BadAnimal? = null)
+
+    data class BadWrap(val pet: BadAnimal? = null)
+
+    data class BadWrapHolder(val wrap: JsonField<BadWrap> = JsonField.Missing)
+
+    data class DecimalBox(val d: BigDecimal)
+
+    /** Value-level failures that a collection or bean deserializer wraps in a plain JsonMappingException. */
+    data class Wrapped(
+        val ts: JsonField<List<Instant>> = JsonField.Missing,
+        val ds: JsonField<List<Duration>> = JsonField.Missing,
+        val box: JsonField<DecimalBox> = JsonField.Missing,
+        val other: String? = null,
+    )
+
     /** An [ObjectMapper] subclass that does not override `copy()`, so `ObjectMapper.copy()` throws. */
     class NoCopyMapper : ObjectMapper()
 
@@ -373,6 +425,30 @@ class JsonFieldModuleTest {
     }
 
     @Test
+    fun `an overflowing float unwrapped from a single-element array is Raw and re-emitted verbatim`() {
+        val unwrapping =
+            JacksonObjectMappers.defaultObjectMapper().enable(DeserializationFeature.UNWRAP_SINGLE_VALUE_ARRAYS)
+        for (literal in listOf("1e400", "-1e400", "1" + "0".repeat(400))) {
+            val json = """{"d":[$literal]}"""
+            val parsed: DoubleHolder = unwrapping.readValue(json)
+            assertEquals(JsonField.Raw(RawJson.Arr.of(listOf(RawJson.Num.of(literal)))), parsed.d, "decoding $literal")
+            assertEquals(json, unwrapping.writeValueAsString(parsed), "re-encoding $literal")
+        }
+        val float: FloatHolder = unwrapping.readValue("""{"f":[1e39]}""")
+        assertEquals(JsonField.Raw(RawJson.Arr.of(listOf(RawJson.Num.of("1e39")))), float.f)
+        assertEquals(JsonField.Known(1.5), unwrapping.readValue<DoubleHolder>("""{"d":[1.5]}""").d)
+
+        // A lenient non-numeric token has no digits, so it stays Known when unwrapped as well.
+        val lenientUnwrapping =
+            unwrapping.readerFor(Reading::class.java).with(JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS)
+        for ((token, expected) in listOf("NaN" to Double.NaN, "-INF" to Double.NEGATIVE_INFINITY)) {
+            val reading = lenientUnwrapping.readValue<Reading>("""{"d":[$token],"other":"x"}""")
+            assertEquals(JsonField.Known(expected), reading.d, token)
+            assertEquals("x", reading.other, token)
+        }
+    }
+
+    @Test
     fun `lenient non-numeric tokens bind as Known rather than overflow`() {
         val nan: Reading = lenient.readValue("""{"d":NaN,"other":"x"}""")
         assertEquals(JsonField.Known(Double.NaN), nan.d)
@@ -449,6 +525,34 @@ class JsonFieldModuleTest {
     }
 
     @Test
+    fun `a value-level failure wrapped by a collection or bean deserializer is captured as Raw`() {
+        val json = """{"ts":[1e20],"ds":[-9223372036854775808.5],"box":{"d":1e9999999999},"other":"x"}"""
+        val parsed: Wrapped = mapper.readValue(json)
+        assertEquals(JsonField.Raw(RawJson.Arr.of(listOf(RawJson.Num.of("1e20")))), parsed.ts)
+        assertEquals(JsonField.Raw(RawJson.Arr.of(listOf(RawJson.Num.of("-9223372036854775808.5")))), parsed.ds)
+        assertEquals(JsonField.Raw(RawJson.Obj.of(mapOf("d" to RawJson.Num.of("1e9999999999")))), parsed.box)
+        assertEquals("x", parsed.other)
+        assertEquals(json, mapper.writeValueAsString(parsed))
+    }
+
+    @Test
+    fun `a definition error Jackson finds lazily during the bind fails the decode instead of becoming Raw`() {
+        fun assertDefinitionFailure(error: Throwable) {
+            val causes = generateSequence(error) { it.cause }
+            assertTrue(causes.any { it is IllegalArgumentException && it !is NumberFormatException }, error.toString())
+        }
+        val pet = """{"pet":{"type":"dog","born":"2020-01-01"}}"""
+        // A plain property fails, so the JsonField must too, on every read: nothing is cached as Raw.
+        assertDefinitionFailure(assertFailsWith<JsonMappingException> { mapper.readValue<PlainBadPet>(pet) })
+        repeat(2) {
+            assertDefinitionFailure(assertFailsWith<JsonMappingException> { mapper.readValue<BadPet>(pet) })
+        }
+        // Nested in a bean, Jackson wraps the bare IllegalArgumentException with a path first.
+        val wrapped = """{"wrap":$pet}"""
+        assertDefinitionFailure(assertFailsWith<JsonMappingException> { mapper.readValue<BadWrapHolder>(wrapped) })
+    }
+
+    @Test
     fun `an arithmetic overflow inside the element deserializer is captured as Raw`() {
         // Long.MIN_VALUE seconds less half a second: Duration.ofSeconds overflows in Math.addExact.
         val json = """{"d":-9223372036854775808.5,"other":"x"}"""
@@ -518,11 +622,18 @@ class JsonFieldModuleTest {
     fun `negative zero keeps its position however the bind moves through the value`() {
         // The default mapper ignores unknown members; a setter-bound bean skips one with skipChildren, whose
         // integers must still be counted so the -0 text lands on z and not on r.
-        val json = """{"ignored":[-0,2,{"k":3}],"r":1,"z":-0}"""
-        val pair = assertIs<JsonField.Known<RawPair>>(mapper.readValue<JsonField<RawPair>>(json)).value
-        assertEquals(RawJson.Num.of(1), pair.r)
-        assertEquals(RawJson.Num.of("-0"), pair.z)
-        assertEquals("""{"r":1,"z":-0}""", mapper.writeValueAsString(pair))
+        // An unknown scalar member is skipped too, and skipping a scalar must not move the parser at all.
+        val inputs =
+            listOf(
+                """{"ignored":[-0,2,{"k":3}],"r":1,"z":-0}""",
+                """{"ignored":[-0,2,{"k":3}],"skip":-0,"r":1,"z":-0}""",
+            )
+        for (json in inputs) {
+            val pair = assertIs<JsonField.Known<RawPair>>(mapper.readValue<JsonField<RawPair>>(json), json).value
+            assertEquals(RawJson.Num.of(1), pair.r, json)
+            assertEquals(RawJson.Num.of("-0"), pair.z, json)
+            assertEquals("""{"r":1,"z":-0}""", mapper.writeValueAsString(pair), json)
+        }
 
         // A deserializer that moves with nextValue sees each literal at its own position, in every text view.
         val texts = mapper.readValue<JsonField<MemberTexts>>("""{"a":-0,"b":1,"c":-0,"d":"s"}""")
@@ -532,8 +643,20 @@ class JsonFieldModuleTest {
     }
 
     @Test
+    fun `an unknown scalar member ahead of bound members is skipped without losing them`() {
+        // The float puts the bind on the buffered parser; the default mapper skips "skip" with skipChildren.
+        val json = """{"price":1.5,"skip":7,"name":"x","r":-0}"""
+        val product = mapper.readValue<JsonField<Product>>(json)
+        val bound = assertIs<JsonField.Known<Product>>(product).value
+        assertEquals(1.5, bound.price)
+        assertEquals("x", bound.name)
+        assertEquals(RawJson.Num.of("-0"), bound.r)
+        assertEquals("""{"price":1.5,"name":"x","r":-0}""", mapper.writeValueAsString(product))
+    }
+
+    @Test
     fun `integer negative zero that Jackson buffers itself arrives as zero while other literals keep their text`() {
-        // Pins a codec limit SERDE-36 allows: Jackson copies members ahead of a trailing type id, and
+        // Pins a codec limit SERDE-43 allows: Jackson copies members ahead of a trailing type id, and
         // @JsonUnwrapped properties, into its own buffer as native integers before this module sees them.
         val first = assertIs<Sample>(mapper.readValue<Tagged>("""{"type":"sample","s":-0,"r":-0,"zz":-0}"""))
         assertEquals(JsonField.Raw(RawJson.Num.of("-0")), first.s)
@@ -610,6 +733,61 @@ class JsonFieldModuleTest {
             val plainNumber: Number = mapper.readValue(literal)
             assertEquals(JsonField.Known(plainNumber), mapper.readValue<JsonField<Number>>(literal), literal)
         }
+    }
+
+    @Test
+    fun `numbers a source holds natively bind to the same types and values as a plain property`() {
+        val decimal = BigDecimal("0.1000000000000000000001")
+        val members = mapOf("x" to decimal, "f" to 0.1f, "s" to 5.toShort(), "d" to 0.25)
+        val tree = mapOf("x" to decimal, "f" to 0.1f)
+        val source =
+            mapOf(
+                "v" to members,
+                "p" to members,
+                "nv" to decimal,
+                "np" to decimal,
+                "jv" to tree,
+                "jp" to tree,
+                "dv" to 0.1f,
+                "dp" to 0.1f,
+            )
+        val converted = mapper.convertValue(source, NativeNumbers::class.java)
+        assertEquals(decimal, converted.p["x"])
+        assertEquals(0.1f, converted.p["f"])
+        assertEquals(5.toShort(), converted.p["s"])
+        assertKnownMatchesPlain(converted)
+
+        // treeToValue over a DecimalNode and a FloatNode.
+        val sourceTree: JsonNode = mapper.valueToTree(source)
+        assertTrue(sourceTree["nv"].isBigDecimal)
+        assertTrue(sourceTree["dv"].isFloat)
+        assertKnownMatchesPlain(mapper.treeToValue(sourceTree, NativeNumbers::class.java))
+
+        // A tree read with USE_BIG_DECIMAL_FOR_FLOATS holds decimals that a default-mapper bind sees natively.
+        val decimalJson =
+            """{"v":{"x":$decimal},"p":{"x":$decimal},"nv":$decimal,"np":$decimal,""" +
+                """"jv":{"x":$decimal},"jp":{"x":$decimal}}"""
+        val decimalTree = mapper.copy().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(decimalJson)
+        assertTrue(decimalTree["nv"].isBigDecimal)
+        val fromDecimalTree = mapper.treeToValue(decimalTree, NativeNumbers::class.java)
+        assertEquals(decimal, fromDecimalTree.np)
+        assertKnownMatchesPlain(fromDecimalTree)
+    }
+
+    /** Each JsonField of [numbers] equals its plain twin, types included, and re-encodes identically. */
+    private fun assertKnownMatchesPlain(numbers: NativeNumbers) {
+        val pairs =
+            listOf(numbers.v to numbers.p, numbers.nv to numbers.np, numbers.jv to numbers.jp, numbers.dv to numbers.dp)
+        for ((field, plain) in pairs) {
+            if (plain == null) {
+                assertSame(JsonField.Missing, field)
+                continue
+            }
+            assertEquals(JsonField.Known(plain), field)
+            assertEquals(mapper.writeValueAsString(plain), mapper.writeValueAsString(field))
+        }
+        val plainTypes = numbers.p.mapValues { it.value.javaClass }
+        assertEquals(plainTypes, numbers.v.getOrNull()?.mapValues { it.value.javaClass })
     }
 
     @Test
@@ -1025,6 +1203,8 @@ class JsonFieldModuleTest {
                     "l" to RawJson.Num.of("9000000000000000000"),
                     "b" to RawJson.Num.of("123456789012345678901234567890"),
                     "f" to RawJson.Num.of("0.5"),
+                    "e" to RawJson.Num.of("1e400"),
+                    "E" to RawJson.Num.of("1E+2"),
                 ),
             )
         val tree: JsonNode = mapper.valueToTree(obj)
@@ -1032,6 +1212,10 @@ class JsonFieldModuleTest {
         assertTrue(tree["l"].isLong)
         assertTrue(tree["b"].isBigInteger)
         assertTrue(tree["f"].isFloatingPointNumber)
+        // An exponent makes a literal a float even without a decimal point (and 1e400 is a double infinity).
+        assertTrue(tree["E"].isFloatingPointNumber)
+        assertTrue(tree["e"].isFloatingPointNumber)
+        assertEquals(obj, mapper.convertValue(obj, RawJson::class.java))
         assertEquals(mapper.readTree("[7]"), mapper.valueToTree<JsonNode>(RawJson.Arr.of(listOf(RawJson.Num.of(7)))))
     }
 
@@ -1045,6 +1229,11 @@ class JsonFieldModuleTest {
 
         val converted = mapper.convertValue(RawJson.Arr.of(listOf(RawJson.Num.of(7))), TokenBuffer::class.java)
         assertEquals("[7]", mapper.writeValueAsString(converted))
+
+        // Exponent-only literals are floats, replayed verbatim.
+        val exponents = RawJson.Obj.of(mapOf("e" to RawJson.Num.of("1e400"), "E" to RawJson.Num.of("1E+2")))
+        val replayed = mapper.convertValue(exponents, TokenBuffer::class.java)
+        assertEquals("""{"e":1e400,"E":1E+2}""", mapper.writeValueAsString(replayed))
     }
 
     @Test
