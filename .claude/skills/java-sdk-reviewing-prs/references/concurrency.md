@@ -11,11 +11,12 @@ transports and the async adapters, and the order of steps, callbacks, events and
    lock, immutability or confinement guarding it. A thread-safety claim in a doc comment or the PR
    body holds only by a concurrent test that fails with the guard removed.
 2. List each lock and monitor the change adds:
-   `git diff "$b"...HEAD | grep -nE '^\+.*(by lazy *\{|[Ss]ynchronized|withLock|\.lock\(\))'`.
-   A `synchronized` block, `@Synchronized` and a default-mode `by lazy {}` each take a monitor,
-   which pins a virtual thread's carrier where `CLAUDE.md` asks for a `ReentrantLock` (#478 lists
-   the default-mode ones at `941cb74`). For each, read the code it holds the lock across: a blocking
-   call, a callback or a second lock inside it is a deadlock or a pinned carrier to probe.
+   `git diff "$b"...HEAD | grep -nE '^\+.*(lazy *(\{|\((LazyThreadSafetyMode\.SYNCHRONIZED|[a-z]))|[Ss]ynchronized|withLock|\.(lock|tryLock|lockInterruptibly)\()'`.
+   A `synchronized` block, `@Synchronized` and a `lazy` in its default or `SYNCHRONIZED` mode or on
+   a lock object each take a monitor, which pins a virtual thread's carrier where `CLAUDE.md` asks
+   for a `ReentrantLock` (#478 lists the default-mode ones at `941cb74`). For each, read the code it
+   holds the lock across: a blocking call, a callback or a second lock inside it is a deadlock or a
+   pinned carrier to probe.
 3. Interrupt each blocking call the change adds or alters while it waits, and read that the flag is
    restored and an `InterruptedIOException` thrown, or the interrupt added as suppressed
    (`CLAUDE.md`, Conventions); that the failure is classified non-retryable, so no retry re-issues

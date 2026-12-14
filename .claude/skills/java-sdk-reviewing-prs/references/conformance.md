@@ -18,8 +18,9 @@ and meets each external text the requirement names. It loads `java-sdk-verifying
    reader reaches it.
 4. Where a requirement defers to an external text, read the section it names and probe the cases
    that text adds: each spelling it allows (case, whitespace, quoting, an empty or repeated value)
-   and each it forbids. `grep -noE 'RFC ?[0-9]{4}|WHATWG' docs/product-spec.md` lists the external
-   texts the spec names, each on its line. What the SDK sends or reads takes
+   and each it forbids.
+   `grep -noE 'RFC[ -]?[0-9]+|WHATWG|W3C|ISO-[0-9]+|OpenTelemetry|UCUM' docs/product-spec.md` lists
+   the external texts the spec names, each on its line. What the SDK sends or reads takes
    `references/conformance.md#wire-rule-through-every-library` and
    `references/conformance.md#wire-rule-read-back`.
 5. A behaviour change amends its requirement as `CLAUDE.md` says. A behaviour the change adds that

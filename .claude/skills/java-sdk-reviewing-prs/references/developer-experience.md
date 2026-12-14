@@ -31,9 +31,9 @@ finding breaks.
 `moved-comments`
 
 - **Rule.** For a file split or a move across packages or modules, read each moved declaration's
-  KDoc against its callers, and the KDoc of the type it joins and its package's `README.md` row
-  against what arrives. Grep the whole repository for every moved name, and for the new package's
-  name used as an ordinary word; in-package renames and deletions take
+  KDoc against its callers, and the KDoc of the type it joins, and its package's `README.md` row
+  (`sdk-core`'s package map), against what arrives. Grep the whole repository for every moved name,
+  and for the new package's name used as an ordinary word; in-package renames and deletions take
   `references/consistency.md#renamed-names-leave-no-trace`. A divided document takes
   `references/developer-experience.md#moved-prose`.
 - **Why.** Byte-identical moves shipped false comments: 8 in dexpace/morphic#1064, 4 in
