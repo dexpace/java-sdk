@@ -49,6 +49,7 @@ import com.fasterxml.jackson.module.kotlin.KotlinModule
  *  - [Jdk8Module]      — `Optional<T>`, `OptionalInt/Long/Double`, parameter-name introspection.
  *  - [TristateModule]  — `Tristate<T>` (Absent / Null / Present) ser/de.
  *  - [OpenEnumModule]  — `OpenEnum` subtypes as JSON strings, unknown values included.
+ *  - [JsonFieldModule] — `JsonField<T>` (Missing / Null / Known / Raw) + `RawJson` ser/de.
  *
  * Each call to [defaultObjectMapper] returns a **fresh** mapper instance; sharing or mutating a
  * cached singleton would be a foot-gun (mappers carry mutable caches that interact poorly with
@@ -73,6 +74,7 @@ public object JacksonObjectMappers {
                 .addModule(Jdk8Module())
                 .addModule(TristateModule())
                 .addModule(OpenEnumModule())
+                .addModule(JsonFieldModule())
                 .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
         applyStrictScalarCoercion(builder)
         val mapper = builder.build()
