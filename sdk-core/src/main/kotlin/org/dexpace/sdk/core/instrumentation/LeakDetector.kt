@@ -43,8 +43,9 @@ import kotlin.concurrent.withLock
  *
  * Resolving the settings never throws: any failure there, even a [VirtualMachineError], leaves
  * detection off (see [resolve] for why). A non-fatal failure to start the reaper thread, including
- * the runtime's `OutOfMemoryError` for a thread it cannot create, also leaves detection off without
- * failing resource creation, and is logged once. Only another [VirtualMachineError] from that start
+ * the runtime's `OutOfMemoryError` for a thread it cannot create, also turns detection off without
+ * failing resource creation, and is logged once; later creations then take the same single-read
+ * path as a detector that was never enabled. Only another [VirtualMachineError] from that start
  * propagates to the registering caller, and it disables nothing: the next registration retries.
  *
  * ## Mechanism
@@ -99,13 +100,14 @@ internal object LeakDetector {
     /**
      * Reporting policy for newly tracked resources, or `null` while detection is disabled.
      * Resolved once from the global configuration by [resolveGlobal], which never throws, so this
-     * class initialiser cannot fail. Changed afterwards only by the [swapSettings] test seam.
+     * class initialiser cannot fail. Changed afterwards only by [stopTracking], when the reaper
+     * cannot be started, and by the [swapSettings] test seam.
      */
     @Volatile
     private var settings: Settings? = resolveGlobal()
 
     /** The shared registry: one queue, one live set, and at most one reaper thread. */
-    private val registry = Registry(::newReaperThread)
+    private val registry = Registry(onStartFailed = ::stopTracking, newThread = ::newReaperThread)
 
     /**
      * Begins tracking [resource] when detection is enabled; returns `null` (no allocation, one
@@ -189,6 +191,14 @@ internal object LeakDetector {
     private fun newReaperThread(task: Runnable): Thread = Thread(task, THREAD_NAME)
 
     /**
+     * Turns detection off once the shared reaper has failed to start. The registry already tracks
+     * nothing from then on; clearing the settings also returns [track] to its single-read path.
+     */
+    private fun stopTracking() {
+        settings = null
+    }
+
+    /**
      * Reporting policy captured by each tracker at registration.
      *
      * @property captureStack whether a creation-site stack trace is recorded per resource.
@@ -204,10 +214,14 @@ internal object LeakDetector {
      * drains it. The detector uses a single shared instance; tests build their own through
      * [newThread] to observe how, and how often, the reaper is started.
      *
+     * @param onStartFailed runs once, on the registering caller's thread, when a contained failure
+     *   to start the reaper has turned this registry off. Not run for a propagated
+     *   [VirtualMachineError], which turns nothing off.
      * @param newThread creates (but does not start) the reaper thread for the given task. The
      *   registry marks it a daemon, points its context class loader at the SDK's own, and starts it.
      */
     internal class Registry(
+        private val onStartFailed: () -> Unit = {},
         private val newThread: (Runnable) -> Thread,
     ) {
         private val queue = ReferenceQueue<Any>()
@@ -251,9 +265,10 @@ internal object LeakDetector {
 
         /**
          * Starts the reaper on first use, at most once. Returns whether a reaper is running. A
-         * contained start failure is not retried: it turns this registry off and is logged once,
-         * through the settings of the registration that attempted it. A propagated
-         * [VirtualMachineError] leaves the registry as it was, so the next registration retries.
+         * contained start failure is not retried: it turns this registry off, runs [onStartFailed],
+         * and is logged once, through the settings of the registration that attempted it. A
+         * propagated [VirtualMachineError] leaves the registry as it was, so the next registration
+         * retries.
          */
         private fun ensureReaperStarted(active: Settings): Boolean {
             if (reaper != null) return true
@@ -264,7 +279,10 @@ internal object LeakDetector {
                     failure = startReaper()
                 }
             }
-            failure?.let { reportReaperFailure(active, it) }
+            failure?.let {
+                onStartFailed()
+                reportReaperFailure(active, it)
+            }
             return reaper != null
         }
 
@@ -300,9 +318,11 @@ internal object LeakDetector {
          * web-app loader), and a reaper that is never shut down would pin that loader for the life
          * of the process. The SDK's loader is already reachable from the reaper's task.
          *
-         * This resets only the context class loader; [reap] separately clears the inherited MDC.
-         * Other state a Java 8 thread copies from its creator stays: the creator's inheritable
-         * thread-locals and, on runtimes that still record one, its access-control context.
+         * This resets only the context class loader; [reap] separately clears the inherited MDC,
+         * and the registry sets the daemon flag itself. Other state a Java 8 thread copies from its
+         * creator stays: the creator's thread group (or the security manager's choice of one), its
+         * priority, its inheritable thread-locals and, on runtimes that still record one, its
+         * access-control context.
          */
         private fun useOwnContextClassLoader(thread: Thread) {
             try {

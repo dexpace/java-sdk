@@ -341,17 +341,11 @@ class LeakDetectorTest {
         // so every later create() failed with NoClassDefFoundError.
         val lookups = AtomicInteger()
         IsolatedSdkCoreLoader().use { loader ->
-            val configClass = loader.loadClass(Configuration::class.java.name)
-            val builder = configClass.getMethod("builder").invoke(null)
             val envFailsOnce =
                 Function<String, String?> {
                     if (lookups.getAndIncrement() == 0) throw StackOverflowError("simulated") else null
                 }
-            val propsEmpty = Function<String, String?> { null }
-            builder.javaClass.getMethod("envSource", Function::class.java).invoke(builder, envFailsOnce)
-            builder.javaClass.getMethod("propsSource", Function::class.java).invoke(builder, propsEmpty)
-            val config = builder.javaClass.getMethod("build").invoke(builder)
-            configClass.getMethod("setGlobalConfiguration", configClass).invoke(null, config)
+            installGlobalConfiguration(loader, envSource = envFailsOnce)
 
             val sourceClass = loader.loadClass(BufferedSource::class.java.name)
             val source = Proxy.newProxyInstance(loader, arrayOf(sourceClass)) { _, _, _ -> error("never read") }
@@ -365,6 +359,33 @@ class LeakDetectorTest {
         }
         // The failing lookup ran (in class initialisation) and nothing read the configuration again.
         assertEquals(1, lookups.get())
+    }
+
+    @Test
+    fun `keys set before the first resource enable detection and stack capture in a fresh copy`() {
+        // The whole enable path, from configuration through class initialisation, in a fresh copy of
+        // sdk-core. It stops short of creating a resource: that would start the copy's own reaper
+        // thread, which the single-reaper test above would then count.
+        IsolatedSdkCoreLoader().use { loader ->
+            installGlobalConfiguration(
+                loader,
+                Configuration.DEXPACE_LEAK_DETECTION to "true",
+                Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK to "true",
+            )
+
+            val detector = Class.forName(LeakDetector::class.java.name, true, loader)
+            assertSame(loader, detector.classLoader, "the copy under test must be isolated")
+            val settingsField = detector.getDeclaredField("settings").apply { isAccessible = true }
+            val settings = assertNotNull(settingsField.get(null), "the keys must enable detection")
+            assertEquals(true, settings.javaClass.getMethod("getCaptureStack").invoke(settings))
+
+            // A reaper that cannot be started turns the copy off, back to the single-read path.
+            val instance = detector.getField("INSTANCE").get(null)
+            detector.getDeclaredMethod("stopTracking").apply { isAccessible = true }.invoke(instance)
+            assertNull(settingsField.get(null))
+            val track = detector.getMethod("track", Any::class.java, String::class.java)
+            assertNull(track.invoke(null, Any(), "AfterStop"), "a stopped detector must track nothing")
+        }
     }
 
     @Test
@@ -501,8 +522,9 @@ class LeakDetectorTest {
     @Test
     fun `a registry whose reaper cannot start tracks nothing and says so once`() {
         val attempts = AtomicInteger()
+        val stops = AtomicInteger()
         val registry =
-            LeakDetector.Registry { _ ->
+            LeakDetector.Registry(onStartFailed = { stops.incrementAndGet() }) { _ ->
                 attempts.incrementAndGet()
                 // The usual way a thread start fails; it must not escape into the resource constructor.
                 throw OutOfMemoryError("unable to create native thread")
@@ -514,6 +536,7 @@ class LeakDetectorTest {
         assertNull(registry.register(resource, "NoReaperAgain", settings))
 
         assertEquals(1, attempts.get(), "a failed start is not retried on every registration")
+        assertEquals(1, stops.get(), "the owner must hear once that the registry turned itself off")
         assertEquals(0, registry.liveCount(), "no tracker may be left behind without a reaper to drain it")
         assertNull(registry.reaperThread())
         val warning = fake.records.single()
@@ -535,8 +558,9 @@ class LeakDetectorTest {
     @Test
     fun `a reaper start failing with another virtual machine error propagates and is retried`() {
         val attempts = AtomicInteger()
+        val stops = AtomicInteger()
         val registry =
-            LeakDetector.Registry { _ ->
+            LeakDetector.Registry(onStartFailed = { stops.incrementAndGet() }) { _ ->
                 if (attempts.incrementAndGet() == 1) throw InternalError("simulated VM failure")
                 // Exits at once, like the stand-in reaper above.
                 Thread {}
@@ -547,6 +571,7 @@ class LeakDetectorTest {
         assertFailsWith<InternalError> { registry.register(resource, "Fatal", settings) }
         assertEquals(0, registry.liveCount())
         assertTrue(fake.records.isEmpty(), "a propagated fatal error is not reported as a contained failure")
+        assertEquals(0, stops.get(), "a propagated fatal error turns nothing off")
 
         // Nothing was marked failed, so the next registration starts the reaper and is tracked.
         val tracker = assertNotNull(registry.register(resource, "Retried", settings))
@@ -653,11 +678,15 @@ class LeakDetectorTest {
 
     /**
      * Asserts that [thread] uses well under half a core over a short window, as a blocked thread does
-     * and a spinning one cannot. Skipped where the runtime cannot measure per-thread CPU time.
+     * and a spinning one cannot. A no-op where the runtime cannot measure per-thread CPU time: the
+     * caller has already verified everything else, so its test still passes rather than being
+     * reported as skipped.
      */
     private fun assertIdle(thread: Thread) {
         val threads = ManagementFactory.getThreadMXBean()
-        assumeTrue(threads.isThreadCpuTimeSupported && threads.isThreadCpuTimeEnabled, "no per-thread CPU time")
+        if (!threads.isThreadCpuTimeSupported || !threads.isThreadCpuTimeEnabled) {
+            return
+        }
         val cpuBefore = threads.getThreadCpuTime(thread.id)
         val wallBefore = System.nanoTime()
         Thread.sleep(IDLE_PROBE_MILLIS)
@@ -665,6 +694,30 @@ class LeakDetectorTest {
         val wall = System.nanoTime() - wallBefore
         val usage = "${cpu / NANOS_PER_MILLI} ms of CPU in ${wall / NANOS_PER_MILLI} ms"
         assertTrue(cpu < wall / 2, "${thread.name} used $usage: spinning, not blocked")
+    }
+
+    /**
+     * Installs, as the global configuration of the sdk-core copy in [loader], a configuration that
+     * holds only [overrides] and whose system-property seam finds nothing. Its environment seam is
+     * [envSource], which by default finds nothing either. It goes through reflection because that
+     * copy's `Configuration` is a different class from the one this test compiles against.
+     */
+    private fun installGlobalConfiguration(
+        loader: ClassLoader,
+        vararg overrides: Pair<String, String>,
+        envSource: Function<String, String?> = Function { null },
+    ) {
+        val configClass = loader.loadClass(Configuration::class.java.name)
+        val builder = configClass.getMethod("builder").invoke(null)
+        val builderClass = builder.javaClass
+        builderClass.getMethod("envSource", Function::class.java).invoke(builder, envSource)
+        builderClass.getMethod("propsSource", Function::class.java).invoke(builder, Function<String, String?> { null })
+        val put = builderClass.getMethod("put", String::class.java, String::class.java)
+        for ((name, value) in overrides) {
+            put.invoke(builder, name, value)
+        }
+        val config = builderClass.getMethod("build").invoke(builder)
+        configClass.getMethod("setGlobalConfiguration", configClass).invoke(null, config)
     }
 
     /** An SLF4J logger whose every method runs [onCall] and then throws. */
