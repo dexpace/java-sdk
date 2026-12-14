@@ -23,7 +23,7 @@ during initial adoption" and saying to "Tighten incrementally".
   builder or factory, never a public field-wise constructor, and ask for one `Builder` contract that
   generic composition helpers accept (#211); #6 set the builder convention in `CLAUDE.md`.
 - **Probe.** `git grep -nE 'class [A-Za-z]+ private constructor' -- '*/src/main/*.kt'` lists each type
-  built only through a builder or factories; a model or value type `HTTP-3` names belongs there.
+  built only through a builder or factories; an `HTTP-3` model or non-enum value type belongs there.
 
 ## Lock with `ReentrantLock` even where rule 9.9 allows `synchronized`
 `no-synchronized-block`
