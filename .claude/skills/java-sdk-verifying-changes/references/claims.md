@@ -149,9 +149,10 @@ execute, not to read, and to execute outside the case its author measured.
 - **Why.** Exemplars that do not compile or use the forms the guide bans teach the wrong thing, and
   a design doc prescribed a package-level mutable registry citing code that says the opposite
   (dexpace/morphic#760, dexpace/morphic#315).
-- **Probe.** In a throwaway worktree, put each sample in a test source of its module and run
-  `./gradlew :<module>:compileTestKotlin :<module>:ktlintCheck :<module>:detekt`; open each cited
-  file and line and compare.
+- **Probe.** In a throwaway worktree, put each sample in a test source of its module
+  (`<module>/src/test/java` for a Java block) and run
+  `./gradlew :<module>:testClasses :<module>:ktlintCheck :<module>:detekt`, since
+  `compileTestKotlin` compiles no Java; open each cited file and line and compare.
 
 ## Test a safety or neutrality argument in every direction
 `prove-safety-arguments-in-every-direction`

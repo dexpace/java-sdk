@@ -65,14 +65,14 @@ yourself. These rules are the ways that reading still lies.
 - **Rule.** A mutant is killed only where the output names a failing test (Gradle's
   `<Class> > <test> FAILED`, or unittest's `FAIL:` or `ERROR:`) and the mutant compiled. A compile
   error (an `e:` line), `No tests found for given includes`, a task failing before the test task
-  ran, `Ran 0 tests`, an `ERROR` naming `unittest.loader._FailedTest`, a module that did not load,
-  and a run an outer `timeout` ended (exit 124 or 137) are no verdict. Adjust a mutant until it
-  compiles.
-- **Why.** Unused variables and imports turned mutants into build failures read as "not caught"
+  ran, `Ran 0 tests`, an `ERROR` naming `unittest.loader._FailedTest`, and a run an outer `timeout`
+  ended (exit 124 or 137) are no verdict. Adjust a mutant until it compiles.
+- **Why.** Unused variables and imports made build failures read as "not caught"
   (dexpace/morphic#321, dexpace/morphic#322) and as "killed" with no failure listed
-  (dexpace/morphic#1100); a run `timeout` ended on a hanging test exited 124 with no failure
-  printed (dexpace/morphic#1585).
-- **Probe.** `timeout 5 ./gradlew :<module>:test --tests '<FQCN>'; echo $?` prints 124 and names no
+  (dexpace/morphic#1100); a run `timeout` ended on a hanging test exited 124 printing no failure
+  (dexpace/morphic#1585).
+- **Probe.** Plant `Thread.sleep(60_000)` in a test of `<FQCN>`:
+  `timeout 5 ./gradlew :<module>:test --tests '<FQCN>' --rerun; echo $?` prints 124 and names no
   test.
 
 ## A kill counts only from a test that reaches the plant
@@ -117,14 +117,15 @@ yourself. These rules are the ways that reading still lies.
 ## A plant a run's schedule decides needs a measured kill rate
 `kill-rate-for-a-scheduled-detector`
 
-- **Rule.** A plant a concurrent test catches only when threads interleave one way, such as a
-  removed lock, is caught or missed by the run's schedule, so one run is no verdict. Run the test
-  at least 10 times, each with `--rerun`, and report the rate. A plant caught in fewer than every
-  run moves to a path more tests take, or its rate is the result.
+- **Rule.** A plant a concurrent test catches only under one interleaving, such as a removed lock,
+  is caught or missed by the schedule, so one run is no verdict. Run the test at least 10 times,
+  each with `--rerun`, and report the rate. A plant caught in fewer than every run moves to a path
+  more tests take, or its rate is the result.
 - **Why.** A race planted in one function was reported in 3 of 14 runs, one on a path many tests
-  take in 5 of 5, so a single run read either way could be wrong (dexpace/morphic#1438).
-- **Probe.** The kills out of 10:
-  `for i in $(seq 10); do ./gradlew -q :<module>:test --tests '<FQCN>' --rerun >/dev/null 2>&1 || echo killed; done | grep -c killed`.
+  take in 5 of 5 (dexpace/morphic#1438).
+- **Probe.** Read from the output:
+  `for i in $(seq 10); do ./gradlew :<module>:test --tests '<FQCN>' --rerun 2>&1 | grep ' > .* FAILED' >/dev/null && echo killed; done | grep -c killed`;
+  a `<FQCN>` matching no test counts 0.
 
 ## Rebuild a plant set nobody kept, rather than carrying its result over
 `rebuild-lost-plants`
@@ -137,7 +138,7 @@ yourself. These rules are the ways that reading still lies.
   found a check no test held, which none of them had planted (dexpace/morphic#1191,
   dexpace/morphic#1216).
 - **Probe.** Run
-  `git grep -lF '<condition the change adds>' <head> -- '*.kt' '*.kts' '*.py' '*.sh' ':!<file the condition is in>'`
+  `git grep -lF '<condition the change adds>' <head> -- '*.py' '*.sh' '*.txt' ':!<file the condition is in>'`
   to show whether a set survives; the report lists each condition the diff adds beside its plant.
 
 ## Rerun only the plants a merge or commit can have changed
