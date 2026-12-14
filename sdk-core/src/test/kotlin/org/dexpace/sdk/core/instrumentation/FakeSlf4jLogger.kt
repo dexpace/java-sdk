@@ -28,11 +28,13 @@ internal class FakeSlf4jLogger(
     private val loggerName: String = "fake",
     threshold: Level = Level.TRACE,
 ) : Logger {
+    /** One flushed event; [thread] is the thread that emitted it (e.g. the leak detector's reaper). */
     data class Recorded(
         val level: Level,
         val message: String?,
         val keyValues: List<KeyValuePair>,
         val cause: Throwable?,
+        val thread: Thread,
     )
 
     // Copy-on-write so events emitted from a background thread (e.g. the leak detector's reaper)
@@ -407,7 +409,7 @@ internal class FakeSlf4jLogger(
         }
 
         override fun log() {
-            records.add(Recorded(level, message, kvs.toList(), cause))
+            records.add(Recorded(level, message, kvs.toList(), cause, Thread.currentThread()))
         }
 
         override fun log(msg: String?) {

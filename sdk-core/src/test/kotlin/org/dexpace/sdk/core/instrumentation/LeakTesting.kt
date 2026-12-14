@@ -7,8 +7,12 @@
 
 package org.dexpace.sdk.core.instrumentation
 
+import org.dexpace.sdk.core.config.Configuration
 import org.slf4j.event.Level
+import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
+import java.util.function.Function
+import kotlin.test.assertEquals
 import kotlin.test.fail
 
 /**
@@ -18,6 +22,11 @@ import kotlin.test.fail
  * enough for the short-lived resources these tests drop) and re-checks a condition. A wait never
  * relies on a single poll or a fixed sleep, and it fails with a message instead of hanging when the
  * deadline passes.
+ *
+ * The tests are hermetic with respect to the process: they never assert on the process-wide live
+ * count, which other test classes change whenever detection happens to be enabled in the test JVM
+ * (for example by an exported `DEXPACE_LEAK_DETECTION`). Each test registers under its own
+ * [LeakDetector.Settings] and counts only what it registered, via [LeakDetector.liveCount].
  */
 internal object LeakTesting {
     private const val TIMEOUT_SECONDS = 30L
@@ -28,6 +37,20 @@ internal object LeakTesting {
     // Volatile so the JIT cannot elide the pressure allocations as dead stores.
     @Volatile
     private var sink: ByteArray? = null
+
+    // Volatile so the JIT cannot elide the keep-alive store, and with it the reachability it implies.
+    @Volatile
+    private var fence: Any? = null
+
+    /**
+     * Keeps [values] strongly reachable up to this call: a reachability fence that also works on
+     * Java 8, where `Reference.reachabilityFence` is unavailable. A test calls it after its last
+     * assertion so a tracked resource cannot be collected, and reported, mid-test.
+     */
+    fun keepAlive(vararg values: Any?) {
+        fence = values
+        fence = null
+    }
 
     /** Settings that record every report into the returned fake logger. */
     fun recordingSettings(captureStack: Boolean = false): Pair<FakeSlf4jLogger, LeakDetector.Settings> {
@@ -48,6 +71,21 @@ internal object LeakTesting {
         }
     }
 
+    /**
+     * A [Configuration] holding only [overrides], with environment and system-property seams that
+     * find nothing, so a lookup never reads the real process environment (CFG-11).
+     */
+    fun hermeticConfig(vararg overrides: Pair<String, String>): Configuration {
+        val builder =
+            Configuration.builder()
+                .envSource(Function { null })
+                .propsSource(Function { null })
+        for ((name, value) in overrides) {
+            builder.put(name, value)
+        }
+        return builder.build()
+    }
+
     /** The `resource.leak` WARN events recorded by [fake]. */
     fun leakWarnings(fake: FakeSlf4jLogger): List<FakeSlf4jLogger.Recorded> =
         fake.records.filter { record ->
@@ -57,6 +95,26 @@ internal object LeakTesting {
 
     /** The `resource` field of a leak report. */
     fun resourceOf(record: FakeSlf4jLogger.Recorded): Any? = record.keyValues.single { it.key == "resource" }.value
+
+    /**
+     * Asserts that nothing reports a leak to [fake] once every [sentinels] referent has been
+     * collected. Waits for those collections, then drops an unclosed control resource through
+     * [dropUnclosedControl] (which must register under the same settings) and waits for its report.
+     * The control proves reports were flowing while the sentinels were collected, so the absence of
+     * any other report is meaningful rather than a missed GC.
+     */
+    fun assertOnlyControlReported(
+        fake: FakeSlf4jLogger,
+        settings: LeakDetector.Settings,
+        sentinels: List<WeakReference<*>>,
+        dropUnclosedControl: () -> Unit,
+    ) {
+        awaitUntil("the closed resources to be collected") { sentinels.all { it.get() == null } }
+        dropUnclosedControl()
+        awaitUntil("the control leak report") { leakWarnings(fake).isNotEmpty() }
+        assertEquals(1, leakWarnings(fake).size, "only the unclosed control may be reported")
+        assertEquals(0, LeakDetector.liveCount(settings), "nothing registered under these settings may remain")
+    }
 
     /**
      * Applies allocation pressure and re-checks [condition] until it holds. Fails the test, rather
