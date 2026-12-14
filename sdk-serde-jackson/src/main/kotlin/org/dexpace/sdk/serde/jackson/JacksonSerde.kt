@@ -136,6 +136,12 @@ public class JacksonSerde private constructor(
          * default `IGNORE_DUPLICATE_MODULE_REGISTRATIONS`, a mapper that already carries the module
          * is unaffected by the repeat registration.
          *
+         * Jackson consults the most recently registered module first, so when [mapper] does not
+         * already carry [OpenEnumModule], the one registered here takes precedence over any
+         * `OpenEnum` (de)serializer [mapper]'s own modules provide. To customise one open-enum type,
+         * annotate it with `@JsonSerialize` / `@JsonDeserialize(using = ...)`, which Jackson checks
+         * before module handlers, or register the custom module on the returned serde's [mapper].
+         *
          * The caller-owned-stream contract on [Serializer.serialize] / [Deserializer.deserialize]
          * holds regardless of the mapper's `AUTO_CLOSE_TARGET`/`AUTO_CLOSE_SOURCE` settings: the
          * stream overloads drive a per-call generator/parser with auto-close disabled, so the
@@ -157,8 +163,8 @@ public class JacksonSerde private constructor(
                     mapper.copy()
                 } catch (e: IllegalStateException) {
                     // ObjectMapper.copy() throws for a subclass that does not override copy(). Rather than
-                    // fail construction, fall back to the supplied mapper (which we then mutate by registering
-                    // TristateModule), matching the behavior for such mappers before the defensive copy.
+                    // fail construction, fall back to the supplied mapper, which we then mutate by registering
+                    // OpenEnumModule (and TristateModule when requested), as documented above.
                     mapper
                 }
             if (registerTristate) engine.registerModule(TristateModule())

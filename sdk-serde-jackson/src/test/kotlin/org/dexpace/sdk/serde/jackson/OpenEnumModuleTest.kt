@@ -7,11 +7,19 @@
 
 package org.dexpace.sdk.serde.jackson
 
+import com.fasterxml.jackson.core.JsonGenerator
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.deser.DefaultDeserializationContext
+import com.fasterxml.jackson.databind.json.JsonMapper
+import com.fasterxml.jackson.databind.module.SimpleModule
+import com.fasterxml.jackson.databind.ser.std.StdSerializer
 import org.dexpace.sdk.core.serde.DeserializationException
 import org.dexpace.sdk.core.serde.OpenEnum
+import org.dexpace.sdk.core.serde.Tristate
 import org.dexpace.sdk.core.serde.TypeRef
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -69,8 +77,69 @@ class OpenEnumModuleTest {
 
             @JvmStatic fun of(value: String): Strict {
                 require(value != "forbidden") { "forbidden is rejected" }
+                // Kotlin has no checked exceptions, so a factory can throw an IOException undeclared.
+                if (value == "io") throw IOException("io is rejected")
                 return Strict(value)
             }
+        }
+    }
+
+    /** Declares `of(String)` as an instance member, so there is no static factory to call. */
+    class InstanceFactory private constructor(
+        rawValue: String,
+    ) : OpenEnum<Tier.Known, Tier.Value>(rawValue, DESCRIPTOR) {
+        fun of(value: String): InstanceFactory = InstanceFactory(value)
+
+        companion object {
+            private val DESCRIPTOR =
+                Descriptor(Tier.Known.entries, Tier.Value.entries, Tier.Value.UNKNOWN) { it.wireValue }
+        }
+    }
+
+    /** Declares a static `of(String)` whose return type is a supertype, not the type itself. */
+    class WideFactory private constructor(
+        rawValue: String,
+    ) : OpenEnum<Tier.Known, Tier.Value>(rawValue, DESCRIPTOR) {
+        companion object {
+            private val DESCRIPTOR =
+                Descriptor(Tier.Known.entries, Tier.Value.entries, Tier.Value.UNKNOWN) { it.wireValue }
+
+            @JvmStatic fun of(value: String): OpenEnum<*, *> = WideFactory(value)
+        }
+    }
+
+    /**
+     * Its value enum is stale (`BRONZE` mirrors no known variant), so its descriptor fails during
+     * class initialization, which first runs when the codec calls `of`. Touched only by one test.
+     */
+    class Drifted private constructor(
+        rawValue: String,
+    ) : OpenEnum<Tier.Known, Drifted.Value>(rawValue, DESCRIPTOR) {
+        enum class Value {
+            GOLD,
+            SILVER,
+            BRONZE,
+            UNKNOWN,
+        }
+
+        companion object {
+            private val DESCRIPTOR = Descriptor(Tier.Known.entries, Value.entries, Value.UNKNOWN) { it.wireValue }
+
+            @JvmStatic fun of(value: String): Drifted = Drifted(value)
+        }
+    }
+
+    /** A mapper subclass that does not override `copy()`, forcing `JacksonSerde.from`'s fallback. */
+    class UncopyableMapper : ObjectMapper()
+
+    /** A caller-side serializer for [Tier], to observe which handler Jackson picks. */
+    class PrefixedTierSerializer : StdSerializer<Tier>(Tier::class.java) {
+        override fun serialize(
+            value: Tier,
+            gen: JsonGenerator,
+            provider: SerializerProvider,
+        ) {
+            gen.writeString("custom:${value.rawValue}")
         }
     }
 
@@ -84,11 +153,22 @@ class OpenEnumModuleTest {
 
     data class Misdeclared(val kind: CompanionOnly)
 
+    data class WithInstanceFactory(val kind: InstanceFactory)
+
+    data class WithWideFactory(val kind: WideFactory)
+
+    data class Legacy(val tier: Drifted)
+
+    data class TierPatch(val tier: Tristate<Tier> = Tristate.Absent)
+
     private val serde = JacksonSerde.withDefaults()
 
     private fun encode(value: Any): String = serde.serializer.serialize(value)
 
     private fun decodeTier(json: String): Tier = serde.deserializer.deserialize(json, Tier::class.java)
+
+    private fun causeMessages(failure: Throwable): String =
+        generateSequence(failure) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
 
     @Test
     fun `known value encodes as its raw JSON string and decodes back to the known variant`() {
@@ -174,9 +254,55 @@ class OpenEnumModuleTest {
                 serde.deserializer.deserialize("""{"kind":"gold"}""", Misdeclared::class.java)
             }
 
-        val message = generateSequence<Throwable>(failure) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+        val message = causeMessages(failure)
         assertTrue(message.contains(CompanionOnly::class.java.name), message)
         assertTrue(message.contains("of(String)"), message)
+    }
+
+    @Test
+    fun `an instance or wrongly typed of(String) fails as a definition error, top-level and as a field`() {
+        val cases =
+            listOf(
+                InstanceFactory::class.java to WithInstanceFactory::class.java,
+                WideFactory::class.java to WithWideFactory::class.java,
+            )
+        for ((type, holder) in cases) {
+            val topLevel =
+                assertFailsWith<DeserializationException>("top-level ${type.simpleName}") {
+                    serde.deserializer.deserialize("\"gold\"", type)
+                }
+            val asField =
+                assertFailsWith<DeserializationException>("field ${type.simpleName}") {
+                    serde.deserializer.deserialize("""{"kind":"gold"}""", holder)
+                }
+
+            for (failure in listOf(topLevel, asField)) {
+                val message = causeMessages(failure)
+                assertTrue(message.contains(type.name), message)
+                assertTrue(message.contains("of(String)"), message)
+            }
+        }
+    }
+
+    @Test
+    fun `a type failing its own initialization surfaces as a DeserializationException, every time`() {
+        // The first decode runs the static initializer, whose descriptor check throws
+        // (ExceptionInInitializerError); the cause chain carries the descriptor's message.
+        val first =
+            assertFailsWith<DeserializationException> {
+                serde.deserializer.deserialize("\"gold\"", Drifted::class.java)
+            }
+        val firstMessage = causeMessages(first)
+        assertTrue(firstMessage.contains(Drifted::class.java.name), firstMessage)
+        assertTrue(firstMessage.contains("[BRONZE]"), firstMessage)
+
+        // Later decodes find the class unusable (NoClassDefFoundError): still a serde failure.
+        val second =
+            assertFailsWith<DeserializationException> {
+                serde.deserializer.deserialize("""{"tier":"gold"}""", Legacy::class.java)
+            }
+        val secondMessage = causeMessages(second)
+        assertTrue(secondMessage.contains(Drifted::class.java.name), secondMessage)
     }
 
     @Test
@@ -199,6 +325,23 @@ class OpenEnumModuleTest {
     }
 
     @Test
+    fun `factory failures stay serde failures for an IOException cause and with WRAP_EXCEPTIONS off`() {
+        val ioFailure =
+            assertFailsWith<DeserializationException> {
+                serde.deserializer.deserialize("\"io\"", Strict::class.java)
+            }
+        val ioCauses = generateSequence<Throwable>(ioFailure) { it.cause }
+        assertTrue(ioCauses.any { it is IOException && it.message == "io is rejected" }, causeMessages(ioFailure))
+
+        val unwrapping = JsonMapper.builder().disable(DeserializationFeature.WRAP_EXCEPTIONS).build()
+        val failure =
+            assertFailsWith<DeserializationException> {
+                JacksonSerde.from(unwrapping).deserializer.deserialize("\"forbidden\"", Strict::class.java)
+            }
+        assertTrue(causeMessages(failure).contains("forbidden is rejected"), causeMessages(failure))
+    }
+
+    @Test
     fun `serde built from a bare caller mapper registers the module on its copy only`() {
         val bare = ObjectMapper()
         val fromBare = JacksonSerde.from(bare, registerTristate = false)
@@ -206,6 +349,44 @@ class OpenEnumModuleTest {
         assertFalse("OpenEnumModule" in bare.registeredModuleIds, "the caller's mapper must not be mutated")
         assertEquals("\"gold\"", fromBare.serializer.serialize(Tier.GOLD))
         assertEquals(Tier.of("platinum"), fromBare.deserializer.deserialize("\"platinum\"", Tier::class.java))
+    }
+
+    @Test
+    fun `serde built from a mapper subclass without copy() wires open enums on that mapper`() {
+        val uncopyable = UncopyableMapper()
+        val fromUncopyable = JacksonSerde.from(uncopyable, registerTristate = false)
+
+        assertSame(uncopyable, fromUncopyable.mapper, "the documented fallback uses the caller's mapper")
+        assertTrue("OpenEnumModule" in uncopyable.registeredModuleIds, uncopyable.registeredModuleIds.toString())
+        assertEquals("\"gold\"", fromUncopyable.serializer.serialize(Tier.GOLD))
+        assertEquals(Tier.of("platinum"), fromUncopyable.deserializer.deserialize("\"platinum\"", Tier::class.java))
+    }
+
+    @Test
+    fun `the module registered by from takes precedence over a caller module, but not over a later one`() {
+        fun prefixing(): SimpleModule = SimpleModule().addSerializer(Tier::class.java, PrefixedTierSerializer())
+
+        val shadowed = JacksonSerde.from(ObjectMapper().registerModule(prefixing()), registerTristate = false)
+        assertEquals("\"gold\"", shadowed.serializer.serialize(Tier.GOLD))
+
+        val customised = JacksonSerde.withDefaults()
+        customised.mapper.registerModule(prefixing())
+        assertEquals("\"custom:gold\"", customised.serializer.serialize(Tier.GOLD))
+    }
+
+    @Test
+    fun `an open enum composes with Tristate for PATCH fields`() {
+        fun decode(json: String): TierPatch = serde.deserializer.deserialize(json, TierPatch::class.java)
+
+        assertEquals(Tristate.Absent, decode("{}").tier)
+        assertEquals(Tristate.Null, decode("""{"tier":null}""").tier)
+        val present = decode("""{"tier":"platinum"}""").tier
+        assertEquals(Tristate.Present(Tier.of("platinum")), present)
+        assertTrue((present as Tristate.Present).value.isUnknown)
+
+        assertEquals("{}", encode(TierPatch()))
+        assertEquals("""{"tier":null}""", encode(TierPatch(Tristate.Null)))
+        assertEquals("""{"tier":"platinum"}""", encode(TierPatch(present)))
     }
 
     @Test

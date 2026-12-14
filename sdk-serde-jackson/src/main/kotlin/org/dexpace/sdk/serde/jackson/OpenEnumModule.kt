@@ -40,11 +40,12 @@ import java.lang.reflect.Modifier
  *    (number, boolean, object, array) is rejected as a mismatched input, which `JacksonSerde`
  *    surfaces as a `DeserializationException`.
  *
- * The factory is found by reflection once per type: the per-type deserializer holds the resolved
- * method and reports itself cachable, so Jackson's deserializer cache keeps it for the mapper's
- * lifetime. A type without a suitable factory fails as an invalid definition naming the type. The
- * shipped consumer keep-rules retain `of(String)` on every `OpenEnum` subtype so the lookup
- * survives R8/ProGuard shrinking.
+ * The factory is found by reflection and cached per type, not resolved per decode: the per-type
+ * deserializer holds the resolved method and reports itself cachable, so Jackson's deserializer
+ * cache keeps it. A type without a suitable factory fails as an invalid definition naming the type,
+ * and a failure raised by the factory, or by the type's own initialization, surfaces as a mapping
+ * exception chaining it. The shipped consumer keep-rules retain `of(String)` on every `OpenEnum`
+ * subtype so the lookup survives R8/ProGuard shrinking.
  *
  * [JacksonObjectMappers.defaultObjectMapper] and `JacksonSerde.from` register this module; register
  * it yourself only on a mapper the SDK did not build.
@@ -125,7 +126,8 @@ internal class OpenEnumDeserializers internal constructor() : Deserializers.Base
 
 /**
  * Decodes a JSON string into one concrete [OpenEnum] subtype through its resolved [factory]. Jackson
- * caches one instance per subtype per mapper, so the reflective lookup is not repeated per decode.
+ * caches the instance per subtype in the mapper's deserializer cache, so the reflective lookup is not
+ * repeated per decode.
  */
 internal class OpenEnumDeserializer internal constructor(
     type: Class<*>,
@@ -140,12 +142,24 @@ internal class OpenEnumDeserializer internal constructor(
             return ctxt.handleUnexpectedToken(handledType(), p) as OpenEnum<*, *>?
         }
         val raw = p.text
-        return try {
-            factory.invoke(null, raw) as OpenEnum<*, *>?
-        } catch (e: ReflectiveOperationException) {
-            val cause = (e as? InvocationTargetException)?.targetException ?: e
-            ctxt.handleInstantiationProblem(handledType(), raw, cause) as OpenEnum<*, *>?
-        }
+        val cause =
+            try {
+                return factory.invoke(null, raw) as OpenEnum<*, *>?
+            } catch (e: InvocationTargetException) {
+                e.targetException ?: e
+            } catch (e: ReflectiveOperationException) {
+                e
+            } catch (e: LinkageError) {
+                // The first call runs the type's static initializer, which builds its Descriptor; an
+                // inconsistent declaration fails there (ExceptionInInitializerError), and every later
+                // call fails as NoClassDefFoundError. Both are definition problems with this type.
+                (e as? ExceptionInInitializerError)?.cause ?: e
+            }
+        // Wrap before consulting problem handlers, as Jackson's own creators do, so the failure
+        // surfaces as a mapping exception even when the cause is an IOException or WRAP_EXCEPTIONS
+        // is disabled, instead of escaping raw past the serde boundary.
+        val problem = ctxt.instantiationException(handledType(), cause)
+        return ctxt.handleInstantiationProblem(handledType(), raw, problem) as OpenEnum<*, *>?
     }
 
     // One instance per subtype, holding the resolved factory: let Jackson cache it.
