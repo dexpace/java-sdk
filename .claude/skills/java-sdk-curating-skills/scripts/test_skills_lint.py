@@ -609,6 +609,10 @@ class LintTest(unittest.TestCase):
         nested = ('enum class E(val f: () -> Int) {\n    A({ g() }),\n'
                   '    B { override fun toString() = "b" },\n    C;\n'
                   '    val other: Map<String, D> = emptyMap()\n}\n')
+        bodiless = "enum class Empty\nfun main() {\n    Ghost.run()\n}\n"
+        implementing = "enum class Empty : Named\nfun main() { Ghost() }\n"
+        full = ("enum class E @Inject constructor(val f: () -> Int) :\n"
+                "    Named, Comparable<Map<String, Int>>\n{\n    A({ 1 }), B\n}\n")
         cases = [
             ("fun foo()", "foo", True),
             ("fun <T> Foo.bar(x: T)", "bar", True),
@@ -650,6 +654,11 @@ class LintTest(unittest.TestCase):
             (nested, "C", True),
             (nested, "g", False),
             (nested, "D", False),
+            # An enum with no body has no entries: the next body is another declaration's.
+            (bodiless, "Ghost", False),
+            (implementing, "Ghost", False),
+            # A body after a constructor and supertypes, on a line of its own.
+            (full, "B", True),
         ]
         for source, name, want in cases:
             with self.subTest(source=source, name=name):

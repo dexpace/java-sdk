@@ -92,8 +92,17 @@ BEFORE_NAME = rf"(?:{TYPE_PARAMETERS}\s*)?(?:\w+(?:{TYPE_PARAMETERS})?\??\.)*"
 # What ends the name: a word boundary that is no receiver's, so Foo in fun Foo.bar() is not taken
 # for the name, nor List in fun <T> List<T>.top().
 AFTER_NAME = rf"\b(?!(?:{TYPE_PARAMETERS})?\??\.)"
-# An enum class, up to the body whose list of entries enum_entries reads.
+# An enum class, up to its name.
 ENUM = re.compile(r"\benum\s+class\s+\w+")
+# What may stand between an enum class's name and its primary constructor's parameters: any
+# annotations and visibility, then the constructor keyword.
+ENUM_CONSTRUCTOR = re.compile(
+    r"\s*(?:@[\w.:]+\s*)*(?:(?:public|protected|internal|private)\s+)?(?:constructor\s*)?")
+# A supertype: a dotted name with any type arguments.
+SUPERTYPE = rf"[\w.]+(?:{TYPE_PARAMETERS})?"
+# What may stand between an enum class's constructor, if any, and its body: its supertypes, then
+# the brace opening the body. A word not after a colon or a comma starts another declaration.
+ENUM_BODY = re.compile(rf"(?:\s*:\s*{SUPERTYPE}(?:\s*,\s*{SUPERTYPE})*)?\s*\{{")
 # An entry's name: the first word of its item, after any annotation.
 ENTRY = re.compile(r"\s*(?:@[\w.:]+\s*)*([A-Za-z_]\w*)")
 # A requirement's ID, as docs/product-spec.md writes one: RETRY-7, XCUT-3, TRANSPORT-12.
@@ -208,28 +217,43 @@ def bare_code(source: str) -> str:
     return LITERAL_OR_COMMENT.sub(lambda m: m[0][0] * 2 if m[0][0] in "\"'" else " ", source)
 
 
+def enum_body(code: str, at: int) -> int | None:
+    """Return where the body of the enum class whose name ends at index at opens, just after its
+    brace, or None when it has none: its constructor and supertypes may stand before the body,
+    and nothing else, so the body of a declaration after a bodiless enum is not taken for one."""
+    at = ENUM_CONSTRUCTOR.match(code, at).end()
+    if code.startswith("(", at):
+        depth = 0
+        for at in range(at, len(code)):
+            depth += {"(": 1, ")": -1}.get(code[at], 0)
+            if depth == 0:
+                break
+        at += 1
+    body = ENUM_BODY.match(code, at)
+    return body.end() if body else None
+
+
 def enum_entries(code: str) -> set[str]:
     """Return the name of each entry the enum classes in code declare: the first word of each
     comma-separated item opening an enum's body, up to the ";" or "}" closing that list. Brackets
-    are counted, so the constructor before the body, and an entry's arguments or body, hold no
-    entry of their own."""
+    are counted, so an entry's arguments or body hold no entry of their own."""
     names = set()
     for m in ENUM.finditer(code):
-        depth, body, item = 0, False, ""
-        for c in code[m.end():]:
-            if c == "{" and depth == 0 and not body:
-                body = True
-            elif c in "([{":
+        if (start := enum_body(code, m.end())) is None:
+            continue
+        depth, item = 0, ""
+        for c in code[start:]:
+            if c in "([{":
                 depth += 1
             elif c in ")]}" and depth:
                 depth -= 1
-            elif body and depth == 0 and c in ",;}":
+            elif depth == 0 and c in ",;}":
                 if entry := ENTRY.match(item):
                     names.add(entry[1])
                 item = ""
                 if c != ",":
                     break
-            elif body and depth == 0:
+            elif depth == 0:
                 item += c
     return names
 
