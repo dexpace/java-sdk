@@ -139,10 +139,10 @@ function-by-class cells and the mutants planted, killed and judged equivalent, e
   honours, and require the new check to refuse a superset of what the old gate refused.
 - **Why.** A grep for suppression comments missed spellings the linter it replaced honours
   (dexpace/morphic#836).
-- **Probe.** For detekt, take the spellings the pinned detekt-api's `isSuppressedBy` accepts, under
-  `@Suppress` and `@SuppressWarnings`: the rule's id, `all`, `All`, `ALL`, its rule set,
-  `<RuleSet>.<Rule>`, `<RuleSet>:<Rule>`, each alias, each after a `detekt.` or `detekt:` prefix in
-  any case, quoted or raw, in any argument position, and on the enclosing class and file. Plant
-  each on a breach in a module detekt runs on
-  (`CLAUDE.md`'s "Build & Run" names those it skips), beside one bare breach:
-  `./gradlew :<module>:detekt` reports only the bare one, and the new check refuses every plant.
+- **Probe.** Take each spelling the pinned detekt-api's `isSuppressedBy` accepts, under `@Suppress`
+  and `@SuppressWarnings`: the rule's id, `all`, `All`, `ALL`, its rule set, `<RuleSet>.<Rule>`,
+  `<RuleSet>:<Rule>`, each alias, each after a `detekt.` or `detekt:` prefix in any case, quoted or
+  in a raw string, in any argument, on each enclosing declaration and the file. Plant each on a
+  breach in a module detekt runs on (`CLAUDE.md`'s "Build & Run" names those it skips), beside one
+  bare breach: `./gradlew :<module>:detekt` reports only the bare one, and the new check refuses
+  every plant.

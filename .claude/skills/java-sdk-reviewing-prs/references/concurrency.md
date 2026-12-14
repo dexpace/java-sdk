@@ -10,8 +10,9 @@ transports and the async adapters, and the order of steps, callbacks, events and
 1. List each field, collection, cache and resource the change lets two threads reach, with the
    lock, immutability or confinement guarding it. A thread-safety claim in a doc comment or the PR
    body holds only by a concurrent test that fails with the guard removed.
-2. List each lock and monitor the change adds:
-   `git diff "$b"...HEAD | grep -nE '^\+.*(lazy *(\{|\((LazyThreadSafetyMode\.SYNCHRONIZED|[a-z]))|[Ss]ynchronized|withLock|\.(lock|tryLock|lockInterruptibly)\()'`.
+2. List each lock and monitor the change adds, a comment line and a `PUBLICATION` or `NONE` lazy
+   left out:
+   `git diff "$b"...HEAD | grep -nE '^\+.*([^[:alnum:]_]lazy([^[:alnum:]_]|$)|[Ss]ynchronized|withLock|\.(lock|tryLock|lockInterruptibly)\(|\.(read|write) *\{)' | grep -vE 'LazyThreadSafetyMode\.(PUBLICATION|NONE)|^[0-9]+:\+[[:space:]]*(//|\*)'`.
    A `synchronized` block, `@Synchronized` and a `lazy` in its default or `SYNCHRONIZED` mode or on
    a lock object each take a monitor, which pins a virtual thread's carrier where `CLAUDE.md` asks
    for a `ReentrantLock` (#478 lists the default-mode ones at `941cb74`). For each, read the code it

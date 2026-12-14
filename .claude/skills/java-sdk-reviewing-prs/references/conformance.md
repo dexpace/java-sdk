@@ -22,9 +22,9 @@ and meets each external text the requirement names. It loads `java-sdk-verifying
    `grep -noE 'RFC[ -]?[0-9]+|WHATWG|W3C|ISO-[0-9]+|OpenTelemetry|UCUM' docs/product-spec.md` lists
    the external texts the spec names, each on its line. What the SDK sends or reads takes
    `references/conformance.md#wire-rule-through-every-library` and
-   `references/conformance.md#wire-rule-read-back`, telemetry named for an OpenTelemetry
-   convention `references/conformance.md#otel-names-follow-the-convention`, and an auth scheme's
-   handler `references/conformance.md#auth-scheme-input-crossings`.
+   `references/conformance.md#wire-rule-read-back`; telemetry named for an OpenTelemetry
+   convention takes `references/conformance.md#otel-names-follow-the-convention`; and an auth
+   scheme's handler takes `references/conformance.md#auth-scheme-input-crossings`.
 5. A behaviour change amends its requirement as `CLAUDE.md` says. A behaviour the change adds that
    no requirement covers is named in the report, and each sentence the change writes in the spec
    takes `references/claims-and-process.md#normative-sentence-probed`.
@@ -66,7 +66,7 @@ case's result on both trees.
 - **Rule.** A span or instrument named after an OpenTelemetry semantic convention
   (`http.client.request.duration`, an HTTP client span) takes that convention's unit and required
   attributes and sets error status as it says, read against the convention text
-  (`docs/product-spec.md` OBS-32, as #338 amends it).
+  (`docs/product-spec.md` OBS-32 for the metric, as #338 records; no requirement covers spans).
 - **Why.** The duration histogram records `ms` where the convention says seconds (#263); spans
   never record `http.response.status_code` or mark a 4xx or 5xx as an error (#262).
 - **Probe.** At `941cb74`, `git grep -n -A2 'http.client.request.duration' -- 'sdk-core/src/main/*.kt'`
@@ -74,19 +74,19 @@ case's result on both trees.
   `git grep -n -e 'setError(' -e 'setAttribute(' -- '*/src/main/*.kt' | grep -v 'fun set'`
   prints nothing.
 
-## Check an auth scheme at each crossing of its optional inputs, and put its header on a Request
+## Check each crossing of an auth scheme's optional inputs, its header set on a Request
 `auth-scheme-input-crossings`
 
-- **Rule.** A change to a scheme handler
+- **Rule.** A scheme handler change
   (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt`,
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BasicChallengeHandler.kt`, AUTH-14 to
-  AUTH-22 in `docs/product-spec.md`) is read against RFC 7616 or RFC 7617 at each crossing of its
-  optional inputs: `-sess` with and without `qop`; `isProxy` with origin-form, absolute-form and
-  `CONNECT` targets; `charset` with non-ASCII username, realm and password; a credential holding
-  the scheme's delimiter (`:` in a Basic user-id). Each crossing's test sets the emitted header on a
-  `Request`, whose validation a string assertion skips.
-- **Why.** `MD5-sess` without `qop` hashed a `cnonce` it never sent (#288); a `CONNECT` proxy
-  challenge rendered the root path as its `uri` (#290); `José` yielded a header `Request` rejects
-  (#251).
-- **Probe.** At `941cb74`, `DigestChallengeHandler("user", "pw")` given `realm`, `nonce` and
-  `algorithm=MD5-sess` without `qop` returns a header with no `cnonce`.
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BasicChallengeHandler.kt`) is read against
+  RFC 7616 or RFC 7617 and AUTH-14 to AUTH-22 in `docs/product-spec.md` at each crossing of its
+  optional inputs: `-sess` with and without `qop`, and `isProxy` with origin-form, absolute-form
+  and `CONNECT` targets, where #338 records AUTH-16, AUTH-17 and AUTH-22 contradicting RFC 7616;
+  `charset` with non-ASCII username, realm and password; a credential holding the delimiter (a
+  Basic user-id's `:`). Each crossing's test sets the header on a `Request`, whose validation a
+  string assertion skips.
+- **Why.** `MD5-sess` without `qop` hashed a `cnonce` it never sent (#288); a `CONNECT` challenge
+  rendered `/` as its `uri` (#290); `José` yielded a header `Request` rejects (#251).
+- **Probe.** At `941cb74`, `DigestChallengeHandler("user", "pw")` answers a `qop`-less `MD5-sess`
+  challenge with no `cnonce`, and two identical calls differ in `response`.
