@@ -701,37 +701,29 @@ private class BufferedValue(
             }
             is Long -> tokens.writeNumber(value)
             is Short -> tokens.writeNumber(value)
-            else -> tokens.writeNumber(value as? BigInteger ?: p.bigIntegerValue)
+            else -> tokens.writeNumber(p.bigIntegerValue)
         }
         numberCount++
     }
 
     private fun appendFloat(p: JsonParser) {
         val text = p.text
+        // A number the source already holds (from convertValue or a tree, or the Double a lenient token
+        // such as NaN or -INF parsed to) is held as that number; a literal it has not parsed, as its text.
         val held = p.numberValueDeferred
-        if (held is String && text.any { it.isDigit() }) {
-            // A literal the source has not parsed yet: its text is exact.
-            tokens.writeNumber(text, false)
-            hasFloatText = true
-        } else {
-            // A number the source already holds, or a lenient non-numeric token (no digit), whose text
-            // ("-INF") may not parse back and, held as text, would not report isNaN().
-            val number = appendHeldFloat(held, p)
-            if (text != number.toString()) keepLiteral(text)
+        when (held) {
+            is BigDecimal -> tokens.writeNumber(held)
+            is Float -> tokens.writeNumber(held)
+            is Number -> tokens.writeNumber(held.toDouble())
+            else -> {
+                tokens.writeNumber(text, false)
+                hasFloatText = true
+            }
         }
+        // A native number may not spell the wire literal ("-INF", or "1E-7" for an already parsed 0.0000001).
+        if (held is Number && text != held.toString()) keepLiteral(text)
         numberCount++
     }
-
-    /** Appends the float [held] natively, or the parser's own `Double` for anything else; returns it. */
-    private fun appendHeldFloat(
-        held: Any?,
-        p: JsonParser,
-    ): Number =
-        when (held) {
-            is BigDecimal -> held.also { tokens.writeNumber(it) }
-            is Float -> held.also { tokens.writeNumber(it) }
-            else -> (held as? Double ?: p.doubleValue).also { tokens.writeNumber(it) }
-        }
 
     private fun keepLiteral(text: String) {
         val kept = literals ?: HashMap<Int, String>().also { literals = it }
