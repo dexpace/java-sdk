@@ -51,8 +51,9 @@ during initial adoption" and saying to "Tighten incrementally".
 - **Why.** `ccc72c7` moved `DefaultInstrumentationStep`'s metric handles to `PUBLICATION`;
   `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/BodyPublishers.kt`
   still builds its writer executor under a default-mode `by lazy` (#478).
-- **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt'` lists each default-mode
-  `by lazy` in main sources, `BodyPublishers.kt`'s among them at `941cb74`.
+- **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt' ':!*/RetryRecovery.kt'` lists
+  each default-mode `by lazy` in main sources but `RetryRecovery`'s, code #472 may retire: at
+  `941cb74`, `BodyPublishers.kt`'s alone.
 
 ## Keep a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks
 `java-8-modules-on-jdk-8`

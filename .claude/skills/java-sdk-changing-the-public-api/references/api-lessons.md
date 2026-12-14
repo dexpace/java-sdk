@@ -133,21 +133,21 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
 - **Probe.** `grep -n 'Lkotlin/jvm/functions/Function[0-9]' */api/*.api` lists each published
   signature taking or returning one.
 
-## Return collections from published types that reject mutation at run time
+## Keep a published type unchanged by any mutation of a collection it returns
 `collections-reject-mutation-from-java`
 
-- **Rule.** A `List`, `Set` or `Map` a published type exposes is `Collections.unmodifiableList`,
-  `unmodifiableSet` or `unmodifiableMap` over a copy taken when built or per call (`HTTP-5` and
-  `XCUT-15` in `docs/product-spec.md`). Kotlin's read-only type stops neither a Java caller nor a
-  Kotlin cast, and `toList()`, `toMap()`, `ArrayList(…)` and `asList()` can return a mutable
-  `java.util` collection. Until #506 lands, a change's test downcasts each accessor it adds,
-  expecting `UnsupportedOperationException`.
+- **Rule.** A `List`, `Set` or `Map` a published type exposes is a `Collections.unmodifiable*`
+  view of a copy taken when built, or a copy per call (`HTTP-5` and `XCUT-15` in
+  `docs/product-spec.md`). Kotlin's read-only type stops no Java caller or Kotlin cast, and
+  `toList()`, `toMap()`, `ArrayList(…)` and `asList()` can return a mutable `java.util`
+  collection. Until #506 lands, a change's test downcasts and mutates each accessor it adds,
+  expecting `UnsupportedOperationException` or an unchanged owner.
 - **Why.** #201 dropped the wrappers for Kotlin's read-only types, which fail `HTTP-5`'s
   downcast-and-mutate check: `Headers.values` (#253), `ServerSentEvent.data` (#304) and
-  `HttpPipeline.steps` (#281) hand out live backing lists, the last letting `set` swap a built
+  `HttpPipeline.steps` (#281) hand out live backing lists, the last letting `set` swap a
   pipeline's step.
 - **Probe.** `git grep -n -E 'public val [a-zA-Z]+: (List|Set|Map)<.*= .*(toList\(\)|toMap\(\)|ArrayList\(|asList\(\)|toCollection\()' -- '*/src/main/*'`
-  lists properties built mutable. At `941cb74`, a scratch `sdk-core` test's
+  lists properties built mutable. At `941cb74`,
   `(ServerSentEvent(data = listOf("a")).data as MutableList<String>).add("b")` changes the event.
 
 ## Declare a library `api` when its types are in the module's ABI, and drop one only tests use
@@ -165,7 +165,7 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
 - **Probe.** `./gradlew :sdk-serde-jackson:generatePomFileForLibraryPublication`, then
   `grep -rh -A2 --include=pom-default.xml '<artifactId>jackson-module-kotlin' sdk-serde-jackson`
   prints `<scope>runtime</scope>` while
-  `grep -c fasterxml sdk-serde-jackson/api/sdk-serde-jackson.api` prints 15.
+  `grep -c fasterxml sdk-serde-jackson/api/sdk-serde-jackson.api` prints 15 at `941cb74`.
 
 ## Give each public value and operation one public name
 `one-public-name`
@@ -189,7 +189,8 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
   to the full member, which Java sees as a default method; a class member or top-level function
   gets one function with a default argument and `@JvmOverloads`. Never add a companion `@JvmStatic`
   helper taking the receiver, nor, outside an interface, two hand-written functions differing by
-  one argument.
+  one argument, bar the old signature
+  `references/api-lessons.md#added-parameter-moves-default-stub` keeps.
 - **Why.** `Tracer`, `LongCounter` and `DoubleHistogram` carry companion helpers such as
   `Tracer.startSpan(tracer, name)` (#366); the Reactor and Netty adapters declare each of
   `executeMono`, `sendMono`, `executeNetty` and `sendNetty` twice, with and without `options`
