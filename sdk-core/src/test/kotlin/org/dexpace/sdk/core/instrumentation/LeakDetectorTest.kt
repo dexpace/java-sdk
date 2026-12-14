@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.instrumentation
 
+import com.sun.management.ThreadMXBean
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.instrumentation.LeakTesting.assertOnlyControlReported
@@ -21,11 +22,14 @@ import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakDetection
 import org.dexpace.sdk.core.io.BufferedSource
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.slf4j.Logger
+import org.slf4j.MDC
 import org.slf4j.event.Level
+import org.slf4j.spi.MDCAdapter
 import java.lang.management.ManagementFactory
 import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.lang.reflect.Proxy
+import java.net.URL
 import java.net.URLClassLoader
 import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
@@ -40,6 +44,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -60,6 +65,47 @@ class LeakDetectorTest {
             // Settle it first, so a regression cannot leave a stray registration to be reported later.
             tracker?.closed()
             assertNull(tracker)
+        }
+        keepAlive(resource)
+    }
+
+    @Test
+    fun `track allocates nothing while detection is disabled`() {
+        val threads = ManagementFactory.getThreadMXBean() as? ThreadMXBean
+        assumeTrue(
+            threads != null && threads.isThreadAllocatedMemorySupported && threads.isThreadAllocatedMemoryEnabled,
+            "this runtime cannot count per-thread allocations",
+        )
+        val counter = checkNotNull(threads)
+        val self = Thread.currentThread().id
+        val resource = Any()
+        withLeakDetection(null) {
+            var tracked = 0
+            // Warm up the call path and the counter, so class loading and the counter's own first-call
+            // allocations stay out of the measurement.
+            repeat(DISABLED_CALLS) {
+                LeakDetector.track(resource, "Disabled")?.let {
+                    it.closed()
+                    tracked++
+                }
+            }
+            counter.getThreadAllocatedBytes(self)
+            val before = counter.getThreadAllocatedBytes(self)
+            repeat(DISABLED_CALLS) {
+                LeakDetector.track(resource, "Disabled")?.let {
+                    it.closed()
+                    tracked++
+                }
+            }
+            val allocated = counter.getThreadAllocatedBytes(self) - before
+
+            assertEquals(0, tracked, "nothing may be tracked while detection is disabled")
+            // A single allocation per call, even a 16-byte object, would come to over a megabyte here;
+            // the budget only absorbs the measurement's own noise.
+            assertTrue(
+                allocated < DISABLED_ALLOCATION_BUDGET_BYTES,
+                "$DISABLED_CALLS disabled track() calls allocated $allocated bytes",
+            )
         }
         keepAlive(resource)
     }
@@ -125,7 +171,12 @@ class LeakDetectorTest {
         // Closing deregisters and clears the phantom reference, so it can never be enqueued.
         assertEquals(0, LeakDetector.liveCount(settings))
 
-        assertOnlyControlReported(fake, settings, listOf(closedSentinel)) {
+        assertOnlyControlReported(
+            fake,
+            settings,
+            listOf(closedSentinel),
+            isControlReport = { resourceOf(it) == "ControlWidget" },
+        ) {
             registerAndDrop("ControlWidget", settings, close = false)
         }
         assertEquals(listOf<Any?>("ControlWidget"), leakWarnings(fake).map(LeakTesting::resourceOf))
@@ -347,11 +398,8 @@ class LeakDetectorTest {
         assertTrue(reaper.isAlive)
         assertTrue(reaper.isDaemon, "the reaper must never keep the JVM alive")
         assertEquals(LeakDetector.THREAD_NAME, reaper.name)
-        assertSame(
-            LeakDetector::class.java.classLoader,
-            reaper.contextClassLoader,
-            "the reaper must not pin the context class loader of whichever caller registered first",
-        )
+        // Its context class loader is covered by the registry test below: here, the test thread that
+        // created it already ran with sdk-core's own loader, so checking it would prove nothing.
         val reapers = Thread.getAllStackTraces().keys.count { it.name == LeakDetector.THREAD_NAME && it.isAlive }
         assertEquals(1, reapers)
         keepAlive(first, second)
@@ -395,6 +443,59 @@ class LeakDetectorTest {
             pool.shutdownNow()
         }
         keepAlive(resources)
+    }
+
+    @Test
+    fun `a registry's reaper does not keep the first registering caller's context class loader`() {
+        // The stand-in reaper exits at once and leaves nothing parked. It is constructed on this
+        // thread inside the first registration, so it inherits this thread's context class loader
+        // unless the registry replaces it. An exited thread keeps its context class loader, so the
+        // check below still sees what the registry set.
+        val registry = LeakDetector.Registry { _ -> Thread {} }
+        val (_, settings) = recordingSettings()
+        val resource = Any()
+        val caller = Thread.currentThread()
+        val original = caller.contextClassLoader
+        URLClassLoader(arrayOf<URL>(), null).use { foreign ->
+            caller.contextClassLoader = foreign
+            try {
+                assertNotNull(registry.register(resource, "Tccl", settings)).closed()
+            } finally {
+                caller.contextClassLoader = original
+            }
+            val reaper = assertNotNull(registry.reaperThread())
+            assertNotSame(foreign, reaper.contextClassLoader, "the reaper pinned the registering caller's loader")
+            assertSame(LeakDetector::class.java.classLoader, reaper.contextClassLoader)
+        }
+        keepAlive(resource)
+    }
+
+    @Test
+    fun `a registry's reaper does not report with the MDC of the first registering caller`() {
+        val savedAdapter = MDC.getMDCAdapter()
+        // BasicMDCAdapter keeps the MDC in an InheritableThreadLocal, so a thread copies its creator's.
+        installBasicMdcAdapter()
+        try {
+            MDC.put(TRACE_ID, "registering-caller")
+            // A real reaper, created on this thread by the first registration. It has a name of its
+            // own so it never counts as the process-wide reaper, and it stays parked in the test JVM.
+            val registry = LeakDetector.Registry { task -> Thread(task, MDC_REAPER_NAME) }
+            val (fake, settings) = recordingSettings()
+
+            dropUnclosedOn(registry, "MdcWidget", settings)
+            awaitUntil("the leak report") { leakWarnings(fake).isNotEmpty() }
+
+            val report = leakWarnings(fake).single()
+            assertSame(registry.reaperThread(), report.thread)
+            // The settings' logger folds an allow-listed trace.id from the MDC into every event.
+            assertTrue(
+                report.keyValues.none { it.key == TRACE_ID },
+                "the report carried the registering caller's MDC: ${report.keyValues}",
+            )
+        } finally {
+            MDC.clear()
+            restoreMdcAdapter(savedAdapter)
+        }
     }
 
     @Test
@@ -526,6 +627,23 @@ class LeakDetectorTest {
         return WeakReference(resource)
     }
 
+    /** Like [registerAndDrop], unclosed, but on [registry] rather than the process-wide one. */
+    private fun dropUnclosedOn(
+        registry: LeakDetector.Registry,
+        description: String,
+        settings: LeakDetector.Settings,
+    ): WeakReference<Any> {
+        val resource = Any()
+        assertNotNull(registry.register(resource, description, settings))
+        return WeakReference(resource)
+    }
+
+    private fun restoreMdcAdapter(adapter: MDCAdapter?) {
+        val field = MDC::class.java.getDeclaredField("MDC_ADAPTER")
+        field.isAccessible = true
+        field.set(null, adapter)
+    }
+
     /** Whether [thread] is blocked waiting inside `ReferenceQueue.remove`, where the reaper idles. */
     private fun parkedInRemove(thread: Thread): Boolean =
         thread.state == Thread.State.WAITING &&
@@ -591,5 +709,9 @@ class LeakDetectorTest {
         const val IDLE_PROBE_MILLIS = 200L
         const val NANOS_PER_MILLI = 1_000_000L
         const val ISOLATED_PREFIX = "org.dexpace.sdk.core."
+        const val DISABLED_CALLS = 100_000
+        const val DISABLED_ALLOCATION_BUDGET_BYTES = 64 * 1024L
+        const val TRACE_ID = "trace.id"
+        const val MDC_REAPER_NAME = "leak-test-mdc-reaper"
     }
 }

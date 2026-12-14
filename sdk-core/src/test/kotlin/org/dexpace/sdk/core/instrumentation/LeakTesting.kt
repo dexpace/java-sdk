@@ -34,6 +34,7 @@ internal object LeakTesting {
     private const val POLL_MILLIS = 10L
     private const val PRESSURE_CHUNK_BYTES = 64 * 1024
     private const val PRESSURE_CHUNKS_PER_ROUND = 256
+    private const val SETTLE_ROUNDS = 5
 
     // Volatile so the JIT cannot elide the pressure allocations as dead stores.
     @Volatile
@@ -130,23 +131,47 @@ internal object LeakTesting {
     fun resourceOf(record: FakeSlf4jLogger.Recorded): Any? = record.keyValues.single { it.key == "resource" }.value
 
     /**
-     * Asserts that nothing reports a leak to [fake] once every [sentinels] referent has been
-     * collected. Waits for those collections, then drops an unclosed control resource through
-     * [dropUnclosedControl] (which must register under the same settings) and waits for its report.
-     * The control proves reports were flowing while the sentinels were collected, so the absence of
-     * any other report is meaningful rather than a missed GC.
+     * Asserts that nothing but an unclosed control resource reports a leak to [fake] once every
+     * [sentinels] referent has been collected. Waits for those collections, then drops the control
+     * through [dropUnclosedControl], which must register it under [settings] and return a weak
+     * reference to it. The control proves reports were flowing while the sentinels were collected,
+     * so the absence of any other report is meaningful rather than a missed GC.
+     *
+     * The wait ends only once the control is collected, the reaper has dequeued every tracker
+     * registered under [settings], and a report matching [isControlReport] has arrived. A closed
+     * resource that was wrongly left registered stays in that live count until the reaper reports
+     * it, so it cannot slip in after the assertion. The reaper removes a tracker just before
+     * logging its report, so a final [settle] lets such a report land before the count is checked.
      */
     fun assertOnlyControlReported(
         fake: FakeSlf4jLogger,
         settings: LeakDetector.Settings,
         sentinels: List<WeakReference<*>>,
-        dropUnclosedControl: () -> Unit,
+        isControlReport: (FakeSlf4jLogger.Recorded) -> Boolean = { true },
+        dropUnclosedControl: () -> WeakReference<*>,
     ) {
         awaitUntil("the closed resources to be collected") { sentinels.all { it.get() == null } }
-        dropUnclosedControl()
-        awaitUntil("the control leak report") { leakWarnings(fake).isNotEmpty() }
+        val control = dropUnclosedControl()
+        awaitUntil("the control leak report") {
+            control.get() == null &&
+                LeakDetector.liveCount(settings) == 0 &&
+                leakWarnings(fake).any(isControlReport)
+        }
+        settle()
         assertEquals(1, leakWarnings(fake).size, "only the unclosed control may be reported")
         assertEquals(0, LeakDetector.liveCount(settings), "nothing registered under these settings may remain")
+    }
+
+    /**
+     * Runs a few more pressure rounds after a wait has succeeded, so a report whose tracker the
+     * reaper already removed from the live set, but has not yet logged, lands before a test asserts
+     * the exact number of reports.
+     */
+    fun settle() {
+        repeat(SETTLE_ROUNDS) {
+            allocatePressure()
+            Thread.sleep(POLL_MILLIS)
+        }
     }
 
     /**

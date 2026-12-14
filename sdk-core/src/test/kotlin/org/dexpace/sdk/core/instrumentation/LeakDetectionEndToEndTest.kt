@@ -24,6 +24,7 @@ import org.dexpace.sdk.core.instrumentation.LeakTesting.hermeticConfig
 import org.dexpace.sdk.core.instrumentation.LeakTesting.keepAlive
 import org.dexpace.sdk.core.instrumentation.LeakTesting.leakWarnings
 import org.dexpace.sdk.core.instrumentation.LeakTesting.recordingSettings
+import org.dexpace.sdk.core.instrumentation.LeakTesting.settle
 import org.dexpace.sdk.core.instrumentation.LeakTesting.trackerOf
 import org.dexpace.sdk.core.instrumentation.LeakTesting.withGlobalConfiguration
 import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakDetection
@@ -70,6 +71,8 @@ class LeakDetectionEndToEndTest {
         withLeakDetection(settings) { createBody(close = false) }
 
         awaitUntil("the ResponseBody leak report") { leakWarnings(fake).isNotEmpty() }
+        // Give a second report, were there one, time to land before counting.
+        settle()
         assertEquals(listOf<Any?>("ResponseBody"), leakWarnings(fake).map(LeakTesting::resourceOf))
         // Deregistered by the reaper, so no second report can follow.
         assertEquals(0, LeakDetector.liveCount(settings))
@@ -255,9 +258,24 @@ class LeakDetectionEndToEndTest {
         withLeakDetection(settings) { openStream(consume = false) }
 
         awaitUntil("both leak reports") { leakWarnings(fake).size >= 2 }
+        settle()
         assertEquals(setOf<Any?>("SseStream", "ResponseBody"), leakWarnings(fake).map(LeakTesting::resourceOf).toSet())
         assertEquals(2, leakWarnings(fake).size)
         assertEquals(0, LeakDetector.liveCount(settings))
+    }
+
+    @Test
+    fun `an SseStream dropped after its response was closed directly is reported on its own`() {
+        val (fake, settings) = recordingSettings()
+
+        // The documented caveat: closing the response settles the body, not the stream over it.
+        withLeakDetection(settings) { dropStreamOverClosedBody() }
+
+        awaitUntil("the SseStream leak report") {
+            LeakDetector.liveCount(settings) == 0 && leakWarnings(fake).isNotEmpty()
+        }
+        settle()
+        assertEquals(listOf<Any?>("SseStream"), leakWarnings(fake).map(LeakTesting::resourceOf))
     }
 
     @Test
@@ -343,9 +361,18 @@ class LeakDetectionEndToEndTest {
         ResponseBody.create(Io.provider.source(stream))
     }
 
-    /** Drops an unclosed control body registered under [settings]; [assertOnlyControlReported] awaits its report. */
-    private fun dropUnclosedBody(settings: LeakDetector.Settings) {
+    /**
+     * Drops an unclosed control body registered under [settings] and returns a weak sentinel for it;
+     * [assertOnlyControlReported] awaits its report.
+     */
+    private fun dropUnclosedBody(settings: LeakDetector.Settings): WeakReference<ResponseBody> =
         withLeakDetection(settings) { createBody(close = false) }
+
+    /** Opens a stream over a fresh body, closes only the body, and drops the stream unclosed. */
+    private fun dropStreamOverClosedBody() {
+        val body = ResponseBody.create(Io.provider.source("data: a\n\n".toByteArray()))
+        SseStream.from(body.source(), body)
+        body.close()
     }
 
     /**

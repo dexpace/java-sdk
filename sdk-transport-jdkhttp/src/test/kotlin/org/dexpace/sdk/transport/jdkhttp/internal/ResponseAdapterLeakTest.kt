@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.testing.withProvider
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.net.URL
@@ -96,6 +97,41 @@ class ResponseAdapterLeakTest {
         assertTrue(ex is IllegalStateException, "the injected failure must propagate, got ${ex::class}")
         assertEquals(1, sourceCloses.get(), "the SDK body's own close must run, releasing its source")
         assertTrue(closed.get(), "the response InputStream must end up closed")
+    }
+
+    @Test
+    fun `adapt keeps the original failure and still closes the stream when the SDK body's close throws`() {
+        // The SDK body's close fails before it reaches the stream, so only the adapter's own native
+        // close in its `finally` can release the stream.
+        val closeFailure = IOException("close failed")
+        val sourceCloses = AtomicInteger()
+        val failingSourceClose =
+            object : IoProvider by OkioIoProvider {
+                override fun source(input: InputStream): BufferedSource {
+                    val delegate = OkioIoProvider.source(input)
+                    return object : BufferedSource by delegate {
+                        override fun close() {
+                            sourceCloses.incrementAndGet()
+                            throw closeFailure
+                        }
+                    }
+                }
+            }
+        val closed = AtomicBoolean(false)
+        val response = ThrowingVersionResponse(code = 200, bodyStream = TrackingInputStream(ByteArray(0), closed))
+
+        val ex =
+            withProvider(failingSourceClose) {
+                assertFails { ResponseAdapter(logger).adapt(simpleRequest(), response) }
+            }
+
+        assertTrue(ex is IllegalStateException, "the original failure must propagate, got ${ex::class}")
+        assertEquals(1, sourceCloses.get(), "the SDK body's own close must have run")
+        assertTrue(
+            ex.suppressed.any { it === closeFailure },
+            "the body's close failure must ride along as suppressed, got ${ex.suppressed.toList()}",
+        )
+        assertTrue(closed.get(), "the native close must still release the stream after the body's close failed")
     }
 
     @Test
