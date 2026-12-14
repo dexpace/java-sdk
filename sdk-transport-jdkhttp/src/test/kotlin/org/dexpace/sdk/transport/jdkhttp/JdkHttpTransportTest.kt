@@ -1415,7 +1415,10 @@ class JdkHttpTransportTest {
         // transport-failure type, promptly, on sync and async — not let the JDK finish the chunked
         // body and return the queued 200 for a truncated upload. As there, the helper-thread trigger
         // is a known false failure of a valid body (#481 replaces the pipe and this trigger); what this
-        // pins is that a channel failure fails the send, not that such a body must fail.
+        // pins is that a channel failure fails the send, not that such a body must fail. Until then,
+        // this test and subscriptionStreamRestoresTheReaderInterruptFlag (the conformance text's
+        // reader-interrupt trigger, at stream level) together stand in for TRANSPORT-18's
+        // channel-failure check.
         for (async in listOf(false, true)) {
             val proceed = CountDownLatch(1)
             server.enqueue(MockResponse.Builder().code(200).build())
@@ -1800,13 +1803,18 @@ class JdkHttpTransportTest {
         // cancel/interrupt the writer. (The JDK closes it at end-of-stream; a subscription the JDK
         // cancels without closing the stream is not yet covered, see #328.) We open one
         // subscription's stream via the test seam, let the writer fill the pipe and park in
-        // write(), then close the stream and assert the writer is released.
+        // write(), then close the stream and assert the writer is released. The stream is closed
+        // only once the body is running: a close that cancels the writer before a pool thread has
+        // started it leaves the body never invoked (correctly: nothing is stranded), so there would
+        // be no running body to release and the release check would fail spuriously.
+        val writerEntered = CountDownLatch(1)
         val writerExited = CountDownLatch(1)
         val bytes = randomBytes(512 * 1024, seed = 99L)
         val body =
-            LatchedReplayableBody(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM, writerExited)
+            LatchedReplayableBody(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM, writerEntered, writerExited)
 
         val stream = BodyPublishers.openSubscriptionStreamForTest(body)
+        assertTrue(writerEntered.await(5, TimeUnit.SECONDS), "the writer must be running before the stream is closed")
         // Give the writer time to fill the 8 KiB pipe and park in PipedOutputStream.write.
         Thread.sleep(200)
         assertEquals(1L, writerExited.count, "writer should still be parked, not yet exited")
@@ -2402,12 +2410,14 @@ class JdkHttpTransportTest {
     }
 
     /**
-     * Replayable body that trips [exited] when its [writeTo] returns or aborts — used to detect
-     * that an abandoned-subscription writer was actually unblocked rather than left parked.
+     * Replayable body that trips [entered] when its [writeTo] starts and [exited] when it returns or
+     * aborts — used to detect that an abandoned-subscription writer was actually unblocked rather
+     * than left parked.
      */
     private class LatchedReplayableBody(
         private val bytes: ByteArray,
         private val mediaType: MediaType,
+        private val entered: CountDownLatch,
         private val exited: CountDownLatch,
     ) : RequestBody() {
         override fun mediaType(): MediaType = mediaType
@@ -2417,6 +2427,7 @@ class JdkHttpTransportTest {
         override fun isReplayable(): Boolean = true
 
         override fun writeTo(sink: BufferedSink) {
+            entered.countDown()
             try {
                 sink.write(bytes)
                 sink.flush()
@@ -2601,7 +2612,8 @@ class JdkHttpTransportTest {
             val os = sink.outputStream()
             os.write(bytes)
             os.close()
-            proceed.await(5, TimeUnit.SECONDS)
+            // Generous: every test releases it in a finally, so a passing run never waits this long.
+            proceed.await(30, TimeUnit.SECONDS)
             throw IOException("boom")
         }
     }
@@ -2663,7 +2675,8 @@ class JdkHttpTransportTest {
                 sink.flush()
                 offset += n
             }
-            proceed?.await(5, TimeUnit.SECONDS)
+            // Generous: every test releases it in a finally, so a passing run never waits this long.
+            proceed?.await(30, TimeUnit.SECONDS)
             failure?.let { throw it }
         }
     }
