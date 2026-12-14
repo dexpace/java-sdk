@@ -134,20 +134,19 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
   signature taking or returning one.
 
 ## Keep a published type unchanged by any mutation of a collection it returns
-`collections-reject-mutation-from-java`
+`returned-collections-leave-the-owner-unchanged`
 
 - **Rule.** A `List`, `Set` or `Map` a published type exposes is a `Collections.unmodifiable*`
-  view of a copy taken when built, or a copy per call (`HTTP-5` and `XCUT-15` in
-  `docs/product-spec.md`). Kotlin's read-only type stops no Java caller or Kotlin cast, and
-  `toList()`, `toMap()`, `ArrayList(…)` and `asList()` can return a mutable `java.util`
-  collection. Until #506 lands, a change's test downcasts and mutates each accessor it adds,
-  expecting `UnsupportedOperationException` or an unchanged owner.
-- **Why.** #201 dropped the wrappers for Kotlin's read-only types, which fail `HTTP-5`'s
+  view of a build-time copy, or a copy per call (`HTTP-5` and `XCUT-15` in
+  `docs/product-spec.md`). Kotlin's read-only type stops no Java caller or cast, and `toList()`,
+  `toMap()`, `ArrayList(…)` and `asList()` can return a mutable `java.util` collection. Until #506
+  lands, a change's test downcasts and mutates each accessor it adds, expecting
+  `UnsupportedOperationException` or an unchanged owner.
+- **Why.** #201 dropped the wrappers for Kotlin's read-only types, failing `HTTP-5`'s
   downcast-and-mutate check: `Headers.values` (#253), `ServerSentEvent.data` (#304) and
-  `HttpPipeline.steps` (#281) hand out live backing lists, the last letting `set` swap a
-  pipeline's step.
-- **Probe.** `git grep -n -E 'public val [a-zA-Z]+: (List|Set|Map)<.*= .*(toList\(\)|toMap\(\)|ArrayList\(|asList\(\)|toCollection\()' -- '*/src/main/*'`
-  lists properties built mutable. At `941cb74`,
+  `HttpPipeline.steps` (#281) hand out live backing lists, the last letting `set` swap a step.
+- **Probe.** `git grep -n -E 'public val [a-zA-Z]+: (List|Set|Map)<[^=]*> = .*(toList\(\)|toMap\(\)|ArrayList\(|asList\(\)|toCollection\()' -- '*/src/main/*'`
+  lists properties built mutable. At `941cb74`, a scratch `sdk-core` test's
   `(ServerSentEvent(data = listOf("a")).data as MutableList<String>).add("b")` changes the event.
 
 ## Declare a library `api` when its types are in the module's ABI, and drop one only tests use
