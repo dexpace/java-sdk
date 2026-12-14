@@ -83,6 +83,12 @@ class OpenEnumTest {
         UNKNOWN,
     }
 
+    /** A value enum with only the mirrors and no separate sentinel, as if the author forgot it. */
+    private enum class NoSentinel {
+        A,
+        B,
+    }
+
     /** A value enum carrying a second sentinel-like constant. */
     private enum class TwoSentinels {
         A,
@@ -184,7 +190,8 @@ class OpenEnumTest {
             assertFailsWith<IllegalArgumentException> {
                 OpenEnum.Descriptor(Known.entries, Value.entries, Value.UNKNOWN) { "same" }
             }
-        assertTrue(failure.message!!.contains("same"), failure.message)
+        assertTrue(failure.message!!.contains("A and B"), failure.message)
+        assertTrue(failure.message!!.contains("\"same\""), failure.message)
     }
 
     @Test
@@ -198,9 +205,26 @@ class OpenEnumTest {
 
     @Test
     fun `descriptor rejects an unknown sentinel that mirrors a known variant`() {
-        assertFailsWith<IllegalArgumentException> {
-            OpenEnum.Descriptor(Known.entries, Value.entries, Value.A) { it.wireValue }
-        }
+        // No separate sentinel exists, so every other check passes: only the mirror check can
+        // stop A from doubling as the sentinel and an unknown string classifying as A.
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                OpenEnum.Descriptor(Known.entries, NoSentinel.entries, NoSentinel.A) { it.wireValue }
+            }
+        assertTrue(failure.message!!.contains("sentinel A"), failure.message)
+        assertTrue(failure.message!!.contains("mirrors a known variant"), failure.message)
+    }
+
+    @Test
+    fun `a sentinel mirroring a known variant is reported ahead of the stray value constant it leaves`() {
+        // Here the real sentinel UNKNOWN is left mirroring nothing, so the stray check would also
+        // reject the input; the mirror check runs first and names the actual mistake.
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                OpenEnum.Descriptor(Known.entries, Value.entries, Value.A) { it.wireValue }
+            }
+        assertTrue(failure.message!!.contains("sentinel A"), failure.message)
+        assertTrue(failure.message!!.contains("mirrors a known variant"), failure.message)
     }
 
     @Test
