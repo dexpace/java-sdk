@@ -146,7 +146,8 @@ public class JacksonSerde private constructor(
          *
          * [JsonFieldModule] is always registered: [org.dexpace.sdk.core.serde.JsonField] and
          * [org.dexpace.sdk.core.serde.RawJson] have no other Jackson wiring, and registering it again
-         * on a mapper that already has it is a no-op.
+         * on a mapper that already has it is harmless (a no-op under Jackson's default duplicate-module
+         * handling).
          *
          * The caller-owned-stream contract on [Serializer.serialize] / [Deserializer.deserialize]
          * holds regardless of the mapper's `AUTO_CLOSE_TARGET`/`AUTO_CLOSE_SOURCE` settings: the

@@ -11,11 +11,14 @@ import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonFormat
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
+import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
+import com.fasterxml.jackson.annotation.Nulls
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.StreamReadConstraints
@@ -31,15 +34,19 @@ import com.fasterxml.jackson.databind.exc.InvalidDefinitionException
 import com.fasterxml.jackson.databind.exc.MismatchedInputException
 import com.fasterxml.jackson.databind.json.JsonMapper
 import com.fasterxml.jackson.databind.module.SimpleModule
+import com.fasterxml.jackson.databind.util.TokenBuffer
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import org.dexpace.sdk.core.serde.JsonField
 import org.dexpace.sdk.core.serde.RawJson
 import java.math.BigDecimal
+import java.math.BigInteger
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -126,6 +133,43 @@ class JsonFieldModuleTest {
     @JsonPropertyOrder("a", "b")
     data class Row(val a: JsonField<String> = JsonField.Missing, val b: JsonField<String> = JsonField.Missing)
 
+    data class DoubleHolder(val d: JsonField<Double> = JsonField.Missing)
+
+    data class FloatHolder(val f: JsonField<Float> = JsonField.Missing)
+
+    data class BigIntegerHolder(val b: JsonField<BigInteger> = JsonField.Missing)
+
+    data class Event(val t: JsonField<Instant> = JsonField.Missing, val other: String? = null)
+
+    data class NodeBean(val node: JsonNode)
+
+    data class Shelter(val pets: JsonField<List<JsonField<Animal>>> = JsonField.Missing)
+
+    data class Kennel(val byName: JsonField<Map<String, JsonField<Animal>>> = JsonField.Missing)
+
+    data class Litters(val litters: JsonField<List<JsonField<List<Dog>>>> = JsonField.Missing)
+
+    enum class Color { RED, GREEN }
+
+    data class Paint(val color: JsonField<Color> = JsonField.Missing)
+
+    data class Labels(val labels: Map<String, JsonField<String>> = emptyMap())
+
+    data class SparseLabels(
+        @get:JsonInclude(content = JsonInclude.Include.NON_EMPTY)
+        val labels: Map<String, JsonField<String>> = emptyMap(),
+    )
+
+    data class NullsAsEmpty(
+        @param:JsonSetter(nulls = Nulls.AS_EMPTY) val x: JsonField<String> = JsonField.Missing,
+    )
+
+    data class Mixed(
+        val a: JsonField<String> = JsonField.Missing,
+        val pet: JsonField<Animal> = JsonField.Missing,
+        val n: JsonField<Double> = JsonField.Missing,
+    )
+
     private val mapper: ObjectMapper = JacksonObjectMappers.defaultObjectMapper()
 
     // ----- decoding the four states -----
@@ -156,6 +200,59 @@ class JsonFieldModuleTest {
     fun `an integer that overflows the declared type is captured as Raw`() {
         val decoded = mapper.readValue<IntHolder>("""{"n":99999999999}""")
         assertEquals(JsonField.Raw(RawJson.Num.of("99999999999")), decoded.n)
+    }
+
+    @Test
+    fun `a float that overflows the declared type is captured as Raw and re-emitted verbatim`() {
+        for (literal in listOf("1e400", "-1e400", "1" + "0".repeat(400))) {
+            val json = """{"d":$literal}"""
+            val parsed: DoubleHolder = mapper.readValue(json)
+            assertEquals(JsonField.Raw(RawJson.Num.of(literal)), parsed.d, "decoding $literal")
+            assertEquals(json, mapper.writeValueAsString(parsed), "re-encoding $literal")
+        }
+        val float: FloatHolder = mapper.readValue("""{"f":1e39}""")
+        assertEquals(JsonField.Raw(RawJson.Num.of("1e39")), float.f)
+        assertEquals("""{"f":1e39}""", mapper.writeValueAsString(float))
+        // Underflow is ordinary rounding, and a quoted "Infinity" is a string Jackson coerces on purpose.
+        assertEquals(JsonField.Known(0.0), mapper.readValue<DoubleHolder>("""{"d":1e-400}""").d)
+        val quoted: DoubleHolder = mapper.readValue("""{"d":"Infinity"}""")
+        assertEquals(JsonField.Known(Double.POSITIVE_INFINITY), quoted.d)
+        assertEquals("""{"d":"Infinity"}""", mapper.writeValueAsString(quoted))
+    }
+
+    @Test
+    fun `a value-level JDK failure is captured as Raw without failing the document`() {
+        val event: Event = mapper.readValue("""{"t":1e20,"other":"x"}""")
+        assertEquals(JsonField.Raw(RawJson.Num.of("1e20")), event.t)
+        assertEquals("x", event.other)
+
+        for (literal in listOf("1e9999999999", "1e-9999999999")) {
+            val json = """{"d":$literal}"""
+            val parsed: DecimalHolder = mapper.readValue(json)
+            assertEquals(JsonField.Raw(RawJson.Num.of(literal)), parsed.d, "decoding $literal")
+            assertEquals(json, mapper.writeValueAsString(parsed), "re-encoding $literal")
+        }
+
+        // A bare mapper accepts float-to-integer coercion, so the BigInteger bind reaches the BigDecimal parse.
+        val bare = JsonMapper.builder().addModule(KotlinModule.Builder().build()).addModule(JsonFieldModule()).build()
+        assertEquals(
+            JsonField.Raw(RawJson.Num.of("1e9999999999")),
+            bare.readValue<BigIntegerHolder>("""{"b":1e9999999999}""").b,
+        )
+        assertEquals(JsonField.Known(BigInteger("100")), bare.readValue<BigIntegerHolder>("""{"b":1e2}""").b)
+    }
+
+    @Test
+    fun `an unknown enum constant is captured as Raw and re-emitted verbatim`() {
+        val json = """{"color":"PURPLE"}"""
+        val parsed: Paint = mapper.readValue(json)
+        assertEquals(JsonField.Raw(RawJson.Str("PURPLE")), parsed.color)
+        assertEquals(json, mapper.writeValueAsString(parsed))
+        assertEquals(JsonField.Known(Color.RED), mapper.readValue<Paint>("""{"color":"RED"}""").color)
+
+        val lenient =
+            JacksonObjectMappers.defaultObjectMapper().enable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_AS_NULL)
+        assertEquals(JsonField.Raw(RawJson.Str("PURPLE")), lenient.readValue<Paint>(json).color)
     }
 
     @Test
@@ -214,6 +311,46 @@ class JsonFieldModuleTest {
         )
     }
 
+    @Test
+    fun `integers inside a Known value bind to the same types as a plain property`() {
+        for (literal in listOf("5", "-7", "1000000000", "9000000000000000000", "123456789012345678901234567890")) {
+            val json = """{"a":$literal,"b":[$literal]}"""
+            val plainMap: Map<String, Any> = mapper.readValue(json)
+            val fieldMap = mapper.readValue<JsonField<Map<String, Any>>>(json)
+            assertEquals(JsonField.Known(plainMap), fieldMap, "map with $literal")
+            assertEquals(plainMap["a"]?.javaClass, fieldMap.getOrNull()?.get("a")?.javaClass, "map with $literal")
+
+            val plainList: List<Any> = mapper.readValue("[$literal]")
+            val fieldList = mapper.readValue<JsonField<List<Any>>>("[$literal]")
+            assertEquals(JsonField.Known(plainList), fieldList, "list with $literal")
+            assertEquals(plainList[0].javaClass, fieldList.getOrNull()?.get(0)?.javaClass, "list with $literal")
+
+            val plainNumber: Number = mapper.readValue(literal)
+            assertEquals(JsonField.Known(plainNumber), mapper.readValue<JsonField<Number>>(literal), literal)
+        }
+    }
+
+    @Test
+    fun `a JsonNode inside a Known value matches the tree a plain read builds`() {
+        val json = """{"a":5,"b":[1000000000,9000000000000000000,123456789012345678901234567890,1.10,1e400]}"""
+        val field = mapper.readValue<JsonField<JsonNode>>(json)
+        assertEquals(JsonField.Known(mapper.readTree(json)), field)
+        assertTrue(field.getOrNull()!!["a"].isInt)
+        // Negative zero is buffered as its text so a Raw rebuild keeps the sign; a bind still sees zero.
+        assertEquals(0, mapper.readValue<JsonField<JsonNode>>("""{"c":-0}""").getOrNull()!!["c"].intValue())
+
+        val nested = mapper.readValue<JsonField<NodeBean>>("""{"node":{"a":5}}""")
+        assertEquals(mapper.readTree("""{"a":5}"""), nested.getOrNull()?.node)
+    }
+
+    @Test
+    fun `negative zero survives inside a Raw container`() {
+        val json = """{"m":{"a":-0,"b":"x"}}"""
+        val parsed = mapper.readValue<Map<String, JsonField<Map<String, Int>>>>(json)
+        assertTrue(parsed.getValue("m").isRaw)
+        assertEquals(json, mapper.writeValueAsString(parsed))
+    }
+
     // ----- creator-bound models -----
 
     @Test
@@ -258,6 +395,24 @@ class JsonFieldModuleTest {
     }
 
     @Test
+    fun `a nested JsonField keeps its own element type and type ids`() {
+        val shelter = Shelter(JsonField.known(listOf(JsonField.known(Dog("rex")), JsonField.known(Cat(9)))))
+        val shelterJson = mapper.writeValueAsString(shelter)
+        assertEquals("""{"pets":[{"type":"dog","name":"rex"},{"type":"cat","lives":9}]}""", shelterJson)
+        assertEquals(shelter, mapper.readValue<Shelter>(shelterJson))
+
+        val kennel = Kennel(JsonField.known(mapOf("a" to JsonField.known(Cat(3)), "b" to JsonField.Null)))
+        val kennelJson = mapper.writeValueAsString(kennel)
+        assertEquals("""{"byName":{"a":{"type":"cat","lives":3},"b":null}}""", kennelJson)
+        assertEquals(kennel, mapper.readValue<Kennel>(kennelJson))
+
+        val litters = Litters(JsonField.known(listOf(JsonField.known(listOf(Dog("a"), Dog("b"))))))
+        val littersJson = mapper.writeValueAsString(litters)
+        assertEquals("""{"litters":[[{"type":"dog","name":"a"},{"type":"dog","name":"b"}]]}""", littersJson)
+        assertEquals(litters, mapper.readValue<Litters>(littersJson))
+    }
+
+    @Test
     fun `an unknown subtype is captured as Raw and re-emitted verbatim`() {
         val json = """{"pet":{"type":"bird","wings":2}}"""
         val parsed: Zoo = mapper.readValue(json)
@@ -275,6 +430,13 @@ class JsonFieldModuleTest {
     @Test
     fun `a property JsonFormat applies to the Known value`() {
         assertEquals("""{"id":"5"}""", mapper.writeValueAsString(Formatted(JsonField.known(5L))))
+    }
+
+    @Test
+    fun `a property JsonFormat does not relax strict coercion on read, so the formatted value reads back as Raw`() {
+        val parsed: Formatted = mapper.readValue("""{"id":"5"}""")
+        assertEquals(JsonField.Raw(RawJson.Str("5")), parsed.id)
+        assertEquals("""{"id":"5"}""", mapper.writeValueAsString(parsed))
     }
 
     @Test
@@ -317,6 +479,19 @@ class JsonFieldModuleTest {
             val json = mapper.writeValueAsString(Holder(state))
             assertEquals(Holder(state), mapper.readValue<Holder>(json), "round-trip of $state via $json")
         }
+    }
+
+    @Test
+    fun `Missing map values write null unless content inclusion omits empty values`() {
+        val labels = mapOf("a" to JsonField.Missing, "b" to JsonField.known("x"), "c" to JsonField.Null)
+        assertEquals("""{"labels":{"a":null,"b":"x","c":null}}""", mapper.writeValueAsString(Labels(labels)))
+        assertEquals("""{"labels":{"b":"x","c":null}}""", mapper.writeValueAsString(SparseLabels(labels)))
+    }
+
+    @Test
+    fun `nulls AS_EMPTY decodes an explicit null to Missing`() {
+        assertSame(JsonField.Missing, mapper.readValue<NullsAsEmpty>("""{"x":null}""").x)
+        assertEquals(JsonField.Known("v"), mapper.readValue<NullsAsEmpty>("""{"x":"v"}""").x)
     }
 
     @Test
@@ -448,17 +623,45 @@ class JsonFieldModuleTest {
     fun `RawJson numbers keep their integral or decimal type through a TokenBuffer`() {
         assertEquals(5, mapper.convertValue(RawJson.Num.of("5"), Int::class.java))
         assertEquals(BigDecimal("1.10"), mapper.convertValue(RawJson.Num.of("1.10"), BigDecimal::class.java))
-        val obj = RawJson.Obj.of(mapOf("n" to RawJson.Num.of(7), "f" to RawJson.Num.of("0.5")))
+        val obj =
+            RawJson.Obj.of(
+                mapOf(
+                    "n" to RawJson.Num.of(7),
+                    "l" to RawJson.Num.of("9000000000000000000"),
+                    "b" to RawJson.Num.of("123456789012345678901234567890"),
+                    "f" to RawJson.Num.of("0.5"),
+                ),
+            )
         val tree: JsonNode = mapper.valueToTree(obj)
-        assertTrue(tree["n"].isIntegralNumber)
+        assertTrue(tree["n"].isInt)
+        assertTrue(tree["l"].isLong)
+        assertTrue(tree["b"].isBigInteger)
         assertTrue(tree["f"].isFloatingPointNumber)
+        assertEquals(mapper.readTree("[7]"), mapper.valueToTree<JsonNode>(RawJson.Arr.of(listOf(RawJson.Num.of(7)))))
+    }
+
+    @Test
+    fun `a TokenBuffer holding a Raw value replays as JSON`() {
+        val raw = RawJson.Arr.of(listOf(RawJson.Num.of(5), RawJson.Num.of("-0"), RawJson.Num.of("1.10")))
+        val buffer = TokenBuffer(mapper, false)
+        mapper.writeValue(buffer, IntHolder(JsonField.Raw(raw)))
+        // Negative zero is integral but unsigned in Jackson's own representation.
+        assertEquals("""{"n":[5,0,1.10]}""", mapper.writeValueAsString(buffer))
+
+        val converted = mapper.convertValue(RawJson.Arr.of(listOf(RawJson.Num.of(7))), TokenBuffer::class.java)
+        assertEquals("[7]", mapper.writeValueAsString(converted))
     }
 
     @Test
     fun `values JSON cannot represent are rejected rather than mangled`() {
-        assertFailsWith<IllegalArgumentException> {
-            mapper.convertValue(mapOf("v" to byteArrayOf(1)), object : TypeReference<Map<String, RawJson>>() {})
-        }
+        val bytes = mapOf("v" to byteArrayOf(1, 2, 3))
+        val converted = mapper.convertValue(bytes, object : TypeReference<Map<String, RawJson>>() {})
+        assertEquals(mapOf("v" to RawJson.Str("AQID")), converted)
+        assertEquals(mapper.readValue<Map<String, RawJson>>(mapper.writeValueAsString(bytes)), converted)
+
+        val embedded = TokenBuffer(mapper, false).apply { writeEmbeddedObject(Any()) }
+        assertFailsWith<MismatchedInputException> { mapper.readValue(embedded.asParser(), RawJson::class.java) }
+
         val lenient =
             JsonMapper
                 .builder()
@@ -481,6 +684,19 @@ class JsonFieldModuleTest {
         val raw = serde.deserializer.deserialize("""{"n":{"v":1e400}}""", IntHolder::class.java)
         assertEquals(JsonField.Raw(RawJson.Obj.of(mapOf("v" to RawJson.Num.of("1e400")))), raw.n)
         assertEquals("""{"n":{"v":1e400}}""", serde.serializer.serialize(raw))
+    }
+
+    @Test
+    fun `JacksonSerde from a default mapper registers the module harmlessly and leaves a bare mapper untouched`() {
+        val serde = JacksonSerde.from(JacksonObjectMappers.defaultObjectMapper())
+        val mixed = Mixed(pet = JsonField.known(Dog("rex")), n = JsonField.Raw(RawJson.Num.of("1e400")))
+        val json = serde.serializer.serialize(mixed)
+        assertEquals("""{"pet":{"type":"dog","name":"rex"},"n":1e400}""", json)
+        assertEquals(mixed, serde.deserializer.deserialize(json, Mixed::class.java))
+
+        val bare = ObjectMapper().registerKotlinModule()
+        JacksonSerde.from(bare)
+        assertNotEquals("""{}""", bare.writeValueAsString(Holder(JsonField.Missing)))
     }
 
     @Test
