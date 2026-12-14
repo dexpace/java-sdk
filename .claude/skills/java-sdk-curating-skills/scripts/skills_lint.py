@@ -14,15 +14,19 @@ Each rule in a reference is held to the format java-sdk-curating-skills gives. S
 executable Python 3.14, declared in their first line and a PEP 723 script block, with the standard
 library only and a test_<name>.py beside each. A path inside a submodule is held to its files once
 it is checked out, and reported as not checked out before. A Kotlin name spelled `Name` in
-`path/to/File.kt`, on one line or wrapped onto the next, is held to what that file declares. A span
-spelling a requirement ID, such as `RETRY-7`, is held to the IDs docs/product-spec.md defines when
-the spec defines any ID with its prefix, so `UTF-8` is none; with no spec, the first such span
-says it cannot be checked. A SKILL.md body spells no $ before a digit, which the skill loader
-replaces with an argument.
+`path/to/File.kt`, on one line or wrapped onto the next, is held to what that file declares. A glob
+is held to the paths it matches, and a path whose first segment is no top-level entry, such as a
+resource's META-INF/services/x, passes when a path in the tree ends with it. A span spelling a
+requirement ID, such as `RETRY-7`, is held to the IDs docs/product-spec.md defines when the spec
+defines any ID with its prefix, so `UTF-8` is none; with no spec, the first such span says it cannot
+be checked. A SKILL.md body spells no $ before a digit, which the skill loader replaces with an
+argument.
 """
 
 import argparse
 import ast
+import fnmatch
+import glob
 import itertools
 import os
 import re
@@ -165,6 +169,10 @@ ELSEWHERE = {
 # The flags with which gh takes a repository as OWNER/NAME in the word after them, which names no
 # path. Written --repo=OWNER/NAME, it is one word a flag opens, which NOT_A_PATH passes.
 REPO_FLAGS = {"-R", "--repo"}
+# A glob's wildcards. A path holding one is held to the paths it matches, * and ? matching within
+# one segment and ** across segments, bar a pathspec a span gives git, whose * matches across them;
+# a [ marks a pattern NOT_A_PATH passes whole.
+WILDCARD = re.compile(r"[*?]")
 # A file named without its directory, such as `skills_lint.py`; an extension such as `.kt` is none.
 BARE_FILE = re.compile(r"[A-Za-z0-9][\w.-]*\.(kt|kts|md|py|toml|yaml|yml|json|txt)")
 
@@ -570,7 +578,8 @@ class Linter:
                     word = path_word(word)
                     if BARE_CITE.fullmatch(word):
                         self.report(f, i, cites_alone(word))
-                    elif names_a_path(word) and (why := self.missing(d, word)):
+                    elif names_a_path(word) and (
+                            why := self.missing(d, word, pathspec="git" in words[:j])):
                         self.report(f, i, why)
             # Prose joins words with a slash (I/O, kept/dropped), so a path there is held only
             # when its first segment is a tracked entry; one in a span is held whatever it starts
@@ -620,14 +629,16 @@ class Linter:
         first = p.removeprefix("./").split("/", 1)[0]
         return first in self.top_level or first in ("references", "scripts")
 
-    def missing(self, d: Path, p: str, shown: str = "") -> str | None:
+    def missing(self, d: Path, p: str, shown: str = "", pathspec: bool = False) -> str | None:
         """Say why a path a skill names is not in the tree, or None when it is: relative to the
         skill for its own references/ and scripts/, then to the repository, which holds a scripts/
         of its own, giving the skill's reason when neither holds it, and to the repository
-        otherwise. A path is held up to a #entry, a line suffix or its first wildcard. The reason
-        names shown, the path as a span wrote it, where p has been read out of that spelling."""
-        rel = LINE_SUFFIX.sub("", p.removeprefix("./").split("#", 1)[0]).split("*", 1)[0]
-        rel = rel.rstrip("/")
+        otherwise. A path is held up to a #entry or a line suffix, and a glob to the paths it
+        matches. One whose first segment is no top-level entry may be read below a module's root,
+        as a resource's META-INF/services/x is, and passes when a path in the tree ends with it.
+        The reason names shown, the path as a span wrote it, where p has been read out of that
+        spelling, and a pathspec is a glob given to git."""
+        rel = LINE_SUFFIX.sub("", p.removeprefix("./").split("#", 1)[0]).rstrip("/")
         if not rel:
             return None
         if rel.split("/", 1)[0] in ("references", "scripts"):
@@ -636,7 +647,11 @@ class Linter:
             if why is None or self.absent(shown or p, os.path.normpath(rel)) is None:
                 return None
             return why
-        return self.absent(shown or p, os.path.normpath(rel))
+        rel = os.path.normpath(rel)
+        why = self.absent(shown or p, rel, pathspec)
+        if why and not self.first_is_tracked(rel) and self.holds("**/" + rel, pathspec):
+            return None
+        return why
 
     def check_cite(self, f: Path, line: int, path: str, held: Path, key: str) -> None:
         """Report a citation of rule key by path, at line of f, unless held holds that rule."""
@@ -658,18 +673,29 @@ class Linter:
                     if path.startswith(".claude/skills/"):
                         self.check_cite(f, i, path, self.root / path, key)
 
-    def absent(self, shown: str, rel: str) -> str | None:
+    def absent(self, shown: str, rel: str, pathspec: bool = False) -> str | None:
         """Say why rel, a path from the repository root, is not in the tree a clone holds, naming
         it as shown, or None when it is. Inside a submodule not checked out, the tree holds no file
-        to say it of, so the reason names the submodule."""
-        if rel in self.paths:
+        to say it of, so the reason names the submodule. A glob is said of when it matches no
+        path in the tree."""
+        if self.holds(rel, pathspec):
             return None
         for module in sorted(self.submodules):
             if (rel == module or rel.startswith(module + "/")) and module not in self.paths:
                 return f"{module} is a submodule that is not checked out"
-        if rel.split("/", 1)[0] != ".." and (self.root / rel).exists():
+        if rel.split("/", 1)[0] != ".." and (
+                any(self.root.glob(rel)) if WILDCARD.search(rel) else (self.root / rel).exists()):
             return f"{shown} is ignored by git, so no clone holds it"
         return f"{shown} does not exist"
+
+    def holds(self, rel: str, pathspec: bool = False) -> bool:
+        """Report whether the tree holds rel, a path from the repository root, or, for a glob, a
+        path it matches: as git matches a pathspec, * crossing a /, or as the shell does."""
+        if not WILDCARD.search(rel):
+            return rel in self.paths
+        pattern = (fnmatch.translate(rel) if pathspec
+                   else glob.translate(rel, recursive=True, include_hidden=True))
+        return any(map(re.compile(pattern).match, self.paths))
 
     def has(self, doc: str, pattern: str) -> bool:
         path = self.root / "docs" / f"{doc}.md"

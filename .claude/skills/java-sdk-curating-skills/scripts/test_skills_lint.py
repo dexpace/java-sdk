@@ -308,6 +308,42 @@ class LintTest(unittest.TestCase):
         want = [f"{skill}:{n}: {p} does not exist" for p in ("gone/A.kt", "./gone/b", "./gone/c")]
         self.assertEqual(sorted(self.lint()[1]), sorted(want))
 
+    def test_a_glob_or_a_path_below_a_module_is_held_to_what_it_matches(self):
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        service = "META-INF/services/org.dexpace.sdk.core.io.IoProvider"
+        for rel in ("sdk-core/build.gradle.kts", "sdk-core/api/sdk-core.api", "config/detekt.yml",
+                    f"sdk-io-okio3/src/main/resources/{service}", "lib/core/missing.kt",
+                    "sdk-core/src/main/kotlin/x/A.kt"):
+            write(self.root, rel, "x\n")
+        self.ignored = {"build/out.jar"}
+        write(self.root, "build/out.jar", "x\n")
+        # A glob passes when it matches a path in the tree: * and ? within a segment, ** across
+        # them. A path below a module's root, as a resource's is, passes when a path ends with it.
+        held = ("`sdk-*/build.gradle.kts`, `sdk-*/api/*.api`, `'*.kt'`, `config/*`, "
+                "`sdk-cor?/build.gradle.kts`, `sdk-io-okio3/**/*.IoProvider`,\n"
+                f"`{service}`, `ls sdk-*/api/*.api {service}`.\n"
+                # git reads a pathspec's * across segments, as the shell does not.
+                "`git ls-files '*/src/main/*.kt' | xargs -n1 dirname`.\n")
+        # A glob matching nothing, or only what git ignores, is reported. So is a path below a
+        # module that no path ends with, and one under a top-level entry, which is read from the
+        # root alone: lib/core/missing.kt holds no core/missing.kt.
+        missing = ("`sdk-*/nope.kts`, `sdk-*/*.api`, `build/*.jar`, `ls sdk-*/nope.kts`,\n"
+                   "`META-INF/services/org.nope.Missing`, `sdk-core/missing.kt`, "
+                   "`core/missing.kt`.\n"
+                   "`git ls-files '*/src/main/*.nope'`, `ls */src/main/*.kt`.\n")
+        write(self.root, skill, GOOD_SKILL + held + missing)
+        n = GOOD_SKILL.count("\n") + 4
+        want = [f"{skill}:{n}: sdk-*/nope.kts does not exist",
+                f"{skill}:{n}: sdk-*/*.api does not exist",
+                f"{skill}:{n}: build/*.jar is ignored by git, so no clone holds it",
+                f"{skill}:{n}: sdk-*/nope.kts does not exist",
+                f"{skill}:{n + 1}: META-INF/services/org.nope.Missing does not exist",
+                f"{skill}:{n + 1}: sdk-core/missing.kt does not exist",
+                f"{skill}:{n + 1}: core/missing.kt does not exist",
+                f"{skill}:{n + 2}: */src/main/*.nope does not exist",
+                f"{skill}:{n + 2}: */src/main/*.kt does not exist"]
+        self.assertEqual(sorted(self.lint()[1]), sorted(want))
+
     def test_a_github_api_repos_path_in_a_span_is_not_a_tree_path(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
         line = ("Run `gh api 'repos/dexpace/java-sdk/issues?state=all&per_page=1'` and "
