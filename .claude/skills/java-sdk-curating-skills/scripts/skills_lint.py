@@ -27,8 +27,9 @@ so the command word that governs each word is known: git reads a glob as a paths
 names a repository. Its limits: the span is split into words at whitespace before that, so a
 placeholder holding spaces, as M=<its absolute path> before git filter-branch, is read as several
 words, and absolute is taken for the command word; a command run through another, as xargs git or
-env git, is read as that other's, which holds its globs as the shell's; and a word holding a
-parenthesis, as 'a/*')$(ls, is never held as a path.
+env git, is read as that other's, which holds its globs as the shell's; and a word holding an inner
+parenthesis, as 'a/*')$(ls, is never held as a path, though one at its edge is stripped: 'a/*') is
+held as a/*.
 """
 
 import argparse
@@ -212,13 +213,6 @@ def load_tree(root: Path) -> tuple[set[str], set[str]]:
     top_level = {".claude"} | {f.split("/", 1)[0] for f in tracked}
     listed = tracked + listing(root, "--others", "--exclude-standard")
     return top_level, {f for f in listed if (root / f).is_file()}
-
-
-def ignored_directories(root: Path) -> set[str]:
-    """Return each directory git ignores whole, as a path from root: git ls-files lists one with
-    a trailing slash, and nothing it holds."""
-    listed = listing(root, "--others", "--ignored", "--exclude-standard", "--directory")
-    return {f.rstrip("/") for f in listed if f.endswith("/")}
 
 
 def submodules(root: Path) -> set[str]:
@@ -453,11 +447,8 @@ def rule_bullets(block: list[str]) -> tuple[list[list[str]], list[int]]:
 
 class Linter:
     def __init__(self, root: Path, top_level: set[str], known: set[str], files: list[Path],
-                 outside: list[Path], submodules: set[str], ignored_dirs: set[str]):
+                 outside: list[Path], submodules: set[str]):
         self.root, self.top_level, self.files = root, top_level, files
-        # Each directory git ignores whole, as git ls-files --directory lists one: a nested
-        # worktree's, a build's. A glob's walk on disk goes into none but the one it starts in.
-        self.ignored_dirs = ignored_dirs
         # The files outside the skills whose rule citations are held, as cites_rules picks them.
         self.outside = outside
         # The path of each submodule, whose files the tree holds only once it is checked out.
@@ -780,9 +771,9 @@ class Linter:
     def on_disk(self, rel: str, pathspec: bool) -> bool:
         """Report whether a file or directory on disk, ignored or not, is rel or, for a glob, one
         it matches as holds matches the tree. A glob is walked for from the directory its segments
-        before the first wildcard name. It goes into neither .git nor a directory below its start
-        that git ignores whole, such as a nested worktree holding another branch's files, though
-        it matches such a directory itself."""
+        before the first wildcard name, into what git ignores too, as a build's output, but not
+        into .git or another repository below its start bar a submodule: a nested worktree holds
+        another branch's files, which the tree may well lack. Each directory is matched itself."""
         if not WILDCARD.search(rel):
             return (self.root / rel).exists()
         match = matcher(rel, pathspec)
@@ -792,8 +783,8 @@ class Linter:
             within = "" if here == "." else here + "/"
             if any(match(within + name) for name in dirs + files):
                 return True
-            dirs[:] = [name for name in dirs
-                       if name != ".git" and within + name not in self.ignored_dirs]
+            dirs[:] = [name for name in dirs if name != ".git" and (
+                within + name in self.submodules or not (Path(top) / name / ".git").exists())]
         return False
 
     def has(self, doc: str, pattern: str) -> bool:
@@ -863,8 +854,7 @@ def findings(root: Path) -> tuple[int, list[str]]:
     # Only what git tracks: a local plan under docs/, which no clone holds, cites rules no one
     # else can see.
     outside = [root / f for f in listing(root) if cites_rules(f)]
-    lint = Linter(root, top_level, known, files, outside, submodules(root),
-                  ignored_directories(root))
+    lint = Linter(root, top_level, known, files, outside, submodules(root))
     return lint.run(), lint.findings
 
 

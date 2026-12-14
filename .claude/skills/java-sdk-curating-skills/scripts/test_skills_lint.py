@@ -85,8 +85,6 @@ class LintTest(unittest.TestCase):
         self.ignored: set[str] = set()
         # The path of each submodule the index records.
         self.submodules: set[str] = set()
-        # Each directory git ignores whole, which a glob's walk on disk leaves out.
-        self.ignored_dirs: set[str] = set()
         fixture(self.root)
 
     def tearDown(self):
@@ -98,8 +96,7 @@ class LintTest(unittest.TestCase):
         on_disk = {p.relative_to(self.root).as_posix() for p in self.root.rglob("*") if p.is_file()}
         known = on_disk - self.ignored
         outside = [self.root / f for f in sorted(known) if skills_lint.cites_rules(f)]
-        lint = skills_lint.Linter(self.root, top_level, known, files, outside, self.submodules,
-                                  ignored_dirs=self.ignored_dirs)
+        lint = skills_lint.Linter(self.root, top_level, known, files, outside, self.submodules)
         return lint.run(), lint.findings
 
     def test_a_clean_skill_has_no_finding(self):
@@ -395,20 +392,25 @@ class LintTest(unittest.TestCase):
         n = GOOD_SKILL.count("\n") + 1 + len(passing)
         self.assertEqual(self.lint()[1], [f"{skill}:{n}: sdk-*/src/main/*.kt does not exist"])
 
-    def test_a_glob_is_not_walked_for_into_a_directory_git_ignores_whole(self):
+    def test_a_glob_is_not_walked_for_into_a_nested_worktree(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
-        # A nested worktree, which git ignores whole, holds another branch's files; a glob
-        # walked for from inside an ignored directory still finds what it ignores.
-        self.ignored = {"wt/sdk-x/src/main/B.kt", "build/a/out.jar"}
-        self.ignored_dirs = {"wt", "build"}
+        # A nested worktree, which its .git marks, holds another branch's files, though its own
+        # directory is matched; a build's output, which git ignores too, holds files of this
+        # one, as a submodule's does though a .git marks the submodule too.
+        self.ignored = {"wt/.git", "wt/sdk-x/src/main/B.kt", "nest/wt/.git", "build/a/out.jar",
+                        "styleguide/.git", "styleguide/build/x.class"}
+        self.submodules = {"styleguide"}
         for rel in self.ignored:
             write(self.root, rel, "x\n")
         write(self.root, skill, GOOD_SKILL + "`git ls-files '*/src/main/B.kt'`, "
-                                             "`git ls-files 'build/*.jar'`.\n")
+                                             "`git ls-files 'build/*.jar'`, "
+                                             "`ls s*/build/*.class n*/wt`.\n")
         n = GOOD_SKILL.count("\n") + 1
         self.assertEqual(sorted(self.lint()[1]), sorted([
             f"{skill}:{n}: */src/main/B.kt does not exist",
-            f"{skill}:{n}: build/*.jar is ignored by git, so no clone holds it"]))
+            f"{skill}:{n}: build/*.jar is ignored by git, so no clone holds it",
+            f"{skill}:{n}: s*/build/*.class is ignored by git, so no clone holds it",
+            f"{skill}:{n}: n*/wt is ignored by git, so no clone holds it"]))
 
     def test_a_quoted_bracket_or_separator_opens_and_splits_nothing(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
@@ -420,7 +422,7 @@ class LintTest(unittest.TestCase):
                    f"git grep -nE '(foo|bar' -- {p}", f"git log --grep 'a | b' -- {p}",
                    f"git log --grep 'x; y' -- {p}", f"git log --grep 'a $(b' -- {p}",
                    f"git grep -n foo\\( -- {p}", f"echo \"$(git ls-files {p})\"",
-                   f"X='a b' git ls-files {p}"]
+                   f"X='a b' git ls-files {p}", f"$(git grep -n ')' -- {p})"]
         # A separator glued to the words around it still ends the command.
         glued = "`git fetch&&ls sdk-*/src/main/*.kt`.\n"
         write(self.root, skill, GOOD_SKILL + "".join(f"`{s}`\n" for s in passing) + glued)
@@ -429,16 +431,19 @@ class LintTest(unittest.TestCase):
 
     def test_a_glob_matching_an_ignored_directory_says_so(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
-        # The walk goes into no directory git ignores whole, but it still matches one.
-        self.ignored = {"sdk-core/build/x.class"}
-        self.ignored_dirs = {"sdk-core/build"}
+        # A glob matches a directory git ignores whole, and what it holds, as its path does.
+        self.ignored = {"sdk-core/build/x.class", "core/build/libs/a.jar"}
         write(self.root, "sdk-core/build.gradle.kts", "x\n")
-        write(self.root, "sdk-core/build/x.class", "x\n")
-        write(self.root, skill, GOOD_SKILL + "`ls sdk-*/build sdk-core/build`.\n")
+        for rel in self.ignored:
+            write(self.root, rel, "x\n")
+        write(self.root, skill, GOOD_SKILL + "`ls sdk-*/build sdk-core/build`,\n"
+                                             "`ls c*/build/libs/*.jar core/build/libs/*.jar`.\n")
         n = GOOD_SKILL.count("\n") + 1
+        why = "is ignored by git, so no clone holds it"
         self.assertEqual(self.lint()[1], [
-            f"{skill}:{n}: sdk-*/build is ignored by git, so no clone holds it",
-            f"{skill}:{n}: sdk-core/build is ignored by git, so no clone holds it"])
+            f"{skill}:{n}: sdk-*/build {why}", f"{skill}:{n}: sdk-core/build {why}",
+            f"{skill}:{n + 1}: c*/build/libs/*.jar {why}",
+            f"{skill}:{n + 1}: core/build/libs/*.jar {why}"])
 
     def test_a_github_api_repos_path_in_a_span_is_not_a_tree_path(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
@@ -1015,21 +1020,25 @@ class LoadTreeTest(unittest.TestCase):
 
 
 class FindingsTest(unittest.TestCase):
-    def test_a_glob_is_not_walked_for_into_a_directory_git_ignores_whole(self):
+    def test_a_glob_is_not_walked_for_into_a_nested_worktree(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "repo"
             fixture(root)
-            # git lists wt/ as ignored whole, so another branch's worktree there is no file the
-            # glob may be said to match.
-            write(root, ".gitignore", "wt/\n")
+            # Another branch's worktree under an ignored wt/ holds no file the glob may be said
+            # to match; a build's output under an ignored build/ does.
+            write(root, ".gitignore", "wt/\nbuild/\n")
+            write(root, "wt/x/.git", "gitdir: /elsewhere\n")
             write(root, "wt/x/src/main/B.kt", "x\n")
+            write(root, "build/libs/a.jar", "x\n")
             skill = ".claude/skills/java-sdk-good/SKILL.md"
-            write(root, skill, GOOD_SKILL + "`git ls-files '*/src/main/B.kt'`.\n")
+            write(root, skill, GOOD_SKILL + "`git ls-files '*/src/main/B.kt'`, "
+                                            "`ls b*/libs/*.jar`.\n")
             subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
             subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
             n = GOOD_SKILL.count("\n") + 1
-            self.assertEqual(skills_lint.findings(root),
-                             (1, [f"{skill}:{n}: */src/main/B.kt does not exist"]))
+            self.assertEqual(skills_lint.findings(root), (1, [
+                f"{skill}:{n}: */src/main/B.kt does not exist",
+                f"{skill}:{n}: b*/libs/*.jar is ignored by git, so no clone holds it"]))
 
     def test_a_rule_cited_from_an_untracked_file_is_not_held(self):
         with tempfile.TemporaryDirectory() as d:
