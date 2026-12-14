@@ -24,7 +24,7 @@ merge says nothing about it. These rules are the ways a merge loses one side.
 - **Rule.** A merge can break the lint alone, where a rule one side adopted meets code the other
   added. Run `./gradlew ktlintCheck detekt` on the merge, or read CI's `build` job on the pushed
   merge, before any branch stacked on it merges it in.
-- **Why.** A merge left six failing sites. The compiler's vet step saw one, and with it fixed,
+- **Why.** A merge left six failing sites. Morphic's `go vet` saw one, and with it fixed,
   build, vet and test passed while the lint refused the rest, four under a rule `main` had adopted,
   and the four branches stacked on it failed CI (dexpace/morphic#1437).
 - **Probe.** `git merge --no-commit --no-ff origin/main`, then `./gradlew ktlintCheck detekt`.
@@ -381,6 +381,6 @@ merge says nothing about it. These rules are the ways a merge loses one side.
   preferred.
 - **Why.** Two PRs each brought a type to 20 methods against a cap of 20, merged clean pairwise,
   and held 21 together (dexpace/morphic#1191, dexpace/morphic#1227).
-- **Probe.** For a `SKILL.md` body,
-  `git show <ref>:.claude/skills/<skill>/SKILL.md | awk 'n > 1; /^---$/ { n++ }' | wc -w` at each
-  head and on the trial merge.
+- **Probe.** At each head and on the trial merge, `./gradlew :<module>:detekt` for a class or
+  function, and for a `SKILL.md` body
+  `git show <ref>:.claude/skills/<skill>/SKILL.md | awk 'n > 1; /^---$/ { n++ }' | wc -w`.
