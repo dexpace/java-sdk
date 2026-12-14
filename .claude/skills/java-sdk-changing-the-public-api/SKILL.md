@@ -36,10 +36,12 @@ modules.
 ## What changes with it
 
 - **The dump.** `./gradlew :<module>:apiCheck` fails on any difference, an addition included.
-  Regenerate it as `CLAUDE.md`'s "Things That Will Bite You" says, and read its diff by
+  Regenerate it as `CLAUDE.md`'s "Things That Will Bite You" says, check one that does not move
+  by its "Verify by executing", and read its diff by
   `references/api-lessons.md#lost-signature-read-by-class`.
-- **Breaking.** `!` and a Breaking section naming each break, with what a caller writes instead, as
-  `CLAUDE.md`'s "Commits & pull requests" asks (`java-sdk-shipping-prs`).
+- **Breaking.** `!` and a Breaking section, as `CLAUDE.md`'s "Commits & pull requests" asks
+  (`java-sdk-shipping-prs`), the section naming each break with what a caller writes instead
+  (`references/api-lessons.md#dump-removals-listed-as-breaking`).
 - **`ServiceLoader` SPI.** A registered class needs a public no-arg constructor, which a Kotlin
   `object` lacks, so `sdk-io-okio3` registers the shim `OkioIoProviderLoader` in
   `sdk-io-okio3/src/main/resources/META-INF/services/org.dexpace.sdk.core.io.IoProvider`. It is

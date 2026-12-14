@@ -15,23 +15,23 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
   `HttpRedirectOptions.allowedMethods` returning `Set` for `EnumSet` among them. #208 listed "the
   notable ones", leaving out `Io.installProvider` and `Io.provider` turning static.
 - **Probe.** Each line `references/api-lessons.md#lost-signature-read-by-class`'s Probe prints
-  has an entry in the Breaking section (`gh pr view N --json body --jq .body`);
-  `git show b88e042 -- sdk-core/api/sdk-core.api | grep -E '^-.* fun installProvider '` prints one
-  #208's lacks.
+  has an entry in the Breaking section (`gh pr view N --json body --jq .body`). On `b88e042` it
+  prints `Io`'s pair, which #208's lacks, and no `HttpPipeline` header.
 
 ## Read a removed dump line by its class, name and descriptor
 `lost-signature-read-by-class`
 
 - **Rule.** A line an `*/api/*.api` diff removes loses a signature unless its class adds back one
   of the same name and descriptor that only drops `final` or `abstract`, widens `protected` to
-  `public` or, on its header, adds supertypes. Read a synthetic line by
+  `public` or adds supertypes to its header, or a supertype still implements it. Synthetic lines:
   `references/api-lessons.md#added-parameter-moves-default-stub`.
-- **Why.** #208 removed `HttpPipeline`'s header line to add a supertype, "an additive
-  public-supertype change", and #161 removed the `ConfigurationBuilder.build` line to drop
-  `final`: read alone, each looks like a break.
-- **Probe.** `git diff -U99999 origin/main...HEAD -- '*/api/*.api' | awk 'function m(x){gsub(/(final|abstract) /,"",x);sub(/protected /,"public ",x);sub(/ :.*[{]$/," {",x);return x}function ok(l,n,t,q,x){if(n~"final "&&l!~"final "||n~"abstract "&&l!~"abstract "||n~"protected "&&l!~"protected ")return 0;if(l!~":")return 1;t=l;sub(/.*:./,"",t);sub(/.[{]$/,"",t);for(q=split(t,x,",");q>0;q--)if(!index(n,x[q]))return 0;return 1}/^(diff|index|new|deleted|--- |[+][+][+] |@@|\\)/{next}{s=substr($0,1,1);l=substr($0,2)}l~"^[^\t}]"{c=l;sub(/ *(:.*)?[{]$/,"",c);sub(/.* /,"",c);if(s!="+")o=c;if(s!="-")w=c}s=="-"&&l~"^[^}]"{r[++i]=l;rc[i]=o}s=="+"{a[w,m(l)]=l}END{for(j=1;j<=i;j++){n=a[rc[j],m(r[j])];if(n==""||!ok(r[j],n))print rc[j]": "r[j]}}'`
-  prints each lost signature by class; given `git show -U99999 --format=` instead, it prints
-  `Io`'s pair on `b88e042` but not `HttpPipeline`'s header, and nothing on `a27775b`.
+- **Why.** #208 removed `HttpPipeline`'s header to add a supertype, "an additive public-supertype
+  change"; #161 dropped `ConfigurationBuilder.build`'s `final`; #189 removed overrides
+  `RequestBody` and `Enum` still implement.
+- **Probe.** `git diff -U99999 origin/main...HEAD -- '*/api/*.api' | awk 'function m(x){gsub(/(final|abstract)[ ]/,"",x);sub(/protected/,"public",x);sub(/([ ]:.*)?[ ][{]$/,"",x);return(x)}function s(h){if(h!~":")return(",");sub(/.*:./,"",h);sub(/.[{]$/,"",h);gsub(/,./,",",h);return(","h",")}function ok(l,n,q,x){if(n~"final[ ]"&&l!~"final[ ]"||n~"abstract[ ]"&&l!~"abstract[ ]"||n~"protected"&&l!~"protected")return(0);for(q=split(s(l),x,",");q>0;q--)if(x[q]!=""&&!index(s(n),","x[q]","))return(0);return(1)}function up(c,l,q,x){if(l!~"static"&&l~"fun.(toString.[(][)]Ljava/lang/String;|hashCode.[(][)]I|equals.[(]Ljava/lang/Object;[)]Z)$")return(1);gsub(/(final|abstract)[ ]/,"",l);for(q=split(s(h[c]),x,",");q>0;q--)if(x[q]!=""&&(x[q],l)in d)return(1);return(0)}/^(diff|index|new|deleted|---[ ]|[+][+][+][ ]|@@|\\)/{next}{g=substr($0,1,1);l=substr($0,2)}l~"^[^\t}]"{c=l;sub(/[ ]*(:.*)?[{]$/,"",c);sub(/.*[ ]/,"",c);if(g!="+")o=c;if(g!="-"){w=c;h[c]=l}}g!="-"&&l~"^\t"&&l!~"abstract[ ]"{v=l;sub(/final[ ]/,"",v);d[w,v]=1}g=="-"&&l~"^[^}]"{r[++i]=l;rc[i]=o}g=="+"{a[w,m(l)]=l}END{for(j=1;j<=i;j++){n=a[rc[j],m(r[j])];if((n==""||!ok(r[j],n))&&!up(rc[j],r[j]))print(rc[j]": "r[j])}}'`
+  prints each lost signature, less `Object`'s and those a direct supertype in the diff
+  implements: check the rest against further supertypes. On `3421dc2`, via
+  `git show -U99999 --format=`, it prints nothing.
 
 ## A parameter added to a published function moves the stub compiled Kotlin callers invoke
 `added-parameter-moves-default-stub`
@@ -50,20 +50,19 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
   `TlsServer` in `sdk-example/src/main/kotlin/org/dexpace/sdk/example/ExampleApp.kt` shows its
   `OkHttpTransport.create(client)` invoking `create$default`.
 
-## An abstract member added to a published interface or abstract class breaks implementers
+## An abstract member gained or a protected member widened breaks a published type's implementers
 `abstract-member-breaks-implementers`
 
-- **Rule.** A member without a body added to a published interface or abstract class breaks
-  every implementation outside the repository, a Java one included: its source stops compiling,
-  and one compiled before throws `AbstractMethodError` when the SDK calls the member. Give it a
-  body, which the dump shows with no `abstract`, or list the break.
-- **Why.** #8 added an abstract `callKey` to `CallContext` and listed it under Breaking; #208 gave
-  the transport SPIs' new `execute(request, options)` overloads default bodies so third-party
-  transports kept compiling.
-- **Probe.** `git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^\+[[:space:]]+(public|protected) abstract '`
-  lists each abstract member added, a new type's own included, and on `a78a693` prints
-  `getCallKey`; `grep -n -A4 'client.HttpClient : ' sdk-core/api/sdk-core.api` shows the
-  defaulted overload as `public fun execute`.
+- **Rule.** An abstract member a published interface or abstract class gains, directly or through
+  an added supertype, breaks each outside implementation, a Java one included: its source stops
+  compiling, and one compiled before throws `AbstractMethodError` when the SDK calls it. Give it a
+  body or list the break. Widening an overridable `protected` member to `public` breaks the source
+  of an override left `protected`.
+- **Why.** #8 listed its abstract `CallContext.callKey` under Breaking; #208 gave the new SPI
+  `execute(request, options)` overloads bodies so third-party transports kept compiling.
+- **Probe.** `git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^(\+[[:space:]]+(public|protected) abstract |\+public .* : |-[[:space:]]+protected )'`
+  lists each abstract member added, a new type's included, each header with supertypes to check,
+  and each `protected` member removed, which may be widened; on `a78a693`, `getCallKey` among them.
 
 ## A published member that newly rejects, throws or fails is a break the dump misses
 `behaviour-break-needs-bang`
