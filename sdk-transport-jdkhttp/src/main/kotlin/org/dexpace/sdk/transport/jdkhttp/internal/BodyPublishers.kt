@@ -8,7 +8,9 @@
 package org.dexpace.sdk.transport.jdkhttp.internal
 
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.Sink
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.FilterInputStream
@@ -207,6 +209,9 @@ internal object BodyPublishers {
      * request adaptation, before dispatch. It is not re-typed as an I/O failure, so an unchecked
      * one (a consume-once `IllegalStateException`, a serialisation bug) surfaces as it does on the
      * OkHttp transport rather than as something `catch (IOException)` sites or a retry step act on.
+     *
+     * The copy runs on the caller's thread and ignores its interrupt flag (see [CopySink]); a body
+     * whose own `writeTo` does blocking I/O still honours an interrupt there.
      */
     private fun eagerPublisher(
         body: SdkRequestBody,
@@ -214,7 +219,7 @@ internal object BodyPublishers {
     ): HttpRequest.BodyPublisher {
         val copy = ByteArrayOutputStream(length.toInt())
         val target = BodyOutputStream(copy, length)
-        val sink = Io.provider.sink(target)
+        val sink = Io.provider.bufferedSink(CopySink(target))
         body.writeTo(sink)
         // Pushes the sink's buffered tail into the copy; a no-op if the body already closed it.
         sink.close()
@@ -225,6 +230,35 @@ internal object BodyPublishers {
             )
         }
         return HttpRequest.BodyPublishers.ofByteArray(copy.toByteArray())
+    }
+
+    /**
+     * The primitive [Sink] under the eager path's in-memory copy: forwards every write to [target].
+     *
+     * The copy sink is built over this with `Io.provider.bufferedSink` rather than over [target]
+     * with `Io.provider.sink(OutputStream)`, because a provider may attach a stream timeout to the
+     * latter (Okio's checks the current thread's interrupt flag on every write). On the caller's
+     * thread that would fail this in-memory copy whenever an interrupt is pending, so `executeAsync`
+     * called from such a thread would fail for a small body only. A provider wraps a primitive
+     * [Sink] with no timeout of its own (IO-40), so the copy neither checks nor clears the flag.
+     */
+    private class CopySink(
+        private val target: BodyOutputStream,
+    ) : Sink {
+        override fun write(
+            source: Buffer,
+            byteCount: Long,
+        ) {
+            target.write(source.readByteArray(byteCount))
+        }
+
+        override fun flush() {
+            target.flush()
+        }
+
+        override fun close() {
+            target.close()
+        }
     }
 
     /**

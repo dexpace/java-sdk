@@ -946,6 +946,73 @@ class JdkHttpTransportTest {
     }
 
     @Test
+    fun `executeAsyncFromAnInterruptedThreadSendsASmallBody`() {
+        // The eager (<= 64 KiB) path copies the body in memory on the caller's thread, during request
+        // adaptation. That copy must neither fail on nor clear a pending interrupt: the async API is
+        // cancelled through its future, not the caller's interrupt flag, and a body above the
+        // threshold (written on the writer thread) is unaffected by the flag too. 1 KiB stays in the
+        // copy sink's buffer until the transport's own flush; 10 000 bytes also makes the sink emit a
+        // full segment from inside the body's writeTo. Replayable and one-shot bodies are both covered.
+        for (size in listOf(1024, 10_000)) {
+            for (replayable in listOf(true, false)) {
+                val label = "size=$size replayable=$replayable"
+                val bytes = randomBytes(size, seed = if (replayable) size.toLong() else -size.toLong())
+                val body =
+                    if (replayable) {
+                        RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM)
+                    } else {
+                        RequestBody.create(
+                            Io.provider.source(bytes),
+                            CommonMediaTypes.APPLICATION_OCTET_STREAM,
+                            size.toLong(),
+                        )
+                    }
+                server.enqueue(MockResponse.Builder().code(200).build())
+                val request =
+                    Request.builder()
+                        .method(Method.POST)
+                        .url(server.url("/interrupted-async-caller").toUrl())
+                        .body(body)
+                        .build()
+                var interruptedAfterDispatch = false
+                Thread.currentThread().interrupt()
+                val future =
+                    try {
+                        transport.executeAsync(request)
+                    } finally {
+                        // Reads and clears the flag, so the wait below and later tests run uninterrupted.
+                        interruptedAfterDispatch = Thread.interrupted()
+                    }
+                future.get(20, TimeUnit.SECONDS).use { assertEquals(200, it.status.code, label) }
+                assertTrue(interruptedAfterDispatch, "$label: the caller's pending interrupt must be left set")
+                assertContentEquals(bytes, server.takeRequest().body?.toByteArray(), "$label: body")
+            }
+        }
+    }
+
+    @Test
+    fun `executeFromAnInterruptedThreadWithASmallBodyStillFailsInterrupted`() {
+        // The sync counterpart: the eager copy ignores the pending interrupt, but the blocking send
+        // that follows honours it, so execute still surfaces InterruptedIOException and keeps the
+        // flag. Nothing is queued, so a send that ignored the interrupt would wait for a response
+        // that never comes and fail on the response timeout instead.
+        val request =
+            Request.builder()
+                .method(Method.POST)
+                .url(server.url("/interrupted-sync-caller").toUrl())
+                .body(RequestBody.create(randomBytes(1024, seed = 1024L), CommonMediaTypes.APPLICATION_OCTET_STREAM))
+                .build()
+        var interruptedAfter = false
+        Thread.currentThread().interrupt()
+        try {
+            assertFailsWith<InterruptedIOException> { transport.execute(request).close() }
+        } finally {
+            interruptedAfter = Thread.interrupted()
+        }
+        assertTrue(interruptedAfter, "execute must keep the caller's interrupt flag set")
+    }
+
+    @Test
     fun `overLongBodyThatSwallowsItsRejectionStillFailsTheSend`() {
         // The declared-length bound rejects the first write past the declared length, but a body
         // may catch that IOException — here around both its write and its own close(). The bound
