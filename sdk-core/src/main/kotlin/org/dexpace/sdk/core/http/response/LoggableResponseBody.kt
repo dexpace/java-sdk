@@ -97,7 +97,7 @@ public class LoggableResponseBody
         private var closed = false
 
         // True once the whole body fit within the cap and was drained into [captured]; the drain
-        // path closes the source (best-effort) in that case, so [source] can hand out repeatable
+        // path closes the delegate (best-effort) in that case, so [source] can hand out repeatable
         // peek() views and close() must not double-close the delegate.
         @Volatile
         private var fullyCaptured = false
@@ -187,8 +187,8 @@ public class LoggableResponseBody
             lock.withLock {
                 if (closed) return
                 closed = true
-                // The drain path closes the underlying source on a full capture; in that case we
-                // must not close the delegate again — some sockets / streams throw on double-close.
+                // The drain path closes the delegate on a full capture or a read failure; in that
+                // case we must not close it again — some sockets / streams throw on double-close.
                 // On an over-cap capture the delegate is still open and must be closed here; the
                 // delegate owns the live-tail source, so closing the delegate releases it too (we
                 // must NOT close the live tail separately, or the source would be closed twice).
@@ -210,7 +210,7 @@ public class LoggableResponseBody
          * The guard flips in a `finally`, so a delegate whose `close()` throws is still marked
          * closed: the failing close propagates to the caller, but the delegate is never closed a
          * second time. This matches the drain path, which likewise marks the delegate closed after
-         * a best-effort source close so a later [close] is a no-op.
+         * its best-effort [releaseDelegateAfterDrain] so a later [close] is a no-op.
          */
         @Throws(IOException::class)
         private fun closeDelegateOnce() {
@@ -242,7 +242,7 @@ public class LoggableResponseBody
          * the source was never obtained, so the delegate remains open and a subsequent [close]
          * will still close it.
          *
-         * If EOF is reached within the cap the body is fully captured: the source is closed
+         * If EOF is reached within the cap the body is fully captured: the delegate is closed
          * (best-effort — a close failure does not become a [drainError], since the capture already
          * succeeded) and [fullyCaptured] is set, preserving the fully-repeatable behavior. If the
          * cap is hit with bytes still pending the delegate is **left open** and retained as
@@ -279,20 +279,11 @@ public class LoggableResponseBody
                     remaining -= n
                 }
                 if (fullyCaptured) {
-                    // Whole body captured: close the source (and via ownership the delegate). The
-                    // capture already succeeded, so a close failure here is best-effort cleanup, not
-                    // a drain failure — swallow it (as the read-failure handler below does) so the
-                    // complete captured body stays readable and is never reported as a [drainError].
-                    // Mark the delegate closed whether or not close() throws, so a later close() does
-                    // not close the same source a second time (some sockets / streams throw on
-                    // double-close).
-                    try {
-                        capturedSource.close()
-                    } catch (_: Throwable) {
-                        // Best-effort: the body is already fully captured; a close failure must not
-                        // poison it or leave the single-close guard unset.
-                    }
-                    delegateClosed = true
+                    // Whole body captured: release the delegate. The capture already succeeded, so a
+                    // close failure here is best-effort cleanup, not a drain failure — it is swallowed
+                    // so the complete captured body stays readable and is never reported as a
+                    // [drainError].
+                    releaseDelegateAfterDrain()
                 } else {
                     // The cap was hit (or maxCaptureBytes was <= 0) with bytes still pending: retain
                     // the live tail so the consumer still gets them. Do NOT close the delegate.
@@ -301,17 +292,12 @@ public class LoggableResponseBody
             } catch (t: Throwable) {
                 // Keep whatever was read before the failure so logging can still inspect partial bytes.
                 drainError = t
-                // If the source was obtained but a read failed, close it here so the network
-                // resource is not leaked, and mark the delegate closed so a later close() does not
-                // double-close. If `delegate.source()` itself threw, `src` is null and the delegate
-                // remains the caller's to close via close().
+                // If the source was obtained but a read failed, release the delegate here so the
+                // network resource is not leaked; a close failure must not mask the drain failure.
+                // If `delegate.source()` itself threw, `src` is null and the delegate remains the
+                // caller's to close via close().
                 if (src != null) {
-                    try {
-                        src.close()
-                    } catch (_: Throwable) {
-                        // Best-effort: the drain already failed; a close failure must not mask it.
-                    }
-                    delegateClosed = true
+                    releaseDelegateAfterDrain()
                 }
             }
             // Ensure captured is always non-null even when buf allocation itself failed.
@@ -321,6 +307,25 @@ public class LoggableResponseBody
             val result = buf ?: provider.buffer()
             captured = result
             return result
+        }
+
+        /**
+         * Best-effort release of the delegate once the drain no longer needs it (a full capture or
+         * a read failure). It closes the **delegate**, not just the source the drain read from: the
+         * delegate's own close is what releases its source (BODY-15) and settles any bookkeeping
+         * tied to it, such as the opt-in leak tracker of a `ResponseBody.create` body, which would
+         * otherwise report a body the caller did close. A close failure is swallowed (the drain
+         * outcome is already decided), and the delegate is marked closed whether or not its close
+         * throws, so a later [close] does not close it a second time (some sockets / streams throw
+         * on double-close). Callers must hold [lock].
+         */
+        private fun releaseDelegateAfterDrain() {
+            try {
+                delegate.close()
+            } catch (_: Throwable) {
+                // Best-effort: the capture (or its failure) is already recorded.
+            }
+            delegateClosed = true
         }
 
         private fun Throwable.asIOException(): IOException =
