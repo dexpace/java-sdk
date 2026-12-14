@@ -106,7 +106,7 @@ public class JsonFieldModule :
 }
 
 /** Resolves the [JsonField] and [RawJson] deserializers from the full (parameterised) [JavaType]. */
-internal class JsonFieldDeserializers : Deserializers.Base() {
+private class JsonFieldDeserializers : Deserializers.Base() {
     override fun findBeanDeserializer(
         type: JavaType,
         config: DeserializationConfig,
@@ -123,7 +123,7 @@ internal class JsonFieldDeserializers : Deserializers.Base() {
  * Decodes a `JsonField<T>`. [valueDeserializer] and [valueTypeDeserializer] bind `T`; they are
  * resolved per property in [createContextual].
  */
-internal class JsonFieldDeserializer(
+private class JsonFieldDeserializer(
     fieldType: JavaType,
     private val valueDeserializer: JsonDeserializer<Any>? = null,
     private val valueTypeDeserializer: TypeDeserializer? = null,
@@ -223,7 +223,7 @@ internal class JsonFieldDeserializer(
 }
 
 /** Decodes a [RawJson] (or a subtype such as [RawJson.Obj]) with exact number text. */
-internal class RawJsonDeserializer(
+private class RawJsonDeserializer(
     target: Class<*>,
 ) : StdDeserializer<RawJson>(target) {
     override fun deserialize(
@@ -254,7 +254,7 @@ internal class RawJsonDeserializer(
 }
 
 /** Resolves the [JsonField] and [RawJson] serializers. */
-internal class JsonFieldSerializers : Serializers.Base() {
+private class JsonFieldSerializers : Serializers.Base() {
     override fun findSerializer(
         config: SerializationConfig,
         type: JavaType,
@@ -272,7 +272,7 @@ internal class JsonFieldSerializers : Serializers.Base() {
  * specialised from the declared [elementType], contextualised with [property], and wrapped with the
  * declared type's [elementTypeSerializer] so polymorphic type ids are written.
  */
-internal class JsonFieldSerializer(
+private class JsonFieldSerializer(
     private val elementType: JavaType?,
     private val property: BeanProperty? = null,
     private val elementTypeSerializer: TypeSerializer? = null,
@@ -346,7 +346,7 @@ internal class JsonFieldSerializer(
 }
 
 /** Encodes a [RawJson] tree verbatim. */
-internal class RawJsonSerializer : StdSerializer<RawJson>(RawJson::class.java) {
+private class RawJsonSerializer : StdSerializer<RawJson>(RawJson::class.java) {
     override fun serialize(
         value: RawJson,
         gen: JsonGenerator,
@@ -357,7 +357,7 @@ internal class RawJsonSerializer : StdSerializer<RawJson>(RawJson::class.java) {
 }
 
 /** Swaps every [JsonField]-typed bean property's writer for a [JsonFieldPropertyWriter]. */
-internal class JsonFieldSerializerModifier : BeanSerializerModifier() {
+private class JsonFieldSerializerModifier : BeanSerializerModifier() {
     override fun changeProperties(
         config: SerializationConfig,
         beanDesc: BeanDescription,
@@ -371,7 +371,7 @@ internal class JsonFieldSerializerModifier : BeanSerializerModifier() {
 }
 
 /** Omits the property when its value is [JsonField.Missing]; otherwise writes it normally. */
-internal class JsonFieldPropertyWriter : BeanPropertyWriter {
+private class JsonFieldPropertyWriter : BeanPropertyWriter {
     constructor(base: BeanPropertyWriter) : super(base)
 
     private constructor(base: BeanPropertyWriter, name: PropertyName) : super(base, name)
@@ -402,7 +402,7 @@ internal class JsonFieldPropertyWriter : BeanPropertyWriter {
 }
 
 /** Streams [RawJson] to and from Jackson tokens, keeping every number's literal text. */
-internal object RawJsonCodec {
+private object RawJsonCodec {
     /** Reads the value at the parser's current token. Leaves [p] on the value's last token. */
     fun read(
         p: JsonParser,
@@ -624,7 +624,7 @@ internal object RawJsonCodec {
  * (negative zero, `-INF`), the literal is kept aside by the number's position. [parser] replays the
  * value with both views, for a bind attempt and for a Raw rebuild alike.
  */
-internal class BufferedValue(
+private class BufferedValue(
     private val tokens: TokenBuffer,
 ) {
     /** The number of number tokens appended so far; a kept literal is keyed by its ordinal among them. */
