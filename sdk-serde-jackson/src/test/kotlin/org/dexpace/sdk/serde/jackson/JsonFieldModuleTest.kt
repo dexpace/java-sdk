@@ -334,14 +334,22 @@ class JsonFieldModuleTest {
         val other: String? = null,
     )
 
-    /** Read by a custom deserializer that throws an [Error] for `"error"` and an [IllegalStateException] otherwise. */
+    /**
+     * Read by a custom deserializer that throws an [Error] for `"error"`, an [IllegalStateException] wrapping
+     * an [Error] for `"wrapped"`, and a plain [IllegalStateException] otherwise.
+     */
     @JsonDeserialize(using = Faulty.Reader::class)
     class Faulty {
         class Reader : JsonDeserializer<Faulty>() {
             override fun deserialize(
                 p: JsonParser,
                 ctxt: DeserializationContext,
-            ): Faulty = if (p.text == "error") throw NotImplementedError("error") else error("fail")
+            ): Faulty =
+                when (p.text) {
+                    "error" -> throw NotImplementedError("error")
+                    "wrapped" -> throw IllegalStateException("wrapped", NotImplementedError("wrapped"))
+                    else -> error("fail")
+                }
         }
     }
 
@@ -731,6 +739,8 @@ class JsonFieldModuleTest {
         assertEquals(JsonField.Raw(RawJson.Str("fail")), parsed.f)
         assertEquals("x", parsed.other)
         assertFailsWith<NotImplementedError> { mapper.readValue<FaultyHolder>("""{"f":"error"}""") }
+        // Also when the model itself wraps the Error in an ordinary exception.
+        assertFailsWith<NotImplementedError> { mapper.readValue<FaultyHolder>("""{"f":"wrapped","other":"x"}""") }
     }
 
     @Test
@@ -755,6 +765,7 @@ class JsonFieldModuleTest {
             // Jackson wraps the setter's InterruptedException in a JsonMappingException.
             val wrapped: InterruptedHolder = mapper.readValue("""{"setter":{"max":1},"other":"x"}""")
             assertTrue(wrapped.setter.isRaw)
+            assertEquals("x", wrapped.other)
             assertTrue(Thread.interrupted(), "a wrapped InterruptedException restores the interrupt status")
 
             // A read timeout is an InterruptedIOException too, but not an interrupt.
