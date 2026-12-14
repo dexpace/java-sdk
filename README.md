@@ -204,6 +204,8 @@ val transport = JdkHttpTransport.builder()
 
 Implements both SPIs through `HttpClient.sendAsync`; `CompletableFuture.cancel()` aborts the underlying exchange natively. Java 11 bytecode, so consumers must be on JDK 11 or newer.
 
+Request bodies over 64 KiB, or of unknown length, are streamed rather than buffered, and are sent with `Content-Length` when their length is known. The JDK client resends a request by itself after a 407 from a plaintext HTTP proxy and on an HTTP/2 `GOAWAY`. A one-shot (non-replayable) body of that size cannot be resent, so the call fails with a `NetworkException`; use a replayable body when requests may need such a resend.
+
 ### The full synchronous pipeline
 
 The quick start above shows the minimal path. A production pipeline usually fills every pillar:

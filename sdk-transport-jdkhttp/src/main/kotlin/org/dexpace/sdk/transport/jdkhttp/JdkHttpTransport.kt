@@ -65,6 +65,14 @@ import org.dexpace.sdk.core.generics.Builder as SdkBuilder
  * them. The default `httpVersion` is [HttpVersion.HTTP_2] — matching the JDK client's
  * own default and the SDK spec.
  *
+ * **Request bodies and the JDK's own resends.** The JDK client resends a request by itself after
+ * a 407 from a plaintext HTTP proxy and on an HTTP/2 `GOAWAY`, re-reading the request body. A
+ * replayable body is simply streamed again. A one-shot (non-replayable) body larger than 64 KiB or
+ * of unknown length is streamed once, straight from its source and never buffered whole, so it
+ * cannot be resent: such a resend fails the call with a [NetworkException] asking for a replayable
+ * body. Supply a replayable body when requests may go through an authenticating proxy or over
+ * HTTP/2. One-shot bodies of 64 KiB or less are copied before dispatch and resend normally.
+ *
  * **JDK 11+ bytecode**. Consumers on Java 8 / 9 / 10 cannot use this module; the
  * OkHttp transport (`sdk-transport-okhttp`) covers JDK 8+ scenarios.
  *
@@ -407,7 +415,13 @@ public class JdkHttpTransport private constructor(
                 this.responseTimeout = d
             }
 
-        /** Configures the proxy. Pass `null` to clear a previously-set proxy. */
+        /**
+         * Configures the proxy. Pass `null` to clear a previously-set proxy.
+         *
+         * With credentials on a plaintext HTTP proxy, the JDK answers the proxy's 407 by resending
+         * the request itself. A one-shot request body larger than 64 KiB or of unknown length cannot
+         * be resent, so that call fails; supply a replayable body (see the class documentation).
+         */
         public fun proxy(p: ProxyOptions?): Builder =
             apply {
                 this.proxy = p
