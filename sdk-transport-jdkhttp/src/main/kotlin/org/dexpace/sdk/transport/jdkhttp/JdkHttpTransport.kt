@@ -75,11 +75,12 @@ import org.dexpace.sdk.core.generics.Builder as SdkBuilder
  *  - on newer JDKs (not JDK 11), it replays a stream the server left unprocessed when it sent an
  *    HTTP/2 `GOAWAY`.
  *
- * A replayable body is simply streamed again. A one-shot (non-replayable) body larger than 64 KiB
- * or of unknown length is streamed once, straight from its source and never buffered whole, so it
- * cannot be resent: such a resend fails the call with a [NetworkException] asking for a replayable
- * body. Supply a replayable body whenever such a resend may happen. One-shot bodies of 64 KiB or
- * less are copied before dispatch and resend normally.
+ * Any body of 64 KiB or less, replayable or one-shot, is copied once before dispatch and the copy
+ * is resent. A replayable body larger than 64 KiB or of unknown length is streamed again from its
+ * source. A one-shot (non-replayable) body larger than 64 KiB or of unknown length is streamed
+ * once, straight from its source and never buffered whole, so it cannot be resent: such a resend
+ * fails the call with a [NetworkException] asking for a replayable body. Supply a replayable body
+ * whenever such a resend may happen.
  *
  * **JDK 11+ bytecode**. Consumers on Java 8 / 9 / 10 cannot use this module; the
  * OkHttp transport (`sdk-transport-okhttp`) covers JDK 8+ scenarios.
