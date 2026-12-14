@@ -411,7 +411,10 @@ anything, so you still have to close the body yourself.
   also records a stack trace per resource. If that thread cannot be started (for example
   `OutOfMemoryError: unable to create native thread`), the body is still created: detection turns itself off
   and logs one `WARN` with event `resource.leak.reaper_failed`. Only another fatal JVM error (a
-  `VirtualMachineError`) while starting it reaches your call, and the next body retries the start.
+  `VirtualMachineError`) while starting it reaches your call, and the next body retries the start. The
+  thread is never stopped, so in a container that hot-redeploys an application bundling `sdk-core`, each
+  redeploy with detection on leaves one thread (and its class loader) behind: enable detection in
+  development or staging there.
 - **Silence is not proof.** A report needs a GC to find the body unreachable, which can happen late or
   never on a quiet heap. A response whose call context was never closed stays pinned by the
   `ContextStore` until that context is evicted. Custom `ResponseBody` subclasses are not tracked.

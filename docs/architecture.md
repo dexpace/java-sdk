@@ -773,27 +773,35 @@ is two well-known configuration keys:
   `sdk-core` through several class loaders gets one per loader, as with the process-wide retry
   scheduler), and is never shut down, the same pattern as that scheduler. Like
   `java.lang.ref.Cleaner`'s thread, it swallows interrupts, logger failures and any other error,
-  so nothing short of the VM's death stops it. It runs with `sdk-core`'s own context class loader
-  and clears any MDC it inherited, so it neither pins nor reports with the first registering
-  caller's state. If the thread cannot be started (for example `OutOfMemoryError: unable to
-  create native thread`), resource creation still succeeds: the resource is simply not tracked,
-  detection stays off for the rest of the process, and one `WARN` with event
-  `resource.leak.reaper_failed` says so, logged on the registering caller's thread. Only another
-  `VirtualMachineError` from the start propagates to that caller; it marks nothing failed, so the
-  next registration retries.
+  so nothing short of the VM's death stops it; after an unexpected failure it pauses for 10 ms,
+  so a failure that keeps recurring cannot spin a core. It resets its context class loader to
+  `sdk-core`'s own and clears any MDC it inherited, so it neither pins the first registering
+  caller's context class loader nor reports with that caller's MDC. Other state a thread copies
+  from its creator stays: that caller's inheritable thread-locals and, on runtimes that still
+  record one, its access-control context. If the thread cannot be started (for example
+  `OutOfMemoryError: unable to create native thread`), resource creation still succeeds: the
+  resource is simply not tracked, detection stays off for the rest of the process, and one
+  `WARN` with event `resource.leak.reaper_failed` says so, logged on the registering caller's
+  thread. Only another `VirtualMachineError` from the start propagates to that caller; it marks
+  nothing failed, so the next registration retries.
 - **Log-only.** A leak is a single `WARN` with event `resource.leak` and a `resource` field,
   emitted on the reaper thread through the SLF4J logger
   `org.dexpace.sdk.core.instrumentation.LeakDetector`. That name is a literal, so it survives
   R8/ProGuard renaming. When stack capture is on, the creation site is attached as the cause.
   The detector never closes, releases, or reads the leaked resource, so program behaviour is
-  the same with it on or off.
+  the same with it on or off, apart from the report and the rare fatal `VirtualMachineError`
+  from starting the reaper (above), which only an enabled detector can hit.
 - **Caveats.** Reports depend on the GC: late, or never on a quiet heap. `ContextStore` holds a
   registered context's request and response strongly (CTX-19), so a body whose call context
   was never closed is reported only after that context is evicted past the store's cap. Bodies
   built outside `ResponseBody.create`, such as custom subclasses, are not tracked. An
   `SseStream` is tracked on its own, so a stream dropped without its own `close()` is reported
   even when the response it wraps was closed directly; close the stream, which closes the
-  response, rather than the response alone.
+  response, rather than the response alone. Because the reaper is never stopped, it keeps its
+  own copy of `sdk-core` loaded, as the retry scheduler does once started. In a container that hot-redeploys
+  an application bundling `sdk-core`, each redeploy with detection on leaves one reaper thread
+  and that copy's class loader behind; enable detection in development or staging, or load
+  `sdk-core` from a shared library.
 
 ---
 
