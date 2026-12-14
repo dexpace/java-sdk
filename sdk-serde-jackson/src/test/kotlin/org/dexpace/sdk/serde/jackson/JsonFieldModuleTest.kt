@@ -12,6 +12,7 @@ import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIdentityInfo
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
@@ -52,6 +53,7 @@ import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import org.dexpace.sdk.core.serde.JsonField
 import org.dexpace.sdk.core.serde.RawJson
 import org.dexpace.sdk.core.serde.Tristate
+import org.junit.jupiter.api.Timeout
 import java.io.InterruptedIOException
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -414,6 +416,34 @@ class JsonFieldModuleTest {
         @field:JsonFormat(pattern = "yyyy-MM-dd'") val born: LocalDate? = null,
     )
 
+    /**
+     * The property's `@JsonIgnoreProperties` reaches the polymorphic subtype's deserializer only when the
+     * element type deserializer is resolved for this property; [plain] is the same annotation on a plain property.
+     */
+    data class TolerantZoo(
+        @field:JsonIgnoreProperties(ignoreUnknown = true) val pet: JsonField<Animal> = JsonField.Missing,
+        @field:JsonIgnoreProperties(ignoreUnknown = true) val plain: Animal? = null,
+    )
+
+    /** Read by a custom deserializer whose failure has a cause chain that loops back on itself. */
+    @JsonDeserialize(using = Looping.Reader::class)
+    class Looping {
+        class Reader : JsonDeserializer<Looping>() {
+            override fun deserialize(
+                p: JsonParser,
+                ctxt: DeserializationContext,
+            ): Looping {
+                val outer = IllegalStateException("outer")
+                val inner = IllegalArgumentException("inner")
+                outer.initCause(inner)
+                inner.initCause(outer)
+                throw outer
+            }
+        }
+    }
+
+    data class LoopingHolder(val l: JsonField<Looping> = JsonField.Missing, val other: String? = null)
+
     /** Its type id is written last, so Jackson buffers the whole object before reading its members. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
     @JsonSubTypes(JsonSubTypes.Type(value = Measured::class, name = "measured"))
@@ -620,6 +650,15 @@ class JsonFieldModuleTest {
     }
 
     @Test
+    fun `the element type deserializer is resolved for the property, so a subtype takes its annotations`() {
+        val strict = mapper.readerFor(TolerantZoo::class.java).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+        val dog = """{"type":"dog","name":"Rex","extra":1}"""
+        val parsed: TolerantZoo = strict.readValue("""{"pet":$dog,"plain":$dog}""")
+        assertEquals(Dog("Rex"), parsed.plain)
+        assertEquals(JsonField.Known(Dog("Rex")), parsed.pet)
+    }
+
+    @Test
     fun `a configuration defect found while resolving the element deserializer fails the decode`() {
         // Resolved eagerly for the property, outside the bind, exactly as a plain property fails.
         val plain =
@@ -725,6 +764,14 @@ class JsonFieldModuleTest {
         } finally {
             Thread.interrupted()
         }
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `a bind failure whose cause chain loops still yields Raw`() {
+        val parsed: LoopingHolder = mapper.readValue("""{"l":"v","other":"x"}""")
+        assertEquals(JsonField.Raw(RawJson.Str("v")), parsed.l)
+        assertEquals("x", parsed.other)
     }
 
     @Test
@@ -1197,6 +1244,13 @@ class JsonFieldModuleTest {
     /** Holds what [StartConsumingDeserializer] decoded. */
     class AfterStart(val value: Any?)
 
+    /** Jackson binds the whole object through the delegate, after it has consumed the object's START_OBJECT. */
+    class DelegatingWrapper
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        constructor(
+            val field: JsonField<Map<String, Int>>,
+        )
+
     /**
      * Consumes an object's START_OBJECT itself and hands the rest to the deserializer for [target], the
      * way Jackson's polymorphic handling does once it has read a leading type id.
@@ -1220,7 +1274,12 @@ class JsonFieldModuleTest {
         val type = mapper.typeFactory.constructType(target)
         val module = SimpleModule().addDeserializer(AfterStart::class.java, StartConsumingDeserializer(type))
         val reader = JacksonObjectMappers.defaultObjectMapper().registerModule(module)
-        return reader.readValue(json, AfterStart::class.java).value
+        // Trailing tokens fail the read, so the value's deserializer must leave the parser on the object's END_OBJECT.
+        return reader
+            .readerFor(AfterStart::class.java)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .readValue<AfterStart>(json)
+            .value
     }
 
     @Test
@@ -1236,6 +1295,28 @@ class JsonFieldModuleTest {
         assertEquals(
             JsonField.Raw(RawJson.Obj.of(mapOf("a" to RawJson.Str("x")))),
             readAfterStart("""{"a":"x"}""", mapField),
+        )
+        // Every remaining member is buffered, not just the one the parser stands on.
+        assertEquals(JsonField.Known(mapOf("a" to 1, "b" to 2)), readAfterStart("""{"a":1,"b":2}""", mapField))
+        assertEquals(
+            JsonField.Raw(RawJson.Obj.of(mapOf("a" to RawJson.Num.of(1), "b" to RawJson.Str("x")))),
+            readAfterStart("""{"a":1,"b":"x"}""", mapField),
+        )
+    }
+
+    @Test
+    fun `a delegating creator hands the field the rest of each object and the next element reads cleanly`() {
+        // Jackson consumes START_OBJECT before it calls a delegating creator's deserializer, so the JsonField
+        // starts on the first FIELD_NAME (or END_OBJECT); each sibling element checks where the parser was left.
+        val parsed: List<DelegatingWrapper> = mapper.readValue("""[{"a":1,"b":2},{"a":1,"b":"x"},{"c":3},{}]""")
+        assertEquals(
+            listOf(
+                JsonField.Known(mapOf("a" to 1, "b" to 2)),
+                JsonField.Raw(RawJson.Obj.of(mapOf("a" to RawJson.Num.of(1), "b" to RawJson.Str("x")))),
+                JsonField.Known(mapOf("c" to 3)),
+                JsonField.Known(emptyMap<String, Int>()),
+            ),
+            parsed.map { it.field },
         )
     }
 
