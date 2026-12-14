@@ -36,15 +36,15 @@ design rules.
   `./gradlew :sdk-core:test --tests 'org.dexpace.sdk.core.instrumentation.LoggingEventTest'`
   fails `event name wins over a colliding globalContext event key, emitted once()`.
 
-## Reject at the model, on every path into a `Request`, what the spec has it reject
-`model-rejects-what-a-transport-rejects`
+## Reject on every path into a `Request` what the spec has the model reject
+`model-rejects-what-the-spec-rejects`
 
-- **Rule.** Every path into a `Request` rejects what the model must (`docs/product-spec.md`
-  XCUT-18, HTTP-7, HTTP-17, HTTP-47): a header-name byte outside printable ASCII, a value byte
-  outside it bar HTAB, a body on GET, HEAD, TRACE or CONNECT, a URL that is no absolute URI. A
-  check at one path holds at every other: `add`, `set`, `addAll`, `headers(Headers)` carrying an
-  inbound `addUnsafeNonAscii` value, each `url` overload, `ETag.parse`. Transports keep the
-  TRANSPORT-11 and TRANSPORT-12 drops. Until #455's suite lands, a test builds each bad value
+- **Rule.** Every path into a `Request` rejects a blank header name, a name byte outside printable
+  ASCII, a value byte outside it bar HTAB, a body on GET, HEAD, TRACE or CONNECT (MUST:
+  `docs/product-spec.md` XCUT-18, HTTP-7, HTTP-17), and a malformed or relative URL (SHOULD:
+  HTTP-47). A check at one path holds at every other: `add`, `set`, `addAll`, `headers(Headers)`
+  carrying an inbound `addUnsafeNonAscii` value, each `url` overload, `ETag.parse`. Transports keep
+  the TRANSPORT-11 and TRANSPORT-12 drops. Until #455's suite lands, a test builds each bad value
   through each path.
 - **Why.** CR/LF header names (#140) and a GET body (#135) built, then OkHttp threw where the JDK
   transport dropped them; non-ASCII headers built and both transports dropped them (#207).
@@ -69,15 +69,17 @@ design rules.
   answered 503 with `Retry-After: 0`, then 200, reaches the server twice; a gzip body of
   `hello` reads as 5 bytes through `OkHttpTransport` and 25 through `JdkHttpTransport`.
 
-## Write once what transport and adapter modules would each copy, and share it
+## Write once, in sdk-core, the logic and helpers both transport modules need
 `shared-transport-logic-in-core`
 
-- **Rule.** Code that would read the same in two transport or adapter modules, bar the native
-  call, lives once in `sdk-core`, and a test they would copy is written once, in #455's shared
-  suite; each module keeps only its native mapping. Before writing a private helper in one, search
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util` and the sibling modules, and call what is
+- **Rule.** Code that would read the same in `sdk-transport-okhttp` and `sdk-transport-jdkhttp`,
+  bar the native call, lives once in `sdk-core`, each transport keeping only its native mapping,
+  and a case both must pass is tested as
+  `.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md#transport-test-at-the-wire`
+  says. Before writing a private helper in a transport, search
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util` and the other transport, and call what is
   there. Where it is `internal`, which stops at its module, widen it in `sdk-core` with `apiDump`
-  rather than copy it.
+  rather than copy it (#455 proposes the shape).
 - **Why.** The dropped-header warning dedup, its cap and its test were copied into both transports
   (#390); private `closeQuietly` copies sit beside the one in
   `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Closeables.kt` (#396); both transports
