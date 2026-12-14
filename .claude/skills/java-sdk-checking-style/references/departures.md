@@ -6,19 +6,24 @@ rule of `styleguide/kotlin/`, and one such as kotlin-jvm 8.10 a rule of `stylegu
 at styleguide @d83f04a. If a chapter no longer says what a rule here quotes, the guide has moved:
 correct the rule here rather than reading it across.
 
-## Build a public model through its builder, whatever its size
-`builder-at-any-size`
+Where the build loosens or leaves off the tool a rule's **Enforcement** line names, review holds the
+guide's value, the target `config/detekt.yml:1-3` sets by calling its rules "intentionally permissive
+during initial adoption" and saying to "Tighten incrementally".
 
-- **Rule.** Rule 10.6 builds a type of few parameters from default arguments, and a large
-  configuration object through a `@DslMarker` builder DSL. Here a public model takes `CLAUDE.md`'s
-  convention at any size: a private constructor, a builder implementing `Builder` whose `build()`
-  validates, and a pre-filled `newBuilder()`, as `Request` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Request.kt` does.
+## Build a model through its builder and a value type through factories, at any size
+`builder-or-factory-at-any-size`
+
+- **Rule.** Rule 10.6 builds a small type from default arguments and a large one through a
+  `@DslMarker` builder DSL. Here a model `HTTP-3` names takes `CLAUDE.md`'s builder convention instead
+  (a private constructor, a `Builder` whose `build()` validates, a pre-filled `newBuilder()`), as
+  `Request` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Request.kt` does, and a value
+  type it names as having no builder takes factories, as `ETag` in
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/common/ETag.kt` does.
 - **Why.** `SEAM-29` and `HTTP-2` in `docs/product-spec.md` route construction through a validating
   builder or factory, never a public field-wise constructor, and ask for one `Builder` contract that
-  generic folding helpers accept (#211); #6 set the convention in `CLAUDE.md`.
+  generic composition helpers accept (#211); #6 set the builder convention in `CLAUDE.md`.
 - **Probe.** `git grep -nE 'class [A-Za-z]+ private constructor' -- '*/src/main/*.kt'` lists each type
-  built only through its builder or a factory, and a public model a change adds belongs among them.
+  built only through a builder or factories; a public type a change adds belongs there.
 
 ## Lock with `ReentrantLock` even where rule 9.9 allows `synchronized`
 `no-synchronized-block`
@@ -30,30 +35,108 @@ correct the rule here rather than reading it across.
 - **Why.** On JDK 21, the target of `sdk-async-virtualthreads`, a virtual thread blocking inside a
   monitor pins its carrier thread, where one blocking under a `ReentrantLock` unmounts; #6 set the
   convention for that reason.
-- **Probe.** `git grep -nE 'synchronized *[({]|@Synchronized' -- '*.kt'` finds nothing.
+- **Probe.** `git grep -nE 'synchronized *[({]|@Synchronized' -- '*.kt'` and
+  `git grep -nw synchronized -- '*.java'` find nothing.
 
-## Test a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks
-`java-8-modules-test-on-8`
+## Keep a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks
+`java-8-modules-on-jdk-8`
 
-- **Rule.** Rule kotlin-jvm 8.10 and its guide target JDK 21+ and bind tests to a 21+ toolchain. Here
-  each published module but `sdk-transport-jdkhttp` (11) and `sdk-async-virtualthreads` (21) compiles
-  Java 8 bytecode on a JDK 8 toolchain, which runs its tests too
-  (`CLAUDE.md`, "Conventions (enforced …)"). A finding asking such a module for a 21 toolchain or a
-  newer JDK's API is wrong.
-- **Why.** #6 kept modules on `jvmToolchain(8)` so that the compiler refuses Java 9+ APIs and JDK 8
-  consumers can load the published bytecode.
+- **Rule.** Rule kotlin-jvm 8.10 tests on a JDK 21+ toolchain, and a library on each JDK it supports.
+  Here each published module but `sdk-transport-jdkhttp` (11) and `sdk-async-virtualthreads` (21)
+  compiles Java 8 bytecode on a JDK 8 toolchain that also runs its tests
+  (`CLAUDE.md`, "Conventions (enforced …)"), and CI tests it on no other. A finding asking such a module
+  to compile on 21 or call a newer JDK's API is wrong; one asking to test it on a newer JDK too stands.
+- **Why.** #6 kept modules on `jvmToolchain(8)` so the compiler refuses Java 9+ APIs and JDK 8
+  consumers can load the bytecode.
 - **Probe.** `./gradlew :sdk-io-okio3:test --rerun --info | grep "Starting process 'Gradle Test Executor"`
-  names a `java` under a JDK 8 home.
+  names a JDK 8 `java`, and `grep -c matrix .github/workflows/ci.yml` prints 0.
 
-## Review the two modules detekt skips against the rules it holds elsewhere
+## Review the modules detekt skips against the rules it holds elsewhere
 `detekt-skipped-modules-reviewed`
 
-- **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp` and
-  `sdk-async-virtualthreads` skip it (`CLAUDE.md`, "Build & Run"), so a line a change adds there is held
-  in review to the detekt rules `config/detekt.yml` turns on over detekt's defaults, as detekt holds
-  them in every other module.
-- **Why.** #8 recorded the skip in `CLAUDE.md`: detekt 1.23.x crashes on a JDK 25+ system toolchain for
-  a module whose toolchain is not 8. The two modules' `build.gradle.kts` name the upstream issue and
-  when to re-enable it.
-- **Probe.** `./gradlew :sdk-transport-jdkhttp:detekt :sdk-async-virtualthreads:detekt --console=plain`
-  prints both tasks `SKIPPED`.
+- **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp`,
+  `sdk-async-virtualthreads` and `sdk-shrink-test` disable its task, so a line a change adds there is
+  held in review to detekt's defaults as amended by `config/detekt.yml`, or checked by running detekt
+  in a throwaway worktree with the module's disable block removed, on a JDK below 25.
+- **Why.** `978b208`, `5085d74` and #106 disabled it for a crash detekt 1.23.x has on a JDK 25+ system
+  toolchain, and #8 wrote the skip into `CLAUDE.md`; the skip holds on CI's JDK 21 too (#326). At
+  `941cb74`, with the blocks removed, detekt crashes on JDK 27 and runs on JDK 21.
+- **Probe.** Each task prints `SKIPPED` in
+  `./gradlew :sdk-transport-jdkhttp:detekt :sdk-async-virtualthreads:detekt :sdk-shrink-test:detekt --console=plain`.
+
+## Hold a function to rule 1.5's 60 lines, though detekt allows 80
+`function-length-sixty-in-review`
+
+- **Rule.** Rules 1.5 and 5.1 cap a function at 60 lines through detekt's `LongMethod` at 60, its
+  default, and the org's kotlin-styleguide skill calls the cap "ktlint/detekt-enforced".
+  `config/detekt.yml` sets `threshold: 80`, so a function of 61 to 80 lines passes the build: hold it to
+  60 in review.
+- **Why.** `5085d74` set 80 in a file that leaves the guide's value the target (`config/detekt.yml:1-3`).
+  A 71-line function planted in `sdk-io-okio3` passes `./gradlew :sdk-io-okio3:detekt`, and one of 90
+  lines fails it.
+- **Probe.** `grep -n -A2 'LongMethod:' config/detekt.yml` prints `threshold: 80`.
+
+## Hold a generic or swallowing catch to rules 8.3 and 9.4 in review
+`generic-catch-in-review`
+
+- **Rule.** Rules 8.3 and 9.4 name detekt's `TooGenericExceptionCaught` and `SwallowedException`, which
+  `config/detekt.yml` turns off. A catch of `Exception` or `Throwable` a change adds, or one that drops
+  what it caught, is held to them in review, bar one a requirement in `docs/product-spec.md` asks for,
+  such as `PIPE-29`'s failed future or `OBS-15`'s redaction sentinel.
+- **Why.** `5085d74` turned both off in a file that leaves the guide's value the target
+  (`config/detekt.yml:1-3`).
+- **Probe.** `grep -n -A1 -E 'SwallowedException:|TooGenericExceptionCaught:' config/detekt.yml` prints
+  `active: false` for both.
+
+## Hold a public declaration's KDoc to rule 14.1 in review
+`kdoc-in-review`
+
+- **Rule.** Rule 14.1 gives every `public` symbol KDoc, through detekt's `UndocumentedPublicFunction`
+  and `UndocumentedPublicClass` at error. `config/detekt.yml` turns those and
+  `UndocumentedPublicProperty` off, so a public class, function or property a change adds without KDoc
+  is held to the rule in review.
+- **Why.** `5085d74` turned them off in a file that leaves the guide's value the target
+  (`config/detekt.yml:1-3`).
+- **Probe.** `grep -n -A1 'UndocumentedPublic' config/detekt.yml` prints `active: false` three times.
+
+## Hold a backticked name outside tests to rule 2.4 in review
+`backticked-names-in-review`
+
+- **Rule.** Rule 2.4 allows a backticked identifier only in a test name, held at error outside test
+  sources. `config/detekt.yml`'s `FunctionNaming` pattern accepts a backticked function name, and
+  detekt's defaults exclude test sources from that rule, so the pattern admits one exactly where rule
+  2.4 bars it: a backticked name a change adds outside test sources is held in review.
+- **Why.** `5085d74` set the pattern in a file that leaves the guide's value the target
+  (`config/detekt.yml:1-3`).
+- **Probe.** `grep -n functionPattern config/detekt.yml` prints the backtick case;
+  `git grep -nP 'fun \x60' -- '*.kt' ':!*/src/test/*'` finds nothing.
+
+## Leave rule 1.6 to ktlint, as detekt's `WildcardImport` backstop is off
+`wildcard-backstop-off`
+
+- **Rule.** Rule 1.6 holds imports to ktlint's `no-wildcard-imports`, with detekt's `WildcardImport` as a
+  backstop that `config/detekt.yml` turns off. ktlint still fails a wildcard import in every module, so
+  review adds nothing for it.
+- **Why.** `5085d74` turned the backstop off in a file that leaves the guide's value the target
+  (`config/detekt.yml:1-3`).
+- **Probe.** A wildcard import planted in a throwaway worktree fails `./gradlew :<module>:ktlintCheck`,
+  and `grep -n -A1 'WildcardImport:' config/detekt.yml` prints `active: false`.
+
+## Hold the rules detekt leaves off, or runs only with types, to their chapters in review
+`detekt-rules-off-in-review`
+
+- **Rule.** Detekt's defaults, as `config/detekt.yml` leaves them, keep off rules Enforcement lines
+  name: `GlobalCoroutineUsage` (9.1), `DataClassShouldBeImmutable` (6.1),
+  `OptionalUnit` (5.12), `BracesOnIfStatements` (1.9) and `ForbiddenImport` (kotlin-jvm 5.3). The
+  build's `detekt` task has no type resolution, so these never fire either:
+  `UnsafeCallOnNullableType` (3.2), `VarCouldBeVal` (4.1), `HasPlatformType` (kotlin-jvm 1.6),
+  `NamedArguments` (5.4), `NestedScopeFunctions` (5.7), `ElseCaseInsteadOfExhaustiveWhen` (8.6) and
+  `ForbiddenMethodCall` (9.13, kotlin-jvm 2.6, 6.3, 6.8). A line a change adds is held to them in
+  review; `./gradlew :<module>:detektMain` runs the three detekt turns on.
+- **Why.** `5085d74` applied the detekt plugin, which puts only its untyped `detekt` task in `check`,
+  on detekt's defaults (`build.gradle.kts`), with a config that leaves the guide's value the target
+  (`config/detekt.yml:1-3`).
+- **Probe.** A `!!` planted in `sdk-io-okio3` passes `./gradlew :sdk-io-okio3:detekt` and fails
+  `./gradlew :sdk-io-okio3:detektMain`;
+  `grep -cE 'DataClassShouldBeImmutable|OptionalUnit|BracesOnIfStatements|ForbiddenImport' config/detekt.yml`
+  prints 0.
