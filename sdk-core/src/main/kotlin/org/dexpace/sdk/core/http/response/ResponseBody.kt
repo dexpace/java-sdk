@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.response
 
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.instrumentation.LeakDetector
 import org.dexpace.sdk.core.io.BufferedSource
 import java.io.Closeable
 import java.io.IOException
@@ -115,6 +116,11 @@ public abstract class ResponseBody : Closeable {
          * (single underlying [BufferedSource]); wrap with `LoggableResponseBody` for
          * repeatable reads.
          *
+         * When the opt-in leak detector is enabled
+         * ([org.dexpace.sdk.core.config.Configuration.DEXPACE_LEAK_DETECTION]), a body from this factory
+         * that is garbage-collected without being closed is logged once at `WARN`. It is never closed
+         * for you.
+         *
          * @param contentLength The length of the content, or `-1` if unknown.
          * @param mediaType The media type, or `null` if unknown.
          */
@@ -128,6 +134,9 @@ public abstract class ResponseBody : Closeable {
             object : ResponseBody() {
                 private val closed = AtomicBoolean(false)
 
+                // Opt-in leak detection: null (one static read, no allocation) unless enabled.
+                private val leakTracker: LeakDetector.Tracker? = LeakDetector.track(this, LEAK_DESCRIPTION)
+
                 override fun mediaType(): MediaType? = mediaType
 
                 override fun contentLength(): Long = contentLength
@@ -138,9 +147,13 @@ public abstract class ResponseBody : Closeable {
                     // Honor the idempotent-close contract even if the wrapped source throws on a
                     // second close: only the first call reaches through to the source.
                     if (closed.compareAndSet(false, true)) {
+                        leakTracker?.closed()
                         source.close()
                     }
                 }
             }
+
+        /** Resource label used in leak reports for bodies built by [create]. */
+        private const val LEAK_DESCRIPTION: String = "ResponseBody"
     }
 }
