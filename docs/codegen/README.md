@@ -33,7 +33,8 @@ decoding goes through the core `Serde`.
 
 These docs elaborate recommendations B6 (raw/cooked tiers), B9 (curated overloads), and B10 (lazy
 sub-service tree) from [openai-java-deep-dive.md](../openai-java-deep-dive.md). Where they differ
-from the deep-dive (B9's default arguments, B10's type-count claim), these docs supersede it.
+from the deep-dive (B9's default arguments; B10's default `by lazy`, root-level raw view, and
+type-count claim), these docs supersede it.
 
 Typed page classes (#56) are not designed here. The codegen-facing pagination shape is being
 decided in #461 and #462.
@@ -44,6 +45,6 @@ decided in #461 and #462.
 |---|---|
 | #471: async execution strategy | Whether the async mirror of each tier and of the tree is generated |
 | #472: retire the recovery chain and the context chain | Whether generated operations promote a per-call context (`toRequestContext`) or only call `toRequest` |
-| #467: one configuration model, richer per-call `RequestOptions` | What the trailing `options` argument carries, and how the root client is configured and closed. Whatever it decides, the root's pipeline must not include `ThrowOnHttpErrorStep` (or the root rejects or strips it), and closing the pipeline never closes the transport |
-| #466: Serde-encoded body at assembly, per-operation metadata | How a params class builds its body and request; not the tier or overload shape |
+| #467: one configuration model, richer per-call `RequestOptions` | What the trailing `options` argument carries, and how the root client is configured and closed. Whatever it decides, the root's pipeline must not include `ThrowOnHttpErrorStep` (nor the async pipeline `AsyncThrowOnHttpErrorStep`; otherwise the root rejects or strips it), and closing the pipeline never closes the transport. An operation that declares a 1xx/3xx success stays unsupported until per-call options can control redirect following |
+| #466: Serde-encoded body at assembly, per-operation metadata | Whether body encoding moves out of the params class into assembly against the client's `Serde` (`toRequest(baseUrl, serde)`). That changes the generated dispatch line, not the public tier or overload shape |
 | PR #148: four-state `JsonField` | The field representation inside params classes (`Tristate` today) |

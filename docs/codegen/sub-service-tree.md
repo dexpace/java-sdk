@@ -60,9 +60,9 @@ base URL), and how it is closed (whether it owns and closes its transport), are 
 #467 covers the configuration model. Two constraints from the runtime carry over to whatever #467
 decides:
 
-- The assembled pipeline must not include `ThrowOnHttpErrorStep`, or the root must reject or
-  strip it. That step would make raw-tier errors eager (see
-  [service-method-tiers.md](service-method-tiers.md)).
+- The assembled pipeline must not include `ThrowOnHttpErrorStep` (nor, for an async root,
+  `AsyncThrowOnHttpErrorStep`), or the root must reject or strip it. That step would make raw-tier
+  errors eager (see [service-method-tiers.md](service-method-tiers.md)).
 - Closing the pipeline does not close the transport: `HttpPipeline.close()` is a no-op, and a
   caller-supplied transport is never closed by the SDK. A root that creates its own transport must
   close that transport itself.
@@ -141,14 +141,15 @@ every raw method without another tree of interfaces and accessors.
   rule of `ReentrantLock` over `synchronized` (see the root `CLAUDE.md`). `PUBLICATION` takes no lock.
   It publishes with a compare-and-set: if two threads race on first access, both may construct a
   node, exactly one instance is published, and every caller, including the losing racer, gets that
-  instance. This is safe because constructing a node only stores references: it does no I/O,
-  acquires no resource, and registers nothing, so a discarded duplicate costs one short-lived
-  allocation. A `ReentrantLock`-guarded holder would buy exactly-once construction, which nothing
-  here needs, at the cost of a lock object per accessor. `LazyThreadSafetyMode.NONE` is not an option,
-  because it gives no safe publication across threads. The constraint to preserve: **node
-  constructors must stay side-effect free.** If a node ever has to acquire a resource when it is
-  built, revisit this choice. In no mode does Kotlin memoize an initializer that throws, so a
-  failed construction reruns on next access; with trivial constructors there is nothing to throw.
+  instance. This is safe because constructing a node only stores references and builds stateless
+  handler objects: it does no I/O, acquires no resource, and registers nothing, so a discarded
+  duplicate costs a few short-lived allocations. A `ReentrantLock`-guarded holder would buy
+  exactly-once construction, which nothing here needs, at the cost of a lock object per accessor.
+  `LazyThreadSafetyMode.NONE` is not an option, because it gives no safe publication across
+  threads. The constraint to preserve: **node constructors must stay side-effect free.** If a node
+  ever has to acquire a resource when it is built, revisit this choice. In no mode does Kotlin
+  memoize an initializer that throws, so a failed construction reruns on next access; constructors
+  that only store references and build handlers have nothing to throw.
 
 - **The raw tier is an eager field, not a lazy one.** A lazy holder for the raw tier would buy
   nothing: it is a stateless inner object, and the first cooked call constructs it anyway.
@@ -172,8 +173,9 @@ every raw method without another tree of interfaces and accessors.
 
 - **Shared dependencies are threaded down, not re-resolved.** The pipeline (as `HttpClient`), the
   `Serde`, and the base URL are created once at the root and passed by reference to each node.
-  Nodes hold references; they do not re-resolve or re-wrap them. Per-node constructors stay trivial,
-  which the `PUBLICATION` choice relies on, and the whole graph shares one pipeline and one serde.
+  Nodes hold references; they do not re-resolve or re-wrap them. Per-node constructors stay
+  side-effect free (references plus stateless handlers), which the `PUBLICATION` choice relies on,
+  and the whole graph shares one pipeline and one serde.
   The serde is typed as the core `Serde` all the way down, because the generated handlers decode
   through `Response.deserialize(serde, …)` and never name a codec type (see
   [service-method-tiers.md](service-method-tiers.md)). No node downcasts it. An operation with a
@@ -181,7 +183,8 @@ every raw method without another tree of interfaces and accessors.
   as `JacksonSerde` does. That is a requirement on the serde the client is configured with, not on
   the node types.
   The async tree mirrors this with an `AsyncHttpClient` (the client's `AsyncHttpPipeline`), if
-  async generation stays (#471).
+  async generation stays (#471). That async pipeline likewise excludes `AsyncThrowOnHttpErrorStep`,
+  or the root rejects or strips it.
 
 - **Nodes hold no per-call state.** Per-call `RequestOptions` arrive as a method argument (see
   [service-method-tiers.md](service-method-tiers.md)). A node must never hold a context from the
@@ -200,8 +203,8 @@ every raw method without another tree of interfaces and accessors.
   that client.
 - `org.dexpace.sdk.core.serde.Serde`: the single shared serde, typed as the core interface at
   every node.
-- `org.dexpace.sdk.core.http.pipeline.steps.ThrowOnHttpErrorStep`: the step the root's pipeline
-  must not contain.
+- `org.dexpace.sdk.core.http.pipeline.steps.ThrowOnHttpErrorStep` / `AsyncThrowOnHttpErrorStep`:
+  the steps the root's sync and async pipelines must not contain.
 - `org.dexpace.sdk.core.http.response.ParsedResponse`: what each node's raw tier returns.
 - `kotlin.LazyThreadSafetyMode.PUBLICATION`: the lock-free lazy mode the accessors use.
 

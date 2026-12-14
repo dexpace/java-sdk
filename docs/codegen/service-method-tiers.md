@@ -40,11 +40,13 @@ The seams both tiers dispatch against all ship on `main`:
   with its body intact. On its own it is therefore an error check, not a success check.
 - **`Response.deserialize(serde, Class)` and `Response.deserialize(serde, TypeRef)`** (same file).
   Codec-neutral decoding against the core `Serde`. The body streams through `serde.deserializer`
-  into the target type, and the response is closed afterwards, on success or failure. A bodyless
-  response raises a `SerdeException` naming the target type. The `TypeRef` overload carries a
-  parametric target such as `List<Model>`. It needs a `Serde` whose deserializer resolves generics:
-  `JacksonSerde` overrides the `TypeRef` overloads to do so, and a format-agnostic deserializer
-  throws `SerdeException` for a genuinely parametric `TypeRef`.
+  into the target type, and the response is closed afterwards, on success or failure. A missing
+  body (`body == null`) raises a `SerdeException` naming the target type. A zero-length body is not
+  missing: it goes to the deserializer like any other body (see "Design decisions" for what that
+  means for a `204`). The `TypeRef` overload carries a parametric target such as `List<Model>`. It
+  needs a `Serde` whose deserializer resolves generics: `JacksonSerde`'s deserializer overrides the
+  `TypeRef` overloads to do so, and a format-agnostic deserializer throws `SerdeException` for a
+  genuinely parametric `TypeRef`.
 - **`jsonHandlerOrThrow(serde, type)`** (`org.dexpace.sdk.serde.jackson`, file
   `JsonResponseHandler.kt`). The Jackson module's status-aware JSON handler and the reference
   behaviour for SERDE-27 and SERDE-28. It decodes only a 2xx and maps a 4xx/5xx through
@@ -81,7 +83,7 @@ public interface ModelService {
      * Cooked tier: returns the decoded body, and the response is closed. Throws the mapped
      * HttpException on a 4xx/5xx, and a SerdeException naming the status on any other non-2xx
      * status (a 1xx, or a 3xx the redirect step did not follow, such as a 304). Because this
-     * operation's body is JSON, a bodyless 2xx also throws a SerdeException.
+     * operation's body is JSON, a 2xx with a missing or empty body also throws a SerdeException.
      */
     public fun retrieve(
         params: ModelRetrieveParams,
@@ -101,7 +103,8 @@ public interface ModelService {
          * owns closing it. Reading `status` or `headers` never throws, and an error status does
          * not throw until `value()`. `value()` decodes once. It throws the mapped HttpException
          * on a 4xx/5xx and a SerdeException naming the status on any other non-2xx status.
-         * Because this operation's body is JSON, it also throws a SerdeException on a bodyless 2xx.
+         * Because this operation's body is JSON, it also throws a SerdeException on a 2xx with a
+         * missing or empty body.
          */
         public fun retrieve(
             params: ModelRetrieveParams,
@@ -154,15 +157,12 @@ unfollowed 3xx, so the generator emits this function once per generated client m
 
 ```kotlin
 // GENERATED: illustrative target output, emitted once per generated client module.
-internal fun <T> successOnly(
-    decode: ResponseHandler<T>,
-    accept: (Status) -> Boolean = { it.isSuccess },
-): ResponseHandler<T> =
+internal fun <T> successOnly(decode: ResponseHandler<T>): ResponseHandler<T> =
     ResponseHandler { response ->
         // A 4xx/5xx throws the mapped HttpException, carrying a buffered copy of the error body.
         response.throwOnError()
         val status = response.status
-        if (!accept(status)) {
+        if (!status.isSuccess) {
             // A 1xx, or a 3xx the redirect step did not follow: a status condition, not a decode
             // failure. Capture the context before close() discards the response.
             val message =
@@ -187,12 +187,23 @@ The handler is chosen from the operation's success response, and every row goes 
 | No body (e.g. `204`) | `successOnly(ResponseHandler.empty())` |
 | Text body | `successOnly(ResponseHandler.string())`, which is unbounded (see below) |
 
-- **Declared non-2xx success.** The guard's default accepts any 2xx. If an operation declares a 1xx
-  or 3xx success response (a `302` whose `Location` is the result, say), the generator passes a
-  predicate that accepts exactly the declared statuses, for example
-  `successOnly(ResponseHandler.empty()) { it.code == 302 }`. That deliberately widens SERDE-28's
-  2xx-only rule for that one operation, because its spec says so. A 4xx/5xx always goes through
-  `throwOnError()`, whatever the spec declares.
+- **A declared 1xx or 3xx success is out of scope.** The guard accepts the 2xx range and nothing
+  else, as SERDE-28 requires; no operation widens it. If an operation's spec declares a 1xx or 3xx
+  success response (a `302` whose `Location` is the result, say), the generator reports the
+  operation as unsupported instead of emitting it, because its outcome would depend on the pipeline
+  rather than on the operation:
+  - Under the sync `HttpPipeline` (`HttpPipeline.standard` included), `DefaultRedirectStep` follows
+    a `301`/`302`/`307`/`308` that carries a `Location` when the request method is in
+    `HttpRedirectOptions.allowedMethods` (`GET` and `HEAD` by default). A `GET` operation's handler
+    therefore sees the redirect target's response, after an extra and possibly cross-origin
+    request, and never the declared `302`. A `POST` that gets the same `302` is not followed, so
+    it reaches the guard, which throws the status-naming `SerdeException`.
+  - The async pipeline has no redirect step, so the same `GET` operation would see the `302` there.
+  - Nothing lets a generated operation opt out of redirect following: `RequestOptions` carries only
+    `timeout`, `tags`, and `maxRetries`, and `DefaultRedirectStep` reads none of them.
+
+  Supporting such an operation needs per-call redirect control. That would be a new
+  `RequestOptions` field or attribute, and the per-call options model is being decided in #467.
 - **`TypeRef` built once.** The parametric row's `TypeRef` lives in a field next to the handler,
   not inside the lambda. Constructing one reflects on its generic superclass, and it must be
   created where the type argument is concrete.
@@ -236,12 +247,12 @@ val decoded: Model =
 
 - **Every row sits behind one success guard built from the existing error-mapping API.** Each
   handler is `successOnly(decode)`. `throwOnError()` maps a 4xx/5xx, the guard rejects every other
-  status the operation does not accept, and only then does the decoder run. What counts as success
-  is therefore the same for every content type. Without the guard, the no-body and text rows would
-  treat a 1xx or an unfollowed 3xx as success, because `throwOnError()` passes those through. Such
-  a 3xx does reach the terminal handler. The default `HttpRedirectOptions` follows only `GET` and
-  `HEAD`, follows a `303` only when `follow303` is set, and stops after three hops. In each of those
-  cases `DefaultRedirectStep` returns the 3xx as the result. Two concrete failures the guard
+  non-2xx status, and only then does the decoder run. What counts as success is therefore the same
+  for every content type: a 2xx, and nothing else. Without the guard, the no-body and text rows
+  would treat a 1xx or an unfollowed 3xx as success, because `throwOnError()` passes those through.
+  Such a 3xx does reach the terminal handler. The default `HttpRedirectOptions` follows only `GET`
+  and `HEAD`, follows a `303` only when `follow303` is set, and stops after three hops. In each of
+  those cases `DefaultRedirectStep` returns the 3xx as the result. Two concrete failures the guard
   prevents:
   - a generated no-body `PUT` that gets a `307` would return `Unit` for a write the server never
     performed;
@@ -249,13 +260,21 @@ val decoded: Model =
 
   With the guard, every row meets SERDE-28: the body is decoded only on a 2xx, a 4xx/5xx throws the
   mapped exception with a buffered error body, and any other status throws a status-naming
-  `SerdeException` that keeps `ETag`/`Location`. The JSON rows also meet SERDE-27 through
-  `Response.deserialize`, including the bodyless-2xx case, given a `Deserializer` that honours its
-  contract (see the next decision). Because each row is a single handler,
-  it runs once inside `value()`'s locked, memoized section, so the single-use body is read at most
-  once. A thrown `HttpException` or `SerdeException` is memoized too, and `value()` re-throws it on
-  every later call (HTTP-44). The error body on an `HttpException` is a buffered copy, so it stays
-  readable after the response closes. A caller that wants a typed error envelope decodes it with
+  `SerdeException` that keeps `ETag`/`Location`. The JSON rows meet SERDE-27 through
+  `Response.deserialize`, given a `Deserializer` that honours its contract (see the next decision),
+  with one gap in the missing-body clause. A missing (`null`) body raises a `SerdeException` naming
+  the target type. A zero-length body does not: both reference transports deliver a `204` as an
+  empty, non-null body, so it reaches the deserializer, and `JacksonSerde` rejects it with a
+  `DeserializationException` (a `SerdeException`) for end-of-input that does not name the target
+  type. `jsonHandlerOrThrow` has the same gap, because it too checks only for a `null` body.
+  Treating an empty body as missing, in `Response.deserialize` and the Jackson handlers alike, is a
+  runtime follow-up outside this doc.
+
+  Because each row is a single handler, it runs once inside `value()`'s locked, memoized section,
+  so the single-use body is read at most once. A thrown `HttpException` or `SerdeException` is
+  memoized too, and `value()` re-throws it on every later call (HTTP-44). The error body on an
+  `HttpException` is a buffered copy, so it stays readable after the response closes. A caller that
+  wants a typed error envelope decodes it with
   `HttpException.bodyAs(serde.deserializer, ApiError::class.java)`. Per-operation typed error
   subclasses (the `HttpException.value` slot described in `docs/http.md`) are out of scope here.
 
@@ -263,10 +282,12 @@ val decoded: Model =
   `sdk-serde-jackson`, and its parametric overload takes a `JacksonSerde` and a Jackson
   `TypeReference`. Calling it would make every generated JSON service depend on Jackson. That runs
   against the generator guidance already on `main`:
-  - `docs/refs-comparison.md` says not to hardcode Jackson into templates, and lists a hardcoded
-    serde library among the things that should never appear in our generator ("What to Avoid" #5);
-  - recommendation B4 in `docs/openai-java-deep-dive.md` says to emit decoding against `Serde`, not
-    Jackson;
+  - `docs/refs-comparison.md` says codegen emits through a serde abstraction and does not hardcode
+    Jackson into templates ("Pluggable serde", in its code-generation recommendation), and lists a
+    hardcoded serde library among the things that should never appear in our generator ("What to
+    Avoid" #5);
+  - in `docs/openai-java-deep-dive.md`, recommendation B1 keeps the Jackson mapping behind the
+    `Serde` SPI, and B4 says to emit union deserializers against `Serde`, not Jackson;
   - the product spec (§1) has consumers bring their own JSON library.
 
   The generated rows instead decode through `Response.deserialize(serde, …)` against whatever core
@@ -275,9 +296,10 @@ val decoded: Model =
   - A parametric success type (`List<Model>`) needs a `Serde` whose deserializer resolves generics.
     `JacksonSerde` does. With a format-agnostic deserializer, that operation fails with a
     `SerdeException` when it decodes, not when the client is built.
-  - On a bodyless response, `Response.deserialize` throws before it closes the response. Nothing
-    leaks: a bodyless response's `close()` is a no-op (HTTP-43), and the cooked tier's `use {}`
-    and the raw caller's close run anyway.
+  - On a missing (`null`) body, `Response.deserialize` throws before it closes the response.
+    Nothing leaks: closing a response with no body is a no-op (HTTP-43), and the cooked tier's
+    `use {}` and the raw caller's close run anyway. A zero-length body takes the normal path and is
+    closed in its `finally`.
   - `Response.deserialize` relies on the `Deserializer` contract: decode failures surface as
     `DeserializationException`, and a stream-read `IOException` propagates unwrapped. The Jackson
     handlers additionally wrap any other exception a non-conforming deserializer throws; the
@@ -297,11 +319,12 @@ val decoded: Model =
   runs the error handler before returning. The cost of deferring is that a raw caller who reads
   headers and never calls `value()` does not see an exception for an error status. Every generated
   raw method's KDoc says so. The cooked tier is unaffected, because it calls `value()` immediately.
-  One interaction to keep: if the injected pipeline installs `ThrowOnHttpErrorStep`, a 4xx/5xx
-  throws from `execute` before the raw tier sees it, and raw errors become eager. The generated
-  client therefore builds its pipeline without that step, and rejects or strips it from a
-  caller-supplied pipeline. `HttpPipeline.standard(...)` (redirect, retry, instrumentation) does
-  not include it.
+  One interaction to keep: if the injected pipeline installs `ThrowOnHttpErrorStep` (or, for the
+  async pipeline, `AsyncThrowOnHttpErrorStep`), a 4xx/5xx fails the call before the raw tier sees
+  it (`execute` throws, or the async future completes exceptionally), and raw errors become eager.
+  The generated client therefore builds its pipelines without either step, and rejects or strips
+  them from a caller-supplied pipeline. Neither `HttpPipeline.standard(...)` (redirect, retry,
+  instrumentation) nor `AsyncHttpPipeline.standard(...)` (retry, instrumentation) includes them.
 
 - **Per-call options reach the transport in every tier.** Every generated method takes
   `options: RequestOptions` and passes it to `HttpClient.execute(request, options)`. The
@@ -318,9 +341,10 @@ val decoded: Model =
 - **Requests come from `OperationParams.toRequest(baseUrl)`.** The params class implements
   `OperationParams`, so path, query, header, and body placement is typed and the URL is assembled
   by the runtime. Generated operations do not call `toRequestContext`: whether they promote a
-  per-call context at all depends on #472, which may retire the context chain. #466 may change how
-  the body is encoded at assembly; that is internal to the params class and does not change the
-  tier shape.
+  per-call context at all depends on #472, which may retire the context chain. #466 may move body
+  encoding out of the params class and into assembly against the client's `Serde`
+  (`toRequest(baseUrl, serde)`). The generated dispatch line would then pass the node's serde, but
+  the public tier and overload shape do not change.
 
 - **`Closeable` + `use {}` + KDoc, no `@MustBeClosed`.** The raw tier hands the caller an open
   `ParsedResponse`. Callers close it with Kotlin `use {}` or Java try-with-resources, and the KDoc
@@ -333,8 +357,12 @@ val decoded: Model =
   dispatches through `AsyncHttpClient.executeAsync(request, options)`, backed by the client's
   `AsyncHttpPipeline`, which implements `AsyncHttpClient`. The same guarded handler is reused. The
   guard matters more there: the SDK has no async redirect step, and both reference transports
-  default to not following redirects, so every 3xx reaches the async handler. Three constraints
+  default to not following redirects, so every 3xx reaches the async handler. Four constraints
   apply:
+  - The async pipeline excludes `AsyncThrowOnHttpErrorStep`, for the same reason the sync one
+    excludes `ThrowOnHttpErrorStep` (see "The raw tier defers error mapping to `value()`"): with it,
+    a 4xx/5xx completes the pipeline's future exceptionally, so the raw future never delivers a
+    `ParsedResponse`.
   - The raw future completes with an undecoded `ParsedResponse`, and decoding happens when the
     caller calls `value()`, on the caller's thread.
   - The cooked future decodes in a continuation on whichever thread completes the transport
@@ -360,7 +388,9 @@ val decoded: Model =
 - `org.dexpace.sdk.serde.jackson.jsonHandlerOrThrow` (`sdk-serde-jackson`): the Jackson
   status-aware handler whose non-2xx contract the guard copies. Generated code does not call it.
 - `org.dexpace.sdk.core.http.pipeline.steps.DefaultRedirectStep` and `HttpRedirectOptions`: why an
-  unfollowed 3xx can reach the handler.
+  unfollowed 3xx can reach the handler, and why a declared 3xx success is out of scope.
+- `org.dexpace.sdk.core.http.pipeline.steps.ThrowOnHttpErrorStep` / `AsyncThrowOnHttpErrorStep`:
+  the steps the generated pipelines must not contain.
 - `org.dexpace.sdk.core.client.HttpClient` / `AsyncHttpClient`: the per-call `execute` /
   `executeAsync` overloads the tiers dispatch through.
 - `org.dexpace.sdk.core.http.pipeline.HttpPipeline` / `AsyncHttpPipeline`: the configured clients
@@ -379,5 +409,9 @@ generated, a test) need the generator. Its tests should cover, with a stub `Http
 - a raw 4xx does not throw until `value()`;
 - a no-body or text operation that receives an unfollowed `307` or a `304` throws a
   `SerdeException` naming the status (from the cooked call, and from the raw tier's `value()`);
-- a JSON operation that receives a bodyless `200` throws a `SerdeException` naming the target type;
+- a JSON operation that receives a `200` with a missing (`null`) body throws a `SerdeException`
+  naming the target type;
+- a JSON operation that receives a `204` with a zero-length body, as both reference transports
+  deliver it, throws a `SerdeException` (today a `DeserializationException` that does not name the
+  target type; see the SERDE-27 gap above);
 - per-call options reach the transport.
