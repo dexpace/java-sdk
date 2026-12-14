@@ -48,6 +48,7 @@ internal class ResponseAdapter(
         sdkRequest: SdkRequest,
         okhttpResponse: OkResponse,
     ): SdkResponse {
+        var sdkBody: SdkResponseBody? = null
         try {
             val headersBuilder = Headers.Builder()
             for ((name, value) in okhttpResponse.headers) {
@@ -71,20 +72,29 @@ internal class ResponseAdapter(
                 }
             val length = okhttpBody.contentLength()
             val bufferedSource = Io.provider.source(okhttpBody.byteStream())
-            val sdkBody: SdkResponseBody = SdkResponseBody.create(bufferedSource, mediaType, length)
+            val created = SdkResponseBody.create(bufferedSource, mediaType, length)
+            sdkBody = created
             return SdkResponse.builder()
                 .request(sdkRequest)
                 .protocol(toSdkProtocol(okhttpResponse.protocol))
                 .status(Status.fromCode(okhttpResponse.code))
                 .message(okhttpResponse.message)
                 .headers(headersBuilder.build())
-                .body(sdkBody)
+                .body(created)
                 .build()
         } catch (t: Throwable) {
             // Acquiring the body source or constructing the SDK Response failed after the
             // OkHttp response (and its socket) were already live. Release it before the
-            // throwable escapes so the connection is not leaked.
-            okhttpResponse.close()
+            // throwable escapes so the connection is not leaked. Once the SDK body exists it owns
+            // the byte stream, so close it first: its own close settles its bookkeeping (such as
+            // the opt-in leak tracker), so a body released here is never reported as leaked.
+            try {
+                sdkBody?.close()
+            } catch (closeError: Throwable) {
+                t.addSuppressed(closeError)
+            } finally {
+                okhttpResponse.close()
+            }
             throw t
         }
     }
