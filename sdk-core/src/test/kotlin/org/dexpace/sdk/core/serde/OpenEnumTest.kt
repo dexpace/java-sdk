@@ -9,20 +9,22 @@ package org.dexpace.sdk.core.serde
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 class OpenEnumTest {
     /**
-     * Hand-written concrete enum exercising the [OpenEnum] base exactly as a generated type would:
-     * a closed [Known] enum, a parallel [Value] enum with an `UNKNOWN` sentinel, and a private
-     * constructor with `of`-style factories plus public constants.
+     * Hand-written concrete enum declared exactly as a generated type would be: a closed [Known]
+     * enum, a mirroring [Value] enum with an `UNKNOWN` sentinel, a private constructor, and a
+     * companion holding the descriptor ahead of the public constants and the `of` factory.
      */
-    private class ReasoningEffort private constructor(
+    class ReasoningEffort private constructor(
         rawValue: String,
-    ) : OpenEnum<ReasoningEffort.Known, ReasoningEffort.Value>(rawValue) {
+    ) : OpenEnum<ReasoningEffort.Known, ReasoningEffort.Value>(rawValue, DESCRIPTOR) {
         enum class Known(val wireValue: String) {
             LOW("low"),
             MEDIUM("medium"),
@@ -36,53 +38,80 @@ class OpenEnumTest {
             UNKNOWN,
         }
 
-        override fun knownToValue(known: Known): Value = Value.valueOf(known.name)
+        companion object {
+            private val DESCRIPTOR = Descriptor(Known.entries, Value.entries, Value.UNKNOWN) { it.wireValue }
 
-        override fun resolveKnown(rawValue: String): Known? = Known.entries.firstOrNull { it.wireValue == rawValue }
+            @JvmField val LOW: ReasoningEffort = ReasoningEffort("low")
 
-        override fun unknownValue(): Value = Value.UNKNOWN
+            @JvmField val HIGH: ReasoningEffort = ReasoningEffort("high")
+
+            @JvmStatic fun of(value: String): ReasoningEffort = ReasoningEffort(value)
+        }
+    }
+
+    /** A second open-enum type sharing the wire string `"low"`, to pin class-scoped equality. */
+    class Priority private constructor(
+        rawValue: String,
+    ) : OpenEnum<Priority.Known, Priority.Value>(rawValue, DESCRIPTOR) {
+        enum class Known { LOW }
+
+        enum class Value { LOW, UNKNOWN }
 
         companion object {
-            val LOW: ReasoningEffort = ReasoningEffort("low")
-            val HIGH: ReasoningEffort = ReasoningEffort("high")
+            private val DESCRIPTOR = Descriptor(Known.entries, Value.entries, Value.UNKNOWN) { it.name.lowercase() }
 
-            fun of(value: String): ReasoningEffort = ReasoningEffort(value)
+            @JvmStatic fun of(value: String): Priority = Priority(value)
         }
+    }
+
+    private enum class Known(val wireValue: String) {
+        A("a"),
+        B("b"),
+    }
+
+    private enum class Value {
+        A,
+        B,
+        UNKNOWN,
     }
 
     @Test
     fun `known value resolves to its Known variant`() {
         assertEquals(ReasoningEffort.Known.LOW, ReasoningEffort.LOW.known())
         assertEquals(ReasoningEffort.Known.HIGH, ReasoningEffort.of("high").known())
+        assertEquals(ReasoningEffort.Known.MEDIUM, ReasoningEffort.of("medium").knownOrNull())
     }
 
     @Test
     fun `value() returns the mirrored Value for known inputs`() {
         assertEquals(ReasoningEffort.Value.LOW, ReasoningEffort.of("low").value())
         assertEquals(ReasoningEffort.Value.MEDIUM, ReasoningEffort.of("medium").value())
+        assertEquals(ReasoningEffort.Value.HIGH, ReasoningEffort.HIGH.value())
     }
 
     @Test
-    fun `unknown server value deserializes without throwing and round-trips its raw string`() {
+    fun `unknown value constructs without throwing and keeps its raw string`() {
         val parsed = ReasoningEffort.of("ultra")
 
-        // The point of the primitive: no throw on an unrecognised value.
         assertTrue(parsed.isUnknown)
         assertEquals(ReasoningEffort.Value.UNKNOWN, parsed.value())
         assertNull(parsed.knownOrNull())
-        // Raw string preserved so it can be re-serialized unchanged.
         assertEquals("ultra", parsed.rawValue)
         assertEquals("ultra", parsed.toString())
     }
 
     @Test
-    fun `known() throws on an unknown value`() {
-        try {
-            ReasoningEffort.of("ultra").known()
-            fail("expected IllegalStateException")
-        } catch (e: IllegalStateException) {
-            assertTrue(e.message!!.contains("ultra"))
-        }
+    fun `resolution matches the wire spelling, not the constant name`() {
+        // "LOW" is the constant name; only "low" is the wire spelling.
+        assertTrue(ReasoningEffort.of("LOW").isUnknown)
+        assertTrue(ReasoningEffort.of("").isUnknown)
+    }
+
+    @Test
+    fun `known() throws on an unknown value and names it`() {
+        val failure = assertFailsWith<IllegalStateException> { ReasoningEffort.of("ultra").known() }
+        assertTrue(failure.message!!.contains("ultra"), failure.message)
+        assertTrue(failure.message!!.contains("ReasoningEffort"), failure.message)
     }
 
     @Test
@@ -92,15 +121,63 @@ class OpenEnumTest {
     }
 
     @Test
-    fun `equality and hashCode follow the raw value, not subclass identity`() {
+    fun `equality and hashCode follow the concrete type and raw value`() {
         assertEquals(ReasoningEffort.LOW, ReasoningEffort.of("low"))
         assertEquals(ReasoningEffort.LOW.hashCode(), ReasoningEffort.of("low").hashCode())
-        assertFalse(ReasoningEffort.LOW == ReasoningEffort.HIGH)
+        assertNotEquals(ReasoningEffort.LOW, ReasoningEffort.HIGH)
+        assertEquals(ReasoningEffort.LOW, ReasoningEffort.LOW)
+        assertNotEquals<Any>(ReasoningEffort.LOW, "low")
+        assertNotEquals<Any?>(ReasoningEffort.LOW, null)
+    }
+
+    @Test
+    fun `different open-enum types with the same raw value are not equal`() {
+        val effort: OpenEnum<*, *> = ReasoningEffort.of("low")
+        val priority: OpenEnum<*, *> = Priority.of("low")
+
+        assertEquals(effort.rawValue, priority.rawValue)
+        assertNotEquals(effort, priority)
+        assertNotEquals(priority, effort)
     }
 
     @Test
     fun `unknown values compare equal when their raw strings match`() {
         assertEquals(ReasoningEffort.of("ultra"), ReasoningEffort.of("ultra"))
-        assertFalse(ReasoningEffort.of("ultra") == ReasoningEffort.of("mega"))
+        assertNotEquals(ReasoningEffort.of("ultra"), ReasoningEffort.of("mega"))
+    }
+
+    @Test
+    fun `descriptor accepts a list containing the same variant twice`() {
+        val variants = listOf(Known.A, Known.A, Known.B)
+        val descriptor = OpenEnum.Descriptor(variants, Value.entries, Value.UNKNOWN) { it.wireValue }
+
+        assertSame(Known.A, descriptor.knownFor("a"))
+        assertSame(Value.B, descriptor.valueFor(Known.B))
+        assertSame(Value.UNKNOWN, descriptor.valueFor(null))
+    }
+
+    @Test
+    fun `descriptor rejects two known variants sharing a wire value`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                OpenEnum.Descriptor(Known.entries, Value.entries, Value.UNKNOWN) { "same" }
+            }
+        assertTrue(failure.message!!.contains("same"), failure.message)
+    }
+
+    @Test
+    fun `descriptor rejects a known variant with no mirrored value constant`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                OpenEnum.Descriptor(Known.entries, listOf(Value.A, Value.UNKNOWN), Value.UNKNOWN) { it.wireValue }
+            }
+        assertTrue(failure.message!!.contains("B"), failure.message)
+    }
+
+    @Test
+    fun `descriptor rejects an unknown sentinel that mirrors a known variant`() {
+        assertFailsWith<IllegalArgumentException> {
+            OpenEnum.Descriptor(Known.entries, Value.entries, Value.A) { it.wireValue }
+        }
     }
 }

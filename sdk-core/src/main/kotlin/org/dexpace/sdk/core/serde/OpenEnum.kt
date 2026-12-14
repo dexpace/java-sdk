@@ -7,122 +7,175 @@
 
 package org.dexpace.sdk.core.serde
 
+import java.util.function.Function
+
 /**
- * Forward-compatible enum primitive: an **open** value type over a single wire string that never
- * throws during deserialization, even when the server sends a value this SDK build has never heard
- * of.
+ * Forward-compatible enum: an **open** value type over a single wire string. Building one from a
+ * string this SDK build has never seen does not throw, and the string is kept so an unknown value
+ * re-encodes unchanged instead of being dropped.
  *
- * Closed Kotlin/Java enums are a poor fit for evolving HTTP APIs: a server that adds a new variant
- * breaks every older client the moment that variant reaches the wire, because `valueOf` throws.
- * This type follows the two-enum pattern used by hand-written and generated DTOs alike:
+ * A closed enum breaks every deployed client the moment a server adds a variant: decoding the new
+ * string fails, and even a catch-all `UNKNOWN` constant loses the string itself. `OpenEnum` keeps
+ * the string in [rawValue] and classifies it through two enums the concrete type declares:
  *
- *  - A closed [Known] enum, generated/hand-written by the caller, enumerates exactly the variants
- *    this build understands.
- *  - A parallel [Value] enum mirrors [Known] and adds a single `UNKNOWN` sentinel for any value
- *    outside the closed set. The sentinel is a lint-clean name, not an underscore-prefixed marker,
- *    so it reads naturally in a `when`.
- *  - The original wire string is always retained in [rawValue], so an unknown value round-trips
- *    back to the server unchanged rather than being silently dropped.
+ *  - [K], the closed **Known** enum: exactly the variants this build understands, each with a wire
+ *    spelling.
+ *  - [V], the **Value** enum: mirrors every Known constant by name and adds one unknown sentinel. Use
+ *    a lint-clean name such as `UNKNOWN`, not an underscore-prefixed marker.
  *
- * Concrete enum types subclass [OpenEnum] with a private constructor and expose `@JvmStatic`
- * factories plus public constants, e.g.:
+ * Both are plain enums, so a Kotlin `when` and a Java `switch` over them are exhaustive. A sealed
+ * hierarchy would also compile to Java 8 bytecode, but it would still need a catch-all subtype to
+ * carry an unknown string, and Java callers get no exhaustive `switch` over it before Java 21.
+ *
+ * ## Declaring a type
+ *
+ * The concrete type passes its per-type [Descriptor] to the protected constructor, so the known
+ * variant is resolved once per instance with a hash lookup rather than on every accessor call:
  *
  * ```kotlin
  * public class ReasoningEffort private constructor(
  *     rawValue: String,
- * ) : OpenEnum<ReasoningEffort.Known, ReasoningEffort.Value>(rawValue) {
+ * ) : OpenEnum<ReasoningEffort.Known, ReasoningEffort.Value>(rawValue, DESCRIPTOR) {
  *     public enum class Known(public val wireValue: String) { LOW("low"), MEDIUM("medium"), HIGH("high") }
+ *
  *     public enum class Value { LOW, MEDIUM, HIGH, UNKNOWN }
  *
  *     public companion object {
+ *         // Declared before the constants: they are built during companion initialization and
+ *         // need the descriptor to exist already.
+ *         private val DESCRIPTOR =
+ *             OpenEnum.Descriptor(Known.entries, Value.entries, Value.UNKNOWN) { it.wireValue }
+ *
  *         @JvmField public val LOW: ReasoningEffort = ReasoningEffort("low")
+ *         @JvmField public val MEDIUM: ReasoningEffort = ReasoningEffort("medium")
+ *         @JvmField public val HIGH: ReasoningEffort = ReasoningEffort("high")
+ *
  *         @JvmStatic public fun of(value: String): ReasoningEffort = ReasoningEffort(value)
  *     }
- *
- *     override fun knownToValue(known: Known): Value = Value.valueOf(known.name)
- *     override fun resolveKnown(rawValue: String): Known? = Known.entries.firstOrNull { it.wireValue == rawValue }
- *     override fun unknownValue(): Value = Value.UNKNOWN
  * }
  * ```
  *
- * The deserializer for such a type calls the `of`-style factory with the raw string and never
- * inspects whether it is known; the *consumer* decides whether to branch on [value] (total,
- * including the unknown sentinel) or to demand a [known] (throws on unknown). Encoding always emits
- * [rawValue].
+ * The public static `of(String)` factory (`@JvmStatic` in a Kotlin companion) is the codec
+ * convention: serde adapters build instances through it and encode [rawValue] back. The adapter
+ * never checks whether a value is known; the consumer decides whether to branch on the total
+ * [value] or to demand a [known] variant.
  *
- * Instances are immutable. Equality is by [rawValue] only — two instances with the same raw string
- * are equal regardless of subclass identity, mirroring how the wire treats them.
+ * Instances are immutable. Equality is by concrete type **and** [rawValue]: two instances of the
+ * same type carrying the same string are equal, while two different open-enum types that happen
+ * to share a string are not. [toString] renders [rawValue].
  *
  * @param K the closed enum of variants this build understands.
- * @param V the parallel enum mirroring [K] plus an unknown sentinel.
+ * @param V the enum mirroring [K] by constant name plus one unknown sentinel.
  */
 public abstract class OpenEnum<K : Enum<K>, V : Enum<V>> protected constructor(
     rawValue: String,
+    descriptor: Descriptor<K, V>,
 ) {
     /**
-     * The exact string received on the wire (or supplied by the caller). Always preserved so an
-     * unrecognised value can be re-serialized unchanged instead of being lost.
+     * The exact string received on the wire or supplied by the caller. Always kept, so an
+     * unrecognised value re-encodes unchanged.
      */
     public val rawValue: String = rawValue
 
+    // Resolved once at construction; every accessor below reads these fields.
+    private val resolvedKnown: K? = descriptor.knownFor(rawValue)
+    private val resolvedValue: V = descriptor.valueFor(resolvedKnown)
+
     /**
-     * Maps a [Known][K] variant to its mirror in [V]. Implementations typically delegate to
-     * `Value.valueOf(known.name)` when the two enums share variant names.
+     * Total classifier: the [V] constant mirroring the known variant, or the unknown sentinel when
+     * [rawValue] is not recognised. Never throws, so a `when` or `switch` with an unknown branch
+     * keeps working when the server adds a variant.
      */
-    protected abstract fun knownToValue(known: K): V
+    public fun value(): V = resolvedValue
+
+    /** The known variant for [rawValue], or `null` when this build does not recognise it. */
+    public fun knownOrNull(): K? = resolvedKnown
 
     /**
-     * Resolves [rawValue] back to a [Known][K] variant, or `null` if the raw string is outside the
-     * closed set. Implementations match on whatever wire spelling the variant uses.
-     */
-    protected abstract fun resolveKnown(rawValue: String): K?
-
-    /** Returns the [V] sentinel that represents "value outside the closed set". */
-    protected abstract fun unknownValue(): V
-
-    /**
-     * Total classifier over [V]: returns the mirrored known variant when [rawValue] is recognised,
-     * otherwise the [unknownValue] sentinel. Never throws — use this when handling an enum
-     * exhaustively (e.g. a `when` with an `UNKNOWN` arm) so a new server variant degrades
-     * gracefully instead of crashing.
-     */
-    public fun value(): V {
-        val known = resolveKnown(rawValue)
-        return if (known == null) unknownValue() else knownToValue(known)
-    }
-
-    /**
-     * Returns the known variant for [rawValue], or `null` if the value is outside the closed set.
-     * The nullable counterpart to [known] for callers that prefer to branch rather than catch.
-     */
-    public fun knownOrNull(): K? = resolveKnown(rawValue)
-
-    /**
-     * Returns the known variant for [rawValue], throwing if the value is unknown to this build.
+     * The known variant for [rawValue]. Use this only where an unrecognised value genuinely cannot
+     * be handled; prefer [value] or [knownOrNull] on any path that must survive server-side
+     * evolution.
      *
-     * Use this only at call-sites that genuinely cannot proceed with an unrecognised value;
-     * prefer [value] or [knownOrNull] on any path that must survive server-side evolution.
-     *
-     * @throws IllegalStateException if [rawValue] is not a recognised variant.
+     * @throws IllegalStateException if [rawValue] is not a known variant.
      */
-    public fun known(): K = resolveKnown(rawValue) ?: error("Unknown value for ${javaClass.simpleName}: $rawValue")
+    public fun known(): K = checkNotNull(resolvedKnown) { "Unknown ${javaClass.simpleName} value: $rawValue" }
 
-    /** `true` when [rawValue] does not correspond to any known variant of this build. */
+    /** `true` when [rawValue] is not a known variant of this build. */
     public val isUnknown: Boolean
-        get() = resolveKnown(rawValue) == null
+        get() = resolvedKnown == null
 
     /**
-     * Equal when the other value is an [OpenEnum] carrying the same [rawValue]. Subclass identity
-     * is intentionally ignored: equality follows the wire, where only the string matters.
+     * Equal when [other] is an instance of the same concrete class carrying the same [rawValue].
+     * Different open-enum types never compare equal, even when their wire strings match.
      */
-    override fun equals(other: Any?): Boolean {
+    final override fun equals(other: Any?): Boolean {
         if (this === other) return true
-        if (other !is OpenEnum<*, *>) return false
+        if (other !is OpenEnum<*, *> || other.javaClass != javaClass) return false
         return rawValue == other.rawValue
     }
 
-    override fun hashCode(): Int = rawValue.hashCode()
+    final override fun hashCode(): Int = 31 * javaClass.hashCode() + rawValue.hashCode()
 
-    /** Renders [rawValue] verbatim so logs and `toString` round-trip the wire form. */
-    override fun toString(): String = rawValue
+    /** Renders [rawValue] verbatim, so logs and string conversions show the wire form. */
+    final override fun toString(): String = rawValue
+
+    /**
+     * The immutable, per-type lookup an [OpenEnum] subclass passes to its constructor. Build exactly
+     * one per concrete type, typically as a private companion constant.
+     *
+     * Construction indexes [known] by wire spelling and pairs each known variant with the [values]
+     * constant of the same name, so resolving an instance is a single hash lookup. It fails fast,
+     * at the concrete type's class initialization, on an inconsistent declaration.
+     *
+     * The enum constants are passed in explicitly (`Known.entries` in Kotlin,
+     * `Arrays.asList(Known.values())` in Java) rather than discovered reflectively, so a shrinker
+     * cannot break the lookup.
+     *
+     * @param known every variant this build understands.
+     * @param values every constant of the [V] enum, including [unknown].
+     * @param unknown the [V] sentinel returned by [OpenEnum.value] for an unrecognised string.
+     * @param wireValue maps a known variant to its wire spelling.
+     * @throws IllegalArgumentException if two known variants share a wire spelling, a known variant
+     *   has no [values] constant of the same name, or [unknown] mirrors a known variant.
+     */
+    public class Descriptor<K : Enum<K>, V : Enum<V>>(
+        known: List<K>,
+        values: List<V>,
+        unknown: V,
+        wireValue: Function<in K, String>,
+    ) {
+        private val unknown: V = unknown
+        private val knownByWire: Map<String, K>
+        private val valueByKnown: Map<K, V>
+
+        init {
+            val valuesByName = values.associateBy { it.name }
+            val byWire = HashMap<String, K>()
+            val byKnown = HashMap<K, V>()
+            for (variant in known) {
+                val wire = wireValue.apply(variant)
+                val previous = byWire.put(wire, variant)
+                require(previous == null || previous == variant) {
+                    "Known variants $previous and $variant share the wire value \"$wire\"."
+                }
+                byKnown[variant] =
+                    requireNotNull(valuesByName[variant.name]) {
+                        "Known variant $variant has no value constant of the same name."
+                    }
+            }
+            require(unknown !in byKnown.values) {
+                "The unknown sentinel $unknown mirrors a known variant; it must be a separate value constant."
+            }
+            knownByWire = byWire
+            valueByKnown = byKnown
+        }
+
+        /** The known variant spelled [rawValue] on the wire, or `null` when it is not recognised. */
+        @JvmSynthetic
+        internal fun knownFor(rawValue: String): K? = knownByWire[rawValue]
+
+        /** The value constant mirroring [known], or the unknown sentinel when [known] is `null`. */
+        @JvmSynthetic
+        internal fun valueFor(known: K?): V = if (known == null) unknown else valueByKnown.getValue(known)
+    }
 }

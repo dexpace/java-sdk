@@ -2825,18 +2825,19 @@ public final class org/dexpace/sdk/core/serde/Deserializer$DefaultImpls {
 }
 
 public abstract class org/dexpace/sdk/core/serde/OpenEnum {
-	protected fun <init> (Ljava/lang/String;)V
-	public fun equals (Ljava/lang/Object;)Z
+	protected fun <init> (Ljava/lang/String;Lorg/dexpace/sdk/core/serde/OpenEnum$Descriptor;)V
+	public final fun equals (Ljava/lang/Object;)Z
 	public final fun getRawValue ()Ljava/lang/String;
-	public fun hashCode ()I
+	public final fun hashCode ()I
 	public final fun isUnknown ()Z
 	public final fun known ()Ljava/lang/Enum;
 	public final fun knownOrNull ()Ljava/lang/Enum;
-	protected abstract fun knownToValue (Ljava/lang/Enum;)Ljava/lang/Enum;
-	protected abstract fun resolveKnown (Ljava/lang/String;)Ljava/lang/Enum;
-	public fun toString ()Ljava/lang/String;
-	protected abstract fun unknownValue ()Ljava/lang/Enum;
+	public final fun toString ()Ljava/lang/String;
 	public final fun value ()Ljava/lang/Enum;
+}
+
+public final class org/dexpace/sdk/core/serde/OpenEnum$Descriptor {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/lang/Enum;Ljava/util/function/Function;)V
 }
 
 public abstract interface class org/dexpace/sdk/core/serde/Serde {
