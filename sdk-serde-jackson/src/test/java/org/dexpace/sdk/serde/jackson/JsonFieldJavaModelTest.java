@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * A hand-written Java model using {@link JsonField} and {@link RawJson} the way generated Java code
@@ -73,6 +74,38 @@ final class JsonFieldJavaModelTest {
         }
     }
 
+    /** Bound through a Java setter that fails with an {@link AssertionError}, which Jackson wraps. */
+    static final class AssertingSetter {
+        void setMax(int max) {
+            throw new AssertionError("setter rejected " + max);
+        }
+    }
+
+    /** Bound through a Java {@code @JsonCreator} that fails with an {@link AssertionError}, which Jackson wraps. */
+    static final class AssertingCreator {
+        @JsonCreator
+        AssertingCreator(@JsonProperty("max") int max) {
+            throw new AssertionError("creator rejected " + max);
+        }
+    }
+
+    /** Holds each failing model in a {@link JsonField}, followed by a sibling field. */
+    static final class Fatal {
+        private final JsonField<AssertingSetter> setter;
+        private final JsonField<AssertingCreator> creator;
+        private final String other;
+
+        @JsonCreator
+        Fatal(
+                @JsonProperty("setter") JsonField<AssertingSetter> setter,
+                @JsonProperty("creator") JsonField<AssertingCreator> creator,
+                @JsonProperty("other") String other) {
+            this.setter = setter;
+            this.creator = creator;
+            this.other = other;
+        }
+    }
+
     private final Serde serde = JacksonSerde.withDefaults();
 
     @Test
@@ -98,5 +131,13 @@ final class JsonFieldJavaModelTest {
         assertSame(RawJson.Null.INSTANCE, account.metadata());
         assertEquals(RawJson.Num.of("1.000000000000000001"), account.additionalProperties().get("balance"));
         assertEquals(json, serde.getSerializer().serialize(account));
+    }
+
+    @Test
+    void anErrorRaisedByAJavaSetterOrCreatorPropagates() {
+        assertThrows(AssertionError.class, () -> serde.getDeserializer()
+                .deserialize("{\"setter\":{\"max\":1},\"other\":\"x\"}", Fatal.class));
+        assertThrows(AssertionError.class, () -> serde.getDeserializer()
+                .deserialize("{\"creator\":{\"max\":1},\"other\":\"x\"}", Fatal.class));
     }
 }

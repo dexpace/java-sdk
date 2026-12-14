@@ -37,7 +37,11 @@ import com.fasterxml.jackson.databind.ser.std.StdSerializer
 import com.fasterxml.jackson.databind.util.TokenBuffer
 import org.dexpace.sdk.core.serde.JsonField
 import org.dexpace.sdk.core.serde.RawJson
+import java.io.InterruptedIOException
 import java.math.BigInteger
+import java.net.SocketTimeoutException
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Jackson module wiring [JsonField] and [RawJson]. [JacksonObjectMappers.defaultObjectMapper] and
@@ -57,12 +61,14 @@ import java.math.BigInteger
  *  - a value that does not bind → [JsonField.Raw], rebuilt from the same copy: float and big-integer
  *    literals keep their exact text, while `Int` and `Long` integers come from their parsed value, so an
  *    integer `-0` reads back as `0`, as it does in Jackson. Any exception from the bind means it did not
- *    bind, except an [InvalidDefinitionException], which propagates (as does any [Error]). So does a bind
- *    that yields `null`, and a top-level JSON number that binds a `Double` or `Float` to infinity
- *    (`1e400`); any other non-finite result (a lenient `NaN` token, a quoted or unwrapped value, or one
- *    nested inside a Known value) is kept as Jackson binds it. With `T` unconstrained (`Any`, `*`, or a
- *    raw type) there is nothing to bind to, so every non-null value is Raw (a Known written for such a
- *    field reads back as Raw).
+ *    bind (an interrupt among its causes is restored on the thread), with two exceptions that fail the
+ *    decode instead: an [InvalidDefinitionException], and an [Error], which propagates even when Jackson
+ *    has wrapped it (as it does for one raised by a reflectively invoked setter or Java creator). A bind
+ *    that yields `null`, or a top-level JSON number that binds a `Double` or `Float` to infinity
+ *    (`1e400`), also yields Raw; any other non-finite result (a lenient `NaN` token, a quoted or unwrapped
+ *    value, or one nested inside a Known value) is kept as Jackson binds it. With `T` unconstrained
+ *    (`Any`, `*`, or a raw type) there is nothing to bind to, so every non-null value is Raw (a Known
+ *    written for such a field reads back as Raw).
  *
  * `T`'s deserializer is resolved when the property is contextualised, outside the bind, so a definition
  * or configuration error found there fails the decode. One that Jackson only detects during the bind
@@ -162,7 +168,8 @@ private class JsonFieldDeserializer(
     ): JsonField<*> {
         if (p.hasToken(JsonToken.VALUE_NULL)) return JsonField.Null
         if (elementType.isJavaLangObject) return JsonField.Raw(RawJsonCodec.read(p, ctxt))
-        // Normally resolved in createContextual; either way outside the bind attempt.
+        // Resolved in createContextual unless a caller took this deserializer uncontextualised
+        // (findNonContextualValueDeserializer); either way outside the bind attempt.
         val deserializer = valueDeserializer ?: ctxt.findRootValueDeserializer(elementType)
         // Buffered so a failed bind leaves the outer parser past the value and can be replayed as Raw.
         val buffer = bufferValue(p, ctxt)
@@ -216,11 +223,33 @@ private class JsonFieldDeserializer(
         } catch (e: InvalidDefinitionException) {
             // A broken model definition is a bug to surface, not a server value to preserve.
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // Anything else (a shape mismatch, an unknown subtype or enum constant, a value the model
-            // rejects, a JDK conversion failure, ...) means the value does not fit T.
+            // rejects, a JDK conversion failure, ...) means the value does not fit T, unless an Error caused it.
+            surfaceFatalCauses(e)
             null
         }
+
+    /**
+     * Throws the first [Error] in [failure]'s cause chain. Jackson wraps an `Error` raised by a reflectively
+     * invoked setter, any-setter, builder method or non-Kotlin creator in a `JsonMappingException`; it is
+     * still fatal, not a value that does not fit. Also restores the thread's interrupt status when the
+     * chain holds an interrupt, since the failure itself is about to be dropped.
+     */
+    private fun surfaceFatalCauses(failure: Exception) {
+        // Identity-tracked because a cause chain can form a cycle.
+        val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+        var cause: Throwable? = failure
+        while (cause != null && seen.add(cause)) {
+            if (cause is Error) throw cause
+            if (cause.isInterrupt()) Thread.currentThread().interrupt()
+            cause = cause.cause
+        }
+    }
+
+    /** An interrupt signal; a [SocketTimeoutException] is a read timeout, not an interrupt. */
+    private fun Throwable.isInterrupt(): Boolean =
+        this is InterruptedException || (this is InterruptedIOException && this !is SocketTimeoutException)
 
     /**
      * Whether [bound] is a `Double` or `Float` that a top-level JSON number overflowed to infinity

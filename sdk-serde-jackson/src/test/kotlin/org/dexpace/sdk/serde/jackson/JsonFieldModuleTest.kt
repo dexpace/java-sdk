@@ -24,6 +24,7 @@ import com.fasterxml.jackson.annotation.ObjectIdGenerators
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonGenerator
 import com.fasterxml.jackson.core.JsonParser
+import com.fasterxml.jackson.core.JsonProcessingException
 import com.fasterxml.jackson.core.StreamReadConstraints
 import com.fasterxml.jackson.core.Version
 import com.fasterxml.jackson.core.json.JsonReadFeature
@@ -51,8 +52,10 @@ import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import org.dexpace.sdk.core.serde.JsonField
 import org.dexpace.sdk.core.serde.RawJson
 import org.dexpace.sdk.core.serde.Tristate
+import java.io.InterruptedIOException
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.net.SocketTimeoutException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -63,6 +66,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
@@ -341,6 +345,99 @@ class JsonFieldModuleTest {
 
     data class FaultyHolder(val f: JsonField<Faulty> = JsonField.Missing, val other: String? = null)
 
+    /** Setter-bound; Jackson invokes the setter reflectively and wraps the [Error] it throws. */
+    class AssertingSetter {
+        var max: Int = 0
+            set(value) {
+                throw AssertionError("setter rejected $value")
+            }
+    }
+
+    /** Collects its members through an any-setter that Jackson invokes reflectively. */
+    class ExhaustedAnySetter {
+        @JsonAnySetter
+        fun put(
+            name: String,
+            value: Int,
+        ) {
+            throw OutOfMemoryError("any-setter exhausted at $name=$value")
+        }
+    }
+
+    data class FatalHolder(
+        val setter: JsonField<AssertingSetter> = JsonField.Missing,
+        val anySetter: JsonField<ExhaustedAnySetter> = JsonField.Missing,
+        val other: String? = null,
+    )
+
+    /** Read by a custom deserializer that is interrupted (`"interrupt"`) or times out (anything else). */
+    @JsonDeserialize(using = Interrupted.Reader::class)
+    class Interrupted {
+        class Reader : JsonDeserializer<Interrupted>() {
+            override fun deserialize(
+                p: JsonParser,
+                ctxt: DeserializationContext,
+            ): Interrupted =
+                if (p.text == "interrupt") {
+                    throw InterruptedIOException("interrupted")
+                } else {
+                    throw SocketTimeoutException("timed out")
+                }
+        }
+    }
+
+    /** Setter-bound; the setter is interrupted, so Jackson wraps the [InterruptedException]. */
+    class InterruptedSetter {
+        var max: Int = 0
+            set(value) {
+                throw InterruptedException("setter interrupted at $value")
+            }
+    }
+
+    data class InterruptedHolder(
+        val i: JsonField<Interrupted> = JsonField.Missing,
+        val setter: JsonField<InterruptedSetter> = JsonField.Missing,
+        val other: String? = null,
+    )
+
+    /** `T`'s deserializer takes the property's `@JsonFormat` only when it is resolved for this property. */
+    data class Dated(
+        @field:JsonFormat(pattern = "dd/MM/yyyy") val d: JsonField<LocalDate> = JsonField.Missing,
+    )
+
+    /** A malformed pattern that `T`'s deserializer rejects when it is resolved for this property. */
+    data class BadlyDated(
+        @field:JsonFormat(pattern = "yyyy-MM-dd'") val born: JsonField<LocalDate> = JsonField.Missing,
+    )
+
+    data class PlainBadlyDated(
+        @field:JsonFormat(pattern = "yyyy-MM-dd'") val born: LocalDate? = null,
+    )
+
+    /** Its type id is written last, so Jackson buffers the whole object before reading its members. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    @JsonSubTypes(JsonSubTypes.Type(value = Measured::class, name = "measured"))
+    sealed class Measurement
+
+    data class Measured(
+        val amount: JsonField<BigDecimal> = JsonField.Missing,
+        val ratio: JsonField<Double> = JsonField.Missing,
+        val extra: RawJson? = null,
+    ) : Measurement()
+
+    /** Reads a `JsonField<Animal>` through the deserializer as Jackson caches it, before contextualisation. */
+    class Uncontextualised(val pet: JsonField<*>)
+
+    class UncontextualisedReader : JsonDeserializer<Uncontextualised>() {
+        override fun deserialize(
+            p: JsonParser,
+            ctxt: DeserializationContext,
+        ): Uncontextualised {
+            val type = ctxt.typeFactory.constructType(object : TypeReference<JsonField<Animal>>() {})
+            return Uncontextualised(ctxt.findNonContextualValueDeserializer(type).deserialize(p, ctxt) as JsonField<*>)
+        }
+    }
+
     data class Letters(val k: String? = null, val j: String? = null)
 
     /** Setter-bound, so Jackson itself accepts the `@JsonUnwrapped` it rejects on a creator parameter. */
@@ -514,6 +611,28 @@ class JsonFieldModuleTest {
     }
 
     @Test
+    fun `the element deserializer is resolved for the property, so its format applies`() {
+        assertEquals(
+            JsonField.Known(LocalDate.of(2026, 12, 14)),
+            mapper.readValue<Dated>("""{"d":"14/12/2026"}""").d,
+        )
+        assertEquals(JsonField.Raw(RawJson.Str("2026-12-14")), mapper.readValue<Dated>("""{"d":"2026-12-14"}""").d)
+    }
+
+    @Test
+    fun `a configuration defect found while resolving the element deserializer fails the decode`() {
+        // Resolved eagerly for the property, outside the bind, exactly as a plain property fails.
+        val plain =
+            assertFailsWith<IllegalArgumentException> {
+                mapper.readValue<PlainBadlyDated>("""{"born":"2020-01-01"}""")
+            }
+        for (json in listOf("""{"born":"2020-01-01"}""", "{}")) {
+            val failure = assertFailsWith<IllegalArgumentException>(json) { mapper.readValue<BadlyDated>(json) }
+            assertEquals(plain.message, failure.message, json)
+        }
+    }
+
+    @Test
     fun `a configuration defect Jackson only detects during the bind yields Raw`() {
         // Pins a documented limitation: Jackson resolves a polymorphic subtype's deserializer when it first
         // reads the type id, inside the bind, and raises the malformed pattern as a plain IllegalArgumentException.
@@ -576,6 +695,39 @@ class JsonFieldModuleTest {
     }
 
     @Test
+    fun `an Error that Jackson wraps while invoking the model still propagates`() {
+        // Jackson wraps an Error from a reflectively invoked setter or any-setter in a JsonMappingException.
+        assertFailsWith<AssertionError> {
+            mapper.readValue<FatalHolder>("""{"setter":{"max":1},"other":"x"}""")
+        }
+        assertFailsWith<OutOfMemoryError> {
+            mapper.readValue<FatalHolder>("""{"anySetter":{"a":1},"other":"x"}""")
+        }
+    }
+
+    @Test
+    fun `an interrupted bind yields Raw and restores the interrupt status`() {
+        try {
+            val direct: InterruptedHolder = mapper.readValue("""{"i":"interrupt","other":"x"}""")
+            assertEquals(JsonField.Raw(RawJson.Str("interrupt")), direct.i)
+            assertEquals("x", direct.other)
+            assertTrue(Thread.interrupted(), "a direct InterruptedIOException restores the interrupt status")
+
+            // Jackson wraps the setter's InterruptedException in a JsonMappingException.
+            val wrapped: InterruptedHolder = mapper.readValue("""{"setter":{"max":1},"other":"x"}""")
+            assertTrue(wrapped.setter.isRaw)
+            assertTrue(Thread.interrupted(), "a wrapped InterruptedException restores the interrupt status")
+
+            // A read timeout is an InterruptedIOException too, but not an interrupt.
+            val timedOut: InterruptedHolder = mapper.readValue("""{"i":"timeout"}""")
+            assertEquals(JsonField.Raw(RawJson.Str("timeout")), timedOut.i)
+            assertFalse(Thread.interrupted(), "a SocketTimeoutException leaves the interrupt status alone")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
     fun `an arithmetic overflow inside the element deserializer is captured as Raw`() {
         // Long.MIN_VALUE seconds less half a second: Duration.ofSeconds overflows in Math.addExact.
         val json = """{"d":-9223372036854775808.5,"other":"x"}"""
@@ -597,6 +749,12 @@ class JsonFieldModuleTest {
         val lenient =
             JacksonObjectMappers.defaultObjectMapper().enable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_AS_NULL)
         assertEquals(JsonField.Raw(RawJson.Str("PURPLE")), lenient.readValue<Paint>(json).color)
+    }
+
+    @Test
+    fun `malformed JSON inside a value fails the decode rather than becoming Raw`() {
+        assertFailsWith<JsonProcessingException> { mapper.readValue<IntHolder>("""{"n":[1,}""") }
+        assertFailsWith<JsonProcessingException> { mapper.readValue<IntHolder>("""{"n":{"a" 1}}""") }
     }
 
     @Test
@@ -663,6 +821,22 @@ class JsonFieldModuleTest {
     }
 
     @Test
+    fun `a value Jackson already buffered binds and rebuilds with the same fidelity`() {
+        // A trailing type id makes Jackson buffer the whole object, so each field reads from a TokenBuffer.
+        val json = """{"amount":1.000000000000000001,"ratio":1e400,"extra":[-0,-0.0,1.10],"type":"measured"}"""
+        val parsed = assertIs<Measured>(mapper.readValue<Measurement>(json))
+        assertEquals(JsonField.Known(BigDecimal("1.000000000000000001")), parsed.amount)
+        assertEquals(JsonField.Raw(RawJson.Num.of("1e400")), parsed.ratio)
+        // A plain RawJson member read from Jackson's buffer gets the integer -0 back as 0, as SERDE-43 allows.
+        assertEquals(
+            """{"type":"measured","amount":1.000000000000000001,"ratio":1e400,"extra":[0,-0.0,1.10]}""",
+            mapper.writerFor(Measurement::class.java).writeValueAsString(parsed),
+        )
+
+        assertEquals(JsonField.Known(5), mapper.convertValue(mapOf("n" to 5), IntHolder::class.java).n)
+    }
+
+    @Test
     fun `a large long id binds exactly`() {
         assertEquals(
             JsonField.Known(9007199254740993L),
@@ -671,7 +845,9 @@ class JsonFieldModuleTest {
     }
 
     @Test
-    fun `integers inside a Known value bind to the same types as a plain property`() {
+    fun `integers inside a Known value keep the number types Jackson's buffer holds`() {
+        // Jackson's buffer keeps Int, Long and BigInteger integers natively, so these happen to match a plain
+        // property; the contract is only Jackson's buffered binding.
         val literals = listOf("5", "-7", "-0", "1000000000", "9000000000000000000", "123456789012345678901234567890")
         for (literal in literals) {
             val json = """{"a":$literal,"b":[$literal]}"""
@@ -868,6 +1044,19 @@ class JsonFieldModuleTest {
     @Test
     fun `a broken element type definition fails instead of degrading to Raw`() {
         assertFailsWith<InvalidDefinitionException> { mapper.readValue<Broken>("""{"shape":{}}""") }
+    }
+
+    @Test
+    fun `a deserializer taken before contextualisation still binds polymorphic values`() {
+        val reader =
+            JacksonObjectMappers
+                .defaultObjectMapper()
+                .registerModule(SimpleModule().addDeserializer(Uncontextualised::class.java, UncontextualisedReader()))
+        assertEquals(
+            JsonField.Known(Cat(3)),
+            reader.readValue("""{"type":"cat","lives":3}""", Uncontextualised::class.java).pet,
+        )
+        assertTrue(reader.readValue("""{"type":"bird"}""", Uncontextualised::class.java).pet.isRaw)
     }
 
     @Test
