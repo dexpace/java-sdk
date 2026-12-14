@@ -17,7 +17,7 @@ often several levels deep. Two naive generation strategies both go wrong:
   lazily built nodes.
 
 openai-java's client (`OpenAIClientImpl.kt`) avoids both: sub-services are `by lazy`, and its raw
-view reuses each service's nested raw implementation instead of a separate raw tree.
+view reuses each service's nested raw implementation instead of a separate raw implementation tree.
 `docs/openai-java-deep-dive.md` records this as recommendation B10.
 
 ## Generated shape
@@ -56,7 +56,16 @@ internal class DexpaceClientImpl(
 ```
 
 How the root client is configured and constructed (its builder, the pipeline it assembles, the
-base URL) is outside this doc. #467 covers the configuration model.
+base URL), and how it is closed (whether it owns and closes its transport), are outside this doc.
+#467 covers the configuration model. Two constraints from the runtime carry over to whatever #467
+decides:
+
+- The assembled pipeline must not include `ThrowOnHttpErrorStep`, or the root must reject or
+  strip it. That step would make raw-tier errors eager (see
+  [service-method-tiers.md](service-method-tiers.md)).
+- Closing the pipeline does not close the transport: `HttpPipeline.close()` is a no-op, and a
+  caller-supplied transport is never closed by the SDK. A root that creates its own transport must
+  close that transport itself.
 
 ### Interior node
 
@@ -91,7 +100,8 @@ internal class ModelServiceImpl(
     serde: Serde,
     private val baseUrl: String,
 ) : ModelService {
-    private val retrieveHandler: ResponseHandler<Model> = jsonHandlerOrThrow(serde, Model::class.java)
+    private val retrieveHandler: ResponseHandler<Model> =
+        successOnly(ResponseHandler { it.deserialize(serde, Model::class.java) })
 
     // Eager, not lazy: stateless, cheap, and every cooked call goes through it.
     private val raw: WithRawResponseImpl = WithRawResponseImpl()
@@ -115,7 +125,10 @@ internal class ModelServiceImpl(
 What this saves is the parallel tree: there is no second implementation hierarchy, no second copy
 of the dispatch logic, and no second set of lazily built nodes. It does **not** halve the JVM class
 count. The inner `WithRawResponseImpl` is still its own class (`ModelServiceImpl$WithRawResponseImpl`),
-so each node compiles to two classes, as in openai-java.
+so each node compiles to two implementation classes, as in openai-java. The node's two interfaces
+add their own classes on top, and under kotlinc's default `-jvm-default=enable` each interface with
+default methods also gets a `$DefaultImpls` class (see
+[operation-overloads.md](operation-overloads.md)).
 
 Raw access is per node: `client.fineTuning().jobs().withRawResponse()`. The generator does not emit
 openai-java's root-level `client.withRawResponse()` tree, because per-node access already reaches
@@ -152,13 +165,21 @@ every raw method without another tree of interfaces and accessors.
   to take arguments later without a source break. The backing lazy field stays `private`.
 
 - **Lazy even for shallow trees.** Uniform laziness keeps the generator mechanical, with no "eager
-  if shallow" heuristic. Client construction is O(1) regardless of tree size: a program that
-  touches three services out of forty allocates three service objects.
+  if shallow" heuristic. Constructing the client builds no service node; it allocates one lazy
+  holder per direct accessor. Each node does the same for its own children when it is first built,
+  and touching a nested leaf builds its ancestors on the way. A program that touches three leaves
+  out of forty builds those three nodes and their ancestors, and nothing else.
 
 - **Shared dependencies are threaded down, not re-resolved.** The pipeline (as `HttpClient`), the
   `Serde`, and the base URL are created once at the root and passed by reference to each node.
   Nodes hold references; they do not re-resolve or re-wrap them. Per-node constructors stay trivial,
   which the `PUBLICATION` choice relies on, and the whole graph shares one pipeline and one serde.
+  The serde is typed as the core `Serde` all the way down, because the generated handlers decode
+  through `Response.deserialize(serde, …)` and never name a codec type (see
+  [service-method-tiers.md](service-method-tiers.md)). No node downcasts it. An operation with a
+  parametric success type such as `List<Model>` needs the configured `Serde` to resolve generics,
+  as `JacksonSerde` does. That is a requirement on the serde the client is configured with, not on
+  the node types.
   The async tree mirrors this with an `AsyncHttpClient` (the client's `AsyncHttpPipeline`), if
   async generation stays (#471).
 
@@ -177,7 +198,10 @@ every raw method without another tree of interfaces and accessors.
   concurrently.
 - `org.dexpace.sdk.core.http.pipeline.HttpPipeline` / `AsyncHttpPipeline`: what the root passes as
   that client.
-- `org.dexpace.sdk.core.serde.Serde`: the single shared serde.
+- `org.dexpace.sdk.core.serde.Serde`: the single shared serde, typed as the core interface at
+  every node.
+- `org.dexpace.sdk.core.http.pipeline.steps.ThrowOnHttpErrorStep`: the step the root's pipeline
+  must not contain.
 - `org.dexpace.sdk.core.http.response.ParsedResponse`: what each node's raw tier returns.
 - `kotlin.LazyThreadSafetyMode.PUBLICATION`: the lock-free lazy mode the accessors use.
 

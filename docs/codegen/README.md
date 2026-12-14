@@ -11,15 +11,16 @@ on those primitives. Where a doc disagrees with the product spec or with the run
 wrong. Requirement ids cited here (`HTTP-44`, `SERDE-28`, `PIPE-13`, …) refer to the product spec.
 
 Every Kotlin snippet is illustrative target output and is not compiled by the build. The
-snippets were checked to compile with kotlinc 2.4 against the `sdk-core` and
-`sdk-serde-jackson` sources on `main` when they were written, using stub params and model classes.
+snippets were checked to compile with kotlinc 2.4 against `sdk-core` on `main` when they were
+written, using stub params and model classes. They name no `sdk-serde-jackson` type: generated
+decoding goes through the core `Serde`.
 
 ## Docs
 
 | Doc | Topic |
 |---|---|
-| [service-method-tiers.md](service-method-tiers.md) | Each operation in a raw tier (`ParsedResponse<T>`) and a cooked tier (`T`). The cooked tier delegates to the raw tier, and errors are mapped by the existing status-aware handler (`jsonHandlerOrThrow`). |
-| [operation-overloads.md](operation-overloads.md) | The curated overload set: a canonical `(params, options)` method, its no-options twin, and at most one convenience pair, never the cross-product. |
+| [service-method-tiers.md](service-method-tiers.md) | Each operation in a raw tier (`ParsedResponse<T>`) and a cooked tier (`T`). The cooked tier delegates to the raw tier. Every handler sits behind one generated 2xx guard built on `Response.throwOnError()`, and JSON decodes through the configured core `Serde` (`Response.deserialize`), not a Jackson-only handler. |
+| [operation-overloads.md](operation-overloads.md) | The curated overload set: a canonical `(params, options)` method, its no-options twin, and at most one convenience pair (bare id, body-first, or no-argument), never the cross-product. |
 | [sub-service-tree.md](sub-service-tree.md) | The lazily built `client.foo().bar()` accessor tree, its lock-free lazy mode, and the dependencies threaded down it. |
 
 ## How they fit together
@@ -31,7 +32,8 @@ snippets were checked to compile with kotlinc 2.4 against the `sdk-core` and
   passes per-call `RequestOptions` through to the pipeline.
 
 These docs elaborate recommendations B6 (raw/cooked tiers), B9 (curated overloads), and B10 (lazy
-sub-service tree) from [openai-java-deep-dive.md](../openai-java-deep-dive.md).
+sub-service tree) from [openai-java-deep-dive.md](../openai-java-deep-dive.md). Where they differ
+from the deep-dive (B9's default arguments, B10's type-count claim), these docs supersede it.
 
 Typed page classes (#56) are not designed here. The codegen-facing pagination shape is being
 decided in #461 and #462.
@@ -42,6 +44,6 @@ decided in #461 and #462.
 |---|---|
 | #471: async execution strategy | Whether the async mirror of each tier and of the tree is generated |
 | #472: retire the recovery chain and the context chain | Whether generated operations promote a per-call context (`toRequestContext`) or only call `toRequest` |
-| #467: one configuration model, richer per-call `RequestOptions` | What the trailing `options` argument carries, and how the root client is configured |
+| #467: one configuration model, richer per-call `RequestOptions` | What the trailing `options` argument carries, and how the root client is configured and closed. Whatever it decides, the root's pipeline must not include `ThrowOnHttpErrorStep` (or the root rejects or strips it), and closing the pipeline never closes the transport |
 | #466: Serde-encoded body at assembly, per-operation metadata | How a params class builds its body and request; not the tier or overload shape |
 | PR #148: four-state `JsonField` | The field representation inside params classes (`Tristate` today) |
