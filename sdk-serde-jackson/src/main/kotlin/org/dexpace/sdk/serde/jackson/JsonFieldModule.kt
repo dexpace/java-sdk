@@ -84,7 +84,8 @@ import java.time.DateTimeException
  * Number text is kept for every value this module reads from the parser. Where Jackson buffers a
  * value itself before this module sees it (e.g. members preceding a polymorphic type id,
  * `@JsonUnwrapped` properties, external type ids), it holds an integer natively, so an integer `-0`
- * arrives as `0` there; every other literal, including float `-0.0`, keeps its text.
+ * arrives as `0` there; every other literal, including float `-0.0`, keeps its text, except that a
+ * lenient non-numeric token arrives in Jackson's own spelling (`-INF` as `-Infinity`).
  *
  * Encoding: Missing omits the property, Null writes `null`, Known writes the value with the
  * serializer for its declared element type (keeping polymorphic type ids and the property's
