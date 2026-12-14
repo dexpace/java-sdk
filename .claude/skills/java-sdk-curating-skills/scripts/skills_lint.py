@@ -33,7 +33,7 @@ import re
 import subprocess
 import sys
 import traceback
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 MAX_BODY_WORDS = 500
@@ -169,6 +169,10 @@ ELSEWHERE = {
 # The flags with which gh takes a repository as OWNER/NAME in the word after them, which names no
 # path. Written --repo=OWNER/NAME, it is one word a flag opens, which NOT_A_PATH passes.
 REPO_FLAGS = {"-R", "--repo"}
+# A word that ends one simple command of a span and starts the next; a word ending in ; does too.
+SEPARATORS = {"|", "||", "&&", ";"}
+# An assignment a simple command may open with, before its command word: GH_REPO=x gh pr list.
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 # A glob's wildcards. A path holding one is held to the paths it matches, * and ? matching within
 # one segment and ** across segments, bar a pathspec a span gives git, whose * matches across them;
 # a [ marks a pattern NOT_A_PATH passes whole.
@@ -323,6 +327,35 @@ def rule_citations(line: str) -> Iterator[tuple[str, str]]:
         else:
             key = PROSE_KEY_END.split(key, 1)[0].rstrip(".:!?") or key
         yield path, key
+
+
+def command_word(words: list[str], j: int) -> str:
+    """Return the command word of the simple command words[j] is in: its first word bar any
+    assignment, after the last separator before words[j] or the $( or ( opening the substitution
+    or subshell words[j] is in, read without that opening. The ) closing one returns to the
+    command around it, so ls $(git ls-files x) a/* runs ls on a/*."""
+    begins = [0]  # where each open command starts, the innermost last
+    for k, word in enumerate(words[:j]):
+        opened = word.count("(") - word.count(")")
+        if opened > 0:
+            begins += [k] * opened
+        elif opened < 0:
+            del begins[max(1, len(begins) + opened):]
+        if word in SEPARATORS or word.endswith(";"):
+            begins[-1] = k + 1
+    for word in words[begins[-1]:j + 1]:
+        word = word[word.rfind("$(") + 2:] if "$(" in word else word.lstrip("(")
+        if not ASSIGNMENT.match(word):
+            return word
+    return ""
+
+
+def matcher(rel: str, pathspec: bool) -> Callable[[str], re.Match[str] | None]:
+    """Return what matches a path from the repository root against rel, a glob: as git matches a
+    pathspec, * crossing a /, or as the shell does, * and ? within one segment and ** across."""
+    pattern = (fnmatch.translate(rel) if pathspec
+               else glob.translate(rel, recursive=True, include_hidden=True))
+    return re.compile(pattern).match
 
 
 def names_a_path(tok: str) -> bool:
@@ -573,13 +606,14 @@ class Linter:
             for command in (s for s in ANY_SPAN.findall(line) if " " in s):
                 words = command.strip("`").split()
                 for j, word in enumerate(words):
-                    if j > 1 and words[j - 1] in REPO_FLAGS and "gh" in words[:j - 1]:
+                    runs = command_word(words, j)
+                    if j and words[j - 1] in REPO_FLAGS and runs == "gh":
                         continue  # gh's repository, where another command's -R is recursive
                     word = path_word(word)
                     if BARE_CITE.fullmatch(word):
                         self.report(f, i, cites_alone(word))
                     elif names_a_path(word) and (
-                            why := self.missing(d, word, pathspec="git" in words[:j])):
+                            why := self.missing(d, word, pathspec=runs == "git")):
                         self.report(f, i, why)
             # Prose joins words with a slash (I/O, kept/dropped), so a path there is held only
             # when its first segment is a tracked entry; one in a span is held whatever it starts
@@ -677,14 +711,13 @@ class Linter:
         """Say why rel, a path from the repository root, is not in the tree a clone holds, naming
         it as shown, or None when it is. Inside a submodule not checked out, the tree holds no file
         to say it of, so the reason names the submodule. A glob is said of when it matches no
-        path in the tree."""
+        path in the tree, and is ignored when it matches one on disk, matched as in the tree."""
         if self.holds(rel, pathspec):
             return None
         for module in sorted(self.submodules):
             if (rel == module or rel.startswith(module + "/")) and module not in self.paths:
                 return f"{module} is a submodule that is not checked out"
-        if rel.split("/", 1)[0] != ".." and (
-                any(self.root.glob(rel)) if WILDCARD.search(rel) else (self.root / rel).exists()):
+        if rel.split("/", 1)[0] != ".." and self.on_disk(rel, pathspec):
             return f"{shown} is ignored by git, so no clone holds it"
         return f"{shown} does not exist"
 
@@ -693,9 +726,22 @@ class Linter:
         path it matches: as git matches a pathspec, * crossing a /, or as the shell does."""
         if not WILDCARD.search(rel):
             return rel in self.paths
-        pattern = (fnmatch.translate(rel) if pathspec
-                   else glob.translate(rel, recursive=True, include_hidden=True))
-        return any(map(re.compile(pattern).match, self.paths))
+        return any(map(matcher(rel, pathspec), self.paths))
+
+    def on_disk(self, rel: str, pathspec: bool) -> bool:
+        """Report whether a file or directory on disk, ignored or not, is rel or, for a glob, one
+        it matches as holds matches the tree. A glob is walked for from the directory its segments
+        before the first wildcard name, leaving out .git."""
+        if not WILDCARD.search(rel):
+            return (self.root / rel).exists()
+        match = matcher(rel, pathspec)
+        start = rel[:WILDCARD.search(rel).start()].rpartition("/")[0]
+        for top, dirs, files in os.walk(self.root / start):
+            dirs[:] = [name for name in dirs if name != ".git"]
+            here = Path(top).relative_to(self.root).as_posix()
+            if any(match(name if here == "." else f"{here}/{name}") for name in dirs + files):
+                return True
+        return False
 
     def has(self, doc: str, pattern: str) -> bool:
         path = self.root / "docs" / f"{doc}.md"

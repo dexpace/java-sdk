@@ -344,6 +344,33 @@ class LintTest(unittest.TestCase):
                 f"{skill}:{n + 2}: */src/main/*.kt does not exist"]
         self.assertEqual(sorted(self.lint()[1]), sorted(want))
 
+    def test_a_command_word_rules_its_own_simple_command_alone(self):
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        write(self.root, "sdk-core/src/main/kotlin/x/A.kt", "x\n")
+        self.ignored = {"build/a/out.jar"}
+        write(self.root, "build/a/out.jar", "x\n")
+        # git and gh rule the simple command they open, after any assignment and inside $( ).
+        passing = ("`ls $(git ls-files '*/src/main/*.kt')`, "
+                   "`echo $(gh pr list -R dexpace/java-sdk)`,\n"
+                   "`GH_REPO=x gh issue list -R dexpace/java-sdk`, "
+                   "`(cd x && git ls-files '*/src/main/*.kt')`, "
+                   "`(git ls-files '*/src/main/*.kt')`.\n")
+        # And no further: not past a separator, nor past the ) closing their $( ).
+        leaking = ("`git fetch && ls sdk-*/src/main/*.kt`, `git status; ls sdk-*/src/main/*.kt`,\n"
+                   "`git log -1 | cat sdk-*/src/main/*.kt`, `git fetch && ls src/main/*.kt`,\n"
+                   "`gh pr list | cp -R nope/gone.md x`, "
+                   "`ls $(git ls-files x) sdk-*/src/main/*.kt`.\n")
+        # A pathspec matching only what git ignores is ignored, matched as git matches it.
+        ignored = "`git ls-files 'build/*.jar'`.\n"
+        write(self.root, skill, GOOD_SKILL + passing + leaking + ignored)
+        n = GOOD_SKILL.count("\n") + 3
+        nothing = "sdk-*/src/main/*.kt does not exist"
+        want = [f"{skill}:{n}: {nothing}", f"{skill}:{n}: {nothing}",
+                f"{skill}:{n + 1}: {nothing}", f"{skill}:{n + 1}: src/main/*.kt does not exist",
+                f"{skill}:{n + 2}: nope/gone.md does not exist", f"{skill}:{n + 2}: {nothing}",
+                f"{skill}:{n + 3}: build/*.jar is ignored by git, so no clone holds it"]
+        self.assertEqual(sorted(self.lint()[1]), sorted(want))
+
     def test_a_github_api_repos_path_in_a_span_is_not_a_tree_path(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
         line = ("Run `gh api 'repos/dexpace/java-sdk/issues?state=all&per_page=1'` and "
