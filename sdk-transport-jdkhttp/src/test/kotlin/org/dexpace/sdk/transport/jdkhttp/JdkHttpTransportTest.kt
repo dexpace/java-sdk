@@ -915,6 +915,48 @@ class JdkHttpTransportTest {
     }
 
     @Test
+    fun `overLongBodyThatSwallowsItsRejectionStillFailsTheSend`() {
+        // The declared-length bound rejects the first write past the declared length, but a body
+        // may catch that IOException — here around both its write and its own close(). The bound
+        // must still fail the send: otherwise exactly the declared length (the declared lengths are
+        // multiples of the 8 KiB write unit, so the accepted prefix is the whole declared length)
+        // would be sent as if it were the whole body. Eager path (16 KiB): a plain IOException
+        // before dispatch. Streaming path (96 KiB): the transport-failure type, promptly. A 200 is
+        // queued for each, so a regression completes (and fails the assertions) fast.
+        server.enqueue(MockResponse.Builder().code(200).build())
+        val eager = SwallowingOverLongBody(total = 32 * 1024, declaredLength = 16L * 1024L)
+        val eagerRequest =
+            Request.builder()
+                .method(Method.PUT)
+                .url(server.url("/swallowed-overrun-eager").toUrl())
+                .body(eager)
+                .build()
+        val eagerEx = assertFailsWith<IOException> { transport.execute(eagerRequest).close() }
+        assertTrue(eagerEx !is NetworkException, "an eager length mismatch is not a transport failure, got $eagerEx")
+        assertEquals("request body wrote more than its declared length of ${16 * 1024} bytes", eagerEx.message)
+        assertTrue(eager.swallowed() > 0, "the body must actually have swallowed the rejection")
+        assertEquals(0, server.requestCount, "the eager over-long body must not be sent")
+
+        for (async in listOf(false, true)) {
+            val streamed = SwallowingOverLongBody(total = 128 * 1024, declaredLength = 96L * 1024L)
+            server.enqueue(MockResponse.Builder().code(200).build())
+            val request =
+                Request.builder()
+                    .method(Method.PUT)
+                    .url(server.url("/swallowed-overrun-streamed").toUrl())
+                    .body(streamed)
+                    .build()
+            assertSendFailsPromptlyWith(
+                "request body wrote more than its declared length of ${96 * 1024} bytes",
+                "streamed async=$async",
+            ) {
+                executeAndClose(request, async)
+            }
+            assertTrue(streamed.swallowed() > 0, "async=$async: the body must actually have swallowed the rejection")
+        }
+    }
+
+    @Test
     fun `oneShotStreamingBodyRefusesResendLoudly`() {
         // A non-replayable (one-shot) streaming body streams its FIRST subscription directly from
         // the source. The JDK re-acquires the publisher's InputStream once per subscription and
@@ -1860,6 +1902,38 @@ class JdkHttpTransportTest {
         override fun writeTo(sink: BufferedSink) {
             sink.write(ByteArray(512))
             throw failure
+        }
+    }
+
+    /**
+     * Body that writes [total] bytes against a smaller [declaredLength] and swallows the
+     * [IOException]s that reject the excess — from the write itself and from its own `close()` —
+     * counting them in [swallowed]. Models a body (or a library it calls) that closes its target
+     * quietly.
+     */
+    private class SwallowingOverLongBody(
+        private val total: Int,
+        private val declaredLength: Long,
+    ) : RequestBody() {
+        private val swallowed = java.util.concurrent.atomic.AtomicInteger()
+
+        override fun mediaType(): MediaType = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+        override fun contentLength(): Long = declaredLength
+
+        fun swallowed(): Int = swallowed.get()
+
+        override fun writeTo(sink: BufferedSink) {
+            try {
+                sink.write(ByteArray(total))
+            } catch (_: IOException) {
+                swallowed.incrementAndGet()
+            }
+            try {
+                sink.close()
+            } catch (_: IOException) {
+                swallowed.incrementAndGet()
+            }
         }
     }
 

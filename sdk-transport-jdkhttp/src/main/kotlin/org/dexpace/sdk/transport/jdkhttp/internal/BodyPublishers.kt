@@ -40,8 +40,11 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  *    which replays the copy on every subscription. The JDK reads the array deterministically; no
  *    extra threads, no piped-stream coordination. A body that writes more or fewer bytes than it
  *    declared fails here with an [IOException], so the copy never exceeds 64 KiB and a mis-framed
- *    request is never sent. Eager buffering is acceptable up to 64 KiB because the body would have
- *    to be materialised in the publisher anyway and small bodies do not benefit from streaming.
+ *    request is never sent; a failure thrown by the body's own `writeTo` propagates unchanged (an
+ *    unchecked one does on the OkHttp transport too), so a consume-once `IllegalStateException` or
+ *    a serialisation bug is not disguised as an I/O failure. Either way nothing is dispatched. Eager
+ *    buffering is acceptable up to 64 KiB because the body would have to be materialised in the
+ *    publisher anyway and small bodies do not benefit from streaming.
  *
  *  - **Streaming path (`contentLength > 64 KiB` or `-1L` (unknown))** — return a
  *    `BodyPublishers.ofInputStream` whose supplier creates a [PipedOutputStream] /
@@ -53,9 +56,9 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  *    length)`) so the request is framed with `Content-Length`; only an unknown length is sent
  *    chunked (HTTP/1.1).
  *
- * The 64 KiB threshold matches the spec; not exposed via the builder. Justification: the
- * pipe coordination overhead measurably exceeds the buffer cost below this size, and
- * holding 64 KiB in heap is uncontroversial.
+ * The 64 KiB threshold is this transport's choice of the small fixed bound TRANSPORT-18 allows;
+ * not exposed via the builder. Justification: the pipe coordination overhead measurably exceeds
+ * the buffer cost below this size, and holding 64 KiB in heap is uncontroversial.
  *
  * ## Per-subscription pipes and one-shot bodies
  *
@@ -86,7 +89,16 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * unchecked: the JDK 11 `ofInputStream` reader swallows a checked `IOException` from `read` as a
  * silent end-of-stream, which would let a truncated body complete as if whole. A known-length body
  * that writes fewer bytes than it declared is failed by the JDK's own length check; one that writes
- * more is stopped by the writer at the declared length. See [SubscriptionInputStream].
+ * more is stopped by the writer at the declared length, and still fails the send if the body
+ * catches and swallows that rejection (e.g. around its own `close()`). See
+ * [SubscriptionInputStream].
+ *
+ * The two paths report a length mismatch differently: the eager path throws a plain [IOException]
+ * before dispatch, while a streamed failure surfaces from the exchange as the retryable
+ * `NetworkException`. A retry step keyed on `Retryable` (`RetryRecovery`) therefore re-attempts a
+ * replayable streamed body whose length is wrong, but not an eager one; the stage pipeline's
+ * default predicate, which retries any [IOException], re-attempts both. Each re-attempt of such a
+ * deterministic body bug fails the same way until the retry budget runs out.
  *
  * ## Writer thread lifecycle
  *
@@ -163,11 +175,17 @@ internal object BodyPublishers {
      * happened here).
      *
      * The drain is bounded by [length]: a body that writes more than it declared fails as soon as
-     * the overrun reaches the copy, rather than being buffered without limit, and one that writes
-     * fewer fails once it finishes. Either way the mismatch surfaces here, before dispatch, as an
-     * [IOException], so `ofByteArray` never re-frames the request with a length the body did not
-     * declare. This matches the streaming path and the OkHttp transport, which also reject a body
-     * whose size differs from its declared length.
+     * the overrun reaches the copy, rather than being buffered without limit (and still fails if
+     * it catches and swallows that rejection), and one that writes fewer fails once it finishes.
+     * Either way the mismatch surfaces here, before dispatch, as an [IOException], so `ofByteArray`
+     * never re-frames the request with a length the body did not declare. This matches the
+     * streaming path and the OkHttp transport, which also reject a body whose size differs from its
+     * declared length.
+     *
+     * A failure thrown by the body's own `writeTo` is not caught: it propagates unchanged out of
+     * request adaptation, before dispatch. It is not re-typed as an I/O failure, so an unchecked
+     * one (a consume-once `IllegalStateException`, a serialisation bug) surfaces as it does on the
+     * OkHttp transport rather than as something `catch (IOException)` sites or a retry step act on.
      */
     private fun eagerPublisher(
         body: SdkRequestBody,
@@ -179,6 +197,7 @@ internal object BodyPublishers {
         body.writeTo(sink)
         // Pushes the sink's buffered tail into the copy; a no-op if the body already closed it.
         sink.close()
+        target.checkWithinDeclaredLength()
         if (target.bytesWritten != length) {
             throw IOException(
                 "request body wrote ${target.bytesWritten} bytes, fewer than its declared length of $length bytes",
@@ -275,11 +294,13 @@ internal object BodyPublishers {
         val task =
             Runnable {
                 try {
-                    val sink = Io.provider.sink(BodyOutputStream(pipeOut, length))
+                    val target = BodyOutputStream(pipeOut, length)
+                    val sink = Io.provider.sink(target)
                     body.writeTo(sink)
                     // Pushes the sink's buffered tail into the pipe while a failure can still be
                     // recorded; a no-op if the body already closed the sink. Never closes the pipe.
                     sink.close()
+                    target.checkWithinDeclaredLength()
                 } catch (t: Throwable) {
                     writerFailure.set(t)
                     if (t is InterruptedIOException || t is InterruptedException) {
@@ -306,7 +327,10 @@ internal object BodyPublishers {
      * **Length bound.** When [declaredLength] is known (`>= 0`), a write that would take the running
      * total past it is rejected with an [IOException] before any of its bytes reach [target], and
      * every write after it is rejected too. Neither the eager copy nor the JDK ever sees more bytes
-     * than the body declared.
+     * than the body declared. The rejection is remembered, so the owner can still fail the send via
+     * [checkWithinDeclaredLength] when the body caught and swallowed it — for instance around its
+     * own `close()` — which would otherwise let exactly [declaredLength] of a longer body through as
+     * if it were whole.
      *
      * Used from a single thread (the writer task, or the caller on the eager path).
      */
@@ -318,7 +342,16 @@ internal object BodyPublishers {
         var bytesWritten: Long = 0L
             private set
 
+        /** Set once a write was rejected for exceeding [declaredLength]; never cleared. */
         private var overrun = false
+
+        /**
+         * Throws the over-length [IOException] if any write was rejected for exceeding
+         * [declaredLength], even one the body caught and swallowed.
+         */
+        fun checkWithinDeclaredLength() {
+            if (overrun) throw overrunError()
+        }
 
         override fun write(b: Int) {
             reserve(1)
@@ -347,9 +380,12 @@ internal object BodyPublishers {
         private fun reserve(byteCount: Int) {
             if (declaredLength >= 0L && (overrun || bytesWritten + byteCount > declaredLength)) {
                 overrun = true
-                throw IOException("request body wrote more than its declared length of $declaredLength bytes")
+                throw overrunError()
             }
         }
+
+        private fun overrunError(): IOException =
+            IOException("request body wrote more than its declared length of $declaredLength bytes")
     }
 
     /**
