@@ -61,9 +61,10 @@ import java.util.IdentityHashMap
  *  - a value that does not bind → [JsonField.Raw], rebuilt from the same copy: float and big-integer
  *    literals keep their exact text, while `Int` and `Long` integers come from their parsed value, so an
  *    integer `-0` reads back as `0`, as it does in Jackson. Any exception from the bind means it did not
- *    bind (an interrupt among its causes is restored on the thread), with two exceptions that fail the
- *    decode instead: an [InvalidDefinitionException], and an [Error], which propagates even when Jackson
- *    has wrapped it (as it does for one raised by a reflectively invoked setter or Java creator). A bind
+ *    bind (an interrupt among its causes is restored on the thread; a [SocketTimeoutException] is a read
+ *    timeout, not an interrupt), with two exceptions that fail the decode instead: an
+ *    [InvalidDefinitionException], and an [Error], which propagates also when it is wrapped in another
+ *    exception (e.g. by Jackson, for one raised by a reflectively invoked setter or Java creator). A bind
  *    that yields `null`, or a top-level JSON number that binds a `Double` or `Float` to infinity
  *    (`1e400`), also yields Raw; any other non-finite result (a lenient `NaN` token, a quoted or unwrapped
  *    value, or one nested inside a Known value) is kept as Jackson binds it. With `T` unconstrained
@@ -434,7 +435,12 @@ private fun unwrappedMessage(name: String): String =
     "Cannot unwrap JsonField property \"$name\": `@JsonUnwrapped` is not supported on a JsonField " +
         "(a scalar or Raw value has no members to flatten)"
 
-/** Omits the property when its value is [JsonField.Missing]; otherwise writes it normally. */
+/**
+ * Omits the property when its value is [JsonField.Missing]; otherwise writes it normally. The value is
+ * read once here to test for Missing and again by the base writer, so a computed getter runs twice for a
+ * value that is written. Reusing the base writer keeps all of Jackson's own handling (inclusion rules,
+ * null serializers, type ids, self-reference checks) rather than re-implementing it for a single read.
+ */
 private class JsonFieldPropertyWriter : BeanPropertyWriter {
     constructor(base: BeanPropertyWriter) : super(base)
 

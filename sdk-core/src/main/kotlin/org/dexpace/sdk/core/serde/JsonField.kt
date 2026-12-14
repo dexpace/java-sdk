@@ -14,7 +14,8 @@ package org.dexpace.sdk.core.serde
  *  - [Null]    — the key was present with an explicit `null`.
  *  - [Known]   — the key was present and its value bound to the declared type `T`.
  *  - [Raw]     — the key was present but its value did not bind to `T` (a newer or wrong-typed
- *    server value), kept as a [RawJson] tree so it survives a read-modify-write unchanged.
+ *    server value), kept as a [RawJson] tree so it can be re-emitted on a read-modify-write rather
+ *    than dropped (a codec adapter may read an integer `-0` back as `0`).
  *
  * `JsonField` is the forward-compatible **read** model; [Tristate] is the **PATCH write** model,
  * where only leave-alone / clear / set are meaningful. [fromTristate] lifts a `Tristate` into a
