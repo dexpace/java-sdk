@@ -64,11 +64,14 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * ## Per-subscription pipes and one-shot bodies
  *
  * The JDK invokes the `ofInputStream` supplier **once per subscription**, and it re-subscribes
- * the same publisher on internal resends — notably the 407 proxy-auth retry driven by the
- * `ProxyAuthenticator` this transport installs, and HTTP/2 `GOAWAY` replays. A supplier that
- * returned one shared, already-draining stream would hand the second subscription an exhausted
- * pipe, so the authenticated retry would carry a truncated or empty body. The supplier therefore
- * never reuses a pipe or writer across subscriptions.
+ * the same publisher whenever it resends the request itself. Examples: the 407 proxy-auth retry
+ * driven by the `ProxyAuthenticator` this transport installs; a redirect it follows that keeps the
+ * method (307/308, and 301/302 for methods other than POST), which happens only with
+ * `followRedirects(true)` or a BYO client's redirect policy; a 401/407 answered by a BYO client's
+ * own `Authenticator`; and, on newer JDKs (not JDK 11), an HTTP/2 `GOAWAY` for an unprocessed
+ * stream. A supplier that returned one shared, already-draining stream would hand the second
+ * subscription an exhausted pipe, so the resend would carry a truncated or empty body. The
+ * supplier therefore never reuses a pipe or writer across subscriptions.
  *
  * A **replayable** body produces the same bytes on every `writeTo`, so each subscription streams
  * the full body straight from the source — no buffering, any number of resends.
@@ -77,8 +80,8 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * subscription streams it (directly from the source, never buffered up front). A later
  * subscription cannot replay the consumed body and fails loudly with a "supply a replayable
  * body" error instead of shipping a truncated or empty body — the consume-once discipline of the
- * SDK's single-use bodies. Callers that need the proxy-auth / `GOAWAY` resend to succeed must
- * supply a replayable body. See [streamingPublisher].
+ * SDK's single-use bodies. Callers that need such a resend to succeed must supply a replayable
+ * body. See [streamingPublisher].
  *
  * ## Write failures
  *
@@ -97,7 +100,9 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * declared length, and still fails the send if the body catches and swallows that rejection (e.g.
  * around its own `close()`). The final byte of a known-length body is withheld until its write has
  * succeeded, so a write that fails after producing every declared byte (or that overran them) never
- * lets the server receive a complete request. See [SubscriptionInputStream] and [BodyOutputStream].
+ * lets the server receive a complete request. A failed write into the pipe is remembered the same
+ * way, so a body (or a layer under it) that swallows it still fails the send instead of ending the
+ * pipe cleanly with the body cut short. See [SubscriptionInputStream] and [BodyOutputStream].
  *
  * A streamed write failure of any type — the body's own `IOException`, an unchecked exception such
  * as a consume-once `IllegalStateException` or a serialisation bug, even an `Error` — surfaces from
@@ -119,10 +124,13 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  *
  * A writer whose subscription stops reading would stay blocked in `PipedOutputStream.write`. The
  * returned [PipedInputStream] is therefore wrapped so that closing it cancels the writer [Future]
- * and closes the pipe's output end, unblocking the stuck writer. That kill switch runs only when
- * the stream is closed: the JDK 11 `ofInputStream` reader closes it at end-of-stream, but not when
- * the JDK cancels the subscription part-way (an early response, a connection reset), so such a
- * writer can still be stranded (tracked in #328).
+ * and closes the pipe's output end, unblocking the stuck writer. The JDK's `ofInputStream` reader
+ * closes the stream at end-of-stream on every supported JDK, but it does not reliably close one
+ * whose read threw, so a read that fails because the pipe itself failed runs the same teardown
+ * before it throws. (A read that fails with a recorded writer failure needs none: that writer has
+ * already finished.) Nothing runs the kill switch when the JDK cancels the subscription part-way
+ * without closing the stream (an early response, a connection reset), so such a writer can still
+ * be stranded (tracked in #328).
  *
  * ## Thread-safety
  *
@@ -224,10 +232,11 @@ internal object BodyPublishers {
      * [length] the body's declared `contentLength()`.
      *
      * The JDK calls the `ofInputStream` supplier **once per subscription** and re-subscribes on
-     * internal resends (407 proxy-auth retry, HTTP/2 `GOAWAY` replay), so the supplier mints a fresh
-     * pipe + writer per subscription (see [newSubscriptionStream]) and each subscription streams the
-     * body from its source. Nothing is buffered up front: a body that is large or of unknown length
-     * is exactly the body that must not be materialised into a `ByteArray`/`Buffer`.
+     * internal resends (a redirect it follows, a proxy-auth retry, an HTTP/2 `GOAWAY` replay; see the
+     * class documentation), so the supplier mints a fresh pipe + writer per subscription (see
+     * [newSubscriptionStream]) and each subscription streams the body from its source. Nothing is
+     * buffered up front: a body that is large or of unknown length is exactly the body that must
+     * not be materialised into a `ByteArray`/`Buffer`.
      *
      * **Replayable body.** Every `writeTo` produces the same bytes, so every subscription (the
      * first and any resend) streams the full body straight from the source.
@@ -236,8 +245,8 @@ internal object BodyPublishers {
      * subscription gets a [ResendRefusedInputStream], which fails the resend loudly instead of
      * shipping a truncated or empty body. Buffering the body up front so resends could succeed
      * would re-import the OOM hazard this path exists to avoid (a 2 GiB upload would need 2 GiB of
-     * heap, and a body above the byte-array limit would fail outright), so callers that need
-     * proxy-auth / `GOAWAY` resend support must supply a replayable body.
+     * heap, and a body above the byte-array limit would fail outright), so callers that need the
+     * JDK's own resends to succeed must supply a replayable body.
      *
      * **Length.** `ofInputStream` always reports an unknown length, which the JDK frames as chunked.
      * A known [length] is therefore re-declared via [HttpRequest.BodyPublishers.fromPublisher], so
@@ -324,7 +333,7 @@ internal object BodyPublishers {
                     writerFailure.set(t)
                     logWriterFailure(t)
                     if ((t is InterruptedIOException && t !is SocketTimeoutException) || t is InterruptedException) {
-                        // e.g. the writer Future was cancelled when the subscription stream was closed.
+                        // e.g. the writer Future was cancelled when the subscription was torn down.
                         Thread.currentThread().interrupt()
                     }
                 } finally {
@@ -359,6 +368,15 @@ internal object BodyPublishers {
      * completing it on the wire and the server never receives a complete body that the send then
      * reports as failed.
      *
+     * **Failed writes.** An [IOException] that [target] raises on a write (the pipe reporting "Read
+     * end dead", an interrupted wait for space, …) is rethrown and remembered: every later write is
+     * rejected, and [finish] fails, with an [IOException] whose cause is that failure. A body — or a
+     * layer between the body and this stream — that catches and swallows the failed write therefore
+     * still fails the send, rather than letting the writer end the pipe cleanly with the body cut
+     * short (an unknown-length body would otherwise complete as if whole) or carrying a gap. The
+     * later failures are fresh exceptions, so a `use { }` block that suppresses a close failure into
+     * the original never sees the same instance twice.
+     *
      * Used from a single thread (the writer task, or the caller on the eager path).
      */
     private class BodyOutputStream(
@@ -372,30 +390,35 @@ internal object BodyPublishers {
         /** Set once a write was rejected for exceeding [declaredLength]; never cleared. */
         private var overrun = false
 
+        /** The first [IOException] [target] raised on a write, or `null`; never cleared. */
+        private var writeFailure: IOException? = null
+
         /** The withheld final declared byte (`0..255`), or [NO_HELD_BYTE]. */
         private var heldByte = NO_HELD_BYTE
 
         /**
          * Completes a successful write. Throws the over-length [IOException] if any write was
-         * rejected for exceeding [declaredLength], even one the body caught and swallowed;
-         * otherwise forwards the withheld final byte, if any, and flushes [target].
+         * rejected for exceeding [declaredLength], and an [IOException] caused by the failure if a
+         * write to [target] failed — in both cases even when the body caught and swallowed the
+         * original; otherwise forwards the withheld final byte, if any, and flushes [target].
          */
         fun finish() {
             if (overrun) throw overrunError()
+            writeFailure?.let { throw earlierWriteFailure(it) }
             val held = heldByte
             if (held != NO_HELD_BYTE) {
                 heldByte = NO_HELD_BYTE
-                target.write(held)
+                forward { target.write(held) }
             }
             target.flush()
         }
 
         override fun write(b: Int) {
-            reserve(1)
+            admit(1)
             if (endsAtDeclaredLength(1)) {
                 heldByte = b and BYTE_MASK
             } else {
-                target.write(b)
+                forward { target.write(b) }
             }
             bytesWritten++
         }
@@ -405,12 +428,12 @@ internal object BodyPublishers {
             off: Int,
             len: Int,
         ) {
-            reserve(len)
+            admit(len)
             if (len > 0 && endsAtDeclaredLength(len)) {
-                target.write(b, off, len - 1)
+                forward { target.write(b, off, len - 1) }
                 heldByte = b[off + len - 1].toInt() and BYTE_MASK
             } else {
-                target.write(b, off, len)
+                forward { target.write(b, off, len) }
             }
             bytesWritten += len
         }
@@ -423,12 +446,27 @@ internal object BodyPublishers {
             target.flush()
         }
 
-        private fun reserve(byteCount: Int) {
+        /** Rejects a write after an earlier failed one, or one that would overrun [declaredLength]. */
+        private fun admit(byteCount: Int) {
+            writeFailure?.let { throw earlierWriteFailure(it) }
             if (declaredLength >= 0L && (overrun || bytesWritten + byteCount > declaredLength)) {
                 overrun = true
                 throw overrunError()
             }
         }
+
+        /** Runs one write to [target], remembering the [IOException] it raises before rethrowing it. */
+        private inline fun forward(write: () -> Unit) {
+            try {
+                write()
+            } catch (e: IOException) {
+                writeFailure = e
+                throw e
+            }
+        }
+
+        private fun earlierWriteFailure(cause: IOException): IOException =
+            IOException("an earlier write of the request body failed; the body was not sent in full", cause)
 
         /** Whether a write of [byteCount] (> 0) accepted bytes ends exactly at the declared length. */
         private fun endsAtDeclaredLength(byteCount: Int): Boolean =
@@ -461,8 +499,9 @@ internal object BodyPublishers {
 
         private fun resendError(): UncheckedIOException {
             val message =
-                "one-shot request body cannot be re-sent (the JDK transport attempted an internal " +
-                    "resend, e.g. proxy-auth retry or HTTP/2 GOAWAY replay); supply a replayable body"
+                "one-shot request body cannot be re-sent (the JDK client attempted an internal resend, " +
+                    "e.g. a redirect it followed, a proxy-auth retry or an HTTP/2 GOAWAY replay); " +
+                    "supply a replayable body"
             return UncheckedIOException(message, IOException(message))
         }
     }
@@ -498,7 +537,10 @@ internal object BodyPublishers {
      *    rethrown the same way, unchecked, with the pipe's exception as the cause. The writer
      *    recorded nothing in that case, because the body never threw. That liveness check can also
      *    fail a valid body that wrote from a helper thread and is still writing; it fails loudly
-     *    rather than truncating, and replacing the pipe is tracked in #481.
+     *    rather than truncating, and replacing the pipe is tracked in #481. Because the JDK does not
+     *    reliably close a stream whose read threw, this failure first tears the subscription down
+     *    (see "Teardown") without marking the stream closed, so every later read fails on the
+     *    closed pipe and is rethrown unchecked the same way.
      *
      * Both must be unchecked because the JDK 11 `ofInputStream` reader catches a checked
      * `IOException` from `read` and treats it as end-of-stream without closing the stream, so the
@@ -508,12 +550,15 @@ internal object BodyPublishers {
      * normal end-of-stream, and relies on that failure being swallowed as end-of-stream.
      *
      * **Teardown.** Closing the read end also cancels the writer [Future] and closes the
-     * [PipedOutputStream] write end, so a writer blocked in `PipedOutputStream.write` is released
-     * instead of pinning its thread and the body's resources. This kill switch runs only when the
-     * stream is closed — by the JDK 11 `ofInputStream` reader at end-of-stream, or by a test. A
-     * subscription the JDK cancels part-way without closing the stream (an early response, a
-     * connection reset) does not reach it, so that writer can still be stranded (tracked in #328).
-     * `close()` is idempotent: the stream may be closed more than once.
+     * [PipedOutputStream] write end, so a writer blocked in `PipedOutputStream.write` (or a body
+     * blocked elsewhere) is released instead of pinning its thread and the body's resources. This
+     * kill switch runs when the stream is closed — by the JDK's `ofInputStream` reader at
+     * end-of-stream on every supported JDK, or by a test — and when a read fails because the pipe
+     * itself failed. A read that fails with a recorded writer failure does not need it: that writer
+     * has already finished and closed its end. A subscription the JDK cancels part-way without
+     * closing the stream (an early response, a connection reset) reaches neither, so that writer can
+     * still be stranded (tracked in #328). Teardown is idempotent: the stream may be closed more
+     * than once, including after a failed read has torn it down.
      */
     private class SubscriptionInputStream(
         private val pipeIn: PipedInputStream,
@@ -538,8 +583,9 @@ internal object BodyPublishers {
 
         /**
          * Runs one pipe [read], surfacing an [IOException] the pipe raises while the stream is open
-         * as an [UncheckedIOException] (see "Failure propagation"). After [close] it is rethrown
-         * unchanged, still checked, for the JDK 11 reader's post-close re-read.
+         * as an [UncheckedIOException] after tearing the subscription down (see "Failure
+         * propagation"). After [close] it is rethrown unchanged, still checked, for the JDK 11
+         * reader's post-close re-read.
          */
         private inline fun readPipe(read: () -> Int): Int =
             try {
@@ -550,6 +596,9 @@ internal object BodyPublishers {
                     // PipedInputStream reports an interrupted wait without restoring the flag.
                     Thread.currentThread().interrupt()
                 }
+                // The send fails here, and the JDK may never close this stream; release the writer
+                // now. `closed` stays false, so later reads keep failing unchecked on the closed pipe.
+                tearDown()
                 val message = "request body pipe failed; the body was not sent in full"
                 throw UncheckedIOException(message, IOException(message, e))
             }
@@ -571,11 +620,16 @@ internal object BodyPublishers {
             //
             // Deliberately does NOT call super.close(): FilterInputStream.close() would close
             // only the wrapped read end, but teardown here must also cancel the writer and
-            // close the write end. closeQuietly(pipeIn) below covers the read end.
+            // close the write end. closeQuietly(pipeIn) in tearDown covers the read end.
             //
             // `closed` is set before any pipe end is closed, so a read failing on the closed pipe
             // always sees it and keeps its checked "Pipe closed" (see readPipe).
             closed = true
+            tearDown()
+        }
+
+        /** The kill switch: cancels the writer, then closes both pipe ends. Idempotent. */
+        private fun tearDown() {
             writer.cancel(true)
             closeQuietly(pipeOut)
             closeQuietly(pipeIn)

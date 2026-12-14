@@ -32,6 +32,8 @@ import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.transport.jdkhttp.internal.BodyPublishers
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.io.OutputStream
 import java.io.UncheckedIOException
 import java.net.Authenticator
 import java.net.CookieHandler
@@ -573,6 +575,24 @@ class JdkHttpTransportTest {
     }
 
     @Test
+    fun `emptyBodyIsSentWithZeroContentLength`() {
+        // A zero-length body takes the eager path (0 is within 0..64 KiB) and its in-memory copy is
+        // empty: the request must still go out, framed with Content-Length: 0 and no body.
+        server.enqueue(MockResponse.Builder().code(200).build())
+        val request =
+            Request.builder()
+                .method(Method.POST)
+                .url(server.url("/empty-body").toUrl())
+                .body(RequestBody.create(ByteArray(0), CommonMediaTypes.APPLICATION_OCTET_STREAM))
+                .build()
+        transport.execute(request).use { assertEquals(200, it.status.code) }
+        val recorded = server.takeRequest()
+        assertEquals("0", recorded.headers["Content-Length"])
+        assertNull(recorded.headers["Transfer-Encoding"], "an empty body must not be chunked")
+        assertEquals(0L, recorded.bodySize)
+    }
+
+    @Test
     fun `requestBodyStreamingPiped`() {
         // Streaming path: bodies > 64 KiB use BodyPublishers.ofInputStream with a piped pair
         // and a daemon writer thread. The 100 KB / 5 MB choices straddle the threshold from
@@ -600,7 +620,7 @@ class JdkHttpTransportTest {
     @Test
     fun `streamingPublisherSurvivesResubscription`() {
         // The JDK re-acquires the BodyPublisher's InputStream once per subscription and
-        // re-subscribes on internal resends (407 proxy-auth retry, HTTP/2 GOAWAY replay). The
+        // re-subscribes on internal resends (a redirect it follows, a 407 proxy-auth retry). The
         // supplier must therefore generate a fresh pipe + writer per subscription so a replayable
         // body produces the full bytes every time — not an exhausted/empty stream on resend.
         // This is the publisher-level check: it drives the publisher directly, draining a > 64 KiB
@@ -864,6 +884,11 @@ class JdkHttpTransportTest {
                     "more than its declared length of 10 bytes",
                     CountingNonReplayableBody(4L * 1024L * 1024L, CommonMediaTypes.TEXT_PLAIN, declaredLength = 10L),
                 ),
+                Triple(
+                    "declares zero",
+                    "more than its declared length of 0 bytes",
+                    CountingNonReplayableBody(1L, CommonMediaTypes.TEXT_PLAIN, declaredLength = 0L),
+                ),
             )
         for ((label, expected, body) in cases) {
             // Queued so that a regression (the mis-framed request being sent) fails fast on the
@@ -966,7 +991,7 @@ class JdkHttpTransportTest {
     fun `oneShotStreamingBodyRefusesResendLoudly`() {
         // A non-replayable (one-shot) streaming body streams its FIRST subscription directly from
         // the source. The JDK re-acquires the publisher's InputStream once per subscription and
-        // re-subscribes on internal resends (proxy-auth retry, HTTP/2 GOAWAY). A consumed one-shot
+        // re-subscribes on internal resends (a redirect it follows, a proxy-auth retry). A consumed one-shot
         // body cannot replay, so the SECOND subscription must fail loudly with an IOException
         // rather than ship a truncated/empty body. This drives the publisher directly; the
         // transport-level 407 resend is covered by proxyAuthResendReplaysOrRefusesTheBody.
@@ -1028,6 +1053,32 @@ class JdkHttpTransportTest {
                         executeAndClose(request, async)
                     }
                 }
+            }
+        }
+        // A streamed failure of any type fails the send the same way, with the original in the cause
+        // chain: an Error thrown after a partial write, and a RuntimeException thrown by writeTo
+        // before it writes anything (an unknown-length body, so no length check can catch either).
+        val unchecked =
+            listOf<Pair<Int, () -> Throwable>>(
+                4096 to { AssertionError("simulated error after a partial write") },
+                0 to { IllegalStateException("simulated runtime failure before any write") },
+            )
+        for ((bytesBefore, newFailure) in unchecked) {
+            for (async in listOf(false, true)) {
+                val failure = newFailure()
+                val label = "${failure::class.simpleName} bytesBefore=$bytesBefore async=$async"
+                server.enqueue(MockResponse.Builder().code(200).build())
+                val request =
+                    Request.builder()
+                        .method(Method.POST)
+                        .url(server.url("/fails-unchecked").toUrl())
+                        .body(ThrowingStreamBody(bytesBefore, failure))
+                        .build()
+                val thrown = assertSendFailsPromptlyWith(failure.message!!, label) { executeAndClose(request, async) }
+                assertTrue(
+                    generateSequence(thrown) { it.cause }.any { it === failure },
+                    "$label: the body's own failure must be in the cause chain, was: $thrown",
+                )
             }
         }
     }
@@ -1127,11 +1178,16 @@ class JdkHttpTransportTest {
         // still running. The JDK 11 ofInputStream reader swallows a checked IOException from read()
         // as a clean end-of-stream, so passing it through would complete a truncated chunked upload
         // as a success. The read must instead throw unchecked: never return -1, never fail checked.
+        // The read starts only once the helper has been joined, so the pipe reports the dead writer at
+        // once ("Write end dead") instead of after its polling retries.
         val proceed = CountDownLatch(1)
+        val helperJoined = CountDownLatch(1)
         val bytes = ByteArray(16) { it.toByte() }
-        val stream = BodyPublishers.openSubscriptionStreamForTest(ExitedHelperThreadBody(bytes, proceed))
+        val stream =
+            BodyPublishers.openSubscriptionStreamForTest(ExitedHelperThreadBody(bytes, proceed, helperJoined))
         try {
             assertContentEquals(bytes, stream.readNBytes(bytes.size), "the helper thread's bytes are delivered")
+            assertTrue(helperJoined.await(5, TimeUnit.SECONDS), "the body's helper thread must have exited")
             val ex =
                 assertFailsWith<UncheckedIOException>("the next read must fail, not end the stream") { stream.read() }
             assertEquals("request body pipe failed; the body was not sent in full", ex.message)
@@ -1168,6 +1224,100 @@ class JdkHttpTransportTest {
             )
         abandoned.close()
         assertFailsWith<IOException>("read() of an abandoned, closed stream") { abandoned.read() }
+    }
+
+    @Test
+    fun `subscriptionStreamRestoresTheReaderInterruptFlag`() {
+        // PipedInputStream turns an interrupted wait into an InterruptedIOException with the reading
+        // thread's interrupt flag cleared. The subscription stream must raise it unchecked, like any
+        // pipe failure while open, and restore the flag (the repo's interrupt convention). The body
+        // writes nothing and waits, so the reader parks in the pipe's wait(); an interrupt that lands
+        // before the read gets there makes that wait throw at once, so no sleep is needed. The failed
+        // read also tears the subscription down, which must release the body without the test doing
+        // so: the JDK does not reliably close a stream whose read threw.
+        for (viaArray in listOf(false, true)) {
+            val label = if (viaArray) "read(ByteArray)" else "read()"
+            val proceed = CountDownLatch(1)
+            val exited = CountDownLatch(1)
+            val stream = BodyPublishers.openSubscriptionStreamForTest(SilentWaitingBody(proceed, exited))
+            val failure = AtomicReference<Throwable?>()
+            val interruptedAfter = AtomicBoolean(false)
+            try {
+                val reader =
+                    Thread {
+                        try {
+                            if (viaArray) stream.read(ByteArray(16)) else stream.read()
+                        } catch (t: Throwable) {
+                            failure.set(t)
+                            interruptedAfter.set(Thread.currentThread().isInterrupted)
+                        }
+                    }
+                reader.isDaemon = true
+                reader.start()
+                reader.interrupt()
+                reader.join(5_000)
+                assertFalse(reader.isAlive, "$label: the interrupted read must return")
+                val thrown = failure.get()
+                assertTrue(thrown is UncheckedIOException, "$label: expected UncheckedIOException, got $thrown")
+                assertTrue(
+                    generateSequence<Throwable>(thrown) { it.cause }.any { it is InterruptedIOException },
+                    "$label: the pipe's InterruptedIOException must be in the cause chain, was: $thrown",
+                )
+                assertTrue(interruptedAfter.get(), "$label: the reading thread's interrupt flag must be restored")
+                assertTrue(
+                    exited.await(5, TimeUnit.SECONDS),
+                    "$label: the failed read must tear the subscription down and release the waiting body",
+                )
+            } finally {
+                proceed.countDown()
+                stream.close()
+            }
+        }
+    }
+
+    @Test
+    fun `swallowedPipeWriteFailureStillFailsTheStream`() {
+        // A write the pipe rejects is remembered, so a layer that catches and swallows the failure
+        // cannot let the writer end the pipe cleanly with the body cut short. Here the provider's sink
+        // swallows, and drops, every write its target rejects. A first reader reads the body's first
+        // chunk on its own thread and exits, so the pipe rejects the body's next write ("Read end
+        // dead"); the body then returns normally. A later read must fail with that rejection in its
+        // cause chain, not end the stream cleanly after the first chunk (for this unknown-length body,
+        // a truncated chunked upload reported as complete).
+        val swallowed = AtomicReference<IOException?>()
+        val provider =
+            object : IoProvider by OkioIoProvider {
+                override fun sink(output: OutputStream): BufferedSink =
+                    OkioIoProvider.sink(SwallowingOutputStream(output, swallowed))
+            }
+        val first = ByteArray(16) { it.toByte() }
+        val firstReaderGone = CountDownLatch(1)
+        val bodyReturned = CountDownLatch(1)
+        withProvider(provider) {
+            val stream =
+                BodyPublishers.openSubscriptionStreamForTest(
+                    TwoChunkBody(first, ByteArray(1024), firstReaderGone, bodyReturned),
+                )
+            try {
+                val firstRead = AtomicReference<ByteArray?>()
+                val reader = Thread { firstRead.set(stream.readNBytes(first.size)) }
+                reader.isDaemon = true
+                reader.start()
+                reader.join(5_000)
+                assertContentEquals(first, firstRead.get(), "the first chunk is delivered")
+                firstReaderGone.countDown()
+                assertTrue(bodyReturned.await(5, TimeUnit.SECONDS), "the body must return normally")
+                val rejection = assertNotNull(swallowed.get(), "the pipe must have rejected the second chunk")
+                val ex = assertFailsWith<UncheckedIOException>("the stream must not end cleanly") { stream.read() }
+                assertTrue(
+                    generateSequence<Throwable>(ex) { it.cause }.any { it === rejection },
+                    "the swallowed rejection must be in the cause chain, was: $ex",
+                )
+            } finally {
+                firstReaderGone.countDown()
+                stream.close()
+            }
+        }
     }
 
     @Test
@@ -1286,6 +1436,69 @@ class JdkHttpTransportTest {
     }
 
     @Test
+    fun `bodyWrittenByteByByteIsBoundedAndWithholdsItsFinalByte`() {
+        // The length bound and the withheld final byte also cover single-byte writes. A provider whose
+        // sink hands the transport every byte as its own write(Int) drives that path: a known-length
+        // streamed body must still be sent whole with its Content-Length, and a body that overruns its
+        // declared length (every byte-wise overrun is aligned: the accepted prefix is exactly the
+        // declared length) must fail promptly without the server ever receiving a complete request.
+        val provider =
+            object : IoProvider by OkioIoProvider {
+                override fun sink(output: OutputStream): BufferedSink =
+                    OkioIoProvider.sink(ByteWiseOutputStream(output))
+            }
+        val declared = 96 * 1024
+        val bytes = randomBytes(declared, seed = 9601L)
+        val dispatched = java.util.concurrent.LinkedBlockingQueue<RecordedRequest>()
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    dispatched.add(request)
+                    return MockResponse.Builder().code(200).build()
+                }
+            }
+        withProvider(provider) {
+            val whole =
+                Request.builder()
+                    .method(Method.PUT)
+                    .url(server.url("/byte-wise-whole").toUrl())
+                    .body(RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM))
+                    .build()
+            transport.execute(whole).use { assertEquals(200, it.status.code) }
+            val sent = assertNotNull(dispatched.poll(5, TimeUnit.SECONDS), "the whole body must be sent")
+            assertEquals(declared.toString(), sent.headers["Content-Length"])
+            assertNull(sent.headers["Transfer-Encoding"], "a known-length body must not be chunked")
+            assertContentEquals(bytes, sent.body?.toByteArray(), "the body must arrive whole")
+
+            val overrun =
+                Request.builder()
+                    .method(Method.PUT)
+                    .url(server.url("/byte-wise-overrun").toUrl())
+                    .body(
+                        CountingNonReplayableBody(
+                            512L * 1024L,
+                            CommonMediaTypes.APPLICATION_OCTET_STREAM,
+                            declared.toLong(),
+                        ),
+                    )
+                    .build()
+            assertSendFailsPromptlyWith(
+                "request body wrote more than its declared length of $declared bytes",
+                "byte-wise overrun",
+            ) {
+                transport.execute(overrun).close()
+            }
+        }
+        // A complete request would be dispatched within moments of the send failing; give it time.
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500)
+        while (System.nanoTime() < deadline) {
+            val complete = dispatched.filter { it.failure == null && it.bodySize == declared.toLong() }
+            assertTrue(complete.isEmpty(), "the server must never receive the overrun body whole, got: $complete")
+            Thread.sleep(50)
+        }
+    }
+
+    @Test
     fun `ioProviderFailureOnTheWriterThreadFailsTheSend`() {
         // The streaming writer obtains its sink from Io.provider on the writer thread, inside the
         // try that records failures. A provider that cannot supply one must fail the send promptly
@@ -1380,6 +1593,87 @@ class JdkHttpTransportTest {
                 }
             }
             assertEquals(256L * 1024L, body.bytesWritten(), "the first attempt streams the whole body once")
+        }
+    }
+
+    @Test
+    fun `jdkFollowedRedirectReplaysOrRefusesTheBody`() {
+        // The JDK also re-sends the body itself when it follows a redirect that keeps the method (here
+        // a 307 to a PUT), which it does with followRedirects(true) or a BYO client's redirect policy,
+        // re-subscribing the body publisher. A replayable streaming body must arrive whole on both
+        // requests. A large one-shot body streams the first request and then cannot be replayed: the
+        // call must fail with the transport-failure type naming the fix, the documented limit, rather
+        // than send an empty body. Paths are unique per case, so a refused redirect's partial request
+        // cannot be mistaken for another case's.
+        val dispatched = java.util.concurrent.LinkedBlockingQueue<RecordedRequest>()
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    dispatched.add(request)
+                    val path = request.url.encodedPath
+                    return if (path.endsWith("/from")) {
+                        MockResponse.Builder()
+                            .code(307)
+                            .addHeader("Location", path.removeSuffix("/from") + "/to")
+                            .build()
+                    } else {
+                        MockResponse.Builder().code(200).build()
+                    }
+                }
+            }
+        val size = 256 * 1024
+        val bytes = randomBytes(size, seed = 307L)
+        val octets = CommonMediaTypes.APPLICATION_OCTET_STREAM
+        val followers =
+            listOf(
+                "followRedirects(true)" to {
+                    JdkHttpTransport.builder()
+                        .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
+                        .followRedirects(true)
+                        .build()
+                },
+                "BYO Redirect.NORMAL" to {
+                    JdkHttpTransport.create(
+                        HttpClient.newBuilder()
+                            .version(HttpClient.Version.HTTP_1_1)
+                            .followRedirects(HttpClient.Redirect.NORMAL)
+                            .build(),
+                    )
+                },
+            )
+        for ((index, follower) in followers.withIndex()) {
+            val (label, newTransport) = follower
+            newTransport().use { redirecting ->
+                val replayable =
+                    Request.builder()
+                        .method(Method.PUT)
+                        .url(server.url("/redirect-$index-replayable/from").toUrl())
+                        .body(RequestBody.create(bytes, octets))
+                        .build()
+                redirecting.execute(replayable).use { assertEquals(200, it.status.code, label) }
+                val received = dispatched.filter { it.url.encodedPath.startsWith("/redirect-$index-replayable/") }
+                assertEquals(
+                    listOf("/redirect-$index-replayable/from", "/redirect-$index-replayable/to"),
+                    received.map { it.url.encodedPath },
+                    "$label: the JDK must follow the 307 itself",
+                )
+                for (recorded in received) {
+                    assertEquals(size.toString(), recorded.headers["Content-Length"], "$label: length")
+                    assertContentEquals(bytes, recorded.body?.toByteArray(), "$label: identical bytes")
+                }
+
+                val body = CountingNonReplayableBody(size.toLong(), octets)
+                val oneShot =
+                    Request.builder()
+                        .method(Method.PUT)
+                        .url(server.url("/redirect-$index-one-shot/from").toUrl())
+                        .body(body)
+                        .build()
+                assertSendFailsPromptlyWith("supply a replayable body", "$label: one-shot", exact = false) {
+                    redirecting.execute(oneShot).close()
+                }
+                assertEquals(size.toLong(), body.bytesWritten(), "$label: the first request streams the body once")
+            }
         }
     }
 
@@ -1873,14 +2167,14 @@ class JdkHttpTransportTest {
     /**
      * Asserts that [send] fails within 10 s (so not by the 30 s response timeout) with the
      * transport-failure type, and that a throwable in its cause chain carries [message] (exactly,
-     * or as a substring when [exact] is false).
+     * or as a substring when [exact] is false). Returns the failure.
      */
     private fun assertSendFailsPromptlyWith(
         message: String,
         label: String,
         exact: Boolean = true,
         send: () -> Unit,
-    ) {
+    ): Throwable {
         val startNanos = System.nanoTime()
         val ex = assertFails(label) { send() }
         val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
@@ -1891,6 +2185,7 @@ class JdkHttpTransportTest {
             "$label: the failure must carry \"$message\", chain was: $chain",
         )
         assertTrue(elapsedMillis < 10_000L, "$label: the send must fail promptly, took $elapsedMillis ms")
+        return ex
     }
 
     /** A transport whose HTTP proxy, with Basic credentials, is [server]. */
@@ -2198,14 +2493,15 @@ class JdkHttpTransportTest {
 
     /**
      * Unknown-length body that writes [bytes] (and flushes them) from a short-lived helper thread,
-     * waits for that thread to exit, and then blocks on [proceed] (bounded) before returning. While
-     * it blocks, the last thread that wrote into the transport's pipe is dead, so a read of the
-     * drained pipe fails ("Write end dead" / "Pipe broken") instead of waiting: a failure of the
-     * pipe itself, with nothing thrown by the body.
+     * waits for that thread to exit, counts down [helperJoined] if given, and then blocks on
+     * [proceed] (bounded) before returning. While it blocks, the last thread that wrote into the
+     * transport's pipe is dead, so a read of the drained pipe fails ("Write end dead" / "Pipe
+     * broken") instead of waiting: a failure of the pipe itself, with nothing thrown by the body.
      */
     private class ExitedHelperThreadBody(
         private val bytes: ByteArray,
         private val proceed: CountDownLatch,
+        private val helperJoined: CountDownLatch? = null,
     ) : RequestBody() {
         override fun mediaType(): MediaType = CommonMediaTypes.APPLICATION_OCTET_STREAM
 
@@ -2225,7 +2521,9 @@ class JdkHttpTransportTest {
             helper.start()
             helper.join()
             failure.get()?.let { throw it }
-            proceed.await(5, TimeUnit.SECONDS)
+            helperJoined?.countDown()
+            // Generous: every test releases it in a finally, and the transport's teardown interrupts it.
+            proceed.await(30, TimeUnit.SECONDS)
         }
     }
 
@@ -2253,6 +2551,122 @@ class JdkHttpTransportTest {
             proceed?.await(5, TimeUnit.SECONDS)
             failure?.let { throw it }
         }
+    }
+
+    /**
+     * Unknown-length body that writes [bytesBefore] bytes (flushed, when positive) and then throws
+     * [failure], which may be any [Throwable], including an [Error].
+     */
+    private class ThrowingStreamBody(
+        private val bytesBefore: Int,
+        private val failure: Throwable,
+    ) : RequestBody() {
+        override fun mediaType(): MediaType = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+        override fun contentLength(): Long = -1L
+
+        override fun writeTo(sink: BufferedSink) {
+            if (bytesBefore > 0) {
+                sink.write(ByteArray(bytesBefore))
+                sink.flush()
+            }
+            throw failure
+        }
+    }
+
+    /**
+     * Unknown-length body that writes nothing: it waits (bounded) on [proceed] and trips [exited] once
+     * its [writeTo] returns or aborts, e.g. when the transport's teardown interrupts it.
+     */
+    private class SilentWaitingBody(
+        private val proceed: CountDownLatch,
+        private val exited: CountDownLatch,
+    ) : RequestBody() {
+        override fun mediaType(): MediaType = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+        override fun contentLength(): Long = -1L
+
+        override fun writeTo(sink: BufferedSink) {
+            try {
+                proceed.await(30, TimeUnit.SECONDS)
+            } finally {
+                exited.countDown()
+            }
+        }
+    }
+
+    /**
+     * Unknown-length body that writes and flushes [first], waits (bounded) on [between], writes and
+     * flushes [second], counts down [returned], and returns normally.
+     */
+    private class TwoChunkBody(
+        private val first: ByteArray,
+        private val second: ByteArray,
+        private val between: CountDownLatch,
+        private val returned: CountDownLatch,
+    ) : RequestBody() {
+        override fun mediaType(): MediaType = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+        override fun contentLength(): Long = -1L
+
+        override fun writeTo(sink: BufferedSink) {
+            sink.write(first)
+            sink.flush()
+            between.await(30, TimeUnit.SECONDS)
+            sink.write(second)
+            sink.flush()
+            returned.countDown()
+        }
+    }
+
+    /**
+     * Forwards to [target] but catches every [IOException] a write raises, recording the first in
+     * [swallowed] and dropping the bytes: a careless layer between a body and the transport.
+     */
+    private class SwallowingOutputStream(
+        private val target: OutputStream,
+        private val swallowed: AtomicReference<IOException?>,
+    ) : OutputStream() {
+        override fun write(b: Int) = swallow { target.write(b) }
+
+        override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ) = swallow { target.write(b, off, len) }
+
+        override fun flush() = target.flush()
+
+        override fun close() = target.close()
+
+        private inline fun swallow(write: () -> Unit) {
+            try {
+                write()
+            } catch (e: IOException) {
+                swallowed.compareAndSet(null, e)
+            }
+        }
+    }
+
+    /** Forwards to [target], splitting every array write into single-byte `write(Int)` calls. */
+    private class ByteWiseOutputStream(
+        private val target: OutputStream,
+    ) : OutputStream() {
+        override fun write(b: Int) = target.write(b)
+
+        override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ) {
+            for (i in off until off + len) {
+                target.write(b[i].toInt())
+            }
+        }
+
+        override fun flush() = target.flush()
+
+        override fun close() = target.close()
     }
 
     /** Minimal [org.dexpace.sdk.core.auth.ChallengeHandler] stub for the proxy challenge-handler acceptance test. */
