@@ -47,4 +47,12 @@ decided in #461 and #462.
 | #472: retire the recovery chain and the context chain | Whether generated operations promote a per-call context (`toRequestContext`) or only call `toRequest` |
 | #467: one configuration model, richer per-call `RequestOptions` | What the trailing `options` argument carries, and how the root client is configured and closed. Whatever it decides, the root's pipeline must not include `ThrowOnHttpErrorStep` (nor the async pipeline `AsyncThrowOnHttpErrorStep`; otherwise the root rejects or strips it), and closing the pipeline never closes the transport. An operation that declares a 1xx/3xx success stays unsupported until per-call options can control redirect following |
 | #466: Serde-encoded body at assembly, per-operation metadata | Whether body encoding moves out of the params class into assembly against the client's `Serde` (`toRequest(baseUrl, serde)`). That changes the generated dispatch line, not the public tier or overload shape |
-| PR #148: four-state `JsonField` | The field representation inside params classes (`Tristate` today) |
+
+## Settled decisions
+
+- **Optional fields in params classes stay `Tristate`.** `Tristate` is the PATCH write model
+  (product spec §14.5). The four-state `JsonField` and its `RawJson` tree (SERDE-38 to SERDE-46) are
+  the response read model, and SERDE-41 makes their interop one-way: a `Tristate` lifts into a
+  `JsonField`, and there is deliberately no conversion back, because `Raw` has no lossless
+  three-state mapping. So `JsonField` does not replace `Tristate` in params classes, and the two must
+  not be merged. See the serialization section of [architecture.md](../architecture.md).

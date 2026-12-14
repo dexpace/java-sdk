@@ -27,7 +27,8 @@ import com.fasterxml.jackson.module.kotlin.KotlinModule
  *
  * The default mapper is configured with **SDK-correct** flags as established by reference SDKs
  * (Square in particular — see `ObjectMappers.java:21-22` in their codebase) and supplemented by
- * the Tristate module for `PATCH` semantics and the open-enum module for forward-compatible enums:
+ * the Tristate module (`PATCH` semantics), the open-enum module (forward-compatible enums), and the
+ * JsonField/RawJson module (forward-compatible reads with exact-number pass-through):
  *
  *  - [DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES] **disabled** — server payloads commonly
  *    add new fields ahead of client model bumps; treating that as an error would force
@@ -49,6 +50,7 @@ import com.fasterxml.jackson.module.kotlin.KotlinModule
  *  - [Jdk8Module]      — `Optional<T>`, `OptionalInt/Long/Double`, parameter-name introspection.
  *  - [TristateModule]  — `Tristate<T>` (Absent / Null / Present) ser/de.
  *  - [OpenEnumModule]  — `OpenEnum` subtypes as JSON strings, unknown values included.
+ *  - [JsonFieldModule] — `JsonField<T>` (Missing / Null / Known / Raw) + `RawJson` ser/de.
  *
  * Each call to [defaultObjectMapper] returns a **fresh** mapper instance; sharing or mutating a
  * cached singleton would be a foot-gun (mappers carry mutable caches that interact poorly with
@@ -73,6 +75,7 @@ public object JacksonObjectMappers {
                 .addModule(Jdk8Module())
                 .addModule(TristateModule())
                 .addModule(OpenEnumModule())
+                .addModule(JsonFieldModule())
                 .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
         applyStrictScalarCoercion(builder)
         val mapper = builder.build()

@@ -110,9 +110,9 @@ public class JacksonSerde private constructor(
          * overrides `copy()`)**. The copy is taken via [ObjectMapper.copy], and Jackson's own
          * `copy()` throws `IllegalStateException` for a subclass that does not override it. For such
          * a subclass the SDK no longer fails construction: it falls back to using the supplied mapper
-         * directly (registering [OpenEnumModule], plus [TristateModule] when [registerTristate] is
-         * `true`, on it) instead of throwing. In that fallback the caller's instance *is* mutated by
-         * the module registration.
+         * directly (registering [OpenEnumModule] and [JsonFieldModule], plus [TristateModule] when
+         * [registerTristate] is `true`, on it) instead of throwing. In that fallback the caller's
+         * instance *is* mutated by the module registration.
          * Modules registered on [mapper] *after* this call are not reflected in the copy — register
          * them before calling [from], or register them on the returned serde's [mapper].
          *
@@ -142,6 +142,19 @@ public class JacksonSerde private constructor(
          * annotate it with `@JsonSerialize` / `@JsonDeserialize(using = ...)`, which Jackson checks
          * before module handlers, or register the custom module on the returned serde's [mapper].
          *
+         * ## JsonField and RawJson
+         *
+         * [JsonFieldModule] is always registered: [org.dexpace.sdk.core.serde.JsonField] and
+         * [org.dexpace.sdk.core.serde.RawJson] have no other Jackson wiring, and registering it again
+         * on a mapper that already has it is harmless (a no-op under Jackson's default duplicate-module
+         * handling).
+         *
+         * As with [OpenEnumModule], when [mapper] does not already carry [JsonFieldModule], the one
+         * registered here takes precedence over any `JsonField` or `RawJson` (de)serializer [mapper]'s own
+         * modules provide. To customise them, annotate the property with `@JsonSerialize` /
+         * `@JsonDeserialize(using = ...)`, which Jackson checks before module handlers, or register the
+         * custom module on the returned serde's [mapper].
+         *
          * The caller-owned-stream contract on [Serializer.serialize] / [Deserializer.deserialize]
          * holds regardless of the mapper's `AUTO_CLOSE_TARGET`/`AUTO_CLOSE_SOURCE` settings: the
          * stream overloads drive a per-call generator/parser with auto-close disabled, so the
@@ -164,9 +177,10 @@ public class JacksonSerde private constructor(
                 } catch (e: IllegalStateException) {
                     // ObjectMapper.copy() throws for a subclass that does not override copy(). Rather than
                     // fail construction, fall back to the supplied mapper, which we then mutate by registering
-                    // OpenEnumModule (and TristateModule when requested), as documented above.
+                    // the SDK modules (TristateModule only when requested), as documented above.
                     mapper
                 }
+            engine.registerModule(JsonFieldModule())
             if (registerTristate) engine.registerModule(TristateModule())
             engine.registerModule(OpenEnumModule())
             return JacksonSerde(engine)

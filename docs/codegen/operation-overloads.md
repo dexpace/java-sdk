@@ -197,9 +197,11 @@ The rules reject a positional overload for an operation with two required scalar
 
 - **Optionality lives in the params builder.** Optional params never fork into overloads. An
   optional, nullable field keeps "send `null`" distinct from "omit" inside the params type, using
-  `org.dexpace.sdk.core.serde.Tristate` today. The exact field representation is a model-layer
-  decision (the four-state `JsonField` proposed in PR #148 may replace `Tristate`). These rules do
-  not depend on it, only on optionality living in the builder rather than in method signatures.
+  `org.dexpace.sdk.core.serde.Tristate`, the PATCH write model. The four-state `JsonField` is the
+  response read model and does not replace it: SERDE-40 defines it for the read path, and SERDE-41
+  makes the interop one-way (see the serialization section of
+  [architecture.md](../architecture.md)). These rules do not depend on the field representation,
+  only on optionality living in the builder rather than in method signatures.
 
 - **Bounded, deterministic generation.** Given an operation's required-input profile, the generator
   emits a known, small set. No heuristic decides to emit an overload because it seems convenient.
@@ -230,7 +232,7 @@ The rules reject a positional overload for an operation with two required scalar
   no-options form and the default ignores `options`, which keeps them `fun interface`s. Generated
   service interfaces do not copy this shape.
 - `org.dexpace.sdk.core.operation.OperationParams`: what the generated params class implements.
-- `org.dexpace.sdk.core.serde.Tristate`: today's three-state optional field.
+- `org.dexpace.sdk.core.serde.Tristate`: the three-state optional field of a params class.
 - Explicit-API strict mode and `apiCheck` (see the root `CLAUDE.md`): the enforcement that makes a
   wide surface costly.
 

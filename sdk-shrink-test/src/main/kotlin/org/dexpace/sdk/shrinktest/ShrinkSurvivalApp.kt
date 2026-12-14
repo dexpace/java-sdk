@@ -16,7 +16,9 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.serde.JsonField
 import org.dexpace.sdk.core.serde.OpenEnum
+import org.dexpace.sdk.core.serde.RawJson
 import org.dexpace.sdk.core.serde.Tristate
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.serde.jackson.JacksonSerde
@@ -49,6 +51,7 @@ public object ShrinkSurvivalApp {
         exerciseTransportRoundTrips()
         exerciseSerdeRoundTrip()
         exerciseOpenEnumRoundTrip()
+        exerciseJsonFieldRoundTrip()
 
         // Reaching here means every kept surface resolved and behaved. Emit the sentinel the
         // harness greps for.
@@ -183,6 +186,29 @@ public object ShrinkSurvivalApp {
         val reencoded = serde.serializer.serialize(unknown)
         check(reencoded == unknownJson) { "unknown open-enum value did not re-encode verbatim: $reencoded" }
     }
+
+    /**
+     * Round-trips a forward-compatible model carrying [JsonField] fields and a map of [RawJson] through
+     * [JacksonSerde]. The JsonField module binds each field reflectively and branches on the runtime
+     * type of every JsonField and RawJson variant, so a shrinker that stripped either hierarchy, or the
+     * module itself, would surface here; the exact re-emitted text proves numbers stayed verbatim.
+     */
+    private fun exerciseJsonFieldRoundTrip() {
+        val serde = JacksonSerde.withDefaults()
+        val json = """{"id":9007199254740993,"label":{"unexpected":1.000000000000000001},"extra":{"price":1e400}}"""
+
+        val restored = serde.deserializer.deserialize(json, ForwardCompatibleModel::class.java)
+
+        check(restored.id == JsonField.known(9007199254740993L)) { "Known JsonField did not survive: ${restored.id}" }
+        check(restored.label.isRaw) { "Raw JsonField did not survive: ${restored.label}" }
+        check(restored.note.isMissing) { "Missing JsonField did not survive: ${restored.note}" }
+        check(restored.extra["price"] == RawJson.Num.of("1e400")) {
+            "RawJson member did not survive: ${restored.extra}"
+        }
+
+        val reEmitted = serde.serializer.serialize(restored)
+        check(reEmitted == json) { "JsonField model did not re-emit verbatim: $reEmitted" }
+    }
 }
 
 /**
@@ -237,3 +263,14 @@ public class ConsumerTier private constructor(
         public fun of(value: String): ConsumerTier = ConsumerTier(value)
     }
 }
+
+/**
+ * Stand-in for a forward-compatible generated model: [JsonField] fields default to Missing, and
+ * unknown or free-form members are carried as [RawJson].
+ */
+public data class ForwardCompatibleModel(
+    val id: JsonField<Long> = JsonField.missing(),
+    val label: JsonField<String> = JsonField.missing(),
+    val note: JsonField<String> = JsonField.missing(),
+    val extra: Map<String, RawJson> = emptyMap(),
+)

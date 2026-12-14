@@ -196,8 +196,9 @@ below records where each scheme's design was sourced from:
 ### Serialization
 
 `sdk-core/serde/` holds the abstractions (`Serializer`/`Deserializer`/`Serde`, plus the
-`Tristate<T>` sealed type and the `OpenEnum<K, V>` forward-compatible enum base), and
-`sdk-serde-jackson` is the concrete adapter. Reference SDKs:
+`Tristate<T>` sealed type, the `OpenEnum<K, V>` forward-compatible enum base, the four-state
+`JsonField<T>` read-model field, and the `RawJson` value tree), and `sdk-serde-jackson` is the concrete
+adapter. Reference SDKs:
 
 - **Expedia**: hardcoded Jackson Kotlin module. Mapper is consumer-supplied. Polymorphism via `@JsonSubTypes`. Forces every consumer to ship Jackson.
 - **Square**: Jackson + Jdk8Module + JavaTimeModule + custom `DateTimeDeserializer`. **`FAIL_ON_UNKNOWN_PROPERTIES=false` + `WRITE_DATES_AS_TIMESTAMPS=false`** — the de-facto-correct SDK defaults. `ObjectMappers.java:21-22`.
@@ -210,7 +211,8 @@ below records where each scheme's design was sourced from:
 2. `sdk-serde-jackson` ships the adapter: Kotlin + JSR-310 + Jdk8 modules, `FAIL_ON_UNKNOWN_PROPERTIES` and `WRITE_DATES_AS_TIMESTAMPS` both disabled (Square's two flags). A `sdk-serde-kotlinx` is still optional/later.
 3. `Tristate<T>` is defined in `sdk-core/serde` (`Absent`, `Present<T>(value)`, `Null`); `sdk-serde-jackson`'s `TristateModule` maps it to Jackson's missing-field / null / present distinction for PATCH semantics.
 4. `OpenEnum<K, V>` is defined in `sdk-core/serde`: a forward-compatible enum over a plain `String` with a closed `Known` enum and a `Value` enum adding an `UNKNOWN` sentinel (see *Forward-compatible enums* under [What to Copy When Building It](#what-to-copy-when-building-it)). `sdk-serde-jackson`'s `OpenEnumModule` encodes it as the raw string, decodes any string, and rejects non-string tokens.
-5. **`oneOf` deserialization** is still open — codegen will drive it. The rule stands: prefer discriminator-driven; fall back to ordered candidate probing only with explicit hints; fail loudly on ambiguity. Airbyte's `OneOfDeserializer.java:104-107` silently picks first match by default — a real data-corruption risk.
+5. `JsonField<T>` (Missing / Null / Known / Raw) and the `RawJson` tree live in `sdk-core/serde`; `sdk-serde-jackson`'s `JsonFieldModule` binds `T` from a Jackson `TokenBuffer` copy of the value (exactly as Jackson binds a value it buffers itself, so a `BigDecimal` gets the exact literal), falls back to `Raw` with float and big-integer literals kept verbatim when a value does not bind, and omits `Missing` on write. Unknown-member pass-through on generated models stays open in #52.
+6. **`oneOf` deserialization** is still open — codegen will drive it. The rule stands: prefer discriminator-driven; fall back to ordered candidate probing only with explicit hints; fail loudly on ambiguity. Airbyte's `OneOfDeserializer.java:104-107` silently picks first match by default — a real data-corruption risk.
 
 ### Error Model
 
@@ -334,7 +336,7 @@ adapters where noted):
 - **`HttpClient.close()` / lifecycle.** `AutoCloseable` on both SPIs and both transports; SDK-managed clients close, BYO clients don't. [`client/`]
 - **Idempotency-key step.** Auto-injects `Idempotency-Key: UUID.randomUUID()` for `POST`/`PUT`/`PATCH`; caller-set header wins; pluggable key strategy. [`pipeline/step/IdempotencyKeyStep.kt`]
 - **Auth.** `Credential` family + RFC 7235 challenge parsing + Basic/Digest/Composite `ChallengeHandler`s + `AuthStep` pillar. [`auth/`, `http/pipeline/steps/`]
-- **`sdk-serde-jackson` adapter.** Kotlin + JSR-310 + Jdk8 modules; `FAIL_ON_UNKNOWN_PROPERTIES` and `WRITE_DATES_AS_TIMESTAMPS` disabled; `Tristate<T>` via `TristateModule`; `OpenEnum` via `OpenEnumModule`.
+- **`sdk-serde-jackson` adapter.** Kotlin + JSR-310 + Jdk8 modules; `FAIL_ON_UNKNOWN_PROPERTIES` and `WRITE_DATES_AS_TIMESTAMPS` disabled; `Tristate<T>` via `TristateModule`; `OpenEnum` via `OpenEnumModule`; `JsonField<T>` and `RawJson` (exact-number pass-through) via `JsonFieldModule`.
 - **Pagination primitives.** `Paginator<T>` + `Page<T>` + `PaginationStrategy` (cursor / page-number / link-header) with a `maxPages` cap; `PagedIterable` wrapper.
 - **Client identity header.** `ClientIdentityStep` building the `dexpace-sdk/<ver> jvm/<javaver>` token line.
 - **Tracer event vocabulary + metrics seam.** `HttpTracer` with named retry/request/response events; `Meter`/`LongCounter`/`DoubleHistogram` separate from tracing.

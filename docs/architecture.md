@@ -86,7 +86,7 @@ java-sdk/
         pipeline/                     Recovery-aware Request/Response/Execution pipeline primitives (+ .step, .step.retry)
         pagination/                   Unified paging: Page (raw per-page Response, Closeable)/PageInfo, Paginator/AsyncPaginator (item- + page-level views), CloseablePages, PagedIterable, strategies, PageWalker driver
         client/                       HttpClient + AsyncHttpClient interfaces (transport SPI)
-        serde/                        Serialization abstractions + Tristate, OpenEnum
+        serde/                        Serialization abstractions + Tristate, OpenEnum, JsonField, RawJson
         instrumentation/              Tracing, spans, scopes, logging (+ .metrics)
         config/                       Configuration + ConfigurationBuilder
         generics/                     Builder<T>
@@ -119,6 +119,7 @@ java-sdk/
         JacksonObjectMappers.kt       Public — defaultObjectMapper() factory
         TristateModule.kt             Public — Jackson module wiring Tristate ser/de
         OpenEnumModule.kt             Public — Jackson module wiring OpenEnum ser/de
+        JsonFieldModule.kt            Public — Jackson module wiring JsonField + RawJson ser/de
     src/test/kotlin/
 
   docs/                               Design documentation
@@ -380,12 +381,18 @@ constructed with the query-param name set (e.g. `"page_token"`), so no separate 
 | `Deserializer` | Decode from `String`, `ByteArray`, or `InputStream` using an explicit `Class<T>` type token |
 | `Tristate<T>`  | Three-valued container (Absent / Null / Present) for `PATCH` payloads        |
 | `OpenEnum<K, V>` | Forward-compatible enum over a wire string: a closed `Known` enum plus a `Value` enum with an `UNKNOWN` sentinel, resolved once through a per-type `Descriptor` that rejects drift between the two enums at class initialization. Never throws on an unknown string and keeps it as `rawValue`; equality is by concrete type and `rawValue` |
+| `JsonField<T>` | Four-valued read-model field (Missing / Null / Known / Raw) for forward-compatible decoding |
+| `RawJson`      | Immutable JSON tree (Obj / Arr / Str / Num / Bool / Null); `Num` keeps its RFC 8259 literal verbatim |
 
 The core module defines abstractions only. Concrete implementations (Jackson, Moshi, kotlinx.serialization) belong in
 optional extension modules. `sdk-serde-jackson` ships today as the reference Jackson 2.18 adapter, including a
 `TristateModule` that wires the `Tristate<T>` type through Jackson's
-serializer / deserializer pipeline, and an `OpenEnumModule` that encodes every `OpenEnum` subtype as its raw JSON
-string and decodes any string through the subtype's public static `of(String)` factory.
+serializer / deserializer pipeline, an `OpenEnumModule` that encodes every `OpenEnum` subtype as its raw JSON
+string and decodes any string through the subtype's public static `of(String)` factory, and a `JsonFieldModule`
+that wires `JsonField<T>` and `RawJson`.
+`Tristate` is the PATCH write model; `JsonField` is the read model, whose `Raw` state keeps a value that does not
+bind to the declared type instead of failing or dropping it. `JsonField.fromTristate` lifts a `Tristate`; there is
+deliberately no reverse conversion, because `Raw` has no lossless three-state mapping.
 
 #### Jackson adapter (`sdk-serde-jackson`)
 
@@ -395,10 +402,13 @@ string and decodes any string through the subtype's public static `of(String)` f
 | `JacksonObjectMappers`     | public     | `defaultObjectMapper()` factory with SDK-correct defaults             |
 | `TristateModule`           | public     | Jackson `SimpleModule` wiring `Tristate<T>` ser/de + property-omit hook |
 | `OpenEnumModule`           | public     | Jackson `SimpleModule` wiring `OpenEnum` ser/de: raw string out, any string in, non-string tokens rejected; `of(String)` found reflectively and cached per type, not per decode |
+| `JsonFieldModule`          | public     | Jackson `SimpleModule` wiring `JsonField<T>` + `RawJson` ser/de: Known bound from a `TokenBuffer` copy as Jackson binds buffered values, Raw fallback keeping float/big-integer literals exact, Missing omission |
 
 SDK-correct mapper defaults installed by `JacksonObjectMappers.defaultObjectMapper()`:
 
-- `KotlinModule`, `JavaTimeModule`, `Jdk8Module`, `TristateModule`, `OpenEnumModule` all registered (`JacksonSerde.from(mapper)` also registers `OpenEnumModule` on its copy).
+- `KotlinModule`, `JavaTimeModule`, `Jdk8Module`, `TristateModule`, `OpenEnumModule`, `JsonFieldModule` all registered.
+  `JacksonSerde.from(mapper)` registers `OpenEnumModule` and `JsonFieldModule` (always) and `TristateModule` (unless
+  `registerTristate = false`) on its copy of a caller's mapper.
 - `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` disabled — payloads can grow without breaking clients.
 - `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS` disabled — emits ISO-8601 strings, not epoch numbers.
 
@@ -827,7 +837,7 @@ is two well-known configuration keys:
 | `pipeline.step.retry`| RetryRecovery, RetrySettings, BackoffCalculator, RetryAfterParser                                   |
 | `pagination`         | Page (Closeable; raw per-page Response), PageInfo, CloseablePages, Paginator, AsyncPaginator, PaginationStrategy, Cursor/PageNumber/LinkHeader strategies, PagedIterable, PageWalker (internal) |
 | `client`             | HttpClient, AsyncHttpClient                                                                      |
-| `serde`              | Serde, Serializer, Deserializer, Tristate, OpenEnum                                              |
+| `serde`              | Serde, Serializer, Deserializer, Tristate, OpenEnum, JsonField, RawJson                          |
 | `instrumentation`    | InstrumentationContext, Span, NoopSpan, NoopInstrumentationContext, Tracer, TracingScope, TraceIdType, ClientLogger, LeakDetector (internal) |
 | `instrumentation.metrics` | Meter, LongCounter, DoubleHistogram, NoopMeter                                              |
 | `config`             | Configuration, ConfigurationBuilder                                                              |
