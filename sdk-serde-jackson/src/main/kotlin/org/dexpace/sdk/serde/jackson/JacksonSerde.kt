@@ -110,8 +110,9 @@ public class JacksonSerde private constructor(
          * overrides `copy()`)**. The copy is taken via [ObjectMapper.copy], and Jackson's own
          * `copy()` throws `IllegalStateException` for a subclass that does not override it. For such
          * a subclass the SDK no longer fails construction: it falls back to using the supplied mapper
-         * directly (registering [TristateModule] on it when [registerTristate] is `true`) instead of
-         * throwing. In that fallback the caller's instance *is* mutated by the module registration.
+         * directly (registering [OpenEnumModule], plus [TristateModule] when [registerTristate] is
+         * `true`, on it) instead of throwing. In that fallback the caller's instance *is* mutated by
+         * the module registration.
          * Modules registered on [mapper] *after* this call are not reflected in the copy — register
          * them before calling [from], or register them on the returned serde's [mapper].
          *
@@ -127,6 +128,13 @@ public class JacksonSerde private constructor(
          * Pass `registerTristate = false` only when the caller's mapper already carries a
          * manually-registered [TristateModule] (or a compatible substitute) and a second
          * registration is undesirable.
+         *
+         * ## Open enums
+         *
+         * [OpenEnumModule] is always registered on the engine, so [org.dexpace.sdk.core.serde.OpenEnum]
+         * subtypes travel as their raw JSON string instead of being bound as beans. With Jackson's
+         * default `IGNORE_DUPLICATE_MODULE_REGISTRATIONS`, a mapper that already carries the module
+         * is unaffected by the repeat registration.
          *
          * The caller-owned-stream contract on [Serializer.serialize] / [Deserializer.deserialize]
          * holds regardless of the mapper's `AUTO_CLOSE_TARGET`/`AUTO_CLOSE_SOURCE` settings: the
@@ -154,6 +162,7 @@ public class JacksonSerde private constructor(
                     mapper
                 }
             if (registerTristate) engine.registerModule(TristateModule())
+            engine.registerModule(OpenEnumModule())
             return JacksonSerde(engine)
         }
     }

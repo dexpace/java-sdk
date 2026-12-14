@@ -16,6 +16,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.serde.OpenEnum
 import org.dexpace.sdk.core.serde.Tristate
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.serde.jackson.JacksonSerde
@@ -47,6 +48,7 @@ public object ShrinkSurvivalApp {
 
         exerciseTransportRoundTrips()
         exerciseSerdeRoundTrip()
+        exerciseOpenEnumRoundTrip()
 
         // Reaching here means every kept surface resolved and behaved. Emit the sentinel the
         // harness greps for.
@@ -154,6 +156,33 @@ public object ShrinkSurvivalApp {
             "absent Tristate did not survive serde round-trip: ${restored.untouched}"
         }
     }
+
+    /**
+     * Round-trips a [ConsumerTier] open enum, known and unknown, through [JacksonSerde]. The SDK's
+     * open-enum module decodes it by reflectively invoking `ConsumerTier.of(String)`, which this
+     * program never calls directly: the only thing keeping that factory alive through R8 is the
+     * keep-rule `sdk-serde-jackson` ships, so dropping the rule fails this exercise.
+     */
+    private fun exerciseOpenEnumRoundTrip() {
+        val serde = JacksonSerde.withDefaults()
+
+        val json = serde.serializer.serialize(ConsumerAccount(tier = ConsumerTier.GOLD))
+        check(json == """{"tier":"gold"}""") { "open enum did not encode as its raw string: $json" }
+
+        val known = serde.deserializer.deserialize(json, ConsumerAccount::class.java).tier
+        check(known == ConsumerTier.GOLD && known.known() == ConsumerTier.Known.GOLD) {
+            "known open-enum value did not survive serde round-trip: $known"
+        }
+
+        // A value this build has never seen decodes without throwing and keeps its wire string.
+        val unknownJson = """{"tier":"platinum"}"""
+        val unknown = serde.deserializer.deserialize(unknownJson, ConsumerAccount::class.java)
+        check(unknown.tier.isUnknown && unknown.tier.value() == ConsumerTier.Value.UNKNOWN) {
+            "unknown open-enum value was not classified as unknown: ${unknown.tier}"
+        }
+        val reencoded = serde.serializer.serialize(unknown)
+        check(reencoded == unknownJson) { "unknown open-enum value did not re-encode verbatim: $reencoded" }
+    }
 }
 
 /**
@@ -169,3 +198,42 @@ public data class ConsumerModel(
     val cleared: Tristate<String> = Tristate.absent(),
     val untouched: Tristate<String> = Tristate.absent(),
 )
+
+/**
+ * Stand-in for an application model carrying a forward-compatible enum. Kept by the app-side rules
+ * like [ConsumerModel]; the [ConsumerTier] it references is deliberately NOT, so its decode factory
+ * survives only through the SDK's shipped keep-rules.
+ */
+public data class ConsumerAccount(
+    val tier: ConsumerTier,
+)
+
+/** A consumer-declared [OpenEnum], shaped the way generated code declares one. */
+public class ConsumerTier private constructor(
+    rawValue: String,
+) : OpenEnum<ConsumerTier.Known, ConsumerTier.Value>(rawValue, DESCRIPTOR) {
+    /** The tiers this build understands, with their wire spellings. */
+    public enum class Known(public val wireValue: String) {
+        GOLD("gold"),
+        SILVER("silver"),
+    }
+
+    /** [Known] plus the unknown sentinel. */
+    public enum class Value {
+        GOLD,
+        SILVER,
+        UNKNOWN,
+    }
+
+    public companion object {
+        private val DESCRIPTOR = Descriptor(Known.entries, Value.entries, Value.UNKNOWN) { it.wireValue }
+
+        /** The `gold` tier. */
+        @JvmField
+        public val GOLD: ConsumerTier = ConsumerTier("gold")
+
+        /** Decode factory the SDK's open-enum module invokes reflectively. */
+        @JvmStatic
+        public fun of(value: String): ConsumerTier = ConsumerTier(value)
+    }
+}
