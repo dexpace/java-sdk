@@ -635,6 +635,11 @@ class LintTest(unittest.TestCase):
             ("// class Buried\n/** fun alsoBuried() */\n", "Buried", False),
             ("// class Buried\n/** fun alsoBuried() */\n", "alsoBuried", False),
             ('val accept = "*/*"\nfun after() = 1\n/* a comment */\n', "after", True),
+            # A string declares nothing, and a bracket inside one or a raw one counts for none.
+            ('val s = "class Ghost"', "Ghost", False),
+            ('val s = """\n    class Ghost\n"""', "Ghost", False),
+            ('enum class E { A("{"), B }', "B", True),
+            ("enum class E { A('{'), B }", "B", True),
             # An entry after a comment holding a ";" or "(", or after an annotation.
             (enum, "HTTP_1_0", True),
             (enum, "HTTP_1_1", True),

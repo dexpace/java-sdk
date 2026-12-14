@@ -76,10 +76,10 @@ PROSE_PATH = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.*-]+)+")
 LINK_TARGET = re.compile(r"\]\([^)]*\)")
 # A Kotlin name placed in a file: `Name` in `path/to/File.kt`.
 NAME_IN_FILE = re.compile(r"`([A-Za-z_]\w*)` in `([^`\s]+\.kt)`")
-# A string or character literal, which without_comments keeps so that a comment marker inside one
-# stays text, or a comment, which it blanks.
-LITERAL_OR_COMMENT = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|//[^\n]*|/\*.*?\*/',
-                                re.S)
+# A string literal, raw or not, a character literal, or a comment: bare_code empties the first two,
+# so that nothing inside one reads as code, and blanks the last.
+LITERAL_OR_COMMENT = re.compile(
+    r'""".*?"""|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|//[^\n]*|/\*.*?\*/', re.S)
 # A type parameter list, a bound in it nesting one more: <T>, <T : Comparable<T>>.
 TYPE_PARAMETERS = r"<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>"
 # The keywords a Kotlin declaration opens with; a modifier before one (data, sealed, enum, fun
@@ -200,10 +200,11 @@ def path_word(word: str) -> str:
     return word if word.startswith("$") else word.rstrip("$")
 
 
-def without_comments(source: str) -> str:
-    """Return Kotlin source with each comment blanked, read as the compiler reads one: a // or /*
-    inside a string or character literal opens none."""
-    return LITERAL_OR_COMMENT.sub(lambda m: m[0] if m[0][0] in "\"'" else " ", source)
+def bare_code(source: str) -> str:
+    """Return Kotlin source with each string and character literal emptied and each comment
+    blanked, read as the compiler reads them: a // or /* inside a literal opens no comment, and
+    a word or a bracket inside one is no code."""
+    return LITERAL_OR_COMMENT.sub(lambda m: m[0][0] * 2 if m[0][0] in "\"'" else " ", source)
 
 
 def enum_entries(code: str) -> set[str]:
@@ -237,7 +238,7 @@ def declares(source: str, name: str) -> bool:
     typealias, after any type parameters and receiver, or as an enum entry. A comment declares
     nothing, and a call or an extension's receiver is no declaration, so a name a file only
     mentions, calls or extends does not pass."""
-    code = without_comments(source)
+    code = bare_code(source)
     if re.search(DECLARING + BEFORE_NAME + re.escape(name) + AFTER_NAME, code):
         return True
     return name in enum_entries(code)
