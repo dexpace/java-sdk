@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.instrumentation
 
 import org.dexpace.sdk.core.config.Configuration
+import org.slf4j.MDC
 import java.lang.ref.PhantomReference
 import java.lang.ref.ReferenceQueue
 import java.util.concurrent.ConcurrentHashMap
@@ -34,19 +35,28 @@ import kotlin.concurrent.withLock
  * [Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK] additionally records each resource's creation
  * stack (an allocation per tracked resource, so it is a separate flag). Changing the configuration
  * afterwards has no effect. When detection is off, [track] is a single static read that returns
- * `null`: it allocates nothing and touches no logger. A failure while resolving the settings, or
- * while starting the reaper thread, leaves detection off rather than failing resource creation.
+ * `null`: it allocates nothing and touches no logger.
+ *
+ * ## Failures
+ *
+ * Resolving the settings never throws: any failure there, even a [VirtualMachineError], leaves
+ * detection off (see [resolve] for why). A non-fatal failure to start the reaper thread, including
+ * the runtime's `OutOfMemoryError` for a thread it cannot create, also leaves detection off without
+ * failing resource creation, and is logged once. Only another [VirtualMachineError] from that start
+ * propagates to the registering caller, and it disables nothing: the next registration retries.
  *
  * ## Mechanism
  *
- * Each tracked resource gets a [PhantomReference] ([Tracker]) registered on one process-wide
+ * Each tracked resource gets a [PhantomReference] ([Tracker]) registered on one shared
  * [ReferenceQueue]. This works on every JDK from 8 up and needs no `java.lang.ref.Cleaner`. A
  * single daemon reaper thread ([THREAD_NAME]) drains the queue. It starts lazily on the first
- * registration and at most once per VM. Like the JDK's own `Cleaner` thread, it is never shut
- * down and it swallows interrupts and logger failures, so neither can stop it. The live set keeps
- * each [Tracker] strongly reachable until the resource is closed or reported. Removing the tracker
- * from that set decides the outcome: whichever of [Tracker.closed] and the reaper removes it first
- * wins. So a resource is reported at most once, and never after `close()` has completed.
+ * registration, at most once per loaded copy of this class (in practice once per process; an
+ * application that loads `sdk-core` through several class loaders gets one per loader). Like the
+ * JDK's own `Cleaner` thread, it is never shut down and nothing it encounters stops it: it
+ * swallows interrupts, logger failures and any other error. The live set keeps each [Tracker]
+ * strongly reachable until the resource is closed or reported. Removing the tracker from that set
+ * decides the outcome: whichever of [Tracker.closed] and the reaper removes it first wins. So a
+ * resource is reported at most once, and never after `close()` has completed.
  *
  * ## Caveats
  *
@@ -59,7 +69,7 @@ import kotlin.concurrent.withLock
  * dropped without its own `close()` is reported even when the response it wraps was closed directly.
  */
 internal object LeakDetector {
-    /** Name of the process-wide reaper daemon thread. */
+    /** Name of the shared reaper daemon thread. */
     const val THREAD_NAME: String = "dexpace-leak-detector"
 
     /** Structured event name of every leak report. */
@@ -80,13 +90,13 @@ internal object LeakDetector {
 
     /**
      * Reporting policy for newly tracked resources, or `null` while detection is disabled.
-     * Resolved once from the global configuration and changed afterwards only by the
-     * [swapSettings] test seam.
+     * Resolved once from the global configuration by [resolveGlobal], which never throws, so this
+     * class initialiser cannot fail. Changed afterwards only by the [swapSettings] test seam.
      */
     @Volatile
     private var settings: Settings? = resolveGlobal()
 
-    /** The process-wide registry: one queue, one live set, and at most one reaper thread. */
+    /** The shared registry: one queue, one live set, and at most one reaper thread. */
     private val registry = Registry(::newReaperThread)
 
     /**
@@ -106,8 +116,8 @@ internal object LeakDetector {
     }
 
     /**
-     * Registers [resource] under [active] on the process-wide registry, regardless of whether
-     * detection is globally enabled. Returns `null` only when the reaper thread cannot be started.
+     * Registers [resource] under [active] on the shared registry, regardless of whether detection
+     * is globally enabled. Returns `null` only when the reaper thread cannot be started.
      */
     @JvmSynthetic
     internal fun register(
@@ -118,31 +128,22 @@ internal object LeakDetector {
 
     /**
      * Resolves the detector settings from [config]: `null` unless [Configuration.DEXPACE_LEAK_DETECTION]
-     * is `true` (strict boolean). Any lookup or setup failure (a `SecurityException` from the
-     * environment seam, a missing SLF4J binding surfacing as a `LinkageError`) leaves detection
-     * disabled. This runs inside class initialisation, and a diagnostic must never make
-     * response-body creation fail. Only a [VirtualMachineError] propagates.
+     * is `true` (strict boolean). Never throws. Any failure, whether a `SecurityException` from the
+     * environment seam, a `LinkageError` because `slf4j-api` is absent at runtime, or a
+     * [VirtualMachineError] such as a `StackOverflowError`, leaves detection disabled.
+     *
+     * Containing even a [VirtualMachineError] departs from the SDK's usual rethrow-fatal rule on
+     * purpose. The one-time resolution runs inside this class's initialiser, and a throw there marks
+     * the class unusable for the life of the process: every later access fails with
+     * `NoClassDefFoundError`, so one transient error during the first body creation would make every
+     * later `ResponseBody.create` and `SseStream` fail, even with detection off.
      */
     @JvmSynthetic
-    internal fun resolve(config: Configuration): Settings? =
-        try {
-            if (config.getBoolean(Configuration.DEXPACE_LEAK_DETECTION, false)) {
-                Settings(
-                    captureStack = config.getBoolean(Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK, false),
-                    logger = ClientLogger(LOGGER_NAME),
-                )
-            } else {
-                null
-            }
-        } catch (fatal: VirtualMachineError) {
-            throw fatal
-        } catch (_: Throwable) {
-            null
-        }
+    internal fun resolve(config: Configuration): Settings? = resolveContained { config }
 
-    /** Resolves the settings from the current global configuration, as class initialisation does. */
+    /** Resolves the settings from the current global configuration, as class initialisation does. Never throws. */
     @JvmSynthetic
-    internal fun resolveGlobal(): Settings? = resolve(Configuration.getGlobalConfiguration())
+    internal fun resolveGlobal(): Settings? = resolveContained { Configuration.getGlobalConfiguration() }
 
     /** Test seam: installs [replacement] (or `null` to disable) and returns the previous settings. */
     @JvmSynthetic
@@ -152,10 +153,6 @@ internal object LeakDetector {
         return previous
     }
 
-    /** Test seam: the number of registered resources, process-wide, not yet closed or reported. */
-    @JvmSynthetic
-    internal fun liveCount(): Int = registry.liveCount()
-
     /** Test seam: the number of resources registered under [settings] not yet closed or reported. */
     @JvmSynthetic
     internal fun liveCount(settings: Settings): Int = registry.liveCount(settings)
@@ -163,6 +160,23 @@ internal object LeakDetector {
     /** Test seam: the reaper thread, or `null` before the first registration. */
     @JvmSynthetic
     internal fun reaperThread(): Thread? = registry.reaperThread()
+
+    private inline fun resolveContained(config: () -> Configuration): Settings? =
+        try {
+            val source = config()
+            if (source.getBoolean(Configuration.DEXPACE_LEAK_DETECTION, false)) {
+                Settings(
+                    captureStack = source.getBoolean(Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK, false),
+                    logger = ClientLogger(LOGGER_NAME),
+                )
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            // Every throwable, fatal ones included: see resolve() for why class initialisation must
+            // never fail.
+            null
+        }
 
     private fun newReaperThread(task: Runnable): Thread = Thread(task, THREAD_NAME)
 
@@ -179,11 +193,11 @@ internal object LeakDetector {
 
     /**
      * One [ReferenceQueue], the live set of trackers registered on it, and the daemon reaper that
-     * drains it. The detector uses a single process-wide instance; tests build their own through
+     * drains it. The detector uses a single shared instance; tests build their own through
      * [newThread] to observe how, and how often, the reaper is started.
      *
      * @param newThread creates (but does not start) the reaper thread for the given task. The
-     *   registry marks it a daemon and starts it.
+     *   registry marks it a daemon, points its context class loader at the SDK's own, and starts it.
      */
     internal class Registry(
         private val newThread: (Runnable) -> Thread,
@@ -229,8 +243,9 @@ internal object LeakDetector {
 
         /**
          * Starts the reaper on first use, at most once. Returns whether a reaper is running. A
-         * failed start is not retried: it turns this registry off and is logged once, through the
-         * settings of the registration that attempted it.
+         * contained start failure is not retried: it turns this registry off and is logged once,
+         * through the settings of the registration that attempted it. A propagated
+         * [VirtualMachineError] leaves the registry as it was, so the next registration retries.
          */
         private fun ensureReaperStarted(active: Settings): Boolean {
             if (reaper != null) return true
@@ -246,13 +261,14 @@ internal object LeakDetector {
         }
 
         /**
-         * Creates and starts the reaper thread. Returns the failure instead of throwing it, and
-         * marks the registry failed so the start is never retried.
+         * Creates and starts the reaper thread. Returns a contained failure instead of throwing it,
+         * and marks the registry failed so the start is never retried.
          */
         private fun startReaper(): Throwable? =
             try {
                 val thread = newThread(Runnable { reap() })
                 thread.isDaemon = true
+                useOwnContextClassLoader(thread)
                 thread.start()
                 reaper = thread
                 null
@@ -262,10 +278,27 @@ internal object LeakDetector {
                 // constructor.
                 markReaperFailed(noThread)
             } catch (fatal: VirtualMachineError) {
+                // Any other VM error is fatal and propagates, as elsewhere in the SDK. It runs on the
+                // registering caller's stack, not in class initialisation, and marks nothing failed,
+                // so it cannot disable resource creation beyond this one call.
                 throw fatal
             } catch (failure: Throwable) {
                 markReaperFailed(failure)
             }
+
+        /**
+         * Points [thread]'s context class loader at the SDK's own. A new thread inherits the
+         * creating thread's, which is whichever caller registers first (often an application or
+         * web-app loader), and a reaper that is never shut down would pin that loader for the life
+         * of the process. The SDK's loader is already reachable from the reaper's task.
+         */
+        private fun useOwnContextClassLoader(thread: Thread) {
+            try {
+                thread.contextClassLoader = Registry::class.java.classLoader
+            } catch (_: SecurityException) {
+                // A security manager forbids it: keep the inherited loader rather than lose detection.
+            }
+        }
 
         private fun markReaperFailed(failure: Throwable): Throwable {
             reaperFailed = true
@@ -273,9 +306,13 @@ internal object LeakDetector {
         }
 
         private fun reap() {
+            clearInheritedMdc()
             while (true) {
                 try {
                     val tracker = queue.remove() as Tracker
+                    // Release the referent now: on JDK 8 a phantom referent stays allocated until its
+                    // reference is cleared, which would otherwise wait for the next dequeue.
+                    tracker.clear()
                     if (live.remove(tracker)) {
                         tracker.report()
                     }
@@ -283,7 +320,23 @@ internal object LeakDetector {
                     // SDK-owned daemon that nothing ever shuts down: an interrupt is not a cancellation
                     // request here, so keep draining (as java.lang.ref.Cleaner's thread does). The
                     // interrupt status was cleared by the throw, so the next remove() blocks normally.
+                } catch (_: Throwable) {
+                    // report() already contains logger failures; this guards everything else. A dead
+                    // reaper would let registrations pile up with nothing to drain them, so nothing but
+                    // the VM's own death may end this loop.
                 }
+            }
+        }
+
+        /**
+         * The reaper is created on whichever thread registers first, so an MDC adapter backed by an
+         * `InheritableThreadLocal` copies that caller's MDC (a trace id, say) onto every later report.
+         */
+        private fun clearInheritedMdc() {
+            try {
+                MDC.clear()
+            } catch (_: Throwable) {
+                // No usable SLF4J MDC: nothing was inherited that a report could carry.
             }
         }
 

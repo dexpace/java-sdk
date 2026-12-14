@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.instrumentation
 
+import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.HttpPipelineBuilder
 import org.dexpace.sdk.core.http.pipeline.steps.DefaultInstrumentationStep
@@ -19,8 +20,12 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.sse.SseStream
 import org.dexpace.sdk.core.instrumentation.LeakTesting.assertOnlyControlReported
 import org.dexpace.sdk.core.instrumentation.LeakTesting.awaitUntil
+import org.dexpace.sdk.core.instrumentation.LeakTesting.hermeticConfig
+import org.dexpace.sdk.core.instrumentation.LeakTesting.keepAlive
 import org.dexpace.sdk.core.instrumentation.LeakTesting.leakWarnings
 import org.dexpace.sdk.core.instrumentation.LeakTesting.recordingSettings
+import org.dexpace.sdk.core.instrumentation.LeakTesting.trackerOf
+import org.dexpace.sdk.core.instrumentation.LeakTesting.withGlobalConfiguration
 import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakDetection
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
@@ -32,13 +37,15 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.SequenceInputStream
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
+import kotlin.test.assertNull
 
 /**
  * End-to-end wiring of the leak detector into [ResponseBody.create] and [SseStream]. Each test
@@ -99,12 +106,54 @@ class LeakDetectionEndToEndTest {
     }
 
     @Test
-    fun `bodies created while detection is disabled are not tracked`() {
-        val baseline = LeakDetector.liveCount()
-        withLeakDetection(null) { createBody(close = false) }
-        // The reaper only ever shrinks the process-wide set, so this cannot drift into a failure
-        // while still catching a registration.
-        assertTrue(LeakDetector.liveCount() <= baseline)
+    fun `bodies and streams created while detection is disabled are not tracked`() {
+        withLeakDetection(null) {
+            val body = ResponseBody.create(Io.provider.source(PAYLOAD))
+            val stream = SseStream.from(body.source(), body)
+            assertNull(trackerOf(body))
+            assertNull(trackerOf(stream))
+            stream.close()
+        }
+        // Control: the same probe does see a tracker while detection is enabled.
+        val (_, settings) = recordingSettings()
+        withLeakDetection(settings) {
+            ResponseBody.create(Io.provider.source(PAYLOAD)).use { assertNotNull(trackerOf(it)) }
+        }
+        assertEquals(0, LeakDetector.liveCount(settings))
+    }
+
+    @Test
+    fun `enabling detection in the configuration after the first body has no effect`() {
+        // The detector has already resolved its settings; enablement is read once, then never again.
+        withLeakDetection(null) {
+            withGlobalConfiguration(hermeticConfig(Configuration.DEXPACE_LEAK_DETECTION to "true")) {
+                ResponseBody.create(Io.provider.source(PAYLOAD)).use { body ->
+                    assertNull(trackerOf(body), "a configuration change after initialisation must not enable tracking")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `the detector reports a leaked body without closing what it wraps`() {
+        val (fake, settings) = recordingSettings()
+        val streamClosed = AtomicBoolean(false)
+        val stream =
+            object : InputStream() {
+                override fun read(): Int = -1
+
+                override fun close() {
+                    streamClosed.set(true)
+                }
+            }
+
+        // Only the body is dropped: this test keeps the stream it wraps.
+        withLeakDetection(settings) { dropBodyOver(stream) }
+
+        awaitUntil("the ResponseBody leak report") { leakWarnings(fake).isNotEmpty() }
+        assertEquals(listOf<Any?>("ResponseBody"), leakWarnings(fake).map(LeakTesting::resourceOf))
+        assertFalse(streamClosed.get(), "the detector is log-only: it must never close a leaked resource")
+        keepAlive(stream)
     }
 
     // --- LoggableResponseBody over a tracked body ------------------------------------------
@@ -287,6 +336,11 @@ class LeakDetectionEndToEndTest {
             body.close()
         }
         return WeakReference(body)
+    }
+
+    /** Creates a body over [stream] and drops it unclosed, so only [stream] stays reachable. */
+    private fun dropBodyOver(stream: InputStream) {
+        ResponseBody.create(Io.provider.source(stream))
     }
 
     /** Drops an unclosed control body registered under [settings]; [assertOnlyControlReported] awaits its report. */

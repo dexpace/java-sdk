@@ -23,10 +23,11 @@ import kotlin.test.fail
  * relies on a single poll or a fixed sleep, and it fails with a message instead of hanging when the
  * deadline passes.
  *
- * The tests are hermetic with respect to the process: they never assert on the process-wide live
- * count, which other test classes change whenever detection happens to be enabled in the test JVM
- * (for example by an exported `DEXPACE_LEAK_DETECTION`). Each test registers under its own
- * [LeakDetector.Settings] and counts only what it registered, via [LeakDetector.liveCount].
+ * The tests are hermetic with respect to the process: none of them reads the shared registry's
+ * total live count, which other test classes change whenever detection happens to be enabled in the
+ * test JVM (for example by an exported `DEXPACE_LEAK_DETECTION`). Each test registers under its own
+ * [LeakDetector.Settings] and counts only what it registered, via [LeakDetector.liveCount]; a test
+ * that needs to know whether one resource was tracked asks that resource, via [trackerOf].
  */
 internal object LeakTesting {
     private const val TIMEOUT_SECONDS = 30L
@@ -72,6 +73,27 @@ internal object LeakTesting {
     }
 
     /**
+     * Runs [block] with [config] installed as the global configuration, then restores the previous
+     * one. The detector is initialised first, so its one-time resolution never sees [config]:
+     * otherwise a test that happened to be the first to touch the detector would leave detection
+     * resolved from [config] (enabled, say) for the rest of the test JVM.
+     */
+    fun <T> withGlobalConfiguration(
+        config: Configuration,
+        block: () -> T,
+    ): T {
+        // Any access to the object runs its class initialiser, and with it the one-time resolution.
+        LeakDetector.reaperThread()
+        val previous = Configuration.getGlobalConfiguration()
+        Configuration.setGlobalConfiguration(config)
+        try {
+            return block()
+        } finally {
+            Configuration.setGlobalConfiguration(previous)
+        }
+    }
+
+    /**
      * A [Configuration] holding only [overrides], with environment and system-property seams that
      * find nothing, so a lookup never reads the real process environment (CFG-11).
      */
@@ -84,6 +106,17 @@ internal object LeakTesting {
             builder.put(name, value)
         }
         return builder.build()
+    }
+
+    /**
+     * The leak tracker [resource] holds (a `ResponseBody.create` body or an `SseStream`), or `null`
+     * when it is not tracked. The field is found by type, not name, and must exist exactly once, so
+     * a refactor fails this probe loudly instead of turning an "untracked" assertion into a free pass.
+     */
+    fun trackerOf(resource: Any): LeakDetector.Tracker? {
+        val field = resource.javaClass.declaredFields.single { it.type == LeakDetector.Tracker::class.java }
+        field.isAccessible = true
+        return field.get(resource) as LeakDetector.Tracker?
     }
 
     /** The `resource.leak` WARN events recorded by [fake]. */
