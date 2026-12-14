@@ -36,6 +36,7 @@ import com.fasterxml.jackson.databind.JsonMappingException
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
+import com.fasterxml.jackson.databind.annotation.JsonPOJOBuilder
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException
 import com.fasterxml.jackson.databind.exc.MismatchedInputException
 import com.fasterxml.jackson.databind.json.JsonMapper
@@ -346,6 +347,107 @@ class JsonFieldModuleTest {
         val other: String? = null,
     )
 
+    /** Setter-bound; the setter rejects a negative value while the bean is read. */
+    class Limits {
+        var max: Int = 0
+            set(value) {
+                require(value >= 0) { "max must not be negative" }
+                field = value
+            }
+    }
+
+    /** The creator-bound twin of [Limits]: its constructor rejects the value. */
+    data class CreatorLimits(val max: Int) {
+        init {
+            require(max >= 0) { "max must not be negative" }
+        }
+    }
+
+    /** Takes its color by name through a `@JsonSetter`, so an unknown name fails in `Enum.valueOf`. */
+    class NamedPaint {
+        var color: Color? = null
+
+        @JsonSetter("color")
+        fun colorNamed(name: String) {
+            color = Color.valueOf(name)
+        }
+    }
+
+    /** Built through a `@JsonPOJOBuilder` whose `max` rejects a negative value. */
+    @JsonDeserialize(builder = BuiltLimits.Builder::class)
+    class BuiltLimits(val max: Int) {
+        @JsonPOJOBuilder(withPrefix = "")
+        class Builder {
+            private var max = 0
+
+            fun max(value: Int): Builder =
+                apply {
+                    require(value >= 0) { "max must not be negative" }
+                    max = value
+                }
+
+            fun build(): BuiltLimits = BuiltLimits(max)
+        }
+    }
+
+    /** Collects its members through an any-setter that rejects a negative value. */
+    class Counters {
+        val counts = LinkedHashMap<String, Int>()
+
+        @JsonAnySetter
+        fun put(
+            name: String,
+            value: Int,
+        ) {
+            require(value >= 0) { "$name must not be negative" }
+            counts[name] = value
+        }
+    }
+
+    /** Read by a custom deserializer that rejects a negative value with a bare `require`. */
+    @JsonDeserialize(using = NonNegative.Reader::class)
+    data class NonNegative(val value: Int) {
+        class Reader : JsonDeserializer<NonNegative>() {
+            override fun deserialize(
+                p: JsonParser,
+                ctxt: DeserializationContext,
+            ): NonNegative {
+                val value = p.intValue
+                require(value >= 0) { "must not be negative" }
+                return NonNegative(value)
+            }
+        }
+    }
+
+    /** Each way a model can reject a value while it is read, followed by a sibling field. */
+    data class Rejecting(
+        val limits: JsonField<Limits> = JsonField.Missing,
+        val limitsList: JsonField<List<Limits>> = JsonField.Missing,
+        val creator: JsonField<CreatorLimits> = JsonField.Missing,
+        val paint: JsonField<NamedPaint> = JsonField.Missing,
+        val built: JsonField<BuiltLimits> = JsonField.Missing,
+        val counters: JsonField<Counters> = JsonField.Missing,
+        val count: JsonField<NonNegative> = JsonField.Missing,
+        val counts: JsonField<List<NonNegative>> = JsonField.Missing,
+        val other: String? = null,
+    )
+
+    /** Throws an `IllegalArgumentException` with no stack trace, so its origin cannot be placed. */
+    @JsonDeserialize(using = Unplaceable.Reader::class)
+    class Unplaceable {
+        class Reader : JsonDeserializer<Unplaceable>() {
+            override fun deserialize(
+                p: JsonParser,
+                ctxt: DeserializationContext,
+            ): Unplaceable = throw IllegalArgumentException("no stack trace").apply { stackTrace = emptyArray() }
+        }
+    }
+
+    data class UnplaceableHolder(
+        val one: JsonField<Unplaceable> = JsonField.Missing,
+        val many: JsonField<List<Unplaceable>> = JsonField.Missing,
+    )
+
     /** An [ObjectMapper] subclass that does not override `copy()`, so `ObjectMapper.copy()` throws. */
     class NoCopyMapper : ObjectMapper()
 
@@ -550,6 +652,55 @@ class JsonFieldModuleTest {
         // Nested in a bean, Jackson wraps the bare IllegalArgumentException with a path first.
         val wrapped = """{"wrap":$pet}"""
         assertDefinitionFailure(assertFailsWith<JsonMappingException> { mapper.readValue<BadWrapHolder>(wrapped) })
+    }
+
+    @Test
+    fun `a value the model rejects while it is read is captured as Raw however the model is bound`() {
+        // Each rejection is an IllegalArgumentException, bare or wrapped with a path in a plain
+        // JsonMappingException, the same shapes a definition error takes; only its origin tells them apart.
+        val members =
+            linkedMapOf(
+                "limits" to """{"max":-1}""",
+                "limitsList" to """[{"max":1},{"max":-1}]""",
+                "creator" to """{"max":-1}""",
+                "paint" to """{"color":"PURPLE"}""",
+                "built" to """{"max":-1}""",
+                "counters" to """{"a":1,"b":-1}""",
+                "count" to "-1",
+                "counts" to "[1,-1]",
+            )
+        val json = members.entries.joinToString(",", "{", ""","other":"x"}""") { (name, value) -> "\"$name\":$value" }
+        val parsed: Rejecting = mapper.readValue(json)
+        val fields =
+            mapOf(
+                "limits" to parsed.limits,
+                "limitsList" to parsed.limitsList,
+                "creator" to parsed.creator,
+                "paint" to parsed.paint,
+                "built" to parsed.built,
+                "counters" to parsed.counters,
+                "count" to parsed.count,
+                "counts" to parsed.counts,
+            )
+        for ((name, value) in members) {
+            assertEquals(JsonField.Raw(mapper.readValue(value, RawJson::class.java)), fields[name], name)
+        }
+        assertEquals("x", parsed.other)
+        assertEquals(json, mapper.writeValueAsString(parsed))
+
+        // The same models bind as Known when they accept the value.
+        val accepted: Rejecting = mapper.readValue("""{"limits":{"max":1},"built":{"max":2},"count":3}""")
+        assertEquals(1, accepted.limits.getOrNull()?.max)
+        assertEquals(2, accepted.built.getOrNull()?.max)
+        assertEquals(JsonField.Known(NonNegative(3)), accepted.count)
+    }
+
+    @Test
+    fun `an IllegalArgumentException with no stack trace fails the decode since its origin is unknown`() {
+        for (json in listOf("""{"one":1}""", """{"many":[1]}""")) {
+            val error = assertFailsWith<JsonMappingException>(json) { mapper.readValue<UnplaceableHolder>(json) }
+            assertTrue(generateSequence(error as Throwable) { it.cause }.any { it.message == "no stack trace" }, json)
+        }
     }
 
     @Test

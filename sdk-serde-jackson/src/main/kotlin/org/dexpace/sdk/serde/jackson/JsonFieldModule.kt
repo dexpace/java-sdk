@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.PropertyName
 import com.fasterxml.jackson.databind.SerializationConfig
 import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.deser.ContextualDeserializer
+import com.fasterxml.jackson.databind.deser.DeserializerCache
 import com.fasterxml.jackson.databind.deser.Deserializers
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException
@@ -63,19 +64,22 @@ import java.time.DateTimeException
  *    `Double`, and a number the source already holds natively (a `BigDecimal` or `Float` reached
  *    through `convertValue` or `treeToValue`) keeps its type and value.
  *  - a value that does not fit `T` (shape mismatch, unknown subtype or enum constant, numeric
- *    overflow, or a value-level failure such as an out-of-range `Instant`) → [JsonField.Raw] holding
- *    the exact wire value. A `Double` or `Float` element whose literal with digits overflows to
- *    infinity counts as not fitting, quoted or not, and also inside a single-element array that
- *    `UNWRAP_SINGLE_VALUE_ARRAYS` unwraps (a lenient non-numeric token such as `NaN` or `-INF` binds
- *    as Known); overflow nested inside a Known container is not detected. An object-identity
- *    reference to an object that appears later in the document is not resolved and also yields Raw.
- *    With `T` unconstrained (`Any`, `*`, or a raw type) there is nothing to bind to, so every
- *    non-null value is Raw (a Known written for such a field reads back as Raw).
+ *    overflow, or a value-level failure such as an out-of-range `Instant`, or an
+ *    `IllegalArgumentException` the model throws while the value is read, from a setter, builder,
+ *    any-setter, constructor, or custom deserializer, however the model is bound) →
+ *    [JsonField.Raw] holding the exact wire value. A `Double` or `Float` element whose literal with
+ *    digits overflows to infinity counts as not fitting, quoted or not, and also inside a
+ *    single-element array that `UNWRAP_SINGLE_VALUE_ARRAYS` unwraps (a lenient non-numeric token
+ *    such as `NaN` or `-INF` binds as Known); overflow nested inside a Known container is not
+ *    detected. An object-identity reference to an object that appears later in the document is not
+ *    resolved and also yields Raw. With `T` unconstrained (`Any`, `*`, or a raw type) there is
+ *    nothing to bind to, so every non-null value is Raw (a Known written for such a field reads
+ *    back as Raw).
  *  - a definition or configuration error in `T` still fails the decode rather than become Raw:
- *    an [InvalidDefinitionException], and also a definition problem Jackson finds lazily during the
- *    bind (e.g. a malformed `@JsonFormat` pattern on a polymorphic subtype's property), which arrives
- *    as a bare `IllegalArgumentException` or one wrapped only with a path in a plain
- *    [JsonMappingException]. A `NumberFormatException`, bare or wrapped, is a value-level failure.
+ *    an [InvalidDefinitionException], and also an `IllegalArgumentException` Jackson raises while it
+ *    resolves or contextualises a deserializer during the bind (e.g. a malformed `@JsonFormat`
+ *    pattern on a lazily resolved polymorphic subtype's property), bare or wrapped with a path in a
+ *    plain [JsonMappingException]. One with no stack trace cannot be placed and also fails.
  *
  * Number text is kept for every value this module reads from the parser. Where Jackson buffers a
  * value itself before this module sees it (e.g. members preceding a polymorphic type id,
@@ -193,15 +197,17 @@ private class JsonFieldDeserializer(
         } catch (e: JsonMappingException) {
             if (e.wrapsDefinitionError()) throw e
             // Input problems arrive as subclasses (MismatchedInputException, InvalidFormatException,
-            // ValueInstantiationException, ...). This includes UnresolvedForwardReference: an object-identity
-            // reference to a later object has no referring property to resolve it into once the buffered
-            // bind is over, so it stays Raw.
+            // ValueInstantiationException, ...), and a value-level IllegalArgumentException as a plain
+            // JsonMappingException. This includes UnresolvedForwardReference: an object-identity reference
+            // to a later object has no referring property to resolve it into once the buffered bind is
+            // over, so it stays Raw.
             null
         } catch (_: InputCoercionException) {
             null
-        } catch (_: NumberFormatException) {
-            // A value-level JDK failure, e.g. an exponent BigDecimal cannot hold. Any other bare
-            // IllegalArgumentException is a definition problem Jackson found lazily, so it propagates.
+        } catch (e: IllegalArgumentException) {
+            // A value-level failure (a custom deserializer's `require`, or an exponent BigDecimal cannot
+            // hold), unless Jackson raised it while resolving a deserializer during the bind.
+            if (e.raisedResolvingDeserializer()) throw e
             null
         } catch (_: ArithmeticException) {
             null
@@ -211,16 +217,45 @@ private class JsonFieldDeserializer(
         }
 
     /**
-     * Whether this is only a path wrapper around a definition problem Jackson found lazily during the bind,
-     * such as a malformed `@JsonFormat` pattern on a polymorphic subtype's property, which a bean or
-     * collection deserializer wraps (`JsonMappingException.wrapWithPath`) in a plain [JsonMappingException]
-     * around the bare [IllegalArgumentException]. A wrapped [NumberFormatException] is a value-level failure.
+     * Whether this is a definition problem Jackson found lazily during the bind (see
+     * [raisedResolvingDeserializer]) that a bean or collection deserializer wrapped with a path
+     * (`JsonMappingException.wrapWithPath`) in a plain [JsonMappingException]. The same wrapper around an
+     * [IllegalArgumentException] a setter, builder, or any-setter threw while reading the value is a
+     * value-level failure.
      */
     private fun JsonMappingException.wrapsDefinitionError(): Boolean {
         val wrapped = cause
         return javaClass == JsonMappingException::class.java &&
             wrapped is IllegalArgumentException &&
-            wrapped !is NumberFormatException
+            wrapped.raisedResolvingDeserializer()
+    }
+
+    /**
+     * Whether Jackson raised this while resolving or contextualising a deserializer, a definition problem
+     * it can find lazily inside the bind (e.g. a malformed `@JsonFormat` pattern on a polymorphic subtype,
+     * whose deserializer is resolved when its type id is first read), rather than while reading the value.
+     * Those frames sit within a few of the throw, so stack-depth truncation cannot drop them. Without a
+     * stack trace the origin is unknown, so it counts as a definition problem and fails loudly.
+     */
+    private fun Throwable.raisedResolvingDeserializer(): Boolean {
+        val frames = stackTrace
+        return frames.isEmpty() || frames.any { it.isDeserializerResolution() }
+    }
+
+    private fun StackTraceElement.isDeserializerResolution(): Boolean =
+        when (className) {
+            DESERIALIZER_CACHE -> true
+            DESERIALIZATION_CONTEXT -> methodName in CONTEXTUALIZATION_METHODS
+            else -> methodName == CREATE_CONTEXTUAL
+        }
+
+    private companion object {
+        // Runtime class names, so they still match the stack frames when Jackson is obfuscated.
+        val DESERIALIZER_CACHE: String = DeserializerCache::class.java.name
+        val DESERIALIZATION_CONTEXT: String = DeserializationContext::class.java.name
+        val CONTEXTUALIZATION_METHODS: Set<String> =
+            setOf("handlePrimaryContextualization", "handleSecondaryContextualization")
+        const val CREATE_CONTEXTUAL: String = "createContextual"
     }
 
     /**
