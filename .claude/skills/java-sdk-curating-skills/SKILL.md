@@ -16,7 +16,7 @@ next changes (`references/recorded-lessons.md#recorded-lesson-goes-to-the-skills
    file that check. A filed check keeps a rule naming its issue until it lands.
 2. **A script**, only to hold an invariant through a crash, count or compare exactly, or check
    every member of a large set no one command lists, printing facts, not verdicts parsed from tool
-   output. Otherwise its command goes in a Probe: no gate runs a script's tests.
+   output. Otherwise its command goes in a Probe: a script's tests run only by hand.
 3. **A rule in a skill.** Add it to a reference of the narrowest skill whose trigger fires when
    the lesson applies. If none does, widen a description or add a skill: a rule no trigger
    reaches is never read.
@@ -30,13 +30,13 @@ next changes (`references/recorded-lessons.md#recorded-lesson-goes-to-the-skills
 `<stable-key>`
 
 - **Rule.** What to do, stated so it can be checked.
-- **Why.** The failure it prevents, citing the PR or issue whose work showed it (#N, or
-  dexpace/morphic#N for morphic's), which its record may not describe.
+- **Why.** The failure it prevents, citing the PR or issue whose work showed it (#N), which its
+  record may not describe.
 - **Probe.** The command or planted defect that shows whether it holds, unless the Rule is one.
 ```
 
-Cite a requirement as `RETRY-7` in `docs/product-spec.md`. Word caps, evidence, citations,
-headings and routing live in `references/rule-format.md`.
+`CLAUDE.md`'s "Skills" and "The spec is in charge" give citation forms. Word caps, evidence,
+citations, headings and routing live in `references/rule-format.md`.
 
 ## Limits
 
@@ -51,10 +51,9 @@ headings and routing live in `references/rule-format.md`.
 
 ## Upkeep
 
-- Run `python3.14 .claude/skills/java-sdk-curating-skills/scripts/skills_lint.py` and every
-  skill's tests,
+- Run `python3.14 .claude/skills/java-sdk-curating-skills/scripts/skills_lint.py` and
   `printf '%s\n' .claude/skills/*/scripts | xargs -n1 python3.14 -m unittest discover -s`,
-  after every edit; no gate runs either.
+  which neither `./gradlew build` nor CI runs, after every edit.
 - After changing a Why, confirm each item it cites is the work its clause describes.
 - A lesson failing again means its skill failed: sharpen the wording or trigger, not add a copy.
 - An edit to `CLAUDE.md`, `AGENTS.md` or a skill needs the maintainer's own message, or an open
