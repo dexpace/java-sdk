@@ -5,40 +5,44 @@ description: Use when writing or restructuring production Kotlin or a build scri
 
 # Designing java-sdk code
 
-Correct comes first: a design that gives a consumer the wrong result has no value (`CLAUDE.md`,
+Correct comes first: a design giving a consumer the wrong result has no value (`CLAUDE.md`,
 "Correctness comes first"). The result due is the requirement in `docs/product-spec.md`, read before
-the code ("The spec is in charge"). `CLAUDE.md`'s "Conventions
-(enforced …)" and "Things That Will Bite You" outrank what follows.
+the code ("The spec is in charge"). `CLAUDE.md`'s "Conventions" and "Things That Will Bite You"
+outrank what follows.
 
 ## Before writing
-
-Each row names a rule's source and an example that follows it.
 
 | Adding | Rule | Good example |
 |---|---|---|
 | a public model or value type | a builder for a model, factories for a value type (`.claude/skills/java-sdk-checking-style/references/departures.md#builder-or-factory-at-any-size`) | `Request` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Request.kt`, `ETag` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/common/ETag.kt` |
 | a public or protected declaration | explicit API at the narrowest visibility, one public entry point per adapter module (`CLAUDE.md`); `java-sdk-changing-the-public-api` | `OkioIoProvider` in `sdk-io-okio3/src/main/kotlin/org/dexpace/sdk/io/OkioIoProvider.kt` |
 | a member a Java caller uses | `@JvmStatic`, `@JvmOverloads`, `@JvmSynthetic internal` (`CLAUDE.md`) | `builder` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Request.kt` |
-| a loop, retry, queue, cache or buffer | a fixed upper bound (`styleguide/kotlin/README.md`, "Bound everything") | `MAX_TRACKED_NONCES` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt` |
-| a lock or shared mutable state | `ReentrantLock` taken by `withLock` (`.claude/skills/java-sdk-checking-style/references/departures.md#no-synchronized-block`) | `lock` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/BearerTokenAuthStep.kt` |
-| a blocking call | honour `Thread.interrupt()` (`CLAUDE.md`; `docs/architecture.md`, "Cancellation"; `SEAM-13`) | `execute` in `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt` |
+| a loop, retry, queue, cache or buffer | a fixed upper bound (`references/design-rules.md#bound-maps-keyed-by-remote-input`, `references/design-rules.md#bound-what-callers-and-servers-size`) | `MAX_TRACKED_NONCES` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt` |
+| a lock or shared mutable state | `ReentrantLock` taken by `withLock` (`.claude/skills/java-sdk-checking-style/references/departures.md#no-synchronized-block`, `.claude/skills/java-sdk-checking-style/references/departures.md#lazy-without-a-monitor`) | `lock` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/BearerTokenAuthStep.kt` |
+| a blocking call | honour `Thread.interrupt()` (`references/design-rules.md#interrupt-or-timeout-by-flag`, `references/design-rules.md#interrupt-flag-only-restored`; `SEAM-13`) | `execute` in `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt` |
 | an async method or step | fail through the returned future; only a caller's bad argument may throw (`PIPE-29`, `SEAM-16`; `CLAUDE.md`, "Scope a result narrowly, a defect widely") | `executeAsync` in `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt` |
-| a transport | cancellation reaching the native client; `close()` only what the SDK built (`CLAUDE.md`, "Architecture — Big Picture"); tests on `mockwebserver3` | `close` in `sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt` |
+| a transport | `references/deciding-once.md#native-defaults-pinned`, `references/deciding-once.md#shared-transport-logic-in-core`, `references/design-rules.md#failures-surface-as-the-declared-type`; cancellation reaching the native client, `close()` only what the SDK built (`CLAUDE.md`) | `close` in `sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt` |
 | a pipeline step | its `Stage`, one step per pillar stage (`docs/pipelines.md`) | `SetDateStep` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/SetDateStep.kt` |
 | an SPI or a `ServiceLoader` provider | how `Io.provider` discovers one (`CLAUDE.md`); `java-sdk-changing-the-public-api` | `OkioIoProviderLoader` in `sdk-io-okio3/src/main/kotlin/org/dexpace/sdk/io/OkioIoProviderLoader.kt` |
 | I/O | the `io` contracts, and no concrete I/O library in `sdk-core` (`CLAUDE.md`; `docs/io.md`) | `BufferedSource` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/io/BufferedSource.kt` |
-| a credential, or a header that may carry a secret | redacted in every string form and log line (`AUTH-8`, `OBS-18` in `docs/product-spec.md`) | `toString` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BearerToken.kt` |
-| a dependency, module or JVM target | `CLAUDE.md`'s conventions on dependencies, JVM targets and publishing; versions in `gradle/libs.versions.toml` | `sdk-transport-jdkhttp/build.gradle.kts` |
-| a source file | the MIT header, which nothing checks (`CLAUDE.md`) | `sdk-core/src/main/kotlin/org/dexpace/sdk/core/generics/Builder.kt` |
+| a credential, or a header that may carry a secret | redacted in every string form and log line (`references/design-rules.md#secrets-leave-only-through-a-redactor`, `references/design-rules.md#credentials-stay-with-the-seed-origin`) | `toString` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BearerToken.kt` |
+| a dependency, module or JVM target | `CLAUDE.md`'s conventions; versions in `gradle/libs.versions.toml` | `sdk-transport-jdkhttp/build.gradle.kts` |
 
-Before changing code in a layer an open decision may retire, read that issue: follow its recorded
-reasoning or say why the change departs from it, and never settle the decision as a side effect. This
-widens to such a layer what `CLAUDE.md`'s "Commits & pull requests" asks of a line a change is
-forced onto. `gh issue list -R dexpace/java-sdk --state open --limit 1000 --search 'Decision in:title'`
-lists them.
+Before changing a layer an open decision may retire, read that issue: follow its recorded reasoning
+or say why the change departs, and never settle the decision as a side effect.
+`gh issue list -R dexpace/java-sdk --state open --limit 1000 --search 'Decision in:title'` lists them.
 
 ## Already checked
 
 Leave formatting, explicit API, warnings, binary compatibility and the coverage floor to
 `./gradlew build`, the style rules it loosens or leaves off to `java-sdk-checking-style`, and proving a
 design right to `java-sdk-verifying-changes`.
+
+## References
+
+- `references/design-rules.md`: builder settings, charsets, path segments, foreign values and numbers;
+  transport failures and body writes; closing responses, views and delegates; reading sources and
+  one-shot bodies; a Java implementation's null; failures raised while handling one; interrupts and
+  cancellation; limits on remote input; credentials and redaction; declarations without a caller.
+- `references/deciding-once.md`: policies and constants, merged log keys, what the model rejects,
+  native-client defaults, shared transport logic and redirect safety, each decided once.

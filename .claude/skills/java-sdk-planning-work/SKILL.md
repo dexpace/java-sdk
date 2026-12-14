@@ -26,7 +26,9 @@ logical change, and a large one is reviewed slice by slice. The rules are in
   searched again before the build
   (`references/large-changes.md#re-search-the-tracker-before-the-build`). It names by ID each
   requirement its change touches, with the amendment for each one whose behaviour it changes
-  (`CLAUDE.md`'s "The spec is in charge"), and its code follows `java-sdk-designing-code`.
+  (`CLAUDE.md`'s "The spec is in charge"), and its code decides each fact once
+  (`.claude/skills/java-sdk-designing-code/references/deciding-once.md#decide-each-policy-once`,
+  `.claude/skills/java-sdk-designing-code/references/deciding-once.md#shared-transport-logic-in-core`).
 - **Handing work on** points at the design and caps every count
   (`references/large-changes.md#handoff-points-at-the-design`); a changed decision changes every
   record of it (`references/large-changes.md#changed-decision-updates-every-record`).
