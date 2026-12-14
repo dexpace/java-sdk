@@ -83,8 +83,9 @@ LITERAL_OR_COMMENT = re.compile(
 # A type parameter list, a bound in it nesting one more: <T>, <T : Comparable<T>>.
 TYPE_PARAMETERS = r"<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>"
 # The keywords a Kotlin declaration opens with; a modifier before one (data, sealed, enum, fun
-# before interface, companion, const) leaves the name after it where it was.
-DECLARING = r"\b(?:fun|class|interface|object|val|var|typealias)\s+"
+# before interface, companion, const) leaves the name after it where it was. The class of a class
+# literal, Foo::class, opens none.
+DECLARING = r"(?<!::)\b(?:fun|class|interface|object|val|var|typealias)\s+"
 # What may stand between such a keyword and the name: a type parameter list, then a receiver of
 # dotted segments, each with its own type arguments and a ? for a nullable one: <T> List<T>.name.
 BEFORE_NAME = rf"(?:{TYPE_PARAMETERS}\s*)?(?:\w+(?:{TYPE_PARAMETERS})?\??\.)*"

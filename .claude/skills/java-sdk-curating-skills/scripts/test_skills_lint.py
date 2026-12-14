@@ -621,6 +621,8 @@ class LintTest(unittest.TestCase):
             ("enum class E { ALPHA, BETA }", "BETA", True),
             ("val x = foo()", "foo", False),
             ("class FooBar", "Foo", False),
+            # A class literal opens no declaration.
+            ("val pair = Foo::class to bar", "to", False),
             # A bounded type parameter, a generic or nullable receiver, a constructor property.
             ("fun <T : Comparable<T>> List<T>.top(): T", "top", True),
             ("val String?.size: Int get() = 0", "size", True),
