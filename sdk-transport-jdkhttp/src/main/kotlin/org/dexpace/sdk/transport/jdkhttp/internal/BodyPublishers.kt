@@ -9,11 +9,13 @@ package org.dexpace.sdk.transport.jdkhttp.internal
 
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
+import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.io.UncheckedIOException
@@ -33,22 +35,23 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * bridge between the two; the adapter picks one of two strategies based on the declared
  * `contentLength()`:
  *
- *  - **Eager path (`0 ≤ contentLength ≤ 64 KiB`)** — drain the body into an in-memory
- *    [org.dexpace.sdk.core.io.Buffer] via the active [Io.provider], snapshot to a `ByteArray`,
- *    hand to `BodyPublishers.ofByteArray`. The JDK reads the array deterministically; no extra
- *    threads, no piped-stream coordination. Eager buffering is acceptable up to 64 KiB
- *    because the body would have to be materialised in the publisher anyway and small
- *    bodies do not benefit from streaming.
+ *  - **Eager path (`0 ≤ contentLength ≤ 64 KiB`)** — drain the body, before dispatch, into an
+ *    in-memory copy of exactly its declared length and hand that to `BodyPublishers.ofByteArray`,
+ *    which replays the copy on every subscription. The JDK reads the array deterministically; no
+ *    extra threads, no piped-stream coordination. A body that writes more or fewer bytes than it
+ *    declared fails here with an [IOException], so the copy never exceeds 64 KiB and a mis-framed
+ *    request is never sent. Eager buffering is acceptable up to 64 KiB because the body would have
+ *    to be materialised in the publisher anyway and small bodies do not benefit from streaming.
  *
  *  - **Streaming path (`contentLength > 64 KiB` or `-1L` (unknown))** — return a
- *    `BodyPublishers.ofInputStream` whose supplier creates a **fresh**
- *    [PipedOutputStream] / [PipedInputStream] pair and a **fresh** writer task on every
- *    invocation. A daemon writer thread drains `body.writeTo(...)` into the OutputStream;
- *    the publisher reads from the InputStream. The body is never buffered whole. A known
- *    length is declared to the JDK (`BodyPublishers.fromPublisher(publisher, length)`) so the
- *    request is framed with `Content-Length`; only an unknown length is sent chunked (HTTP/1.1).
- *    See "Per-subscription pipes and one-shot bodies" below for why the pipe and writer are
- *    created lazily, per-subscription, rather than once.
+ *    `BodyPublishers.ofInputStream` whose supplier creates a [PipedOutputStream] /
+ *    [PipedInputStream] pair and a writer task for the subscription: a daemon writer thread drains
+ *    `body.writeTo(...)` into the OutputStream while the publisher reads from the InputStream, so
+ *    the body is never buffered whole. A replayable body gets a fresh pipe and writer on every
+ *    subscription; a one-shot body only on the first (see "Per-subscription pipes and one-shot
+ *    bodies" below). A known length is declared to the JDK (`BodyPublishers.fromPublisher(publisher,
+ *    length)`) so the request is framed with `Content-Length`; only an unknown length is sent
+ *    chunked (HTTP/1.1).
  *
  * The 64 KiB threshold matches the spec; not exposed via the builder. Justification: the
  * pipe coordination overhead measurably exceeds the buffer cost below this size, and
@@ -61,7 +64,7 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * `ProxyAuthenticator` this transport installs, and HTTP/2 `GOAWAY` replays. A supplier that
  * returned one shared, already-draining stream would hand the second subscription an exhausted
  * pipe, so the authenticated retry would carry a truncated or empty body. The supplier therefore
- * constructs a new pipe + writer each time.
+ * never reuses a pipe or writer across subscriptions.
  *
  * A **replayable** body produces the same bytes on every `writeTo`, so each subscription streams
  * the full body straight from the source — no buffering, any number of resends.
@@ -75,11 +78,15 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  *
  * ## Write failures
  *
- * A body whose `writeTo` throws part-way must fail the send, never complete it truncated. The
- * writer records its failure **before** closing the pipe, and the subscription stream turns the
- * resulting end-of-stream into an [java.io.UncheckedIOException] carrying the cause. The exception must be unchecked: the JDK 11 `ofInputStream` reader swallows
- * a checked `IOException` from `read` as a silent end-of-stream, which would let a truncated body
- * complete as if whole. See [SubscriptionInputStream].
+ * A body whose `writeTo` throws part-way must fail the send, never complete it truncated. Only the
+ * writer task can end the pipe: the body writes through a view of it that a close merely flushes
+ * (so a body that closes its own sink, then fails, cannot end the pipe early), and the writer
+ * records any failure **before** it closes the pipe. The subscription stream then turns the
+ * resulting end-of-stream into an [UncheckedIOException] carrying the cause. The exception must be
+ * unchecked: the JDK 11 `ofInputStream` reader swallows a checked `IOException` from `read` as a
+ * silent end-of-stream, which would let a truncated body complete as if whole. A known-length body
+ * that writes fewer bytes than it declared is failed by the JDK's own length check; one that writes
+ * more is stopped by the writer at the declared length. See [SubscriptionInputStream].
  *
  * ## Writer thread lifecycle
  *
@@ -87,11 +94,12 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * stranded writers without an explicit close hook. Threads are named
  * `dexpace-jdkhttp-body-writer` so they are identifiable in thread dumps.
  *
- * A subscription that is acquired but never drained (connect failure, cancellation before
- * the body is sent) would otherwise strand its writer thread blocked in
- * `PipedOutputStream.write`. The returned [PipedInputStream] is wrapped so that closing it
- * — which the JDK does when it abandons a subscription — cancels the writer [Future] and
- * closes the pipe's output end, unblocking the stuck writer.
+ * A writer whose subscription stops reading would stay blocked in `PipedOutputStream.write`. The
+ * returned [PipedInputStream] is therefore wrapped so that closing it cancels the writer [Future]
+ * and closes the pipe's output end, unblocking the stuck writer. That kill switch runs only when
+ * the stream is closed: the JDK 11 `ofInputStream` reader closes it at end-of-stream, but not when
+ * the JDK cancels the subscription part-way (an early response, a connection reset), so such a
+ * writer can still be stranded (tracked in #328).
  *
  * ## Thread-safety
  *
@@ -142,22 +150,41 @@ internal object BodyPublishers {
         }
         val length = body.contentLength()
         return if (length in 0L..EAGER_THRESHOLD_BYTES) {
-            eagerPublisher(body)
+            eagerPublisher(body, length)
         } else {
             streamingPublisher(body, length)
         }
     }
 
     /**
-     * Drains [body] into a fresh in-memory [org.dexpace.sdk.core.io.Buffer] obtained from the
-     * active [Io.provider], snapshots to a byte array, and wraps in
-     * [HttpRequest.BodyPublishers.ofByteArray]. The buffer is discarded after snapshot — its
-     * memory is released when the array is handed off.
+     * Drains [body] into an in-memory copy of its declared [length] (`0..64 KiB`) through the
+     * active [Io.provider], and wraps the copy in [HttpRequest.BodyPublishers.ofByteArray], which
+     * replays it on every subscription (a one-shot body included: its single `writeTo` has already
+     * happened here).
+     *
+     * The drain is bounded by [length]: a body that writes more than it declared fails as soon as
+     * the overrun reaches the copy, rather than being buffered without limit, and one that writes
+     * fewer fails once it finishes. Either way the mismatch surfaces here, before dispatch, as an
+     * [IOException], so `ofByteArray` never re-frames the request with a length the body did not
+     * declare. This matches the streaming path and the OkHttp transport, which also reject a body
+     * whose size differs from its declared length.
      */
-    private fun eagerPublisher(body: SdkRequestBody): HttpRequest.BodyPublisher {
-        val buffer = Io.provider.buffer()
-        body.writeTo(buffer)
-        return HttpRequest.BodyPublishers.ofByteArray(buffer.snapshot())
+    private fun eagerPublisher(
+        body: SdkRequestBody,
+        length: Long,
+    ): HttpRequest.BodyPublisher {
+        val copy = ByteArrayOutputStream(length.toInt())
+        val target = BodyOutputStream(copy, length)
+        val sink = Io.provider.sink(target)
+        body.writeTo(sink)
+        // Pushes the sink's buffered tail into the copy; a no-op if the body already closed it.
+        sink.close()
+        if (target.bytesWritten != length) {
+            throw IOException(
+                "request body wrote ${target.bytesWritten} bytes, fewer than its declared length of $length bytes",
+            )
+        }
+        return HttpRequest.BodyPublishers.ofByteArray(copy.toByteArray())
     }
 
     /**
@@ -183,7 +210,9 @@ internal object BodyPublishers {
      * **Length.** `ofInputStream` always reports an unknown length, which the JDK frames as chunked.
      * A known [length] is therefore re-declared via [HttpRequest.BodyPublishers.fromPublisher], so
      * the request carries `Content-Length` and the JDK fails the send if the body produces fewer
-     * or more bytes than it declared.
+     * bytes than it declared. A body that produces more is stopped by its writer at [length] (see
+     * [BodyOutputStream]) before the JDK sees the excess, so the writer fails the send itself
+     * rather than being left blocked on a pipe the JDK stopped reading.
      */
     private fun streamingPublisher(
         body: SdkRequestBody,
@@ -191,14 +220,14 @@ internal object BodyPublishers {
     ): HttpRequest.BodyPublisher {
         val publisher =
             if (body.isReplayable()) {
-                HttpRequest.BodyPublishers.ofInputStream { newSubscriptionStream(body) }
+                HttpRequest.BodyPublishers.ofInputStream { newSubscriptionStream(body, length) }
             } else {
                 // Created once per publisher and captured by the supplier: admits exactly the
                 // first subscription to stream the one-shot body.
                 val firstSubscription = AtomicBoolean(true)
                 HttpRequest.BodyPublishers.ofInputStream {
                     if (firstSubscription.compareAndSet(true, false)) {
-                        newSubscriptionStream(body)
+                        newSubscriptionStream(body, length)
                     } else {
                         log.atVerbose()
                             .event("transport.jdkhttp.body.oneshot.resend")
@@ -213,40 +242,48 @@ internal object BodyPublishers {
     }
 
     /**
-     * Test seam: opens a single streaming subscription's InputStream directly, bypassing the
-     * `ofInputStream` publisher's own reader thread so a test can hold the stream un-drained and
-     * close it, or read it to its end. Each call drives [body]'s `writeTo` once, so a one-shot
+     * Test seam: opens a single streaming subscription's InputStream directly — the stream the
+     * `ofInputStream` supplier would hand the JDK — so a test can read it on a thread of its choosing,
+     * hold it un-drained and close it, or read it to its end. The body's own `contentLength()` bounds
+     * the writer, as on the production path. Each call drives [body]'s `writeTo` once, so a one-shot
      * [body] supports a single call — the same once-only use the production path enforces.
      */
     @JvmSynthetic
-    internal fun openSubscriptionStreamForTest(body: SdkRequestBody): InputStream = newSubscriptionStream(body)
+    internal fun openSubscriptionStreamForTest(body: SdkRequestBody): InputStream =
+        newSubscriptionStream(body, body.contentLength())
 
     /**
      * Builds one subscription's InputStream: a fresh pipe pair plus a writer task draining
-     * [body] into it. Returns the read end wrapped in a [SubscriptionInputStream].
+     * [body] into it, bounded by its declared [length] (negative when unknown). Returns the read end
+     * wrapped in a [SubscriptionInputStream].
      *
-     * The writer records any failure **before** closing the pipe (the `finally` below), so by the
-     * time the reader can observe end-of-stream the failure is visible to it and the send fails
-     * rather than completing a truncated body. A clean close happens only after the whole body has
-     * been written and flushed. Thread interruption in the writer is honoured per the repo
-     * convention: the flag is restored before the task exits.
+     * Only the writer task closes the real pipe, in its `finally`, after it has recorded any failure.
+     * The body writes through a [BodyOutputStream] view of the pipe whose `close()` only flushes, so
+     * a body that closes its sink — directly, through `sink.outputStream()`, or via a library that
+     * closes its target — cannot end the pipe before its own failure is recorded. The pipe therefore
+     * ends cleanly only after `writeTo` and the closing of the sink have both completed, and any
+     * failure is visible to the reader before it can observe end-of-stream. Thread interruption in
+     * the writer is honoured per the repo convention: the flag is restored before the task exits.
      */
-    private fun newSubscriptionStream(body: SdkRequestBody): InputStream {
+    private fun newSubscriptionStream(
+        body: SdkRequestBody,
+        length: Long,
+    ): InputStream {
         val pipeIn = PipedInputStream(PIPE_BUFFER_BYTES)
         val pipeOut = PipedOutputStream(pipeIn)
         val writerFailure = AtomicReference<Throwable?>()
         val task =
             Runnable {
                 try {
-                    val sink = Io.provider.sink(pipeOut)
+                    val sink = Io.provider.sink(BodyOutputStream(pipeOut, length))
                     body.writeTo(sink)
-                    // Push the buffered tail through while a failure can still be recorded. The
-                    // sink owns nothing but pipeOut, which the finally block closes.
-                    sink.flush()
+                    // Pushes the sink's buffered tail into the pipe while a failure can still be
+                    // recorded; a no-op if the body already closed the sink. Never closes the pipe.
+                    sink.close()
                 } catch (t: Throwable) {
                     writerFailure.set(t)
                     if (t is InterruptedIOException || t is InterruptedException) {
-                        // e.g. the writer Future was cancelled when the subscription was abandoned.
+                        // e.g. the writer Future was cancelled when the subscription stream was closed.
                         Thread.currentThread().interrupt()
                     }
                     logWriterFailure(t)
@@ -256,6 +293,63 @@ internal object BodyPublishers {
             }
         val writer: Future<*> = bodyWriterExecutor.submit(task)
         return SubscriptionInputStream(pipeIn, pipeOut, writer, writerFailure)
+    }
+
+    /**
+     * The stream an SDK body's sink writes into: forwards every byte to [target] but never closes
+     * it, and holds the body to its [declaredLength].
+     *
+     * **Close shield.** `close()` only flushes [target]. The owner of [target] closes it — the
+     * streaming writer task in its `finally`, after recording any failure — so a body that closes its
+     * own sink cannot end the request body behind the writer's back.
+     *
+     * **Length bound.** When [declaredLength] is known (`>= 0`), a write that would take the running
+     * total past it is rejected with an [IOException] before any of its bytes reach [target], and
+     * every write after it is rejected too. Neither the eager copy nor the JDK ever sees more bytes
+     * than the body declared.
+     *
+     * Used from a single thread (the writer task, or the caller on the eager path).
+     */
+    private class BodyOutputStream(
+        private val target: OutputStream,
+        private val declaredLength: Long,
+    ) : OutputStream() {
+        /** Bytes forwarded to [target] so far. */
+        var bytesWritten: Long = 0L
+            private set
+
+        private var overrun = false
+
+        override fun write(b: Int) {
+            reserve(1)
+            target.write(b)
+            bytesWritten++
+        }
+
+        override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ) {
+            reserve(len)
+            target.write(b, off, len)
+            bytesWritten += len
+        }
+
+        override fun flush() {
+            target.flush()
+        }
+
+        override fun close() {
+            target.flush()
+        }
+
+        private fun reserve(byteCount: Int) {
+            if (declaredLength >= 0L && (overrun || bytesWritten + byteCount > declaredLength)) {
+                overrun = true
+                throw IOException("request body wrote more than its declared length of $declaredLength bytes")
+            }
+        }
     }
 
     /**
@@ -274,13 +368,12 @@ internal object BodyPublishers {
             len: Int,
         ): Int = throw resendError()
 
-        private fun resendError(): UncheckedIOException =
-            UncheckedIOException(
-                IOException(
-                    "one-shot request body cannot be re-sent (the JDK transport attempted an internal " +
-                        "resend, e.g. proxy-auth retry or HTTP/2 GOAWAY replay); supply a replayable body",
-                ),
-            )
+        private fun resendError(): UncheckedIOException {
+            val message =
+                "one-shot request body cannot be re-sent (the JDK transport attempted an internal " +
+                    "resend, e.g. proxy-auth retry or HTTP/2 GOAWAY replay); supply a replayable body"
+            return UncheckedIOException(message, IOException(message))
+        }
     }
 
     private fun logWriterFailure(t: Throwable) {
@@ -310,10 +403,12 @@ internal object BodyPublishers {
      * an unchecked exception escapes that catch and fails the send.
      *
      * **Teardown.** Closing the read end also cancels the writer [Future] and closes the
-     * [PipedOutputStream] write end. Without this, a JDK subscription that is acquired and then
-     * abandoned (connect failure, cancellation before the body is sent) would leave the writer
-     * thread blocked indefinitely in `PipedOutputStream.write`, pinning the writer thread and the
-     * body's resources. `close()` is idempotent: the JDK may close the supplied stream more than once.
+     * [PipedOutputStream] write end, so a writer blocked in `PipedOutputStream.write` is released
+     * instead of pinning its thread and the body's resources. This kill switch runs only when the
+     * stream is closed — by the JDK 11 `ofInputStream` reader at end-of-stream, or by a test. A
+     * subscription the JDK cancels part-way without closing the stream (an early response, a
+     * connection reset) does not reach it, so that writer can still be stranded (tracked in #328).
+     * `close()` is idempotent: the stream may be closed more than once.
      */
     private class SubscriptionInputStream(
         private val pipeIn: PipedInputStream,
@@ -332,9 +427,8 @@ internal object BodyPublishers {
         private fun checkEndOfStream(n: Int): Int {
             if (n == -1) {
                 writerFailure.get()?.let { cause ->
-                    throw UncheckedIOException(
-                        IOException("request body write failed; the body was not sent in full", cause),
-                    )
+                    val message = "request body write failed; the body was not sent in full"
+                    throw UncheckedIOException(message, IOException(message, cause))
                 }
             }
             return n

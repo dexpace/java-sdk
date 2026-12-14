@@ -25,8 +25,9 @@ import java.util.Locale
  *  - `Connection` — JDK 11+ rejects manual values (see `jdk.httpclient.allowRestrictedHeaders`
  *    if a consumer truly needs to override this, but the SDK does not).
  *  - `Content-Length` — derived by the JDK from the body publisher's `contentLength()`, which
- *    [BodyPublishers] sets to the SDK body's declared length whenever it is known; only a body of
- *    unknown length goes out without one (chunked on HTTP/1.1).
+ *    [BodyPublishers] sets to the SDK body's declared length whenever it is known (a body that
+ *    writes a different number of bytes fails the send rather than going out mis-framed); only a
+ *    body of unknown length goes out without one (chunked on HTTP/1.1).
  *  - `Expect` — the JDK drives `100-continue` itself; a manual `Expect: 100-continue` is rejected.
  *  - `Host` — always populated from the request URL.
  *  - `Upgrade` — protocol-upgrade negotiation is owned by the client, not the caller.
