@@ -196,7 +196,8 @@ below records where each scheme's design was sourced from:
 ### Serialization
 
 `sdk-core/serde/` holds the abstractions (`Serializer`/`Deserializer`/`Serde`, plus the
-`Tristate<T>` sealed type), and `sdk-serde-jackson` is the concrete adapter. Reference SDKs:
+`Tristate<T>` sealed type and the `OpenEnum<K, V>` forward-compatible enum base), and
+`sdk-serde-jackson` is the concrete adapter. Reference SDKs:
 
 - **Expedia**: hardcoded Jackson Kotlin module. Mapper is consumer-supplied. Polymorphism via `@JsonSubTypes`. Forces every consumer to ship Jackson.
 - **Square**: Jackson + Jdk8Module + JavaTimeModule + custom `DateTimeDeserializer`. **`FAIL_ON_UNKNOWN_PROPERTIES=false` + `WRITE_DATES_AS_TIMESTAMPS=false`** — the de-facto-correct SDK defaults. `ObjectMappers.java:21-22`.
@@ -208,7 +209,8 @@ below records where each scheme's design was sourced from:
 1. `Serde`/`Serializer`/`Deserializer` stay in `sdk-core` with **no Jackson dependency**.
 2. `sdk-serde-jackson` ships the adapter: Kotlin + JSR-310 + Jdk8 modules, `FAIL_ON_UNKNOWN_PROPERTIES` and `WRITE_DATES_AS_TIMESTAMPS` both disabled (Square's two flags). A `sdk-serde-kotlinx` is still optional/later.
 3. `Tristate<T>` is defined in `sdk-core/serde` (`Absent`, `Present<T>(value)`, `Null`); `sdk-serde-jackson`'s `TristateModule` maps it to Jackson's missing-field / null / present distinction for PATCH semantics.
-4. **`oneOf` deserialization** is still open — codegen will drive it. The rule stands: prefer discriminator-driven; fall back to ordered candidate probing only with explicit hints; fail loudly on ambiguity. Airbyte's `OneOfDeserializer.java:104-107` silently picks first match by default — a real data-corruption risk.
+4. `OpenEnum<K, V>` is defined in `sdk-core/serde`: a forward-compatible enum over a plain `String` with a closed `Known` enum and a `Value` enum adding an `UNKNOWN` sentinel (see *Forward-compatible enums* under [What to Copy When Building It](#what-to-copy-when-building-it)). `sdk-serde-jackson`'s `OpenEnumModule` encodes it as the raw string, decodes any string, and rejects non-string tokens.
+5. **`oneOf` deserialization** is still open — codegen will drive it. The rule stands: prefer discriminator-driven; fall back to ordered candidate probing only with explicit hints; fail loudly on ambiguity. Airbyte's `OneOfDeserializer.java:104-107` silently picks first match by default — a real data-corruption risk.
 
 ### Error Model
 
@@ -332,7 +334,7 @@ adapters where noted):
 - **`HttpClient.close()` / lifecycle.** `AutoCloseable` on both SPIs and both transports; SDK-managed clients close, BYO clients don't. [`client/`]
 - **Idempotency-key step.** Auto-injects `Idempotency-Key: UUID.randomUUID()` for `POST`/`PUT`/`PATCH`; caller-set header wins; pluggable key strategy. [`pipeline/step/IdempotencyKeyStep.kt`]
 - **Auth.** `Credential` family + RFC 7235 challenge parsing + Basic/Digest/Composite `ChallengeHandler`s + `AuthStep` pillar. [`auth/`, `http/pipeline/steps/`]
-- **`sdk-serde-jackson` adapter.** Kotlin + JSR-310 + Jdk8 modules; `FAIL_ON_UNKNOWN_PROPERTIES` and `WRITE_DATES_AS_TIMESTAMPS` disabled; `Tristate<T>` via `TristateModule`.
+- **`sdk-serde-jackson` adapter.** Kotlin + JSR-310 + Jdk8 modules; `FAIL_ON_UNKNOWN_PROPERTIES` and `WRITE_DATES_AS_TIMESTAMPS` disabled; `Tristate<T>` via `TristateModule`; `OpenEnum` via `OpenEnumModule`.
 - **Pagination primitives.** `Paginator<T>` + `Page<T>` + `PaginationStrategy` (cursor / page-number / link-header) with a `maxPages` cap; `PagedIterable` wrapper.
 - **Client identity header.** `ClientIdentityStep` building the `dexpace-sdk/<ver> jvm/<javaver>` token line.
 - **Tracer event vocabulary + metrics seam.** `HttpTracer` with named retry/request/response events; `Meter`/`LongCounter`/`DoubleHistogram` separate from tracing.
@@ -407,7 +409,7 @@ From **Square** (Fern's Java output):
 - **Suppliers.memoize for lazy sub-client init.** Verbatim, 10 lines, Java 8.
 - **Raw/Cooked client split.** `*Client` returns `T`, `Raw*Client` returns `Response<T>` (body + headers). Single `withRawResponse()` accessor for crossing the boundary. (We have our own `Response` already; raw clients return it, cooked clients call `.body()`.)
 - **Async client mirror.** Optional. Generated as `Async*Client` returning `CompletableFuture<T>`, delegating to our `sdk-async-coroutines`-style adapter under the hood.
-- **Forward-compatible enums.** Square's `enable-forward-compatible-enums: true` setting emits an `UNKNOWN` sentinel rather than throwing on unrecognized enum values. Adopt by default; SDK releases shouldn't break on server-side enum additions.
+- **Forward-compatible enums.** Square's `enable-forward-compatible-enums: true` setting emits an `UNKNOWN` sentinel rather than throwing on unrecognized enum values. Adopted by default, in openai-java's two-enum shape rather than a bare sentinel: the runtime base `OpenEnum<K, V>` (`sdk-core/serde`) wraps a plain `String`, pairs a closed `Known` enum (an exhaustiveness-checked Kotlin `when` or Java 14+ `switch` expression on the happy path) with a `Value` enum that adds a lint-clean `UNKNOWN` sentinel, never throws on decode, keeps the raw string so an unknown value round-trips, and throws from `known()` only when a caller demands a recognized variant. `OpenEnumModule` wires it into the default Jackson mapper. Codegen still has to emit the per-enum subclasses.
 
 From **Airbyte** (Speakeasy's Java output):
 
@@ -462,7 +464,7 @@ exceptions land first; codegen can target them):
 
 1. **Week 1-2.** `sdk-codegen` module skeleton. swagger-parser integration. Define internal IR (`Spec`, `Operation`, `Model`, `Enum`, `OneOf`, `Param`). Initial OpenAPI 3.x → IR mapping.
 2. **Week 3-4.** Spec preprocessor pipeline (`$ref` resolution, `allOf` flatten, inline-schema naming). Golden-file tests against fixture specs.
-3. **Week 5-6.** KotlinPoet emission for: models (immutable + Builder + `@JsonDeserialize`), enums (forward-compatible with `UNKNOWN`), per-operation `*Params` classes, per-status exception classes.
+3. **Week 5-6.** KotlinPoet emission for: models (immutable + Builder + `@JsonDeserialize`), enums (`OpenEnum` subclasses: `Known` + `Value` with `UNKNOWN`), per-operation `*Params` classes, per-status exception classes.
 4. **Week 7-8.** Operation emission: `*Operation` classes implementing operation traits; sync + async (`Async*Client`) clients; `Raw*Client` and cooked variant.
 5. **Week 9-10.** Gradle plugin packaging; Integration SPI for consumer customization (preprocessor + IR-processor + named-section hooks).
 6. **Week 11-12.** Round-trip a non-trivial fixture spec (oneOf + allOf + discriminator + recursive ref + multipart + binary + readOnly/writeOnly split). Compile output. Run JVM smoke tests against MockWebServer.

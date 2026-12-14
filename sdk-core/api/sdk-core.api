@@ -2824,6 +2824,22 @@ public final class org/dexpace/sdk/core/serde/Deserializer$DefaultImpls {
 	public static fun deserialize (Lorg/dexpace/sdk/core/serde/Deserializer;[BLorg/dexpace/sdk/core/serde/TypeRef;)Ljava/lang/Object;
 }
 
+public abstract class org/dexpace/sdk/core/serde/OpenEnum {
+	protected fun <init> (Ljava/lang/String;Lorg/dexpace/sdk/core/serde/OpenEnum$Descriptor;)V
+	public final fun equals (Ljava/lang/Object;)Z
+	public final fun getRawValue ()Ljava/lang/String;
+	public final fun hashCode ()I
+	public final fun isUnknown ()Z
+	public final fun known ()Ljava/lang/Enum;
+	public final fun knownOrNull ()Ljava/lang/Enum;
+	public final fun toString ()Ljava/lang/String;
+	public final fun value ()Ljava/lang/Enum;
+}
+
+public final class org/dexpace/sdk/core/serde/OpenEnum$Descriptor {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/lang/Enum;Ljava/util/function/Function;)V
+}
+
 public abstract interface class org/dexpace/sdk/core/serde/Serde {
 	public abstract fun contentType ()Lorg/dexpace/sdk/core/http/common/MediaType;
 	public abstract fun getDeserializer ()Lorg/dexpace/sdk/core/serde/Deserializer;
