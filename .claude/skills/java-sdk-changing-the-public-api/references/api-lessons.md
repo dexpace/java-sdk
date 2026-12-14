@@ -23,15 +23,15 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
 
 - **Rule.** A line an `*/api/*.api` diff removes loses a signature unless its class adds back one
   of the same name and descriptor that only drops `final` or `abstract`, widens `protected` to
-  `public` or adds supertypes to its header, or a supertype still implements it. Synthetic lines:
-  `references/api-lessons.md#added-parameter-moves-default-stub`.
-- **Why.** #208 removed `HttpPipeline`'s header to add a supertype, "an additive public-supertype
-  change"; #161 dropped `ConfigurationBuilder.build`'s `final`; #189 removed overrides
-  `RequestBody` and `Enum` still implement.
+  `public` or adds supertypes to its header, or, bar a constructor, a supertype still implements
+  it. Synthetic lines: `references/api-lessons.md#added-parameter-moves-default-stub`.
+- **Why.** #208 removed `HttpPipeline`'s header for "an additive public-supertype change"; #161
+  dropped `ConfigurationBuilder.build`'s `final`; #189 removed overrides `RequestBody` and `Enum`
+  still implement.
 - **Probe.** `git diff -U99999 origin/main...HEAD -- '*/api/*.api' | awk 'function m(x){gsub(/(final|abstract)[ ]/,"",x);sub(/protected/,"public",x);sub(/([ ]:.*)?[ ][{]$/,"",x);return(x)}function s(h){if(h!~":")return(",");sub(/.*:./,"",h);sub(/.[{]$/,"",h);gsub(/,./,",",h);return(","h",")}function ok(l,n,q,x){if(n~"final[ ]"&&l!~"final[ ]"||n~"abstract[ ]"&&l!~"abstract[ ]"||n~"protected"&&l!~"protected")return(0);for(q=split(s(l),x,",");q>0;q--)if(x[q]!=""&&!index(s(n),","x[q]","))return(0);return(1)}function up(c,l,q,x){if(l~"<init>")return(0);if(l!~"static"&&l~"fun.(toString.[(][)]Ljava/lang/String;|hashCode.[(][)]I|equals.[(]Ljava/lang/Object;[)]Z)$")return(1);gsub(/(final|abstract)[ ]/,"",l);for(q=split(s(h[c]),x,",");q>0;q--)if(x[q]!=""&&(x[q],l)in d)return(1);return(0)}/^(diff|index|new|deleted|---[ ]|[+][+][+][ ]|@@|\\)/{next}{g=substr($0,1,1);l=substr($0,2)}l~"^[^\t}]"{c=l;sub(/[ ]*(:.*)?[{]$/,"",c);sub(/.*[ ]/,"",c);if(g!="+")o=c;if(g!="-"){w=c;h[c]=l}}g!="-"&&l~"^\t"&&l!~"abstract[ ]"{v=l;sub(/final[ ]/,"",v);d[w,v]=1}g=="-"&&l~"^[^}]"{r[++i]=l;rc[i]=o}g=="+"{a[w,m(l)]=l}END{for(j=1;j<=i;j++){n=a[rc[j],m(r[j])];if((n==""||!ok(r[j],n))&&!up(rc[j],r[j]))print(rc[j]": "r[j])}}'`
   prints each lost signature, less `Object`'s and those a direct supertype in the diff
-  implements, never a constructor's: check the rest by hand. Via
-  `git show -U99999 --format= 3421dc2`, it prints nothing.
+  implements: check the rest by hand. Via
+  `git show -U99999 --format= 3421dc2 -- '*/api/*.api'`, it prints nothing.
 
 ## A parameter added to a published function moves the stub compiled Kotlin callers invoke
 `added-parameter-moves-default-stub`
@@ -96,7 +96,7 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
 
 - **Rule.** A published member taking or returning a `@JvmInline value class` gets a mangled JVM
   name, such as `parse-1jReFK8`, which Java can neither call nor implement. Use a plain final class
-  with value semantics.
+  with value semantics. Until #507 fails the build on one, the Probe's grep holds it.
 - **Why.** #208 demoted `ETag` and `HttpRange` from value classes for this, listing their changed
   member names under Breaking; #264 records `InstrumentationContext`'s members still mangled.
 - **Probe.** `grep -nE ' fun [^ (]+-[A-Za-z0-9_-]{7} \(' */api/*.api` lists each mangled member:
@@ -132,3 +132,68 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
   records `MdcSnapshot.withMdc`, `IdempotencyKeyStep.keyStrategy` and `Tristate.fold` as left.
 - **Probe.** `grep -n 'Lkotlin/jvm/functions/Function[0-9]' */api/*.api` lists each published
   signature taking or returning one.
+
+## Return collections from published types that reject mutation at run time
+`collections-reject-mutation-from-java`
+
+- **Rule.** A `List`, `Set` or `Map` a published type exposes is `Collections.unmodifiableList`,
+  `unmodifiableSet` or `unmodifiableMap` over a copy taken when built or per call (`HTTP-5` and
+  `XCUT-15` in `docs/product-spec.md`). Kotlin's read-only type stops neither a Java caller nor a
+  Kotlin cast, and `toList()`, `toMap()`, `ArrayList(…)` and `asList()` can return a mutable
+  `java.util` collection. Until #506 lands, a change's test downcasts each accessor it adds,
+  expecting `UnsupportedOperationException`.
+- **Why.** #201 dropped the wrappers for Kotlin's read-only types, which fail `HTTP-5`'s
+  downcast-and-mutate check: `Headers.values` (#253), `ServerSentEvent.data` (#304) and
+  `HttpPipeline.steps` (#281) hand out live backing lists, the last letting `set` swap a built
+  pipeline's step.
+- **Probe.** `git grep -n -E 'public val [a-zA-Z]+: (List|Set|Map)<.*= .*(toList\(\)|toMap\(\)|ArrayList\(|asList\(\)|toCollection\()' -- '*/src/main/*'`
+  lists properties built mutable. At `941cb74`, a scratch `sdk-core` test's
+  `(ServerSentEvent(data = listOf("a")).data as MutableList<String>).add("b")` changes the event.
+
+## Declare a library `api` when its types are in the module's ABI, and drop one only tests use
+`dependency-scope-follows-the-abi`
+
+- **Rule.** A library whose types appear in a published module's `api/<module>.api` (parameter,
+  return type or supertype) is declared `api(...)`, not `implementation(...)`, so it reaches
+  consumers' compile classpath; a dependency only tests reach, directly or through code only tests
+  call, is removed. #510 will hold the scopes; until it lands, check each dependency a change
+  touches by hand.
+- **Why.** No module declares an `api(...)` dependency, so a consumer calling
+  `JacksonSerde.from(ObjectMapper)` or `OkHttpTransport.create(OkHttpClient)` fails to compile
+  without declaring the library itself (#273, #457); `sdk-core` ships `kotlin-reflect` for helpers
+  only tests call (#418).
+- **Probe.** `./gradlew :sdk-serde-jackson:generatePomFileForLibraryPublication`, then
+  `grep -rh -A2 --include=pom-default.xml '<artifactId>jackson-module-kotlin' sdk-serde-jackson`
+  prints `<scope>runtime</scope>` while
+  `grep -c fasterxml sdk-serde-jackson/api/sdk-serde-jackson.api` prints 15.
+
+## Give each public value and operation one public name
+`one-public-name`
+
+- **Rule.** A change adds no second public name for a value or operation that has one: no companion
+  constant aliasing a public `object`, no second verb that only calls the first, no adapter
+  function per spelling. Keep one; make the other `internal` or delete it before a release freezes
+  both.
+- **Why.** `Span.NOOP` and `NoopSpan` are one singleton (#373); `HttpPipeline.execute` only calls
+  `send`, and each async adapter exports both spellings, as `sendMono` and `executeMono` (#447).
+- **Probe.** At `941cb74`,
+  `grep -n 'NOOP: Span = NoopSpan' sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/Span.kt`
+  and
+  `grep -n 'fun execute(request: Request): Response = send(request)' sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipeline.kt`
+  each print a line.
+
+## Give Java a short call by the declaration's kind, not a companion helper or an overload pair
+`java-short-form-by-kind`
+
+- **Rule.** For a Java caller's shorter form, an interface gets an overload with a body delegating
+  to the full member, which Java sees as a default method; a class member or top-level function
+  gets one function with a default argument and `@JvmOverloads`. Never add a companion `@JvmStatic`
+  helper taking the receiver, nor, outside an interface, two hand-written functions differing by
+  one argument.
+- **Why.** `Tracer`, `LongCounter` and `DoubleHistogram` carry companion helpers such as
+  `Tracer.startSpan(tracer, name)` (#366); the Reactor and Netty adapters declare each of
+  `executeMono`, `sendMono`, `executeNetty` and `sendNetty` twice, with and without `options`
+  (#434).
+- **Probe.** `grep -n 'Tracer\$Companion' sdk-core/api/sdk-core.api` prints the helper's class;
+  `grep -n 'public fun send(' sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipeline.kt`
+  prints a hand-written pair outside the adapters.

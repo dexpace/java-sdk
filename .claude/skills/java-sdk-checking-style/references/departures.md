@@ -32,11 +32,27 @@ during initial adoption" and saying to "Tighten incrementally".
   cannot suspend. Here no code holds a `synchronized` block or `@Synchronized`: a lock is a
   `ReentrantLock` taken by `withLock` (`CLAUDE.md`, "Conventions (enforced …)"), as `lock` in
   `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/BearerTokenAuthStep.kt` is.
+  #512 will forbid both.
 - **Why.** On JDK 21, the target of `sdk-async-virtualthreads`, a virtual thread blocking inside a
   monitor pins its carrier thread, where one blocking under a `ReentrantLock` unmounts; #6 set the
-  convention for that reason.
+  convention for that reason. #13 replaced the published `RequestRecorder` fixture's
+  `synchronized` with `withLock`.
 - **Probe.** `git grep -nE 'synchronized *[({]|@Synchronized' -- '*.kt'` and
   `git grep -nw synchronized -- '*.java'` find nothing.
+
+## Initialize lazily without a monitor, though rule 3.7 calls `by lazy`'s default safe
+`lazy-without-a-monitor`
+
+- **Rule.** Rule 3.7 calls `by lazy`'s default, `LazyThreadSafetyMode.SYNCHRONIZED`, safe for
+  shared state. That default takes a monitor, as a `synchronized` block does
+  (`references/departures.md#no-synchronized-block`), so code passes `lazy` a mode, `PUBLICATION`
+  where running the initializer twice is harmless or `NONE` inside a single-threaded scope, or else
+  initializes under a `ReentrantLock`. #512 will forbid the default.
+- **Why.** `ccc72c7` moved `DefaultInstrumentationStep`'s metric handles to `PUBLICATION`;
+  `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/BodyPublishers.kt`
+  still builds its writer executor under a default-mode `by lazy` (#478).
+- **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt'` lists each default-mode
+  `by lazy` in main sources, `BodyPublishers.kt`'s among them at `941cb74`.
 
 ## Keep a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks
 `java-8-modules-on-jdk-8`
@@ -44,8 +60,9 @@ during initial adoption" and saying to "Tighten incrementally".
 - **Rule.** Rule kotlin-jvm 8.10 tests on a JDK 21+ toolchain, and a library on each JDK it supports.
   Here each published module but `sdk-transport-jdkhttp` (11) and `sdk-async-virtualthreads` (21)
   compiles Java 8 bytecode on a JDK 8 toolchain that also runs its tests
-  (`CLAUDE.md`, "Conventions (enforced …)"), and CI tests it on no other. A finding asking such a module
-  to compile on 21 or call a newer JDK's API is wrong; one asking to test it on a newer JDK too stands.
+  (`CLAUDE.md`, "Conventions (enforced …)"), and CI tests it on no other. A finding asking such a
+  module to compile on 21 or call a newer JDK's API is wrong; one asking to test it on a newer JDK
+  too stands (#523).
 - **Why.** #6 kept modules on `jvmToolchain(8)` so the compiler refuses Java 9+ APIs and JDK 8
   consumers can load the bytecode.
 - **Probe.** `./gradlew :sdk-io-okio3:test --rerun --info | grep "Starting process 'Gradle Test Executor"`
@@ -73,7 +90,7 @@ during initial adoption" and saying to "Tighten incrementally".
   60 in review.
 - **Why.** `5085d74` set 80 in a file that leaves the guide's value the target (`config/detekt.yml:1-3`).
   A 71-line function planted in `sdk-io-okio3` passes `./gradlew :sdk-io-okio3:detekt`, and one of 90
-  lines fails it.
+  lines fails it. #517 asks for 60.
 - **Probe.** `grep -n -A2 'LongMethod:' config/detekt.yml` prints `threshold: 80`.
 
 ## Hold a generic or swallowing catch to rules 8.3 and 9.4 in review
@@ -84,7 +101,7 @@ during initial adoption" and saying to "Tighten incrementally".
   what it caught, is held to them in review, bar one a requirement in `docs/product-spec.md` asks for,
   such as `PIPE-29`'s failed future or `OBS-15`'s redaction sentinel.
 - **Why.** `5085d74` turned both off in a file that leaves the guide's value the target
-  (`config/detekt.yml:1-3`).
+  (`config/detekt.yml:1-3`). #518 asks to turn both on.
 - **Probe.** `grep -n -A1 -E 'SwallowedException:|TooGenericExceptionCaught:' config/detekt.yml` prints
   `active: false` for both.
 
@@ -96,8 +113,22 @@ during initial adoption" and saying to "Tighten incrementally".
   `config/detekt.yml` keeps them off, so a public class, function or property a change adds without
   KDoc is held to the rule in review.
 - **Why.** `5085d74` kept them off in a file that leaves the guide's value the target
-  (`config/detekt.yml:1-3`).
+  (`config/detekt.yml:1-3`). #519 asks to turn them on.
 - **Probe.** `grep -n -A1 'UndocumentedPublic' config/detekt.yml` prints `active: false` three times.
+
+## Resolve each KDoc link in review, as no Dokka run holds rule 14.9
+`kdoc-links-resolved-in-review`
+
+- **Rule.** Rule 14.9's Enforcement line has Dokka fail on an unresolved `[symbol]` link. No module
+  applies Dokka and the compiler ignores KDoc, so each `[Name]` a change writes, and each left
+  naming a declaration it renames or removes, is resolved in review: `git grep -n -w '<Name>'`
+  finds the declaration the code uses. #509 will fail the build on an unresolved one.
+- **Why.** After the pagination unification, KDoc still linked `[Page]` where `parse` returns
+  `PageInfo` (#205, fixed by #207); the KDoc of `JacksonObjectMappers` links
+  `[lockDownScalarCoercion]`, which nothing declares (#438).
+- **Probe.** `git grep -n -i dokka -- '*.kts' '*.toml'` prints nothing, and
+  `git grep -n -w lockDownScalarCoercion` prints only the KDoc line in
+  `sdk-serde-jackson/src/main/kotlin/org/dexpace/sdk/serde/jackson/JacksonObjectMappers.kt`.
 
 ## Hold a backticked name outside tests to rule 2.4 in review
 `backticked-names-in-review`
@@ -107,7 +138,7 @@ during initial adoption" and saying to "Tighten incrementally".
   detekt's defaults exclude test sources from that rule, so the pattern admits one exactly where rule
   2.4 bars it: a backticked name a change adds outside test sources is held in review.
 - **Why.** `5085d74` set the pattern in a file that leaves the guide's value the target
-  (`config/detekt.yml:1-3`).
+  (`config/detekt.yml:1-3`). #520 asks to restore the default pattern.
 - **Probe.** `grep -n functionPattern config/detekt.yml` prints the backtick case;
   `git grep -nP 'fun \x60' -- '*.kt' ':!*/src/test/*'` finds nothing.
 
@@ -118,7 +149,7 @@ during initial adoption" and saying to "Tighten incrementally".
   backstop that `config/detekt.yml` turns off. ktlint still fails a wildcard import in every module, so
   review adds nothing for it.
 - **Why.** `5085d74` turned the backstop off in a file that leaves the guide's value the target
-  (`config/detekt.yml:1-3`).
+  (`config/detekt.yml:1-3`). #521 asks to turn it on.
 - **Probe.** A wildcard import planted in a throwaway worktree fails `./gradlew :<module>:ktlintCheck`,
   and `grep -n -A1 'WildcardImport:' config/detekt.yml` prints `active: false`.
 
@@ -134,7 +165,8 @@ during initial adoption" and saying to "Tighten incrementally".
   `NestedScopeFunctions` (5.7), `ElseCaseInsteadOfExhaustiveWhen` (8.6) and `ForbiddenMethodCall`
   (9.13, kotlin-jvm 2.6, 6.3, 6.8). A line a change adds is held to them in review.
 - **Why.** `5085d74` applied the detekt plugin, which puts only its untyped `detekt` task in `check`,
-  on detekt's defaults (`build.gradle.kts`, `config/detekt.yml:1-3`).
+  on detekt's defaults (`build.gradle.kts`, `config/detekt.yml:1-3`). #511 and #522 ask
+  for them.
 - **Probe.** A `!!` planted in `sdk-io-okio3` passes `./gradlew :sdk-io-okio3:detekt` and fails
   `./gradlew :sdk-io-okio3:detektMain`;
   `grep -cE 'DataClassShouldBeImmutable|OptionalUnit|BracesOnIfStatements|ForbiddenImport' config/detekt.yml`

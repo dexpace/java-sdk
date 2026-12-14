@@ -16,11 +16,11 @@ repository in places (`references/departures.md`).
 
 1. Check the guide out (`git submodule update --init styleguide`), take the chapters the change calls
    for from the table, and list their rules: `grep -n '^### ' <chapter>`.
-2. Read each listed rule to its **Enforcement** line, as a heading only finds a rule and its body can
-   name lines the heading does not. Hold each line the change adds to it, and to `CLAUDE.md`'s
-   "Conventions (enforced …)", which add rules of their own. Skip what the build holds: a rule whose
-   Enforcement line names a tool is held only if a breach planted at the rule's own limit (a 61-line
-   function for rule 1.5) in a throwaway worktree fails
+2. Read each listed rule to its **Enforcement** line, as its body can name lines its heading does
+   not. Hold each line the change adds to it, and to `CLAUDE.md`'s "Conventions (enforced …)",
+   which add rules of their own. Skip what the build holds: a rule whose Enforcement line names a
+   tool is held only if a breach planted at the rule's own limit (a 61-line function for rule 1.5)
+   in a throwaway worktree fails
    `./gradlew :<module>:compileKotlin :<module>:ktlintCheck :<module>:detekt`. Where it passes, the
    rule is review's.
 3. Where a line looks like a breach, read the rule's exceptions, which are in its body, never its
@@ -51,6 +51,7 @@ issues". A breach a tool could catch is a check to file, by `java-sdk-curating-s
 ## References
 
 - `references/departures.md`: where `CLAUDE.md` and the build depart from the guide or the org's skills,
-  and what holds each: builders and factories, `ReentrantLock`, Java 8 modules on JDK 8, the modules
-  detekt skips, and each detekt rule the build loosens, turns off or runs only with types (function
-  length, generic catches, KDoc, backticked names, the wildcard backstop and the rest).
+  and what holds each: builders and factories, `ReentrantLock` and `lazy` without a monitor, Java 8
+  modules on JDK 8, the modules detekt skips, KDoc links no Dokka run resolves, and each detekt rule
+  the build loosens, turns off or runs only with types (function length, generic catches, KDoc,
+  backticked names, the wildcard backstop and the rest).

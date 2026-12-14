@@ -55,11 +55,12 @@ modules.
 - **Dependencies.** A dependency whose type a published signature names ties consumers to its
   version, and a major bump of it can break them;
   `grep -ohE '(L|[:,] )[a-z0-9_]+(/[a-z0-9_]+)*/' */api/*.api | sed -E 's/^(L|[:,] )//' | sort -u | grep -vE '^(java|javax|kotlin|org/dexpace)/'`
-  lists those packages, a supertype's included. `sdk-core` takes only what `CLAUDE.md`'s
-  "Conventions" allows, bar `kotlin-reflect`, which #418 tracks dropping.
+  lists those packages, a supertype's included.
+  `references/api-lessons.md#dependency-scope-follows-the-abi` holds the scope.
 
 ## References
 
 - `references/api-lessons.md`: breaks the dump shows (lost signatures and how to read a removed
-  line, `$default` stubs, abstract members), breaks it misses (`@Throws`, behaviour), and Java
-  spellings (static members, overloads, builders, value classes, function types).
+  line, `$default` stubs, abstract members), breaks it misses (`@Throws`, behaviour), Java
+  spellings (static members, overloads and short forms, builders, value classes, function types),
+  returned collections, one public name per value or operation, and dependency scopes.
