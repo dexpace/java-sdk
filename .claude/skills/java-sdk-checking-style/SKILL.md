@@ -36,7 +36,7 @@ issues". A breach a tool could catch is a check to file, by `java-sdk-curating-s
 |---|---|
 | any Kotlin | `styleguide/kotlin/README.md`, `styleguide/kotlin/01-formatting-and-tooling.md`, `styleguide/kotlin/02-naming-conventions.md`, `styleguide/kotlin/03-nullability.md`, `styleguide/kotlin/04-variables-and-declarations.md`, `styleguide/kotlin/05-functions.md`, `styleguide/kotlin/07-kotlin-idioms.md`, `styleguide/kotlin/08-error-handling.md`, `styleguide/kotlin/14-documentation.md`, `styleguide/kotlin-jvm/README.md` |
 | a class, object, enum or sealed type | `styleguide/kotlin/06-classes-and-data-modeling.md` |
-| a public declaration, builder or interface | `styleguide/kotlin/10-api-design.md`, `styleguide/kotlin-jvm/01-java-interop.md` |
+| a public or protected declaration, builder or interface | `styleguide/kotlin/10-api-design.md`, `styleguide/kotlin-jvm/01-java-interop.md` |
 | a lock, thread, executor, future, coroutine or `Flow` | `styleguide/kotlin/09-concurrency.md`, `styleguide/kotlin-jvm/02-jvm-concurrency.md` |
 | a test | `styleguide/kotlin/11-testing.md` |
 | a package, file or module | `styleguide/kotlin/12-module-organization.md` |

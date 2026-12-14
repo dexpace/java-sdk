@@ -23,7 +23,7 @@ during initial adoption" and saying to "Tighten incrementally".
   builder or factory, never a public field-wise constructor, and ask for one `Builder` contract that
   generic composition helpers accept (#211); #6 set the builder convention in `CLAUDE.md`.
 - **Probe.** `git grep -nE 'class [A-Za-z]+ private constructor' -- '*/src/main/*.kt'` lists each type
-  built only through a builder or factories; a public type a change adds belongs there.
+  built only through a builder or factories; a model or value type `HTTP-3` names belongs there.
 
 ## Lock with `ReentrantLock` even where rule 9.9 allows `synchronized`
 `no-synchronized-block`
@@ -92,10 +92,10 @@ during initial adoption" and saying to "Tighten incrementally".
 `kdoc-in-review`
 
 - **Rule.** Rule 14.1 gives every `public` symbol KDoc, through detekt's `UndocumentedPublicFunction`
-  and `UndocumentedPublicClass` at error. `config/detekt.yml` turns those and
-  `UndocumentedPublicProperty` off, so a public class, function or property a change adds without KDoc
-  is held to the rule in review.
-- **Why.** `5085d74` turned them off in a file that leaves the guide's value the target
+  and `UndocumentedPublicClass` at error. Detekt ships those and `UndocumentedPublicProperty` off and
+  `config/detekt.yml` keeps them off, so a public class, function or property a change adds without
+  KDoc is held to the rule in review.
+- **Why.** `5085d74` kept them off in a file that leaves the guide's value the target
   (`config/detekt.yml:1-3`).
 - **Probe.** `grep -n -A1 'UndocumentedPublic' config/detekt.yml` prints `active: false` three times.
 
@@ -126,16 +126,15 @@ during initial adoption" and saying to "Tighten incrementally".
 `detekt-rules-off-in-review`
 
 - **Rule.** Detekt's defaults, as `config/detekt.yml` leaves them, keep off rules Enforcement lines
-  name: `GlobalCoroutineUsage` (9.1), `DataClassShouldBeImmutable` (6.1),
-  `OptionalUnit` (5.12), `BracesOnIfStatements` (1.9) and `ForbiddenImport` (kotlin-jvm 5.3). The
-  build's `detekt` task has no type resolution, so these never fire either:
-  `UnsafeCallOnNullableType` (3.2), `VarCouldBeVal` (4.1), `HasPlatformType` (kotlin-jvm 1.6),
-  `NamedArguments` (5.4), `NestedScopeFunctions` (5.7), `ElseCaseInsteadOfExhaustiveWhen` (8.6) and
-  `ForbiddenMethodCall` (9.13, kotlin-jvm 2.6, 6.3, 6.8). A line a change adds is held to them in
-  review; `./gradlew :<module>:detektMain` runs the three detekt turns on.
+  name: `GlobalCoroutineUsage` (9.1), `DataClassShouldBeImmutable` (6.1), `OptionalUnit` (5.12),
+  `BracesOnIfStatements` (1.9 names `MandatoryBracesIfStatements`, which detekt 1.23.6 no longer ships)
+  and `ForbiddenImport` (kotlin-jvm 5.3). The build's `detekt` task has no type resolution, so these
+  never fire either: `UnsafeCallOnNullableType` (3.2), `VarCouldBeVal` (4.1) and `HasPlatformType`
+  (kotlin-jvm 1.6), which `./gradlew :<module>:detektMain` runs, and `NamedArguments` (5.4),
+  `NestedScopeFunctions` (5.7), `ElseCaseInsteadOfExhaustiveWhen` (8.6) and `ForbiddenMethodCall`
+  (9.13, kotlin-jvm 2.6, 6.3, 6.8). A line a change adds is held to them in review.
 - **Why.** `5085d74` applied the detekt plugin, which puts only its untyped `detekt` task in `check`,
-  on detekt's defaults (`build.gradle.kts`), with a config that leaves the guide's value the target
-  (`config/detekt.yml:1-3`).
+  on detekt's defaults (`build.gradle.kts`, `config/detekt.yml:1-3`).
 - **Probe.** A `!!` planted in `sdk-io-okio3` passes `./gradlew :sdk-io-okio3:detekt` and fails
   `./gradlew :sdk-io-okio3:detektMain`;
   `grep -cE 'DataClassShouldBeImmutable|OptionalUnit|BracesOnIfStatements|ForbiddenImport' config/detekt.yml`
