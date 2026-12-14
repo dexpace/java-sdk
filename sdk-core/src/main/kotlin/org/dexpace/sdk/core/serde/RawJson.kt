@@ -141,8 +141,9 @@ public sealed class RawJson {
         public val literal: String,
     ) : RawJson() {
         /**
-         * The exact numeric value. Throws [NumberFormatException] only when the exponent is outside
-         * the range [BigDecimal] can represent (beyond ±2^31).
+         * The exact numeric value. Throws [NumberFormatException] when the literal's [BigDecimal] scale
+         * (its fraction digits minus its exponent) falls outside the `Int` range, e.g. `1e-2147483648`
+         * or `0.5e-2147483647`, which includes any exponent beyond the `Int` range.
          */
         public fun toBigDecimal(): BigDecimal = BigDecimal(literal)
 
@@ -188,9 +189,11 @@ public sealed class RawJson {
             /**
              * A number with the [BigDecimal.toString] rendering of [value], which keeps its scale
              * (`1.10` stays `1.10`) and uses an exponent rather than expanding huge or tiny values.
+             * The rendering is validated like any literal, since a `BigDecimal` subclass may override
+             * `toString`; such a subclass rendering a non-number throws [IllegalArgumentException].
              */
             @JvmStatic
-            public fun of(value: BigDecimal): Num = Num(value.toString())
+            public fun of(value: BigDecimal): Num = of(value.toString())
         }
     }
 

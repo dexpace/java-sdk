@@ -96,6 +96,19 @@ final class JsonFieldJavaTest {
     }
 
     @Test
+    void numOfABigDecimalSubclassValidatesItsRendering() {
+        // BigDecimal is not final, so its toString cannot be trusted to be a JSON number.
+        BigDecimal notANumber =
+                new BigDecimal("1") {
+                    @Override
+                    public String toString() {
+                        return "NaN";
+                    }
+                };
+        assertThrows(IllegalArgumentException.class, () -> RawJson.Num.of(notANumber));
+    }
+
+    @Test
     void rawJsonContainersRejectJavaNulls() {
         Map<String, RawJson> nullMember = new LinkedHashMap<>();
         nullMember.put("a", RawJson.Num.of(1));

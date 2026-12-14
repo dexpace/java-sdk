@@ -146,10 +146,15 @@ class RawJsonTest {
     }
 
     @Test
-    fun `Num toBigDecimal is exact and fails only for an unrepresentable exponent`() {
+    fun `Num toBigDecimal is exact and fails only when the scale leaves the Int range`() {
         assertEquals(BigDecimal("1.000000000000000001"), RawJson.Num.of("1.000000000000000001").toBigDecimal())
         assertEquals(BigDecimal("1E+400"), RawJson.Num.of("1e400").toBigDecimal())
-        assertFailsWith<NumberFormatException> { RawJson.Num.of("1e9999999999").toBigDecimal() }
+        // Scale = fraction digits - exponent; the edges of the Int range still parse.
+        assertEquals(Int.MIN_VALUE + 1, RawJson.Num.of("1e2147483647").toBigDecimal().scale())
+        assertEquals(Int.MAX_VALUE, RawJson.Num.of("1e-2147483647").toBigDecimal().scale())
+        for (literal in listOf("1e9999999999", "1e-2147483648", "0.5e-2147483647", "1e2147483648")) {
+            assertFailsWith<NumberFormatException>(literal) { RawJson.Num.of(literal).toBigDecimal() }
+        }
     }
 
     @Test
