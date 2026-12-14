@@ -19,6 +19,7 @@ import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.io.UncheckedIOException
+import java.net.SocketTimeoutException
 import java.net.http.HttpRequest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -82,22 +83,32 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * ## Write failures
  *
  * A body whose `writeTo` throws part-way must fail the send, never complete it truncated. Only the
- * writer task can end the pipe: the body writes through a view of it that a close merely flushes
- * (so a body that closes its own sink, then fails, cannot end the pipe early), and the writer
- * records any failure **before** it closes the pipe. The subscription stream then turns the
- * resulting end-of-stream into an [UncheckedIOException] carrying the cause. The exception must be
- * unchecked: the JDK 11 `ofInputStream` reader swallows a checked `IOException` from `read` as a
- * silent end-of-stream, which would let a truncated body complete as if whole. A known-length body
- * that writes fewer bytes than it declared is failed by the JDK's own length check; one that writes
- * more is stopped by the writer at the declared length, and still fails the send if the body
- * catches and swallows that rejection (e.g. around its own `close()`). See
- * [SubscriptionInputStream].
+ * writer task ends the pipe cleanly: the body writes through a view of it that a close merely
+ * flushes (so a body that closes its own sink, then fails, cannot end the pipe early), and the
+ * writer records any failure **before** it closes the pipe; the reader's `close()` only tears the
+ * pipe down. The subscription stream then turns the resulting end-of-stream into an
+ * [UncheckedIOException] carrying the cause. An [IOException] the pipe itself raises before the
+ * stream is closed — "Write end dead" / "Pipe broken" once the last thread that wrote into it has
+ * exited, or an interrupted read — is surfaced unchecked the same way, because it too means the
+ * body was not read to its end. The exception must be unchecked: the JDK 11 `ofInputStream` reader
+ * swallows a checked `IOException` from `read` as a silent end-of-stream, which would let a
+ * truncated body complete as if whole. A known-length body that writes fewer bytes than it declared
+ * is failed by the JDK's own length check; one that writes more is stopped by the writer at the
+ * declared length, and still fails the send if the body catches and swallows that rejection (e.g.
+ * around its own `close()`). The final byte of a known-length body is withheld until its write has
+ * succeeded, so a write that fails after producing every declared byte (or that overran them) never
+ * lets the server receive a complete request. See [SubscriptionInputStream] and [BodyOutputStream].
  *
- * The two paths report a length mismatch differently: the eager path throws a plain [IOException]
- * before dispatch, while a streamed failure surfaces from the exchange as the retryable
- * `NetworkException`. A retry step keyed on `Retryable` (`RetryRecovery`) therefore re-attempts a
- * replayable streamed body whose length is wrong, but not an eager one; the stage pipeline's
- * default predicate, which retries any [IOException], re-attempts both. Each re-attempt of such a
+ * A streamed write failure of any type — the body's own `IOException`, an unchecked exception such
+ * as a consume-once `IllegalStateException` or a serialisation bug, even an `Error` — surfaces from
+ * the exchange as the retryable `NetworkException`, with the original failure in its cause chain.
+ * The eager path instead lets a failure thrown by the body's own `writeTo` through unchanged.
+ *
+ * The two paths also report a length mismatch differently: the eager path throws a plain
+ * [IOException] before dispatch, while a streamed one surfaces as `NetworkException`. A retry step
+ * keyed on `Retryable` (`RetryRecovery`) therefore re-attempts a replayable streamed body whose
+ * write failed or whose length is wrong, but not an eager one; the stage pipeline's default
+ * predicate, which retries any [IOException], re-attempts both. Each re-attempt of such a
  * deterministic body bug fails the same way until the retry budget runs out.
  *
  * ## Writer thread lifecycle
@@ -115,10 +126,10 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  *
  * ## Thread-safety
  *
- * Each call to [adaptBody] creates a fresh `BodyPublisher`; each subscription to a streaming
- * publisher creates a fresh pipe + writer. The only state shared between subscriptions of one
- * publisher is a one-shot body's atomic first-subscription flag; nothing is shared between
- * publishers.
+ * Each call to [adaptBody] creates a fresh `BodyPublisher`; each streaming subscription that is
+ * allowed to stream (every one for a replayable body, only the first for a one-shot body) gets a
+ * fresh pipe + writer. The only state shared between subscriptions of one publisher is a one-shot
+ * body's atomic first-subscription flag; nothing is shared between publishers.
  */
 internal object BodyPublishers {
     /**
@@ -178,9 +189,11 @@ internal object BodyPublishers {
      * the overrun reaches the copy, rather than being buffered without limit (and still fails if
      * it catches and swallows that rejection), and one that writes fewer fails once it finishes.
      * Either way the mismatch surfaces here, before dispatch, as an [IOException], so `ofByteArray`
-     * never re-frames the request with a length the body did not declare. This matches the
-     * streaming path and the OkHttp transport, which also reject a body whose size differs from its
-     * declared length.
+     * never re-frames the request with a length the body did not declare. The streaming path also
+     * rejects a body whose size differs from its declared length, as a `NetworkException`. The OkHttp
+     * transport rejects an over-long or short body too, also as a `NetworkException`, but it does
+     * not remember an over-length rejection the body swallowed, so such a body can complete there
+     * (#480).
      *
      * A failure thrown by the body's own `writeTo` is not caught: it propagates unchanged out of
      * request adaptation, before dispatch. It is not re-typed as an I/O failure, so an unchecked
@@ -197,7 +210,7 @@ internal object BodyPublishers {
         body.writeTo(sink)
         // Pushes the sink's buffered tail into the copy; a no-op if the body already closed it.
         sink.close()
-        target.checkWithinDeclaredLength()
+        target.finish()
         if (target.bytesWritten != length) {
             throw IOException(
                 "request body wrote ${target.bytesWritten} bytes, fewer than its declared length of $length bytes",
@@ -231,7 +244,9 @@ internal object BodyPublishers {
      * the request carries `Content-Length` and the JDK fails the send if the body produces fewer
      * bytes than it declared. A body that produces more is stopped by its writer at [length] (see
      * [BodyOutputStream]) before the JDK sees the excess, so the writer fails the send itself
-     * rather than being left blocked on a pipe the JDK stopped reading.
+     * rather than being left blocked on a pipe the JDK stopped reading. The writer also withholds
+     * the final declared byte until the body's write has succeeded, so a failed write ends the pipe
+     * at least one byte short and the JDK never completes the request on the wire.
      */
     private fun streamingPublisher(
         body: SdkRequestBody,
@@ -276,13 +291,16 @@ internal object BodyPublishers {
      * [body] into it, bounded by its declared [length] (negative when unknown). Returns the read end
      * wrapped in a [SubscriptionInputStream].
      *
-     * Only the writer task closes the real pipe, in its `finally`, after it has recorded any failure.
-     * The body writes through a [BodyOutputStream] view of the pipe whose `close()` only flushes, so
-     * a body that closes its sink — directly, through `sink.outputStream()`, or via a library that
-     * closes its target — cannot end the pipe before its own failure is recorded. The pipe therefore
-     * ends cleanly only after `writeTo` and the closing of the sink have both completed, and any
-     * failure is visible to the reader before it can observe end-of-stream. Thread interruption in
-     * the writer is honoured per the repo convention: the flag is restored before the task exits.
+     * Only the writer task ends the real pipe cleanly, in its `finally`, after it has recorded any
+     * failure; the reader's [SubscriptionInputStream.close] only tears it down. The body writes
+     * through a [BodyOutputStream] view of the pipe whose `close()` only flushes, so a body that
+     * closes its sink — directly, through `sink.outputStream()`, or via a library that closes its
+     * target — cannot end the pipe before its own failure is recorded. The pipe therefore ends
+     * cleanly only after `writeTo`, the closing of the sink and [BodyOutputStream.finish] (which
+     * releases a known-length body's withheld final byte) have all completed, and any failure is
+     * visible to the reader before it can observe end-of-stream. Thread interruption in the writer
+     * is honoured per the repo convention: the flag is restored before the task exits (a socket
+     * timeout raised by the body is a timeout, not an interrupt, and does not set it).
      */
     private fun newSubscriptionStream(
         body: SdkRequestBody,
@@ -300,14 +318,15 @@ internal object BodyPublishers {
                     // Pushes the sink's buffered tail into the pipe while a failure can still be
                     // recorded; a no-op if the body already closed the sink. Never closes the pipe.
                     sink.close()
-                    target.checkWithinDeclaredLength()
+                    // Only now, with the write known to have succeeded, is the final byte released.
+                    target.finish()
                 } catch (t: Throwable) {
                     writerFailure.set(t)
-                    if (t is InterruptedIOException || t is InterruptedException) {
+                    logWriterFailure(t)
+                    if ((t is InterruptedIOException && t !is SocketTimeoutException) || t is InterruptedException) {
                         // e.g. the writer Future was cancelled when the subscription stream was closed.
                         Thread.currentThread().interrupt()
                     }
-                    logWriterFailure(t)
                 } finally {
                     closeQuietly(pipeOut)
                 }
@@ -328,9 +347,17 @@ internal object BodyPublishers {
      * total past it is rejected with an [IOException] before any of its bytes reach [target], and
      * every write after it is rejected too. Neither the eager copy nor the JDK ever sees more bytes
      * than the body declared. The rejection is remembered, so the owner can still fail the send via
-     * [checkWithinDeclaredLength] when the body caught and swallowed it — for instance around its
-     * own `close()` — which would otherwise let exactly [declaredLength] of a longer body through as
-     * if it were whole.
+     * [finish] when the body caught and swallowed it — for instance around its own `close()` —
+     * which would otherwise let exactly [declaredLength] of a longer body through as if it were
+     * whole.
+     *
+     * **Withheld final byte.** When [declaredLength] is known and positive, the write that reaches
+     * it forwards all but its last byte; that byte reaches [target] only in [finish], which the owner
+     * calls once the body's write has succeeded. A write that fails after producing every declared
+     * byte — the body throwing at the very end, or overrunning a length that is a multiple of its
+     * write size — therefore leaves [target] one byte short, so the JDK aborts the request instead of
+     * completing it on the wire and the server never receives a complete body that the send then
+     * reports as failed.
      *
      * Used from a single thread (the writer task, or the caller on the eager path).
      */
@@ -338,24 +365,38 @@ internal object BodyPublishers {
         private val target: OutputStream,
         private val declaredLength: Long,
     ) : OutputStream() {
-        /** Bytes forwarded to [target] so far. */
+        /** Bytes accepted from the body so far, including a withheld final byte. */
         var bytesWritten: Long = 0L
             private set
 
         /** Set once a write was rejected for exceeding [declaredLength]; never cleared. */
         private var overrun = false
 
+        /** The withheld final declared byte (`0..255`), or [NO_HELD_BYTE]. */
+        private var heldByte = NO_HELD_BYTE
+
         /**
-         * Throws the over-length [IOException] if any write was rejected for exceeding
-         * [declaredLength], even one the body caught and swallowed.
+         * Completes a successful write. Throws the over-length [IOException] if any write was
+         * rejected for exceeding [declaredLength], even one the body caught and swallowed;
+         * otherwise forwards the withheld final byte, if any, and flushes [target].
          */
-        fun checkWithinDeclaredLength() {
+        fun finish() {
             if (overrun) throw overrunError()
+            val held = heldByte
+            if (held != NO_HELD_BYTE) {
+                heldByte = NO_HELD_BYTE
+                target.write(held)
+            }
+            target.flush()
         }
 
         override fun write(b: Int) {
             reserve(1)
-            target.write(b)
+            if (endsAtDeclaredLength(1)) {
+                heldByte = b and BYTE_MASK
+            } else {
+                target.write(b)
+            }
             bytesWritten++
         }
 
@@ -365,7 +406,12 @@ internal object BodyPublishers {
             len: Int,
         ) {
             reserve(len)
-            target.write(b, off, len)
+            if (len > 0 && endsAtDeclaredLength(len)) {
+                target.write(b, off, len - 1)
+                heldByte = b[off + len - 1].toInt() and BYTE_MASK
+            } else {
+                target.write(b, off, len)
+            }
             bytesWritten += len
         }
 
@@ -384,8 +430,17 @@ internal object BodyPublishers {
             }
         }
 
+        /** Whether a write of [byteCount] (> 0) accepted bytes ends exactly at the declared length. */
+        private fun endsAtDeclaredLength(byteCount: Int): Boolean =
+            declaredLength > 0L && bytesWritten + byteCount == declaredLength
+
         private fun overrunError(): IOException =
             IOException("request body wrote more than its declared length of $declaredLength bytes")
+
+        private companion object {
+            const val NO_HELD_BYTE: Int = -1
+            const val BYTE_MASK: Int = 0xFF
+        }
     }
 
     /**
@@ -431,12 +486,26 @@ internal object BodyPublishers {
      * The read end of one streaming subscription: wraps its [PipedInputStream] to fail the send on
      * a body-write failure, and to tear the subscription down on close.
      *
-     * **Failure propagation.** When the writer recorded a failure in [writerFailure], end-of-stream
-     * is not a clean end: [read] throws an [UncheckedIOException] wrapping an [IOException] whose
-     * cause is the writer's failure (every later read throws again). The exception must be
-     * unchecked because the JDK 11 `ofInputStream` reader catches a checked `IOException` from
-     * `read` and treats it as end-of-stream, so the request would complete with a truncated body;
-     * an unchecked exception escapes that catch and fails the send.
+     * **Failure propagation.** Two things must not read as a clean end of the body:
+     *
+     *  - When the writer recorded a failure in [writerFailure], end-of-stream is not a clean end:
+     *    [read] throws an [UncheckedIOException] wrapping an [IOException] whose cause is the
+     *    writer's failure (every later read throws again).
+     *  - An [IOException] the pipe itself raises while this stream is still open — "Write end dead"
+     *    or "Pipe broken" once the last thread that wrote into the pipe has exited without the
+     *    writer closing it (e.g. a body that wrote from a helper thread), or an
+     *    [InterruptedIOException] on the reading thread, whose interrupt flag is then restored — is
+     *    rethrown the same way, unchecked, with the pipe's exception as the cause. The writer
+     *    recorded nothing in that case, because the body never threw. That liveness check can also
+     *    fail a valid body that wrote from a helper thread and is still writing; it fails loudly
+     *    rather than truncating, and replacing the pipe is tracked in #481.
+     *
+     * Both must be unchecked because the JDK 11 `ofInputStream` reader catches a checked
+     * `IOException` from `read` and treats it as end-of-stream without closing the stream, so the
+     * request would complete with a truncated body; an unchecked exception escapes that catch and
+     * fails the send. Once the stream has been closed, a read fails with the pipe's checked "Pipe
+     * closed" unchanged: the JDK 11 reader reads once more after it has closed the stream at a
+     * normal end-of-stream, and relies on that failure being swallowed as end-of-stream.
      *
      * **Teardown.** Closing the read end also cancels the writer [Future] and closes the
      * [PipedOutputStream] write end, so a writer blocked in `PipedOutputStream.write` is released
@@ -452,13 +521,38 @@ internal object BodyPublishers {
         private val writer: Future<*>,
         private val writerFailure: AtomicReference<Throwable?>,
     ) : FilterInputStream(pipeIn) {
-        override fun read(): Int = checkEndOfStream(pipeIn.read())
+        /**
+         * Set as the first step of [close], so a read that fails because the stream was closed is
+         * told apart from a pipe failure while it was open.
+         */
+        @Volatile
+        private var closed = false
+
+        override fun read(): Int = checkEndOfStream(readPipe { pipeIn.read() })
 
         override fun read(
             b: ByteArray,
             off: Int,
             len: Int,
-        ): Int = checkEndOfStream(pipeIn.read(b, off, len))
+        ): Int = checkEndOfStream(readPipe { pipeIn.read(b, off, len) })
+
+        /**
+         * Runs one pipe [read], surfacing an [IOException] the pipe raises while the stream is open
+         * as an [UncheckedIOException] (see "Failure propagation"). After [close] it is rethrown
+         * unchanged, still checked, for the JDK 11 reader's post-close re-read.
+         */
+        private inline fun readPipe(read: () -> Int): Int =
+            try {
+                read()
+            } catch (e: IOException) {
+                if (closed) throw e
+                if (e is InterruptedIOException) {
+                    // PipedInputStream reports an interrupted wait without restoring the flag.
+                    Thread.currentThread().interrupt()
+                }
+                val message = "request body pipe failed; the body was not sent in full"
+                throw UncheckedIOException(message, IOException(message, e))
+            }
 
         private fun checkEndOfStream(n: Int): Int {
             if (n == -1) {
@@ -478,6 +572,10 @@ internal object BodyPublishers {
             // Deliberately does NOT call super.close(): FilterInputStream.close() would close
             // only the wrapped read end, but teardown here must also cancel the writer and
             // close the write end. closeQuietly(pipeIn) below covers the read end.
+            //
+            // `closed` is set before any pipe end is closed, so a read failing on the closed pipe
+            // always sees it and keeps its checked "Pipe closed" (see readPipe).
+            closed = true
             writer.cancel(true)
             closeQuietly(pipeOut)
             closeQuietly(pipeIn)
