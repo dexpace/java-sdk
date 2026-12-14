@@ -1,0 +1,443 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.instrumentation
+
+import org.dexpace.sdk.core.config.Configuration
+import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.http.pipeline.HttpPipelineBuilder
+import org.dexpace.sdk.core.http.pipeline.steps.DefaultInstrumentationStep
+import org.dexpace.sdk.core.http.pipeline.steps.HttpInstrumentationOptions
+import org.dexpace.sdk.core.http.pipeline.steps.HttpLogLevel
+import org.dexpace.sdk.core.http.request.Method
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.response.LoggableResponseBody
+import org.dexpace.sdk.core.http.response.ResponseBody
+import org.dexpace.sdk.core.http.sse.SseStream
+import org.dexpace.sdk.core.instrumentation.LeakTesting.assertOnlyControlReported
+import org.dexpace.sdk.core.instrumentation.LeakTesting.awaitUntil
+import org.dexpace.sdk.core.instrumentation.LeakTesting.hermeticConfig
+import org.dexpace.sdk.core.instrumentation.LeakTesting.keepAlive
+import org.dexpace.sdk.core.instrumentation.LeakTesting.leakWarnings
+import org.dexpace.sdk.core.instrumentation.LeakTesting.recordingSettings
+import org.dexpace.sdk.core.instrumentation.LeakTesting.settle
+import org.dexpace.sdk.core.instrumentation.LeakTesting.trackerOf
+import org.dexpace.sdk.core.instrumentation.LeakTesting.withGlobalConfiguration
+import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakDetection
+import org.dexpace.sdk.core.io.BufferedSource
+import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.testing.FakeHttpClient
+import org.dexpace.sdk.io.OkioIoProvider
+import java.io.ByteArrayInputStream
+import java.io.Closeable
+import java.io.IOException
+import java.io.InputStream
+import java.io.SequenceInputStream
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+/**
+ * End-to-end wiring of the leak detector into [ResponseBody.create] and [SseStream]. Each test
+ * enables detection process-wide through the internal settings seam. It creates resources only
+ * on the test thread inside that window, so every tracked resource reports to this test's fake
+ * logger, and it counts only the resources registered under its own settings.
+ *
+ * A "no WARN" claim is checked two ways: deterministically, by asserting that closing deregistered
+ * the resource; and through the collector, by letting the closed resource be collected and then
+ * proving with an unclosed control body that reports were flowing meanwhile.
+ */
+class LeakDetectionEndToEndTest {
+    @BeforeTest
+    fun installProvider() {
+        Io.installProvider(OkioIoProvider)
+    }
+
+    @Test
+    fun `an unclosed ResponseBody that is dropped produces exactly one WARN`() {
+        val (fake, settings) = recordingSettings()
+
+        withLeakDetection(settings) { createBody(close = false) }
+
+        awaitUntil("the ResponseBody leak report") { leakWarnings(fake).isNotEmpty() }
+        // Give a second report, were there one, time to land before counting.
+        settle()
+        assertEquals(listOf<Any?>("ResponseBody"), leakWarnings(fake).map(LeakTesting::resourceOf))
+        // Deregistered by the reaper, so no second report can follow.
+        assertEquals(0, LeakDetector.liveCount(settings))
+    }
+
+    @Test
+    fun `a closed ResponseBody produces no WARN`() {
+        val (fake, settings) = recordingSettings()
+
+        val closed = withLeakDetection(settings) { createBody(close = true) }
+        assertEquals(0, LeakDetector.liveCount(settings), "close() must deregister the body")
+
+        assertOnlyControlReported(fake, settings, listOf(closed)) { dropUnclosedBody(settings) }
+    }
+
+    @Test
+    fun `a ResponseBody whose source fails to close is still deregistered`() {
+        val (fake, settings) = recordingSettings()
+
+        val closed =
+            withLeakDetection(settings) {
+                val failingClose =
+                    object : BufferedSource by Io.provider.source("payload".toByteArray()) {
+                        override fun close(): Unit = throw IOException("close failed")
+                    }
+                val body = ResponseBody.create(failingClose)
+                assertFailsWith<IOException> { body.close() }
+                WeakReference(body)
+            }
+        // The body deregisters before it releases its source, so a failing release is not a leak.
+        assertEquals(0, LeakDetector.liveCount(settings))
+
+        assertOnlyControlReported(fake, settings, listOf(closed)) { dropUnclosedBody(settings) }
+    }
+
+    @Test
+    fun `bodies and streams created while detection is disabled are not tracked`() {
+        withLeakDetection(null) {
+            val body = ResponseBody.create(Io.provider.source(PAYLOAD))
+            val stream = SseStream.from(body.source(), body)
+            assertNull(trackerOf(body))
+            assertNull(trackerOf(stream))
+            stream.close()
+        }
+        // Control: the same probe does see a tracker while detection is enabled.
+        val (_, settings) = recordingSettings()
+        withLeakDetection(settings) {
+            ResponseBody.create(Io.provider.source(PAYLOAD)).use { assertNotNull(trackerOf(it)) }
+        }
+        assertEquals(0, LeakDetector.liveCount(settings))
+    }
+
+    @Test
+    fun `enabling detection in the configuration after the first body has no effect`() {
+        // The detector has already resolved its settings; enablement is read once, then never again.
+        withLeakDetection(null) {
+            withGlobalConfiguration(hermeticConfig(Configuration.DEXPACE_LEAK_DETECTION to "true")) {
+                ResponseBody.create(Io.provider.source(PAYLOAD)).use { body ->
+                    assertNull(trackerOf(body), "a configuration change after initialisation must not enable tracking")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `the detector reports a leaked body without closing what it wraps`() {
+        val (fake, settings) = recordingSettings()
+        val streamClosed = AtomicBoolean(false)
+        val stream =
+            object : InputStream() {
+                override fun read(): Int = -1
+
+                override fun close() {
+                    streamClosed.set(true)
+                }
+            }
+
+        // Only the body is dropped: this test keeps the stream it wraps.
+        withLeakDetection(settings) { dropBodyOver(stream) }
+
+        awaitUntil("the ResponseBody leak report") { leakWarnings(fake).isNotEmpty() }
+        assertEquals(listOf<Any?>("ResponseBody"), leakWarnings(fake).map(LeakTesting::resourceOf))
+        assertFalse(streamClosed.get(), "the detector is log-only: it must never close a leaked resource")
+        keepAlive(stream)
+    }
+
+    // --- LoggableResponseBody over a tracked body ------------------------------------------
+
+    @Test
+    fun `a fully captured LoggableResponseBody releases its tracked delegate`() {
+        val (fake, settings) = recordingSettings()
+
+        val delegates =
+            withLeakDetection(settings) {
+                // The bounded wrapper the instrumentation steps use, and the public unbounded one.
+                val bounded = ResponseBody.create(Io.provider.source(PAYLOAD), null, PAYLOAD.size.toLong())
+                val boundedWrapper = LoggableResponseBody.bounded(bounded, Io.provider, PREVIEW_BYTES.toLong())
+                assertContentEquals(PAYLOAD, boundedWrapper.snapshot(PREVIEW_BYTES))
+                boundedWrapper.close()
+
+                val unbounded = ResponseBody.create(Io.provider.source(PAYLOAD))
+                val unboundedWrapper = LoggableResponseBody(unbounded)
+                assertContentEquals(PAYLOAD, unboundedWrapper.source().readByteArray())
+                unboundedWrapper.close()
+
+                listOf(WeakReference(bounded), WeakReference(unbounded))
+            }
+        assertEquals(0, LeakDetector.liveCount(settings), "a closed wrapper must leave its body deregistered")
+
+        assertOnlyControlReported(fake, settings, delegates) { dropUnclosedBody(settings) }
+    }
+
+    @Test
+    fun `a LoggableResponseBody whose drain fails releases its tracked delegate`() {
+        val (fake, settings) = recordingSettings()
+
+        val delegate =
+            withLeakDetection(settings) {
+                val failing =
+                    object : InputStream() {
+                        override fun read(): Int = throw IOException("connection reset")
+                    }
+                val body = ResponseBody.create(Io.provider.source(failing))
+                val wrapper = LoggableResponseBody.bounded(body, Io.provider, PREVIEW_BYTES.toLong())
+                // A failed drain keeps the (here empty) partial capture instead of throwing.
+                assertEquals(0, wrapper.snapshot(PREVIEW_BYTES).size)
+                assertNotNull(wrapper.captureException)
+                wrapper.close()
+                WeakReference(body)
+            }
+        assertEquals(0, LeakDetector.liveCount(settings), "a failed drain must release the body through its close")
+
+        assertOnlyControlReported(fake, settings, listOf(delegate)) { dropUnclosedBody(settings) }
+    }
+
+    @Test
+    fun `an over-cap LoggableResponseBody releases its tracked delegate on close`() {
+        val (fake, settings) = recordingSettings()
+
+        val delegate =
+            withLeakDetection(settings) {
+                val large = ByteArray(PREVIEW_BYTES * 4) { 'x'.code.toByte() }
+                val body = ResponseBody.create(Io.provider.source(large), null, large.size.toLong())
+                val wrapper = LoggableResponseBody.bounded(body, Io.provider, PREVIEW_BYTES.toLong())
+                assertEquals(PREVIEW_BYTES, wrapper.snapshot(PREVIEW_BYTES).size)
+                assertEquals(1, LeakDetector.liveCount(settings), "an over-cap capture leaves the body open")
+                wrapper.close()
+                WeakReference(body)
+            }
+        assertEquals(0, LeakDetector.liveCount(settings))
+
+        assertOnlyControlReported(fake, settings, listOf(delegate)) { dropUnclosedBody(settings) }
+    }
+
+    @Test
+    fun `a response logged at BODY_AND_HEADERS and then closed produces no WARN`() {
+        val (fake, settings) = recordingSettings()
+
+        val delegate =
+            withLeakDetection(settings) {
+                val textPlain = MediaType.parse("text/plain")
+                val body = ResponseBody.create(Io.provider.source(PAYLOAD), textPlain, PAYLOAD.size.toLong())
+                val client = FakeHttpClient().enqueue { status(200).body(body) }
+                val options = HttpInstrumentationOptions(logLevel = HttpLogLevel.BODY_AND_HEADERS)
+                val pipeline = HttpPipelineBuilder(client).append(DefaultInstrumentationStep(options)).build()
+                val request = Request.builder().method(Method.GET).url("https://api.example.com/leak").build()
+                pipeline.send(request).use { response ->
+                    assertContentEquals(PAYLOAD, assertNotNull(response.body).source().readByteArray())
+                }
+                WeakReference(body)
+            }
+        assertEquals(0, LeakDetector.liveCount(settings), "closing the logged response must deregister its body")
+
+        assertOnlyControlReported(fake, settings, listOf(delegate)) { dropUnclosedBody(settings) }
+    }
+
+    // --- SseStream ------------------------------------------------------------------------
+
+    @Test
+    fun `an SseStream dropped without close is reported along with its body`() {
+        val (fake, settings) = recordingSettings()
+
+        withLeakDetection(settings) { openStream(consume = false) }
+
+        awaitUntil("both leak reports") { leakWarnings(fake).size >= 2 }
+        settle()
+        assertEquals(setOf<Any?>("SseStream", "ResponseBody"), leakWarnings(fake).map(LeakTesting::resourceOf).toSet())
+        assertEquals(2, leakWarnings(fake).size)
+        assertEquals(0, LeakDetector.liveCount(settings))
+    }
+
+    @Test
+    fun `an SseStream dropped after its response was closed directly is reported on its own`() {
+        val (fake, settings) = recordingSettings()
+
+        // The documented caveat: closing the response settles the body, not the stream over it.
+        withLeakDetection(settings) { dropStreamOverClosedBody() }
+
+        awaitUntil("the SseStream leak report") {
+            LeakDetector.liveCount(settings) == 0 && leakWarnings(fake).isNotEmpty()
+        }
+        settle()
+        assertEquals(listOf<Any?>("SseStream"), leakWarnings(fake).map(LeakTesting::resourceOf))
+    }
+
+    @Test
+    fun `an SseStream released at end of stream deregisters itself and its body`() {
+        val (fake, settings) = recordingSettings()
+
+        val sentinels = withLeakDetection(settings) { openStream(consume = true) }
+        assertEquals(0, LeakDetector.liveCount(settings))
+
+        assertOnlyControlReported(fake, settings, sentinels) { dropUnclosedBody(settings) }
+    }
+
+    @Test
+    fun `an SseStream released by a mid-stream failure deregisters itself and its body`() {
+        val (fake, settings) = recordingSettings()
+
+        val sentinels =
+            withLeakDetection(settings) {
+                // One complete event, then the connection drops.
+                val dropping =
+                    SequenceInputStream(
+                        ByteArrayInputStream("data: a\n\n".toByteArray()),
+                        object : InputStream() {
+                            override fun read(): Int = throw IOException("connection reset")
+                        },
+                    )
+                val body = ResponseBody.create(Io.provider.source(dropping))
+                val stream = SseStream.from(body.source(), body)
+                val events = stream.iterator()
+                assertEquals(listOf("a"), events.next().data)
+                assertFailsWith<IOException> { events.hasNext() }
+                listOf(WeakReference<Any>(stream), WeakReference<Any>(body))
+            }
+        assertEquals(0, LeakDetector.liveCount(settings))
+
+        assertOnlyControlReported(fake, settings, sentinels) { dropUnclosedBody(settings) }
+    }
+
+    @Test
+    fun `an explicitly closed SseStream deregisters itself and its body`() {
+        val (fake, settings) = recordingSettings()
+
+        val sentinels =
+            withLeakDetection(settings) {
+                val body = ResponseBody.create(Io.provider.source("data: a\n\n".toByteArray()))
+                val stream = SseStream.from(body.source(), body)
+                stream.close()
+                listOf(WeakReference<Any>(stream), WeakReference<Any>(body))
+            }
+        assertEquals(0, LeakDetector.liveCount(settings))
+
+        assertOnlyControlReported(fake, settings, sentinels) { dropUnclosedBody(settings) }
+    }
+
+    @Test
+    fun `an SseStream whose resource fails to close is still deregistered`() {
+        val (fake, settings) = recordingSettings()
+
+        val stream =
+            withLeakDetection(settings) {
+                val failing = Closeable { throw IOException("release failed") }
+                val stream = SseStream.from(Io.provider.source("data: a\n\n".toByteArray()), failing)
+                assertFailsWith<IOException> { stream.close() }
+                WeakReference(stream)
+            }
+        // The stream deregisters before it releases its resource, so a failing release is not a leak.
+        assertEquals(0, LeakDetector.liveCount(settings))
+
+        assertOnlyControlReported(fake, settings, listOf(stream)) { dropUnclosedBody(settings) }
+    }
+
+    @Test
+    fun `an SseStream whose resource fails to close at end of stream is still deregistered`() {
+        val (fake, settings) = recordingSettings()
+
+        val stream =
+            withLeakDetection(settings) {
+                val failing = Closeable { throw IOException("release failed") }
+                val stream = SseStream.from(Io.provider.source("data: a\n\n".toByteArray()), failing)
+                // The end-of-stream release logs and swallows the failure: the events were delivered.
+                assertEquals(listOf("a"), stream.single().data)
+                WeakReference(stream)
+            }
+        assertEquals(0, LeakDetector.liveCount(settings), "the end-of-stream release must deregister first")
+
+        assertOnlyControlReported(fake, settings, listOf(stream)) { dropUnclosedBody(settings) }
+    }
+
+    @Test
+    fun `an SseStream whose resource fails to close after a mid-stream failure is still deregistered`() {
+        val (fake, settings) = recordingSettings()
+        val releaseFailure = IOException("release failed")
+
+        val stream =
+            withLeakDetection(settings) {
+                // One complete event, then the connection drops.
+                val dropping =
+                    SequenceInputStream(
+                        ByteArrayInputStream("data: a\n\n".toByteArray()),
+                        object : InputStream() {
+                            override fun read(): Int = throw IOException("connection reset")
+                        },
+                    )
+                val stream = SseStream.from(Io.provider.source(dropping), Closeable { throw releaseFailure })
+                val events = stream.iterator()
+                assertEquals(listOf("a"), events.next().data)
+                val readFailure = assertFailsWith<IOException> { events.hasNext() }
+                assertEquals("connection reset", readFailure.message)
+                // The read failure stays the outcome; the release failure rides along as suppressed.
+                assertEquals(listOf<Throwable>(releaseFailure), readFailure.suppressed.toList())
+                WeakReference(stream)
+            }
+        assertEquals(0, LeakDetector.liveCount(settings), "the failure-path release must deregister first")
+
+        assertOnlyControlReported(fake, settings, listOf(stream)) { dropUnclosedBody(settings) }
+    }
+
+    /** Creates a body through the public factory, optionally closes it, and returns only a weak sentinel. */
+    private fun createBody(close: Boolean): WeakReference<ResponseBody> {
+        val body = ResponseBody.create(Io.provider.source(PAYLOAD), null, PAYLOAD.size.toLong())
+        if (close) {
+            body.close()
+        }
+        return WeakReference(body)
+    }
+
+    /** Creates a body over [stream] and drops it unclosed, so only [stream] stays reachable. */
+    private fun dropBodyOver(stream: InputStream) {
+        ResponseBody.create(Io.provider.source(stream))
+    }
+
+    /**
+     * Drops an unclosed control body registered under [settings] and returns a weak sentinel for it;
+     * [assertOnlyControlReported] awaits its report.
+     */
+    private fun dropUnclosedBody(settings: LeakDetector.Settings): WeakReference<ResponseBody> =
+        withLeakDetection(settings) { createBody(close = false) }
+
+    /** Opens a stream over a fresh body, closes only the body, and drops the stream unclosed. */
+    private fun dropStreamOverClosedBody() {
+        val body = ResponseBody.create(Io.provider.source("data: a\n\n".toByteArray()))
+        SseStream.from(body.source(), body)
+        body.close()
+    }
+
+    /**
+     * Opens a stream over a fresh body; when [consume] is set, iterates it to its end-of-stream
+     * release. Returns weak sentinels for the stream and its body.
+     */
+    private fun openStream(consume: Boolean): List<WeakReference<Any>> {
+        val body = ResponseBody.create(Io.provider.source("data: a\n\n".toByteArray()))
+        val stream = SseStream.from(body.source(), body)
+        if (consume) {
+            assertEquals(listOf("a"), stream.single().data)
+        }
+        return listOf(WeakReference<Any>(stream), WeakReference<Any>(body))
+    }
+
+    private companion object {
+        val PAYLOAD: ByteArray = "payload".toByteArray()
+
+        /** The default instrumentation body-preview cap. */
+        const val PREVIEW_BYTES = 8 * 1024
+    }
+}

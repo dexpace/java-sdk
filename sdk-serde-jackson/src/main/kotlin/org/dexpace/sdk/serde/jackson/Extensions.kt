@@ -9,9 +9,11 @@ package org.dexpace.sdk.serde.jackson
 
 import com.fasterxml.jackson.databind.JavaType
 import com.fasterxml.jackson.databind.type.TypeFactory
+import org.dexpace.sdk.core.serde.JsonField
+import org.dexpace.sdk.core.serde.RawJson
 import org.dexpace.sdk.core.serde.Tristate
 
-/** The element [JavaType] for `Object` — the fallback when a `Tristate` is raw or `Tristate<*>`. */
+/** The element [JavaType] for `Object` — the fallback when a wrapper type is raw or star-projected. */
 internal val ANY_TYPE: JavaType = TypeFactory.defaultInstance().constructType(Any::class.java)
 
 /** The first contained type argument, or `null` when the type is raw / carries no parameters. */
@@ -19,3 +21,9 @@ internal fun JavaType.firstContainedOrNull(): JavaType? = if (containedTypeCount
 
 /** Whether this type is (or extends) [Tristate]. */
 internal fun JavaType.isTristate(): Boolean = Tristate::class.java.isAssignableFrom(rawClass)
+
+/** Whether this type is (or extends) [JsonField]. */
+internal fun JavaType.isJsonField(): Boolean = JsonField::class.java.isAssignableFrom(rawClass)
+
+/** Whether this type is (or extends) [RawJson]. */
+internal fun JavaType.isRawJson(): Boolean = RawJson::class.java.isAssignableFrom(rawClass)

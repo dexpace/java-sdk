@@ -25,11 +25,21 @@ public final class org/dexpace/sdk/serde/jackson/JacksonSerde$Companion {
 	public final fun withDefaults ()Lorg/dexpace/sdk/serde/jackson/JacksonSerde;
 }
 
+public final class org/dexpace/sdk/serde/jackson/JsonFieldModule : com/fasterxml/jackson/databind/module/SimpleModule {
+	public fun <init> ()V
+	public fun setupModule (Lcom/fasterxml/jackson/databind/Module$SetupContext;)V
+}
+
 public final class org/dexpace/sdk/serde/jackson/JsonResponseHandlers {
 	public static final fun jsonHandler (Lorg/dexpace/sdk/core/serde/Serde;Ljava/lang/Class;)Lorg/dexpace/sdk/core/http/response/ResponseHandler;
 	public static final fun jsonHandler (Lorg/dexpace/sdk/serde/jackson/JacksonSerde;Lcom/fasterxml/jackson/core/type/TypeReference;)Lorg/dexpace/sdk/core/http/response/ResponseHandler;
 	public static final fun jsonHandlerOrThrow (Lorg/dexpace/sdk/core/serde/Serde;Ljava/lang/Class;)Lorg/dexpace/sdk/core/http/response/ResponseHandler;
 	public static final fun jsonHandlerOrThrow (Lorg/dexpace/sdk/serde/jackson/JacksonSerde;Lcom/fasterxml/jackson/core/type/TypeReference;)Lorg/dexpace/sdk/core/http/response/ResponseHandler;
+}
+
+public final class org/dexpace/sdk/serde/jackson/OpenEnumModule : com/fasterxml/jackson/databind/module/SimpleModule {
+	public fun <init> ()V
+	public fun setupModule (Lcom/fasterxml/jackson/databind/Module$SetupContext;)V
 }
 
 public final class org/dexpace/sdk/serde/jackson/TristateModule : com/fasterxml/jackson/databind/module/SimpleModule {

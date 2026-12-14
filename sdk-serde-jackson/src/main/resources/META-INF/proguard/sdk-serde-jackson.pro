@@ -6,12 +6,22 @@
 # Consumer ProGuard/R8 keep rules for sdk-serde-jackson.
 #
 # JacksonSerde is the public entry point (withDefaults() / from(ObjectMapper)). The module also
-# registers a custom module that teaches Jackson how to (de)serialize Tristate; both the entry
-# point and that module are reached reflectively through Jackson's module-registration and
-# bean-introspection machinery, so they must survive shrinking.
+# registers custom modules that teach Jackson how to (de)serialize Tristate, OpenEnum, JsonField, and
+# RawJson; the entry point and those modules are reached reflectively through Jackson's
+# module-registration and bean-introspection machinery, so they must survive shrinking.
 -keep class org.dexpace.sdk.serde.jackson.JacksonSerde { *; }
 -keep class org.dexpace.sdk.serde.jackson.JacksonObjectMappers { *; }
 -keep class org.dexpace.sdk.serde.jackson.TristateModule { *; }
+-keep class org.dexpace.sdk.serde.jackson.OpenEnumModule { *; }
+-keep class org.dexpace.sdk.serde.jackson.JsonFieldModule { *; }
+
+# OpenEnumModule decodes every OpenEnum subtype by reflectively invoking its public static
+# of(String) factory. Nothing on the decode path calls that factory directly, so a shrinker would
+# otherwise strip it from any subtype the application only reads off the wire. Keep it, by name and
+# signature, on every OpenEnum subtype the application retains.
+-keepclassmembers class * extends org.dexpace.sdk.core.serde.OpenEnum {
+    public static ** of(java.lang.String);
+}
 
 # Jackson databind is reflection-heavy: it reads annotations, walks bean members, and resolves
 # parametric types at runtime, and its own config classes initialise from annotation enum

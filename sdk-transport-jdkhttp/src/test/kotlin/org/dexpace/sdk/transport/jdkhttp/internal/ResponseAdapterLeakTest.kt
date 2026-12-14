@@ -9,9 +9,13 @@ package org.dexpace.sdk.transport.jdkhttp.internal
 
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.IoProvider
+import org.dexpace.sdk.core.testing.withProvider
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.net.URL
@@ -21,6 +25,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLSession
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -61,6 +66,116 @@ class ResponseAdapterLeakTest {
 
         assertTrue(ex is IllegalStateException, "the injected failure must propagate, got ${ex::class}")
         assertTrue(closed.get(), "response InputStream must be closed when adaptation throws")
+    }
+
+    @Test
+    fun `adapt closes the SDK body, not only the stream, when adaptation fails after creating it`() {
+        // Closing only the InputStream would release the connection but skip the SDK body's own
+        // close, leaving its bookkeeping (such as the opt-in leak tracker) unsettled. A source that
+        // counts its own close tells the two apart: only the body's close reaches it.
+        val sourceCloses = AtomicInteger()
+        val countingSourceCloses =
+            object : IoProvider by OkioIoProvider {
+                override fun source(input: InputStream): BufferedSource {
+                    val delegate = OkioIoProvider.source(input)
+                    return object : BufferedSource by delegate {
+                        override fun close() {
+                            sourceCloses.incrementAndGet()
+                            delegate.close()
+                        }
+                    }
+                }
+            }
+        val closed = AtomicBoolean(false)
+        val response = ThrowingVersionResponse(code = 200, bodyStream = TrackingInputStream(ByteArray(0), closed))
+
+        val ex =
+            withProvider(countingSourceCloses) {
+                assertFails { ResponseAdapter(logger).adapt(simpleRequest(), response) }
+            }
+
+        assertTrue(ex is IllegalStateException, "the injected failure must propagate, got ${ex::class}")
+        assertEquals(1, sourceCloses.get(), "the SDK body's own close must run, releasing its source")
+        assertTrue(closed.get(), "the response InputStream must end up closed")
+    }
+
+    @Test
+    fun `adapt keeps the original failure and still closes the stream when the SDK body's close throws`() {
+        // The SDK body's close fails before it reaches the stream, so only the adapter's own native
+        // close in its `finally` can release the stream.
+        val closeFailure = IOException("close failed")
+        val sourceCloses = AtomicInteger()
+        val failingSourceClose =
+            object : IoProvider by OkioIoProvider {
+                override fun source(input: InputStream): BufferedSource {
+                    val delegate = OkioIoProvider.source(input)
+                    return object : BufferedSource by delegate {
+                        override fun close() {
+                            sourceCloses.incrementAndGet()
+                            throw closeFailure
+                        }
+                    }
+                }
+            }
+        val closed = AtomicBoolean(false)
+        val response = ThrowingVersionResponse(code = 200, bodyStream = TrackingInputStream(ByteArray(0), closed))
+
+        val ex =
+            withProvider(failingSourceClose) {
+                assertFails { ResponseAdapter(logger).adapt(simpleRequest(), response) }
+            }
+
+        assertTrue(ex is IllegalStateException, "the original failure must propagate, got ${ex::class}")
+        assertEquals(1, sourceCloses.get(), "the SDK body's own close must have run")
+        assertTrue(
+            ex.suppressed.any { it === closeFailure },
+            "the body's close failure must ride along as suppressed, got ${ex.suppressed.toList()}",
+        )
+        assertTrue(closed.get(), "the native close must still release the stream after the body's close failed")
+    }
+
+    @Test
+    fun `adapt attaches a failure to close the response stream to the original failure`() {
+        // The SDK body's close succeeds without reaching the stream, so the stream's failing close
+        // can only come from the adapter's own native close.
+        val sourceCloses = AtomicInteger()
+        val sourceLeavesStreamOpen =
+            object : IoProvider by OkioIoProvider {
+                override fun source(input: InputStream): BufferedSource {
+                    val delegate = OkioIoProvider.source(input)
+                    return object : BufferedSource by delegate {
+                        override fun close() {
+                            sourceCloses.incrementAndGet()
+                        }
+                    }
+                }
+            }
+        val nativeFailure = IOException("stream close failed")
+        val nativeCloses = AtomicInteger()
+        val failingStream =
+            object : InputStream() {
+                override fun read(): Int = -1
+
+                override fun close() {
+                    nativeCloses.incrementAndGet()
+                    throw nativeFailure
+                }
+            }
+        val response = ThrowingVersionResponse(code = 200, bodyStream = failingStream)
+
+        val ex =
+            withProvider(sourceLeavesStreamOpen) {
+                assertFails { ResponseAdapter(logger).adapt(simpleRequest(), response) }
+            }
+
+        assertTrue(ex is IllegalStateException, "the original failure must propagate, got ${ex::class}")
+        assertEquals(1, sourceCloses.get(), "the SDK body's own close must have run")
+        assertEquals(1, nativeCloses.get(), "the adapter must close the response stream itself")
+        assertEquals(
+            listOf<Throwable>(nativeFailure),
+            ex.suppressed.toList(),
+            "the stream's close failure must ride along as suppressed",
+        )
     }
 
     @Test

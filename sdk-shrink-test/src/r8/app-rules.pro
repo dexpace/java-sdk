@@ -31,9 +31,13 @@
     public static java.lang.String SUCCESS_SENTINEL;
 }
 
-# The harness also reads the model class reflectively through Jackson; a real app would carry
-# its own model keep, so we do too.
+# The harness also reads the model classes reflectively through Jackson; a real app would carry
+# its own model keeps, so we do too. ConsumerTier (the open enum ConsumerAccount carries) is
+# deliberately NOT kept here: its reflectively-invoked of(String) factory must survive through the
+# keep-rule sdk-serde-jackson ships, which is what the harness guards.
 -keep class org.dexpace.sdk.shrinktest.ConsumerModel { *; }
+-keep class org.dexpace.sdk.shrinktest.ConsumerAccount { *; }
+-keep class org.dexpace.sdk.shrinktest.ForwardCompatibleModel { *; }
 
 # --- Suppress warnings for references R8 cannot resolve on a plain JVM classpath -------------
 #

@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.sse
 
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.instrumentation.LeakDetector
 import org.dexpace.sdk.core.io.BufferedSource
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
@@ -46,6 +47,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * into a thrown result; a release failure during an **explicit** [close] is propagated to the
  * caller.
  *
+ * When the opt-in leak detector is enabled ([org.dexpace.sdk.core.config.Configuration.DEXPACE_LEAK_DETECTION]),
+ * a stream that is garbage-collected without being closed is logged once at `WARN`. The unclosed
+ * response body it owns is reported too, when that body is tracked. Nothing is closed for you.
+ *
  * **Threading**: not thread-safe for iteration — drive a single iterator from one thread, as
  * with the backing reader. [close] is safe to call from another thread (e.g. to cancel a
  * long-lived stream); it flips an atomic guard, so a concurrent [close] races cleanly with
@@ -67,6 +72,9 @@ public class SseStream private constructor(
 ) : AutoCloseable, Iterable<ServerSentEvent> {
     private val closed = AtomicBoolean(false)
     private val iteratorTaken = AtomicBoolean(false)
+
+    // Opt-in leak detection: null (one static read, no allocation) unless enabled.
+    private val leakTracker: LeakDetector.Tracker? = LeakDetector.track(this, LEAK_DESCRIPTION)
 
     /**
      * Returns the single-pass iterator over the stream's events.
@@ -94,6 +102,7 @@ public class SseStream private constructor(
      */
     override fun close() {
         if (closed.compareAndSet(false, true)) {
+            leakTracker?.closed()
             resource.close()
         }
     }
@@ -110,6 +119,7 @@ public class SseStream private constructor(
      */
     internal fun releaseQuietly(primary: Throwable?) {
         if (!closed.compareAndSet(false, true)) return
+        leakTracker?.closed()
         try {
             resource.close()
         } catch (closeError: Throwable) {
@@ -205,5 +215,8 @@ public class SseStream private constructor(
             resource: Closeable,
             logger: ClientLogger,
         ): SseStream = SseStream(reader, resource, logger)
+
+        /** Resource label used in leak reports for SSE streams. */
+        private const val LEAK_DESCRIPTION: String = "SseStream"
     }
 }

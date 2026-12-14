@@ -149,7 +149,7 @@ Async runtime adapters (`sdk-async-coroutines`, `sdk-async-reactor`, `sdk-async-
 | `sdk-async-virtualthreads` | `org.dexpace:sdk-async-virtualthreads` | JDK 21+ virtual-thread executor adapter (`AutoCloseable`). | Java 21 |
 | `sdk-transport-okhttp` | `org.dexpace:sdk-transport-okhttp` | OkHttp 5.x implementation of `HttpClient` + `AsyncHttpClient`. | Java 8 |
 | `sdk-transport-jdkhttp` | `org.dexpace:sdk-transport-jdkhttp` | `java.net.http.HttpClient` (JEP 321) implementation of `HttpClient` + `AsyncHttpClient`. | Java 11 |
-| `sdk-serde-jackson` | `org.dexpace:sdk-serde-jackson` | Jackson 2.18 implementation of `Serde` with SDK-correct defaults (`FAIL_ON_UNKNOWN_PROPERTIES=false`, `WRITE_DATES_AS_TIMESTAMPS=false`) + `Tristate<T>` ser/de. | Java 8 |
+| `sdk-serde-jackson` | `org.dexpace:sdk-serde-jackson` | Jackson 2.18 implementation of `Serde` with SDK-correct defaults (`FAIL_ON_UNKNOWN_PROPERTIES=false`, `WRITE_DATES_AS_TIMESTAMPS=false`) + `Tristate<T>`, `OpenEnum`, `JsonField<T>`, and `RawJson` ser/de. | Java 8 |
 
 Each adapter module depends on `sdk-core` and exactly one third-party library. JDK 8 or newer is the baseline, with the two exceptions in the table: `sdk-transport-jdkhttp` needs JDK 11 and `sdk-async-virtualthreads` needs JDK 21. Local builds use Gradle 9.3.1 and Kotlin 2.3.21.
 
@@ -203,6 +203,8 @@ val transport = JdkHttpTransport.builder()
 ```
 
 Implements both SPIs through `HttpClient.sendAsync`; `CompletableFuture.cancel()` aborts the underlying exchange natively. Java 11 bytecode, so consumers must be on JDK 11 or newer.
+
+Request bodies over 64 KiB, or of unknown length, are streamed rather than buffered, and are sent with `Content-Length` when their length is known. The JDK client can resend a request by itself, re-reading its body. This happens, for example, when it follows a redirect that keeps the method (307/308, and 301/302 for methods other than POST), which it does only with `followRedirects(true)` or a BYO client's redirect policy. It also happens when it answers an authentication challenge: a 407 from a plaintext HTTP proxy, or a 401/407 handled by a BYO client's own `Authenticator`. On newer JDKs (not JDK 11) it happens after an HTTP/2 `GOAWAY` for a stream the server left unprocessed. A one-shot (non-replayable) body of that size cannot be resent, so the call fails with a `NetworkException`; supply a replayable body whenever such a resend may happen.
 
 ### The full synchronous pipeline
 
@@ -382,6 +384,45 @@ val request = Request.builder()
     .build()
 ```
 
+### Find response bodies that are never closed
+
+An unclosed response body holds its pooled connection until something breaks. Turn on the opt-in leak
+detector to find the call sites, typically in development or a staging environment:
+
+```bash
+export DEXPACE_LEAK_DETECTION=true
+export DEXPACE_LEAK_DETECTION_CAPTURE_STACK=true   # optional: record where each leaked body was created
+# or as JVM system properties:
+java -Ddexpace.leak.detection=true -Ddexpace.leak.detection.capture.stack=true ...
+```
+
+When a response body (built by `ResponseBody.create`, as both bundled transports do) or an `SseStream`
+is garbage-collected without being closed, the SDK logs one `WARN` with event `resource.leak` and a
+`resource` field naming the type, through the SLF4J logger `org.dexpace.sdk.core.instrumentation.LeakDetector`
+(a fixed name that survives R8/ProGuard shrinking; filtering on the `resource.leak` event works too). With
+stack capture on, the creation stack is attached as the cause. The detector only logs: it never closes
+anything, so you still have to close the body yourself.
+
+- **Read once.** Both keys go through the layered `Configuration` lookup
+  (`Configuration.DEXPACE_LEAK_DETECTION`, `Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK`). They are
+  read once from the global configuration, when the process creates its first response body or SSE stream.
+  Set them, or call `Configuration.setGlobalConfiguration(...)`, before then. If reading them fails, for any
+  reason, detection stays off and the body is created as usual.
+- **Cost.** With detection off, a body pays a single static read. With it on, each body or stream registers
+  a phantom reference and a single daemon thread (`dexpace-leak-detector`) logs the reports. Stack capture
+  also records a stack trace per resource. If that thread cannot be started (for example
+  `OutOfMemoryError: unable to create native thread`), the body is still created: detection turns itself off
+  and logs one `WARN` with event `resource.leak.reaper_failed`. Only another fatal JVM error (a
+  `VirtualMachineError`) while starting it reaches your call, and the next body retries the start. The
+  thread is never stopped, so in a container that hot-redeploys an application bundling `sdk-core`, each
+  redeploy with detection on leaves one thread (and its class loader) behind: enable detection in
+  development or staging there.
+- **Silence is not proof.** A report needs a GC to find the body unreachable, which can happen late or
+  never on a quiet heap. A response whose call context was never closed stays pinned by the
+  `ContextStore` until that context is evicted. Custom `ResponseBody` subclasses are not tracked.
+- **Close the stream, not just the response.** An `SseStream` is tracked on its own, so dropping one without
+  closing it is reported even if you closed the response it wraps. Closing the stream closes the response.
+
 ## Pipeline stages
 
 Steps execute in declaration order of `Stage.entries`. Pillar stages (`isPillar = true`) admit exactly one step; non-pillar stages admit any number, ordered by `append` and `prepend`.
@@ -415,11 +456,11 @@ See [docs/pipelines.md](docs/pipelines.md) for the step-author walkthrough.
 | `pagination` | Unified paging surface: `Page<T>` (exposes the raw per-page `Response`; `Closeable`) / `PageInfo<T>`; `Paginator<T>` / `AsyncPaginator<T>` (strategy-driven, sync + async, each carrying a `maxPages` safety cap) exposing item-level (`iterateAll` / `streamAll`, which eager-close each page) and page-level views — sync `byPage` returns the auto-closing `CloseablePages` view (wrap in `use {}` / try-with-resources), async `forEachPageAsync` delivers a live page valid only during the consumer callback — over cursor / page-number / link-header `PaginationStrategy` implementations; `PagedIterable<T>` (functional, transport-agnostic first/next-page fetchers); and the internal `PageWalker` driver shared by the sync paths. Token-style APIs use `CursorPaginationStrategy` with the query-param name set (e.g. `"page_token"`). |
 | `operation` | `OperationParams` — SPI projecting an operation's typed inputs (path / query / header / body) into a `Request` and the context chain, via `toRequest(baseUrl)` / `toRequestContext(baseUrl, dispatch)`. |
 | `pipeline` | Recovery-aware primitives: `RequestRecoveryChain`, `ResponseRecoveryChain`, `RecoveryChain` over a sealed `ResponseOutcome`, with steps (`pipeline.step`, `pipeline.step.retry`) like `RetryRecovery`, `ResponseRecoveryStep`, `IdempotencyKeyStep`, `ClientIdentityStep`. |
-| `serde` | `Serde`, `Serializer`, `Deserializer` abstractions, `Tristate<T>` (absent / null / present), and `SerdeException` (the unchecked failure adapters translate codec errors into). |
+| `serde` | `Serde`, `Serializer`, `Deserializer` abstractions, `Tristate<T>` (absent / null / present) for PATCH bodies, `OpenEnum<K, V>` (forward-compatible enum: a closed `Known` enum plus a `Value` enum with an `UNKNOWN` sentinel, keeping unknown wire strings), `JsonField<T>` (missing / null / known / raw) for forward-compatible reads, the `RawJson` value tree (numbers kept verbatim), and `SerdeException` (the unchecked failure adapters translate codec errors into). |
 | `io` | `Source`, `Sink`, `Buffer`, `BufferedSource`, `BufferedSink`, `IoProvider`, `Io`, `TeeSink`. |
 | `instrumentation` | `ClientLogger` (zero-alloc disabled path), `LoggingEvent`, `UrlRedactor`, `Tracer` / `NoopTracer`, `Span` / `NoopSpan`, `InstrumentationContext`. |
 | `instrumentation.metrics` | `Meter`, `LongCounter`, `DoubleHistogram`, `NoopMeter`. |
-| `config` | `Configuration` (system-property + env-var layered lookup), `ConfigurationBuilder`. |
+| `config` | `Configuration` (system-property + env-var layered lookup, plus well-known keys such as `MAX_RETRY_ATTEMPTS`, the proxy variables, and the `DEXPACE_LEAK_DETECTION` switches), `ConfigurationBuilder`. |
 | `util` | `Clock`, `Uuids` (non-blocking v4), `DateTimeRfc1123`, `RetryUtils`, `ProxyOptions`, `Futures`. |
 | `generics` | `Builder<T>` — the generic builder interface every SDK builder implements. |
 
@@ -433,9 +474,11 @@ Every published jar carries its own consumer keep-rules under `META-INF/proguard
 Android Gradle Plugin apply rules packaged there automatically, so a downstream application that
 shrinks its build inherits them with no extra configuration. The rules protect the parts a shrinker
 cannot prove reachable on its own: the SPI seams wired at runtime (`IoProvider`, the transport
-clients, the serde) and the immutable HTTP models and `Tristate` that reflective serializers bind by
-walking constructors and Kotlin metadata. The test-only `sdk-shrink-test` module runs R8 against a
-consumer of the SDK on every build to keep those rules honest.
+clients, the serde), the immutable HTTP models that reflective serializers bind by walking
+constructors and Kotlin metadata, the `Tristate`, `JsonField`, and `RawJson` types whose adapter
+modules branch on their runtime variants, and the `of(String)` factory of every `OpenEnum` subtype,
+which the Jackson module invokes reflectively. The test-only `sdk-shrink-test` module runs R8 against
+a consumer of the SDK on every build to keep those rules honest.
 
 ## Building
 

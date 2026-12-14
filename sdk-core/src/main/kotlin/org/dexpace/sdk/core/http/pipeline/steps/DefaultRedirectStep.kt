@@ -363,8 +363,8 @@ public open class DefaultRedirectStep
             }
             logger.atWarning()
                 .event("http.redirect.scheme_downgrade")
-                .field("from", safeRedact(from))
-                .field("to", safeRedact(to))
+                .field("from", UrlRedactor.redact(from))
+                .field("to", UrlRedactor.redact(to))
                 .log()
         }
 
@@ -393,8 +393,8 @@ public open class DefaultRedirectStep
                 // Log as 1-based so "attempt 1" is the first redirect hop; the internal counter
                 // remains 0-based to keep the while-loop condition simple.
                 .field("http.redirect.attempt", (attempt + 1).toLong())
-                .field("redirect.from_url", safeRedact(response.request.url))
-                .field("redirect.target_url", safeRedact(nextRequest.url))
+                .field("redirect.from_url", UrlRedactor.redact(response.request.url))
+                .field("redirect.target_url", UrlRedactor.redact(nextRequest.url))
                 .log()
         }
 
@@ -405,16 +405,9 @@ public open class DefaultRedirectStep
             logger.atWarning()
                 .event("http.redirect.loop_detected")
                 .field("http.response.status_code", response.status.code.toLong())
-                .field("url.repeat", safeRedact(nextRequest.url))
+                .field("url.repeat", UrlRedactor.redact(nextRequest.url))
                 .log()
         }
-
-        private fun safeRedact(url: URL): String =
-            try {
-                UrlRedactor.redact(url)
-            } catch (t: Throwable) {
-                "[malformed url]"
-            }
 
         private companion object {
             // HTTP redirect status codes recognised by the step. 304 (Not Modified) and 305

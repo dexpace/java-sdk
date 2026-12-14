@@ -14,6 +14,7 @@ import org.slf4j.event.Level
 import org.slf4j.helpers.MessageFormatter
 import org.slf4j.spi.LoggingEventBuilder
 import org.slf4j.spi.NOPLoggingEventBuilder
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Test double for `org.slf4j.Logger`. Records every event flushed through
@@ -27,14 +28,18 @@ internal class FakeSlf4jLogger(
     private val loggerName: String = "fake",
     threshold: Level = Level.TRACE,
 ) : Logger {
+    /** One flushed event; [thread] is the thread that emitted it (e.g. the leak detector's reaper). */
     data class Recorded(
         val level: Level,
         val message: String?,
         val keyValues: List<KeyValuePair>,
         val cause: Throwable?,
+        val thread: Thread,
     )
 
-    val records: MutableList<Recorded> = mutableListOf()
+    // Copy-on-write so events emitted from a background thread (e.g. the leak detector's reaper)
+    // are safely visible to the asserting test thread.
+    val records: MutableList<Recorded> = CopyOnWriteArrayList()
 
     /** A plain (non-structured) message logged via the `Logger.debug(...)` etc. seams. */
     data class PlainMessage(
@@ -46,7 +51,7 @@ internal class FakeSlf4jLogger(
      * Captures plain message-API log calls (e.g. `debug(format, a, b)`) separately from [records]
      * so structured-event assertions using `records.single()` are unaffected by diagnostics.
      */
-    val plainMessages: MutableList<PlainMessage> = mutableListOf()
+    val plainMessages: MutableList<PlainMessage> = CopyOnWriteArrayList()
 
     private var threshold: Level = threshold
     private var disabled: Boolean = false
@@ -404,7 +409,7 @@ internal class FakeSlf4jLogger(
         }
 
         override fun log() {
-            records.add(Recorded(level, message, kvs.toList(), cause))
+            records.add(Recorded(level, message, kvs.toList(), cause, Thread.currentThread()))
         }
 
         override fun log(msg: String?) {
