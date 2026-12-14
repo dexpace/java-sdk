@@ -15,8 +15,10 @@ PR ships by the repository's rules. It loads `java-sdk-shipping-prs`.
    each Probe asks for (`references/claims-and-process.md#probe-output-holds-its-fact`), with the
    flags a neighbouring rule passes the same tool
    (`references/claims-and-process.md#command-keeps-its-neighbours-flags`). Run each guarantee a
-   doc comment states on the input that breaks it, and each claim the PR body makes on the final
-   tree (`.claude/skills/java-sdk-verifying-changes/references/claims.md#pr-claims-match-evidence`).
+   doc comment states on the input that breaks it
+   (`.claude/skills/java-sdk-verifying-changes/references/claims.md#doc-names-every-outcome`),
+   and each claim the PR body makes on the final tree
+   (`.claude/skills/java-sdk-verifying-changes/references/claims.md#pr-claims-match-evidence`).
 2. **Process.** Run the push checklist in `java-sdk-shipping-prs` without its push, on the PR's
    tree and text, its `--pushed` naming the head the setup fetched, or `origin/<branch>` before the
    PR exists
@@ -169,9 +171,9 @@ The matrix is each claim class with the members checked, and each closed issue w
   issue on it is closed by the change, cited as left open, or answered with why the change departs
   from it. A limitation the body states is searched on what it names
   (`.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#limitation-searched-on-what-it-names`).
-- **Why.** A rule keyed a stream on a content lacking a field an open issue expects on each stream,
-  and another rule left a second open issue unnamed. The PR named neither until a later revision,
-  and no pass would have looked for them (dexpace/morphic#1167, dexpace/morphic#1170).
+- **Why.** A rule keyed a stream on a content lacking a field dexpace/morphic#601 expects on each
+  stream, and another rule left dexpace/morphic#630 unnamed. The PR named neither until a later
+  revision, and no pass would have looked for them (dexpace/morphic#1167, dexpace/morphic#1170).
 - **Probe.** The report lists each construct, the issues its search returned, and what the change
   does about each. Then `references/claims-and-process.md#tracker-on-what-cites-a-closing-issue`.
 

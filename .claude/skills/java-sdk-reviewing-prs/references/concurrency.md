@@ -10,12 +10,18 @@ transports and the async adapters, and the order of steps, callbacks, events and
 1. List each field, collection, cache and resource the change lets two threads reach, with the
    lock, immutability or confinement guarding it. A thread-safety claim in a doc comment or the PR
    body holds only by a concurrent test that fails with the guard removed.
-2. List each lock the change adds, `git diff "$b"...HEAD | grep -nE '^\+.*([Ss]ynchronized|withLock|\.lock\(\))'`,
-   and for each the code it holds the lock across: a blocking call, a callback or a second lock
-   inside it is a deadlock or a pinned carrier thread to probe.
+2. List each lock and monitor the change adds:
+   `git diff "$b"...HEAD | grep -nE '^\+.*(by lazy *\{|[Ss]ynchronized|withLock|\.lock\(\))'`.
+   A `synchronized` block, `@Synchronized` and a default-mode `by lazy {}` each take a monitor,
+   which pins a virtual thread's carrier where `CLAUDE.md` asks for a `ReentrantLock` (#478 lists
+   the default-mode ones at `941cb74`). For each, read the code it holds the lock across: a blocking
+   call, a callback or a second lock inside it is a deadlock or a pinned carrier to probe.
 3. Interrupt each blocking call the change adds or alters while it waits, and read that the flag is
    restored and an `InterruptedIOException` thrown, or the interrupt added as suppressed
-   (`CLAUDE.md`, Conventions).
+   (`CLAUDE.md`, Conventions); that the failure is classified non-retryable, so no retry re-issues
+   it; and that each loop bounded by user input (retry attempts, pages, SSE events, drain loops)
+   checks `Thread.currentThread().isInterrupted` at the top of each iteration
+   (`docs/architecture.md`, "Cancellation").
 4. Cancel each asynchronous call from the caller's side (the returned future, a `Mono` or `Flux`, a
    coroutine, a Netty `Future`) and from the native client's, at each stage it can be in: queued,
    sending, waiting for headers, streaming a body. The other side stops, its body and connection are

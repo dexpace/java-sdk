@@ -115,7 +115,8 @@ each from the reports `references/later-rounds.md#keep-each-rounds-report` keeps
   sweep test in the tree, written where the review fixes and else asked for in an `issue:`, not by
   reading for its next site: rows derived from what the code declares (every step, header, status
   or builder option) or from `docs/product-spec.md`'s requirements, and a control, the fix
-  reverted, reddening rows (`java-sdk-verifying-changes`).
+  reverted, reddening rows
+  (`.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md#sweep-every-site-of-the-mechanism`).
 - **Why.** Five mechanisms drew findings round after round until a sweep settled them, among them
   unbudgeted read paths (dexpace/morphic#1927), nondeterministic verdicts (dexpace/morphic#1926),
   readers of a registry key as an ID (dexpace/morphic#1938) and a YAML number comparison, swept

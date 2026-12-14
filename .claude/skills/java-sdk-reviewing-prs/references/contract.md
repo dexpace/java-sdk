@@ -8,12 +8,16 @@ the SPIs a third party implements (`HttpClient` in
 JVM target. Each changes on purpose or not at all. It loads `java-sdk-changing-the-public-api` and
 `java-sdk-shipping-prs`.
 
-1. Diff each module's `<module>/api/<module>.api` between `$main` and the head. A removed or changed
-   line is a break, marked by `!` and a Breaking section (`CLAUDE.md`); an unchanged dump beside a
-   changed signature is checked as `CLAUDE.md`'s "A regeneration that changes nothing" says.
-2. A member added to an interface or abstract class a third party implements breaks each
-   implementation, though the dump only gains a line; so does a default or a nullability the
-   change moves on an SPI.
+1. Diff each module's `<module>/api/<module>.api` between `$main` and the head, and read each
+   removed line by its class, name and descriptor
+   (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#lost-signature-read-by-class`):
+   a lost signature is a break, marked by `!` and a Breaking section (`CLAUDE.md`). An unchanged
+   dump beside a changed signature is checked as `CLAUDE.md`'s "A regeneration that changes
+   nothing" says.
+2. Read each member a published interface or abstract class gains, directly or through a supertype,
+   by `.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#abstract-member-breaks-implementers`,
+   and each default or nullability the change moves on an SPI from a caller's side and an
+   implementer's.
 3. Call each new or changed public declaration from a Java source: its overloads
    (`@JvmOverloads`), statics (`@JvmStatic`), names an `internal` mangles (`@JvmSynthetic`),
    nullability, and the checked exceptions a Java caller must catch.
@@ -35,7 +39,8 @@ The matrix is each surface with its diff on both trees and where the PR states i
 
 - **Rule.** Run every input a change newly refuses, such as a header value, a URL or a builder
   option a validation now throws on, on `$main`. Accepted there and refused on the head is a
-  regression unless the PR says it is deliberate.
+  regression unless the PR states it as a break
+  (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#behaviour-break-needs-bang`).
 - **Why.** An over-broad refusal was pinned by the PR's own unit test and passed several rounds
   (dexpace/morphic#763).
 - **Probe.** For each newly refused input, the report gives `$main`'s result beside the head's, and

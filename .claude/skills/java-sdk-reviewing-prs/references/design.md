@@ -12,10 +12,9 @@ The angle that attacks the change's mechanism and pushes for a better one where 
   (`.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md#fix-at-the-invariants-owner`).
 - **Maintainable**: a maintained library's feature before a hand-rolled mechanism, where the
   module's dependencies admit one (`sdk-core` admits none beyond SLF4J, `CLAUDE.md`).
-- **No decision settled as a side effect** (`CLAUDE.md`, "Commits & pull requests"): the open
-  decisions on the async strategy (#471), the recovery-chain and context layers (#472), the SLF4J
-  dependency (#473) and the I/O layer (#474) are taken in their issues, not by a change reaching
-  that code.
+- **No decision settled as a side effect** (`CLAUDE.md`, "Commits & pull requests"): each open
+  decision, as `gh issue list -R dexpace/java-sdk --state open --limit 1000 --search 'Decision in:title'`
+  lists them, is taken in its issue, not by a change reaching the code it covers.
 
 1. Name what the change must deliver, and weigh it against its alternatives
    (`references/design.md#weigh-against-alternatives`).

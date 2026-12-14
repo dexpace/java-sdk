@@ -17,7 +17,7 @@ Post nothing unless asked, then by `references/rounds.md#posted-findings`.
 | Angle | Attacks | Loads |
 |---|---|---|
 | `references/correctness.md` | each altered result, against a consumer's due result and `main` | `java-sdk-verifying-changes` |
-| `references/conformance.md` | each touched behaviour, against its `docs/product-spec.md` requirements by ID and the RFCs they cite | `java-sdk-verifying-changes` |
+| `references/conformance.md` | each touched behaviour, against its `docs/product-spec.md` requirements by ID and the external texts they cite | `java-sdk-verifying-changes` |
 | `references/concurrency.md` | shared state, locks, interrupts, cancellation both ways, ordering | `java-sdk-designing-code`, `java-sdk-verifying-changes` |
 | `references/robustness.md` | each limit, resource and foreign call with hostile input, and credential hygiene | `java-sdk-designing-code` |
 | `references/contract.md` | the public API, binary compatibility, Java callers, SPIs, JVM targets | `java-sdk-changing-the-public-api`, `java-sdk-shipping-prs` |

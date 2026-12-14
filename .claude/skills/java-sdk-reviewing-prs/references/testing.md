@@ -10,10 +10,14 @@ a module's suite is CI's (`references/rounds.md#ci-is-the-gate`).
    (`references/testing.md#function-by-input-class`), at the edges the code transforms and at each
    bound (`.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md`).
 2. Plant defects past the PR's list (`references/testing.md#plant-beyond-the-listed-mutants`), in
-   each input class a claim covers (`references/testing.md#plant-each-class-a-claim-covers`), and in
+   each input class a claim covers (`references/testing.md#plant-each-class-a-claim-covers`), in
    each member a change adds to a set an untouched test or comment claims of
-   (`references/testing.md#claim-the-change-widens`), running the module's tests by
-   `./gradlew :<module>:test --tests '<FQCN>'` and reading each kill against its plant.
+   (`references/testing.md#claim-the-change-widens`), and in each caller of a helper a test holds
+   through others (`.claude/skills/java-sdk-verifying-changes/references/mutation.md#plant-a-bypass-in-each-caller`).
+   Run the module's tests by `./gradlew :<module>:test --tests '<FQCN>'`, read each kill against its
+   plant (`.claude/skills/java-sdk-verifying-changes/references/mutation.md#kill-reaches-the-plant`),
+   and run a Python plant without stale bytecode
+   (`.claude/skills/java-sdk-verifying-changes/references/mutation.md#python-plant-without-bytecode`).
 3. Hold each test the change adds or edits to what its name claims, to the stage it must reach (a
    transport test reaches the server `mockwebserver3` records), to failing when the code is wrong,
    and to an outcome no platform, thread schedule or test order can change.
@@ -44,11 +48,14 @@ function-by-class cells and the mutants planted, killed and judged equivalent, e
 ## Plant defects past the ones a PR lists
 `plant-beyond-the-listed-mutants`
 
-- **Rule.** Re-plant every mutation the PR lists, from its literal edits, then plant your own at
-  each new branch, call and argument the list skips, past each member of a limit the change states
-  and in each class a claim covers (`references/testing.md#plant-each-class-a-claim-covers`), by
-  `java-sdk-verifying-changes`. A listed mutant reddening a test shows only that its own site is
-  pinned.
+- **Rule.** Re-plant every mutation the PR lists, from its literal edits
+  (`.claude/skills/java-sdk-verifying-changes/references/claims.md#cite-a-plant-by-its-edit`) or, where it
+  gives only a count and class, by `.claude/skills/java-sdk-verifying-changes/references/mutation.md#rebuild-lost-plants`,
+  then plant your own at each new branch, call and argument the list skips, past each member of a
+  limit the change states (`.claude/skills/java-sdk-verifying-changes/references/claims.md#comment-claims-held-by-test`)
+  and in each class a claim covers (`references/testing.md#plant-each-class-a-claim-covers`), until
+  `.claude/skills/java-sdk-verifying-changes/references/mutation.md#plants-stop-at-a-held-grid`. A listed mutant
+  reddening a test shows only that its own site is pinned.
 - **Why.** Each mutant dexpace/morphic#1153 listed reddened a test, while dropping an argument its
   new code passed reddened none. On dexpace/morphic#1406, its listed mutants reddened tests too,
   while its new checks fired on text writing no reference.
@@ -79,7 +86,7 @@ function-by-class cells and the mutants planted, killed and judged equivalent, e
   which asked neither: an unsynchronized build behind them passed the race detector until it asked
   both (dexpace/morphic#1623, dexpace/morphic#1354).
 - **Probe.** For the set's module,
-  `git grep -niE '^ *fun .*[^[:alnum:]](every|each|all|any|no|never|only|always)[^[:alnum:]]' -- '<module>/src/test'`
+  `git grep -niE '^ *fun .*[^[:alnum:]](every|each|all|any|never|only|always)[^[:alnum:]]' -- '<module>/src/test'`
   and `git grep -niE 'thread-safe|safe for concurrent|every (field|member|method)' -- '<module>/src/main'`
   list candidates.
 
@@ -132,6 +139,9 @@ function-by-class cells and the mutants planted, killed and judged equivalent, e
   honours, and require the new check to refuse a superset of what the old gate refused.
 - **Why.** A grep for suppression comments missed spellings the linter it replaced honours
   (dexpace/morphic#836).
-- **Probe.** On a detekt breach, plant `@Suppress("<Rule>")`, `@Suppress("detekt:<Rule>")` and
-  `@SuppressWarnings("<Rule>")` in turn: `./gradlew :<module>:detekt` reports none of them, so the
-  new check refuses all three.
+- **Probe.** For detekt, take the spellings detekt-api's `isSuppressedBy` accepts, at the version
+  `gradle/libs.versions.toml` pins, under `@Suppress` and `@SuppressWarnings`: the rule's id, `all`,
+  `All`, `ALL`, its rule set, `<RuleSet>.<Rule>`, `<RuleSet>:<Rule>`, each alias, each after a
+  `detekt.` or `detekt:` prefix in any case. Plant each on a breach in a module detekt runs on
+  (`CLAUDE.md`'s "Build & Run" names those it skips), beside one bare breach:
+  `./gradlew :<module>:detekt` reports only the bare one, and the new check refuses every plant.

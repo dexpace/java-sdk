@@ -174,9 +174,10 @@ Who runs a round's angles, and how a delegated reader is briefed, housed and aud
 
 - **Rule.** Before a delegated reader's round counts, read each cell its report settles against
   the rule that cell answers to, and reopen one settled on less than it asks: a mutant judged
-  equivalent on this tree's inputs alone rather than every input it admits, an issue or file read
-  in part, a class sampled (`references/claims-and-process.md#sweep-each-claim-class`). The next
-  round reads it.
+  equivalent on this tree's inputs alone
+  (`.claude/skills/java-sdk-verifying-changes/references/mutation.md#equivalent-means-every-input`),
+  an issue or file read in part, a class sampled
+  (`references/claims-and-process.md#sweep-each-claim-class`). The next round reads it.
 - **Why.** On dexpace/morphic#1522, round 3 judged a mutant dropping `normpath` equivalent because
   no path on the tree held a `.` or `..` segment, and round 4 cleared dexpace/morphic#1266's asks on
   lines cut at about 450 characters; the round after each found a defect there

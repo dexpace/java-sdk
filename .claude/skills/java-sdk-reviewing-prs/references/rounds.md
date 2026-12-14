@@ -72,11 +72,12 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   Before any merge its `HEAD` is the commit it was added from, and after the merges both
   `--is-ancestor` checks exit 0. "Already up to date" from both merges marks a wrong fetch only when
   the first check fails, as a head holding `main` prints it too.
-- **Why.** A worktree added at `FETCH_HEAD` after the PR's fetch held `main`'s head, and the merge
-  of `main` printed "Already up to date" (dexpace/morphic#1464); a correct no-op printed the same
-  and failed a check by both parents (dexpace/morphic#1605).
+- **Why.** A worktree added at `FETCH_HEAD` after the PR's fetch held `main`'s head, so merging
+  `main` printed "Already up to date" (dexpace/morphic#1464); a correct no-op printed the same and
+  failed a check by both parents (dexpace/morphic#1605).
 - **Probe.** `git rev-parse HEAD` in the worktree, beside
-  `gh pr view <N> -R dexpace/java-sdk --json headRefOid`, or `git rev-parse "$h"`.
+  `gh pr view <N> -R dexpace/java-sdk --json headRefOid --jq .headRefOid`, or
+  `git rev-parse "$h"`.
 
 ## Pin main's and the base's commits, as every worktree shares their refs
 `pin-main-for-the-round`
@@ -115,7 +116,7 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
 
 - **Rule.** A clone that goes on to another commit, for a review or a simulated run, is made with
   `git clone -n`: a first checkout converts line endings by the attributes of the branch it starts
-  on, and a switch to a commit holding the same blob keeps the conversion, which `git status` does
+  on, and a switch to a commit holding the same blob keeps the conversion, which `git status` need
   not show.
 - **Why.** With `eol=crlf` asked for a test fixture on the starting branch alone, a clone switched
   to `main` held the fixture converted, `git status` empty and the test reading it failing, where a
@@ -215,8 +216,9 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
 `oddity-needs-a-comment`
 
 - **Rule.** A deliberate oddity, such as a policy or a choice resting on an open issue, is a finding
-  unless a comment at its line says so. A decision recorded only in the tracker, a PR body or a
-  commit excuses nothing, as the next reader reaches the code first.
+  unless a comment at its line says so, or, for a lint finding, its exclusion in `config/detekt.yml`
+  carries its reason beside it, as `LargeClass`'s does. A decision recorded only in the tracker, a
+  PR body or a commit excuses nothing, as the next reader reaches the code first.
 - **Why.** A limitation recorded only in a PR body, a commit or the tracker was invisible to
   whoever next edited the function (dexpace/morphic#239, dexpace/morphic#270).
 - **Probe.** For each oddity cleared, quote the comment at its line.
@@ -295,9 +297,10 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
 ## Recheck what a round's fixes can move before the next hand-off
 `author-pass-before-hand-off`
 
-- **Rule.** Before each hand-off, on the fix commit: rerun each plant whose site or test the fixes
-  changed; derive each number the PR body states from a command run there, its output
-  kept beside the body draft
+- **Rule.** Before each hand-off, on the fix commit: rerun each plant whose verdict
+  `.claude/skills/java-sdk-verifying-changes/references/mutation.md#verdict-outlives-unchanged-files`
+  does not carry across the fixes; derive each number the PR body states from a command run
+  there, its output kept beside the body draft
   (`.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#body-states-the-head`); and
   rerun the trial merges
   `.claude/skills/java-sdk-shipping-prs/references/merging-main.md#trial-merge-open-prs` and

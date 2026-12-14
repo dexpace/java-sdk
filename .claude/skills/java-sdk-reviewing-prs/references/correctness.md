@@ -17,8 +17,9 @@ consumer should get, on the head as it will merge. That result is the requiremen
    limits and credentials, and what callers compile against.
 4. Drive each changed behaviour through every path that reaches it: the sync and the async
    pipeline, each transport, each async adapter, and a Java caller where the declaration is public.
-5. Sweep every site of each changed mechanism (`java-sdk-verifying-changes`), and fix a defect at
-   the owner of the invariant it breaks
+5. Sweep every site of each changed mechanism
+   (`.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md#sweep-every-site-of-the-mechanism`),
+   and fix a defect at the owner of the invariant it breaks
    (`.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md#fix-at-the-invariants-owner`).
 
 A skill or document has no output to compare: run each command it prescribes and each claim it
@@ -44,8 +45,9 @@ its requirement where one exists, and both trees' runs.
 - **Rule.** Where head and `main` differ, decide which is right on the specification's own terms,
   `docs/product-spec.md`'s requirement first. If `main` is right, fix the head. If neither is,
   build the right rule at its owner. A better behaviour that changes output is stated in the PR
-  body, whose Breaking section goes with a `!` in its title (`java-sdk-changing-the-public-api`). A
-  defect `main` shares is fixed or filed, never a reason to stop.
+  body, whose Breaking section goes with a `!` in its title
+  (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#behaviour-break-needs-bang`).
+  A defect `main` shares is fixed or filed, never a reason to stop.
 - **Why.** A parity round copied a library defect and kept an order dependence "as on main"
   (dexpace/morphic#1016). Merged PRs tie the section to the `!`, so a `fix` changing an exit code
   states it in its Summary (dexpace/morphic#1181, dexpace/morphic#1186).

@@ -11,12 +11,15 @@ loads `java-sdk-checking-style`, which holds the Kotlin the change adds to the s
    and each test beside the tests of the class it tests.
 3. **Reading.** Each function does one thing a reader can follow alone, and each comment says why,
    not what. Question any added line nobody can explain.
-4. **Comments and documents.** Each KDoc and comment the change falsifies is swept, with each
-   sentence stating a changed meaning's old one, and each document under `docs/` and each
-   `README.md` the change touches changes with it (`java-sdk-verifying-changes`). Moved code and
-   divided documents take `references/developer-experience.md#moved-comments`, code crossing a
-   package `references/developer-experience.md#move-keeps-what-the-package-enforced`, and a
-   restructured document
+4. **Comments and documents.** Each KDoc and comment the change falsifies is swept
+   (`.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md#sweep-comments-a-behaviour-change-falsifies`),
+   each sentence stating a changed meaning's old one
+   (`.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md#sweep-prose-a-meaning-change-falsifies`),
+   and each normative document the change touches changes with it
+   (`.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md#update-normative-docs-in-same-change`).
+   Moved code and divided documents take `references/developer-experience.md#moved-comments`, code
+   crossing a file, class or module `references/developer-experience.md#move-keeps-what-visibility-enforced`,
+   and a restructured document
    `references/developer-experience.md#restructure-accounts-for-every-sentence`.
 5. **Messages.** Each new exception message and log line names what is wrong, where, and what the
    caller can do, and holds no credential (`references/robustness.md`).
@@ -27,10 +30,10 @@ finding breaks.
 ## Moved code carries stale comments
 `moved-comments`
 
-- **Rule.** For a file split or a cross-package move, read each moved declaration's comment against
-  its callers, and the comment heading each file a declaration moves into against what
-  arrives. Grep the whole repository for every moved name, and for the new package's name used as
-  an ordinary word; in-package renames and deletions take
+- **Rule.** For a file split or a move across packages or modules, read each moved declaration's
+  KDoc against its callers, and the KDoc of the type it joins and its package's `README.md` row
+  against what arrives. Grep the whole repository for every moved name, and for the new package's
+  name used as an ordinary word; in-package renames and deletions take
   `references/consistency.md#renamed-names-leave-no-trace`. A divided document takes
   `references/developer-experience.md#moved-prose`.
 - **Why.** Byte-identical moves shipped false comments: 8 in dexpace/morphic#1064, 4 in
@@ -38,22 +41,22 @@ finding breaks.
   never touched (dexpace/morphic#1104). A move of a function and a variable into a package left its
   doc saying it holds only constants (dexpace/morphic#1540).
 - **Probe.** `git diff --name-only --diff-filter=AMR "$main"...HEAD -- '*.kt'` names each file
-  that gained code, a move included; read the comments heading each one.
+  that gained code, a move included; read its types' KDoc and its package's row.
 
-## A move across packages keeps what the old package enforced
-`move-keeps-what-the-package-enforced`
+## A move keeps what the old place's visibility enforced
+`move-keeps-what-visibility-enforced`
 
-- **Rule.** For each declaration crossing a package or module boundary, list what the old place's
-  `private` and `internal` members made impossible for code now sharing its place: each comment the
-  move deletes or rewrites saying "only through", "private", "internal" or "cannot" names one.
-  Plant a write bypassing each; one no test refuses gets a test, or a type keeping it by
-  construction.
+- **Rule.** For each declaration leaving a file, class or module, list what its old place's
+  `private` members (a file's or a class's) and `internal` ones (a module's) barred to code now
+  sharing the new place: each comment the move deletes or rewrites saying "only through",
+  "private", "internal" or "cannot" names one. Plant a write bypassing each; one no test refuses
+  gets a test, or a type keeping it by construction.
 - **Why.** dexpace/morphic#1650 moved a field into the package of its one writer, deleting a comment
   saying a caller writes it only through one function; a write skipping it, and a fresh read set
   per operation, passed every test until a review planted past the defects the PR listed
   (dexpace/morphic#1651).
 - **Probe.** `git diff "$main"...HEAD | grep -nE '^-[[:space:]]*(//|\*).*(only through|private|internal|cannot)'`
-  lists the deleted comments, each read beside its plant.
+  lists the deleted comments, each beside its plant.
 
 ## Moved prose leans on what stayed behind
 `moved-prose`
