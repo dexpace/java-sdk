@@ -748,11 +748,14 @@ is two well-known configuration keys:
 | `DEXPACE_LEAK_DETECTION_CAPTURE_STACK` / `dexpace.leak.detection.capture.stack`     | Also records each resource's creation stack               |
 
 - **Resolution.** Both keys are read once through the global `Configuration`, when the
-  detector class initialises on the first response body or SSE stream. Any lookup or setup
-  failure (a `SecurityException`, a `LinkageError` such as a missing SLF4J binding) leaves
-  detection off; only a `VirtualMachineError` propagates. After that one-time resolution, while
-  detection is off, `track()` is a single static read that returns `null`: no allocation, no
-  lock, and no SLF4J logger is touched.
+  detector class initialises on the first response body or SSE stream. Any failure there leaves
+  detection off: a `SecurityException`, a `LinkageError` because `slf4j-api` is absent at runtime,
+  and even a `VirtualMachineError`. Containing fatal errors breaks the SDK's usual rule on purpose:
+  a throw from a class initialiser leaves the class unusable for the life of the process, so one
+  transient `StackOverflowError` or `OutOfMemoryError` during the first body creation would make
+  every later `ResponseBody.create` fail with `NoClassDefFoundError`, even with detection off.
+  After that one-time resolution, while detection is off, `track()` is a single static read that
+  returns `null`: no allocation, no lock, and no SLF4J logger is touched.
 - **Wiring.** `ResponseBody.create` (the factory both transports use) and `SseStream` register
   themselves at construction. They deregister inside their existing `closed.compareAndSet`
   close paths, including `SseStream`'s end-of-stream and mid-stream-failure releases, before
@@ -766,12 +769,18 @@ is two well-known configuration keys:
   `ConcurrentHashMap.newKeySet()`. Each tracker is removed from it exactly once, by either
   `close()` or the reaper, which guarantees at most one report. A single daemon thread,
   `dexpace-leak-detector`, drains the queue. It starts lazily under a `ReentrantLock`, at most
-  once per VM, and is never shut down, the same pattern as the process-wide retry scheduler.
-  Like `java.lang.ref.Cleaner`'s thread, it swallows interrupts and logger failures, so neither
-  can stop it. If the thread cannot be started (for example `OutOfMemoryError: unable to create
-  native thread`), resource creation still succeeds: the resource is simply not tracked,
+  once per loaded copy of `sdk-core` (in practice once per process; an application that loads
+  `sdk-core` through several class loaders gets one per loader, as with the process-wide retry
+  scheduler), and is never shut down, the same pattern as that scheduler. Like
+  `java.lang.ref.Cleaner`'s thread, it swallows interrupts, logger failures and any other error,
+  so nothing short of the VM's death stops it. It runs with `sdk-core`'s own context class loader
+  and clears any MDC it inherited, so it neither pins nor reports with the first registering
+  caller's state. If the thread cannot be started (for example `OutOfMemoryError: unable to
+  create native thread`), resource creation still succeeds: the resource is simply not tracked,
   detection stays off for the rest of the process, and one `WARN` with event
-  `resource.leak.reaper_failed` says so.
+  `resource.leak.reaper_failed` says so, logged on the registering caller's thread. Only another
+  `VirtualMachineError` from the start propagates to that caller; it marks nothing failed, so the
+  next registration retries.
 - **Log-only.** A leak is a single `WARN` with event `resource.leak` and a `resource` field,
   emitted on the reaper thread through the SLF4J logger
   `org.dexpace.sdk.core.instrumentation.LeakDetector`. That name is a literal, so it survives

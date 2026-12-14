@@ -404,11 +404,14 @@ anything, so you still have to close the body yourself.
 - **Read once.** Both keys go through the layered `Configuration` lookup
   (`Configuration.DEXPACE_LEAK_DETECTION`, `Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK`). They are
   read once from the global configuration, when the process creates its first response body or SSE stream.
-  Set them, or call `Configuration.setGlobalConfiguration(...)`, before then.
+  Set them, or call `Configuration.setGlobalConfiguration(...)`, before then. If reading them fails, for any
+  reason, detection stays off and the body is created as usual.
 - **Cost.** With detection off, a body pays a single static read. With it on, each body or stream registers
   a phantom reference and a single daemon thread (`dexpace-leak-detector`) logs the reports. Stack capture
-  also records a stack trace per resource. If that thread cannot be started, nothing fails: detection turns
-  itself off and logs one `WARN` with event `resource.leak.reaper_failed`.
+  also records a stack trace per resource. If that thread cannot be started (for example
+  `OutOfMemoryError: unable to create native thread`), the body is still created: detection turns itself off
+  and logs one `WARN` with event `resource.leak.reaper_failed`. Only another fatal JVM error (a
+  `VirtualMachineError`) while starting it reaches your call, and the next body retries the start.
 - **Silence is not proof.** A report needs a GC to find the body unreachable, which can happen late or
   never on a quiet heap. A response whose call context was never closed stays pinned by the
   `ContextStore` until that context is evicted. Custom `ResponseBody` subclasses are not tracked.

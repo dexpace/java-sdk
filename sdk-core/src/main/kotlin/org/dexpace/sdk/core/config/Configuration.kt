@@ -177,11 +177,12 @@ public class Configuration internal constructor(
 
         /**
          * Enables the opt-in, log-only resource leak detector when `true` (strict boolean; default
-         * `false`). When on, a response body or SSE stream that is garbage-collected without being
-         * closed is logged once at `WARN`. Nothing is ever closed on the caller's behalf. Set it as an
-         * environment variable or as the `dexpace.leak.detection` system property. The value is read
-         * once from the global configuration, when the process creates its first response body or SSE
-         * stream, so set it before then.
+         * `false`). When on, a response body built by `ResponseBody.create` (as both bundled
+         * transports do) or an SSE stream that is garbage-collected without being closed is logged
+         * once at `WARN`. Nothing is ever closed on the caller's behalf. Set it as an environment
+         * variable or as the `dexpace.leak.detection` system property. The value is read once from
+         * the global configuration, when the process creates its first response body or SSE stream,
+         * so set it before then. A failure to read it leaves detection off.
          */
         public const val DEXPACE_LEAK_DETECTION: String = "DEXPACE_LEAK_DETECTION"
 
