@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.Nulls
 import com.fasterxml.jackson.annotation.ObjectIdGenerators
 import com.fasterxml.jackson.core.JsonFactory
+import com.fasterxml.jackson.core.JsonGenerator
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.JsonToken
 import com.fasterxml.jackson.core.StreamReadConstraints
@@ -34,7 +35,9 @@ import com.fasterxml.jackson.databind.JavaType
 import com.fasterxml.jackson.databind.JsonDeserializer
 import com.fasterxml.jackson.databind.JsonMappingException
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.JsonSerializer
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import com.fasterxml.jackson.databind.annotation.JsonPOJOBuilder
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException
@@ -455,6 +458,19 @@ class JsonFieldModuleTest {
         @JsonUnwrapped
         var pair: JsonField<Letters> = JsonField.Missing
         var other: String? = null
+    }
+
+    data class RawHolder(val r: JsonField<RawJson> = JsonField.Missing)
+
+    /** A caller-side serializer that writes a marker, to observe which handler Jackson picks. */
+    class MarkerSerializer : JsonSerializer<Any>() {
+        override fun serialize(
+            value: Any,
+            gen: JsonGenerator,
+            serializers: SerializerProvider,
+        ) {
+            gen.writeString("custom")
+        }
     }
 
     /** An [ObjectMapper] subclass that does not override `copy()`, so `ObjectMapper.copy()` throws. */
@@ -1206,6 +1222,18 @@ class JsonFieldModuleTest {
     }
 
     @Test
+    fun `a Known raw null reads back as Null and a Known unconstrained value reads back as Raw`() {
+        val rawNull = mapper.writeValueAsString(RawHolder(JsonField.known(RawJson.Null)))
+        assertEquals("""{"r":null}""", rawNull)
+        assertSame(JsonField.Null, mapper.readValue<RawHolder>(rawNull).r)
+
+        val unconstrained = mapper.writeValueAsString(AnyHolder(JsonField.known(mapOf("a" to 1))))
+        assertEquals("""{"v":{"a":1}}""", unconstrained)
+        val expected = JsonField.Raw(RawJson.Obj.of(mapOf("a" to RawJson.Num.of(1))))
+        assertEquals(expected, mapper.readValue<AnyHolder>(unconstrained).v)
+    }
+
+    @Test
     fun `Missing map values write null unless content inclusion omits empty values`() {
         val labels = mapOf("a" to JsonField.Missing, "b" to JsonField.known("x"), "c" to JsonField.Null)
         assertEquals("""{"labels":{"a":null,"b":"x","c":null}}""", mapper.writeValueAsString(Labels(labels)))
@@ -1480,6 +1508,27 @@ class JsonFieldModuleTest {
             val absentOmitted = serde.serializer.serialize(Patch()) == "{}"
             assertEquals(registerTristate, absentOmitted, "registerTristate=$registerTristate")
         }
+    }
+
+    @Test
+    fun `the module registered by from takes precedence over a caller module, but not over a later one`() {
+        fun marking(): SimpleModule =
+            SimpleModule()
+                .addSerializer(RawJson::class.java, MarkerSerializer())
+                .addSerializer(JsonField::class.java, MarkerSerializer())
+        val raw = RawJson.Num.of("1e400")
+        val known = Holder(JsonField.known("v"))
+
+        val shadowed = JacksonSerde.from(ObjectMapper().registerKotlinModule().registerModule(marking()))
+        assertEquals("1e400", shadowed.serializer.serialize(raw))
+        assertEquals("""{"x":"v"}""", shadowed.serializer.serialize(known))
+
+        val customised = JacksonSerde.withDefaults()
+        customised.mapper.registerModule(marking())
+        assertEquals("\"custom\"", customised.serializer.serialize(raw))
+        assertEquals("""{"x":"custom"}""", customised.serializer.serialize(known))
+        // Missing is still omitted: that is the property writer's job, not the value serializer's.
+        assertEquals("""{}""", customised.serializer.serialize(Holder(JsonField.Missing)))
     }
 
     @Test
