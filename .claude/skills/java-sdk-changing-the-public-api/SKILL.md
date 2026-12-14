@@ -13,16 +13,16 @@ modules.
 
 ## Before writing it
 
-1. Find the recorded decision: the tracker, closed issues included
-   (`gh issue list -R dexpace/java-sdk --state all --limit 1000 --search "<type or member>"`), and
-   the `docs/product-spec.md` requirement the member serves.
+1. Find the recorded decision in the tracker, closed issues included, searched as `CLAUDE.md`'s
+   "Commits & pull requests" says, and the `docs/product-spec.md` requirement the member serves.
 2. Decide whether it breaks, then choose between an added overload and a changed signature:
-   - **binary**, which a compiled caller meets whether or not its source still compiles: a dump
-     line dropped (`references/api-lessons.md#dump-removals-listed-as-breaking`), a parameter added
-     (`references/api-lessons.md#added-parameter-moves-default-stub`), or an abstract member added
+   - **binary**, which a compiled caller meets whether or not its source still compiles: a
+     signature the dump loses (`references/api-lessons.md#dump-removals-listed-as-breaking`) or a
+     parameter added (`references/api-lessons.md#added-parameter-moves-default-stub`);
+   - **source**, which the dump misses or shows as an addition: a `@Throws` added or dropped
+     (`references/api-lessons.md#throws-change-breaks-java-source`), or an abstract member added,
+     which an implementation compiled before meets as `AbstractMethodError` once the SDK calls it
      (`references/api-lessons.md#abstract-member-breaks-implementers`);
-   - **source**, which the dump misses: a `@Throws` added or dropped
-     (`references/api-lessons.md#throws-change-breaks-java-source`);
    - **behaviour**, which no signature shows
      (`references/api-lessons.md#behaviour-break-needs-bang`).
 3. Write it for a Java caller too: `@JvmOverloads` on defaulted parameters, `@JvmStatic` on
@@ -35,30 +35,29 @@ modules.
 
 ## What changes with it
 
-- **The dump.** `./gradlew :<module>:apiCheck` fails on any difference, an addition included. Run
-  `./gradlew :<module>:apiDump` only for a change you meant, read its diff, and commit it with
-  the change; a dump that does not move is checked as `CLAUDE.md`'s "Verify by executing" says.
-- **Breaking.** The PR title and each commit making the break take `!`, the commit body explains
-  it (Conventional Commits also reads a `BREAKING CHANGE:` footer), and the PR body's Breaking
-  section names each break and what a caller writes instead (`CLAUDE.md`'s "Commits & pull
-  requests", `java-sdk-shipping-prs`).
+- **The dump.** `./gradlew :<module>:apiCheck` fails on any difference, an addition included.
+  Regenerate it as `CLAUDE.md`'s "Things That Will Bite You" says, and read its diff by
+  `references/api-lessons.md#lost-signature-read-by-class`.
+- **Breaking.** `!` and a Breaking section naming each break, with what a caller writes instead, as
+  `CLAUDE.md`'s "Commits & pull requests" asks (`java-sdk-shipping-prs`).
 - **`ServiceLoader` SPI.** A registered class needs a public no-arg constructor, which a Kotlin
   `object` lacks, so `sdk-io-okio3` registers the shim `OkioIoProviderLoader` in
   `sdk-io-okio3/src/main/resources/META-INF/services/org.dexpace.sdk.core.io.IoProvider`. It is
   `internal` (public in bytecode) and absent from the dump, so `apiCheck` misses a rename the
   file does not follow, which `./gradlew :sdk-core:test --tests 'org.dexpace.sdk.core.io.IoTest'`
-  fails on. R8 needs it kept (`references/api-lessons.md#service-class-kept-for-r8`).
+  fails on. A shrinker may not see its reflective construction, so
+  `sdk-io-okio3/src/main/resources/META-INF/proguard/sdk-io-okio3.pro` keeps it.
 - **JVM target or toolchain.** A module leaving Java 8 overrides the three settings `CLAUDE.md`'s
   "Conventions" names, together. Raising a published module's target drops consumers on the older
   JDK, so it takes `!`; `javap -v` prints a class's `major version` (`java-sdk-verifying-changes`).
 - **Dependencies.** A dependency whose type a published signature names ties consumers to its
   version, and a major bump of it can break them;
-  `grep -ohE 'L[a-z0-9_]+(/[a-z0-9_]+)*/' */api/*.api | sort -u | grep -vE '^L(java|javax|kotlin|org/dexpace)/'`
-  lists those packages. `sdk-core` takes only what `CLAUDE.md`'s "Conventions" allows, bar
-  `kotlin-reflect`, which #418 tracks dropping.
+  `grep -ohE '(L|[:,] )[a-z0-9_]+(/[a-z0-9_]+)*/' */api/*.api | sed -E 's/^(L|[:,] )//' | sort -u | grep -vE '^(java|javax|kotlin|org/dexpace)/'`
+  lists those packages, a supertype's included. `sdk-core` takes only what `CLAUDE.md`'s
+  "Conventions" allows, bar `kotlin-reflect`, which #418 tracks dropping.
 
 ## References
 
-- `references/api-lessons.md`: breaks the dump shows (dropped lines, `$default` stubs, abstract
-  members), breaks it misses (`@Throws`, behaviour), Java spellings (static members, overloads,
-  builders, value classes, function types), and `ServiceLoader` keep rules.
+- `references/api-lessons.md`: breaks the dump shows (lost signatures and how to read a removed
+  line, `$default` stubs, abstract members), breaks it misses (`@Throws`, behaviour), and Java
+  spellings (static members, overloads, builders, value classes, function types).

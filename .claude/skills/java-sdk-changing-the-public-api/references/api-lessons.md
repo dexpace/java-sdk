@@ -3,20 +3,35 @@
 What a change to a published module's API meets that `apiCheck` does not say: breaks its dump shows
 that no Breaking list named, breaks its dump cannot show, and how Java reaches a Kotlin member.
 
-## List each line the dump drops under Breaking, with what a caller writes instead
+## List each signature the dump loses under Breaking, with what a caller writes instead
 `dump-removals-listed-as-breaking`
 
-- **Rule.** Each line an `*/api/*.api` diff removes is a removed or changed JVM signature, which
-  fails a caller compiled against it even where its source still compiles: a widened return type,
-  `@JvmStatic` added to an `object` member, an enum made a class. The PR's Breaking section names
-  each, with what a caller writes instead; a synthetic line is judged by
-  `references/api-lessons.md#added-parameter-moves-default-stub`.
+- **Rule.** Each JVM signature an `*/api/*.api` diff loses, read by
+  `references/api-lessons.md#lost-signature-read-by-class`, fails a caller compiled against it
+  even where the caller's source still compiles, as a widened return type, `@JvmStatic` added to
+  an `object` member or an enum made a class does. The PR's Breaking section names each, with what
+  a caller writes instead.
 - **Why.** #8 and #202 listed their removals with their replacements, #8's
   `HttpRedirectOptions.allowedMethods` returning `Set` for `EnumSet` among them. #208 listed "the
   notable ones", leaving out `Io.installProvider` and `Io.provider` turning static.
-- **Probe.** `git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^-[^-]'` prints each such
-  line; `git show b88e042 -- sdk-core/api/sdk-core.api | grep -E '^-.* fun installProvider '`
-  prints the one #208 left out.
+- **Probe.** Each line `references/api-lessons.md#lost-signature-read-by-class`'s Probe prints
+  has an entry in the Breaking section (`gh pr view N --json body --jq .body`);
+  `git show b88e042 -- sdk-core/api/sdk-core.api | grep -E '^-.* fun installProvider '` prints one
+  #208's lacks.
+
+## Read a removed dump line by its class, name and descriptor
+`lost-signature-read-by-class`
+
+- **Rule.** A line an `*/api/*.api` diff removes loses a signature unless its class adds back one
+  of the same name and descriptor that only drops `final` or `abstract`, widens `protected` to
+  `public` or, on its header, adds supertypes. Read a synthetic line by
+  `references/api-lessons.md#added-parameter-moves-default-stub`.
+- **Why.** #208 removed `HttpPipeline`'s header line to add a supertype, "an additive
+  public-supertype change", and #161 removed the `ConfigurationBuilder.build` line to drop
+  `final`: read alone, each looks like a break.
+- **Probe.** `git diff -U99999 origin/main...HEAD -- '*/api/*.api' | awk 'function m(x){gsub(/(final|abstract) /,"",x);sub(/protected /,"public ",x);sub(/ :.*[{]$/," {",x);return x}function ok(l,n,t,q,x){if(n~"final "&&l!~"final "||n~"abstract "&&l!~"abstract "||n~"protected "&&l!~"protected ")return 0;if(l!~":")return 1;t=l;sub(/.*:./,"",t);sub(/.[{]$/,"",t);for(q=split(t,x,",");q>0;q--)if(!index(n,x[q]))return 0;return 1}/^(diff|index|new|deleted|--- |[+][+][+] |@@|\\)/{next}{s=substr($0,1,1);l=substr($0,2)}l~"^[^\t}]"{c=l;sub(/ *(:.*)?[{]$/,"",c);sub(/.* /,"",c);if(s!="+")o=c;if(s!="-")w=c}s=="-"&&l~"^[^}]"{r[++i]=l;rc[i]=o}s=="+"{a[w,m(l)]=l}END{for(j=1;j<=i;j++){n=a[rc[j],m(r[j])];if(n==""||!ok(r[j],n))print rc[j]": "r[j]}}'`
+  prints each lost signature by class; given `git show -U99999 --format=` instead, it prints
+  `Io`'s pair on `b88e042` but not `HttpPipeline`'s header, and nothing on `a27775b`.
 
 ## A parameter added to a published function moves the stub compiled Kotlin callers invoke
 `added-parameter-moves-default-stub`
@@ -39,12 +54,13 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
 `abstract-member-breaks-implementers`
 
 - **Rule.** A member without a body added to a published interface or abstract class breaks
-  every implementation outside the repository, a Java one included. Give it a body, which the
-  dump shows as `public fun` with no `abstract`, or list the break.
+  every implementation outside the repository, a Java one included: its source stops compiling,
+  and one compiled before throws `AbstractMethodError` when the SDK calls the member. Give it a
+  body, which the dump shows with no `abstract`, or list the break.
 - **Why.** #8 added an abstract `callKey` to `CallContext` and listed it under Breaking; #208 gave
   the transport SPIs' new `execute(request, options)` overloads default bodies so third-party
   transports kept compiling.
-- **Probe.** `git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^\+[[:space:]]+public abstract '`
+- **Probe.** `git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^\+[[:space:]]+(public|protected) abstract '`
   lists each abstract member added, a new type's own included, and on `a78a693` prints
   `getCallKey`; `grep -n -A4 'client.HttpClient : ' sdk-core/api/sdk-core.api` shows the
   defaulted overload as `public fun execute`.
@@ -67,7 +83,7 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
 `throws-change-breaks-java-source`
 
 - **Rule.** Adding or dropping a checked exception in a published member's `@Throws` changes what
-  Java callers must write: one dropped makes their `catch` of it a compile error, one added makes
+  Java callers must write: one dropped can make their `catch` of it a compile error, one added makes
   each call site catch or declare it. The dump records no `throws`, so `apiCheck` passes either:
   list it under Breaking.
 - **Why.** #208 dropped `MalformedURLException` from `url(String)`, listing it under Breaking, and
@@ -101,9 +117,10 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
   spelling did not compile, and gave `HttpRetryOptions`, `HttpInstrumentationOptions` and
   `HttpRedirectOptions` builders so a Java caller need not re-supply each default before its
   field.
-- **Probe.** `grep -nE ' fun (installProvider|getProvider) ' sdk-core/api/sdk-core.api` prints
-  `public static final`; `grep -n -A30 'steps.HttpRetryOptions ' sdk-core/api/sdk-core.api | grep -E '<init>|builder'`
-  shows each arity Java calls, the `synthetic` one being Kotlin's.
+- **Probe.** `awk '/request.Request /,/^}/' sdk-core/api/sdk-core.api | grep ' fun builder '`
+  prints `public static final`;
+  `awk '/steps.HttpRetryOptions /,/^}/' sdk-core/api/sdk-core.api | grep -E '<init>|builder'` shows
+  each arity Java calls, the `synthetic` one being Kotlin's.
 
 ## Take a fun interface, not a Kotlin function type, where Java passes a function
 `fun-interface-for-java-functions`
@@ -116,19 +133,3 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
   records `MdcSnapshot.withMdc`, `IdempotencyKeyStep.keyStrategy` and `Tristate.fold` as left.
 - **Probe.** `grep -n 'Lkotlin/jvm/functions/Function[0-9]' */api/*.api` lists each published
   signature taking or returning one.
-
-## Keep each class a services file names in its module's R8 rules
-`service-class-kept-for-r8`
-
-- **Rule.** Each class a published module registers in
-  `<module>/src/main/resources/META-INF/services/<interface>` has a
-  `-keep class <name> { <init>(); }` in `<module>/src/main/resources/META-INF/proguard/<module>.pro`:
-  `ServiceLoader` constructs it reflectively, which R8 cannot see. `sdk-shrink-test` installs the
-  provider explicitly, so its R8 run does not reach that path (#334).
-- **Why.** #208's zero-config `Io.provider` resolves `OkioIoProviderLoader` through
-  `ServiceLoader`; the keep rules pinned only `OkioIoProvider`, so a shrunk build lost its only
-  provider until #208 kept the shim.
-- **Probe.** `git ls-files '*/META-INF/services/*' | while read -r f; do m=${f%%/*}; grep -v '^#' "$f" | while read -r c; do grep -qF "class $c {" "$m/src/main/resources/META-INF/proguard/$m.pro" || echo "$f: $c"; done; done`
-  prints nothing, and a class once its keep line is deleted;
-  `grep -n 'installProvider' sdk-shrink-test/src/main/kotlin/org/dexpace/sdk/shrinktest/ShrinkSurvivalApp.kt`
-  shows the explicit install.
