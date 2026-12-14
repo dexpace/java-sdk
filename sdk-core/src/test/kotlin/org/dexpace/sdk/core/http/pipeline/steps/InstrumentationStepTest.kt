@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.pipeline.steps
 
 import org.dexpace.sdk.core.http.common.Headers
+import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipelineBuilder
@@ -386,6 +387,50 @@ class InstrumentationStepTest {
 
         val response = pipeline.send(req)
         assertEquals(200, response.status.code)
+    }
+
+    @Test
+    fun `URL-valued response headers are logged with their query redacted`() {
+        // OBS-17: a Location / Content-Location value can carry an OAuth code or a pre-signed
+        // signature, so the step must log it through the URL-value redactor, never verbatim.
+        // Location is absolute (redacted like a request URL); Content-Location is relative
+        // (path kept, query replaced by the fixed `?***` marker).
+        val fakeSlf4j = FakeSlf4jLogger("test.instrumentation")
+        val clientLogger = ClientLogger.forTesting(fakeSlf4j)
+        val fake =
+            FakeHttpClient().enqueue {
+                status(201)
+                    .header("Location", "https://app.example.com/cb?code=SECRET")
+                    .header("Content-Location", "/cb?code=SECRET")
+            }
+        val pipeline =
+            HttpPipelineBuilder(fake)
+                .append(
+                    DefaultInstrumentationStep(
+                        HttpInstrumentationOptions(
+                            logLevel = HttpLogLevel.HEADERS,
+                            allowedHeaderNames =
+                                HttpInstrumentationOptions.DEFAULT_ALLOWED_HEADERS + HttpHeaderName.CONTENT_LOCATION,
+                        ),
+                        FixedClock(),
+                        clientLogger,
+                    ),
+                )
+                .build()
+
+        pipeline.send(getRequest("https://api.example.com/x")).close()
+
+        val responseRecord =
+            fakeSlf4j.records.last { rec ->
+                rec.keyValues.any { it.key == "event" && it.value == "http.response" }
+            }
+        val kv = responseRecord.keyValues.associate { it.key to it.value }
+        assertEquals("https://app.example.com/cb?code=***", kv["http.response.header.location"])
+        assertEquals("/cb?***", kv["http.response.header.content-location"])
+        assertFalse(
+            fakeSlf4j.records.any { rec -> rec.keyValues.any { (it.value as? String)?.contains("SECRET") == true } },
+            "no logged field may carry the raw query value",
+        )
     }
 
     @Test
