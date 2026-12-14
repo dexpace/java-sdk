@@ -37,6 +37,7 @@
 # keep-rule sdk-serde-jackson ships, which is what the harness guards.
 -keep class org.dexpace.sdk.shrinktest.ConsumerModel { *; }
 -keep class org.dexpace.sdk.shrinktest.ConsumerAccount { *; }
+-keep class org.dexpace.sdk.shrinktest.ForwardCompatibleModel { *; }
 
 # --- Suppress warnings for references R8 cannot resolve on a plain JVM classpath -------------
 #

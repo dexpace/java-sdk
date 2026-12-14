@@ -6,13 +6,14 @@
 # Consumer ProGuard/R8 keep rules for sdk-serde-jackson.
 #
 # JacksonSerde is the public entry point (withDefaults() / from(ObjectMapper)). The module also
-# registers custom modules that teach Jackson how to (de)serialize Tristate and OpenEnum; the entry
-# point and those modules are reached reflectively through Jackson's module-registration and
-# bean-introspection machinery, so they must survive shrinking.
+# registers custom modules that teach Jackson how to (de)serialize Tristate, OpenEnum, JsonField, and
+# RawJson; the entry point and those modules are reached reflectively through Jackson's
+# module-registration and bean-introspection machinery, so they must survive shrinking.
 -keep class org.dexpace.sdk.serde.jackson.JacksonSerde { *; }
 -keep class org.dexpace.sdk.serde.jackson.JacksonObjectMappers { *; }
 -keep class org.dexpace.sdk.serde.jackson.TristateModule { *; }
 -keep class org.dexpace.sdk.serde.jackson.OpenEnumModule { *; }
+-keep class org.dexpace.sdk.serde.jackson.JsonFieldModule { *; }
 
 # OpenEnumModule decodes every OpenEnum subtype by reflectively invoking its public static
 # of(String) factory. Nothing on the decode path calls that factory directly, so a shrinker would
