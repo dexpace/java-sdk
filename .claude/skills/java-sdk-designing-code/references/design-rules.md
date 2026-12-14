@@ -187,3 +187,193 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Probe.** Give `Io.provider.source(input)` an `InputStream` that throws once its bytes are
   served: `ServerSentEventReader(source).next()` returns the event for both `data: a\n\n` and
   `data: a\r\r`.
+
+## Check replayability before any path writes a request body again
+`one-shot-body-written-once`
+
+- **Rule.** A path that may send a `Request` more than once (retry, redirect, auth replay, the next
+  page, a transport's fallback or re-subscription) writes its body again only if `isReplayable()`,
+  or converts it once with `toReplayable()` before the first send. A one-shot body is written at
+  most once, and a failed first write surfaces its own `IOException` (`docs/product-spec.md`
+  TRANSPORT-17, XCUT-10).
+- **Why.** Retries re-sent one-shot PUT bodies and masked the 503 with `IllegalStateException`
+  (#13); the JDK transport's fallback re-drove a consumed body (#82); every pagination strategy
+  sends the initial one-shot body again for page 2 (#319).
+- **Probe.** At `941cb74`, a `Paginator` with `CursorPaginationStrategy` over a POST whose body is
+  `RequestBody.create(stream, 1L)` on a stream without mark support, against a client writing each
+  body, fails page 2 with `IllegalStateException: OneShotInputStreamRequestBody.writeTo was already called`.
+
+## Check a Java implementation's return for null inside the scope that releases the resource
+`java-null-inside-the-release-scope`
+
+- **Rule.** Where Kotlin calls a `fun interface` or SPI a Java class may implement
+  (`PaginationStrategy`, `SseEventMapper`) while it holds a response or stream, it checks each
+  return declared non-null for `null` inside the scope that closes the resource, and fails naming
+  the implementation. Kotlin inserts no null check on such a return, so the
+  `NullPointerException` or `NoWhenBranchMatchedException` is thrown outside that scope and the
+  resource stays open.
+- **Why.** A Java `SseEventMapper` returning `null` fails with `NoWhenBranchMatchedException` and
+  leaves the stream open (#309); a Java `PaginationStrategy` returning `null` throws
+  `NullPointerException` and leaks the page response (#477).
+- **Probe.** At `941cb74`, an `SseEventMapper` built by `java.lang.reflect.Proxy` to return `null`,
+  over `SseStream.from(source, Closeable { closes.incrementAndGet() })`:
+  `TypedSseStream(stream, mapper).iterator().hasNext()` fails with `NoWhenBranchMatchedException`
+  and `closes` stays 0.
+
+## Attach a failure raised while handling another to the original, never in its place
+`secondary-failure-keeps-the-original`
+
+- **Rule.** A failure in a cleanup, close, fallback, retry trail or error-body read, while a failure
+  or HTTP error status is in flight, is attached to the original as suppressed, and the original
+  propagates with its type and data. Call `t.addSuppressed(x)`, Kotlin's extension that skips
+  `x === t`, never the reference `t::addSuppressed`, the JDK member that throws on self
+  (#508).
+- **Why.** A re-driven one-shot body's `IllegalStateException` hid the `IOException` (#16, fixed by
+  #82); `exception::addSuppressed` in `DefaultRetryStep` threw on a reused exception (#222); a
+  failed error-body read surfaces an `IOException`, not `NotFoundException` (#255).
+- **Probe.** `git grep -n '::addSuppressed' -- '*/src/main/**'` prints three `DefaultRetryStep.kt`
+  lines at `941cb74`. Make each cleanup a change adds throw the in-flight instance: the original
+  surfaces.
+
+## Tell cancellation from a timeout by the interrupt flag, never by type alone
+`interrupt-or-timeout-by-flag`
+
+- **Rule.** Code mapping an I/O failure decides cancellation by `Thread.currentThread().isInterrupted`
+  or a flag the cancel path set, never by type alone: a `SocketTimeoutException`, a subtype of
+  `InterruptedIOException`, and an `InterruptedIOException` with no interrupt pending are retryable
+  timeouts that leave the flag clear (`docs/product-spec.md` XCUT-1, XCUT-2). A
+  `ClosedByInterruptException`, an `IOException` but no `InterruptedIOException`, maps to
+  `InterruptedIOException` with the flag kept. A test drives each.
+- **Why.** The JDK transport set the caller's flag on a read timeout until #209; `DefaultRetryStep`
+  sets it after an OkHttp-shaped `InterruptedIOException("timeout")` and stops retrying (#248); an
+  interrupt during `FileRequestBody.writeTo` surfaces as a retryable `ClosedByInterruptException`
+  (#297).
+- **Probe.** In `sdk-core` at `941cb74`, a `DefaultRetryStep` under
+  `HttpRetryOptions.fixed(2, Duration.ZERO)` whose client throws one
+  `InterruptedIOException("timeout")` on a clear flag sends once and sets the flag; with the flag
+  set, `FileRequestBody(file).writeTo(Io.provider.buffer())` throws `ClosedByInterruptException`.
+
+## Set the interrupt flag only to restore one this code caught, and check it before each re-send
+`interrupt-flag-only-restored`
+
+- **Rule.** Code calls `Thread.currentThread().interrupt()` only to restore an interrupt it caught,
+  and clears the flag only on a thread it interrupted; a `catch (Throwable)` around user code
+  restores the flag before it completes a future (`CLAUDE.md`, "Conventions";
+  `docs/product-spec.md` XCUT-1). A retry loop checks the flag before every re-send, zero-delay
+  ones included (`docs/architecture.md`, "Cancellation"; RETRY-23).
+- **Why.** `interruptibleFuture` clears the caller's flag when its executor runs the task inline
+  (#259); a zero-delay retry keeps re-sending on an interrupted thread (#283);
+  `BearerTokenProvider.fetchAsync` leaves an interrupted caller's flag clear (#294).
+- **Probe.** In `sdk-core` at `941cb74`, `interruptibleFuture(Executor { it.run() })` over a task
+  that interrupts itself and throws `InterruptedIOException` leaves the caller's flag clear; on an
+  interrupted thread, `DefaultRetryStep` under `HttpRetryOptions.fixed(5, Duration.ZERO)` over six
+  503s sends 6 times.
+
+## Return the future whose cancel reaches the work
+`cancel-reaches-the-work`
+
+- **Rule.** A public method returning a `CompletableFuture` hands back the future its cancel hook
+  watches, or one whose completion settles that future. A `thenApply`, `thenCompose` or `handle`
+  derivative cancels only itself and leaves the worker, walk, attempt or timer running
+  (`docs/product-spec.md` PIPE-33, CFG-18).
+- **Why.** `AsyncPaginator.collectAllAsync()` returns `startWalk(...).thenApply { items }`, so
+  cancelling it reaches neither the in-flight page nor the walk, while `forEachAsync`, returning the
+  walk's own future, aborts both (#237).
+- **Probe.** In `sdk-core` at `941cb74`, `cancel(true)` on
+  `interruptibleFuture(executor) { latch.await() }` interrupts the task; with
+  `result.thenApply { it }` returned from `interruptibleFuture` in
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Futures.kt`, the returned future is
+  cancelled and the task keeps waiting.
+
+## Bound every process-lived map whose keys a server or caller chooses
+`bound-maps-keyed-by-remote-input`
+
+- **Rule.** A map or set held by an `object`, a companion or a shared instance and keyed by header
+  names, nonces, URLs or other remote input has a hard cap and drains back under it in a loop after
+  each insert, as `nonceCounters` in
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt` does
+  (`docs/product-spec.md` XCUT-14).
+- **Why.** `HttpHeaderName.fromString` interns every response header name the logging steps see,
+  without bound (#302); the Digest nonce map stayed over its cap after concurrent bursts until #8.
+- **Probe.** `git grep -n -E 'ConcurrentHashMap|newKeySet\(' -- 'sdk-*/src/main/*.kt'` lists the
+  candidates; read each insert site for a cap. At `941cb74`, 10,000 calls of
+  `HttpHeaderName.fromString("x-amz-meta-probe-$it")` grow its private `INTERN` map, read by
+  reflection, by 10,000.
+
+## Bound each buffer and loop that a caller's stream or a server's response sizes
+`bound-what-callers-and-servers-size`
+
+- **Rule.** A buffer filled from a caller's stream or a server's body holds at most a constant cap,
+  never the declared length: `mark(length)` on a `BufferedInputStream` grows its array to that
+  length. A loop a server advances stops when the server stops advancing, as on a repeated cursor
+  or link, or at a finite cap.
+- **Why.** Body logging buffered whole bodies until #13 capped capture at `bodyPreviewMaxBytes`;
+  `RequestBody.create(BufferedInputStream, length)` buffers a whole upload in memory (#240;
+  `docs/product-spec.md` BODY-9); a server repeating one cursor pages forever under the default
+  `maxPages` (#321; PAGE-10). #338 records both requirements as contradictions.
+- **Probe.** Subclass `BufferedInputStream` to expose `buf.size`, and write a 4 MiB
+  `RequestBody.create(probe, length)` into `Io.provider.buffer()`; serve `PagedIterable` one
+  repeated `nextLink`. At `941cb74` the array grows to 4,194,304 bytes and paging runs past 1,000
+  fetches.
+
+## Send no credential with a request re-aimed off the seed origin by a response
+`credentials-stay-with-the-seed-origin`
+
+- **Rule.** A request built for a URL a response supplied (a redirect `Location`, a `Link`
+  `rel="next"`, a 401 replay) whose target leaves the seed origin or drops to `http` carries no
+  credential: none copied from the sent or template request (set by the AUTH stage or the
+  caller), none re-added by a step or challenge hook (`docs/product-spec.md` AUTH-29). REDIR-7 and
+  REDIR-9 strip a fixed list, which #228 faults, and PAGE-23 keeps the template's headers (#268):
+  the fix amends all three. #514 will test it.
+- **Why.** A redirect forwarded a custom-header key to the foreign host (#228); a challenge-hook
+  subclass replayed it there over `http` (#244); a cross-origin `Link` carried `Authorization`
+  (#268).
+- **Probe.** Through `DefaultRedirectStep` and
+  `KeyCredentialAuthStep(KeyCredential("secret", HttpHeaderName.fromString("X-Api-Key")))`, a
+  `FakeHttpClient` answering `302` to another host records a second request with
+  `X-Api-Key: secret`.
+
+## Let a secret reach a log, message or toString only through a redactor
+`secrets-leave-only-through-a-redactor`
+
+- **Rule.** A URL, header set, credential or proxy setting reaches a log field, an exception message
+  or cause, or a `toString` only through `UrlRedactor` or a masking `toString`; a `data class`
+  holding one overrides the generated `toString`, and MDC folded into SDK events stays allow-listed.
+  Read each new `.field(...)`, message template and such type against XCUT-19 and TRANSPORT-30
+  (`docs/product-spec.md`).
+- **Why.** `ProxyOptions` logged `HTTPS_PROXY`'s `user:pass@` at WARN (#231); `Headers`, `Request`
+  and `AuthorizationHeader` print `Authorization` and `Cookie` values (#303);
+  `BearerToken.toString()` printed the token until #8.
+- **Probe.** `git grep -n -E '\.field\("[a-z_.]*url' -- '*/src/main/*'` lists URL log fields: at
+  `941cb74`, lines 212, 222 and 234 of `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/ProxyOptions.kt`
+  pass the raw `url`. `git grep -n -E 'data class' -- 'sdk-core/src/main/*'` lists the generated
+  `toString`s to read, `Headers`, `Request` and `AuthorizationHeader` among them.
+
+## Build a redactor's output only from parts it split out and judged safe
+`redactor-masks-what-it-cannot-parse`
+
+- **Rule.** A redactor (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/UrlRedactor.kt`,
+  OBS-11, OBS-12, OBS-14 in `docs/product-spec.md`) emits only the components its parser split
+  out and classified. It returns its input verbatim only where the parse proved every
+  secret-bearing part absent, never on a fast path keyed to a parser field that can read null while
+  the text still holds the part, nor on a parse failure; a part its split leaves joined (a second
+  `@`, a `;` pair, a fragment, an unknown scheme) is masked. #515 will generate the spellings.
+- **Why.** A second `@` made `URL.userInfo` null, so the fast path logged the password (#230);
+  `;sig=` rode an allow-listed value (#313); fragments were logged verbatim until `6458a94`.
+- **Probe.** `grep -n -E '^\s+raw$|value else' sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/UrlRedactor.kt`
+  prints the verbatim returns; `UrlRedactor.redact(URL("https://bob@corp.com:TOKEN@api.example.com/v1"))`
+  returns the input with `TOKEN`.
+
+## Add a declaration or branch only with the production code that uses it
+`no-declaration-without-a-production-caller`
+
+- **Rule.** Each function, override, option, parameter and branch a change adds is used by
+  `src/main` code in that change, or waits for the feature that uses it. One that only tests call
+  is deleted with its test, and no KDoc says the SDK calls what nothing calls. A
+  `docs/product-spec.md` requirement naming it excepts it, unless an issue records that the
+  requirement only described the code (#419).
+- **Why.** `getAnnotation` and `hasAnnotation` have only test callers, yet make `sdk-core` ship
+  `kotlin-reflect` (#418); KDoc says the pipeline calls `newTracer`, which no main code does (#365);
+  every `JdkHttpTransport` passes `ownedExecutor = null`, so its `close()` branch never runs (#393).
+- **Probe.** At `941cb74`, `git grep -n -w -E 'getAnnotation|hasAnnotation' -- 'sdk-*/src/main/*.kt'`
+  prints only `Annotations.kt`; for an added name, the same grep prints more than its declaration.
