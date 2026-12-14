@@ -116,7 +116,9 @@ public abstract class OpenEnum<K : Enum<K>, V : Enum<V>> protected constructor(
         return rawValue == other.rawValue
     }
 
-    final override fun hashCode(): Int = 31 * javaClass.hashCode() + rawValue.hashCode()
+    // The class name, not the Class identity hash, so the hash (and hash-ordered iteration) is the
+    // same on every run.
+    final override fun hashCode(): Int = 31 * javaClass.name.hashCode() + rawValue.hashCode()
 
     /** Renders [rawValue] verbatim, so logs and string conversions show the wire form. */
     final override fun toString(): String = rawValue
