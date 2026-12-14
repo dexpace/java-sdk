@@ -65,13 +65,21 @@ import org.dexpace.sdk.core.generics.Builder as SdkBuilder
  * them. The default `httpVersion` is [HttpVersion.HTTP_2] — matching the JDK client's
  * own default and the SDK spec.
  *
- * **Request bodies and the JDK's own resends.** The JDK client resends a request by itself after
- * a 407 from a plaintext HTTP proxy and on an HTTP/2 `GOAWAY`, re-reading the request body. A
- * replayable body is simply streamed again. A one-shot (non-replayable) body larger than 64 KiB or
- * of unknown length is streamed once, straight from its source and never buffered whole, so it
+ * **Request bodies and the JDK's own resends.** The JDK client can resend a request by itself,
+ * re-reading its body. Examples:
+ *  - it follows a redirect that keeps the method: 307/308, and 301/302 for methods other than
+ *    POST. The JDK does this only with [Builder.followRedirects] set to `true` or a BYO client's
+ *    redirect policy;
+ *  - it answers an authentication challenge: a 407 from a plaintext HTTP proxy, or a 401/407
+ *    handled by a BYO client's own [java.net.Authenticator];
+ *  - on newer JDKs (not JDK 11), it replays a stream the server left unprocessed when it sent an
+ *    HTTP/2 `GOAWAY`.
+ *
+ * A replayable body is simply streamed again. A one-shot (non-replayable) body larger than 64 KiB
+ * or of unknown length is streamed once, straight from its source and never buffered whole, so it
  * cannot be resent: such a resend fails the call with a [NetworkException] asking for a replayable
- * body. Supply a replayable body when requests may go through an authenticating proxy or over
- * HTTP/2. One-shot bodies of 64 KiB or less are copied before dispatch and resend normally.
+ * body. Supply a replayable body whenever such a resend may happen. One-shot bodies of 64 KiB or
+ * less are copied before dispatch and resend normally.
  *
  * **JDK 11+ bytecode**. Consumers on Java 8 / 9 / 10 cannot use this module; the
  * OkHttp transport (`sdk-transport-okhttp`) covers JDK 8+ scenarios.
@@ -316,6 +324,12 @@ public class JdkHttpTransport private constructor(
          * [java.net.http.HttpRequest.Builder.timeout] — the JDK client does not expose a
          * global response-timeout knob. Defaults to `null` (no per-request timeout).
          *
+         * If the client's redirect policy is not `NEVER`, or it has its own
+         * [java.net.Authenticator], the JDK may resend a request by itself: on a redirect that keeps
+         * the method, or on a 401/407 its authenticator answers. A one-shot request body larger
+         * than 64 KiB or of unknown length cannot be resent, so such a call fails with a
+         * [NetworkException]; supply a replayable body (see the class documentation).
+         *
          * @param droppedHeaderLogging how the transport logs a model-valid header the JDK client
          *   cannot encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
          */
@@ -438,7 +452,10 @@ public class JdkHttpTransport private constructor(
          *
          * If the resolved proxy carries Basic credentials, note the HTTPS CONNECT-tunnel caveat
          * documented on [applyProxy]: the JDK client does not send Basic proxy credentials on an
-         * HTTPS tunnel unless `jdk.http.auth.tunneling.disabledSchemes` is cleared.
+         * HTTPS tunnel unless `jdk.http.auth.tunneling.disabledSchemes` is cleared. The one-shot
+         * body caveat on [proxy] applies too: on a plaintext HTTP proxy with credentials, the JDK
+         * answers a 407 by resending the request, which a one-shot body larger than 64 KiB or of
+         * unknown length cannot survive.
          */
         public fun proxyFromEnvironment(): Builder =
             apply {
@@ -450,6 +467,12 @@ public class JdkHttpTransport private constructor(
          * [java.net.http.HttpClient.Redirect.NORMAL]; `false` (default) →
          * [java.net.http.HttpClient.Redirect.NEVER]. Defaults to `false` because the SDK
          * pipeline owns redirect handling via `DefaultRedirectStep`.
+         *
+         * With `true`, a redirect that keeps the method (307/308, and 301/302 for methods other
+         * than POST) makes the JDK re-send the request body itself. A one-shot request body larger
+         * than 64 KiB or of unknown length cannot be re-sent, so such a call fails with a
+         * [NetworkException]. Supply a replayable body, or leave redirects to the SDK's
+         * `DefaultRedirectStep` (see the class documentation).
          */
         public fun followRedirects(enabled: Boolean): Builder =
             apply {
