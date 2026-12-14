@@ -12,10 +12,12 @@
 #
 #   * the SPI seams that callers wire at runtime (the I/O provider, the transport clients,
 #     the serde), whose implementations live in separate modules and are referenced only
-#     through interfaces; and
-#   * the immutable HTTP models and the Tristate, JsonField, and RawJson types, which Jackson and
-#     other reflective serializers bind by walking constructors, accessors, and Kotlin metadata
-#     rather than through direct call sites the shrinker can see.
+#     through interfaces;
+#   * the immutable HTTP models, which Jackson and other reflective serializers bind by walking
+#     constructors, accessors, and Kotlin metadata rather than through direct call sites the
+#     shrinker can see; and
+#   * the Tristate, JsonField, and RawJson types, whose adapter modules (e.g. sdk-serde-jackson)
+#     branch on their runtime variants.
 
 # --- SPI contracts wired at runtime --------------------------------------------------
 

@@ -474,11 +474,11 @@ Every published jar carries its own consumer keep-rules under `META-INF/proguard
 Android Gradle Plugin apply rules packaged there automatically, so a downstream application that
 shrinks its build inherits them with no extra configuration. The rules protect the parts a shrinker
 cannot prove reachable on its own: the SPI seams wired at runtime (`IoProvider`, the transport
-clients, the serde), the immutable HTTP models, `Tristate`, `JsonField`, and `RawJson` that
-reflective serializers bind by walking constructors and Kotlin metadata, and the `of(String)` factory
-of every `OpenEnum` subtype, which the Jackson module invokes reflectively. The test-only
-`sdk-shrink-test` module runs R8 against a consumer of the SDK on every build to keep those rules
-honest.
+clients, the serde), the immutable HTTP models that reflective serializers bind by walking
+constructors and Kotlin metadata, the `Tristate`, `JsonField`, and `RawJson` types whose adapter
+modules branch on their runtime variants, and the `of(String)` factory of every `OpenEnum` subtype,
+which the Jackson module invokes reflectively. The test-only `sdk-shrink-test` module runs R8 against
+a consumer of the SDK on every build to keep those rules honest.
 
 ## Building
 
