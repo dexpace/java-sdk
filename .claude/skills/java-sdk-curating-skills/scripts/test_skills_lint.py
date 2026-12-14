@@ -712,6 +712,22 @@ class LintTest(unittest.TestCase):
             with self.subTest(spec=spec, rid=rid):
                 self.assertEqual(skills_lint.defines_requirement(spec, rid), want)
 
+    def test_a_requirement_with_no_spec_to_hold_it_to(self):
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        ref = ".claude/skills/java-sdk-good/references/r.md"
+        # With the spec gone no ID can be held to it: the first span spelling one says so, once,
+        # whatever its prefix, and none after it does. Its sections are gone with it.
+        (self.root / "docs" / "product-spec.md").unlink()
+        write(self.root, skill, GOOD_SKILL + "Per `A-1` and `UTF-8`,\nnot `RETRY-99`.\n")
+        n = GOOD_SKILL.count("\n") + 1
+        probe = (self.root / ref).read_text()
+        self.assertEqual(sorted(self.lint()[1]), sorted([
+            f"{skill}:{n}: requirement A-1 cannot be checked: docs/product-spec.md does not exist",
+            f"{skill}:{GOOD_SKILL[:GOOD_SKILL.index('§')].count(chr(10)) + 1}: "
+            "docs/product-spec.md has no section 4.3",
+            f"{ref}:{probe[:probe.index('§')].count(chr(10)) + 1}: "
+            "docs/product-spec.md has no section 4.3"]))
+
     def test_a_requirement_bold_only_in_prose_is_not_defined(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
         # The fixture's docs/product-spec.md names RETRY-8 in bold only in a prose paragraph.

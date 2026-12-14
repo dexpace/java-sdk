@@ -16,8 +16,9 @@ library only and a test_<name>.py beside each. A path inside a submodule is held
 it is checked out, and reported as not checked out before. A Kotlin name spelled `Name` in
 `path/to/File.kt`, on one line or wrapped onto the next, is held to what that file declares. A span
 spelling a requirement ID, such as `RETRY-7`, is held to the IDs docs/product-spec.md defines when
-the spec defines any ID with its prefix, so `UTF-8` is none. A SKILL.md body spells no $ before a
-digit, which the skill loader replaces with an argument.
+the spec defines any ID with its prefix, so `UTF-8` is none; with no spec, the first such span
+says it cannot be checked. A SKILL.md body spells no $ before a digit, which the skill loader
+replaces with an argument.
 """
 
 import argparse
@@ -106,7 +107,7 @@ ENUM_BODY = re.compile(rf"(?:\s*:\s*{SUPERTYPE}(?:\s*,\s*{SUPERTYPE})*)?\s*\{{")
 # An entry's name: the first word of its item, after any annotation.
 ENTRY = re.compile(r"\s*(?:@[\w.:]+\s*)*([A-Za-z_]\w*)")
 # A requirement's ID, as docs/product-spec.md writes one: RETRY-7, XCUT-3, TRANSPORT-12.
-REQUIREMENT_ID = r"[A-Z][A-Z0-9]+-[0-9]+"
+REQUIREMENT_ID = r"[A-Z][A-Z0-9]*-[0-9]+"
 REQUIREMENT = re.compile(REQUIREMENT_ID)
 SPEC = "docs/product-spec.md"
 # A bullet line of the spec, the only prose that defines a requirement, and the IDs it sets in
@@ -368,9 +369,11 @@ class Linter:
         # The path of each submodule, whose files the tree holds only once it is checked out.
         self.submodules = submodules
         # The requirements the specification defines, which a span is held to when the spec
-        # defines any with its prefix.
+        # defines any with its prefix. With no spec, no span spelling an ID can be held, and the
+        # first one says so.
         spec = root / SPEC
-        self.requirements = requirements(spec.read_text() if spec.is_file() else "")
+        self.has_spec, self.told_no_spec = spec.is_file(), False
+        self.requirements = requirements(spec.read_text() if self.has_spec else "")
         self.prefixes = {rid.rsplit("-", 1)[0] for rid in self.requirements}
         # The tree a clone holds, as load_tree lists it, with each directory above a file: a path
         # on disk that git ignores, such as a local plan or a built binary, is in no clone.
@@ -597,6 +600,10 @@ class Linter:
         elif BARE_FILE.fullmatch(tok):
             if tok not in self.names:
                 self.report(f, line, f"no file named {tok}")
+        elif REQUIREMENT.fullmatch(tok) and not self.has_spec:
+            if not self.told_no_spec:
+                self.told_no_spec = True
+                self.report(f, line, f"requirement {tok} cannot be checked: {SPEC} does not exist")
         elif REQUIREMENT.fullmatch(tok) and tok.rsplit("-", 1)[0] in self.prefixes:
             if tok not in self.requirements:
                 self.report(f, line, f"requirement {tok} is not defined in {SPEC}")
