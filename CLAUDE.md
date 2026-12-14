@@ -1,6 +1,7 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to a coding agent working with code in this repository. Claude Code loads it by
+name, and [`AGENTS.md`](AGENTS.md) sends an agent that loads that file here.
 
 ## Build & Run
 
@@ -238,8 +239,9 @@ Layered, from the bottom up:
 - **Conventional Commits**: `type(scope): subject`, imperative mood, no trailing period, ≤72 chars. The
   accepted types are `feat`, `fix`, `refactor`, `docs`, `test`, `build`, `chore`, `ci` and `perf`. The scope
   is optional: the touched Gradle module's directory without `sdk-` (`core`, `transport-okhttp`,
-  `serde-jackson`), or `skills` for `.claude/skills`, when it narrows things down; omit it when the change
-  spans modules. There is no `merge:` type: merging `main` into a branch makes a plain merge commit, which
+  `serde-jackson`), or `skills` for the files that carry the skills and the agent process (`CLAUDE.md`,
+  `AGENTS.md`, `.agents/`, `.claude/skills`), when it narrows things down; omit it when the change spans
+  modules. There is no `merge:` type: merging `main` into a branch makes a plain merge commit, which
   the subject check in `java-sdk-shipping-prs` skips, and the `merge:` subjects already in the history stay
   as they are.
 - **Breaking changes** mark the type with `!` (`feat!:`, `refactor!:`) and explain the break in the commit
@@ -250,7 +252,8 @@ Layered, from the bottom up:
   `gh api repos/dexpace/java-sdk --jq .squash_merge_commit_title` names the setting, and PR #79, titled
   `docs:` and landed as `chore:`, shows it. Both take the same Conventional Commits form and the same rules:
   `type(scope): subject`, imperative, no trailing period. A well-formed commit under a prose PR title still
-  merges as a non-conforming commit. To list the subjects on `main` that don't conform:
+  merges as a non-conforming commit. To list the squash-merged subjects on `main` (those ending in ` (#N)`)
+  that don't conform:
 
   ```bash
   git log --format='%s' origin/main | grep -E '\(#[0-9]+\)$' |
@@ -314,11 +317,11 @@ ranked and fixed from its text alone. Labels are set by hand (nothing syncs them
 
 ### Title and body
 
-The title is `area: statement`. `area` is the module, type or document (`pagination`, `OkHttp`,
+The title is `area: statement`. `area` is the module, type or document (`OkHttp`, `JDK transport`,
 `RetryRecovery`, `product-spec.md`); `gh issue list -R dexpace/java-sdk --state open --limit 1000 --json title`
 shows the prefixes in use, so reuse one. After the colon: lowercase, no trailing period. A defect states what
-happens (`pagination: byPage().stream() strands the held page's connection on short-circuit`), a proposal is
-an imperative, and an open question starts `decide whether`.
+happens (`RetryRecovery: retried responses skip responseSteps`), a proposal is an imperative, and an open
+question starts `decide whether`.
 
 ```markdown
 ## Problem
