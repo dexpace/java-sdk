@@ -41,12 +41,19 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import org.dexpace.sdk.core.serde.JsonField
 import org.dexpace.sdk.core.serde.RawJson
+import org.dexpace.sdk.core.serde.Tristate
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -177,6 +184,20 @@ class JsonFieldModuleTest {
 
     data class FloatList(val fs: JsonField<List<Float>> = JsonField.Missing)
 
+    data class Span(val d: JsonField<Duration> = JsonField.Missing, val other: String? = null)
+
+    /** Creator-bound like [CreatorBound], but the field itself is declared nullable. */
+    data class NullableCreator(val x: JsonField<String>?)
+
+    data class PropertyTyped(
+        @field:JsonTypeInfo(use = JsonTypeInfo.Id.CLASS) val x: JsonField<Any> = JsonField.Missing,
+    )
+
+    data class Patch(val t: Tristate<String> = Tristate.Absent)
+
+    /** An [ObjectMapper] subclass that does not override `copy()`, so `ObjectMapper.copy()` throws. */
+    class NoCopyMapper : ObjectMapper()
+
     private val mapper: ObjectMapper = JacksonObjectMappers.defaultObjectMapper()
 
     /** Accepts `NaN`, `Infinity`, and `-Infinity` as number tokens. */
@@ -282,6 +303,17 @@ class JsonFieldModuleTest {
             bare.readValue<BigIntegerHolder>("""{"b":1e9999999999}""").b,
         )
         assertEquals(JsonField.Known(BigInteger("100")), bare.readValue<BigIntegerHolder>("""{"b":1e2}""").b)
+    }
+
+    @Test
+    fun `an arithmetic overflow inside the element deserializer is captured as Raw`() {
+        // Long.MIN_VALUE seconds less half a second: Duration.ofSeconds overflows in Math.addExact.
+        val json = """{"d":-9223372036854775808.5,"other":"x"}"""
+        val span: Span = mapper.readValue(json)
+        assertEquals(JsonField.Raw(RawJson.Num.of("-9223372036854775808.5")), span.d)
+        assertEquals("x", span.other)
+        assertEquals(json, mapper.writeValueAsString(span))
+        assertEquals(JsonField.Known(Duration.ofMillis(1500)), mapper.readValue<Span>("""{"d":1.5}""").d)
     }
 
     @Test
@@ -421,6 +453,14 @@ class JsonFieldModuleTest {
         assertEquals(JsonField.Known("v"), mapper.readValue<AnnotatedCreator>("""{"value":"v"}""").value)
     }
 
+    @Test
+    fun `a nullable creator parameter with no default decodes a missing key to null`() {
+        val absent: NullableCreator = mapper.readValue("""{}""")
+        assertNull(absent.x)
+        assertEquals("""{"x":null}""", mapper.writeValueAsString(absent))
+        assertSame(JsonField.Null, mapper.readValue<NullableCreator>("""{"x":null}""").x)
+    }
+
     // ----- polymorphic and annotated Known values -----
 
     @Test
@@ -459,6 +499,45 @@ class JsonFieldModuleTest {
         val littersJson = mapper.writeValueAsString(litters)
         assertEquals("""{"litters":[[{"type":"dog","name":"a"},{"type":"dog","name":"b"}]]}""", littersJson)
         assertEquals(litters, mapper.readValue<Litters>(littersJson))
+    }
+
+    @Test
+    fun `the Known serializer reuses its per-class lookup, also across threads`() {
+        val shelter = Shelter(JsonField.known(listOf(JsonField.known(Dog("a")), JsonField.known(Dog("b")))))
+        val expected = """{"pets":[{"type":"dog","name":"a"},{"type":"dog","name":"b"}]}"""
+        assertEquals(expected, mapper.writeValueAsString(shelter))
+        assertEquals(expected, mapper.writeValueAsString(shelter))
+
+        val serde = JacksonSerde.withDefaults()
+        val threads = 8
+        val pool = Executors.newFixedThreadPool(threads)
+        try {
+            val start = CountDownLatch(1)
+            val results =
+                (0 until threads).map { thread ->
+                    pool.submit(
+                        Callable {
+                            start.await()
+                            repeat(200) { i ->
+                                val pet: Animal = if (i % 2 == 0) Dog("d$thread-$i") else Cat(i)
+                                val mixed = Mixed(JsonField.known("t$i"), JsonField.known(pet), JsonField.Null)
+                                val json = serde.serializer.serialize(mixed)
+                                assertEquals(mixed, serde.deserializer.deserialize(json, Mixed::class.java), json)
+                            }
+                        },
+                    )
+                }
+            start.countDown()
+            results.forEach { it.get(1, TimeUnit.MINUTES) }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `property-level type info on a JsonField fails rather than guess where the type id goes`() {
+        assertFailsWith<InvalidDefinitionException> { mapper.writeValueAsString(PropertyTyped(JsonField.known("s"))) }
+        assertFailsWith<MismatchedInputException> { mapper.readValue<PropertyTyped>("""{"x":"s"}""") }
     }
 
     @Test
@@ -659,13 +738,35 @@ class JsonFieldModuleTest {
                 .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(depth + 1).build())
                 .build()
         val deep = JsonMapper.builder(factory).addModule(JsonFieldModule()).build()
-        var node: RawJson = deep.readValue("[".repeat(depth) + "]".repeat(depth), RawJson::class.java)
-        var levels = 0
-        while (node is RawJson.Arr && !node.isEmpty()) {
-            node = node[0]
-            levels++
+        val json = "[".repeat(depth) + "]".repeat(depth)
+
+        fun levels(root: RawJson): Int {
+            var node = root
+            var levels = 0
+            while (node is RawJson.Arr && !node.isEmpty()) {
+                node = node[0]
+                levels++
+            }
+            return levels
         }
-        assertEquals(depth - 1, levels)
+        assertEquals(depth - 1, levels(deep.readValue(json, RawJson::class.java)))
+        // A JsonField buffers the value and rebuilds it as Raw, both without recursion.
+        val field = deep.readValue(json, object : TypeReference<JsonField<Int>>() {})
+        assertEquals(depth - 1, levels(assertIs<JsonField.Raw>(field).json))
+    }
+
+    @Test
+    fun `input that ends inside a value fails as mismatched input`() {
+        fun truncated(): JsonParser =
+            TokenBuffer(mapper, false)
+                .apply {
+                    writeStartArray()
+                    writeNumber(1)
+                }.asParser()
+        assertFailsWith<MismatchedInputException> { mapper.readValue(truncated(), RawJson::class.java) }
+        assertFailsWith<MismatchedInputException> {
+            mapper.readValue(truncated(), object : TypeReference<JsonField<Int>>() {})
+        }
     }
 
     @Test
@@ -745,6 +846,22 @@ class JsonFieldModuleTest {
     fun `JacksonSerde from wires JsonField even when Tristate registration is skipped`() {
         val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule(), registerTristate = false)
         assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Missing)))
+    }
+
+    @Test
+    fun `JacksonSerde from a mapper subclass without copy wires the supplied mapper itself`() {
+        for (registerTristate in listOf(true, false)) {
+            val noCopy = NoCopyMapper().registerKotlinModule()
+            val serde = JacksonSerde.from(noCopy, registerTristate)
+            assertSame(noCopy, serde.mapper, "registerTristate=$registerTristate")
+            assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Missing)))
+            val raw = serde.deserializer.deserialize("""{"d":1e400}""", DoubleHolder::class.java)
+            assertEquals(JsonField.Raw(RawJson.Num.of("1e400")), raw.d)
+            assertEquals("""{"d":1e400}""", serde.serializer.serialize(raw))
+            // Tristate.Absent is omitted only when the Tristate module was registered too.
+            val absentOmitted = serde.serializer.serialize(Patch()) == "{}"
+            assertEquals(registerTristate, absentOmitted, "registerTristate=$registerTristate")
+        }
     }
 
     @Test
