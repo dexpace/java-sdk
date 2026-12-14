@@ -94,7 +94,10 @@ import java.time.DateTimeException
  *
  * Polymorphic type ids come from the element type (`@JsonTypeInfo` on the class or its supertype).
  * `@JsonTypeInfo` on a `JsonField` or `RawJson` property itself, or default typing that reaches one, is
- * not supported: the read or write fails rather than guess where the type id belongs.
+ * not supported: the read or write fails rather than guess where the type id belongs. Neither is
+ * `@JsonUnwrapped` on a `JsonField` property (a value that may be a scalar or Raw has no members to
+ * flatten): the read or write fails with an [InvalidDefinitionException] rather than silently write the
+ * value nested and read a flattened document as Missing.
  *
  * [RawJson] is a first-class type as well: `RawJson` (or subtype) properties, `Map<String, RawJson>`,
  * and a `@JsonAnySetter` taking `(String, RawJson)` decode with exact number text (subject to the
@@ -144,8 +147,12 @@ private class JsonFieldDeserializer(
     override fun createContextual(
         ctxt: DeserializationContext,
         property: BeanProperty?,
-    ): JsonDeserializer<*> =
-        if (elementType.isJavaLangObject) {
+    ): JsonDeserializer<*> {
+        if (property != null && property.isUnwrappedJsonField(ctxt)) {
+            // Left alone, Jackson would read it as an ordinary property, so a flattened document reads as Missing.
+            return ctxt.reportBadDefinition(property.type, unwrappedMessage(property.name))
+        }
+        return if (elementType.isJavaLangObject) {
             this
         } else {
             JsonFieldDeserializer(
@@ -154,6 +161,16 @@ private class JsonFieldDeserializer(
                 ctxt.factory.findTypeDeserializer(ctxt.config, elementType)?.forProperty(property),
             )
         }
+    }
+
+    /**
+     * Whether this property is itself a `JsonField` marked `@JsonUnwrapped`. A container property holding
+     * JsonFields, or a JsonField inside a bean that is unwrapped, is not.
+     */
+    private fun BeanProperty.isUnwrappedJsonField(ctxt: DeserializationContext): Boolean {
+        val accessor = member ?: return false
+        return type.isJsonField() && ctxt.annotationIntrospector?.findUnwrappingNameTransformer(accessor) != null
+    }
 
     override fun deserialize(
         p: JsonParser,
@@ -431,11 +448,27 @@ private class JsonFieldSerializerModifier : BeanSerializerModifier() {
         beanProperties: MutableList<BeanPropertyWriter>,
     ): MutableList<BeanPropertyWriter> {
         beanProperties.replaceAll { writer ->
-            if (writer.type.isJsonField()) JsonFieldPropertyWriter(writer) else writer
+            when {
+                !writer.type.isJsonField() -> writer
+                // Left alone, the copied writer would drop the unwrapping and write the value nested.
+                writer.isUnwrapping ->
+                    throw InvalidDefinitionException.from(
+                        null as JsonGenerator?,
+                        unwrappedMessage(writer.name),
+                        beanDesc,
+                        null,
+                    )
+                else -> JsonFieldPropertyWriter(writer)
+            }
         }
         return beanProperties
     }
 }
+
+/** Why `@JsonUnwrapped` on the `JsonField` property [name] is rejected. */
+private fun unwrappedMessage(name: String): String =
+    "Cannot unwrap JsonField property \"$name\": `@JsonUnwrapped` is not supported on a JsonField " +
+        "(a scalar or Raw value has no members to flatten)"
 
 /** Omits the property when its value is [JsonField.Missing]; otherwise writes it normally. */
 private class JsonFieldPropertyWriter : BeanPropertyWriter {

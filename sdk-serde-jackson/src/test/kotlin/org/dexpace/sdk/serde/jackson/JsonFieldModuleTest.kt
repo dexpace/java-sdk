@@ -448,6 +448,15 @@ class JsonFieldModuleTest {
         val many: JsonField<List<Unplaceable>> = JsonField.Missing,
     )
 
+    data class Letters(val k: String? = null, val j: String? = null)
+
+    /** Setter-bound, so Jackson itself accepts the `@JsonUnwrapped` it rejects on a creator parameter. */
+    class UnwrappedField {
+        @JsonUnwrapped
+        var pair: JsonField<Letters> = JsonField.Missing
+        var other: String? = null
+    }
+
     /** An [ObjectMapper] subclass that does not override `copy()`, so `ObjectMapper.copy()` throws. */
     class NoCopyMapper : ObjectMapper()
 
@@ -1090,6 +1099,19 @@ class JsonFieldModuleTest {
         assertFailsWith<InvalidDefinitionException> { typed.writeValueAsString(RequiredRaw(RawJson.Str("s"))) }
         assertFailsWith<MismatchedInputException> { typed.readValue<Holder>("""{"x":"s"}""") }
         assertFailsWith<MismatchedInputException> { typed.readValue<RequiredRaw>("""{"any":"s"}""") }
+    }
+
+    @Test
+    fun `JsonUnwrapped on a JsonField property fails on read and write rather than be ignored`() {
+        val field = UnwrappedField().apply { pair = JsonField.known(Letters("a", "b")) }
+        val write = assertFailsWith<InvalidDefinitionException> { mapper.writeValueAsString(field) }
+        assertTrue(write.originalMessage.contains("\"pair\""), write.originalMessage)
+        val read =
+            assertFailsWith<InvalidDefinitionException> { mapper.readValue<UnwrappedField>("""{"k":"a","j":"b"}""") }
+        assertTrue(read.originalMessage.contains("\"pair\""), read.originalMessage)
+        // Unwrapping a bean whose properties are JsonFields stays supported.
+        val unwrapping = mapper.readValue<Unwrapping>("""{"raw":1,"n":2}""")
+        assertEquals(JsonField.Known(2), unwrapping.part?.n)
     }
 
     @Test
