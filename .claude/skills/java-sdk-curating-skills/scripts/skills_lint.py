@@ -162,6 +162,9 @@ ELSEWHERE = {
     "refs": "a git ref",
     "repos": "a GitHub REST API path",
 }
+# The flags with which gh takes a repository as OWNER/NAME in the word after them, which names no
+# path. Written --repo=OWNER/NAME, it is one word a flag opens, which NOT_A_PATH passes.
+REPO_FLAGS = {"-R", "--repo"}
 # A file named without its directory, such as `skills_lint.py`; an extension such as `.kt` is none.
 BARE_FILE = re.compile(r"[A-Za-z0-9][\w.-]*\.(kt|kts|md|py|toml|yaml|yml|json|txt)")
 
@@ -560,7 +563,10 @@ class Linter:
                 held = d / path if path.startswith("references/") else self.root / path
                 self.check_cite(f, i, path, held, key)
             for command in (s for s in ANY_SPAN.findall(line) if " " in s):
-                for word in command.strip("`").split():
+                words = command.strip("`").split()
+                for j, word in enumerate(words):
+                    if j > 1 and words[j - 1] in REPO_FLAGS and "gh" in words[:j - 1]:
+                        continue  # gh's repository, where another command's -R is recursive
                     word = path_word(word)
                     if BARE_CITE.fullmatch(word):
                         self.report(f, i, cites_alone(word))

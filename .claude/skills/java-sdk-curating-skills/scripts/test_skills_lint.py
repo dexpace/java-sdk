@@ -316,6 +316,21 @@ class LintTest(unittest.TestCase):
         n = GOOD_SKILL.count("\n") + 1
         self.assertEqual(self.lint()[1], [f"{skill}:{n}: gone/A.kt does not exist"])
 
+    def test_a_repository_gh_takes_by_flag_is_not_a_tree_path(self):
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        # gh's -R and --repo take OWNER/NAME; an API endpoint is a repos/ path, placeholders and
+        # all. None is held to the tree.
+        named = ('`gh issue list -R dexpace/java-sdk --state all --limit 1000 --search "<x>"`,\n'
+                 "`gh pr view N --repo dexpace/java-sdk`, `gh pr list --repo=dexpace/java-sdk`,\n"
+                 "`gh api repos/dexpace/java-sdk/pulls/N/comments` and\n"
+                 "`gh api 'repos/{owner}/{repo}/commits/<sha>/pulls'`.\n")
+        # Only the word after the flag is a repository, and only for gh: cp's -R is recursive.
+        held = "`gh issue list -R dexpace/java-sdk -F nope/missing.md`, `cp -R nope/gone.md x`.\n"
+        write(self.root, skill, GOOD_SKILL + named + held)
+        n = GOOD_SKILL.count("\n") + 5
+        self.assertEqual(self.lint()[1], [f"{skill}:{n}: nope/missing.md does not exist",
+                                          f"{skill}:{n}: nope/gone.md does not exist"])
+
     def test_a_pattern_or_a_ref_in_a_span_names_no_path(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
         # Each holds a "/" in a form no repository path takes: a pattern, a ref, a refspec or a
