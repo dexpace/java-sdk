@@ -347,6 +347,52 @@ class LeakDetectionEndToEndTest {
         assertOnlyControlReported(fake, settings, listOf(stream)) { dropUnclosedBody(settings) }
     }
 
+    @Test
+    fun `an SseStream whose resource fails to close at end of stream is still deregistered`() {
+        val (fake, settings) = recordingSettings()
+
+        val stream =
+            withLeakDetection(settings) {
+                val failing = Closeable { throw IOException("release failed") }
+                val stream = SseStream.from(Io.provider.source("data: a\n\n".toByteArray()), failing)
+                // The end-of-stream release logs and swallows the failure: the events were delivered.
+                assertEquals(listOf("a"), stream.single().data)
+                WeakReference(stream)
+            }
+        assertEquals(0, LeakDetector.liveCount(settings), "the end-of-stream release must deregister first")
+
+        assertOnlyControlReported(fake, settings, listOf(stream)) { dropUnclosedBody(settings) }
+    }
+
+    @Test
+    fun `an SseStream whose resource fails to close after a mid-stream failure is still deregistered`() {
+        val (fake, settings) = recordingSettings()
+        val releaseFailure = IOException("release failed")
+
+        val stream =
+            withLeakDetection(settings) {
+                // One complete event, then the connection drops.
+                val dropping =
+                    SequenceInputStream(
+                        ByteArrayInputStream("data: a\n\n".toByteArray()),
+                        object : InputStream() {
+                            override fun read(): Int = throw IOException("connection reset")
+                        },
+                    )
+                val stream = SseStream.from(Io.provider.source(dropping), Closeable { throw releaseFailure })
+                val events = stream.iterator()
+                assertEquals(listOf("a"), events.next().data)
+                val readFailure = assertFailsWith<IOException> { events.hasNext() }
+                assertEquals("connection reset", readFailure.message)
+                // The read failure stays the outcome; the release failure rides along as suppressed.
+                assertEquals(listOf<Throwable>(releaseFailure), readFailure.suppressed.toList())
+                WeakReference(stream)
+            }
+        assertEquals(0, LeakDetector.liveCount(settings), "the failure-path release must deregister first")
+
+        assertOnlyControlReported(fake, settings, listOf(stream)) { dropUnclosedBody(settings) }
+    }
+
     /** Creates a body through the public factory, optionally closes it, and returns only a weak sentinel. */
     private fun createBody(close: Boolean): WeakReference<ResponseBody> {
         val body = ResponseBody.create(Io.provider.source(PAYLOAD), null, PAYLOAD.size.toLong())

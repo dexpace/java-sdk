@@ -135,6 +135,50 @@ class ResponseAdapterLeakTest {
     }
 
     @Test
+    fun `adapt attaches a failure to close the response stream to the original failure`() {
+        // The SDK body's close succeeds without reaching the stream, so the stream's failing close
+        // can only come from the adapter's own native close.
+        val sourceCloses = AtomicInteger()
+        val sourceLeavesStreamOpen =
+            object : IoProvider by OkioIoProvider {
+                override fun source(input: InputStream): BufferedSource {
+                    val delegate = OkioIoProvider.source(input)
+                    return object : BufferedSource by delegate {
+                        override fun close() {
+                            sourceCloses.incrementAndGet()
+                        }
+                    }
+                }
+            }
+        val nativeFailure = IOException("stream close failed")
+        val nativeCloses = AtomicInteger()
+        val failingStream =
+            object : InputStream() {
+                override fun read(): Int = -1
+
+                override fun close() {
+                    nativeCloses.incrementAndGet()
+                    throw nativeFailure
+                }
+            }
+        val response = ThrowingVersionResponse(code = 200, bodyStream = failingStream)
+
+        val ex =
+            withProvider(sourceLeavesStreamOpen) {
+                assertFails { ResponseAdapter(logger).adapt(simpleRequest(), response) }
+            }
+
+        assertTrue(ex is IllegalStateException, "the original failure must propagate, got ${ex::class}")
+        assertEquals(1, sourceCloses.get(), "the SDK body's own close must have run")
+        assertEquals(1, nativeCloses.get(), "the adapter must close the response stream itself")
+        assertEquals(
+            listOf<Throwable>(nativeFailure),
+            ex.suppressed.toList(),
+            "the stream's close failure must ride along as suppressed",
+        )
+    }
+
+    @Test
     fun `adapt does not close the body on the success path`() {
         val closed = AtomicBoolean(false)
         val body = TrackingInputStream("payload".toByteArray(), closed)
