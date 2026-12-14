@@ -994,36 +994,41 @@ class JdkHttpTransportTest {
         // re-subscribes on internal resends (a redirect it follows, a proxy-auth retry). A consumed one-shot
         // body cannot replay, so the SECOND subscription must fail loudly with an IOException
         // rather than ship a truncated/empty body. This drives the publisher directly; the
-        // transport-level 407 resend is covered by proxyAuthResendReplaysOrRefusesTheBody.
+        // transport-level 407 resend is covered by proxyAuthResendReplaysOrRefusesTheBody. Both
+        // publisher shapes are covered: a known length wraps the per-subscription publisher in
+        // fromPublisher, an unknown length hands the JDK the bare ofInputStream publisher.
         val total = 256L * 1024L
-        val body = CountingNonReplayableBody(total, CommonMediaTypes.APPLICATION_OCTET_STREAM)
-        val publisher = BodyPublishers.adaptBody(body)
+        for (declaredLength in listOf(total, -1L)) {
+            val label = "declaredLength=$declaredLength"
+            val body = CountingNonReplayableBody(total, CommonMediaTypes.APPLICATION_OCTET_STREAM, declaredLength)
+            val publisher = BodyPublishers.adaptBody(body)
 
-        val first = drainPublisher(publisher)
-        assertEquals(total, first.size.toLong(), "first subscription must stream the full one-shot body")
+            val first = drainPublisher(publisher)
+            assertEquals(total, first.size.toLong(), "$label: first subscription must stream the full one-shot body")
 
-        val ex =
-            assertFails {
-                drainPublisher(publisher)
-            }
-        // Depending on the JDK, the refusal reaches drainPublisher either thrown straight out of the
-        // subscribe/request call (JDK 11) or through onError, which drainPublisher rethrows wrapped
-        // in an AssertionError. Either way the IOException is somewhere in the cause chain.
-        val cause = generateSequence<Throwable>(ex) { it.cause }.firstOrNull { it is IOException }
-        assertTrue(
-            cause is IOException,
-            "re-subscription of a one-shot body must fail with an IOException, chain was: $ex",
-        )
-        assertTrue(
-            cause.message?.contains("supply a replayable body") == true,
-            "the resend failure must explain a replayable body is required, was: ${cause.message}",
-        )
-        val unchecked = generateSequence<Throwable>(ex) { it.cause }.firstOrNull { it is UncheckedIOException }
-        assertNotNull(unchecked, "the refusal must be raised unchecked, chain was: $ex")
-        assertFalse(
-            unchecked.message.orEmpty().startsWith("java.io."),
-            "the surfaced message must not carry an exception-class prefix, was: ${unchecked.message}",
-        )
+            val ex =
+                assertFails {
+                    drainPublisher(publisher)
+                }
+            // Depending on the JDK, the refusal reaches drainPublisher either thrown straight out of
+            // the subscribe/request call (JDK 11) or through onError, which drainPublisher rethrows
+            // wrapped in an AssertionError. Either way the IOException is somewhere in the cause chain.
+            val cause = generateSequence<Throwable>(ex) { it.cause }.firstOrNull { it is IOException }
+            assertTrue(
+                cause is IOException,
+                "$label: re-subscription of a one-shot body must fail with an IOException, chain was: $ex",
+            )
+            assertTrue(
+                cause.message?.contains("supply a replayable body") == true,
+                "$label: the resend failure must explain a replayable body is required, was: ${cause.message}",
+            )
+            val unchecked = generateSequence<Throwable>(ex) { it.cause }.firstOrNull { it is UncheckedIOException }
+            assertNotNull(unchecked, "$label: the refusal must be raised unchecked, chain was: $ex")
+            assertFalse(
+                unchecked.message.orEmpty().startsWith("java.io."),
+                "$label: the surfaced message must not carry an exception-class prefix, was: ${unchecked.message}",
+            )
+        }
     }
 
     @Test
@@ -1180,6 +1185,11 @@ class JdkHttpTransportTest {
         // as a success. The read must instead throw unchecked: never return -1, never fail checked.
         // The read starts only once the helper has been joined, so the pipe reports the dead writer at
         // once ("Write end dead") instead of after its polling retries.
+        //
+        // The helper-thread body is only a convenient way to make the pipe fail on its own; it is a
+        // valid body, and failing it is a known limitation of the pipe, not desired behaviour. #481
+        // replaces the pipe and is expected to replace this trigger with one that fails the channel
+        // from outside the body.
         val proceed = CountDownLatch(1)
         val helperJoined = CountDownLatch(1)
         val bytes = ByteArray(16) { it.toByte() }
@@ -1235,14 +1245,24 @@ class JdkHttpTransportTest {
         // before the read gets there makes that wait throw at once, so no sleep is needed. The failed
         // read also tears the subscription down, which must release the body without the test doing
         // so: the JDK does not reliably close a stream whose read threw.
+        //
+        // The reader is interrupted only once the body is running. The opened stream has merely
+        // submitted its writer to the pool; a teardown that cancels the writer before a pool thread
+        // has started it leaves the body never invoked (correctly: nothing is stranded), so there
+        // would be no running body to release and the release check would fail spuriously.
         for (viaArray in listOf(false, true)) {
             val label = if (viaArray) "read(ByteArray)" else "read()"
+            val entered = CountDownLatch(1)
             val proceed = CountDownLatch(1)
             val exited = CountDownLatch(1)
-            val stream = BodyPublishers.openSubscriptionStreamForTest(SilentWaitingBody(proceed, exited))
+            val stream = BodyPublishers.openSubscriptionStreamForTest(SilentWaitingBody(entered, proceed, exited))
             val failure = AtomicReference<Throwable?>()
             val interruptedAfter = AtomicBoolean(false)
             try {
+                assertTrue(
+                    entered.await(5, TimeUnit.SECONDS),
+                    "$label: the writer must be running before the reader is interrupted",
+                )
                 val reader =
                     Thread {
                         try {
@@ -1326,7 +1346,9 @@ class JdkHttpTransportTest {
         // unknown-length body writes a few bytes from a helper thread that then exits, and keeps
         // running. The pipe fails the JDK's next read; that must fail the send with the
         // transport-failure type, promptly, on sync and async — not let the JDK finish the chunked
-        // body and return the queued 200 for a truncated upload.
+        // body and return the queued 200 for a truncated upload. As there, the helper-thread trigger
+        // is a known false failure of a valid body (#481 replaces the pipe and this trigger); what this
+        // pins is that a channel failure fails the send, not that such a body must fail.
         for (async in listOf(false, true)) {
             val proceed = CountDownLatch(1)
             server.enqueue(MockResponse.Builder().code(200).build())
@@ -1353,29 +1375,55 @@ class JdkHttpTransportTest {
     fun `knownLengthSubscriptionStreamWithholdsItsFinalByteUntilTheWriteSucceeds`() {
         // A known-length body's final declared byte reaches the pipe only once its write has
         // succeeded. Each body below writes every declared byte, then waits until the test has read
-        // all but the last: the last must not be readable yet. If the body then fails, the stream
-        // must fail without ever delivering it; if the body returns normally, it must arrive.
+        // all but the last: a read of the last, started on a helper thread, must still be pending
+        // while the body waits. If the body then fails, that read must fail without ever delivering
+        // the byte; if the body returns normally, the byte must arrive.
         val declared = 96 * 1024
         val bytes = randomBytes(declared, seed = 96L)
         for (fails in listOf(true, false)) {
             val proceed = CountDownLatch(1)
             val failure = if (fails) IOException("failed after writing every declared byte") else null
             val stream = BodyPublishers.openSubscriptionStreamForTest(WriteAllThenWaitBody(bytes, proceed, failure))
+            val lastRead = CompletableFuture<Int>()
             try {
                 assertContentEquals(
                     bytes.copyOf(declared - 1),
                     stream.readNBytes(declared - 1),
                     "fails=$fails: every byte but the last is streamed while the body is still writing",
                 )
+                val reader =
+                    Thread {
+                        try {
+                            lastRead.complete(stream.read())
+                        } catch (t: Throwable) {
+                            lastRead.completeExceptionally(t)
+                        }
+                    }
+                reader.isDaemon = true
+                reader.start()
+                Thread.sleep(300)
+                assertFalse(
+                    lastRead.isDone,
+                    "fails=$fails: the final byte must not be readable while the body is still writing, but " +
+                        "the read completed with " + runCatching { lastRead.getNow(null) }.fold({ "$it" }, { "$it" }),
+                )
             } finally {
                 proceed.countDown()
             }
             if (fails) {
                 val ex =
-                    assertFailsWith<UncheckedIOException>("the withheld byte must never be delivered") { stream.read() }
-                assertSame(failure, ex.cause?.cause, "the body's own failure must be the cause")
+                    assertFailsWith<ExecutionException>("the withheld byte must never be delivered") {
+                        lastRead.get(5, TimeUnit.SECONDS)
+                    }
+                val unchecked = ex.cause
+                assertTrue(unchecked is UncheckedIOException, "expected UncheckedIOException, got $unchecked")
+                assertSame(failure, unchecked.cause?.cause, "the body's own failure must be the cause")
             } else {
-                assertEquals(bytes.last().toInt() and 0xFF, stream.read(), "the final byte follows a successful write")
+                assertEquals(
+                    bytes.last().toInt() and 0xFF,
+                    lastRead.get(5, TimeUnit.SECONDS),
+                    "the final byte follows a successful write",
+                )
                 assertEquals(-1, stream.read(), "and then the stream ends cleanly")
             }
             stream.close()
@@ -2575,10 +2623,12 @@ class JdkHttpTransportTest {
     }
 
     /**
-     * Unknown-length body that writes nothing: it waits (bounded) on [proceed] and trips [exited] once
-     * its [writeTo] returns or aborts, e.g. when the transport's teardown interrupts it.
+     * Unknown-length body that writes nothing: it trips [entered] as soon as its [writeTo] starts,
+     * waits (bounded) on [proceed], and trips [exited] once its [writeTo] returns or aborts, e.g.
+     * when the transport's teardown interrupts it.
      */
     private class SilentWaitingBody(
+        private val entered: CountDownLatch,
         private val proceed: CountDownLatch,
         private val exited: CountDownLatch,
     ) : RequestBody() {
@@ -2587,6 +2637,7 @@ class JdkHttpTransportTest {
         override fun contentLength(): Long = -1L
 
         override fun writeTo(sink: BufferedSink) {
+            entered.countDown()
             try {
                 proceed.await(30, TimeUnit.SECONDS)
             } finally {
