@@ -87,13 +87,20 @@ internal class ResponseAdapter(
             // OkHttp response (and its socket) were already live. Release it before the
             // throwable escapes so the connection is not leaked. Once the SDK body exists it owns
             // the byte stream, so close it first: its own close settles its bookkeeping (such as
-            // the opt-in leak tracker), so a body released here is never reported as leaked.
+            // the opt-in leak tracker), so a body released here is never reported as leaked. The
+            // native close that follows always runs. Close failures ride along as suppressed: the
+            // original throwable is the meaningful signal. Mirrors the JDK transport.
             try {
                 sdkBody?.close()
             } catch (closeError: Throwable) {
                 t.addSuppressed(closeError)
             } finally {
-                okhttpResponse.close()
+                try {
+                    okhttpResponse.close()
+                } catch (closeError: Exception) {
+                    // OkHttp swallows checked close failures itself but rethrows runtime ones.
+                    t.addSuppressed(closeError)
+                }
             }
             throw t
         }
