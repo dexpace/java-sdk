@@ -402,7 +402,7 @@ deliberately no reverse conversion, because `Raw` has no lossless three-state ma
 | `JacksonObjectMappers`     | public     | `defaultObjectMapper()` factory with SDK-correct defaults             |
 | `TristateModule`           | public     | Jackson `SimpleModule` wiring `Tristate<T>` ser/de + property-omit hook |
 | `OpenEnumModule`           | public     | Jackson `SimpleModule` wiring `OpenEnum` ser/de: raw string out, any string in, non-string tokens rejected; `of(String)` found reflectively and cached per type, not per decode |
-| `JsonFieldModule`          | public     | Jackson `SimpleModule` wiring `JsonField<T>` + `RawJson` ser/de: exact number text, Raw fallback, Missing omission |
+| `JsonFieldModule`          | public     | Jackson `SimpleModule` wiring `JsonField<T>` + `RawJson` ser/de: Known bound from a `TokenBuffer` copy as Jackson binds buffered values, Raw fallback keeping float/big-integer literals exact, Missing omission |
 
 SDK-correct mapper defaults installed by `JacksonObjectMappers.defaultObjectMapper()`:
 
