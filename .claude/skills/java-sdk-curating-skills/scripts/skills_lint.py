@@ -88,6 +88,9 @@ DECLARING = r"\b(?:fun|class|interface|object|val|var|typealias)\s+"
 # What may stand between such a keyword and the name: a type parameter list, then a receiver of
 # dotted segments, each with its own type arguments and a ? for a nullable one: <T> List<T>.name.
 BEFORE_NAME = rf"(?:{TYPE_PARAMETERS}\s*)?(?:\w+(?:{TYPE_PARAMETERS})?\??\.)*"
+# What ends the name: a word boundary that is no receiver's, so Foo in fun Foo.bar() is not taken
+# for the name, nor List in fun <T> List<T>.top().
+AFTER_NAME = rf"\b(?!(?:{TYPE_PARAMETERS})?\??\.)"
 # An enum class, up to the body whose list of entries enum_entries reads.
 ENUM = re.compile(r"\benum\s+class\s+\w+")
 # An entry's name: the first word of its item, after any annotation.
@@ -232,9 +235,10 @@ def enum_entries(code: str) -> set[str]:
 def declares(source: str, name: str) -> bool:
     """Report whether Kotlin source declares name: by fun, class, interface, object, val, var or
     typealias, after any type parameters and receiver, or as an enum entry. A comment declares
-    nothing, and a call is no declaration, so a name a file only mentions or calls does not pass."""
+    nothing, and a call or an extension's receiver is no declaration, so a name a file only
+    mentions, calls or extends does not pass."""
     code = without_comments(source)
-    if re.search(DECLARING + BEFORE_NAME + re.escape(name) + r"\b", code):
+    if re.search(DECLARING + BEFORE_NAME + re.escape(name) + AFTER_NAME, code):
         return True
     return name in enum_entries(code)
 

@@ -625,6 +625,12 @@ class LintTest(unittest.TestCase):
             ("fun <T : Comparable<T>> List<T>.top(): T", "top", True),
             ("val String?.size: Int get() = 0", "size", True),
             ("class Point(val x: Int, private var y: Int)", "y", True),
+            # An extension's receiver is declared elsewhere, whatever its type arguments.
+            ("fun <T> Foo.bar(x: T)", "Foo", False),
+            ("val String?.size: Int get() = 0", "String", False),
+            ("fun Headers.toMap()", "Headers", False),
+            ("fun <T> List<T>.top()", "List", False),
+            ("class Foo<T>", "Foo", True),
             # A comment declares nothing, and a comment marker inside a string opens none.
             ("// class Buried\n/** fun alsoBuried() */\n", "Buried", False),
             ("// class Buried\n/** fun alsoBuried() */\n", "alsoBuried", False),
