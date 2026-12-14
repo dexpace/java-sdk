@@ -170,7 +170,18 @@ class JsonFieldModuleTest {
         val n: JsonField<Double> = JsonField.Missing,
     )
 
+    data class Reading(val d: JsonField<Double> = JsonField.Missing, val other: String? = null)
+
     private val mapper: ObjectMapper = JacksonObjectMappers.defaultObjectMapper()
+
+    /** Accepts `NaN`, `Infinity`, and `-Infinity` as number tokens. */
+    private val lenient: ObjectMapper =
+        JsonMapper
+            .builder()
+            .enable(JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS)
+            .addModule(KotlinModule.Builder().build())
+            .addModule(JsonFieldModule())
+            .build()
 
     // ----- decoding the four states -----
 
@@ -218,6 +229,21 @@ class JsonFieldModuleTest {
         val quoted: DoubleHolder = mapper.readValue("""{"d":"Infinity"}""")
         assertEquals(JsonField.Known(Double.POSITIVE_INFINITY), quoted.d)
         assertEquals("""{"d":"Infinity"}""", mapper.writeValueAsString(quoted))
+    }
+
+    @Test
+    fun `lenient non-numeric tokens bind as Known rather than overflow`() {
+        val nan: Reading = lenient.readValue("""{"d":NaN,"other":"x"}""")
+        assertEquals(JsonField.Known(Double.NaN), nan.d)
+        assertEquals("x", nan.other)
+        val positive: DoubleHolder = lenient.readValue("""{"d":Infinity}""")
+        assertEquals(JsonField.Known(Double.POSITIVE_INFINITY), positive.d)
+        val negative: DoubleHolder = lenient.readValue("""{"d":-Infinity}""")
+        assertEquals(JsonField.Known(Double.NEGATIVE_INFINITY), negative.d)
+        val float: FloatHolder = lenient.readValue("""{"f":Infinity}""")
+        assertEquals(JsonField.Known(Float.POSITIVE_INFINITY), float.f)
+        // Under the same mapper a digit literal that overflows is still Raw: its digits decide, not the feature.
+        assertEquals(JsonField.Raw(RawJson.Num.of("1e400")), lenient.readValue<DoubleHolder>("""{"d":1e400}""").d)
     }
 
     @Test
@@ -662,13 +688,6 @@ class JsonFieldModuleTest {
         val embedded = TokenBuffer(mapper, false).apply { writeEmbeddedObject(Any()) }
         assertFailsWith<MismatchedInputException> { mapper.readValue(embedded.asParser(), RawJson::class.java) }
 
-        val lenient =
-            JsonMapper
-                .builder()
-                .enable(JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS)
-                .addModule(KotlinModule.Builder().build())
-                .addModule(JsonFieldModule())
-                .build()
         val error = assertFailsWith<MismatchedInputException> { lenient.readValue("NaN", RawJson::class.java) }
         assertTrue(error.originalMessage.contains("NaN"), error.originalMessage)
     }
