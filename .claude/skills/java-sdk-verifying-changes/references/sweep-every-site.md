@@ -39,7 +39,8 @@ it.
   that names the old symbol or describes the old mechanism. Grep the old token as a plain
   substring, not a whole word, and a renamed term with its article ("a emitter").
 - **Why.** Comments pointed at deleted functions, removed receivers and replaced resolvers, sending
-  readers to code that no longer exists (dexpace/morphic#195, dexpace/morphic#834).
+  readers to code that no longer exists (dexpace/morphic#195, dexpace/morphic#834). KDoc still
+  names the recovery-aware `RetryStep` that #208 renamed `RetryRecovery` (#408).
 - **Probe.** For each name the diff removes, `git grep -nF '<old>'` over the whole final tree; each
   hit outside the diff's own deletions is a finding. A design-stated move takes
   `references/sweep-every-site.md#sweep-a-design-stated-move`.

@@ -11,7 +11,8 @@ how.
 
 The bar is `CLAUDE.md`'s: done means nothing left to find, shown by `java-sdk-reviewing-prs`'s
 first round. A defect `main` shares inside the change's mechanism is fixed or filed, never a reason
-to stop, and a fix goes to the type owning the broken state
+to stop (`.claude/skills/java-sdk-reviewing-prs/references/correctness.md#better-than-main`), and a
+fix goes to the type owning the broken state
 (`references/sweep-every-site.md#fix-at-the-invariants-owner`).
 
 ## Claim → probe
@@ -42,8 +43,11 @@ to stop, and a fix goes to the type owning the broken state
 ## References
 
 - `references/claims.md`: what comments, KDoc, docs, commits, PR bodies and safety arguments claim.
-- `references/tests-that-bite.md`: tests that fail when the code is wrong.
+- `references/tests-that-bite.md`: tests that fail when the code is wrong: close counts on failure
+  paths, each input a retry or redirect change reads, branches no input reaches, transport tests at
+  the wire, a library adapter's routes, header spellings, bounded waits.
 - `references/mutation.md`: planting defects without fooling yourself.
 - `references/sweep-every-site.md`: every site and sentence a change touches.
 - `references/derive-never-maintain.md`: counts, lists and copies that drift.
-- `references/toolchain.md`: what a scoped Gradle run skips.
+- `references/toolchain.md`: what a scoped Gradle run skips, a branch only another JDK takes, and
+  a gate a build script turns off.

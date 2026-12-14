@@ -28,6 +28,7 @@ two together both ways.
 - **Why.** A hand-written reference-field list drifted behind the model it mirrored, and an
   announcement predicate restated a writer's construct list without parameters, so new members went
   unchecked with the suite green (dexpace/morphic#119, dexpace/morphic#382).
+  `DigestAlgorithm.fromString` restates each constant in a `when` (#358).
 - **Probe.** Add a member to the source without touching the list and confirm a test reddens; remove
   one from the list and confirm the same.
 
@@ -51,6 +52,8 @@ two together both ways.
   or referenced, never copied. The same sentence twice in one comment is also a defect.
 - **Why.** A README's language version and badge disagreed with the version file they copied, a
   hard-coded 100% badge could never go red, and duplicated rationales diverged between files
-  (dexpace/morphic#760, dexpace/morphic#324).
+  (dexpace/morphic#760, dexpace/morphic#324). At `941cb74`, `README.md` stated Kotlin 2.3.21 and
+  Gradle 9.3.1 beside the catalog's 2.4.0 and the wrapper's 9.5.0 (#337), and `sdk-example` and
+  `sdk-shrink-test` restated the group and version `gradle.properties` sets (#437).
 - **Probe.** For each version, metric or rationale the diff adds, `git grep` the same fact elsewhere
   and replace the copy with a pointer.
