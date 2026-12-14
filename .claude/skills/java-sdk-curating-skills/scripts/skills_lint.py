@@ -3,8 +3,8 @@
 # requires-python = ">=3.14"
 # ///
 """Hold the skills under .claude/skills to their frontmatter, their limits and the tree they
-describe, and each rule the tracked CLAUDE.md, AGENTS.md and files under docs/ cite to the rule it
-names.
+describe, and each rule the tracked CLAUDE.md, AGENTS.md and files under docs/ and the rest of
+.claude/ cite to the rule it names.
 
 Usage: python3.14 .claude/skills/java-sdk-curating-skills/scripts/skills_lint.py
 
@@ -197,8 +197,10 @@ def submodules(root: Path) -> set[str]:
 
 def cites_rules(rel: str) -> bool:
     """Report whether rel, a path from the repository root, names a file outside the skills that
-    is read for the rules it cites: CLAUDE.md, AGENTS.md or one under docs/."""
-    return rel in ("CLAUDE.md", "AGENTS.md") or rel.startswith("docs/")
+    is read for the rules it cites: CLAUDE.md, AGENTS.md, or one under docs/ or under .claude/ but
+    not .claude/skills/."""
+    return (rel in ("CLAUDE.md", "AGENTS.md") or rel.startswith("docs/")
+            or rel.startswith(".claude/") and not rel.startswith(".claude/skills/"))
 
 
 def path_word(word: str) -> str:

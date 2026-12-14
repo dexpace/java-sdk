@@ -164,7 +164,7 @@ class LintTest(unittest.TestCase):
         missing = ".claude/skills/java-sdk-good/references/no.md"
         bad = f"`{cited}#gone`\n"
         # Written in reverse of the order the findings come in, which is the tree's sorted order.
-        # CLAUDE.md, AGENTS.md and each file under docs/ are read, bar a binary one.
+        # CLAUDE.md, AGENTS.md and each file under docs/ or .claude/ are read, bar a binary one.
         (self.root / "docs" / "notes.txt").write_bytes(b"# \xe9 " + bad.encode())
         write(self.root, "docs/guide/notes.md", f"Per `{missing}#x`.\n")
         (self.root / "docs" / "bin.dat").write_bytes(b"\0" + bad.encode())
@@ -172,11 +172,13 @@ class LintTest(unittest.TestCase):
                                       f"line, not `references/r.md#gone`.\nAnd `{cited}#gone` on "
                                       "the next.\n")
         write(self.root, "AGENTS.md", bad)
+        write(self.root, ".claude/agents/a.md", bad)
         # No other file is: neither one that only resembles them, nor source, config or notes.
         for rel in ("README.md", "docsx/a.md", "core/docs/a.md", "core/CLAUDE.md", "core/B.kt",
-                    ".github/workflows/ci.yml", "notes.txt", ".claude/agents/a.md"):
+                    ".github/workflows/ci.yml", "notes.txt", ".claudex/a.md"):
             write(self.root, rel, bad)
         self.assertEqual(self.lint()[1], [
+            f".claude/agents/a.md:1: {cited} holds no rule gone",
             f"AGENTS.md:1: {cited} holds no rule gone",
             f"CLAUDE.md:1: {cited} holds no rule gone",
             f"CLAUDE.md:2: {cited} holds no rule gone",
@@ -857,12 +859,16 @@ class FindingsTest(unittest.TestCase):
             subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
             subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
             cited = ".claude/skills/java-sdk-good/references/r.md"
-            # A local plan no clone holds, citing a rule a later change may add.
+            # A local plan no clone holds, citing a rule a later change may add, and local
+            # agent notes doing the same.
             write(root, "docs/plan.md", f"Per `{cited}#gone`.\n")
+            write(root, ".claude/agents/plan.md", f"Per `{cited}#gone`.\n")
             self.assertEqual(skills_lint.findings(root), (1, []))
-            subprocess.run(["git", "-C", str(root), "add", "docs/plan.md"], check=True)
+            subprocess.run(["git", "-C", str(root), "add", "docs/plan.md", ".claude/agents"],
+                           check=True)
             self.assertEqual(skills_lint.findings(root),
-                             (1, [f"docs/plan.md:1: {cited} holds no rule gone"]))
+                             (1, [f".claude/agents/plan.md:1: {cited} holds no rule gone",
+                                  f"docs/plan.md:1: {cited} holds no rule gone"]))
 
     def test_a_submodule_path_is_held_once_checked_out(self):
         with tempfile.TemporaryDirectory() as d:
