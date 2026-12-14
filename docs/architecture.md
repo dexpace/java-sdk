@@ -378,7 +378,7 @@ constructed with the query-param name set (e.g. `"page_token"`), so no separate 
 | `Serializer`   | Encode values to bytes / strings / streams                                  |
 | `Deserializer` | Decode from `String`, `ByteArray`, or `InputStream` using an explicit `Class<T>` type token |
 | `Tristate<T>`  | Three-valued container (Absent / Null / Present) for `PATCH` payloads        |
-| `OpenEnum<K, V>` | Forward-compatible enum over a wire string: a closed `Known` enum plus a `Value` enum with an `UNKNOWN` sentinel, resolved once through a per-type `Descriptor`. Never throws on an unknown string and keeps it as `rawValue`; equality is by concrete type and `rawValue` |
+| `OpenEnum<K, V>` | Forward-compatible enum over a wire string: a closed `Known` enum plus a `Value` enum with an `UNKNOWN` sentinel, resolved once through a per-type `Descriptor` that rejects drift between the two enums at class initialization. Never throws on an unknown string and keeps it as `rawValue`; equality is by concrete type and `rawValue` |
 
 The core module defines abstractions only. Concrete implementations (Jackson, Moshi, kotlinx.serialization) belong in
 optional extension modules. `sdk-serde-jackson` ships today as the reference Jackson 2.18 adapter, including a
@@ -393,7 +393,7 @@ string and decodes any string through the subtype's public static `of(String)` f
 | `JacksonSerde`             | public     | `Serde` impl + typed `deserializeAs(input, TypeReference<T>)` helpers |
 | `JacksonObjectMappers`     | public     | `defaultObjectMapper()` factory with SDK-correct defaults             |
 | `TristateModule`           | public     | Jackson `SimpleModule` wiring `Tristate<T>` ser/de + property-omit hook |
-| `OpenEnumModule`           | public     | Jackson `SimpleModule` wiring `OpenEnum` ser/de: raw string out, any string in, non-string tokens rejected; `of(String)` found reflectively once per type |
+| `OpenEnumModule`           | public     | Jackson `SimpleModule` wiring `OpenEnum` ser/de: raw string out, any string in, non-string tokens rejected; `of(String)` found reflectively and cached per type, not per decode |
 
 SDK-correct mapper defaults installed by `JacksonObjectMappers.defaultObjectMapper()`:
 
