@@ -368,6 +368,8 @@ internal object BodyPublishers {
                     logWriterFailure(t)
                     if ((t is InterruptedIOException && t !is SocketTimeoutException) || t is InterruptedException) {
                         // e.g. the writer Future was cancelled when the subscription was torn down.
+                        // Restored for the repo convention (and any future non-pooled executor); the
+                        // pool clears it before its next task, so no test can observe it today.
                         Thread.currentThread().interrupt()
                     }
                 } finally {
@@ -544,7 +546,7 @@ internal object BodyPublishers {
         log.atVerbose()
             .event("transport.jdkhttp.body.write.failed")
             .field("error.message", t.message ?: "")
-            .log("piped body writer failed; failing the send")
+            .log("piped body writer ended with a failure")
     }
 
     private fun closeQuietly(closeable: Closeable) {
