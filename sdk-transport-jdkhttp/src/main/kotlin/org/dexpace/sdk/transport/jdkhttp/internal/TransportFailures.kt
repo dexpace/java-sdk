@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.util.Futures
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.io.UncheckedIOException
 import java.net.SocketTimeoutException
 
 /**
@@ -33,6 +34,11 @@ import java.net.SocketTimeoutException
  *    failure, a non-interrupt timeout — is wrapped in a [NetworkException]. Because that is itself
  *    an [IOException], existing `catch (IOException)` sites keep matching and the retry classifier
  *    sees the retryable transport-failure contract.
+ *  - An [UncheckedIOException] — an I/O failure raised unchecked inside the exchange, notably a
+ *    request-body write failure or refused resend from [BodyPublishers], which must be unchecked to
+ *    get past the JDK's `ofInputStream` reader — is wrapped in a [NetworkException] too. The sync
+ *    `HttpClient.send` already wraps it in an [IOException]; the async exchange future delivers it
+ *    bare, so without this branch the two paths would surface the same failure as different types.
  *  - Anything else is returned untouched.
  */
 internal fun mapTransportFailure(error: Throwable): Throwable =
@@ -40,5 +46,6 @@ internal fun mapTransportFailure(error: Throwable): Throwable =
         is SocketTimeoutException -> NetworkException(cause.message, cause)
         is InterruptedIOException -> error
         is IOException -> NetworkException(cause.message, cause)
+        is UncheckedIOException -> NetworkException(cause.message, cause)
         else -> error
     }

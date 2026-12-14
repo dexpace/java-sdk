@@ -629,27 +629,110 @@ class JdkHttpTransportTest {
 
     @Test
     fun `nonReplayableStreamingBodyIsNotBufferedUpFront`() {
-        // The core regression for #113: a non-replayable streaming body (> 64 KiB, so it takes the
-        // piped path) must stream straight from its source. The old behaviour forced the body
-        // replayable via toReplayable() inside adaptBody — draining the ENTIRE body into an
-        // in-memory Buffer before a single byte was published. The decisive, non-flaky signal:
-        // after adaptBody() returns, the body's writeTo must NOT have been invoked at all (the
-        // first writeTo only happens later, on the per-subscription writer thread). Under the old
-        // buffering path, writeTo had already run to completion by the time adaptBody returned.
+        // The core regression for #113: a non-replayable streaming body (> 64 KiB or of unknown
+        // length, so it takes the piped path) must stream straight from its source. The old
+        // behaviour forced the body replayable via toReplayable() inside adaptBody — draining the
+        // ENTIRE body into an in-memory Buffer before a single byte was published. The decisive,
+        // non-flaky signal: after adaptBody() returns, the body's writeTo must NOT have been invoked
+        // at all (the first writeTo only happens later, on the per-subscription writer thread).
+        // Under the old buffering path, writeTo had already run to completion by then.
         val total = 4L * 1024L * 1024L // 4 MiB — far above the eager threshold
-        val body = CountingNonReplayableBody(total, CommonMediaTypes.APPLICATION_OCTET_STREAM)
+        for (declaredLength in listOf(total, -1L)) {
+            val body =
+                CountingNonReplayableBody(total, CommonMediaTypes.APPLICATION_OCTET_STREAM, declaredLength)
 
-        val publisher = BodyPublishers.adaptBody(body)
-        assertEquals(
-            0L,
-            body.bytesWritten(),
-            "non-replayable streaming body must NOT be drained up front; writeTo ran during adaptBody",
-        )
+            val publisher = BodyPublishers.adaptBody(body)
+            assertEquals(
+                0L,
+                body.bytesWritten(),
+                "non-replayable streaming body (declared length $declaredLength) must NOT be drained up front",
+            )
+            assertEquals(declaredLength, publisher.contentLength(), "the publisher must report the declared length")
 
-        // And it still streams the full body when actually subscribed.
-        val drained = drainPublisher(publisher)
-        assertEquals(total, drained.size.toLong(), "the full body must stream to the subscriber")
-        assertEquals(total, body.bytesWritten(), "writeTo must have produced exactly the declared bytes")
+            // And it still streams the full body when actually subscribed.
+            val drained = drainPublisher(publisher)
+            assertEquals(total, drained.size.toLong(), "the full body must stream to the subscriber")
+            assertEquals(total, body.bytesWritten(), "writeTo must have produced exactly the declared bytes")
+        }
+    }
+
+    @Test
+    fun `knownLengthStreamingBodyIsSentWithContentLength`() {
+        // #241: ofInputStream always reports an unknown length, so without re-declaring it every
+        // body above the 64 KiB eager threshold went out chunked — which servers requiring a length
+        // (S3 presigned PUTs, Azure Blob) reject. A known-length streaming body, replayable or
+        // one-shot, must carry its declared Content-Length and no Transfer-Encoding.
+        val size = 256 * 1024
+        val bytes = randomBytes(size, seed = 241L)
+        val bodies =
+            listOf(
+                "replayable" to RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM),
+                "one-shot" to
+                    CountingNonReplayableBody(
+                        size.toLong(),
+                        CommonMediaTypes.APPLICATION_OCTET_STREAM,
+                        declaredLength = size.toLong(),
+                    ),
+            )
+        for ((label, body) in bodies) {
+            server.enqueue(MockResponse.Builder().code(200).build())
+            val request =
+                Request.builder()
+                    .method(Method.PUT)
+                    .url(server.url("/known-length-$label").toUrl())
+                    .body(body)
+                    .build()
+            transport.execute(request).use { assertEquals(200, it.status.code) }
+            val recorded = server.takeRequest()
+            assertEquals(size.toString(), recorded.headers["Content-Length"], "$label: Content-Length")
+            assertNull(recorded.headers["Transfer-Encoding"], "$label: a known-length body must not be chunked")
+            assertEquals(size.toLong(), recorded.bodySize, "$label: body size")
+        }
+    }
+
+    @Test
+    fun `unknownLengthStreamingBodyIsSentChunked`() {
+        // A body of unknown length has no length to declare, so it streams chunked (HTTP/1.1) —
+        // and, being a one-shot body, without being buffered first (see
+        // nonReplayableStreamingBodyIsNotBufferedUpFront).
+        val total = 256L * 1024L
+        val body = CountingNonReplayableBody(total, CommonMediaTypes.APPLICATION_OCTET_STREAM, declaredLength = -1L)
+        server.enqueue(MockResponse.Builder().code(200).build())
+        val request =
+            Request.builder()
+                .method(Method.POST)
+                .url(server.url("/unknown-length").toUrl())
+                .body(body)
+                .build()
+        transport.execute(request).use { assertEquals(200, it.status.code) }
+        val recorded = server.takeRequest()
+        assertEquals("chunked", recorded.headers["Transfer-Encoding"])
+        assertNull(recorded.headers["Content-Length"], "an unknown-length body has no Content-Length")
+        assertEquals(total, recorded.bodySize)
+    }
+
+    @Test
+    fun `knownLengthBodyThatWritesTooFewBytesFailsTheSend`() {
+        // With the declared length handed to the JDK, a body that completes normally but writes
+        // fewer bytes than it declared is rejected by the client instead of being sent short, and
+        // surfaces as the transport-failure type.
+        val declared = 128L * 1024L
+        val body =
+            CountingNonReplayableBody(
+                total = 96L * 1024L,
+                mediaType = CommonMediaTypes.APPLICATION_OCTET_STREAM,
+                declaredLength = declared,
+            )
+        server.enqueue(MockResponse.Builder().code(200).build())
+        val request =
+            Request.builder()
+                .method(Method.POST)
+                .url(server.url("/short-body").toUrl())
+                .body(body)
+                .build()
+        assertFailsWith<NetworkException> {
+            transport.execute(request).close()
+        }
     }
 
     @Test
@@ -684,29 +767,68 @@ class JdkHttpTransportTest {
     }
 
     @Test
-    fun `streamingBodyThatFailsMidWriteFailsLoudly`() {
-        // A non-replayable streaming body (> 64 KiB, piped path) whose writeTo aborts with an
-        // IOException after a partial write now streams directly: the writer thread's writeTo
-        // throws, the pipe closes prematurely, and the JDK reader observes an IOException. The
-        // request must fail loudly (no silent truncation), surfaced through execute's
-        // @Throws(IOException) contract.
-        val body = PartialThenFailingBody(CommonMediaTypes.APPLICATION_OCTET_STREAM)
-        val request =
-            Request.builder()
-                .method(Method.POST)
-                .url(server.url("/unbufferable").toUrl())
-                .body(body)
-                .build()
-        val ex =
-            assertFails {
-                transport.execute(request).close()
+    fun `streamingBodyThatFailsMidWriteFailsTheSend`() {
+        // #229: a streaming body whose writeTo throws after a partial write must fail the send with
+        // the transport-failure type carrying the writer's cause — never complete as if the
+        // truncated body had been sent whole. A 200 is enqueued, so a silently truncated upload
+        // would make the call succeed; the failure must also be prompt, not the 30 s response
+        // timeout. The unknown-length variant is the decisive one: there is no declared length for
+        // the JDK to check, so before the fix the writer's failure read as a clean end of the
+        // chunked body. Both the sync and async paths are covered.
+        for (declaredLength in listOf(128L * 1024L, -1L)) {
+            for (async in listOf(false, true)) {
+                val label = "declaredLength=$declaredLength async=$async"
+                server.enqueue(MockResponse.Builder().code(200).build())
+                val request =
+                    Request.builder()
+                        .method(Method.POST)
+                        .url(server.url("/fails-mid-write").toUrl())
+                        .body(PartialThenFailingBody(CommonMediaTypes.APPLICATION_OCTET_STREAM, declaredLength))
+                        .build()
+                val startNanos = System.nanoTime()
+                val ex =
+                    assertFails(label) {
+                        if (async) {
+                            try {
+                                transport.executeAsync(request).get(20, TimeUnit.SECONDS).close()
+                            } catch (e: ExecutionException) {
+                                throw e.cause ?: e
+                            }
+                        } else {
+                            transport.execute(request).close()
+                        }
+                    }
+                val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+                assertTrue(ex is NetworkException, "$label: expected the transport-failure type, got $ex")
+                assertTrue(
+                    generateSequence<Throwable>(ex) { it.cause }.any { it.message == "simulated mid-write failure" },
+                    "$label: the failure must carry the writer's cause, chain was: $ex",
+                )
+                assertTrue(elapsedMillis < 10_000L, "$label: the send must fail promptly, took $elapsedMillis ms")
             }
-        // IOException is checked; the request must fail with one rather than completing as if the
-        // (truncated) body had been sent successfully.
-        val ioFailure = generateSequence<Throwable>(ex) { it.cause }.any { it is IOException }
-        assertTrue(
-            ioFailure,
-            "expected the mid-write failure to surface as an IOException, chain was: $ex",
+        }
+    }
+
+    @Test
+    fun `subscriptionStreamRethrowsWriterFailureAtEndOfStream`() {
+        // The stream-level contract behind the transport test above: once the writer has failed,
+        // end-of-stream is not a clean end. Reading the subscription stream to its end must throw
+        // an UncheckedIOException (a checked IOException would be swallowed as EOF by the JDK 11
+        // ofInputStream reader) carrying the writer's failure.
+        val stream =
+            BodyPublishers.openSubscriptionStreamForTest(
+                PartialThenFailingBody(CommonMediaTypes.APPLICATION_OCTET_STREAM, 128L * 1024L),
+            )
+        val ex =
+            stream.use {
+                assertFailsWith<java.io.UncheckedIOException> {
+                    it.readBytes()
+                }
+            }
+        assertEquals(
+            "simulated mid-write failure",
+            ex.cause?.cause?.message,
+            "the writer's own failure must be the cause of the reported IOException",
         )
     }
 
@@ -1242,21 +1364,23 @@ class JdkHttpTransportTest {
 
     /**
      * Non-replayable streaming body that emits [total] zero bytes in fixed chunks, tracking the
-     * cumulative count written. Used to prove the streaming path does NOT drain the whole body up
-     * front: [bytesWritten] must read 0 immediately after `adaptBody`, and rise only once a
-     * subscription's writer thread runs. A consume-once guard mirrors the SDK's stream-backed
-     * bodies so a (buggy) second drive would fail loudly rather than silently replay.
+     * cumulative count written, and reports [declaredLength] (default [total]; `-1` for unknown) as
+     * its content length. Used to prove the streaming path does NOT drain the whole body up front:
+     * [bytesWritten] must read 0 immediately after `adaptBody`, and rise only once a subscription's
+     * writer thread runs. A consume-once guard mirrors the SDK's stream-backed bodies so a (buggy)
+     * second drive would fail loudly rather than silently replay.
      */
     private class CountingNonReplayableBody(
         private val total: Long,
         private val mediaType: MediaType,
+        private val declaredLength: Long = total,
     ) : RequestBody() {
         private val written = java.util.concurrent.atomic.AtomicLong(0)
         private val consumed = AtomicBoolean(false)
 
         override fun mediaType(): MediaType = mediaType
 
-        override fun contentLength(): Long = total
+        override fun contentLength(): Long = declaredLength
 
         override fun isReplayable(): Boolean = false
 
@@ -1280,20 +1404,20 @@ class JdkHttpTransportTest {
 
     /**
      * Non-replayable body that writes a partial chunk and then aborts with an [IOException]. Its
-     * declared length is large enough to route through the streaming (piped) publisher path, and
-     * a consume-once guard mirrors the SDK's stream-backed bodies: a second [writeTo] throws
-     * [IllegalStateException]. Used to verify the adapter does not re-drive an already-consumed
-     * body when buffering it into a replayable copy fails mid-write.
+     * [declaredLength] — above 64 KiB, or `-1` for unknown — routes it through the streaming
+     * (piped) publisher path, and a consume-once guard mirrors the SDK's stream-backed bodies: a
+     * second [writeTo] throws [IllegalStateException]. Used to verify a mid-write failure fails the
+     * send rather than shipping the partial body as if it were complete.
      */
     private class PartialThenFailingBody(
         private val mediaType: MediaType,
+        private val declaredLength: Long,
     ) : RequestBody() {
         private val consumed = AtomicBoolean(false)
 
         override fun mediaType(): MediaType = mediaType
 
-        // > 64 KiB so adaptBody routes to the streaming publisher rather than the eager path.
-        override fun contentLength(): Long = 128L * 1024L
+        override fun contentLength(): Long = declaredLength
 
         override fun isReplayable(): Boolean = false
 

@@ -10,6 +10,7 @@ package org.dexpace.sdk.transport.jdkhttp.internal
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.io.UncheckedIOException
 import java.net.ConnectException
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
@@ -43,6 +44,17 @@ class TransportFailuresTest {
 
         val wrapped = CompletionException(interrupt)
         assertSame(wrapped, mapTransportFailure(wrapped), "an enveloped interrupt must pass through verbatim")
+    }
+
+    @Test
+    fun `an UncheckedIOException is wrapped as a retryable NetworkException`() {
+        // The async exchange future delivers an unchecked request-body failure bare (the sync send
+        // wraps it in an IOException), so it must map to the same transport-failure type.
+        val cause = UncheckedIOException(IOException("request body write failed"))
+        val mapped = mapTransportFailure(CompletionException(cause))
+        assertTrue(mapped is NetworkException, "expected NetworkException, got ${mapped::class}")
+        assertSame(cause, mapped.cause, "the UncheckedIOException must be preserved as the cause")
+        assertTrue(mapped.isRetryable, "a transport failure must be retryable")
     }
 
     @Test

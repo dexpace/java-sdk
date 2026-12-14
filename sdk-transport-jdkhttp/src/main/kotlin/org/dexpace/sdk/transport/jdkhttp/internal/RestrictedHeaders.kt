@@ -24,14 +24,17 @@ import java.util.Locale
  *
  *  - `Connection` — JDK 11+ rejects manual values (see `jdk.httpclient.allowRestrictedHeaders`
  *    if a consumer truly needs to override this, but the SDK does not).
- *  - `Content-Length` — recomputed from the body publisher's `contentLength()`.
+ *  - `Content-Length` — derived by the JDK from the body publisher's `contentLength()`, which
+ *    [BodyPublishers] sets to the SDK body's declared length whenever it is known; only a body of
+ *    unknown length goes out without one (chunked on HTTP/1.1).
  *  - `Expect` — the JDK drives `100-continue` itself; a manual `Expect: 100-continue` is rejected.
  *  - `Host` — always populated from the request URL.
  *  - `Upgrade` — protocol-upgrade negotiation is owned by the client, not the caller.
  *
  * `Transfer-Encoding` is also dropped defensively: although it is not in the JDK's reject set,
- * the JDK computes framing from streaming semantics, so a user-supplied value would only ever
- * conflict with the wire format the client emits.
+ * the JDK chooses the framing itself from the publisher's length (chunked only when it is
+ * unknown), so a user-supplied value would only ever conflict with the wire format the client
+ * emits.
  *
  * [RequestAdapter] additionally wraps the actual `builder.header(...)` call in a try/catch so
  * that any header outside this list which the JDK still rejects is dropped-with-DEBUG rather
