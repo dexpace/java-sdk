@@ -15,6 +15,7 @@ import java.net.ConnectException
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -55,6 +56,24 @@ class TransportFailuresTest {
         assertTrue(mapped is NetworkException, "expected NetworkException, got ${mapped::class}")
         assertSame(cause, mapped.cause, "the UncheckedIOException must be preserved as the cause")
         assertTrue(mapped.isRetryable, "a transport failure must be retryable")
+    }
+
+    @Test
+    fun `an IOException that merely wraps an UncheckedIOException surfaces the inner message`() {
+        // Newer JDKs (27) deliver an unchecked request-body failure on the async path as
+        // IOException(cause), whose message is "java.io.UncheckedIOException: <message>". The
+        // NetworkException must carry the plain message, as on JDK 11 and on the sync path.
+        val message = "request body write failed; the body was not sent in full"
+        val unchecked = UncheckedIOException(message, IOException(message))
+        val wrapper = IOException(unchecked)
+        val mapped = mapTransportFailure(CompletionException(wrapper))
+        assertTrue(mapped is NetworkException, "expected NetworkException, got ${mapped::class}")
+        assertEquals(message, mapped.message, "the exception-class prefix must be dropped")
+        assertSame(wrapper, mapped.cause, "the delivered IOException must stay the cause")
+
+        // An IOException with a message of its own keeps it, even when its cause is unchecked.
+        val own = IOException("connection reset while sending the body", unchecked)
+        assertEquals("connection reset while sending the body", mapTransportFailure(own).message)
     }
 
     @Test
