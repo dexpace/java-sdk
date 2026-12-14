@@ -766,8 +766,8 @@ is two well-known configuration keys:
   creating the body, it closes that body rather than only the native handle.
 - **Mechanism.** Each tracked resource gets a `PhantomReference` on one process-wide
   `ReferenceQueue`, so it works on JDK 8 with no `Cleaner`. The live set is a
-  `ConcurrentHashMap.newKeySet()`. Each tracker is removed from it exactly once, by either
-  `close()` or the reaper, which guarantees at most one report. A single daemon thread,
+  `ConcurrentHashMap.newKeySet()`. Each tracker is removed from it at most once, by whichever of
+  `close()` and the reaper gets there first, which guarantees at most one report. A single daemon thread,
   `dexpace-leak-detector`, drains the queue. It starts lazily under a `ReentrantLock`, at most
   once per loaded copy of `sdk-core` (in practice once per process; an application that loads
   `sdk-core` through several class loaders gets one per loader, as with the process-wide retry
@@ -777,10 +777,12 @@ is two well-known configuration keys:
   so a failure that keeps recurring cannot spin a core. It resets its context class loader to
   `sdk-core`'s own and clears any MDC it inherited, so it neither pins the first registering
   caller's context class loader nor reports with that caller's MDC. Other state a thread copies
-  from its creator stays: that caller's inheritable thread-locals and, on runtimes that still
-  record one, its access-control context. If the thread cannot be started (for example
+  from its creator stays: that caller's thread group (or the one a security manager picks), its
+  priority, its inheritable thread-locals and, on runtimes that still record one, its
+  access-control context. If the thread cannot be started (for example
   `OutOfMemoryError: unable to create native thread`), resource creation still succeeds: the
-  resource is simply not tracked, detection stays off for the rest of the process, and one
+  resource is simply not tracked, detection stays off for the rest of the process (later
+  creations take the same single static read as a never-enabled detector), and one
   `WARN` with event `resource.leak.reaper_failed` says so, logged on the registering caller's
   thread. Only another `VirtualMachineError` from the start propagates to that caller; it marks
   nothing failed, so the next registration retries.
