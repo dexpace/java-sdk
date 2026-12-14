@@ -285,7 +285,8 @@ Layered, from the bottom up:
   exposes is filed, not folded in.
 - **Review a PR as soon as it opens.** Right after creating one, run `java-sdk-reviewing-prs` on it, its
   second round when the first ran before the push, land what it finds as new commits, and run the next round
-  on them, until one finds no `issue:` or `nit:` and leaves no cell unreached or reopened.
+  on them, until one finds no `issue:` or `nit:` and leaves no cell unreached or reopened
+  (`.claude/skills/java-sdk-reviewing-prs/references/rounds.md#review-ends-with-nothing-left`).
 - Write self-contained, human-framed titles and descriptions. No session artifacts in prose ("the brief",
   "subagent", "scratchpad"), no personal paths, no internal audit or finding IDs, no "remediation" or "audit
   sweep" framing. State problem, change, and rationale on their own terms. The attribution lines a tool adds
