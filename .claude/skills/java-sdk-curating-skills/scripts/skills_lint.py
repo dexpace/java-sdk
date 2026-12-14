@@ -15,8 +15,9 @@ executable Python 3.14, declared in their first line and a PEP 723 script block,
 library only and a test_<name>.py beside each. A path inside a submodule is held to its files once
 it is checked out, and reported as not checked out before. A Kotlin name spelled `Name` in
 `path/to/File.kt`, on one line or wrapped onto the next, is held to what that file declares. A span
-spelling a requirement ID, such as `RETRY-7`, is held to the IDs docs/product-spec.md defines. A
-SKILL.md body spells no $ before a digit, which the skill loader replaces with an argument.
+spelling a requirement ID, such as `RETRY-7`, is held to the IDs docs/product-spec.md defines when
+the spec defines any ID with its prefix, so `UTF-8` is none. A SKILL.md body spells no $ before a
+digit, which the skill loader replaces with an argument.
 """
 
 import argparse
@@ -91,9 +92,18 @@ BEFORE_NAME = rf"(?:{TYPE_PARAMETERS}\s*)?(?:\w+(?:{TYPE_PARAMETERS})?\??\.)*"
 ENUM = re.compile(r"\benum\s+class\s+\w+")
 # An entry's name: the first word of its item, after any annotation.
 ENTRY = re.compile(r"\s*(?:@[\w.:]+\s*)*([A-Za-z_]\w*)")
-# A requirement's ID, as docs/product-spec.md writes one: RETRY-7, XCUT-3.
-REQUIREMENT = re.compile(r"[A-Z][A-Z0-9]{1,5}-[0-9]+")
+# A requirement's ID, as docs/product-spec.md writes one: RETRY-7, XCUT-3, TRANSPORT-12.
+REQUIREMENT_ID = r"[A-Z][A-Z0-9]+-[0-9]+"
+REQUIREMENT = re.compile(REQUIREMENT_ID)
 SPEC = "docs/product-spec.md"
+# A bullet line of the spec, the only prose that defines a requirement, and the IDs it sets in
+# bold, alone or joined by " / " in one span: - **RETRY-7** (**MUST**), - **SEAM-29** / **HTTP-2**,
+# - **HTTP-36 / BODY-1**, - **XCUT-3 (MUST).**
+BULLET_LINE = re.compile(r"^[ \t]*- \*\*.*$", re.M)
+BOLD_IDS = re.compile(rf"\*\*({REQUIREMENT_ID}(?: / {REQUIREMENT_ID})*)(?![A-Za-z0-9])")
+# A row of the spec's requirement index, which defines some IDs no bullet line holds:
+# | RECOV-20 | MUST | ... |.
+INDEX_ROW = re.compile(rf"^\| ({REQUIREMENT_ID}) \|", re.M)
 SECTION = re.compile(r"(product-spec)(?:\.md)? ?§ ?([0-9]+(?:\.[0-9]+)*)")
 # A § after the name of a document it can be in, a line break between them allowed: the product
 # specification, whose sections SECTION holds to the tree, or an RFC. Any other names no document.
@@ -229,10 +239,17 @@ def declares(source: str, name: str) -> bool:
     return name in enum_entries(code)
 
 
+def requirements(spec: str) -> set[str]:
+    """Return the ID of each requirement spec defines: one in bold on a bullet line, or one heading
+    a row of its index. A bold ID in a prose paragraph is a cross-reference and defines none."""
+    bold = {rid for line in BULLET_LINE.findall(spec) for ids in BOLD_IDS.findall(line)
+            for rid in ids.split(" / ")}
+    return bold | set(INDEX_ROW.findall(spec))
+
+
 def defines_requirement(spec: str, rid: str) -> bool:
-    """Report whether spec writes rid in bold, with no letter or digit after it, as each form it
-    defines a requirement in does: **RETRY-7** and **XCUT-3 (MUST).**."""
-    return re.search(r"\*\*" + re.escape(rid) + "[^A-Za-z0-9]", spec) is not None
+    """Report whether spec defines the requirement rid, as requirements reads a definition."""
+    return rid in requirements(spec)
 
 
 def starting_on(pattern: re.Pattern[str], line: str, following: str) -> Iterator[re.Match[str]]:
@@ -318,9 +335,11 @@ class Linter:
         self.outside = outside
         # The path of each submodule, whose files the tree holds only once it is checked out.
         self.submodules = submodules
-        # The specification whose requirement IDs a span is held to.
+        # The requirements the specification defines, which a span is held to when the spec
+        # defines any with its prefix.
         spec = root / SPEC
-        self.spec = spec.read_text() if spec.is_file() else ""
+        self.requirements = requirements(spec.read_text() if spec.is_file() else "")
+        self.prefixes = {rid.rsplit("-", 1)[0] for rid in self.requirements}
         # The tree a clone holds, as load_tree lists it, with each directory above a file: a path
         # on disk that git ignores, such as a local plan or a built binary, is in no clone.
         self.names = {f.rsplit("/", 1)[-1] for f in known}
@@ -546,8 +565,8 @@ class Linter:
         elif BARE_FILE.fullmatch(tok):
             if tok not in self.names:
                 self.report(f, line, f"no file named {tok}")
-        elif REQUIREMENT.fullmatch(tok):
-            if not defines_requirement(self.spec, tok):
+        elif REQUIREMENT.fullmatch(tok) and tok.rsplit("-", 1)[0] in self.prefixes:
+            if tok not in self.requirements:
                 self.report(f, line, f"requirement {tok} is not defined in {SPEC}")
         elif names_a_path(tok) and (why := self.missing(d, tok, shown)):
             self.report(f, line, why)

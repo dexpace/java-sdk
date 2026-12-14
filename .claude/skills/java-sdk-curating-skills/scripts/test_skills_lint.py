@@ -62,7 +62,9 @@ def fixture(root: Path) -> None:
     """Write a tree holding one clean skill and everything it names."""
     write(root, "docs/http.md", "")
     write(root, "docs/product-spec.md", "## 4. Types\n\n### 4.3 Unions\n\n"
-                                        "- **RETRY-7** (**MUST**): x\n- **XCUT-3 (MUST).** y\n")
+                                        "- **RETRY-7** (**MUST**): x\n- **XCUT-3 (MUST).** y\n"
+                                        "- **TRANSPORT-1 (MUST).** z\n\n"
+                                        "Backing off follows **RETRY-8** in prose.\n")
     write(root, "docs/guide/models.md", "")
     write(root, "core/A.kt", "package core\n")
     write(root, "gradlew", "")
@@ -671,10 +673,39 @@ class LintTest(unittest.TestCase):
         cases = [("- **RETRY-7** (**MUST**): x", "RETRY-7", True),
                  ("- **XCUT-3 (MUST).** y", "XCUT-3", True),
                  ("- **RETRY-70** (**MUST**): x", "RETRY-7", False),
-                 ("- RETRY-7 (MUST): x", "RETRY-7", False)]
+                 ("- RETRY-7 (MUST): x", "RETRY-7", False),
+                 # Two IDs one bullet defines, in two bold spans or in one.
+                 ("- **SEAM-29** / **HTTP-2** (**MUST**): x", "SEAM-29", True),
+                 ("- **SEAM-29** / **HTTP-2** (**MUST**): x", "HTTP-2", True),
+                 ("- **HTTP-36 / BODY-1** (**MUST**): x", "BODY-1", True),
+                 ("  - **RETRY-7** (**MUST**): an indented bullet", "RETRY-7", True),
+                 # A row of the specification's requirement index.
+                 ("| RECOV-20 | MUST | Recovery | x |", "RECOV-20", True),
+                 # A bold ID in a prose paragraph is a cross-reference.
+                 ("Retries back off (**RETRY-7**), as\n**RETRY-7** says.\n", "RETRY-7", False),
+                 ("| x | RETRY-7 | y |", "RETRY-7", False)]
         for spec, rid, want in cases:
             with self.subTest(spec=spec, rid=rid):
                 self.assertEqual(skills_lint.defines_requirement(spec, rid), want)
+
+    def test_a_requirement_bold_only_in_prose_is_not_defined(self):
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        # The fixture's docs/product-spec.md names RETRY-8 in bold only in a prose paragraph.
+        write(self.root, skill, GOOD_SKILL + "Not `RETRY-8`.\n")
+        n = GOOD_SKILL.count("\n") + 1
+        self.assertEqual(self.lint()[1], [
+            f"{skill}:{n}: requirement RETRY-8 is not defined in docs/product-spec.md"])
+
+    def test_a_requirement_prefix_is_one_the_spec_defines_an_id_with(self):
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        # UTF-8 and the rest have the shape of an ID, but the spec defines no ID with their prefix;
+        # it does with TRANSPORT, however long that prefix is.
+        write(self.root, skill, GOOD_SKILL + "Not IDs: `UTF-8`, `SHA-256`, `ISO-8601` and "
+              "`RFC-7235`.\nIDs: `RETRY-99`, `TRANSPORT-1` and `TRANSPORT-99`.\n")
+        n = GOOD_SKILL.count("\n") + 2
+        self.assertEqual(self.lint()[1], [
+            f"{skill}:{n}: requirement RETRY-99 is not defined in docs/product-spec.md",
+            f"{skill}:{n}: requirement TRANSPORT-99 is not defined in docs/product-spec.md"])
 
     def test_submodule_path(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
