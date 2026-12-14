@@ -12,6 +12,7 @@ import org.slf4j.MDC
 import java.lang.ref.PhantomReference
 import java.lang.ref.ReferenceQueue
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -25,7 +26,8 @@ import kotlin.concurrent.withLock
  * logs one `WARN` (event `resource.leak`) through the SLF4J logger [LOGGER_NAME]. It **never closes
  * anything**: closing a caller-owned resource from a GC callback would run on an arbitrary thread
  * at an arbitrary time, so the detector only reports. Program behaviour is the same with
- * detection on or off; only diagnostics change.
+ * detection on or off, apart from the report itself and, rarely, a truly fatal runtime error
+ * raised while starting the reaper (see Failures below), which only an enabled detector can hit.
  *
  * ## Enablement
  *
@@ -83,6 +85,12 @@ internal object LeakDetector {
      * category survives R8/ProGuard renaming this internal class.
      */
     const val LOGGER_NAME: String = "org.dexpace.sdk.core.instrumentation.LeakDetector"
+
+    /**
+     * How long the reaper pauses after an unexpected failure outside its reports, so a failure that
+     * keeps recurring costs a trickle of CPU instead of a spinning core. Ten milliseconds.
+     */
+    private const val FAILURE_BACKOFF_NANOS: Long = 10_000_000L
 
     /** Appended to a report that has no creation stack, telling the reader how to get one. */
     private const val CAPTURE_STACK_HINT: String =
@@ -291,12 +299,17 @@ internal object LeakDetector {
          * creating thread's, which is whichever caller registers first (often an application or
          * web-app loader), and a reaper that is never shut down would pin that loader for the life
          * of the process. The SDK's loader is already reachable from the reaper's task.
+         *
+         * This resets only the context class loader; [reap] separately clears the inherited MDC.
+         * Other state a Java 8 thread copies from its creator stays: the creator's inheritable
+         * thread-locals and, on runtimes that still record one, its access-control context.
          */
         private fun useOwnContextClassLoader(thread: Thread) {
             try {
                 thread.contextClassLoader = Registry::class.java.classLoader
             } catch (_: SecurityException) {
                 // A security manager forbids it: keep the inherited loader rather than lose detection.
+                // Untested: exercising it would mean installing a JVM-wide security manager mid-suite.
             }
         }
 
@@ -323,7 +336,10 @@ internal object LeakDetector {
                 } catch (_: Throwable) {
                     // report() already contains logger failures; this guards everything else. A dead
                     // reaper would let registrations pile up with nothing to drain them, so nothing but
-                    // the VM's own death may end this loop.
+                    // the VM's own death may end this loop. Pause briefly so a failure that keeps
+                    // recurring (say, a persistent OutOfMemoryError) cannot spin a core; parkNanos
+                    // neither throws nor consumes an interrupt, which the next remove() handles.
+                    LockSupport.parkNanos(FAILURE_BACKOFF_NANOS)
                 }
             }
         }
