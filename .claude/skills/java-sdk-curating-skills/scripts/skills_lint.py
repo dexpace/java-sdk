@@ -21,6 +21,14 @@ requirement ID, such as `RETRY-7`, is held to the IDs docs/product-spec.md defin
 defines any ID with its prefix, so `UTF-8` is none; with no spec, the first such span says it cannot
 be checked. A SKILL.md body spells no $ before a digit, which the skill loader replaces with an
 argument.
+
+A command span is read as a shell reads it, with its quotes, escapes, separators and substitutions,
+so the command word that governs each word is known: git reads a glob as a pathspec, and gh's -R
+names a repository. Its limits: the span is split into words at whitespace before that, so a
+placeholder holding spaces, as M=<its absolute path> before git filter-branch, is read as several
+words, and absolute is taken for the command word; a command run through another, as xargs git or
+env git, is read as that other's, which holds its globs as the shell's; and a word holding a
+parenthesis, as 'a/*')$(ls, is never held as a path.
 """
 
 import argparse
@@ -169,15 +177,12 @@ ELSEWHERE = {
 # The flags with which gh takes a repository as OWNER/NAME in the word after them, which names no
 # path. Written --repo=OWNER/NAME, it is one word a flag opens, which NOT_A_PATH passes.
 REPO_FLAGS = {"-R", "--repo"}
-# A word that ends one simple command of a span and starts the next; a word ending in ; does too.
-SEPARATORS = {"|", "||", "&&", ";"}
+# What ends one simple command of a span and starts the next, where no quote holds it.
+SEPARATORS = ("&&", "||", "|&", "|", ";")
 # An assignment a simple command may open with, before its command word: GH_REPO=x gh pr list.
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 # A shell keyword or reserved word that may stand before a command word: if git diff runs git.
 KEYWORDS = {"!", "{", "if", "then", "elif", "else", "while", "until", "do", "time"}
-# The pieces of a word as the shell reads them: the $(, <( or ( opening a substitution or a
-# subshell, the ) closing one, and the text between.
-PIECE = re.compile(r"\$\(|<\(|\(|\)|(?:[^()$<]|\$(?!\()|<(?!\())+")
 # A glob's wildcards. A path holding one is held to the paths it matches, * and ? matching within
 # one segment and ** across segments, bar a pathspec a span gives git, whose * matches across them;
 # a [ marks a pattern NOT_A_PATH passes whole.
@@ -341,30 +346,55 @@ def rule_citations(line: str) -> Iterator[tuple[str, str]]:
         yield path, key
 
 
-def command_word(words: list[str], j: int) -> str:
-    """Return the command word of the simple command words[j] is in, or "" before it has one:
-    the first word it reads that is no assignment and no keyword (KEYWORDS). A simple command
-    starts the span, follows a separator (|, ||, &&, or ; alone or ending a word), and follows the
-    $(, <( or ( opening a substitution or a subshell, whose ) returns to the command around it:
-    ls $(git ls-files x) a/* runs ls on a/*. A word is read piece by piece, so an assignment is
-    one before the substitution in its value is opened: GH_TOKEN=$(cat t) gh runs gh."""
-    commands = [""]  # the command word each open simple command has read, the innermost last
-    for word in words[:j]:
-        if word in SEPARATORS:
-            commands[-1] = ""
-            continue
-        starts = True  # whether the next piece starts a word, where a command word stands
-        for piece in PIECE.findall(word):
-            if piece in ("$(", "<(", "("):
-                commands.append("")
-            elif piece == ")":
-                del commands[max(1, len(commands) - 1):]
-            elif starts and not commands[-1] and not (ASSIGNMENT.match(piece) or piece in KEYWORDS):
-                commands[-1] = piece
-            starts = piece in ("$(", "<(", "(")
-        if word.endswith(";"):
-            commands[-1] = ""
-    return commands[-1]
+def command_words(words: list[str]) -> list[str]:
+    """Return, for each word of a span's command line, the command word of the simple command it
+    is in, or "" before that has one: the first word it reads that is no assignment and no keyword
+    (KEYWORDS). A simple command starts the span, follows a separator (SEPARATORS, glued to its
+    words or not), and follows the $(, <( or ( opening a substitution or a subshell, whose )
+    returns to the command around it: ls $(git ls-files x) a/* runs ls on a/*. The line is read
+    as the shell reads it: a backslash escapes the next character, nothing inside single quotes
+    and only $( inside double quotes is more than text, and an assignment is read before the
+    substitution in its value is opened: GH_TOKEN=$(cat t) gh runs gh."""
+    frames = [["", ""]]  # each open command's command word and open quote, the innermost last
+    found: list[str] = []
+    # Text read since the last opener, closer or separator, and whether it starts a word, where a
+    # command word stands: a word a quote runs on into does not.
+    text, starts = "", True
+
+    def settle() -> None:
+        if starts and text and not frames[-1][0] and not (
+                ASSIGNMENT.match(text) or text in KEYWORDS):
+            frames[-1][0] = text
+
+    for word in words:
+        found.append(frames[-1][0])
+        text, starts, i = "", not frames[-1][1], 0
+        while i < len(word):
+            quote, c, two = frames[-1][1], word[i], word[i:i + 2]
+            separator = next((sep for sep in SEPARATORS if word.startswith(sep, i)), "")
+            # Quoted, all is text bar the closing quote, and in double quotes a backslash or a $(.
+            if (quote == "'" and c != "'") or (quote == '"' and c not in '"\\$'):
+                text, i = text + c, i + 1
+            elif c == "\\":
+                text, i = text + word[i + 1:i + 2], i + 2
+            elif c in "'\"":
+                frames[-1][1], i = ("" if quote else c), i + 1
+            elif two == "$(" or c == "(":
+                settle()
+                frames.append(["", ""])
+                text, starts, i = "", True, i + (1 if c == "(" else 2)
+            elif c == ")":
+                settle()
+                del frames[max(1, len(frames) - 1):]
+                text, starts, i = "", False, i + 1
+            elif separator:
+                settle()
+                frames[-1][0] = ""
+                text, starts, i = "", True, i + len(separator)
+            else:
+                text, i = text + c, i + 1
+        settle()
+    return found
 
 
 def matcher(rel: str, pathspec: bool) -> Callable[[str], re.Match[str] | None]:
@@ -625,8 +655,7 @@ class Linter:
                 self.check_cite(f, i, path, held, key)
             for command in (s for s in ANY_SPAN.findall(line) if " " in s):
                 words = command.strip("`").split()
-                for j, word in enumerate(words):
-                    runs = command_word(words, j)
+                for j, (word, runs) in enumerate(zip(words, command_words(words))):
                     if j and words[j - 1] in REPO_FLAGS and runs == "gh":
                         continue  # gh's repository, where another command's -R is recursive
                     word = path_word(word)
@@ -751,8 +780,9 @@ class Linter:
     def on_disk(self, rel: str, pathspec: bool) -> bool:
         """Report whether a file or directory on disk, ignored or not, is rel or, for a glob, one
         it matches as holds matches the tree. A glob is walked for from the directory its segments
-        before the first wildcard name, leaving out .git and each directory below it that git
-        ignores whole, such as a nested worktree holding another branch's files."""
+        before the first wildcard name. It goes into neither .git nor a directory below its start
+        that git ignores whole, such as a nested worktree holding another branch's files, though
+        it matches such a directory itself."""
         if not WILDCARD.search(rel):
             return (self.root / rel).exists()
         match = matcher(rel, pathspec)
@@ -760,10 +790,10 @@ class Linter:
         for top, dirs, files in os.walk(self.root / start):
             here = Path(top).relative_to(self.root).as_posix()
             within = "" if here == "." else here + "/"
-            dirs[:] = [name for name in dirs
-                       if name != ".git" and within + name not in self.ignored_dirs]
             if any(match(within + name) for name in dirs + files):
                 return True
+            dirs[:] = [name for name in dirs
+                       if name != ".git" and within + name not in self.ignored_dirs]
         return False
 
     def has(self, doc: str, pattern: str) -> bool:

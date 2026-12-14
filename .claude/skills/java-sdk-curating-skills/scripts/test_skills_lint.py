@@ -410,6 +410,36 @@ class LintTest(unittest.TestCase):
             f"{skill}:{n}: */src/main/B.kt does not exist",
             f"{skill}:{n}: build/*.jar is ignored by git, so no clone holds it"]))
 
+    def test_a_quoted_bracket_or_separator_opens_and_splits_nothing(self):
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        write(self.root, "sdk-core/src/main/kotlin/x/A.kt", "x\n")
+        p = "'*/src/main/*.kt'"
+        # Quoted or escaped, a bracket, a $( or a separator is text: each still runs git. Inside
+        # double quotes a $( still opens a substitution, as the shell reads one.
+        passing = [f"git grep -nF 'foo(' -- {p}", f'git grep -n "foo(" -- {p}',
+                   f"git grep -nE '(foo|bar' -- {p}", f"git log --grep 'a | b' -- {p}",
+                   f"git log --grep 'x; y' -- {p}", f"git log --grep 'a $(b' -- {p}",
+                   f"git grep -n foo\\( -- {p}", f"echo \"$(git ls-files {p})\"",
+                   f"X='a b' git ls-files {p}"]
+        # A separator glued to the words around it still ends the command.
+        glued = "`git fetch&&ls sdk-*/src/main/*.kt`.\n"
+        write(self.root, skill, GOOD_SKILL + "".join(f"`{s}`\n" for s in passing) + glued)
+        n = GOOD_SKILL.count("\n") + 1 + len(passing)
+        self.assertEqual(self.lint()[1], [f"{skill}:{n}: sdk-*/src/main/*.kt does not exist"])
+
+    def test_a_glob_matching_an_ignored_directory_says_so(self):
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        # The walk goes into no directory git ignores whole, but it still matches one.
+        self.ignored = {"sdk-core/build/x.class"}
+        self.ignored_dirs = {"sdk-core/build"}
+        write(self.root, "sdk-core/build.gradle.kts", "x\n")
+        write(self.root, "sdk-core/build/x.class", "x\n")
+        write(self.root, skill, GOOD_SKILL + "`ls sdk-*/build sdk-core/build`.\n")
+        n = GOOD_SKILL.count("\n") + 1
+        self.assertEqual(self.lint()[1], [
+            f"{skill}:{n}: sdk-*/build is ignored by git, so no clone holds it",
+            f"{skill}:{n}: sdk-core/build is ignored by git, so no clone holds it"])
+
     def test_a_github_api_repos_path_in_a_span_is_not_a_tree_path(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
         line = ("Run `gh api 'repos/dexpace/java-sdk/issues?state=all&per_page=1'` and "
