@@ -41,6 +41,7 @@ import com.fasterxml.jackson.databind.type.LogicalType
 import com.fasterxml.jackson.databind.util.TokenBuffer
 import org.dexpace.sdk.core.serde.JsonField
 import org.dexpace.sdk.core.serde.RawJson
+import java.io.Writer
 import java.math.BigInteger
 import java.time.DateTimeException
 
@@ -56,15 +57,24 @@ import java.time.DateTimeException
  *  - `null` → [JsonField.Null].
  *  - a value that binds to `T` → [JsonField.Known]. The value is buffered first, keeping every
  *    number's exact literal, so the bind sees the wire number (a `BigDecimal` binds exactly) with the
- *    same number types and values a plain property would: integers keep their native width (negative
- *    zero is integer zero) and a `Float` is parsed from the literal, not rounded through a `Double`.
+ *    same number types, values, and text a plain property would: integers keep their native width
+ *    (a numeric bind of negative zero gets integer zero, while a `String` or [RawJson] reader inside
+ *    the value still sees `-0`), and a `Float` is parsed from the literal, not rounded through a
+ *    `Double`.
  *  - a value that does not fit `T` (shape mismatch, unknown subtype or enum constant, numeric
  *    overflow, or a value-level failure such as an out-of-range `Instant`) → [JsonField.Raw] holding
- *    the exact wire value. A `Double` or `Float` element whose numeric literal overflows to infinity
- *    counts as not fitting (a lenient `NaN` or `Infinity` token binds as Known); overflow nested inside
- *    a Known container is not detected. A definition error in `T` itself ([InvalidDefinitionException])
- *    still fails. With `T` unconstrained (`Any`, `*`, or a raw type) there is nothing to bind to, so
- *    every non-null value is Raw (a Known written for such a field reads back as Raw).
+ *    the exact wire value. A `Double` or `Float` element whose literal (quoted or not) overflows to
+ *    infinity counts as not fitting (a lenient non-numeric token such as `NaN` or `-INF` binds as
+ *    Known); overflow nested inside a Known container is not detected. An object-identity reference
+ *    to an object that appears later in the document is not resolved and also yields Raw. A
+ *    definition error in `T` itself ([InvalidDefinitionException]) still fails. With `T`
+ *    unconstrained (`Any`, `*`, or a raw type) there is nothing to bind to, so every non-null value
+ *    is Raw (a Known written for such a field reads back as Raw).
+ *
+ * Number text is kept for every value this module reads from the parser. Where Jackson buffers a
+ * value itself before this module sees it (members preceding a polymorphic type id, `@JsonUnwrapped`
+ * properties, external type ids), it holds an integer natively, so an integer `-0` arrives as `0`
+ * there; every other literal, including float `-0.0`, keeps its text.
  *
  * Encoding: Missing omits the property, Null writes `null`, Known writes the value with the
  * serializer for its declared element type (keeping polymorphic type ids and the property's
@@ -77,11 +87,11 @@ import java.time.DateTimeException
  * not supported: the read or write fails rather than guess where the type id belongs.
  *
  * [RawJson] is a first-class type as well: `RawJson` (or subtype) properties, `Map<String, RawJson>`,
- * and a `@JsonAnySetter` taking `(String, RawJson)` decode with exact number text, so a model can
- * capture and re-emit unknown members without Jackson types. A JSON `null` decodes to
- * [RawJson.Null] when the target admits it (a subtype target such as `RawJson.Obj` gets no value);
- * an absent creator parameter decodes to `null`. A `byte[]` reached through `convertValue` becomes
- * its Base64 [RawJson.Str], as it would on the wire.
+ * and a `@JsonAnySetter` taking `(String, RawJson)` decode with exact number text (subject to the
+ * buffering caveat above), so a model can capture and re-emit unknown members without Jackson
+ * types. A JSON `null` decodes to [RawJson.Null] when the target admits it (a subtype target such as
+ * `RawJson.Obj` gets no value); an absent creator parameter decodes to `null`. A `byte[]` reached
+ * through `convertValue` becomes its Base64 [RawJson.Str], as it would on the wire.
  */
 public class JsonFieldModule :
     // Named (and so identified for duplicate-registration checks) by the fully qualified class name, so
@@ -146,11 +156,11 @@ internal class JsonFieldDeserializer(
         // Buffer the whole value so a failed bind leaves the outer parser past it and can be replayed
         // as RawJson with the original number text.
         val buffered = RawJsonCodec.buffer(p, ctxt)
-        val bound = buffered.bindParser().use { bind(deserializer, it, ctxt) }
+        val bound = buffered.parser().use { bind(deserializer, it, ctxt) }
         return if (bound != null && !overflowed(bound, buffered)) {
             JsonField.Known(bound)
         } else {
-            JsonField.Raw(buffered.rawParser().use { RawJsonCodec.read(it, ctxt) })
+            JsonField.Raw(buffered.parser().use { RawJsonCodec.read(it, ctxt) })
         }
     }
 
@@ -175,6 +185,8 @@ internal class JsonFieldDeserializer(
             // A broken model definition is a bug to surface, not a server value to preserve.
             throw e
         } catch (_: JsonMappingException) {
+            // Includes UnresolvedForwardReference: an object-identity reference to a later object has no
+            // referring property to resolve it into once the buffered bind is over, so it stays Raw.
             null
         } catch (_: InputCoercionException) {
             null
@@ -189,17 +201,17 @@ internal class JsonFieldDeserializer(
         }
 
     /**
-     * Whether [bound] is a float that overflowed to infinity. Strict JSON cannot spell `Infinity` as a
-     * number, so a non-finite result from a numeric literal (one with digits, unlike a lenient `NaN` or
-     * `Infinity` token) means the value did not fit. A quoted `"Infinity"` is a string and is left alone.
+     * Whether [bound] is a float that overflowed to infinity. A non-finite result from a literal with
+     * digits (`1e400`, or a quoted `"1e400"` that a permissive coercion parsed) means the value did not
+     * fit; one without digits (a lenient `NaN` or `-INF` token, or a quoted `"Infinity"`) was spelled
+     * that way on purpose.
      */
     private fun overflowed(
         bound: Any,
         buffered: BufferedValue,
     ): Boolean {
         val nonFinite = (bound is Double && !bound.isFinite()) || (bound is Float && !bound.isFinite())
-        if (!nonFinite || buffered.firstToken?.isNumeric != true) return false
-        return buffered.rawParser().use { parser -> parser.text.any { it.isDigit() } }
+        return nonFinite && buffered.parser().use { parser -> parser.text.any { it.isDigit() } }
     }
 
     override fun getNullValue(ctxt: DeserializationContext): JsonField<*> = JsonField.Null
@@ -604,26 +616,25 @@ internal object RawJsonCodec {
 }
 
 /**
- * A JSON value copied by [RawJsonCodec.buffer]. Its tokens hold every number the way a plain parser
- * reports it, so [bindParser] binds as a plain property would: integers as the native `Int`, `Long`,
- * or `BigInteger` (negative zero as `0`) and floats as their literal text (a structure copy could force
- * them through `BigDecimal`). [rawParser] replays the same tokens for a [RawJsonCodec.read] rebuild,
- * with the `-0` text of each negative-zero integer restored.
+ * A JSON value copied by [RawJsonCodec.buffer], holding each number as a plain parser reports it:
+ * integers as the native `Int`, `Long`, or `BigInteger`, float literals as their text (a structure
+ * copy could force them through `BigDecimal`), and a lenient non-numeric float (`NaN`, `-INF`, ...)
+ * as the `Double` the parser already produced, which is what makes `isNaN()` and the numeric
+ * accessors behave as on a plain parser. Where a native number cannot spell its wire literal
+ * (negative zero, `-INF`), the literal is kept aside by the number's position. [parser] replays the
+ * value with both views, for a bind attempt and for a Raw rebuild alike.
  */
 internal class BufferedValue(
     private val tokens: TokenBuffer,
 ) {
-    /** The number of integer tokens appended so far; a negative zero is keyed by its ordinal among them. */
-    private var integerCount = 0
+    /** The number of number tokens appended so far; a kept literal is keyed by its ordinal among them. */
+    private var numberCount = 0
 
-    /** The literal text of each negative-zero integer by ordinal, or `null` while there is none. */
-    private var negativeZeros: MutableMap<Int, String>? = null
+    /** The wire literal of each number held natively under another spelling, by ordinal; `null` while none. */
+    private var literals: MutableMap<Int, String>? = null
 
-    private var hasFloats = false
-
-    /** The value's first token. */
-    val firstToken: JsonToken?
-        get() = tokens.firstToken()
+    /** Whether a float is held as text, which [BufferedValueParser] must parse as a `float` itself. */
+    private var hasFloatText = false
 
     /** Opens an object whose `START_OBJECT` the caller already consumed. */
     fun writeStartObject() {
@@ -634,10 +645,7 @@ internal class BufferedValue(
     fun append(p: JsonParser) {
         when (p.currentToken()) {
             JsonToken.VALUE_NUMBER_INT -> appendInteger(p)
-            JsonToken.VALUE_NUMBER_FLOAT -> {
-                tokens.writeNumber(p.text, false)
-                hasFloats = true
-            }
+            JsonToken.VALUE_NUMBER_FLOAT -> appendFloat(p)
             else -> tokens.copyCurrentEvent(p)
         }
     }
@@ -646,67 +654,114 @@ internal class BufferedValue(
         when (p.numberType) {
             JsonParser.NumberType.INT -> {
                 val value = p.intValue
-                // No native integer holds negative zero: the bind sees 0, as from a plain parser, and
-                // the text is kept for a Raw rebuild. Only a zero needs its text read.
+                // No native integer holds negative zero: a numeric read sees 0, as from a plain parser,
+                // and a text read gets the kept literal. Only a zero needs its text read.
                 if (value == 0) {
                     val text = p.text
-                    if (text.startsWith('-')) {
-                        val texts = negativeZeros ?: HashMap<Int, String>().also { negativeZeros = it }
-                        texts[integerCount] = text
-                    }
+                    if (text.startsWith('-')) keepLiteral(text)
                 }
                 tokens.writeNumber(value)
             }
             JsonParser.NumberType.LONG -> tokens.writeNumber(p.longValue)
             else -> tokens.writeNumber(p.bigIntegerValue)
         }
-        integerCount++
+        numberCount++
     }
 
-    /** A parser on the value for a bind attempt, positioned on its first token. */
-    fun bindParser(): JsonParser {
-        val parser = tokens.asParserOnFirstToken()
-        return if (hasFloats) FloatTextParser(parser) else parser
+    private fun appendFloat(p: JsonParser) {
+        val text = p.text
+        if (text.any { it.isDigit() }) {
+            tokens.writeNumber(text, false)
+            hasFloatText = true
+        } else {
+            // Only a lenient non-numeric token has no digit. Its text ("-INF") may not parse back, and
+            // held as text it would not report isNaN(), so hold the parser's own double.
+            tokens.writeNumber(p.doubleValue)
+            keepLiteral(text)
+        }
+        numberCount++
     }
 
-    /** A parser on the value for a Raw rebuild, positioned on its first token. */
-    fun rawParser(): JsonParser {
+    private fun keepLiteral(text: String) {
+        val kept = literals ?: HashMap<Int, String>().also { literals = it }
+        kept[numberCount] = text
+    }
+
+    /** A parser on the value, positioned on its first token. */
+    fun parser(): JsonParser {
         val parser = tokens.asParserOnFirstToken()
-        val texts = negativeZeros
-        return if (texts == null) parser else NegativeZeroParser(parser, texts)
+        val kept = literals
+        return if (kept == null && !hasFloatText) parser else BufferedValueParser(parser, kept.orEmpty())
     }
 }
 
 /**
- * Reads a buffered float the way a plain parser does. [TokenBuffer] would read a `float` held as text
- * as `(float) parseDouble(text)`, rounding twice (once to `double`, once to `float`); parsing the text
- * as a `float` rounds once, so a `Float` bind gets the same value as a plain `Float` property.
+ * Replays a [BufferedValue] as a plain parser reports it. Numeric accessors read the buffered native
+ * number, so a numeric bind of negative zero gets integer zero, while the text accessors give back the
+ * kept wire literal of each number held under another spelling, so a `String` or [RawJson] reader sees
+ * `-0`. A float held as text is parsed as a `float` directly, rounding once: [TokenBuffer] would read it
+ * as `(float) parseDouble(text)`, rounding twice.
+ *
+ * [literals] is keyed by a number's ordinal among the value's number tokens, so every move through the
+ * tokens must be counted. The `next*` helpers inherited from [JsonParser] call [nextToken], but
+ * [JsonParserDelegate] forwards [nextValue] and [skipChildren] straight to the buffer's parser, so both
+ * are re-implemented over [nextToken] (a bean skips an ignored member with [skipChildren]).
  */
-private class FloatTextParser(
+private class BufferedValueParser(
     parser: JsonParser,
+    private val literals: Map<Int, String>,
 ) : JsonParserDelegate(parser) {
-    override fun getFloatValue(): Float =
-        if (hasToken(JsonToken.VALUE_NUMBER_FLOAT)) text.toFloat() else super.getFloatValue()
-}
+    /** The ordinal of the current or last-seen number token; -1 before the first. */
+    private var ordinal = if (parser.currentToken()?.isNumeric == true) 0 else -1
 
-/**
- * Replays a buffered value for a Raw rebuild, giving back the literal text of each negative-zero
- * integer, which the buffer holds as `0`. [texts] is keyed by the integer's ordinal among the
- * value's integer tokens.
- */
-private class NegativeZeroParser(
-    parser: JsonParser,
-    private val texts: Map<Int, String>,
-) : JsonParserDelegate(parser) {
-    /** The ordinal of the current or last-seen integer token; -1 before the first. */
-    private var ordinal = if (parser.hasToken(JsonToken.VALUE_NUMBER_INT)) 0 else -1
+    /** The kept wire literal of the current token, or `null` when the buffer's own text is right. */
+    private fun literal(): String? = if (currentToken()?.isNumeric == true) literals[ordinal] else null
 
     override fun nextToken(): JsonToken? {
-        val token = super.nextToken()
-        if (token == JsonToken.VALUE_NUMBER_INT) ordinal++
+        val token = delegate.nextToken()
+        if (token?.isNumeric == true) ordinal++
         return token
     }
 
-    override fun getText(): String? =
-        if (hasToken(JsonToken.VALUE_NUMBER_INT)) texts[ordinal] ?: super.getText() else super.getText()
+    override fun nextValue(): JsonToken? {
+        val token = nextToken()
+        return if (token == JsonToken.FIELD_NAME) nextToken() else token
+    }
+
+    override fun skipChildren(): JsonParser {
+        if (currentToken()?.isStructStart != true) return this
+        var depth = 1
+        while (depth > 0) {
+            val token = nextToken() ?: break
+            if (token.isStructStart) {
+                depth++
+            } else if (token.isStructEnd) {
+                depth--
+            }
+        }
+        return this
+    }
+
+    override fun getText(): String? = literal() ?: super.getText()
+
+    override fun getText(writer: Writer): Int {
+        val literal = literal() ?: return super.getText(writer)
+        writer.write(literal)
+        return literal.length
+    }
+
+    override fun getTextCharacters(): CharArray? = literal()?.toCharArray() ?: super.getTextCharacters()
+
+    override fun getTextLength(): Int = literal()?.length ?: super.getTextLength()
+
+    override fun getTextOffset(): Int = if (literal() != null) 0 else super.getTextOffset()
+
+    override fun getValueAsString(): String? = literal() ?: super.getValueAsString()
+
+    override fun getValueAsString(defaultValue: String?): String? = literal() ?: super.getValueAsString(defaultValue)
+
+    override fun getFloatValue(): Float {
+        val held = if (hasToken(JsonToken.VALUE_NUMBER_FLOAT)) delegate.numberValueDeferred else null
+        return if (held is String) held.toFloat() else super.getFloatValue()
+    }
 }
