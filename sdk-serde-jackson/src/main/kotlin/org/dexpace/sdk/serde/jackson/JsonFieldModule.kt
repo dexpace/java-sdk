@@ -37,7 +37,6 @@ import com.fasterxml.jackson.databind.ser.ContextualSerializer
 import com.fasterxml.jackson.databind.ser.Serializers
 import com.fasterxml.jackson.databind.ser.impl.PropertySerializerMap
 import com.fasterxml.jackson.databind.ser.std.StdSerializer
-import com.fasterxml.jackson.databind.type.LogicalType
 import com.fasterxml.jackson.databind.util.TokenBuffer
 import org.dexpace.sdk.core.serde.JsonField
 import org.dexpace.sdk.core.serde.RawJson
@@ -284,8 +283,6 @@ private class RawJsonDeserializer(
 
     /** An absent creator parameter has no value, keeping it distinct from an explicit JSON `null`. */
     override fun getAbsentValue(ctxt: DeserializationContext): Any? = null
-
-    override fun logicalType(): LogicalType = LogicalType.Untyped
 }
 
 /** Resolves the [JsonField] and [RawJson] serializers. */
