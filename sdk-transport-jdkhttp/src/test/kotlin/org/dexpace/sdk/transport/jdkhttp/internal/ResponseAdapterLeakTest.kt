@@ -9,7 +9,10 @@ package org.dexpace.sdk.transport.jdkhttp.internal
 
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.IoProvider
+import org.dexpace.sdk.core.testing.withProvider
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -21,6 +24,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLSession
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -61,6 +65,37 @@ class ResponseAdapterLeakTest {
 
         assertTrue(ex is IllegalStateException, "the injected failure must propagate, got ${ex::class}")
         assertTrue(closed.get(), "response InputStream must be closed when adaptation throws")
+    }
+
+    @Test
+    fun `adapt closes the SDK body, not only the stream, when adaptation fails after creating it`() {
+        // Closing only the InputStream would release the connection but skip the SDK body's own
+        // close, leaving its bookkeeping (such as the opt-in leak tracker) unsettled. A source that
+        // counts its own close tells the two apart: only the body's close reaches it.
+        val sourceCloses = AtomicInteger()
+        val countingSourceCloses =
+            object : IoProvider by OkioIoProvider {
+                override fun source(input: InputStream): BufferedSource {
+                    val delegate = OkioIoProvider.source(input)
+                    return object : BufferedSource by delegate {
+                        override fun close() {
+                            sourceCloses.incrementAndGet()
+                            delegate.close()
+                        }
+                    }
+                }
+            }
+        val closed = AtomicBoolean(false)
+        val response = ThrowingVersionResponse(code = 200, bodyStream = TrackingInputStream(ByteArray(0), closed))
+
+        val ex =
+            withProvider(countingSourceCloses) {
+                assertFails { ResponseAdapter(logger).adapt(simpleRequest(), response) }
+            }
+
+        assertTrue(ex is IllegalStateException, "the injected failure must propagate, got ${ex::class}")
+        assertEquals(1, sourceCloses.get(), "the SDK body's own close must run, releasing its source")
+        assertTrue(closed.get(), "the response InputStream must end up closed")
     }
 
     @Test

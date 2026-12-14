@@ -90,16 +90,19 @@ internal class ResponseAdapter(
         } catch (t: Throwable) {
             // Once the SDK body exists it owns the stream, so close it first: its own close settles
             // its bookkeeping (such as the opt-in leak tracker), so a body released here is never
-            // reported as leaked. The stream close that follows is then an idempotent no-op.
+            // reported as leaked. The stream close that follows always runs, and is an idempotent
+            // no-op when the body already released it. Close failures ride along as suppressed: the
+            // original throwable is the meaningful signal. Mirrors the OkHttp transport.
             try {
                 sdkBody?.close()
-            } catch (_: IOException) {
-                // Suppress close failures — the original throwable is the meaningful signal.
-            }
-            try {
-                body.close()
-            } catch (_: IOException) {
-                // Suppress close failures — the original throwable is the meaningful signal.
+            } catch (closeError: Throwable) {
+                t.addSuppressed(closeError)
+            } finally {
+                try {
+                    body.close()
+                } catch (closeError: IOException) {
+                    t.addSuppressed(closeError)
+                }
             }
             throw t
         }
