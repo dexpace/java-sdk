@@ -7,14 +7,22 @@
 
 package org.dexpace.sdk.core.serde;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -22,9 +30,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Exercises {@link JsonField} and {@link RawJson} the way Java callers and generated Java code use
  * them: every factory yields a correctly parameterized {@code JsonField<T>} with no raw type or
- * unchecked cast, and the {@code @JvmStatic} / {@code @JvmField} members resolve as statics.
+ * unchecked cast, the {@code @JvmStatic} / {@code @JvmField} members resolve as statics, and Java
+ * callers cannot break a tree's immutability or validity.
  */
 final class JsonFieldJavaTest {
+
+    /**
+     * javac accepts a raw {@code JsonField} (what Kotlin emits for {@code JsonField<Nothing>}) in a
+     * typed assignment with only an unchecked note, so the assignments below cannot catch a factory
+     * regressing to a raw return type. The generic signature can.
+     */
+    @Test
+    void factoriesDeclareAGenericReturnType() throws NoSuchMethodException {
+        Method[] factories = {
+            JsonField.class.getMethod("missing"),
+            JsonField.class.getMethod("nullValue"),
+            JsonField.class.getMethod("known", Object.class),
+            JsonField.class.getMethod("raw", RawJson.class),
+            JsonField.class.getMethod("ofNullable", Object.class),
+            JsonField.class.getMethod("fromTristate", Tristate.class),
+        };
+        for (Method factory : factories) {
+            Type returnType = factory.getGenericReturnType();
+            ParameterizedType parameterized =
+                    assertInstanceOf(ParameterizedType.class, returnType, factory.getName() + " returns " + returnType);
+            assertEquals(JsonField.class, parameterized.getRawType(), factory.getName());
+            Type[] arguments = parameterized.getActualTypeArguments();
+            assertEquals(1, arguments.length, factory.getName());
+            assertInstanceOf(TypeVariable.class, arguments[0], factory.getName() + " returns " + returnType);
+        }
+    }
 
     @Test
     void factoriesAreTypedForJavaCallers() {
@@ -58,5 +93,47 @@ final class JsonFieldJavaTest {
         assertSame(RawJson.Obj.EMPTY, RawJson.Obj.of(new LinkedHashMap<>()));
         assertSame(RawJson.Bool.FALSE, RawJson.Bool.of(false));
         assertThrows(IllegalArgumentException.class, () -> RawJson.Num.of("NaN"));
+    }
+
+    @Test
+    void rawJsonContainersRejectJavaNulls() {
+        Map<String, RawJson> nullMember = new LinkedHashMap<>();
+        nullMember.put("a", RawJson.Num.of(1));
+        nullMember.put("b", null);
+        IllegalArgumentException memberError =
+                assertThrows(IllegalArgumentException.class, () -> RawJson.Obj.of(nullMember));
+        assertTrue(memberError.getMessage().contains("\"b\""), memberError.getMessage());
+
+        Map<String, RawJson> nullName = new HashMap<>();
+        nullName.put(null, RawJson.Null.INSTANCE);
+        assertThrows(IllegalArgumentException.class, () -> RawJson.Obj.of(nullName));
+
+        IllegalArgumentException elementError = assertThrows(
+                IllegalArgumentException.class, () -> RawJson.Arr.of(Arrays.asList(RawJson.Num.of(1), null)));
+        assertTrue(elementError.getMessage().contains("element 1"), elementError.getMessage());
+        assertThrows(
+                IllegalArgumentException.class, () -> RawJson.Arr.of(Collections.<RawJson>singletonList(null)));
+    }
+
+    @Test
+    void rawJsonContainersAreUnmodifiableFromJava() {
+        Map<String, RawJson> one = Collections.singletonMap("a", RawJson.Num.of(1));
+        Map<String, RawJson> two = new LinkedHashMap<>(one);
+        two.put("b", RawJson.Num.of(2));
+        for (Map<String, RawJson> members : Arrays.asList(one, two)) {
+            Map<String, RawJson> view = RawJson.Obj.of(members).getMembers();
+            assertThrows(UnsupportedOperationException.class, () -> view.put("c", RawJson.Null.INSTANCE));
+            assertThrows(UnsupportedOperationException.class, () -> view.remove("a"));
+            assertThrows(UnsupportedOperationException.class, view::clear);
+        }
+
+        for (List<RawJson> elements : Arrays.asList(
+                Collections.<RawJson>singletonList(RawJson.Num.of(1)),
+                Arrays.<RawJson>asList(RawJson.Num.of(1), RawJson.Num.of(2)))) {
+            List<RawJson> view = RawJson.Arr.of(elements).getElements();
+            assertThrows(UnsupportedOperationException.class, () -> view.set(0, RawJson.Null.INSTANCE));
+            assertThrows(UnsupportedOperationException.class, () -> view.add(RawJson.Null.INSTANCE));
+            assertThrows(UnsupportedOperationException.class, () -> view.remove(0));
+        }
     }
 }

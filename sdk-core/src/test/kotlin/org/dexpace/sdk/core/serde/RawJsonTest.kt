@@ -179,6 +179,10 @@ class RawJsonTest {
         assertSame(RawJson.Bool.TRUE, RawJson.Bool.of(true))
         assertSame(RawJson.Bool.FALSE, RawJson.Bool.of(false))
         assertEquals("false", RawJson.Bool.FALSE.toString())
+        assertTrue(RawJson.Bool.TRUE.value)
+        assertEquals(true.hashCode(), RawJson.Bool.TRUE.hashCode())
+        assertNotEquals<RawJson>(RawJson.Bool.TRUE, RawJson.Bool.FALSE)
+        assertNotEquals<Any>(RawJson.Bool.TRUE, RawJson.Str("true"))
     }
 
     @Test

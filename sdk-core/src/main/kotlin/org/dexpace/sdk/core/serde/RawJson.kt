@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.serde
 
 import java.math.BigDecimal
+import java.util.Collections
 
 /**
  * A dependency-free, immutable JSON value tree: [Obj], [Arr], [Str], [Num], [Bool], or [Null].
@@ -17,15 +18,17 @@ import java.math.BigDecimal
  * library on the core surface. Conversion to and from a real parser lives in adapter modules (e.g.
  * `sdk-serde-jackson`'s `JsonFieldModule`), the same split [Tristate] uses.
  *
- * Every instance is deeply immutable and valid JSON: containers are defensively copied, and [Num]
- * accepts only RFC 8259 number literals, which it keeps verbatim so no precision is lost. Equality
- * is structural; [Obj] member order is preserved for re-emission but not significant for equality.
- * [toString] renders compact JSON for diagnostics.
+ * Every instance is deeply immutable and valid JSON: containers copy their input, reject `null`
+ * names and values, and expose unmodifiable views (even to Java callers); [Num] accepts only RFC 8259
+ * number literals, which it keeps verbatim so no precision is lost. Equality is structural; [Obj]
+ * member order is preserved for re-emission but not significant for equality. [toString] renders
+ * compact JSON for diagnostics. [toString], [equals], and [hashCode] recurse, so their depth is
+ * bounded by the decoder's nesting limit.
  */
 public sealed class RawJson {
     /** A JSON object. [members] keeps insertion order. */
     public class Obj private constructor(
-        /** The members, in insertion order; a read-only defensive copy. */
+        /** The members, in insertion order; an unmodifiable defensive copy. */
         public val members: Map<String, RawJson>,
     ) : RawJson() {
         /** The member named [key], or `null` if there is none. */
@@ -55,15 +58,30 @@ public sealed class RawJson {
             @JvmField
             public val EMPTY: Obj = Obj(emptyMap())
 
-            /** An object holding a copy of [members], in their iteration order. */
+            /**
+             * An object holding a copy of [members], in their iteration order. Throws
+             * [IllegalArgumentException] for a `null` member name or value (reachable from Java), which
+             * no JSON object can hold; use [RawJson.Null] for a JSON `null` member.
+             */
             @JvmStatic
-            public fun of(members: Map<String, RawJson>): Obj = if (members.isEmpty()) EMPTY else Obj(members.toMap())
+            public fun of(members: Map<String, RawJson>): Obj {
+                if (members.isEmpty()) return EMPTY
+                // Viewed untyped so the null checks are meaningful for Java callers and raw maps.
+                val untyped: Map<*, *> = members
+                val copy = LinkedHashMap<String, RawJson>()
+                for ((name, value) in untyped) {
+                    require(name is String) { "RawJson.Obj member name must be a String, got $name" }
+                    require(value is RawJson) { "RawJson.Obj member \"$name\" must be a RawJson, got $value" }
+                    copy[name] = value
+                }
+                return Obj(Collections.unmodifiableMap(copy))
+            }
         }
     }
 
     /** A JSON array. */
     public class Arr private constructor(
-        /** The elements, in order; a read-only defensive copy. */
+        /** The elements, in order; an unmodifiable defensive copy. */
         public val elements: List<RawJson>,
     ) : RawJson() {
         /** The element at [index]; throws [IndexOutOfBoundsException] when out of range. */
@@ -87,9 +105,22 @@ public sealed class RawJson {
             @JvmField
             public val EMPTY: Arr = Arr(emptyList())
 
-            /** An array holding a copy of [elements]. */
+            /**
+             * An array holding a copy of [elements]. Throws [IllegalArgumentException] for a `null`
+             * element (reachable from Java); use [RawJson.Null] for a JSON `null` element.
+             */
             @JvmStatic
-            public fun of(elements: List<RawJson>): Arr = if (elements.isEmpty()) EMPTY else Arr(elements.toList())
+            public fun of(elements: List<RawJson>): Arr {
+                if (elements.isEmpty()) return EMPTY
+                // Viewed untyped so the null check is meaningful for Java callers and raw lists.
+                val untyped: List<*> = elements
+                val copy = ArrayList<RawJson>(untyped.size)
+                untyped.forEachIndexed { index, element ->
+                    require(element is RawJson) { "RawJson.Arr element $index must be a RawJson, got $element" }
+                    copy.add(element)
+                }
+                return Arr(Collections.unmodifiableList(copy))
+            }
         }
     }
 
@@ -163,8 +194,15 @@ public sealed class RawJson {
         }
     }
 
-    /** A JSON boolean. */
-    public data class Bool(public val value: Boolean) : RawJson() {
+    /** A JSON boolean: [TRUE] or [FALSE], the only two instances. */
+    public class Bool private constructor(
+        /** The boolean value. */
+        public val value: Boolean,
+    ) : RawJson() {
+        override fun equals(other: Any?): Boolean = other is Bool && other.value == value
+
+        override fun hashCode(): Int = value.hashCode()
+
         override fun toString(): String = value.toString()
 
         public companion object {
