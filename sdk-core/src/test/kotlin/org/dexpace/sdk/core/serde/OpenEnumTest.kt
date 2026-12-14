@@ -75,6 +75,28 @@ class OpenEnumTest {
         UNKNOWN,
     }
 
+    /** A value enum left stale: `C` mirrors nothing in [Known]. */
+    private enum class StaleValue {
+        A,
+        B,
+        C,
+        UNKNOWN,
+    }
+
+    /** A value enum carrying a second sentinel-like constant. */
+    private enum class TwoSentinels {
+        A,
+        B,
+        UNKNOWN,
+        UNRECOGNIZED,
+    }
+
+    /** Minimal subclass taking its descriptor as an argument, to observe descriptor work. */
+    private class Counted(
+        rawValue: String,
+        descriptor: OpenEnum.Descriptor<Known, Value>,
+    ) : OpenEnum<Known, Value>(rawValue, descriptor)
+
     @Test
     fun `known value resolves to its Known variant`() {
         assertEquals(ReasoningEffort.Known.LOW, ReasoningEffort.LOW.known())
@@ -179,5 +201,54 @@ class OpenEnumTest {
         assertFailsWith<IllegalArgumentException> {
             OpenEnum.Descriptor(Known.entries, Value.entries, Value.A) { it.wireValue }
         }
+    }
+
+    @Test
+    fun `descriptor rejects a stale value constant that mirrors no known variant`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                OpenEnum.Descriptor(Known.entries, StaleValue.entries, StaleValue.UNKNOWN) { it.wireValue }
+            }
+        assertTrue(failure.message!!.contains("[C]"), failure.message)
+    }
+
+    @Test
+    fun `descriptor rejects a second sentinel-like value constant`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                OpenEnum.Descriptor(Known.entries, TwoSentinels.entries, TwoSentinels.UNKNOWN) { it.wireValue }
+            }
+        assertTrue(failure.message!!.contains("[UNRECOGNIZED]"), failure.message)
+    }
+
+    @Test
+    fun `descriptor rejects value constants that omit the unknown sentinel`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                OpenEnum.Descriptor(Known.entries, listOf(Value.A, Value.B), Value.UNKNOWN) { it.wireValue }
+            }
+        assertTrue(failure.message!!.contains("UNKNOWN"), failure.message)
+    }
+
+    @Test
+    fun `descriptor computes wire values once, at construction`() {
+        var calls = 0
+        val descriptor =
+            OpenEnum.Descriptor(Known.entries, Value.entries, Value.UNKNOWN) {
+                calls++
+                it.wireValue
+            }
+        assertEquals(Known.entries.size, calls)
+
+        val known = Counted("b", descriptor)
+        val unknown = Counted("z", descriptor)
+        repeat(3) {
+            assertSame(Value.B, known.value())
+            assertSame(Known.B, known.knownOrNull())
+            assertSame(Value.UNKNOWN, unknown.value())
+            assertTrue(unknown.isUnknown)
+        }
+
+        assertEquals(Known.entries.size, calls, "building and reading instances must not re-derive wire values")
     }
 }

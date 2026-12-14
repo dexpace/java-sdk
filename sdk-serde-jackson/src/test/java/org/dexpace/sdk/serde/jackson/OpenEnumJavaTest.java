@@ -118,6 +118,19 @@ final class OpenEnumJavaTest {
     }
 
     @Test
+    void descriptorRejectsANullWireValue() {
+        IllegalArgumentException failure = assertThrows(
+                IllegalArgumentException.class,
+                () -> new OpenEnum.Descriptor<Color.Known, Color.Value>(
+                        Arrays.asList(Color.Known.values()),
+                        Arrays.asList(Color.Value.values()),
+                        Color.Value.UNKNOWN,
+                        known -> null));
+
+        assertTrue(failure.getMessage().contains("RED"), failure.getMessage());
+    }
+
+    @Test
     void nonStringFieldIsRejected() {
         assertThrows(
                 DeserializationException.class,

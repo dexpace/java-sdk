@@ -20,12 +20,14 @@ import java.util.function.Function
  *
  *  - [K], the closed **Known** enum: exactly the variants this build understands, each with a wire
  *    spelling.
- *  - [V], the **Value** enum: mirrors every Known constant by name and adds one unknown sentinel. Use
- *    a lint-clean name such as `UNKNOWN`, not an underscore-prefixed marker.
+ *  - [V], the **Value** enum: mirrors every Known constant by name and adds exactly one unknown
+ *    sentinel, nothing else. Use a lint-clean name such as `UNKNOWN`, not an underscore-prefixed
+ *    marker.
  *
- * Both are plain enums, so a Kotlin `when` and a Java `switch` over them are exhaustive. A sealed
- * hierarchy would also compile to Java 8 bytecode, but it would still need a catch-all subtype to
- * carry an unknown string, and Java callers get no exhaustive `switch` over it before Java 21.
+ * Both are plain enums, so a Kotlin `when` and a Java 14+ `switch` expression over them are checked
+ * for exhaustiveness. A sealed hierarchy would also compile to Java 8 bytecode, but it would still
+ * need a catch-all subtype to carry an unknown string, and compiled for Java 8 it gives Java callers
+ * no exhaustive `switch` at all (Kotlin emits `PermittedSubclasses` only for JVM 17+ targets).
  *
  * ## Declaring a type
  *
@@ -65,7 +67,7 @@ import java.util.function.Function
  * to share a string are not. [toString] renders [rawValue].
  *
  * @param K the closed enum of variants this build understands.
- * @param V the enum mirroring [K] by constant name plus one unknown sentinel.
+ * @param V the enum mirroring [K] by constant name plus exactly one unknown sentinel.
  */
 public abstract class OpenEnum<K : Enum<K>, V : Enum<V>> protected constructor(
     rawValue: String,
@@ -125,18 +127,23 @@ public abstract class OpenEnum<K : Enum<K>, V : Enum<V>> protected constructor(
      *
      * Construction indexes [known] by wire spelling and pairs each known variant with the [values]
      * constant of the same name, so resolving an instance is a single hash lookup. It fails fast,
-     * at the concrete type's class initialization, on an inconsistent declaration.
+     * at the concrete type's class initialization, on an inconsistent declaration: [values] must be
+     * exactly one mirror per known variant plus the [unknown] sentinel, so drift between the two
+     * enums is caught in either direction.
      *
-     * The enum constants are passed in explicitly (`Known.entries` in Kotlin,
-     * `Arrays.asList(Known.values())` in Java) rather than discovered reflectively, so a shrinker
-     * cannot break the lookup.
+     * The enum constants are passed in explicitly rather than discovered reflectively, so a shrinker
+     * cannot break the lookup. Because nothing is discovered, both lists must be **complete**: pass
+     * `Known.entries` / `Value.entries` in Kotlin, or `Arrays.asList(Known.values())` /
+     * `Arrays.asList(Value.values())` in Java. A partial [values] list hides drift from the checks.
      *
      * @param known every variant this build understands.
      * @param values every constant of the [V] enum, including [unknown].
      * @param unknown the [V] sentinel returned by [OpenEnum.value] for an unrecognised string.
      * @param wireValue maps a known variant to its wire spelling.
-     * @throws IllegalArgumentException if two known variants share a wire spelling, a known variant
-     *   has no [values] constant of the same name, or [unknown] mirrors a known variant.
+     * @throws IllegalArgumentException if [wireValue] returns `null` for a known variant, two known
+     *   variants share a wire spelling, a known variant has no [values] constant of the same name,
+     *   [unknown] mirrors a known variant, [unknown] is not among [values], or a [values] constant
+     *   other than [unknown] mirrors no known variant (a stale variant or a second sentinel).
      */
     public class Descriptor<K : Enum<K>, V : Enum<V>>(
         known: List<K>,
@@ -153,7 +160,9 @@ public abstract class OpenEnum<K : Enum<K>, V : Enum<V>> protected constructor(
             val byWire = HashMap<String, K>()
             val byKnown = HashMap<K, V>()
             for (variant in known) {
-                val wire = wireValue.apply(variant)
+                // A Java Function can return null despite the String type argument; such a variant
+                // could never be matched, so reject it instead of indexing it under a null key.
+                val wire = requireNotNull(wireValue.apply(variant)) { "Known variant $variant has a null wire value." }
                 val previous = byWire.put(wire, variant)
                 require(previous == null || previous == variant) {
                     "Known variants $previous and $variant share the wire value \"$wire\"."
@@ -165,6 +174,15 @@ public abstract class OpenEnum<K : Enum<K>, V : Enum<V>> protected constructor(
             }
             require(unknown !in byKnown.values) {
                 "The unknown sentinel $unknown mirrors a known variant; it must be a separate value constant."
+            }
+            require(unknown in values) { "The unknown sentinel $unknown is not among the value constants." }
+            // With the mirror check above, this makes the value constants exactly the mirrors plus the
+            // sentinel: a stale variant left behind in V, or a second sentinel, is rejected here.
+            val mirrored = byKnown.values.toHashSet()
+            val stray = values.filter { it != unknown && it !in mirrored }.distinct()
+            require(stray.isEmpty()) {
+                "Value constants $stray mirror no known variant; the value enum must mirror the known enum " +
+                    "plus exactly one unknown sentinel."
             }
             knownByWire = byWire
             valueByKnown = byKnown
