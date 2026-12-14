@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.Nulls
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.StreamReadConstraints
+import com.fasterxml.jackson.core.Version
 import com.fasterxml.jackson.core.json.JsonReadFeature
 import com.fasterxml.jackson.core.type.TypeReference
 import com.fasterxml.jackson.databind.DeserializationContext
@@ -743,6 +744,13 @@ class JsonFieldModuleTest {
     @Test
     fun `JacksonSerde from wires JsonField even when Tristate registration is skipped`() {
         val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule(), registerTristate = false)
+        assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Missing)))
+    }
+
+    @Test
+    fun `a caller module that shares the simple name does not shadow the SDK module`() {
+        val sameName = SimpleModule("JsonFieldModule", Version.unknownVersion())
+        val serde = JacksonSerde.from(ObjectMapper().registerKotlinModule().registerModule(sameName))
         assertEquals("""{}""", serde.serializer.serialize(Holder(JsonField.Missing)))
     }
 }

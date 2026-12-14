@@ -83,7 +83,10 @@ import java.time.DateTimeException
  * an absent creator parameter decodes to `null`. A `byte[]` reached through `convertValue` becomes
  * its Base64 [RawJson.Str], as it would on the wire.
  */
-public class JsonFieldModule : SimpleModule("JsonFieldModule", Version(1, 0, 0, null, null, null)) {
+public class JsonFieldModule :
+    // Named (and so identified for duplicate-registration checks) by the fully qualified class name, so
+    // a caller's module that merely shares the simple name cannot make Jackson skip this one.
+    SimpleModule(JsonFieldModule::class.java.name, Version(1, 0, 0, null, null, null)) {
     override fun setupModule(context: SetupContext) {
         super.setupModule(context)
         context.addDeserializers(JsonFieldDeserializers())
