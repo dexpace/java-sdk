@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.serde
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
@@ -45,8 +46,15 @@ class JsonFieldTest {
         assertSame(JsonField.Missing, JsonField.missing<String>())
         assertSame(JsonField.Null, JsonField.nullValue<String>())
         assertEquals(JsonField.Known("v"), JsonField.known("v"))
-        val raw: JsonField<String> = JsonField.raw(RawJson.Null)
-        assertEquals(JsonField.Raw(RawJson.Null), raw)
+        val raw: JsonField<String> = JsonField.raw(RawJson.Bool.TRUE)
+        assertEquals(JsonField.Raw(RawJson.Bool.TRUE), raw)
+    }
+
+    @Test
+    fun `Raw rejects the JSON null so it cannot alias Null`() {
+        val direct = assertFailsWith<IllegalArgumentException> { JsonField.Raw(RawJson.Null) }
+        assertTrue(direct.message!!.contains("JsonField.Null"), direct.message)
+        assertFailsWith<IllegalArgumentException> { JsonField.raw<String>(RawJson.Null) }
     }
 
     @Test

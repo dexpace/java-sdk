@@ -40,8 +40,15 @@ public sealed class JsonField<out T> {
     /** The value bound to `T`. Bounded `T : Any`, so `Known(null)` cannot alias [Null]. */
     public data class Known<out T : Any>(public val value: T) : JsonField<T>()
 
-    /** The value did not bind to `T`; [json] is the wire value, re-emitted verbatim on write. */
-    public data class Raw(public val json: RawJson) : JsonField<Nothing>()
+    /**
+     * The value did not bind to `T`; [json] is the wire value, re-emitted verbatim on write. Never
+     * [RawJson.Null], so `Raw` cannot alias [Null]: constructing one throws [IllegalArgumentException].
+     */
+    public data class Raw(public val json: RawJson) : JsonField<Nothing>() {
+        init {
+            require(json !== RawJson.Null) { "A JSON null is JsonField.Null, not JsonField.Raw" }
+        }
+    }
 
     /** Whether this is [Missing]. */
     public val isMissing: Boolean
@@ -93,7 +100,7 @@ public sealed class JsonField<out T> {
         @JvmStatic
         public fun <T : Any> known(value: T): JsonField<T> = Known(value)
 
-        /** [Raw] wrapping [json], typed for Java callers and generic call sites. */
+        /** [Raw] wrapping [json], typed for Java callers and generic call sites; [json] must not be [RawJson.Null]. */
         @JvmStatic
         public fun <T> raw(json: RawJson): JsonField<T> = Raw(json)
 
