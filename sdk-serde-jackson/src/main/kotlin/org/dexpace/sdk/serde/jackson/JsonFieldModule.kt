@@ -12,6 +12,7 @@ import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.JsonToken
 import com.fasterxml.jackson.core.Version
 import com.fasterxml.jackson.core.exc.InputCoercionException
+import com.fasterxml.jackson.core.util.JsonParserDelegate
 import com.fasterxml.jackson.databind.BeanDescription
 import com.fasterxml.jackson.databind.BeanProperty
 import com.fasterxml.jackson.databind.DeserializationConfig
@@ -40,6 +41,7 @@ import com.fasterxml.jackson.databind.type.LogicalType
 import com.fasterxml.jackson.databind.util.TokenBuffer
 import org.dexpace.sdk.core.serde.JsonField
 import org.dexpace.sdk.core.serde.RawJson
+import java.math.BigInteger
 import java.time.DateTimeException
 
 /**
@@ -47,25 +49,32 @@ import java.time.DateTimeException
  * [JacksonSerde.from] register it.
  *
  * Decoding a `JsonField<T>`:
- *  - absent key → [JsonField.Missing]. A constructor/creator parameter gets Missing even with no
- *    default; a setter- or field-bound property keeps its declared default, so default it to Missing.
+ *  - absent key → [JsonField.Missing]. A constructor/creator parameter declared non-null
+ *    (`JsonField<T>`) gets Missing even with no default; one declared nullable (`JsonField<T>?`) with
+ *    no default gets `null`, which writes back as `null`. A setter- or field-bound property keeps its
+ *    declared default, so default it to Missing.
  *  - `null` → [JsonField.Null].
  *  - a value that binds to `T` → [JsonField.Known]. The value is buffered first, keeping every
  *    number's exact literal, so the bind sees the wire number (a `BigDecimal` binds exactly) with the
- *    same integer types a plain property would.
+ *    same number types and values a plain property would: integers keep their native width (negative
+ *    zero is integer zero) and a `Float` is parsed from the literal, not rounded through a `Double`.
  *  - a value that does not fit `T` (shape mismatch, unknown subtype or enum constant, numeric
  *    overflow, or a value-level failure such as an out-of-range `Instant`) → [JsonField.Raw] holding
- *    the exact wire value. A `Double` or `Float` element that overflows to infinity counts as not
- *    fitting; overflow nested inside a Known container is not detected. A definition error in `T`
- *    itself ([InvalidDefinitionException]) still fails. With `T` unconstrained (`Any`, `*`, or a raw
- *    type) there is nothing to bind to, so every non-null value is Raw (a Known written for such a
- *    field reads back as Raw).
+ *    the exact wire value. A `Double` or `Float` element whose numeric literal overflows to infinity
+ *    counts as not fitting (a lenient `NaN` or `Infinity` token binds as Known); overflow nested inside
+ *    a Known container is not detected. A definition error in `T` itself ([InvalidDefinitionException])
+ *    still fails. With `T` unconstrained (`Any`, `*`, or a raw type) there is nothing to bind to, so
+ *    every non-null value is Raw (a Known written for such a field reads back as Raw).
  *
  * Encoding: Missing omits the property, Null writes `null`, Known writes the value with the
  * serializer for its declared element type (keeping polymorphic type ids and the property's
  * `@JsonFormat`), and Raw writes its tree verbatim. Where there is no property to omit (a top-level
  * value, an array element, an array-shaped bean slot, or a map value) Missing writes `null`;
  * `@JsonInclude(content = NON_EMPTY)` omits Missing map values instead.
+ *
+ * Polymorphic type ids come from the element type (`@JsonTypeInfo` on the class or its supertype).
+ * `@JsonTypeInfo` on a `JsonField` or `RawJson` property itself, or default typing that reaches one, is
+ * not supported: the read or write fails rather than guess where the type id belongs.
  *
  * [RawJson] is a first-class type as well: `RawJson` (or subtype) properties, `Map<String, RawJson>`,
  * and a `@JsonAnySetter` taking `(String, RawJson)` decode with exact number text, so a model can
@@ -134,11 +143,11 @@ internal class JsonFieldDeserializer(
         // Buffer the whole value so a failed bind leaves the outer parser past it and can be replayed
         // as RawJson with the original number text.
         val buffered = RawJsonCodec.buffer(p, ctxt)
-        val bound = buffered.asParserOnFirstToken().use { bind(deserializer, it, ctxt) }
+        val bound = buffered.bindParser().use { bind(deserializer, it, ctxt) }
         return if (bound != null && !overflowed(bound, buffered)) {
             JsonField.Known(bound)
         } else {
-            JsonField.Raw(buffered.asParserOnFirstToken().use { RawJsonCodec.read(it, ctxt) })
+            JsonField.Raw(buffered.rawParser().use { RawJsonCodec.read(it, ctxt) })
         }
     }
 
@@ -183,11 +192,11 @@ internal class JsonFieldDeserializer(
      */
     private fun overflowed(
         bound: Any,
-        buffered: TokenBuffer,
+        buffered: BufferedValue,
     ): Boolean {
         val nonFinite = (bound is Double && !bound.isFinite()) || (bound is Float && !bound.isFinite())
-        if (!nonFinite || buffered.firstToken()?.isNumeric != true) return false
-        return buffered.asParserOnFirstToken().use { parser -> parser.text.any { it.isDigit() } }
+        if (!nonFinite || buffered.firstToken?.isNumeric != true) return false
+        return buffered.rawParser().use { parser -> parser.text.any { it.isDigit() } }
     }
 
     override fun getNullValue(ctxt: DeserializationContext): JsonField<*> = JsonField.Null
@@ -391,79 +400,49 @@ internal object RawJsonCodec {
         }
 
     /**
-     * Copies the value at the parser's current token into a [TokenBuffer] so a later bind or [read]
-     * sees exactly what was on the wire: integers as the native `Int`/`Long`/`BigInteger` a parser
-     * reports (so a bind matches a plain property), negative zero and floats as their literal text (a
-     * plain structure copy would drop the sign of `-0` and could force floats through `BigDecimal`).
-     * Leaves [p] on the value's last token.
+     * Copies the value at the parser's current token into a [BufferedValue] so a later bind or [read]
+     * sees exactly what was on the wire. Leaves [p] on the value's last token.
      */
     fun buffer(
         p: JsonParser,
         ctxt: DeserializationContext,
-    ): TokenBuffer {
-        val buffer = ctxt.bufferForInputBuffering(p)
+    ): BufferedValue {
+        val buffered = BufferedValue(ctxt.bufferForInputBuffering(p))
         var token: JsonToken? = p.currentToken()
         var depth = 0
         if (token == JsonToken.FIELD_NAME || token == JsonToken.END_OBJECT) {
             // The caller already consumed this object's START_OBJECT.
-            buffer.writeStartObject()
+            buffered.writeStartObject()
             depth = 1
         }
         while (token != null) {
-            when (token) {
-                JsonToken.VALUE_NUMBER_INT -> bufferInteger(p, buffer)
-                JsonToken.VALUE_NUMBER_FLOAT -> buffer.writeNumber(p.text, false)
-                else -> buffer.copyCurrentEvent(p)
-            }
+            buffered.append(p)
             if (token.isStructStart) {
                 depth++
             } else if (token.isStructEnd) {
                 depth--
             }
-            if (depth == 0) return buffer
+            if (depth == 0) return buffered
             token = p.nextToken()
         }
         return ctxt.reportInputMismatch(RawJson::class.java, "Unexpected end of input inside a JSON value")
     }
 
     /**
-     * Buffers the integer at [p] natively; only negative zero, which no native integer can hold, keeps
-     * its text so a Raw rebuild re-emits `-0` (a bind of it sees `0`).
+     * Writes the RFC 8259 integer [literal] to [buffer] as the smallest of `Int`, `Long`, or
+     * `BigInteger` that holds it, matching the number type Jackson's parser reports.
      */
-    private fun bufferInteger(
-        p: JsonParser,
+    private fun writeInteger(
+        literal: String,
         buffer: TokenBuffer,
     ) {
-        val text = p.text
-        if (isNegativeZero(text)) {
-            buffer.writeNumber(text, true)
-        } else if (!writeNativeInteger(text, buffer)) {
-            buffer.copyCurrentEvent(p)
-        }
-    }
-
-    private fun isNegativeZero(text: String): Boolean =
-        text.length > 1 && text[0] == '-' && (1 until text.length).all { text[it] == '0' }
-
-    /**
-     * Writes the decimal integer [text] to [buffer] as the smallest of `Int`, `Long`, or `BigInteger`
-     * that holds it, matching the number type Jackson's parser reports. Returns `false`, writing
-     * nothing, when [text] is not a plain decimal integer.
-     */
-    private fun writeNativeInteger(
-        text: String,
-        buffer: TokenBuffer,
-    ): Boolean {
-        val asInt = text.toIntOrNull()
-        val asLong = if (asInt == null) text.toLongOrNull() else null
-        val asBig = if (asInt == null && asLong == null) text.toBigIntegerOrNull() else null
+        val asInt = literal.toIntOrNull()
+        val asLong = if (asInt == null) literal.toLongOrNull() else null
         when {
             asInt != null -> buffer.writeNumber(asInt)
             asLong != null -> buffer.writeNumber(asLong)
-            asBig != null -> buffer.writeNumber(asBig)
-            else -> return false
+            else -> buffer.writeNumber(BigInteger(literal))
         }
-        return true
     }
 
     /**
@@ -507,7 +486,7 @@ internal object RawJsonCodec {
         // they rebind and replay as a parsed integer would (`-0` becomes `0` there), and floats as text
         // so no precision is lost.
         val integral = literal.none { it == '.' || it == 'e' || it == 'E' }
-        if (!integral || !writeNativeInteger(literal, gen)) gen.writeNumber(literal, false)
+        if (integral) writeInteger(literal, gen) else gen.writeNumber(literal, false)
     }
 
     /**
@@ -619,4 +598,112 @@ internal object RawJsonCodec {
 
         override fun build(): RawJson = RawJson.Arr.of(elements)
     }
+}
+
+/**
+ * A JSON value copied by [RawJsonCodec.buffer]. Its tokens hold every number the way a plain parser
+ * reports it, so [bindParser] binds as a plain property would: integers as the native `Int`, `Long`,
+ * or `BigInteger` (negative zero as `0`) and floats as their literal text (a structure copy could force
+ * them through `BigDecimal`). [rawParser] replays the same tokens for a [RawJsonCodec.read] rebuild,
+ * with the `-0` text of each negative-zero integer restored.
+ */
+internal class BufferedValue(
+    private val tokens: TokenBuffer,
+) {
+    /** The number of integer tokens appended so far; a negative zero is keyed by its ordinal among them. */
+    private var integerCount = 0
+
+    /** The literal text of each negative-zero integer by ordinal, or `null` while there is none. */
+    private var negativeZeros: MutableMap<Int, String>? = null
+
+    private var hasFloats = false
+
+    /** The value's first token. */
+    val firstToken: JsonToken?
+        get() = tokens.firstToken()
+
+    /** Opens an object whose `START_OBJECT` the caller already consumed. */
+    fun writeStartObject() {
+        tokens.writeStartObject()
+    }
+
+    /** Appends the token at [p]. */
+    fun append(p: JsonParser) {
+        when (p.currentToken()) {
+            JsonToken.VALUE_NUMBER_INT -> appendInteger(p)
+            JsonToken.VALUE_NUMBER_FLOAT -> {
+                tokens.writeNumber(p.text, false)
+                hasFloats = true
+            }
+            else -> tokens.copyCurrentEvent(p)
+        }
+    }
+
+    private fun appendInteger(p: JsonParser) {
+        when (p.numberType) {
+            JsonParser.NumberType.INT -> {
+                val value = p.intValue
+                // No native integer holds negative zero: the bind sees 0, as from a plain parser, and
+                // the text is kept for a Raw rebuild. Only a zero needs its text read.
+                if (value == 0) {
+                    val text = p.text
+                    if (text.startsWith('-')) {
+                        val texts = negativeZeros ?: HashMap<Int, String>().also { negativeZeros = it }
+                        texts[integerCount] = text
+                    }
+                }
+                tokens.writeNumber(value)
+            }
+            JsonParser.NumberType.LONG -> tokens.writeNumber(p.longValue)
+            else -> tokens.writeNumber(p.bigIntegerValue)
+        }
+        integerCount++
+    }
+
+    /** A parser on the value for a bind attempt, positioned on its first token. */
+    fun bindParser(): JsonParser {
+        val parser = tokens.asParserOnFirstToken()
+        return if (hasFloats) FloatTextParser(parser) else parser
+    }
+
+    /** A parser on the value for a Raw rebuild, positioned on its first token. */
+    fun rawParser(): JsonParser {
+        val parser = tokens.asParserOnFirstToken()
+        val texts = negativeZeros
+        return if (texts == null) parser else NegativeZeroParser(parser, texts)
+    }
+}
+
+/**
+ * Reads a buffered float the way a plain parser does. [TokenBuffer] would read a `float` held as text
+ * as `(float) parseDouble(text)`, rounding twice (once to `double`, once to `float`); parsing the text
+ * as a `float` rounds once, so a `Float` bind gets the same value as a plain `Float` property.
+ */
+private class FloatTextParser(
+    parser: JsonParser,
+) : JsonParserDelegate(parser) {
+    override fun getFloatValue(): Float =
+        if (hasToken(JsonToken.VALUE_NUMBER_FLOAT)) text.toFloat() else super.getFloatValue()
+}
+
+/**
+ * Replays a buffered value for a Raw rebuild, giving back the literal text of each negative-zero
+ * integer, which the buffer holds as `0`. [texts] is keyed by the integer's ordinal among the
+ * value's integer tokens.
+ */
+private class NegativeZeroParser(
+    parser: JsonParser,
+    private val texts: Map<Int, String>,
+) : JsonParserDelegate(parser) {
+    /** The ordinal of the current or last-seen integer token; -1 before the first. */
+    private var ordinal = if (parser.hasToken(JsonToken.VALUE_NUMBER_INT)) 0 else -1
+
+    override fun nextToken(): JsonToken? {
+        val token = super.nextToken()
+        if (token == JsonToken.VALUE_NUMBER_INT) ordinal++
+        return token
+    }
+
+    override fun getText(): String? =
+        if (hasToken(JsonToken.VALUE_NUMBER_INT)) texts[ordinal] ?: super.getText() else super.getText()
 }

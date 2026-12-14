@@ -172,6 +172,10 @@ class JsonFieldModuleTest {
 
     data class Reading(val d: JsonField<Double> = JsonField.Missing, val other: String? = null)
 
+    data class PlainFloat(val f: Float)
+
+    data class FloatList(val fs: JsonField<List<Float>> = JsonField.Missing)
+
     private val mapper: ObjectMapper = JacksonObjectMappers.defaultObjectMapper()
 
     /** Accepts `NaN`, `Infinity`, and `-Infinity` as number tokens. */
@@ -244,6 +248,17 @@ class JsonFieldModuleTest {
         assertEquals(JsonField.Known(Float.POSITIVE_INFINITY), float.f)
         // Under the same mapper a digit literal that overflows is still Raw: its digits decide, not the feature.
         assertEquals(JsonField.Raw(RawJson.Num.of("1e400")), lenient.readValue<DoubleHolder>("""{"d":1e400}""").d)
+    }
+
+    @Test
+    fun `a Float element binds the same value as a plain Float property`() {
+        // Just above the midpoint between 1f and the next float up. Parsed as a float it rounds up; rounded
+        // through a double first it lands exactly on the midpoint, which then ties to even (down to 1f).
+        val literal = "1.000000059604644775390625001"
+        val plain = mapper.readValue<PlainFloat>("""{"f":$literal}""").f
+        assertEquals(Math.nextUp(1f), plain)
+        assertEquals(JsonField.Known(plain), mapper.readValue<FloatHolder>("""{"f":$literal}""").f)
+        assertEquals(JsonField.Known(listOf(plain, 0.5f)), mapper.readValue<FloatList>("""{"fs":[$literal,0.5]}""").fs)
     }
 
     @Test
@@ -339,7 +354,8 @@ class JsonFieldModuleTest {
 
     @Test
     fun `integers inside a Known value bind to the same types as a plain property`() {
-        for (literal in listOf("5", "-7", "1000000000", "9000000000000000000", "123456789012345678901234567890")) {
+        val literals = listOf("5", "-7", "-0", "1000000000", "9000000000000000000", "123456789012345678901234567890")
+        for (literal in literals) {
             val json = """{"a":$literal,"b":[$literal]}"""
             val plainMap: Map<String, Any> = mapper.readValue(json)
             val fieldMap = mapper.readValue<JsonField<Map<String, Any>>>(json)
@@ -358,12 +374,12 @@ class JsonFieldModuleTest {
 
     @Test
     fun `a JsonNode inside a Known value matches the tree a plain read builds`() {
-        val json = """{"a":5,"b":[1000000000,9000000000000000000,123456789012345678901234567890,1.10,1e400]}"""
+        val json = """{"a":5,"z":-0,"b":[1000000000,9000000000000000000,123456789012345678901234567890,1.10,1e400]}"""
         val field = mapper.readValue<JsonField<JsonNode>>(json)
         assertEquals(JsonField.Known(mapper.readTree(json)), field)
         assertTrue(field.getOrNull()!!["a"].isInt)
-        // Negative zero is buffered as its text so a Raw rebuild keeps the sign; a bind still sees zero.
-        assertEquals(0, mapper.readValue<JsonField<JsonNode>>("""{"c":-0}""").getOrNull()!!["c"].intValue())
+        // Negative zero binds as the int zero a plain read builds, not an arbitrary-precision zero.
+        assertTrue(field.getOrNull()!!["z"].isInt)
 
         val nested = mapper.readValue<JsonField<NodeBean>>("""{"node":{"a":5}}""")
         assertEquals(mapper.readTree("""{"a":5}"""), nested.getOrNull()?.node)
@@ -375,6 +391,12 @@ class JsonFieldModuleTest {
         val parsed = mapper.readValue<Map<String, JsonField<Map<String, Int>>>>(json)
         assertTrue(parsed.getValue("m").isRaw)
         assertEquals(json, mapper.writeValueAsString(parsed))
+
+        // Each negative zero keeps its sign by position, among other integers, zeros, and floats.
+        val mixed = """{"n":[-0,1,0,{"k":-0},-0.0,2,-0]}"""
+        val holder: IntHolder = mapper.readValue(mixed)
+        assertTrue(holder.n.isRaw)
+        assertEquals(mixed, mapper.writeValueAsString(holder))
     }
 
     // ----- creator-bound models -----
