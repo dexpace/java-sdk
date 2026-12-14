@@ -30,31 +30,36 @@ must hold so that the plant has something to redden.
   userinfo and port; each of 301, 302, 303, 307 and 308; each target scheme.
 - **Why.** #13 stopped retrying a body-less POST but tested only the body axis (#17), and rebuilt
   userinfo stripping textually but tested only percent-encoding, not an IPv6 host (#20).
-- **Probe.** At `941cb74`, plant `uri.host.removeSurrounding("[", "]")` in `stripUserInfo` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/DefaultRedirectStep.kt`: of
-  `RedirectStepTest`, only the IPv6 userinfo case fails. Plant `request.body ?: return true` in
-  `RetryPolicySupport.isRetrySafe`: of the `*Retry*` and `*Pipeline*` tests, only the sync and
-  async body-less POST cases fail.
+- **Probe.** At `941cb74`, in `stripUserInfo` in
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/DefaultRedirectStep.kt`,
+  replace `.append(uri.host)` with `.append(uri.host.removeSurrounding("[", "]"))`: of
+  `RedirectStepTest`, only the IPv6 userinfo case fails. In
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/RetryPolicySupport.kt`, replace
+  `return request.method in IDEMPOTENT_METHODS` with `return true`: of the `*Retry*` and
+  `*Pipeline*` tests, only the body-less POST cases fail.
 
-## Delete a branch no input reaches instead of testing it for coverage
+## Delete a branch that changes no result instead of testing it for coverage
 `unreachable-branch-deleted-not-covered`
 
 - **Rule.** Before writing a test to reach a fallback, catch or guard, name an input through the
-  public API that takes it and changes the result. If removing the branch leaves every test green,
-  or its only test ends the same with the branch gone, delete it: the Kover floor is met by
-  behaviour, not by visiting lines no caller reaches.
+  public API that takes it and changes the result. Where no input changes the result, delete the
+  branch, bar one
+  `.claude/skills/java-sdk-reviewing-prs/references/testing.md#guard-no-input-observes` keeps:
+  the Kover floor is met by behaviour, not by visiting lines no caller reaches.
 - **Why.** `SetDateStepTest` reaches a fallback formatter that throws whenever the primary throws,
   "for coverage" (#379); `AsyncResponseHandlers` closes a response `handle` never passes on failure
   (#389); `ByteArrayBuilder.grow` kept an arm its one caller never took until #190 (#176).
-- **Probe.** Replace `FALLBACK_FORMATTER.format(now)` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/SetDateStep.kt` with
-  `throw IllegalStateException()`: at `941cb74` all nine `SetDateStepTest` tests stay green.
+- **Probe.** At `941cb74`, replace the `try`/`catch` in `formatNow`
+  (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/SetDateStep.kt`) with
+  `return DateTimeRfc1123.format(now)`: all nine `SetDateStepTest` tests stay green, and
+  `Instant.MIN`, `Instant.MAX` and the edges of the `LocalDateTime` range give the same `Date` or
+  `DateTimeException` as before.
 
 ## Test a transport behaviour on both managed builders, past the native default, at the wire
 `transport-test-at-the-wire`
 
-- **Rule.** A transport test runs against both transports' `builder()` clients, not a client passed
-  to `create`, pushes the setting under test past the native default, and asserts what
+- **Rule.** A transport test runs against both transports' `builder()` clients, not only a client
+  passed to `create`, pushes the setting under test past the native default, and asserts what
   `MockWebServer` records (framing headers, request count) or the native call's state, not only
   body bytes or the future's state. Until #455's conformance suite runs one suite against both
   transports, write each case in both test classes.
@@ -82,15 +87,16 @@ must hold so that the plant has something to redden.
   writing a `Tristate<Animal>` property holding `Present(Dog("rex"))`, `Animal` carrying
   `@JsonTypeInfo(property = "type")`, writes no `type` property.
 
-## Test a header grammar at each spelling its RFC allows or forbids, split field lines included
+## Test a header grammar at each spelling its RFC allows or forbids
 `header-grammar-every-spelling`
 
 - **Rule.** A change to a header parser or renderer (`AuthChallengeParser`, `MediaType`) tests each
-  spelling RFC 9110 and RFC 7235 allow (empty list elements `a,,b`, OWS around `=` and `,`,
-  quoted-pair escapes, a token68 opening with `/` or `+`, one list split across field lines, which
-  each consumer reads with `Headers.values`) and each form they forbid (a stray token after a
-  parameter). Rendered output parses back equal. Where `docs/product-spec.md` lists fewer forms
-  (RETRY-15, #314), the PR says which it follows. #516 will generate the cases.
+  spelling its field's RFC 9110 grammar allows and each it forbids. A challenge list allows empty
+  elements (`a,,b`), OWS around `,`, BWS around an auth-param's `=`, quoted-pair escapes, a token68
+  opening with `/` or `+`, and one list split across field lines, which consumers must read with
+  `Headers.values`, and forbids a stray token after a parameter. Media-type parameters forbid
+  whitespace around `=`; a rendered media type parses back equal. #516 will generate the allowed
+  spellings.
 - **Why.** A stray trailing token parsed as a second challenge until #199 (#111); a Bearer
   challenge on a second `WWW-Authenticate` line never evicted the revoked token (#239); `,,`
   dropped `nonce` (#286).

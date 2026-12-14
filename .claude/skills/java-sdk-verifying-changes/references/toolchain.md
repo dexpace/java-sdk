@@ -27,11 +27,13 @@ A scoped Gradle run answers for the tasks it ran. What it skipped, it says nothi
   a test task on a JDK that takes it. Until #503 (for `sdk-transport-jdkhttp`) or #523 (for the
   Java 8 modules) lands, run that test on a second launcher by hand and say so in the PR.
 - **Why.** `JdkHttpTransport.close()` calls `HttpClient.close()` on JDK 21 and later, which waits
-  for open response bodies; the module's tests run only on its JDK 11 toolchain, so the hang ran
-  in no test (#242, `docs/product-spec.md` TRANSPORT-16).
+  for open response bodies; the module's tests run only on JDK 11, so the hang ran in no test
+  (#242, `docs/product-spec.md` TRANSPORT-16).
 - **Probe.** `git grep -n -E 'as\? AutoCloseable|Runtime\.version\(\)' -- 'sdk-*/src/main/*.kt'`
   lists gated branches. At `941cb74`, with a `MockWebServer` body still streaming, `close()`
-  returns at once on JDK 11 and is still blocked after 3 s on JDK 21.
+  returns at once on JDK 11 and is still blocked after 3 s once `tasks.test` in
+  `sdk-transport-jdkhttp/build.gradle.kts` adds
+  `javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })`.
 
 ## Disable a gate only under the condition that breaks it, then run it
 `gate-off-only-where-it-breaks`
@@ -42,9 +44,11 @@ A scoped Gradle run answers for the tasks it ran. What it skipped, it says nothi
   reachable from `check`, and runs the gate on each module it covers under the CI JDK; a gate
   printing `SKIPPED` there is a finding.
 - **Why.** Detekt is off unconditionally on `sdk-transport-jdkhttp`, `sdk-async-virtualthreads` and
-  `sdk-shrink-test`; enabled on JDK 21, it fails `sdk-transport-jdkhttp` with 40 weighted issues
-  (#326). #8 found the documented 80% floor unreachable from `check`, and detekt off on
-  `sdk-transport-okhttp`, which the crash never affected.
+  `sdk-shrink-test`; enabled on JDK 21, it fails `sdk-transport-jdkhttp` (#326). #8 found the
+  documented 80% floor unreachable from `check`, and detekt off on `sdk-transport-okhttp`, which
+  the crash never affected.
 - **Probe.** With a JDK 21 as `JAVA_HOME`,
   `./gradlew --offline --console=plain :sdk-transport-jdkhttp:detekt :sdk-async-virtualthreads:detekt`
-  prints `SKIPPED` for both, which a terminal's default rich console hides.
+  prints `SKIPPED` for both, which a terminal's default rich console hides. With the
+  `enabled = false` block deleted from `sdk-transport-jdkhttp/build.gradle.kts`, its `detekt`
+  fails.

@@ -44,8 +44,8 @@ fix goes to the type owning the broken state
 
 - `references/claims.md`: what comments, KDoc, docs, commits, PR bodies and safety arguments claim.
 - `references/tests-that-bite.md`: tests that fail when the code is wrong: close counts on failure
-  paths, each input a retry or redirect change reads, branches no input reaches, transport tests at
-  the wire, a library adapter's routes, header spellings, bounded waits.
+  paths, each input a retry or redirect change reads, branches that change no result, transport
+  tests at the wire, a library adapter's routes, header spellings, bounded waits.
 - `references/mutation.md`: planting defects without fooling yourself.
 - `references/sweep-every-site.md`: every site and sentence a change touches.
 - `references/derive-never-maintain.md`: counts, lists and copies that drift.
