@@ -173,6 +173,11 @@ REPO_FLAGS = {"-R", "--repo"}
 SEPARATORS = {"|", "||", "&&", ";"}
 # An assignment a simple command may open with, before its command word: GH_REPO=x gh pr list.
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+# A shell keyword or reserved word that may stand before a command word: if git diff runs git.
+KEYWORDS = {"!", "{", "if", "then", "elif", "else", "while", "until", "do", "time"}
+# The pieces of a word as the shell reads them: the $(, <( or ( opening a substitution or a
+# subshell, the ) closing one, and the text between.
+PIECE = re.compile(r"\$\(|<\(|\(|\)|(?:[^()$<]|\$(?!\()|<(?!\())+")
 # A glob's wildcards. A path holding one is held to the paths it matches, * and ? matching within
 # one segment and ** across segments, bar a pathspec a span gives git, whose * matches across them;
 # a [ marks a pattern NOT_A_PATH passes whole.
@@ -202,6 +207,13 @@ def load_tree(root: Path) -> tuple[set[str], set[str]]:
     top_level = {".claude"} | {f.split("/", 1)[0] for f in tracked}
     listed = tracked + listing(root, "--others", "--exclude-standard")
     return top_level, {f for f in listed if (root / f).is_file()}
+
+
+def ignored_directories(root: Path) -> set[str]:
+    """Return each directory git ignores whole, as a path from root: git ls-files lists one with
+    a trailing slash, and nothing it holds."""
+    listed = listing(root, "--others", "--ignored", "--exclude-standard", "--directory")
+    return {f.rstrip("/") for f in listed if f.endswith("/")}
 
 
 def submodules(root: Path) -> set[str]:
@@ -330,24 +342,29 @@ def rule_citations(line: str) -> Iterator[tuple[str, str]]:
 
 
 def command_word(words: list[str], j: int) -> str:
-    """Return the command word of the simple command words[j] is in: its first word bar any
-    assignment, after the last separator before words[j] or the $( or ( opening the substitution
-    or subshell words[j] is in, read without that opening. The ) closing one returns to the
-    command around it, so ls $(git ls-files x) a/* runs ls on a/*."""
-    begins = [0]  # where each open command starts, the innermost last
-    for k, word in enumerate(words[:j]):
-        opened = word.count("(") - word.count(")")
-        if opened > 0:
-            begins += [k] * opened
-        elif opened < 0:
-            del begins[max(1, len(begins) + opened):]
-        if word in SEPARATORS or word.endswith(";"):
-            begins[-1] = k + 1
-    for word in words[begins[-1]:j + 1]:
-        word = word[word.rfind("$(") + 2:] if "$(" in word else word.lstrip("(")
-        if not ASSIGNMENT.match(word):
-            return word
-    return ""
+    """Return the command word of the simple command words[j] is in, or "" before it has one:
+    the first word it reads that is no assignment and no keyword (KEYWORDS). A simple command
+    starts the span, follows a separator (|, ||, &&, or ; alone or ending a word), and follows the
+    $(, <( or ( opening a substitution or a subshell, whose ) returns to the command around it:
+    ls $(git ls-files x) a/* runs ls on a/*. A word is read piece by piece, so an assignment is
+    one before the substitution in its value is opened: GH_TOKEN=$(cat t) gh runs gh."""
+    commands = [""]  # the command word each open simple command has read, the innermost last
+    for word in words[:j]:
+        if word in SEPARATORS:
+            commands[-1] = ""
+            continue
+        starts = True  # whether the next piece starts a word, where a command word stands
+        for piece in PIECE.findall(word):
+            if piece in ("$(", "<(", "("):
+                commands.append("")
+            elif piece == ")":
+                del commands[max(1, len(commands) - 1):]
+            elif starts and not commands[-1] and not (ASSIGNMENT.match(piece) or piece in KEYWORDS):
+                commands[-1] = piece
+            starts = piece in ("$(", "<(", "(")
+        if word.endswith(";"):
+            commands[-1] = ""
+    return commands[-1]
 
 
 def matcher(rel: str, pathspec: bool) -> Callable[[str], re.Match[str] | None]:
@@ -406,8 +423,11 @@ def rule_bullets(block: list[str]) -> tuple[list[list[str]], list[int]]:
 
 class Linter:
     def __init__(self, root: Path, top_level: set[str], known: set[str], files: list[Path],
-                 outside: list[Path], submodules: set[str]):
+                 outside: list[Path], submodules: set[str], ignored_dirs: set[str]):
         self.root, self.top_level, self.files = root, top_level, files
+        # Each directory git ignores whole, as git ls-files --directory lists one: a nested
+        # worktree's, a build's. A glob's walk on disk goes into none but the one it starts in.
+        self.ignored_dirs = ignored_dirs
         # The files outside the skills whose rule citations are held, as cites_rules picks them.
         self.outside = outside
         # The path of each submodule, whose files the tree holds only once it is checked out.
@@ -731,15 +751,18 @@ class Linter:
     def on_disk(self, rel: str, pathspec: bool) -> bool:
         """Report whether a file or directory on disk, ignored or not, is rel or, for a glob, one
         it matches as holds matches the tree. A glob is walked for from the directory its segments
-        before the first wildcard name, leaving out .git."""
+        before the first wildcard name, leaving out .git and each directory below it that git
+        ignores whole, such as a nested worktree holding another branch's files."""
         if not WILDCARD.search(rel):
             return (self.root / rel).exists()
         match = matcher(rel, pathspec)
         start = rel[:WILDCARD.search(rel).start()].rpartition("/")[0]
         for top, dirs, files in os.walk(self.root / start):
-            dirs[:] = [name for name in dirs if name != ".git"]
             here = Path(top).relative_to(self.root).as_posix()
-            if any(match(name if here == "." else f"{here}/{name}") for name in dirs + files):
+            within = "" if here == "." else here + "/"
+            dirs[:] = [name for name in dirs
+                       if name != ".git" and within + name not in self.ignored_dirs]
+            if any(match(within + name) for name in dirs + files):
                 return True
         return False
 
@@ -810,7 +833,8 @@ def findings(root: Path) -> tuple[int, list[str]]:
     # Only what git tracks: a local plan under docs/, which no clone holds, cites rules no one
     # else can see.
     outside = [root / f for f in listing(root) if cites_rules(f)]
-    lint = Linter(root, top_level, known, files, outside, submodules(root))
+    lint = Linter(root, top_level, known, files, outside, submodules(root),
+                  ignored_directories(root))
     return lint.run(), lint.findings
 
 
