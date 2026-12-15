@@ -16,8 +16,8 @@ ones.
   produces them, design the change to that structure.
 - **Why.** A design for 41 schema-composition issues, in six slices challenged before any was
   built, was overtaken two days later by a measurement of the whole family: of 3,825 keyword ×
-  target × position × version groups, 2,047 lowered differently across spellings of one meaning,
-  and the changes after it closed issues of the family by that model (dexpace/morphic#1918,
+  target × position × version groups, 2,047 produced different output across spellings of one
+  meaning, and the changes after it closed issues of the family by that model (dexpace/morphic#1918,
   dexpace/morphic#1991, dexpace/morphic#1996).
 - **Probe.** The design quotes the measurement's command and its count at a named revision.
 
@@ -30,8 +30,8 @@ ones.
   `docs/openai-java-deep-dive.md` for a verdict on the idea, which a requirement in
   `docs/product-spec.md` outranks (`CLAUDE.md`'s "The spec is in charge"). A cell left unread is
   named beside the recommendation.
-- **Why.** A recommendation for a foundation every emitter shares, made on a third of the
-  documents specifying the emitters, changed once every consumer was read: one of its claims was
+- **Why.** A recommendation for a foundation every code generator shares, made on a third of the
+  documents specifying the generators, changed once every consumer was read: one of its claims was
   false, one of its pieces broke a design rule, and a decision the tracker had recorded went unseen
   (dexpace/morphic#2214).
 - **Probe.** The recommendation lists its consumer × mechanism cells, each read or named unread.
@@ -102,22 +102,22 @@ ones.
 `changed-decision-updates-every-record`
 
 - **Rule.** When a decision changes, update at once every record that states it: the design, the
-  tracker's body, each task statement handed on, and the pull request's body, read by
+  tracking issue's body, each task statement handed on, and the pull request's body, read by
   `.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#reread-prose-after-a-redesign`.
 - **Why.** A decision moved dexpace/morphic#988 into dexpace/morphic#1937, but the design's header
   still said it stayed open, so a reviewer turned its closing keyword into a `Related:` line and
   the next round restored it (dexpace/morphic#1937).
 - **Probe.** A grep of each record for the old wording prints nothing: the design's file,
-  `gh issue view <tracker> -R dexpace/java-sdk --json body`, and
+  `gh issue view <tracking issue> -R dexpace/java-sdk --json body`, and
   `gh pr view <N> -R dexpace/java-sdk --json body`.
 
 ## Route each out-of-task defect to its mechanism's owner with a number or reason
 `found-issue-goes-to-its-mechanism`
 
 - **Rule.** A report names each defect it saw outside its task with an issue number or a written
-  reason, and the issue goes to the change that owns its mechanism, by the tracker's routing table
-  where it has one: the change that found it only when it owns that mechanism. Three new issues in
-  one merged change's own mechanism mean its design missed the mechanism, which
+  reason, and the issue goes to the change that owns its mechanism, by the tracking issue's routing
+  table where it has one: the change that found it only when it owns that mechanism. Three new
+  issues in one merged change's own mechanism mean its design missed the mechanism, which
   `references/large-changes.md#measure-the-family-first` then measures.
 - **Why.** Before dexpace/morphic#1918, issues found were left for later; at least six reports
   during it left a defect unfiled; and a reviewer of dexpace/morphic#1940 named a gap in the review
@@ -137,8 +137,8 @@ ones.
 - **Probe.** `git diff --name-only <recorded>..origin/main -- <the files the findings cite>` prints
   nothing before the cleanup lands.
 
-## Keep a tracker's state in its body
-`tracker-state-in-its-body`
+## Keep a tracking issue's state in its body
+`tracking-issue-state-in-its-body`
 
 - **Rule.** A tracking issue's current plan and state live in its body: update it in place, from a
   fetched copy, by `gh issue edit <N> -R dexpace/java-sdk --body-file <file>`, never by a comment
@@ -170,7 +170,7 @@ ones.
 - **Rule.** Where parts are built in parallel, the design names one owner for each name, option
   and file two parts touch, and each join diffs the parts at those meeting points before merging
   them.
-- **Why.** Two side branches of dexpace/morphic#1937 each added the same diagnostic code, and
+- **Why.** Two side branches of dexpace/morphic#1937 each added the same error code, and
   dexpace/morphic#1938's join met a test both sides had rewritten (dexpace/morphic#1937,
   dexpace/morphic#1938).
 - **Probe.** `git diff --name-only <base>...<part>` for two parts shares only files the design names

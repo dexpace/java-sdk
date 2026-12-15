@@ -37,9 +37,9 @@ logical change, and a large one is reviewed slice by slice. The rules are in
   by symbol (`references/large-changes.md#deferred-finding-by-symbol`). Scope settles by the second
   review round
   (`.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#scope-settled-by-the-second-round`).
-- **A tracker** keeps its state in its body
-  (`references/large-changes.md#tracker-state-in-its-body`), and each lesson it records goes to the
-  skills before its state is updated (`java-sdk-curating-skills`).
+- **A tracking issue** keeps its state in its body
+  (`references/large-changes.md#tracking-issue-state-in-its-body`), and each lesson it records goes
+  to the skills before its state is updated (`java-sdk-curating-skills`).
 
 ## A change built in slices or in parallel parts
 

@@ -17,10 +17,11 @@ name, and [`AGENTS.md`](AGENTS.md) sends an agent that loads that file here.
 
 All quality gates break the build: ktlint + detekt (`config/detekt.yml`), `allWarningsAsErrors`, explicit-API
 strict mode, binary-compatibility-validator, and an 80% aggregate line-coverage floor (Kover, wired into the
-root `check` task — see `build.gradle.kts`). Detekt is skipped on the two non-Java-8 modules,
-`sdk-transport-jdkhttp` (11) and `sdk-async-virtualthreads` (21) — detekt 1.23.x crashes on the JDK-25+
-system toolchain when a module targets a non-8 toolchain; see those build scripts for the upstream issue and
-re-enable conditions. It runs everywhere else, including `sdk-transport-okhttp`.
+root `check` task — see `build.gradle.kts`). Detekt is skipped on the modules that target a non-8 toolchain,
+`sdk-transport-jdkhttp` (11), `sdk-async-virtualthreads` (21) and the test-only `sdk-shrink-test` (11) —
+detekt 1.23.x crashes on the JDK-25+ system toolchain when a module targets a non-8 toolchain; see those build
+scripts for the upstream issue and re-enable conditions. It runs everywhere else, including
+`sdk-transport-okhttp`.
 
 `check` (so a plain `./gradlew build`) also runs the R8 shrink-survival guard in the test-only
 `sdk-shrink-test` module. That step **requires a JDK 11 toolchain** (Gradle auto-provisions one if absent)
@@ -129,7 +130,8 @@ Layered, from the bottom up:
 
 ## Conventions (enforced — match these when adding code)
 
-- **Java 8 bytecode everywhere except** `sdk-transport-jdkhttp` (11) and `sdk-async-virtualthreads` (21).
+- **Java 8 bytecode everywhere except** `sdk-transport-jdkhttp` (11), `sdk-async-virtualthreads` (21) and the
+  test-only `sdk-shrink-test` (11).
   Avoid `InputStream.transferTo` (9+), `Thread.threadId()` (19+), records, sealed `permits` in Java-8
   modules. A module that genuinely needs a newer JDK must override **all three** of `jvmToolchain(N)`,
   the `java { sourceCompatibility / targetCompatibility = VERSION_N + toolchain }` block, and
@@ -225,8 +227,7 @@ Layered, from the bottom up:
     a deliberate change to its input reddens `apiCheck` before trusting an unchanged dump.
   - **A check that runs is not a check that reaches.** A verifier can be complete, well-tested and wired into
     CI while never meeting the code it exists to check. Establish where it reaches before claiming what it
-    covers: detekt runs in every `./gradlew build` and never meets `sdk-transport-jdkhttp` or
-    `sdk-async-virtualthreads` ("Build & Run" above).
+    covers: detekt runs in every `./gradlew build` and never meets the modules "Build & Run" above names.
   - **Scope a result narrowly, a defect widely.** These pull opposite ways on purpose. A mutation proves
     something about the site it was planted at, not every site of its kind — so name the site in the
     sentence. But a defect is a property of its *mechanism*: #119 routed `JdkHttpTransport.executeAsync`'s
@@ -249,8 +250,9 @@ Layered, from the bottom up:
 - **The PR title is the commit subject, unless the branch has one commit.** PRs are squash-merged, so the
   *title* — not the branch's commit subjects — is what lands on `main`. A branch with one commit of its own
   lands under that commit's subject instead, a merge of `main` being no second commit:
-  `gh api repos/dexpace/java-sdk --jq .squash_merge_commit_title` names the setting, and PR #79, titled
-  `docs:` and landed as `chore:`, shows it. Both take the same Conventional Commits form and the same rules:
+  `gh api repos/dexpace/java-sdk --jq .squash_merge_commit_title` names the setting. PR #79, titled `docs:`
+  and landed as `chore:`, shows it, and PR #88, one commit and a merge of `main`, landed under that
+  commit's subject too. Both take the same Conventional Commits form and the same rules:
   `type(scope): subject`, imperative, no trailing period. A well-formed commit under a prose PR title still
   merges as a non-conforming commit. To list the squash-merged subjects on `main` (those ending in ` (#N)`)
   that don't conform:

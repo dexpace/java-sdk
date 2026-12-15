@@ -8,11 +8,12 @@ reads.
 
 - **Rule.** A limit left out of scope, a library limitation relied on, a known defect whose
   reproducer is removed, or a part of an issue declined is stated in a comment at the function or
-  call that has it, or in the skill rule prescribing the mechanism, naming its tracking issue
+  call that has it, or in the skill rule prescribing it, naming its tracking issue
   (`references/commits-and-prs.md#limitation-searched-on-what-it-names`), and in the PR body, in the
-  same commit. A partly addressed issue is referenced, not closed.
-- **Why.** Readers reach the code first; a limitation recorded only in a PR body, commit or tracker
-  is invisible to whoever next edits that function (dexpace/morphic#239, dexpace/morphic#270). A
+  same commit (`CLAUDE.md`, "Commits & pull requests"). A partly addressed issue is referenced, not
+  closed.
+- **Why.** A limitation recorded only in a PR body, commit or tracker was invisible to whoever next
+  edited that function (dexpace/morphic#239, dexpace/morphic#270). A
   skill rule named one of two gaps its PR body recorded (dexpace/morphic#1153).
 - **Probe.** Quote, from where the Rule places it, the sentence stating each limitation the body or
   commits state; an issue number alone is none.

@@ -2,11 +2,11 @@
 
 Where a lesson written into a tracking issue, a plan or a handoff goes, and when.
 
-## Route each lesson a tracker, plan or handoff records before updating state or the next plan
+## Route each lesson a tracking issue, plan or handoff records before its state or the next plan
 `recorded-lesson-goes-to-the-skills`
 
-- **Rule.** Before a tracker's state is updated or the next plan is drawn up, each lesson a
-  tracker, plan or handoff records becomes a filed `skills:` issue, or a rule placed by "Where a
+- **Rule.** Before a tracking issue's state is updated or the next plan is drawn up, each lesson a
+  tracking issue, plan or handoff records becomes a filed `skills:` issue, or a rule placed by "Where a
   lesson goes" where "Upkeep" allows the edit, and the record names that number or key beside it.
 - **Why.** dexpace/morphic#1918's body recorded what its work taught and said a lasting lesson
   goes into the skills; none was moved, and later work repeated them: builders of

@@ -8,7 +8,9 @@ merge says nothing about it. These rules are the ways a merge loses one side.
 
 - **Rule.** Merge `origin/main` into the branch before a review round and before calling it ready, a
   stacked branch's base first (`references/merging-main.md#merge-the-base-first`). Then run
-  `./gradlew build` on the merge and re-plant what the merge can have changed
+  `./gradlew build` on the merge, or read CI's `build` job on the pushed merge as a review's push
+  does (`.claude/skills/java-sdk-reviewing-prs/references/rounds.md#review-own-fixes`), and re-plant
+  what the merge can have changed
   (`java-sdk-verifying-changes`): a clean merge can fail to compile, a test or the lint, or leave a
   test green for a mechanism the merge removed.
 - **Why.** After a base PR's final round stopped handing over cached bytes, a stacked PR's dedup
@@ -125,7 +127,7 @@ merge says nothing about it. These rules are the ways a merge loses one side.
   `git blame` at the base tip shows only the base wrote. Check what the PR closes against what
   only the base delivers, retarget it, and merge it into each PR stacked on it; its checklist
   excludes the former base (`references/commits-and-prs.md#own-commits-against-the-base`).
-- **Why.** dexpace/morphic#1351 left the emitter stack it needed nothing from, and stopped closing
+- **Why.** dexpace/morphic#1351 stayed stacked on a base it needed nothing from, and stopped closing
   dexpace/morphic#678, whose second ask only dexpace/morphic#1336 met (dexpace/morphic#1351).
 - **Probe.** `git diff --stat origin/main HEAD` then lists every file the PR changes, no other.
 

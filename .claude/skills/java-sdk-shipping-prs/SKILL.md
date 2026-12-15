@@ -1,6 +1,6 @@
 ---
 name: java-sdk-shipping-prs
-description: Use when committing in this repository, writing or editing a commit message or a PR title or body, opening or updating a pull request, merging main into a branch, or splitting a change into commits.
+description: Use when committing in this repository, writing or editing a commit message or a PR title or body, pushing a branch, opening or updating a pull request, merging main into a branch, or splitting a change into commits.
 ---
 
 # Shipping java-sdk changes
@@ -15,11 +15,17 @@ description: Use when committing in this repository, writing or editing a commit
   (`references/commits-and-prs.md#gate-by-exit-status`).
 - `git status --untracked-files=all` lists only what you meant to add
   (`references/commits-and-prs.md#commit-only-what-you-meant`).
-- A removed or changed public or protected declaration in a published module, or an abstract
-  member added to a public interface or abstract class, makes the change breaking
-  (`java-sdk-changing-the-public-api`).
+- Decide by `java-sdk-changing-the-public-api` whether the change breaks, a behaviour, JVM target
+  or dependency change included.
 
-## Before each push
+## Before the first push
+
+Give the branch the review's first round yourself, in full (`java-sdk-reviewing-prs`);
+the opened PR's review is its second. Check
+`references/commits-and-prs.md#limitation-stated-where-it-lives`, and read each closing issue whole
+(`references/closing-issues.md#closing-issue-read-whole`).
+
+## Before each push: the push checklist
 
 Run from the repository root; with no `origin`, fetch by
 `.claude/skills/java-sdk-reviewing-prs/references/rounds.md#review-without-origin` instead. N is the
@@ -72,13 +78,6 @@ Merge a stacked branch's base, then `origin/main`, measuring a side branch first
 `references/merging-main.md` before resolving a conflict, and rerun what the merge can break
 (`references/merging-main.md#merge-main-first`,
 `references/merging-main.md#merged-code-meets-a-changed-type`).
-
-## Before the first push
-
-Give the branch the review's first round yourself, in full (`java-sdk-reviewing-prs`);
-the opened PR's review is its second. Check
-`references/commits-and-prs.md#limitation-stated-where-it-lives`, and read each closing issue whole
-(`references/closing-issues.md#closing-issue-read-whole`).
 
 ## PR text
 
