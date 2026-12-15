@@ -37,7 +37,7 @@ it and both trees' results.
 - **Rule.** When a change makes X "work as Y does", rewrite each open repro of Y
   (`gh issue list -R dexpace/java-sdk --state open --limit 1000 --search "<mechanism>"`) into X's
   spelling and run both trees. A new crash path is a regression even when its root is an open
-  issue. Check merged and open PR bodies for handoffs:
+  issue. Check merged and open PR bodies for hand-offs:
   `gh pr list -R dexpace/java-sdk --state all --limit 1000 --search "#<N> in:body"`.
 - **Why.** A mapping resolved "as a reference would" made a reference-only crash reachable
   (dexpace/morphic#564, dexpace/morphic#749), and another reached an unbounded library recursion

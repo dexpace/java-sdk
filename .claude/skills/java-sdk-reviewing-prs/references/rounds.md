@@ -22,11 +22,10 @@ Before the PR exists, as before a branch's first push, the setup is the second b
 `<base>` is the branch the PR will target, `<branch>` the branch, and `<N>` the number the push
 checklist in `java-sdk-shipping-prs` derives, the report's file renamed should the PR open under
 another. That round's fixes are committed on the branch in its own worktree and pushed from there,
-not from the detached setup. Where the PR is open and
-`git show-ref -q --verify "refs/heads/$h" && git log --oneline "refs/rv<session>/<N>..$h"` lists
-commits after the fetch, the worktree is added at `$h`, the first `--is-ancestor` check still
-holding the fetched ref, and the gate cell stays unreached until a push gives that head a run
-(`references/rounds.md#ci-is-the-gate`).
+not from the detached setup. Where the PR is open and a checkout holds unpushed commits on it,
+under any branch name (`references/rounds.md#branch-held-elsewhere`), the worktree is added at that
+checkout's `HEAD`, the first `--is-ancestor` check still holding the fetched ref, and the gate cell
+stays unreached until a push gives that head a run (`references/rounds.md#ci-is-the-gate`).
 
 Each round reviews the tree as it will land, in a throwaway worktree
 (`references/rounds.md#review-head-in-own-ref`):
@@ -117,8 +116,8 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   and set `GH_REPO` to dexpace/java-sdk, which `gh` and its `{owner}/{repo}` placeholders read
   without a remote. Where the repository must stay unwritten, review and plant in a local clone
   with history (`references/rounds.md#clone-with-no-checkout`): `git clone -n <repo> <dir>`,
-  `git -C <dir> update-ref refs/remotes/origin/main <base>`, then
-  `git -C <dir> switch --detach <head>`.
+  `git -C <dir> update-ref refs/remotes/origin/main <main-sha>`, then
+  `git -C <dir> switch --detach <head-sha>`.
 - **Why.** dexpace/morphic#1233's, dexpace/morphic#1235's and dexpace/morphic#1238's reviews
   improvised these, one writing metadata its round ruled out. `subjects.py` exits 2 when `main` sits
   in a ref of another name (dexpace/morphic#1403). With no remote, `gh` found no repository; an
@@ -139,18 +138,18 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   it and switch to a commit holding the same blob, then `cmp` that file against the same file in a
   `-n` clone switched there.
 
-## Check that no other checkout holds work on the PR's branch
+## Find each checkout holding unpushed work on the PR, and recheck the remote before each push
 `branch-held-elsewhere`
 
-- **Rule.** Before the setup's fetch, look for another checkout on the PR's branch:
-  `git worktree list | grep -F "[<head ref>]"`. Where one holds commits its remote lacks
-  (`git -C <dir> log --oneline origin/<branch>..HEAD`), read them before reviewing and ask who owns
-  the branch before pushing, and before each push
-  `git merge-base --is-ancestor origin/<branch> HEAD` confirms nothing moved the remote meanwhile.
-- **Why.** A second worktree on dexpace/morphic#1269's branch held eight unpushed commits fixing
-  three inputs whose cost grew with the square of their size, which the setup never led to
-  (dexpace/morphic#1269).
-- **Probe.** `git worktree list`, read before the fetch.
+- **Rule.** After the setup's fetch, list each checkout, under any branch name, whose `HEAD`
+  descends from the fetched head `$p` and differs from it:
+  `git worktree list --porcelain | awk '/^worktree /{w=$2} /^HEAD /{print w, $2}' | while read -r w s; do [ "$s" != "$p" ] && git merge-base --is-ancestor "$p" "$s" && echo "$w"; done`.
+  Read the commits each holds (`git -C <dir> log --oneline "$p"..HEAD`) before reviewing, and ask
+  who owns the branch before pushing. Before each push, `git fetch origin <branch>`, then
+  `git merge-base --is-ancestor origin/<branch> HEAD` confirms nothing moved the remote.
+- **Why.** A second worktree on dexpace/morphic#1269's branch held eight unpushed fixes the setup
+  never led to (dexpace/morphic#1269).
+- **Probe.** The loop, run after the fetch, lists each such checkout.
 
 ## Read the gate from CI, and run locally only what CI cannot
 `ci-is-the-gate`
@@ -173,7 +172,7 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
 `gate-run-needs-a-full-sha`
 
 - **Rule.** Read a commit's gate run with
-  `gh run list -R dexpace/java-sdk --commit "$(git rev-parse <head>)" --workflow ci.yml --event pull_request --json databaseId,status,conclusion`.
+  `gh run list -R dexpace/java-sdk --commit "$(git rev-parse <head>)" --workflow ci.yml --event pull_request --limit 100 --json databaseId,status,conclusion`.
   `--commit` matches full SHAs only, so `[]` means no run only for a full SHA; a run can start
   minutes late or never, so report `[]` as no run yet with the time read. Apply equally to
   `references/claims-and-process.md#gate-claim-without-a-run`.
@@ -207,7 +206,7 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   against the contract it now gets, each callee for the precondition the change relies on, often a
   comment saying "before" or "assumes", each site of the same mechanism, and each consumer of what
   it writes, in files the diff never touches too.
-- **Why.** A new caller of a reader skipped the scan its comment said runs first, so a valid input
+- **Why.** A new caller of a parser skipped the scan its comment said runs first, so a valid input
   drew a false error past every test corpus (dexpace/morphic#1038), and a move broke comments in
   files it never touched (dexpace/morphic#1104).
 - **Probe.** The report lists the callers, callees, sites and consumers read, and what each showed.
@@ -294,7 +293,7 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
 - **Probe.** The round's report gives each fix its candidates, why one won, and its fail, pass and
   fail runs.
 
-## A fix a review hands on is reviewed before it leaves
+## Review each fix before it leaves, and push the round's once
 `review-own-fixes`
 
 - **Rule.** Give each fix a review pushes, posts as a patch or offers as a suggestion each angle
@@ -402,7 +401,7 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   `gate cell unreached: run <id> in progress` (local: unfinished, how far it got).
 - **Why.** dexpace/morphic#1977's gate run failed coverage while handed off running
   (dexpace/morphic#1981); dexpace/morphic#2201 stalled on local waits.
-- **Probe.** `gh run list -R dexpace/java-sdk --commit "$(git rev-parse <head>)" --workflow ci.yml --event pull_request --json databaseId,status,conclusion`
+- **Probe.** `gh run list -R dexpace/java-sdk --commit "$(git rev-parse <head>)" --workflow ci.yml --event pull_request --limit 100 --json databaseId,status,conclusion`
   in the report.
 
 ## Post a finding so that acting on it is safe

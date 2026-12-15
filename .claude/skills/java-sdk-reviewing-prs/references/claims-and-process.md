@@ -91,7 +91,7 @@ The matrix is each claim class with the members checked, and each closed issue w
 - **Why.** A rule widened to a new stage kept citing two entries that hold no case of that stage;
   the citations resolved, so the claim sweep passed it (dexpace/morphic#1441).
 - **Probe.** For each case the scope reaches,
-  `awk -v pat='<the case>' '/^\040{0,3}(\140{3}|~{3})/{c=!c}!c&&/^#+ /{h=$0} $0 ~ pat {print FNR": "h}' <cited file>`
+  `awk -v pat='<the case>' '/^\040?\040?\040?(\140\140\140|~~~)/{c=!c}!c&&/^#+ /{h=$0} $0 ~ pat {print FNR": "h}' <cited file>`
   prints the entry holding it, which must be the one the citing text sends it to.
 
 ## Read an edited rule against those on its acts and constructs

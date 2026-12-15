@@ -13,9 +13,8 @@ The angle that attacks the change's mechanism and pushes for a better one where 
 - **Maintainable**: a maintained library's feature before a hand-rolled mechanism, where the
   module's dependencies admit one (`sdk-core` admits none beyond SLF4J, `CLAUDE.md`).
 - **No decision settled as a side effect** (`CLAUDE.md`, "Commits & pull requests"): each open
-  decision, as `gh issue list -R dexpace/java-sdk --state open --limit 1000 --search 'Decision in:title'`
-  and the same with `--search 'decide in:title'` list them, is taken in its issue, not by a change
-  reaching the code it covers.
+  decision or redesign, as `java-sdk-designing-code` lists them, is taken in its issue, not by a
+  change reaching the code it covers.
 
 1. Name what the change must deliver, and weigh it against its alternatives
    (`references/design.md#weigh-against-alternatives`).

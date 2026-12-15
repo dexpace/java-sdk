@@ -11,11 +11,12 @@ loop ends.
 `keep-each-rounds-report`
 
 - **Rule.** Each round appends its report, first line included, to
-  `"$(git rev-parse --path-format=absolute --git-common-dir)/java-sdk-review/<N>.md"`, which every
-  worktree of the clone shares and no commit carries. A later round's main session reads it before
+  `"$(git rev-parse --path-format=absolute --git-common-dir)/java-sdk-review/<N>.md"` in the
+  checkout the main session started from, not a review clone: each of its worktrees shares it, and
+  no commit carries it. A later round's main session reads it before
   choosing what the round reads, its reader getting only what
-  `references/readers.md#fresh-reader-for-the-second-round` allows. A round finding no report there,
-  as in another clone, reads the whole change as the first two rounds do, and its report says why.
+  `references/readers.md#fresh-reader-for-the-second-round` allows. A round finding no report there
+  reads the whole change as the first two rounds do, saying why.
 - **Why.** A round of dexpace/morphic#1647, after rounds whose fixes were on the branch, found no
   comment, review, body line, ref or file holding their reports, so neither `<merged>` nor whether
   its `issue:` sat in a filled cell could be told (dexpace/morphic#1649).
@@ -64,7 +65,8 @@ loop ends.
 - **Why.** dexpace/morphic#1783 holds the rewrites dexpace/morphic#1790 describes, where rounds 3
   to 5 repeatedly repaired text earlier fixes had added until candidates started with removal and
   narrowing (dexpace/morphic#1790).
-- **Probe.** For each fix, `git log -S'<sentence fixed>' --format='%h %s'` names the adding commit,
+- **Probe.** For each fix, `git log -S'<a fragment of one line of the text fixed>' --format='%h %s'`,
+  quoted for the shell, names the adding commit,
   and the report states whether that commit was a fix.
 
 ## From round 3, narrow a post-nit round whose fixes change no behaviour

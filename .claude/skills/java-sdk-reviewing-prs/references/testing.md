@@ -4,7 +4,8 @@ The angle that attacks each function the change adds or alters with inputs meant
 each test with defects it should catch. It loads `java-sdk-verifying-changes`. A scratch test or a
 probe in the review's worktree is a probe, and a plant goes in a throwaway worktree of its own
 (`.claude/skills/java-sdk-verifying-changes/references/mutation.md#plant-in-a-throwaway-worktree`);
-a module's suite is CI's (`references/rounds.md#ci-is-the-gate`).
+a module's whole suite is CI's, bar one module's tests a claim turns on
+(`references/claims-and-process.md#gate-claim-without-a-run`).
 
 1. Cross each changed function with the input classes it can meet
    (`references/testing.md#function-by-input-class`), at the edges the code transforms and at each
@@ -95,11 +96,11 @@ function-by-class cells and the mutants planted, killed and judged equivalent, e
 
 - **Rule.** When a PR adds one predicate at many sites, revert each site alone.
   For any guard whose revert or mutant survives, ask whether removing it changes an outcome, the
-  reader it falls through to included. Where one changes, even in the function's result before a
-  later stage masks it, keep the guard, pinned directly. Where none can, a second reader already
+  consumer it falls through to included. Where one changes, even in the function's result before a
+  later stage masks it, keep the guard, pinned directly. Where none can, a second consumer already
   makes the check: delete the guard as
   `.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md#unreachable-branch-deleted-not-covered`
-  says, and let a test reaching the branch fail if that reader changes.
+  says, and let a test reaching the branch fail if that consumer changes.
 - **Why.** A choke point covered five survivors and a function's own grammar one
   (dexpace/morphic#1066, dexpace/morphic#1140). A null check before a null-safe getter had nothing
   to pin, while the same check beside it kept a test from crashing (dexpace/morphic#742,
@@ -111,7 +112,7 @@ function-by-class cells and the mutants planted, killed and judged equivalent, e
 
 - **Rule.** A guard whose removal no input observes stays, with a comment at its line saying why
   (`references/rounds.md#oddity-needs-a-comment`), where it holds a consumer to the predicate
-  another reader delivers by, or keeps a function right over an input class no caller sends yet,
+  another consumer delivers by, or keeps a function right over an input class no caller sends yet,
   which a direct call pins.
 - **Why.** On dexpace/morphic#1689, forcing a guard open changed no output, but deleting it leaves
   consumption on one predicate and delivery on two, so a drift between them drops a value silently.

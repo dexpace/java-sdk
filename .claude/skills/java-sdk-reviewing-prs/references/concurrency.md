@@ -12,7 +12,7 @@ transports and the async adapters, and the order of steps, callbacks, events and
    body holds only by a concurrent test that fails with the guard removed.
 2. List each lock and monitor the change adds, a comment line and a `PUBLICATION` or `NONE` lazy
    left out:
-   `git diff "$b"...HEAD | grep -nE '^\+.*([^[:alnum:]_]lazy([^[:alnum:]_]|$)|[Ss]ynchronized|withLock|\.(lock|tryLock|lockInterruptibly)\(|\.(read|write) *\{)' | grep -vE 'LazyThreadSafetyMode\.(PUBLICATION|NONE)|^[0-9]+:\+[[:space:]]*(//|/?\*)'`.
+   `git diff "$b"...HEAD -- '*.kt' '*.kts' | grep -nE '^\+.*([^[:alnum:]_]lazy([^[:alnum:]_]|$)|[Ss]ynchronized|withLock|\.(lock|tryLock|lockInterruptibly)\(|\.(read|write) *\{)' | grep -vE 'LazyThreadSafetyMode\.(PUBLICATION|NONE)|^[0-9]+:\+[[:space:]]*(//|/?\*)'`.
    A `synchronized` block, `@Synchronized` and a `lazy` in its default or `SYNCHRONIZED` mode or on
    a lock object each take a monitor, which pins a virtual thread's carrier where `CLAUDE.md` asks
    for a `ReentrantLock` (#478 lists the default-mode ones at `941cb74`). For each, read the code it
