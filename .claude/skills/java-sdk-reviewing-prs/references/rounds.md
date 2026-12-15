@@ -91,17 +91,17 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
 ## Build the review from a ref no other fetch replaces
 `review-head-in-own-ref`
 
-- **Rule.** Add the worktree from the PR's head fetched into a ref only your session names, or the
-  commit `references/rounds.md#branch-held-elsewhere` lists, never from `FETCH_HEAD`, which another
-  fetch replaces. Before any merge its `HEAD` is the commit it was added from, and after the merges both
-  `--is-ancestor` checks exit 0. "Already up to date" from both merges marks a wrong fetch only when
+- **Rule.** Add the worktree from the PR's head fetched into a ref only your session names, or where
+  the setup says for unpushed work, never from `FETCH_HEAD`, which another fetch replaces. Before
+  any merge its `HEAD` is the commit it was added from, and after the merges both `--is-ancestor`
+  checks exit 0. "Already up to date" from both merges marks a wrong fetch only when
   the first check fails, as a head holding `main` prints it too.
 - **Why.** A worktree added at `FETCH_HEAD` after the PR's fetch held `main`'s head, so merging
   `main` printed "Already up to date" (dexpace/morphic#1464); a correct no-op printed the same and
   failed a check by both parents (dexpace/morphic#1605).
 - **Probe.** `git rev-parse HEAD` in the worktree, beside
-  `gh pr view <N> -R dexpace/java-sdk --json headRefOid --jq .headRefOid`, or
-  `git rev-parse "$h"`.
+  `gh pr view <N> -R dexpace/java-sdk --json headRefOid --jq .headRefOid`, or the setup's
+  commit.
 
 ## Pin main's and the base's commits, as every worktree shares their refs
 `pin-main-for-the-round`

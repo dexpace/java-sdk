@@ -135,7 +135,7 @@ class UnpushedWorkTest(unittest.TestCase):
 
     def test_the_command_prints_each_path_whole_and_exits_zero(self):
         r = self.repo.run(self.head, "feat")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
         want = [str((self.root / n).resolve()) for n in ("ahead", "with space")]
         want += ["refs/heads/g", "refs/heads/nb"]
         self.assertEqual(sorted(r.stdout.decode().splitlines()), sorted(want))
@@ -158,8 +158,16 @@ class UnpushedWorkTest(unittest.TestCase):
         self.assertIn(os.fsdecode(b"refs/heads/ahead\xff"), found)
         self.assertNotIn(os.fsdecode(b"refs/heads/old\xfe"), found)
         r = self.repo.run(self.head, "feat")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
         self.assertIn(b"refs/heads/ahead\xff\n", r.stdout)
+        # Read under a BRANCH that is no UTF-8, unopened and then opened in a checkout.
+        odd = os.fsdecode(b"d\xff")
+        self.repo.git("branch", odd, self.repo.git("rev-parse", "d"))
+        self.assertIn(os.fsdecode(b"refs/heads/d\xff"), self.repo.listed(self.head, odd))
+        self.repo.add("odd-branch", odd)
+        found = self.repo.listed(self.head, odd)
+        self.assertIn("odd-branch", found)
+        self.assertNotIn(os.fsdecode(b"refs/heads/d\xff"), found)
 
     def test_a_checkout_on_a_branch_with_no_commit_holds_none(self):
         empty = Repo(self.root, "empty")
@@ -182,7 +190,8 @@ class UnpushedWorkTest(unittest.TestCase):
             (["x"], None), (["x", "feat"], None), ([self.head[:7], "feat"], None),
             (["a" * 64, "feat"], None), ([self.head, ""], None), ([self.head, " "], None),
             ([self.head, "feat "], None), ([self.head, "a..b"], None), ([self.head, "x~1"], None),
-            ([self.head, "refs/heads/d"], None), ([self.head, "feat"], self.root),
+            ([self.head, "refs/heads/d"], None), ([self.head, "HEAD"], None),
+            ([self.head, "@{-1}"], None), ([self.head, "feat"], self.root),
         ]
         for args, cwd in rows:
             with self.subTest(args=args, cwd=cwd):
@@ -192,6 +201,9 @@ class UnpushedWorkTest(unittest.TestCase):
                 self.assertNotIn(b"listed unchecked", r.stderr)
         r = self.repo.run(self.head, "feat", cwd=self.root, env=outside)
         self.assertIn(b"not a git repository", r.stderr)
+        r = self.repo.run(self.head, "feat", env={**ENV, "PATH": str(self.root)})
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn(b"Traceback", r.stderr)
 
 
 if __name__ == "__main__":

@@ -12,8 +12,9 @@ Usage: python3.14 .claude/skills/java-sdk-reviewing-prs/scripts/unpushed_work.py
 
 HEAD_SHA is the PR's head as a full SHA-1 hash, read without writing, as
 git ls-remote https://github.com/dexpace/java-sdk refs/pull/<N>/head prints it, or before the PR
-exists the branch's own head. BRANCH is the PR's head branch, without refs/heads/, as
-git check-ref-format --branch accepts it. A checkout is printed as its path, a branch as its ref,
+exists the branch's own head. BRANCH is the PR's head branch, without refs/heads/, a name
+git check-ref-format --branch accepts and leaves as it is, so a shorthand such as @{-1} is refused,
+as is a name starting refs/, likely a full ref. A checkout is printed as its path, a branch as its ref,
 one per line, each as git stores it: a path holding a space is whole, and one holding a newline
 spans two lines. A head this repository does not hold can be compared with nothing here: then each
 checkout and branch on BRANCH is printed unchecked, and a line on stderr says so. Uncommitted edits
@@ -108,11 +109,13 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse(sys.argv[1:] if argv is None else argv)
-    named = git("check-ref-format", "--branch", args.branch).returncode == 0
-    if not named or args.branch.startswith("refs/"):
-        print(f"unpushed_work: BRANCH must name a branch, not {args.branch!r}", file=sys.stderr)
-        return 2
     try:
+        named = git("check-ref-format", "--branch", args.branch)
+        if (named.returncode != 0 or named.stdout.rstrip(b"\n") != os.fsencode(args.branch)
+                or args.branch.startswith("refs/")):
+            print(f"unpushed_work: BRANCH must name a branch, not {args.branch!r}",
+                  file=sys.stderr)
+            return 2
         found = unpushed(args.head, args.branch)
         absent = not holds(args.head)
     except (OSError, subprocess.CalledProcessError) as e:
