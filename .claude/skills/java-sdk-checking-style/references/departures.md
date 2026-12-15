@@ -87,7 +87,8 @@ during initial adoption" and saying to "Tighten incrementally".
 
 - **Rule.** Rules 1.5 and 5.1 cap a function at 60 lines through detekt's `LongMethod` at 60, its
   default, and the org's kotlin-styleguide skill calls the cap "ktlint/detekt-enforced".
-  `config/detekt.yml` sets `threshold: 80`, so a function of 61 to 80 lines passes the build: hold it to
+  `config/detekt.yml` sets `threshold: 80`, and detekt reports only at 80 lines of code and over,
+  uncounting blank and comment lines, which rule 1.5's step 3 counts bar KDoc: hold a function to
   60 in review.
 - **Why.** `5085d74` set 80 in a file that leaves the guide's value the target (`config/detekt.yml:1-3`).
   A 71-line function planted in `sdk-io-okio3` passes `./gradlew :sdk-io-okio3:detekt`, and one of 90
@@ -128,7 +129,7 @@ during initial adoption" and saying to "Tighten incrementally".
   `PageInfo` (#205, fixed by #207); the KDoc of `JacksonObjectMappers` links
   `[lockDownScalarCoercion]`, which nothing declares (#438).
 - **Probe.** `git grep -n -i dokka -- '*.kts' '*.toml'` prints nothing, and
-  `git grep -n -w lockDownScalarCoercion` prints only the KDoc line in
+  `git grep -n -w lockDownScalarCoercion -- '*.kt'` prints only the KDoc line in
   `sdk-serde-jackson/src/main/kotlin/org/dexpace/sdk/serde/jackson/JacksonObjectMappers.kt`.
 
 ## Hold a backticked name outside tests to rule 2.4 in review

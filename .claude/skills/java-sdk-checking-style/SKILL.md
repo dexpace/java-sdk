@@ -1,6 +1,6 @@
 ---
 name: java-sdk-checking-style
-description: Use when checking Kotlin in this repository against the org styleguide, in a review's developer-experience or consistency angle, or when a styleguide rule or the org's kotlin-styleguide or kotlin-jvm-styleguide skill seems to disagree with this repository.
+description: Use when checking Kotlin in this repository against the org styleguide, in a review's developer-experience or consistency angle, when editing config/detekt.yml, or when a styleguide rule or the org's kotlin-styleguide or kotlin-jvm-styleguide skill seems to disagree with this repository.
 ---
 
 # Checking java-sdk Kotlin against the styleguide
