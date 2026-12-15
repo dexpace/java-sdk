@@ -22,10 +22,11 @@ Before the PR exists, as before a branch's first push, the setup is the second b
 checklist in `java-sdk-shipping-prs` derives, the report's file renamed should the PR open under
 another. That round's fixes are committed on the branch in its own worktree and pushed from there,
 not from the detached setup. Where the PR is open and `references/rounds.md#branch-held-elsewhere`
-lists one checkout descending from the PR's head, the worktree is added at that checkout's `HEAD`,
+lists one checkout or branch descending from the PR's head, the worktree is added at its commit,
 the first `--is-ancestor` check still holding the fetched ref, and the gate cell stays unreached
 until a push gives that head a run (`references/rounds.md#ci-is-the-gate`); where it lists more,
-or one that has diverged, the round asks the branch's owner whose work it reviews.
+one that has diverged, or what it could not check, the round asks the branch's owner whose work it
+reviews.
 
 Before any fetch, list each checkout holding unpushed work on the PR
 (`references/rounds.md#branch-held-elsewhere`); before the PR exists, `h` is the branch and `p` its
@@ -148,20 +149,20 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   it and switch to a commit holding the same blob, then `cmp` that file against the same file in a
   `-n` clone switched there.
 
-## Find each checkout holding unpushed work on the PR before any fetch
+## Find where unpushed work on the PR is held, before any fetch
 `branch-held-elsewhere`
 
-- **Rule.** Before any fetch, run the block this file gives for it: `scripts/unpushed_work.py`
-  lists each checkout holding commits the PR's head lacks, on its branch or descending from the
-  head under any name, and writes nothing, so it runs where the repository must stay unwritten.
-  Read the commits each holds before reviewing, and ask who owns the branch before pushing. A push
-  the remote refuses as no fast-forward means another landed meanwhile: fetch it and read its
-  commits, never forcing.
+- **Rule.** Before any fetch, run this file's block for it: `scripts/unpushed_work.py` lists each
+  checkout, and each local branch no checkout has open, holding commits the PR's head lacks, on
+  its branch or descending from the head. It writes nothing, so it runs where the repository must
+  stay unwritten; against a head the repository lacks, it lists the branch's unchecked, saying so.
+  Read what each holds before reviewing, and ask who owns the branch before pushing.
 - **Why.** A second worktree on dexpace/morphic#1269's branch held eight unpushed fixes the setup
   never led to (dexpace/morphic#1269); a check by branch name alone missed work kept under another
   (#551).
 - **Probe.** `python3.14 -m unittest discover -s .claude/skills/java-sdk-reviewing-prs/scripts`
-  passes a row for each checkout state, and a row fails with each condition removed.
+  passes a row for each state of a checkout or branch, and a row fails with each condition or
+  argument check removed.
 
 ## Read the gate from CI, and run locally only what CI cannot
 `ci-is-the-gate`
