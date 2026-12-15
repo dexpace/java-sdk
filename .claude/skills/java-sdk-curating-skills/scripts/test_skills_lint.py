@@ -813,6 +813,11 @@ class LintTest(unittest.TestCase):
             (implementing, "Ghost", False),
             # A body after a constructor and supertypes, on a line of its own.
             (full, "B", True),
+            # A body after an interface delegated by an expression, or after an annotation with
+            # arguments before the constructor.
+            ("enum class E : Named by Impl { A, B }", "A", True),
+            ("enum class E : Named by impl(1), Other { A, B }", "B", True),
+            ('enum class E @Suppress("x") constructor(val x: Int) { A(1) }', "A", True),
         ]
         for source, name, want in cases:
             with self.subTest(source=source, name=name):

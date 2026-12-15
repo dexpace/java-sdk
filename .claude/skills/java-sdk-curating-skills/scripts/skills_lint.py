@@ -109,11 +109,13 @@ AFTER_NAME = rf"\b(?!(?:{TYPE_PARAMETERS})?\??\.)"
 # An enum class, up to its name.
 ENUM = re.compile(r"\benum\s+class\s+\w+")
 # What may stand between an enum class's name and its primary constructor's parameters: any
-# annotations and visibility, then the constructor keyword.
+# annotations, each with any arguments, and visibility, then the constructor keyword.
 ENUM_CONSTRUCTOR = re.compile(
-    r"\s*(?:@[\w.:]+\s*)*(?:(?:public|protected|internal|private)\s+)?(?:constructor\s*)?")
-# A supertype: a dotted name with any type arguments.
-SUPERTYPE = rf"[\w.]+(?:{TYPE_PARAMETERS})?"
+    r"\s*(?:@[\w.:]+(?:\s*\([^()]*\))?\s*)*(?:(?:public|protected|internal|private)\s+)?"
+    r"(?:constructor\s*)?")
+# A supertype: a dotted name with any type arguments, and any expression an interface is
+# delegated to by.
+SUPERTYPE = rf"[\w.]+(?:{TYPE_PARAMETERS})?(?:\s+by\s+[\w.]+(?:\([^()]*\))?)?"
 # What may stand between an enum class's constructor, if any, and its body: its supertypes, then
 # the brace opening the body. A word not after a colon or a comma starts another declaration.
 ENUM_BODY = re.compile(rf"(?:\s*:\s*{SUPERTYPE}(?:\s*,\s*{SUPERTYPE})*)?\s*\{{")
