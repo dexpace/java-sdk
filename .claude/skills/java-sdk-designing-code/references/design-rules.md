@@ -68,7 +68,8 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 `outside-numbers-cannot-overflow`
 
 - **Rule.** Arithmetic on a number from a server, a configuration value or a long-lived counter
-  saturates, clamps or is caught: `Duration.ofMinutes`, `ofHours`, `ofDays`, `multiplyExact` and
+  saturates, clamps, is caught or, where a requirement says so, wraps (AUTH-18 keeps the nonce
+  count's low 32 bits), never going negative: `Duration.ofMinutes`, `ofHours`, `ofDays`, `multiplyExact` and
   `toNanos` throw `ArithmeticException`, and an `Int` counter wraps negative. An accessor
   documented never to throw (`docs/product-spec.md` CFG-5) returns its default on overflow.
 - **Why.** The Digest nonce count rendered negative after 2^31 requests (`c1fe733`); an
@@ -225,7 +226,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 
 - **Rule.** A failure in a cleanup, close, fallback, retry trail or error-body read, while a failure
   or HTTP error status is in flight, is attached to the original as suppressed, and the original
-  propagates with its type and data. Call `t.addSuppressed(x)`, Kotlin's extension that skips
+  propagates with its type and data, bar a fatal `Error`, which RETRY-25 surfaces with no trail. Call `t.addSuppressed(x)`, Kotlin's extension that skips
   `x === t`, never the reference `t::addSuppressed`, the JDK member that throws on self
   (#508).
 - **Why.** A re-driven one-shot body's `IllegalStateException` hid the `IOException` (#16, fixed by
@@ -354,13 +355,14 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 `redactor-masks-what-it-cannot-parse`
 
 - **Rule.** A redactor (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/UrlRedactor.kt`,
-  OBS-11, OBS-12, OBS-14 in `docs/product-spec.md`) emits only the components its parser split
+  OBS-11 to OBS-14 in `docs/product-spec.md`) emits only the components its parser split
   out and classified. It returns its input verbatim only where the parse proved every
   secret-bearing part absent, never on a fast path keyed to a parser field that can read null while
   the text still holds the part, nor on a parse failure; a part its split leaves joined (a second
-  `@`, a `;` pair, a fragment, an unknown scheme) is masked. #515 will generate the spellings.
+  `@`, a `;` pair, a fragment's `key=value` token, an unknown scheme) is masked. #515 will generate the spellings.
 - **Why.** A second `@` made `URL.userInfo` null, so the fast path logged the password (#230);
-  `;sig=` rode an allow-listed value (#313); fragments were logged verbatim until `6458a94`.
+  `;sig=` rode an allow-listed value (#313); fragment `key=value` tokens were logged verbatim until
+  `6458a94`.
 - **Probe.** `grep -n -E '^\s+raw$|value else' sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/UrlRedactor.kt`
   prints the verbatim returns; `UrlRedactor.redact(URL("https://bob@corp.com:TOKEN@api.example.com/v1"))`
   returns the input with `TOKEN`.
@@ -369,12 +371,14 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 `no-declaration-without-a-production-caller`
 
 - **Rule.** Each function, override, option, parameter and branch a change adds has a `src/main`
-  caller in it, or waits for the feature that calls it. One only tests call goes with its test and
-  any dependency only it reached; no KDoc says the SDK calls what nothing calls. An issue or
+  caller in it or waits for the feature calling it, bar a guard
+  `.claude/skills/java-sdk-reviewing-prs/references/testing.md#guard-no-input-observes` keeps. One
+  only tests call goes with its test and any dependency only it reached; no KDoc says the SDK calls
+  what nothing calls. An issue or
   `docs/product-spec.md` requirement asking for one excepts it, unless an issue records the
-  requirement only described the code (#419).
-- **Why.** `getAnnotation` and `hasAnnotation` have only test callers, yet make `sdk-core` ship
-  `kotlin-reflect` (#418); KDoc says the pipeline calls `newTracer`, which no main code does (#365);
+  requirement only described code (#419).
+- **Why.** `getAnnotation` and `hasAnnotation`, called only by tests, make `sdk-core` ship
+  `kotlin-reflect` (#418); KDoc says the pipeline calls `newTracer`, which nothing does (#365);
   no `JdkHttpTransport` passes an `ownedExecutor`, so its `close()` branch never runs (#393).
 - **Probe.** At `941cb74`, `git grep -n -w -E 'getAnnotation|hasAnnotation' -- 'sdk-*/src/main/*.kt'`
   prints only `Annotations.kt`; for an added name, it prints more than the declaration.

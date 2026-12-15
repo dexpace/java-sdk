@@ -15,7 +15,7 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
   `HttpRedirectOptions.allowedMethods` returning `Set` for `EnumSet` among them. #208 listed "the
   notable ones", leaving out `Io.installProvider` and `Io.provider` turning static.
 - **Probe.** Each line `references/api-lessons.md#lost-signature-read-by-class`'s Probe prints
-  has an entry in the Breaking section (`gh pr view N --json body --jq .body`). On `b88e042` it
+  has an entry in the Breaking section (`gh pr view N -R dexpace/java-sdk --json body --jq .body`). On `b88e042` it
   prints `Io`'s pair, which #208's lacks, and no `HttpPipeline` header.
 
 ## Read a removed dump line by its class, name and descriptor

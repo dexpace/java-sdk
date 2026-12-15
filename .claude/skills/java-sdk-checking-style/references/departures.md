@@ -75,10 +75,12 @@ during initial adoption" and saying to "Tighten incrementally".
 - **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp`,
   `sdk-async-virtualthreads` and `sdk-shrink-test` disable its task, so a line a change adds there is
   held in review to detekt's defaults as amended by `config/detekt.yml`, or checked by running detekt
-  in a throwaway worktree with the module's disable block removed, on a JDK below 25.
+  in a throwaway worktree with the module's disable block removed, on a JDK below 25, reading only
+  findings on the change's lines.
 - **Why.** `978b208`, `5085d74` and #106 disabled it for a crash detekt 1.23.x has on a JDK 25+ system
   toolchain, and #8 wrote the skip into `CLAUDE.md`; the skip holds on CI's JDK 21 too (#326). At
-  `941cb74`, with the blocks removed, detekt crashes on JDK 27 and runs on JDK 21.
+  `941cb74`, with the blocks removed, detekt crashes on JDK 27, and on JDK 21 runs, failing
+  `sdk-transport-jdkhttp` on findings it already holds.
 - **Probe.** Each task prints `SKIPPED` in
   `./gradlew :sdk-transport-jdkhttp:detekt :sdk-async-virtualthreads:detekt :sdk-shrink-test:detekt --console=plain`.
 
@@ -158,8 +160,8 @@ during initial adoption" and saying to "Tighten incrementally".
 ## Hold the rules detekt leaves off, or runs only with types, to their chapters in review
 `detekt-rules-off-in-review`
 
-- **Rule.** Detekt's defaults, as `config/detekt.yml` leaves them, keep off rules Enforcement lines
-  name: `GlobalCoroutineUsage` (9.1), `DataClassShouldBeImmutable` (6.1), `OptionalUnit` (5.12),
+- **Rule.** Detekt's defaults, which `config/detekt.yml` leaves or restates, keep off rules
+  Enforcement lines name: `GlobalCoroutineUsage` (9.1), `DataClassShouldBeImmutable` (6.1), `OptionalUnit` (5.12),
   `BracesOnIfStatements` (1.9 names `MandatoryBracesIfStatements`, which detekt 1.23.6 no longer ships)
   and `ForbiddenImport` (kotlin-jvm 5.3). The build's `detekt` task has no type resolution, so these
   never fire either: `UnsafeCallOnNullableType` (3.2), `VarCouldBeVal` (4.1) and `HasPlatformType`
@@ -167,9 +169,9 @@ during initial adoption" and saying to "Tighten incrementally".
   `NestedScopeFunctions` (5.7), `ElseCaseInsteadOfExhaustiveWhen` (8.6) and `ForbiddenMethodCall`
   (9.13, kotlin-jvm 2.6, 6.3, 6.8). A line a change adds is held to them in review.
 - **Why.** `5085d74` applied the detekt plugin, which puts only its untyped `detekt` task in `check`,
-  on detekt's defaults (`build.gradle.kts`, `config/detekt.yml:1-3`). #511 and #522 ask
+  on detekt's defaults (`config/detekt.yml:1-3`). #511 and #522 ask
   for them.
-- **Probe.** A `!!` planted in `sdk-io-okio3` passes `./gradlew :sdk-io-okio3:detekt` and fails
+- **Probe.** A `!!` planted in `sdk-io-okio3` passes `./gradlew :sdk-io-okio3:detekt`, failing
   `./gradlew :sdk-io-okio3:detektMain`;
-  `grep -cE 'DataClassShouldBeImmutable|OptionalUnit|BracesOnIfStatements|ForbiddenImport' config/detekt.yml`
-  prints 0.
+  `grep -cE 'GlobalCoroutineUsage|DataClassShouldBeImmutable|OptionalUnit|BracesOnIfStatements|ForbiddenImport' config/detekt.yml`
+  prints 1, `GlobalCoroutineUsage`.
