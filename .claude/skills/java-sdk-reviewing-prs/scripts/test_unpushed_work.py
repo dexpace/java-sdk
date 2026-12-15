@@ -149,6 +149,23 @@ class UnpushedWorkTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(os.fsencode(self.root.resolve() / odd) + b"\n", r.stdout)
 
+    @unittest.skipUnless(sys.platform == "linux", "a ref name need not be UTF-8 on Linux alone")
+    def test_a_branch_name_that_is_no_utf_8_is_read_as_stored(self):
+        ahead = self.repo.git("rev-parse", "a")
+        self.repo.git("branch", os.fsdecode(b"ahead\xff"), ahead)
+        self.repo.git("branch", os.fsdecode(b"old\xfe"), "HEAD~1")
+        found = self.repo.listed(self.head, "feat")
+        self.assertIn(os.fsdecode(b"refs/heads/ahead\xff"), found)
+        self.assertNotIn(os.fsdecode(b"refs/heads/old\xfe"), found)
+        r = self.repo.run(self.head, "feat")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(b"refs/heads/ahead\xff\n", r.stdout)
+
+    def test_a_checkout_on_a_branch_with_no_commit_holds_none(self):
+        empty = Repo(self.root, "empty")
+        empty.git("fetch", "-q", str(self.repo.path), self.head)
+        self.assertEqual(empty.listed(self.head, "main"), [])
+
     def test_a_bare_repository_lists_its_linked_checkouts(self):
         bare = Repo(self.root, "bare.git", "--bare")
         bare.git("fetch", "-q", str(self.repo.path), f"{self.head}:refs/heads/main")
@@ -163,13 +180,18 @@ class UnpushedWorkTest(unittest.TestCase):
         outside = {**ENV, "GIT_CEILING_DIRECTORIES": str(self.root.parent)}
         rows = [
             (["x"], None), (["x", "feat"], None), ([self.head[:7], "feat"], None),
-            ([self.head, ""], None), ([self.head, " "], None), ([self.head, "feat "], None),
-            ([self.head, "feat"], self.root),
+            (["a" * 64, "feat"], None), ([self.head, ""], None), ([self.head, " "], None),
+            ([self.head, "feat "], None), ([self.head, "a..b"], None), ([self.head, "x~1"], None),
+            ([self.head, "refs/heads/d"], None), ([self.head, "feat"], self.root),
         ]
         for args, cwd in rows:
             with self.subTest(args=args, cwd=cwd):
                 r = self.repo.run(*args, cwd=cwd, env=outside)
                 self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertNotIn(b"Traceback", r.stderr)
+                self.assertNotIn(b"listed unchecked", r.stderr)
+        r = self.repo.run(self.head, "feat", cwd=self.root, env=outside)
+        self.assertIn(b"not a git repository", r.stderr)
 
 
 if __name__ == "__main__":

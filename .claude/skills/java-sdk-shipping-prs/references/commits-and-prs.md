@@ -194,7 +194,8 @@ reads.
   (dexpace/morphic#948); a helper split from its caller failed a whole-tree check on two trees
   (dexpace/morphic#1141).
 - **Probe.** `git worktree add --detach <dir> <commit>` for each commit, then
-  `./gradlew :<module>:check` there and, for a commit touching `.claude/skills`, Upkeep's checks, and
+  `./gradlew :<module>:check` there for each touched module and, for a commit touching
+  `.claude/skills`, Upkeep's checks, and
   `git diff <last commit>` in the working tree prints nothing.
 
 ## Edit a posted PR or issue body from its live copy

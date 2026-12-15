@@ -91,9 +91,9 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
 ## Build the review from a ref no other fetch replaces
 `review-head-in-own-ref`
 
-- **Rule.** Add the worktree from the PR's head fetched into a ref only your session names, or `$h`
-  where the setup lists unpushed commits, never from `FETCH_HEAD`, which another fetch replaces.
-  Before any merge its `HEAD` is the commit it was added from, and after the merges both
+- **Rule.** Add the worktree from the PR's head fetched into a ref only your session names, or the
+  commit `references/rounds.md#branch-held-elsewhere` lists, never from `FETCH_HEAD`, which another
+  fetch replaces. Before any merge its `HEAD` is the commit it was added from, and after the merges both
   `--is-ancestor` checks exit 0. "Already up to date" from both merges marks a wrong fetch only when
   the first check fails, as a head holding `main` prints it too.
 - **Why.** A worktree added at `FETCH_HEAD` after the PR's fetch held `main`'s head, so merging
