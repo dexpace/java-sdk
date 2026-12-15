@@ -36,14 +36,28 @@ it.
 
 - **Rule.** When a change renames, moves, deletes or replaces a function, type, table or mechanism,
   rewrite in the same change every KDoc, test name, `docs/` page, keep rule, service file and skill
-  that names the old symbol or describes the old mechanism. Grep the old token as a plain
-  substring, not a whole word, and a renamed term with its article ("a emitter").
+  that names the old symbol or describes the old mechanism, each found as
+  `references/sweep-every-site.md#old-name-grepped-as-a-substring` says.
 - **Why.** Comments pointed at deleted functions, removed receivers and replaced resolvers, sending
-  readers to code that no longer exists (dexpace/morphic#195, dexpace/morphic#834). KDoc still
-  names the recovery-aware `RetryStep` that #208 renamed `RetryRecovery` (#408).
-- **Probe.** For each name the diff removes, `git grep -nF '<old>'` over the whole final tree; each
-  hit outside the diff's own deletions is a finding. A design-stated move takes
+  readers to code that no longer exists (dexpace/morphic#195, dexpace/morphic#834).
+- **Probe.** For each name the diff removes, that rule's grep over the whole final tree leaves no
+  hit naming the removed declaration. A design-stated move takes
   `references/sweep-every-site.md#sweep-a-design-stated-move`.
+
+## Grep an old name as a substring, and read each hit for what it names
+`old-name-grepped-as-a-substring`
+
+- **Rule.** Grep each old name as a plain substring, `git grep -nF '<old>'`, not a whole word, so
+  a name embedding it matches, and a renamed term with its article ("a interceptor").
+  A hit counts only where it means the removed declaration: where a surviving symbol shares or
+  contains the old name, grep the qualified spelling (`step.retry.RetryStep`) too, and read the
+  prose around each hit.
+- **Why.** KDoc still names the recovery-aware `RetryStep` #208 renamed `RetryRecovery`, beside
+  the `http.pipeline.steps` one it kept (#408).
+- **Probe.** At `b88e042`, #208's merge, `git grep -n -F RetryStep b88e042 | wc -l` prints 259,
+  `-w` in place of `-F` prints 50, dropping each line naming it only inside another name, as
+  `RetryStepTest` or `DefaultRetryStep`, and
+  `git grep -n -F step.retry.RetryStep b88e042 | wc -l` prints 5.
 
 ## Sweep the spellings of a declaration a design document moves
 `sweep-a-design-stated-move`

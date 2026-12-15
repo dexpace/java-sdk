@@ -148,7 +148,7 @@ yourself. These rules are the ways that reading still lies.
   mutates, the test that killed it, the fixtures it reads nor what lies between them. Rerun the
   rest, and name each verdict's revision in the body. A set nobody kept has no verdicts
   (`references/mutation.md#rebuild-lost-plants`).
-- **Why.** A merge that changed no lowering left 79 plants at 100 to 170 s each, about 3.5 hours,
+- **Why.** A merge that changed no generated output left 79 plants at 100 to 170 s each, about 3.5 hours,
   where a diff left 23 (dexpace/morphic#1191, dexpace/morphic#1216). A diff of production files
   alone misses a merge removing the test that held a kill.
 - **Probe.** For each verdict carried over,
@@ -190,7 +190,7 @@ yourself. These rules are the ways that reading still lies.
   `if (<condition>) error("reached")` or a `raise`, and watch a test fail of it. A plant that never
   fires is no mutant, and its survival says nothing.
 - **Why.** A plant meant to break a parameter's content tested `kinds[i-1]`, where the parameter sat
-  at `kinds[i-2]`: it survived, and so did the same condition with a panic (dexpace/morphic#1538,
+  at `kinds[i-2]`: it survived, and so did the same condition with a crash (dexpace/morphic#1538,
   dexpace/morphic#1518 at `beb3aa08`).
 - **Probe.** Each survivor the report lists names the failing plant that fired at its condition.
 
@@ -202,7 +202,7 @@ yourself. These rules are the ways that reading still lies.
   orders where order could matter, and diff a build holding the mutant against a clean one. A
   mutant moving only a cost is observed.
 - **Why.** A guard's removal passed every test and was recorded as equivalent, while
-  `{allOf: [{format: int32}, {type: integer}]}` then lowered to `any` and the swapped order to
+  `{allOf: [{format: int32}, {type: integer}]}` then produced `any` and the swapped order
   `integer` (dexpace/morphic#1254, dexpace/morphic#1269). Another's changed no output and made
   validation quadratic (dexpace/morphic#2384).
 - **Probe.** Each equivalent the report lists states its reason, and names the inputs swept beside

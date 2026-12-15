@@ -38,7 +38,7 @@ execute, not to read, and to execute outside the case its author measured.
   rejected, is dropped, deadlocks, is unreachable, is order-independent) is backed by running that
   literal input, in both orders where order is claimed. Pin the observed value in a test where it
   can drift.
-- **Why.** `1XY` was said to lower to an undefined range and lowered to `1XX`, a "deadlock" was a
+- **Why.** `1XY` was said to map to an undefined range and mapped to `1XX`, a "deadlock" was a
   stack overflow, and an "unreachable" branch was reached through a merge key
   (dexpace/morphic#263, dexpace/morphic#229). Transport comments said header names were validated
   upstream until #140, and `ProxyOptions`' KDoc says `fromConfiguration` sets `bypassAllHosts`

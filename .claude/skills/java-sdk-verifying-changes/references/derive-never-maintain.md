@@ -6,10 +6,10 @@ two together both ways.
 ## Keep hand-maintained counts and issue states out of prose
 `no-maintained-counts-or-state-in-prose`
 
-- **Rule.** A comment or doc states no count of fields, cases, modules or rules, and no issue's
-  open or closed state, unless a command beside it derives the number or a revision pins it. Name
-  members or mechanisms instead, putting no count beside the list it counts. For a code-defined set,
-  state what decides membership, not a copy.
+- **Rule.** By `CLAUDE.md`'s "Derive counts; never maintain them", a comment or doc states no count
+  of fields, cases, modules or rules, nor an issue's state, unless a command beside it derives it or
+  a revision pins it. Name members or mechanisms instead, with no count beside the list. For a
+  code-defined set, state what decides membership, not a copy.
 - **Why.** Each such count went stale silently ("thirteen" internal packages when there were
   fourteen, "one of the two" policies after a third merged), and no test reads prose
   (dexpace/morphic#301, dexpace/morphic#119).
@@ -52,8 +52,8 @@ two together both ways.
   or referenced, never copied. The same sentence twice in one comment is also a defect.
 - **Why.** A README's language version and badge disagreed with the version file they copied, a
   hard-coded 100% badge could never go red, and duplicated rationales diverged between files
-  (dexpace/morphic#760, dexpace/morphic#324). At `941cb74`, `README.md` stated Kotlin 2.3.21 and
-  Gradle 9.3.1 beside the catalog's 2.4.0 and the wrapper's 9.5.0 (#337), and `sdk-example` and
-  `sdk-shrink-test` restated the group and version `gradle.properties` sets (#437).
+  (dexpace/morphic#760, dexpace/morphic#324), as `README.md`'s versions did here (`CLAUDE.md`,
+  "Derive counts; never maintain them"); `sdk-example` and `sdk-shrink-test` restated the group and
+  version `gradle.properties` sets (#437).
 - **Probe.** For each version, metric or rationale the diff adds, `git grep` the same fact elsewhere
   and replace the copy with a pointer.

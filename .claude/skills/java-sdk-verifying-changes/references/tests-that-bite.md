@@ -114,5 +114,5 @@ must hold so that the plant has something to redden.
 - **Why.** An unbounded `get()` under `runBlocking` hung until the runner's timeout (`f30f25f`); 2 s
   failsafes flaked under parallel builds until #103 raised them to 30 s in the async modules; a
   `Thread.sleep(50)` cancellation test became a latch (`977cf21`).
-- **Probe.** `git grep -lE '\.get\(2, TimeUnit\.SECONDS\)' -- 'sdk-*/src/test/**.kt'` lists five
+- **Probe.** At `941cb74`, `git grep -lE '\.get\(2, TimeUnit\.SECONDS\)' -- 'sdk-*/src/test/**.kt'` lists five
   files, none under `sdk-async-*`; `git ls-files '*junit-platform.properties'` prints nothing.
