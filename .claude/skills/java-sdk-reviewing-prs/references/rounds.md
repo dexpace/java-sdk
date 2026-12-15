@@ -12,8 +12,7 @@ Before any fetch: take the round's number from the rounds and heads kept in
 session reads. Where it runs a second round's angles itself, which must stay unanchored, it reads
 only each round's first line until they finish, and a delegated reader gets only what
 `references/readers.md#fresh-reader-for-the-second-round` allows. With no `origin`, or in a
-repository that must stay unwritten, take `references/rounds.md#review-without-origin`; find each
-checkout holding unpushed work on the PR (`references/rounds.md#branch-held-elsewhere`); and
+repository that must stay unwritten, take `references/rounds.md#review-without-origin`; and
 where the PR's stacked base has landed, as
 `gh pr view <base PR> -R dexpace/java-sdk --json state,mergedAt` shows while a `baseRefName` read
 before the retarget still names the deleted branch, take
@@ -22,21 +21,20 @@ Before the PR exists, as before a branch's first push, the setup is the second b
 `<base>` is the branch the PR will target, `<branch>` the branch, and `<N>` the number the push
 checklist in `java-sdk-shipping-prs` derives, the report's file renamed should the PR open under
 another. That round's fixes are committed on the branch in its own worktree and pushed from there,
-not from the detached setup. Where the PR is open and a checkout holds unpushed commits on it,
-under any branch name (`references/rounds.md#branch-held-elsewhere`), the worktree is added at that
-checkout's `HEAD`, the first `--is-ancestor` check still holding the fetched ref, and the gate cell
-stays unreached until a push gives that head a run (`references/rounds.md#ci-is-the-gate`).
+not from the detached setup. Where the PR is open and `references/rounds.md#branch-held-elsewhere`
+lists one checkout descending from the PR's head, the worktree is added at that checkout's `HEAD`,
+the first `--is-ancestor` check still holding the fetched ref, and the gate cell stays unreached
+until a push gives that head a run (`references/rounds.md#ci-is-the-gate`); where it lists more,
+or one that has diverged, the round asks the branch's owner whose work it reviews.
 
-Before the setup, list each checkout holding unpushed work on the PR
+Before any fetch, list each checkout holding unpushed work on the PR
 (`references/rounds.md#branch-held-elsewhere`); before the PR exists, `h` is the branch and `p` its
 head:
 
 ```bash
 h=$(gh pr view <N> -R dexpace/java-sdk --json headRefName --jq .headRefName)
-git fetch origin "+pull/<N>/head:refs/rv<session>/<N>" && p=$(git rev-parse refs/rv<session>/<N>) &&
-  git worktree list --porcelain | awk '/^worktree /{w=$2} /^HEAD /{s=$2} /^branch /{b=$2} /^$/{print w, s, b; b=""}' |
-  while read -r w s b; do ! git merge-base --is-ancestor "$s" "$p" &&
-    { git merge-base --is-ancestor "$p" "$s" || [ "$b" = "refs/heads/$h" ]; } && echo "$w"; done
+p=$(git ls-remote https://github.com/dexpace/java-sdk "refs/pull/<N>/head" | cut -f1)
+python3.14 .claude/skills/java-sdk-reviewing-prs/scripts/unpushed_work.py "$p" "$h"
 ```
 
 Each round reviews the tree as it will land, in a throwaway worktree
@@ -150,27 +148,20 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   it and switch to a commit holding the same blob, then `cmp` that file against the same file in a
   `-n` clone switched there.
 
-## Find each checkout holding unpushed work on the PR before the setup
+## Find each checkout holding unpushed work on the PR before any fetch
 `branch-held-elsewhere`
 
-- **Rule.** Before the setup, run the block this file gives for it, which lists each checkout
-  holding commits the fetched head `$p` lacks, on the PR's branch `$h` or descending from `$p`
-  under any name. Read the commits each holds before reviewing, ask who owns the branch before
-  pushing, and push by `references/rounds.md#remote-rechecked-before-push`.
+- **Rule.** Before any fetch, run the block this file gives for it: `scripts/unpushed_work.py`
+  lists each checkout holding commits the PR's head lacks, on its branch or descending from the
+  head under any name, and writes nothing, so it runs where the repository must stay unwritten.
+  Read the commits each holds before reviewing, and ask who owns the branch before pushing. A push
+  the remote refuses as no fast-forward means another landed meanwhile: fetch it and read its
+  commits, never forcing.
 - **Why.** A second worktree on dexpace/morphic#1269's branch held eight unpushed fixes the setup
-  never led to (dexpace/morphic#1269).
-- **Probe.** In a scratch repository, a worktree on `$h` behind `$p` with a commit of its own and one
-  on another branch descending from `$p` are listed; one at `$p` or behind it is not.
-
-## Recheck the PR's branch on the remote before each push
-`remote-rechecked-before-push`
-
-- **Rule.** Before each push of a review's fixes, run `git fetch origin <branch>`, then
-  `git merge-base --is-ancestor origin/<branch> HEAD`, which confirms nothing moved the remote
-  since the setup. The setup's fetch refreshes no `origin/<branch>`.
-- **Why.** Another checkout's owner can push meanwhile (dexpace/morphic#1269); in a clone the setup
-  built, the check failed with `Not a valid object name` until that fetch (#551).
-- **Probe.** In a `git clone -n` the setup used, the check exits 128 before the fetch and 0 after it.
+  never led to (dexpace/morphic#1269); a check by branch name alone missed work kept under another
+  (#551).
+- **Probe.** `python3.14 -m unittest discover -s .claude/skills/java-sdk-reviewing-prs/scripts`
+  passes a row for each checkout state, and a row fails with each condition removed.
 
 ## Read the gate from CI, and run locally only what CI cannot
 `ci-is-the-gate`

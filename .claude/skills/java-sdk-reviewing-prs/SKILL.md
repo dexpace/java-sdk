@@ -35,7 +35,8 @@ saying why.
 
 ## Rounds
 
-1. **Setup**: the merged tree in a throwaway worktree, as `references/rounds.md` opens.
+1. **Setup**: the merged tree in a throwaway worktree, as `references/rounds.md` opens, after
+   `scripts/unpushed_work.py` lists any unpushed work on the PR.
 2. **Gate**: CI's run (`references/rounds.md#ci-is-the-gate`).
 3. **Angles**: the whole change in rounds one and two
    (`references/rounds.md#first-round-finds-everything`), then what moved
