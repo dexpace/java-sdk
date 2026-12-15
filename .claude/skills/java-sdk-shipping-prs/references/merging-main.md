@@ -208,8 +208,9 @@ merge says nothing about it. These rules are the ways a merge loses one side.
 ## Confirm a merge commit has both parents
 `merge-commit-has-two-parents`
 
-- **Rule.** Merge with `git merge --no-commit --no-ff`, create any branch before merging, and check
-  the parents before pushing. Without `--no-commit` a merge that meets no conflict commits by
+- **Rule.** Merge with `git merge --no-commit --no-ff` where the merge is resolved or edited before
+  its commit, create any branch before merging, and check the parents before pushing; a review
+  setup's `--no-edit` merges commit at once, held by its ancestry checks. Without `--no-commit` a merge that meets no conflict commits by
   itself, so fixups committed after it under a merge message make a single-parent commit; creating
   or switching a branch mid-merge drops the merge state. While the commit is local, redo the merge.
 - **Why.** A branch created during a resolved but uncommitted merge recorded the merge with one

@@ -8,12 +8,12 @@ reads.
 
 - **Rule.** A limit left out of scope, a library limitation relied on, a known defect whose
   reproducer is removed, or a part of an issue declined is stated in a comment at the function or
-  call that has it, or in the skill rule prescribing it, naming its tracking issue
+  call that has it, or in the skill rule prescribing it, naming the issue filed for it
   (`references/commits-and-prs.md#limitation-searched-on-what-it-names`), and in the PR body, in the
   same commit (`CLAUDE.md`, "Commits & pull requests"). A partly addressed issue is referenced, not
   closed.
-- **Why.** A limitation recorded only in a PR body, commit or tracker was invisible to whoever next
-  edited that function (dexpace/morphic#239, dexpace/morphic#270). A
+- **Why.** A limitation recorded only in a PR body, commit or tracker was invisible to the function's
+  next editor (dexpace/morphic#239, dexpace/morphic#270). A
   skill rule named one of two gaps its PR body recorded (dexpace/morphic#1153).
 - **Probe.** Quote, from where the Rule places it, the sentence stating each limitation the body or
   commits state; an issue number alone is none.
@@ -97,12 +97,12 @@ reads.
 ## Open a pull request without labels
 `pr-takes-no-labels`
 
-- **Rule.** `gh pr create` takes no `--label`: labels are an issue's, set as `CLAUDE.md`'s "Filing
-  issues" says.
+- **Rule.** A PR an agent opens or updates takes no `--label`: labels are an issue's, set as
+  `CLAUDE.md`'s "Filing issues" says. A label the maintainer sets on a PR stays.
 - **Why.** A labelled pull request shows in the label listings issue triage reads, and with no rule
   saying otherwise, dexpace/morphic#1691 was opened with an issue's labels (dexpace/morphic#1693).
-- **Probe.** `gh pr list -R dexpace/java-sdk --state merged --limit 50 --json number,labels --jq '.[] | select(.labels | length > 0) | "\(.number) \(.labels | map(.name) | join(","))"'`
-  prints nothing.
+- **Probe.** `gh pr view <N> -R dexpace/java-sdk --json labels --jq '.labels | length'` prints 0
+  for a PR an agent opened; the maintainer labelled #550 themselves.
 
 ## Settle a PR's scope before its second review round
 `scope-settled-by-the-second-round`
@@ -135,17 +135,16 @@ reads.
 ## Check recorded decisions before changing code, pinning test controls or filing issues
 `follow-recorded-decisions`
 
-- **Rule.** Before changing or adding a line a decision may cover, search open and closed issues
-  for the file, symbol or construct, and follow the decision or state the departure in code and PR
-  body. Search too for each behaviour the PR's tests pin as correct or as a control, and read
+- **Rule.** Before changing or adding a line a decision may cover, search the tracker as
+  `CLAUDE.md`'s "A line you were forced onto" does, for the file, symbol or construct, and follow
+  the decision or state the departure in code and PR body. Search too for each behaviour the PR's tests pin as correct or as a control, and read
   `docs/product-spec.md` before filing an issue questioning one. A recorded blocking edge must not
   contradict why the item was split out.
 - **Why.** Changes settled questions issues had framed (dexpace/morphic#404, dexpace/morphic#379,
   dexpace/morphic#158); a pointer a closed issue had ruled out was written beside a component
   (dexpace/morphic#296, dexpace/morphic#107); a test pinned as a control what an open issue called
   a defect (dexpace/morphic#542, dexpace/morphic#534).
-- **Probe.** `gh issue list -R dexpace/java-sdk --state all --limit 1000 --search "<file, symbol or construct>"`;
-  the PR body cites each hit.
+- **Probe.** That search's hits, each cited in the PR body.
 
 ## Keep in the change a reversal its own new check forces
 `forced-reversal-stays-in-the-change`
@@ -197,20 +196,20 @@ reads.
   `./gradlew :<module>:check` there, and `git diff <last commit>` in the working tree prints
   nothing.
 
-## Edit a posted PR body from its live copy
-`edit-pr-body-from-live-copy`
+## Edit a posted PR or issue body from its live copy
+`edit-body-from-live-copy`
 
-- **Rule.** Build an edited body from the live one, not a local draft, after fetching the branch
-  to see who else works on it. Fetch it with
-  `gh pr view <N> -R dexpace/java-sdk --json body --template '{{.body}}'`, which adds no newline,
-  and apply it behind `references/commits-and-prs.md#send-only-what-the-fetch-produced` with
-  `gh api -X PATCH repos/dexpace/java-sdk/pulls/<N> -F body=@<file>`, not `--input`, which sends
-  the file as the request. Anchor a scripted edit on the text as written, line breaks included,
-  stopping when an anchor is absent.
+- **Rule.** Build an edited PR or issue body from the live one, not a draft, after fetching the
+  branch for other authors' work: fetch the body by
+  `gh pr view <N> -R dexpace/java-sdk --json body --template '{{.body}}'` (`gh issue view`), which
+  adds no newline, and send it, behind
+  `references/commits-and-prs.md#send-only-what-the-fetch-produced`, by
+  `gh api -X PATCH repos/dexpace/java-sdk/pulls/<N> -F body=@<file>` (`issues/<N>`), not `--input`,
+  which sends the file as the request. Anchor a scripted edit on the text as written, line breaks
+  included, an absent one stopping it.
 - **Why.** A body rebuilt from a stale draft erased another author's rewrite
-  (dexpace/morphic#1143), and `gh pr edit` applied a body and never exited (dexpace/morphic#724).
-  `--jq .body` appends a newline, so each edit added a blank line, and 26 gathered unnoticed
-  (dexpace/morphic#1143).
+  (dexpace/morphic#1143); `gh pr edit` applied a body, never exiting (dexpace/morphic#724).
+  `--jq .body` appends a newline, so 26 blank lines gathered, one per edit (dexpace/morphic#1143).
 - **Probe.** Fetch it back the same way and `cmp` it with the file sent.
 
 ## State the head in a PR body, and each round's fixes in its commits
@@ -275,10 +274,11 @@ reads.
 `read-a-ci-jobs-log`
 
 - **Rule.** Read a job's log with `gh run view <run> -R dexpace/java-sdk --log --job <job>`, the
-  job's id from `gh run view <run> -R dexpace/java-sdk --json jobs`, and check the size of what a
-  redirect wrote: the REST read, `gh api repos/dexpace/java-sdk/actions/jobs/<job>/logs`, exits 1
-  and writes nothing without `--allow-escape-sequences`, so a count over its file reads as a real
-  zero. While the run goes on, only that read, with the flag, returns a finished job's log.
+  job's id from `gh run view <run> -R dexpace/java-sdk --json jobs`. Mid-run, only the REST read
+  returns a finished job's log:
+  `gh api <path> > f || gh api --allow-escape-sequences <path> > f; test -s f`, `<path>` being
+  `repos/dexpace/java-sdk/actions/jobs/<job>/logs`, as some `gh` versions need the flag and gh
+  2.89.0 refuses it. An empty file is no count of zero.
 - **Why.** A review reading statement counts and `(cached)` lines found no rule naming the command,
   and the obvious one wrote 0 bytes to its file; mid-run, `gh run view` refused a finished job's
   log (dexpace/morphic#1602).

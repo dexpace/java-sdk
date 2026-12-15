@@ -51,7 +51,7 @@ grep -niE "${pat:?}" "$o"; grep -nE "${cs:?}" "$o"
 (`gh pr view N --repo=dexpace/java-sdk --json title,body --jq '.title, .body'`).
 
 With every hit fixed or justified, push behind touched modules' `ktlintCheck`, `detekt` and
-`apiCheck` (all modules' for a build file), Upkeep's checks
+`apiCheck` (all modules' for a shared build file), Upkeep's checks
 (`.claude/skills/java-sdk-curating-skills/SKILL.md`) and the subject check
 (`references/commits-and-prs.md#pushed-subject-is-disclosed`), each gating by exit status.
 `<title>` serves until the PR opens.
@@ -60,7 +60,7 @@ With every hit fixed or justified, push behind touched modules' `ktlintCheck`, `
 t=$(gh pr view N --repo=dexpace/java-sdk --json title --jq .title 2>/dev/null) || t="<title>"
 h=$(gh pr view N --repo=dexpace/java-sdk --json headRefName --jq .headRefName 2>/dev/null) || h=$(git branch --show-current)
 git diff --name-only "origin/<base>"...HEAD | while read -r p; do case $p in
-  sdk-*/*) m=${p%%/*}; echo ":${m}:ktlintCheck :${m}:detekt"
+  sdk-*/*) m=${p%%/*}; [ -d "$m" ] || continue; echo ":${m}:ktlintCheck :${m}:detekt"
     grep -q "ignoredProjects += \"${m}\"" build.gradle.kts || echo ":${m}:apiCheck";;
   *.gradle.kts|gradle*|build-logic/*|config/*|.editorconfig) echo ktlintCheck detekt apiCheck;;
 esac; done | sort -u | xargs -r ./gradlew &&
@@ -84,7 +84,7 @@ Merge a stacked branch's base, then `origin/main`, measuring a side branch first
 The body states the head (`references/commits-and-prs.md#body-states-the-head`); no labels
 (`references/commits-and-prs.md#pr-takes-no-labels`). Execute behavioural claims on the final tree
 (`.claude/skills/java-sdk-verifying-changes/references/claims.md#pr-claims-match-evidence`), and edit
-from the live copy (`references/commits-and-prs.md#edit-pr-body-from-live-copy`).
+from the live copy (`references/commits-and-prs.md#edit-body-from-live-copy`).
 
 ## References
 

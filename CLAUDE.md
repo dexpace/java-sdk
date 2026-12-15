@@ -25,16 +25,17 @@ scripts for the upstream issue and re-enable conditions. It runs everywhere else
 
 `check` (so a plain `./gradlew build`) also runs the R8 shrink-survival guard in the test-only
 `sdk-shrink-test` module. That step **requires a JDK 11 toolchain** (Gradle auto-provisions one if absent)
-and network access to **Google's Maven repo** to fetch `com.android.tools:r8`. An offline build, or one
-that cannot provision JDK 11, will fail on `:sdk-shrink-test:r8Run`; scope the build (e.g. build specific
-modules) to skip it. See that module's `build.gradle.kts` for the pipeline.
+and network access to **Google's Maven repo** to fetch `com.android.tools:r8`. An offline build fails on
+`:sdk-shrink-test:r8Run`; `./gradlew build -x :sdk-shrink-test:r8Run` skips it and keeps the root
+`:koverVerify`. One that cannot provision JDK 11 also fails on `sdk-transport-jdkhttp`; build the Java 8
+modules alone (e.g. `./gradlew :sdk-core:build`). See `sdk-shrink-test`'s `build.gradle.kts` for the pipeline.
 
 ## Repository Layout
 
-Eleven Gradle modules (see `settings.gradle.kts`). `gradle/libs.versions.toml` is the single source of
-truth for dependency and plugin versions. Group `org.dexpace`, version `0.0.1-alpha.1`. (Two are
-unpublished and not listed below: `sdk-shrink-test`, a test-only R8 shrink-survival guard, and
-`sdk-example`, a runnable end-to-end usage sample.)
+The Gradle modules are the `include(...)` lines of `settings.gradle.kts`. `gradle/libs.versions.toml` is the
+single source of truth for dependency and plugin versions, and `gradle.properties` for the group and version.
+Unpublished and not listed below: `sdk-shrink-test`, a test-only R8 shrink-survival guard, and
+`sdk-example`, a runnable end-to-end usage sample.
 
 | Module | Purpose | JVM target |
 |---|---|---|
@@ -208,8 +209,9 @@ Layered, from the bottom up:
   - **A line you were forced onto may already have a decision recorded.** When a change makes an unrelated
     line fail to compile or fail a new check, search the tracker for it, closed issues included, before
     choosing — `gh issue list -R dexpace/java-sdk --state all --limit 1000 --search "<file or symbol>"`.
-    Follow the recorded reasoning or say why you are departing from it, but do not settle a recorded
-    decision as a side effect of something else.
+    Follow the recorded reasoning or say why you are departing from it, but do not settle an open decision
+    as a side effect of something else; a reversal the change's own new check forces stays in the change
+    (`.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#forced-reversal-stays-in-the-change`).
 - **Verify by executing.** These rules are all one mistake: *asking a question whose answer the thing under
   test already controls.* Reading the code, reading the test, regenerating a snapshot, running one
   interleaving — none of these can disagree with you. Disagreement has to enter from outside: a planted
@@ -259,7 +261,7 @@ Layered, from the bottom up:
 
   ```bash
   git log --format='%s' origin/main | grep -E '\(#[0-9]+\)$' |
-    grep -vE '^(feat|fix|refactor|docs|test|build|chore|ci|perf)(\(.+\))?!?: '
+    grep -vE '^(feat|fix|refactor|docs|test|build|chore|ci|perf)(\([^()]+\))?!?: [^ ]'
   ```
 
 - **Budget the appended number inside the 72-char cap.** GitHub appends ` (#N)` to the squashed subject

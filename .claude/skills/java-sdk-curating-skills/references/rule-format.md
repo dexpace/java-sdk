@@ -12,8 +12,8 @@ is pinned by an issue, a merged PR or a revision
 (`references/rule-format.md#pin-a-revision-where-it-stays`), never by a claim resting on an open
 PR's moving head. A Why may name an open PR as its evidence's source when the pin is durable; the
 PR adding the citation is such a pin, merged by the time the citation lands.
-`gh pr view <N> --json state --jq .state` prints a cited PR's `OPEN`, `CLOSED` or `MERGED`; for
-one cited as dexpace/morphic#N, give `https://github.com/dexpace/morphic/pull/<N>` for `<N>`. Cite
+`gh pr view <N> -R dexpace/java-sdk --json state --jq .state` prints a cited PR's `OPEN`, `CLOSED`
+or `MERGED`; for one cited as dexpace/morphic#N, `gh pr view <N> -R dexpace/morphic` does. Cite
 a rule as `references/<file>.md#<key>`, from another skill by its full path.
 
 ## Pin a revision to `main` or to the PR whose head holds it
