@@ -112,11 +112,11 @@ The matrix is each claim class with the members checked, and each closed issue w
 `cut-against-mains-words`
 
 - **Rule.** Where the change shortens or rewords a rule or a `SKILL.md` read-through, as a word cap
-  forces, read `git diff --word-diff "$main"...<head> -- '.claude/skills/*.md'` and place each
+  forces, read `git diff --word-diff "$b"...<head> -- '.claude/skills/*.md'` and place each
   removed span: carried into the head's text, or a change of meaning the PR states and wants. A
   span that is neither is a condition the cut dropped.
 - **Why.** On dexpace/morphic#1619, a cut fitting a mutation rule within 150 words dropped "a
-  timeout" from the runs giving no verdict, so a new panic clause read a timeout's expiry as a
+  timeout" from the runs giving no verdict, so a new clause on crashes read a timeout's expiry as a
   kill. Rounds reading cut lines beside the rules they cite passed it, and the word diff against
   `main` showed it (dexpace/morphic#1619).
 - **Probe.** The report lists each removed span beside where it went, or the stated change it
@@ -231,7 +231,7 @@ The matrix is each claim class with the members checked, and each closed issue w
 - **Why.** dexpace/morphic#1996 added three helpers and dexpace/morphic#2083 recorded them without
   a blocker; dexpace/morphic#2132 removed one, replaced another with an extracted one and named
   dexpace/morphic#2133 as the third's blocker (dexpace/morphic#2281).
-- **Probe.** Inspect `git diff "$main"...HEAD` for added helpers mirroring another layer's
+- **Probe.** Inspect `git diff "$b"...HEAD` for added helpers mirroring another layer's
   decision, each beside the body's blocker.
 
 ## A gate sentence at a head with no CI run is unverified

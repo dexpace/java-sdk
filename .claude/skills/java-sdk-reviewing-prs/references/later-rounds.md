@@ -3,8 +3,9 @@
 What a round reads from the third on, when it questions earlier fix text
 (`references/later-rounds.md#question-the-fixed-text-first`), narrows to fixes, widens on a miss,
 or settles a repeat mechanism (`references/later-rounds.md#mechanism-found-twice-gets-a-sweep`),
-each from the reports `references/later-rounds.md#keep-each-rounds-report` keeps.
-`references/rounds.md` says how a round runs and when the loop ends.
+each from the reports `references/later-rounds.md#keep-each-rounds-report` keeps, and when the
+main session compacts between rounds. `references/rounds.md` says how a round runs and when the
+loop ends.
 
 ## Keep each round's report where the next round reads it
 `keep-each-rounds-report`
@@ -21,14 +22,29 @@ each from the reports `references/later-rounds.md#keep-each-rounds-report` keeps
 - **Probe.** The file's last `Round` line names the round before, its `merged` commit one
   `git cat-file -t` finds.
 
+## Compact the main session only at a clean round boundary
+`compact-at-a-round-boundary`
+
+- **Rule.** Compact the main session, or ask whoever drives it to, at a clean round boundary, before
+  its window's limit compacts it wherever it is, and never mid-fix or mid-disproof. A clean
+  boundary has the fixes pushed, the body updated, the next reader dispatched and the round's state
+  written to the file `references/later-rounds.md#keep-each-rounds-report` names. After compacting,
+  treat the summary as unverified, re-reading the round's report, the PR body and the saved state
+  before acting on it.
+- **Why.** dexpace/morphic#1532's main session reached 962k tokens before compacting on its own,
+  and its summary carried two wrong figures forward as settled, the open PRs sharing a file and a
+  token count doubled by counting transcript records, with no sign either was unchecked
+  (dexpace/morphic#1532, dexpace/morphic#1542).
+- **Probe.** The first calls after a compaction read those three.
+
 ## Read what moved, from the third round on
 `later-rounds-read-what-moved`
 
 - **Rule.** From the third round, short of `references/later-rounds.md#nit-round-checks-its-fixes`,
   readers run every angle over each file both `git diff --name-only <merged> HEAD` and
-  `git diff --name-only "$b"...<head>` list, `<merged>` the round before's commit and
+  `git diff --name-only "$b"...<head>` list, `<merged>` the round before's commit,
   `<head>` the PR's unmerged head, and each line citing a rule changed there
-  (`git grep -n '#<key>'`); over each fix since, wording included, read by
+  (`git grep -n -F '#<key>'`); over each fix since, wording included, read by
   `references/rounds.md#deep-and-broad`; over each unreached or reopened cell, named without
   findings; and over the PR body, not the whole change
   (`references/later-rounds.md#missed-cell-widens-the-round`).

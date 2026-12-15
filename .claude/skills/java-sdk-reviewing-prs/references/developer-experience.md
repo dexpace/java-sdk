@@ -40,7 +40,7 @@ finding breaks.
   dexpace/morphic#1073, 22 in dexpace/morphic#1099. A cross-package move broke comments in files it
   never touched (dexpace/morphic#1104). A move of a function and a variable into a package left its
   doc saying it holds only constants (dexpace/morphic#1540).
-- **Probe.** `git diff --name-only --diff-filter=AMR "$main"...HEAD -- '*.kt'` names each file
+- **Probe.** `git diff --name-only --diff-filter=AMR "$b"...HEAD -- '*.kt'` names each file
   that gained code, a move included; read its types' KDoc and its package's row.
 
 ## A move keeps what the old place's visibility enforced
@@ -55,7 +55,7 @@ finding breaks.
   saying a caller writes it only through one function; a write skipping it, and a fresh read set
   per operation, passed every test until a review planted past the defects the PR listed
   (dexpace/morphic#1651).
-- **Probe.** `git diff "$main"...HEAD | grep -nE '^-[[:space:]]*(//|\*).*(only through|private|internal|cannot)'`
+- **Probe.** `git diff "$b"...HEAD | grep -nE '^-[[:space:]]*(//|\*).*(only through|private|internal|cannot)'`
   lists the deleted comments, each beside its plant.
 
 ## Moved prose leans on what stayed behind

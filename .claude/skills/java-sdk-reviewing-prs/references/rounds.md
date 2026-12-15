@@ -5,7 +5,7 @@ on, how a finding is ranked, a fix designed and checked, and what is posted. The
 say what a round attacks, and `references/readers.md` who reads it. The rules are read from `main`
 at the commit the setup below pins, by `git show "$main":<path>` or
 `git archive "$main" .claude/skills | tar -x -C <dir>`, whatever the head holds, unless the change
-under review edits them, when its copy is what is reviewed.
+under review edits them or `main` lacks the skill, when the head's copy is what is reviewed.
 
 Before any fetch: take the round's number from the rounds and heads kept in
 `"$(git rev-parse --path-format=absolute --git-common-dir)/java-sdk-review/<N>.md"`, which the main
@@ -18,9 +18,11 @@ where the PR's stacked base has landed, as
 `gh pr view <base PR> -R dexpace/java-sdk --json state,mergedAt` shows while a `baseRefName` read
 before the retarget still names the deleted branch, take
 `.claude/skills/java-sdk-shipping-prs/references/merging-main.md#merge-a-landed-bases-final-head`.
-Before the PR exists, as before a branch's first push, the base is the branch it will target, `$h`
-the branch, the worktree is added at the branch's head, and `<N>` is the number the push checklist
-in `java-sdk-shipping-prs` derives. Where the PR is open and
+Before the PR exists, as before a branch's first push, the setup is the second block below:
+`<base>` is the branch the PR will target, `<branch>` the branch, and `<N>` the number the push
+checklist in `java-sdk-shipping-prs` derives, the report's file renamed should the PR open under
+another. That round's fixes are committed on the branch in its own worktree and pushed from there,
+not from the detached setup. Where the PR is open and
 `git show-ref -q --verify "refs/heads/$h" && git log --oneline "refs/rv<session>/<N>..$h"` lists
 commits after the fetch, the worktree is added at `$h`, the first `--is-ancestor` check still
 holding the fetched ref, and the gate cell stays unreached until a push gives that head a run
@@ -38,6 +40,18 @@ git fetch origin main "$base" "+pull/<N>/head:refs/rv<session>/<N>" &&
   git merge --no-edit -m "Merge branch '$base' into $h" "$b" &&
   git merge --no-edit -m "Merge branch 'main' into $h" "$main" &&
   git merge-base --is-ancestor refs/rv<session>/<N> HEAD && git merge-base --is-ancestor "$main" HEAD
+```
+
+Before the PR exists:
+
+```bash
+base=<base> h=<branch>
+git fetch origin main "$base" &&
+  main=$(git rev-parse origin/main) && b=$(git rev-parse "origin/$base") && head=$(git rev-parse "$h") &&
+  git worktree add --detach <dir> "$head" && cd <dir> &&
+  git merge --no-edit -m "Merge branch '$base' into $h" "$b" &&
+  git merge --no-edit -m "Merge branch 'main' into $h" "$main" &&
+  git merge-base --is-ancestor "$head" HEAD && git merge-base --is-ancestor "$main" HEAD
 ```
 
 Each merge is titled for the PR's branch, as the round's fixes push it there
@@ -83,17 +97,17 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
 `pin-main-for-the-round`
 
 - **Rule.** A remote-tracking ref, as `refs/remotes/origin/main`, is one across a repository's
-  worktrees, so another session's fetch moves it and its deletion fails a read. The setup pins what
-  it fetched, `main` as `$main` and the base as `$b`, which every later read of the round takes and
-  the report's first line names. Where other sessions share the repository and a tool reads
+  worktrees, so another session's fetch moves it and its deletion fails a read. The setup pins
+  `main` as `$main` and the base as `$b`, which every later read of the round takes and the
+  report's first line names. Where other sessions share the repository and a tool reads
   `origin/main` itself, as `subjects.py` does, review in the clone
   `references/rounds.md#review-without-origin` makes.
 - **Why.** A fetch in one worktree of a clone moved `origin/main` in another, and a deletion there
-  failed its merge, as it did a setup's merge of `origin/$base` with `main` the base
-  (dexpace/morphic#1590); `subjects.py` exits 2 on `main` under another name
-  (dexpace/morphic#1403).
-- **Probe.** After the setup's fetch, delete `refs/remotes/origin/main` from a second worktree: its
-  merges and checks still exit 0.
+  failed a setup's merge of `origin/$base` with `main` the base (dexpace/morphic#1590);
+  `subjects.py` exits 2 on `main` under another name (dexpace/morphic#1403).
+- **Probe.** In a clone `references/rounds.md#clone-with-no-checkout` makes, run the setup, delete
+  `refs/remotes/origin/main` from a second worktree, and rerun its merges and checks on `$main`:
+  each exits 0.
 
 ## Review with no `origin`, or in a repository you must not write to
 `review-without-origin`
@@ -142,13 +156,13 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
 `ci-is-the-gate`
 
 - **Rule.** The gate is `.github/workflows/ci.yml`'s `build` job, read at its commit by
-  `references/rounds.md#gate-run-needs-a-full-sha`. Never rerun it, a module's suite included, nor
-  re-check by eye what it enforces. For a head behind `main`, list `main`'s commits
-  touching its files (`references/rounds.md#recheck-reads-mains-added-lines`), run
-  `./gradlew testClasses` on the merged tree, and name merging `main` next. Locally, run only what
-  CI cannot: probes, plants, differentials, measurements, the skills lint and the scripts' tests.
-  Report a running gate, never wait on it; a conflicting PR or an unpushed commit has none, its cell
-  unreached (`references/claims-and-process.md#gate-claim-without-a-run`). Read job logs by
+  `references/rounds.md#gate-run-needs-a-full-sha`. Never rerun it whole, nor re-check by eye what
+  it enforces. For a head behind `main`, list `main`'s commits touching its files
+  (`references/rounds.md#recheck-against-final-tree`), run `./gradlew testClasses` on the merged
+  tree, and name merging `main` next. Locally, run only what CI cannot: probes, one module's tests
+  among them (`references/claims-and-process.md#gate-claim-without-a-run`), plants, differentials,
+  measurements, the skills lint and the scripts' tests. Report a running gate, never wait on it; a
+  conflicting PR or unpushed commit has none, its cell unreached. Read job logs by
   `.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#read-a-ci-jobs-log`.
 - **Why.** A local gate run on dexpace/morphic#1278's merged tree failed on a stale linter, then
   stalled in coverage (dexpace/morphic#1286); a conflicting PR's empty check list read as pending
@@ -175,7 +189,7 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
 
 - **Rule.** Each decision a review makes or accepts (a finding, its rank, a cell settled by a
   reason, a fix, a design) rests on two pieces of evidence: the text of the vision it serves (a
-  requirement in `docs/product-spec.md`, `CLAUDE.md`, `docs/architecture.md`, the tracker's plan)
+  requirement in `docs/product-spec.md`, `CLAUDE.md`, `docs/architecture.md`, a tracking issue's plan)
   and a run showing it holds in practice (a probe, a test, a measurement). Measure each premise, and
   check a fact where it happens, not where it is configured (`CLAUDE.md`, "Verify by executing");
   what lacks either is a `question:`.
@@ -218,9 +232,10 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
 - **Rule.** A deliberate oddity, such as a policy or a choice resting on an open issue, is a finding
   unless a comment at its line says so, or, for a lint finding, its exclusion in `config/detekt.yml`
   carries its reason beside it, as `LargeClass`'s does. A decision recorded only in the tracker, a
-  PR body or a commit excuses nothing, as the next reader reaches the code first.
-- **Why.** A limitation recorded only in a PR body, a commit or the tracker was invisible to
-  whoever next edited the function (dexpace/morphic#239, dexpace/morphic#270).
+  PR body or a commit excuses nothing
+  (`.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#limitation-stated-where-it-lives`).
+- **Why.** As that rule records, a limitation kept only off the code went unseen by whoever next
+  edited it (dexpace/morphic#239, dexpace/morphic#270).
 - **Probe.** For each oddity cleared, quote the comment at its line.
 
 ## Rank a finding by what was shown
@@ -286,12 +301,16 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   its own diff can affect, Developer experience included, sweep its mechanism, and reread what it
   adds as unreviewed
   (`.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#reread-prose-after-a-redesign`).
-  Push a round's fixes once, after `references/rounds.md#author-pass-before-hand-off`, by the push
-  checklist from the detached setup, then rerun the setup.
-- **Why.** dexpace/morphic#1143's later rounds found defects its own fixes had added, such as a
-  command failing from the root. dexpace/morphic#1233's author applied a posted redesign verbatim,
-  and a later round found five nits in it (dexpace/morphic#1411).
-- **Probe.** Before pushing or posting, apply the fixes in a throwaway worktree and read
+  Push a round's fixes on an open PR once, after `references/rounds.md#author-pass-before-hand-off`,
+  by the push checklist from the detached setup, with its merges, which CI's `build` job holds
+  (`.claude/skills/java-sdk-shipping-prs/references/merging-main.md#merge-main-first`); from the
+  base's merge alone where the base conflicts with `main`
+  (`.claude/skills/java-sdk-shipping-prs/references/merging-main.md#merge-the-base-first`). Then
+  rerun Setup.
+- **Why.** dexpace/morphic#1143's later rounds found defects its own fixes had added, as a command
+  failing from the root; dexpace/morphic#1233's author applied a posted redesign verbatim, in which
+  a later round found five nits (dexpace/morphic#1411).
+- **Probe.** Before pushing or posting, apply the fixes in a throwaway worktree, reading
   `git diff <round's base>..HEAD` with those angles.
 
 ## Recheck what a round's fixes can move before the next hand-off
@@ -310,41 +329,25 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   commits: a rewritten test passed a mutant stopping a scan at a file's first citing line,
   and the body counted 14 open PRs sharing a file, not six. Trial merges rerun after a fix found a
   conflict it gave an open PR (dexpace/morphic#1532).
-- **Probe.** The round's saved state (`references/rounds.md#compact-at-a-round-boundary`), never the
-  reader's brief, lists each plant rerun with its verdict, each body number with its command, and
+- **Probe.** The round's saved state (`references/later-rounds.md#compact-at-a-round-boundary`),
+  never the reader's brief, lists each plant rerun with its verdict, each body number with its command, and
   each trial merge's commit.
-
-## Compact the main session only at a clean round boundary
-`compact-at-a-round-boundary`
-
-- **Rule.** Compact the main session, or ask whoever drives it to, at a clean round boundary, before
-  its window's limit compacts it wherever it is, and never mid-fix or mid-disproof. A clean
-  boundary has the fixes pushed, the body updated, the next reader dispatched and the round's state
-  written to the file `references/later-rounds.md#keep-each-rounds-report` names. After compacting,
-  treat the summary as unverified, re-reading the round's report, the PR body and the saved state
-  before acting on it.
-- **Why.** dexpace/morphic#1532's main session reached 962k tokens before compacting on its own,
-  and its summary carried two wrong figures forward as settled, the open PRs sharing a file and a
-  token count doubled by counting transcript records, with no sign either was unchecked
-  (dexpace/morphic#1532, dexpace/morphic#1542).
-- **Probe.** The first calls after a compaction read those three.
 
 ## Recheck the merged tree after fixes land or `main` or the base merges in
 `recheck-against-final-tree`
 
 - **Rule.** After review fixes land, short of
-  `references/later-rounds.md#nit-round-checks-its-fixes`, or `main` or the base is merged in,
-  review the tree as it will merge: rerun every probe the body or comments cite and every sweep the
-  branch relies on, re-diff `main`'s changes to touched files
-  (`references/rounds.md#recheck-reads-mains-added-lines`), and look for helpers `main` renamed,
-  features interacting across both sides, and normative text `main` moved.
+  `references/later-rounds.md#nit-round-checks-its-fixes`, or `main` or the base merges in, review
+  the tree as it will merge: rerun each probe the body or comments cite and each sweep the branch
+  needs, re-diff `main`'s changes to touched files, grep its added lines for a meaning
+  the branch changes (`references/rounds.md#recheck-reads-mains-added-lines`), and look for helpers
+  `main` renamed, features meeting across sides, and normative text `main` moved.
 - **Why.** Merges dropped `main`'s wider change in a conflict, left comments asserting behaviour
-  `main` changed, and left PR bodies stating facts a later commit falsified (dexpace/morphic#837,
-  dexpace/morphic#382); a merge base read after the merge was `main` itself
+  `main` changed, and bodies stating facts a later commit falsified (dexpace/morphic#837,
+  dexpace/morphic#382); a merge base read after the merge was `main`
   (dexpace/morphic#1613).
 - **Probe.** `git diff "$(git merge-base <merge>^1 "$main")" "$main" -- <files the branch touches>`,
-  `<merge>` the merge of `main`: each hunk survives; rerun each command the body quotes, diffing its
-  output.
+  `<merge>` the merge of `main`: each hunk survives; each command the body quotes, rerun, matches.
 
 ## Grep main's added lines for a changed meaning
 `recheck-reads-mains-added-lines`

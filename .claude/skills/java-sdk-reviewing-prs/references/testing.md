@@ -97,8 +97,9 @@ function-by-class cells and the mutants planted, killed and judged equivalent, e
   For any guard whose revert or mutant survives, ask whether removing it changes an outcome, the
   reader it falls through to included. Where one changes, even in the function's result before a
   later stage masks it, keep the guard, pinned directly. Where none can, a second reader already
-  makes the check: delete the guard, bar one `references/testing.md#guard-no-input-observes` keeps,
-  and let a test reaching the branch fail if that reader changes.
+  makes the check: delete the guard as
+  `.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md#unreachable-branch-deleted-not-covered`
+  says, and let a test reaching the branch fail if that reader changes.
 - **Why.** A choke point covered five survivors and a function's own grammar one
   (dexpace/morphic#1066, dexpace/morphic#1140). A null check before a null-safe getter had nothing
   to pin, while the same check beside it kept a test from crashing (dexpace/morphic#742,
@@ -143,6 +144,8 @@ function-by-class cells and the mutants planted, killed and judged equivalent, e
   and `@SuppressWarnings`: the rule's id, `all`, `All`, `ALL`, its rule set, `<RuleSet>.<Rule>`,
   `<RuleSet>:<Rule>`, each alias, each after a `detekt.` or `detekt:` prefix, any case, quoted or in
   a raw string, in any argument, on each enclosing annotated element and the file. Plant each on a
-  breach in a module detekt runs on (`CLAUDE.md`'s "Build & Run" names those it skips), beside one
+  breach in a module detekt runs on
+  (`.claude/skills/java-sdk-checking-style/references/departures.md#detekt-skipped-modules-reviewed`
+  names those it skips), beside one
   bare breach: `./gradlew :<module>:detekt` reports only the bare one, and the new check refuses
   every plant.

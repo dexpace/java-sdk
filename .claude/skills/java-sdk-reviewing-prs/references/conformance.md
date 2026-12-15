@@ -13,9 +13,11 @@ and meets each external text the requirement names. It loads `java-sdk-verifying
    contradiction or decision decides that requirement's cell.
 3. Run each requirement's *Conformance:* clause on the head and on `$main`, as a probe or a scratch
    test, over every case its text names: each method, status, header spelling, body kind, sync and
-   async path, and transport it covers. A **MUST** that fails is an `issue:`; a **SHOULD** the
-   change departs from is one unless the departure is deliberate and documented where the next
-   reader reaches it.
+   async path, and transport it covers. A **MUST** the head fails where `$main` passes, or that the
+   change exposes, is an `issue:`; one failing alike on `$main` outside the change's mechanism is
+   filed or cited to its open issue (`references/rounds.md#rank-by-what-was-shown`). A **SHOULD**
+   the change departs from is an `issue:` unless the departure is deliberate and documented where
+   the next reader reaches it.
 4. Where a requirement defers to an external text, read the section it names and probe the cases
    that text adds: each spelling it allows (case, whitespace, quoting, an empty or repeated value)
    and each it forbids.

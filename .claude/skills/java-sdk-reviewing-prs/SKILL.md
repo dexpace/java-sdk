@@ -16,7 +16,7 @@ Post nothing unless asked, then by `references/rounds.md#posted-findings`.
 
 | Angle | Attacks | Loads |
 |---|---|---|
-| `references/correctness.md` | each altered result, against a consumer's due result and `main` | `java-sdk-verifying-changes` |
+| `references/correctness.md` | each altered result, against a consumer's due result and `main` | `java-sdk-verifying-changes`; `java-sdk-curating-skills` for `.claude/skills` |
 | `references/conformance.md` | each touched behaviour, against its `docs/product-spec.md` requirements by ID and the external texts they cite | `java-sdk-verifying-changes` |
 | `references/concurrency.md` | shared state, locks, interrupts, cancellation both ways, ordering | `java-sdk-designing-code`, `java-sdk-verifying-changes` |
 | `references/robustness.md` | each limit, resource and foreign call with hostile input, and credential hygiene | `java-sdk-designing-code` |
@@ -41,7 +41,8 @@ saying why.
    (`references/rounds.md#first-round-finds-everything`), then what moved
    (`references/later-rounds.md#later-rounds-read-what-moved`,
    `references/later-rounds.md#nit-round-checks-its-fixes`).
-4. **Posted reviews**: after round one's angles (`references/rounds.md#read-standing-reviews`).
+4. **Posted reviews**: after each round's angles, from the first on an open PR
+   (`references/rounds.md#read-standing-reviews`).
 5. **Fixes** (its own PR, or asked): design each first (`references/rounds.md#design-the-fix-first`)
    and review it before it leaves (`references/rounds.md#review-own-fixes`).
 6. **Next round**: from Setup when branch, base, `origin/main` or PR body moves

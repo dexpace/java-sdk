@@ -45,17 +45,18 @@ skill rule it adds, moves or rewords, with what routes to it.
 `renamed-names-leave-no-trace`
 
 - **Rule.** Build the rename map from the code with git's word diff,
-  `git diff --word-diff --word-diff-regex='[A-Za-z_][A-Za-z0-9_]*' "$main"...HEAD -- '*.kt'`,
+  `git diff --word-diff --word-diff-regex='[A-Za-z_][A-Za-z0-9_]*' "$b"...HEAD -- '*.kt'`,
   which prints a renamed identifier as `[-old-]{+new+}` and a deleted one as `[-old-]`, properties,
-  methods and locals included, where a grep for deleted declarations lists only those. Run
-  `git grep -nw` for each old name across comments, documents and test names; search single
-  English words per directory where they no longer name an identifier. Also apply
-  `references/consistency.md#pattern-rename-rewrites-prose`.
+  methods and locals included, where a grep for deleted declarations lists only those. Sweep each
+  old name across comments, documents and test names as
+  `.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md#sweep-old-name-after-rename-or-delete`
+  greps it; search single English words per directory where they no longer name an identifier.
+  Also apply `references/consistency.md#pattern-rename-rewrites-prose`.
 - **Why.** dexpace/morphic#1725 left an old name in an untouched file (dexpace/morphic#1727);
   dexpace/morphic#2130 left one across 85 lines in 49 files and 22 test names while a grep for
   deleted declarations matched nothing (dexpace/morphic#2146).
-- **Probe.** The word diff over the change prints each renamed identifier, and `git grep -nw <old>`
-  prints no line still naming one.
+- **Probe.** The word diff over the change prints each renamed identifier, and that rule's grep
+  leaves no hit naming one.
 
 ## Check pattern renames in comments and wording sweeps in identifiers
 `pattern-rename-rewrites-prose`
