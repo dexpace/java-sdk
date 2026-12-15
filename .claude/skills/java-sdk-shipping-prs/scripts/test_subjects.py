@@ -45,6 +45,7 @@ class CheckTest(unittest.TestCase):
             "wip fix: things": form,
             "fix(): things": form,
             "fix:  things": form,
+            "feat(a)b(c): things": form,
             "fix: things.": "ends in a period",
             "fix!: things": None,
             "refactor(ir)!: drop a field": None,
@@ -53,6 +54,15 @@ class CheckTest(unittest.TestCase):
             with self.subTest(subject):
                 got = subjects.check(1, TITLE, [subject, "test: add a case"])
                 self.assertEqual(got, [f"commit: {want}: {subject}"] if want else [])
+
+    def test_a_typed_number_is_refused(self):
+        # GitHub appends the number to the squashed subject, so one typed in lands twice.
+        self.assertEqual(subjects.check(551, "chore(skills): x (#551)", ["test: a", "test: b"]),
+                         ["title: types the number GitHub appends: chore(skills): x (#551)"])
+        self.assertEqual(subjects.check(551, "chore(skills): x", ["fix: y (#12)"]),
+                         ["commit: types the number GitHub appends: fix: y (#12)"])
+        # A subject the squash replaces lands with no number appended, so it may cite one.
+        self.assertEqual(subjects.check(551, "chore(skills): x", ["fix: y (#12)", "test: z"]), [])
 
     def test_merge_prefix_refused(self):
         self.assertIn("title: not type(scope): subject: merge: x", subjects.check(300, "merge: x", []))

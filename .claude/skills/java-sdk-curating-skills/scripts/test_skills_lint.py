@@ -572,6 +572,43 @@ class LintTest(unittest.TestCase):
         want = [f"{skill}:{n}: a code span breaks onto the next line" for n in lines]
         self.assertEqual(self.lint()[1], want)
 
+    def test_a_fence_closed_by_a_longer_run_ends_its_block(self):
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        text = GOOD_SKILL + "```\n`odd\n````\n\nRun `./gradlew\n--quiet` after it.\n"
+        write(self.root, skill, text)
+        n = text.count("\n") - 1
+        self.assertEqual(self.lint()[1], [f"{skill}:{n}: a code span breaks onto the next line"])
+
+    def test_a_double_backtick_span_holding_a_backtick_is_whole(self):
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        write(self.root, skill, GOOD_SKILL + "Write `` a`b `` on one line.\n")
+        self.assertEqual(self.lint()[1], [])
+
+    def test_a_heading_inside_a_fenced_block_opens_no_rule(self):
+        ref = ".claude/skills/java-sdk-good/references/r.md"
+        write(self.root, ref, "# R\n\nAn issue reads:\n\n```markdown\n## Problem\n```\n\n" + RULE)
+        self.assertEqual(self.lint()[1], [])
+
+    def test_a_description_must_open_with_use_when_itself(self):
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        body = GOOD_SKILL.split("---\n", 2)[2]
+        front = "---\nname: java-sdk-good\ndescription: Use this skill when testing.\n---\n"
+        write(self.root, skill, front + body)
+        self.assertEqual(self.lint()[1], [f'{skill}:1: description must start "Use when"'])
+
+    def test_a_key_a_file_only_mentions_in_prose_is_no_rule_of_it(self):
+        ref = ".claude/skills/java-sdk-good/references/r.md"
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        write(self.root, ref, "# R\n\nThis names `do-the-thing` and `mentioned-only` in prose.\n\n" + RULE)
+        write(self.root, skill, GOOD_SKILL + "Cite `references/r.md#mentioned-only`.\n")
+        n = GOOD_SKILL.count("\n") + 1
+        self.assertIn(f"{skill}:{n}: references/r.md holds no rule mentioned-only", self.lint()[1])
+
+    def test_a_home_relative_path_names_one_machine(self):
+        ref = ".claude/skills/java-sdk-good/references/r.md"
+        write(self.root, ref, "# R\n\nKeep notes in ~" "/notes.\n\n" + RULE)
+        self.assertEqual(self.lint()[1], [f"{ref}:3: names one machine or a memory link"])
+
     def test_a_section_wrapped_onto_the_next_line_is_checked_once(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
         write(self.root, skill, GOOD_SKILL + "See product-spec\n§99.1 and product-spec §97.1, "

@@ -32,16 +32,21 @@ CAP = 72
 BASE = "origin/main"
 NO_ORIGIN_RULE = ".claude/skills/java-sdk-reviewing-prs/references/rounds.md#review-without-origin"
 PUSHED = "pushed commit"
-FORM = re.compile(r"(feat|fix|refactor|docs|test|build|chore|ci|perf)(\(.+\))?!?: [^ ]")
+FORM = re.compile(r"(feat|fix|refactor|docs|test|build|chore|ci|perf)(\([^()]+\))?!?: [^ ]")
+# The number GitHub appends to a squashed subject, which a subject that lands must not carry.
+TYPED_NUMBER = re.compile(r" \(#[0-9]+\)$")
 
 
 def problems(subject: str, suffix: str) -> list[str]:
-    """Return what is wrong with subject as it lands, suffix appended where the squash adds one."""
+    """Return what is wrong with subject as it lands, suffix appended where the squash adds one,
+    which the subject must not already carry."""
     found = []
     if not FORM.match(subject):
         found.append("not type(scope): subject")
     if subject.endswith("."):
         found.append("ends in a period")
+    if suffix and TYPED_NUMBER.search(subject):
+        found.append("types the number GitHub appends")
     landed = len(subject + suffix)
     if landed > CAP:
         counted = f" with '{suffix.strip()}'" if suffix else ""

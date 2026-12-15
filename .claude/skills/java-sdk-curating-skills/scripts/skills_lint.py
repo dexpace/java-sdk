@@ -140,6 +140,7 @@ NAMED_SECTION = re.compile(r"(?:product-spec(?:\.md)?|RFC \d+)\s?§")
 # A fenced block's opening or closing run, as CommonMark reads one: three or more backticks or
 # tildes, indented by at most three spaces, then the info string.
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+BACKTICKS = re.compile(r"`+")
 # A placeholder the skill loader replaces with an argument's word in a SKILL.md body, so a
 # command spelling awk's `$0` there reads the argument instead. References are read as files.
 POSITIONAL = re.compile(r"\$[0-9]")
@@ -422,11 +423,44 @@ def scalar(value: str) -> str | None:
     return None if value[:1] in ("'", '"', "|", ">") else value
 
 
+def fenced(lines: list[str]) -> list[bool]:
+    """Return, for each line, whether it opens, holds or closes a fenced code block. A run of three
+    or more backticks or tildes, indented at most three spaces, opens one, bar a backtick run with a
+    backtick after it; a bare run of the opening character, as long or longer, closes it."""
+    fence, out = "", []
+    for line in lines:
+        run, info = m.groups() if (m := FENCE.match(line)) else ("", "")
+        if not fence and run and not (run[0] == "`" and "`" in info):
+            fence = run
+            out.append(True)
+        elif fence:
+            if run[:1] == fence[0] and len(run) >= len(fence) and not info.strip():
+                fence = ""
+            out.append(True)
+        else:
+            out.append(False)
+    return out
+
+
+def unmatched_backtick_runs(line: str) -> int:
+    """Return how many backtick runs on line no run of the same length closes later on it: a
+    span opens on a run and closes on the next run as long, whatever shorter runs it holds."""
+    runs, count, i = [m.group() for m in BACKTICKS.finditer(line)], 0, 0
+    while i < len(runs):
+        closer = next((j for j in range(i + 1, len(runs)) if runs[j] == runs[i]), None)
+        if closer is None:
+            count, i = count + 1, i + 1
+        else:
+            i = closer + 1
+    return count
+
+
 def rule_blocks(text: str) -> list[tuple[int, list[str]]]:
     """Return each rule a reference holds as the line number of its heading and its lines, from
-    that "## " heading to the next."""
+    that "## " heading to the next. A heading inside a fenced block is the block's text."""
     lines = text.split("\n")
-    starts = [i for i, line in enumerate(lines) if line.startswith("## ")]
+    starts = [i for i, (line, code) in enumerate(zip(lines, fenced(lines)))
+              if line.startswith("## ") and not code]
     bounds = itertools.pairwise([*starts, len(lines)])
     return [(start + 1, lines[start:end]) for start, end in bounds]
 
@@ -611,16 +645,10 @@ class Linter:
         """Report a code span a line break splits, once, at its first line: the checks read one
         line at a time, so a split span escapes them, and later backticks on its line pair
         wrongly."""
-        fence, inside = "", False
-        for i, line in enumerate(f.read_text().split("\n"), 1):
-            run, info = m.groups() if (m := FENCE.match(line)) else ("", "")
-            if not fence and run and not (run[0] == "`" and "`" in info):
-                fence = run  # a backtick run with a backtick after it opens no block
-                continue
-            if fence and run[:1] == fence[0] and len(run) >= len(fence) and not info.strip():
-                fence = ""  # only a bare run of the opening character, as long or longer, closes it
-                continue
-            if not fence and line.count("`") % 2:
+        inside = False
+        lines = f.read_text().split("\n")
+        for i, (line, code) in enumerate(zip(lines, fenced(lines)), 1):
+            if not code and unmatched_backtick_runs(line) % 2:
                 if not inside:
                     self.report(f, i, "a code span breaks onto the next line")
                 inside = not inside
