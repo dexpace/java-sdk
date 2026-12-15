@@ -149,11 +149,11 @@ loop ends.
 ## Settle a mechanism found in two rounds with a derived sweep
 `mechanism-found-twice-gets-a-sweep`
 
-- **Rule.** Once one mechanism has drawn findings in two rounds, the next round settles it with a
-  sweep test in the tree, written where the review fixes and else asked for in an `issue:`, not by
-  reading for its next site: rows derived from what the code declares (every step, header, status
-  or builder option) or from `docs/product-spec.md`'s requirements, and a control, the fix
-  reverted, reddening rows
+- **Rule.** Once one SDK code mechanism has drawn findings in two rounds, the next round
+  settles it with a sweep test in the tree, written where the review fixes and else asked for in an
+  `issue:`, not by reading for its next site: rows derived from what the code declares (each step,
+  header, status or builder option) or from `docs/product-spec.md`'s requirements, and a control,
+  the fix reverted, reddening rows
   (`.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md#sweep-every-site-of-the-mechanism`).
 - **Why.** Five mechanisms drew findings round after round until a sweep settled them, among them
   unbudgeted read paths (dexpace/morphic#1927), nondeterministic verdicts (dexpace/morphic#1926),
