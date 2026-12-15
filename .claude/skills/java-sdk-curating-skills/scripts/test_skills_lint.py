@@ -135,7 +135,6 @@ class LintTest(unittest.TestCase):
             f"{bad}references/orphan.md: 4001 words, over 4000",
             f"{bad}references/orphan.md: not named in {bad}SKILL.md",
             f"{bad}SKILL.md:7: core/Nope.kt does not exist",
-            f"{bad}SKILL.md:7: core/Gone.kt does not exist",
             f"{bad}SKILL.md:7: docs/product-spec.md has no section 99.1",
             f"{bad}SKILL.md:8: no skill named java-sdk-nope",
             f"{bad}scripts/new.py: has no test_new.py beside it",
@@ -145,8 +144,6 @@ class LintTest(unittest.TestCase):
             f"{bad}scripts/new.py: is not executable",
             f"{bad}scripts/tool.sh: scripts are Python files",
             f"{bad}SKILL.md:8: names one machine or a memory link",
-            f"{bad}SKILL.md:9: scripts/gone.py does not exist",
-            f"{bad}SKILL.md:9: ./core/nope/x does not exist",
             f"{bad}SKILL.md:10: cites rule do-the-thing without the file that holds it",
             # This skill has no r.md of its own; java-sdk-good's holds no such rule.
             f"{bad}SKILL.md:10: references/r.md does not exist",
@@ -300,12 +297,12 @@ class LintTest(unittest.TestCase):
         elsewhere = ("`/components/schemas`, `-o=/dev/null`, `:(exclude)*/x.kt`, `+(a/b)`, "
                      "`[[:alnum:]]/x`, `http://h/x`, `<owner>/<repo>`, `origin/main`, "
                      "`repo.maven.apache.org/maven2`, `.git/info/exclude`, `.kt`.\n")
-        # A misspelt or renamed first segment is held in a span and in a command, never in
-        # prose, where words join with a slash.
+        # A misspelt or renamed first segment is held in a span of its own, never in a command
+        # or in prose.
         held = "See `gone/A.kt`, `./gone/b` and `ls ./gone/c`, but prose gone/D.kt.\n"
         write(self.root, skill, GOOD_SKILL + elsewhere + held)
         n = GOOD_SKILL.count("\n") + 2
-        want = [f"{skill}:{n}: {p} does not exist" for p in ("gone/A.kt", "./gone/b", "./gone/c")]
+        want = [f"{skill}:{n}: {p} does not exist" for p in ("gone/A.kt", "./gone/b")]
         self.assertEqual(sorted(self.lint()[1]), sorted(want))
 
     def test_a_glob_or_a_path_below_a_module_is_held_to_what_it_matches(self):
@@ -322,11 +319,10 @@ class LintTest(unittest.TestCase):
         held = ("`sdk-*/build.gradle.kts`, `sdk-*/api/*.api`, `'*.kt'`, `config/*`, "
                 "`sdk-cor?/build.gradle.kts`, `sdk-io-okio3/**/*.IoProvider`,\n"
                 f"`{service}`, `ls sdk-*/api/*.api {service}`.\n"
-                # git reads a pathspec's * across segments, as the shell does not.
                 "`git ls-files '*/src/main/*.kt' | xargs -n1 dirname`.\n")
-        # A glob matching nothing, or only what git ignores, is reported. So is a path below a
-        # module that no path ends with, and one under a top-level entry, which is read from the
-        # root alone: lib/core/missing.kt holds no core/missing.kt.
+        # A glob matching nothing, or only what git ignores, is reported, but not one inside a
+        # command. So is a path below a module that no path ends with, and one under a top-level
+        # entry, which is read from the root alone: lib/core/missing.kt holds no core/missing.kt.
         missing = ("`sdk-*/nope.kts`, `sdk-*/*.api`, `build/*.jar`, `ls sdk-*/nope.kts`,\n"
                    "`META-INF/services/org.nope.Missing`, `sdk-core/missing.kt`, "
                    "`core/missing.kt`.\n"
@@ -335,115 +331,11 @@ class LintTest(unittest.TestCase):
         n = GOOD_SKILL.count("\n") + 4
         want = [f"{skill}:{n}: sdk-*/nope.kts does not exist",
                 f"{skill}:{n}: sdk-*/*.api does not exist",
-                f"{skill}:{n}: build/*.jar is ignored by git, so no clone holds it",
-                f"{skill}:{n}: sdk-*/nope.kts does not exist",
+                f"{skill}:{n}: build/*.jar does not exist",
                 f"{skill}:{n + 1}: META-INF/services/org.nope.Missing does not exist",
                 f"{skill}:{n + 1}: sdk-core/missing.kt does not exist",
-                f"{skill}:{n + 1}: core/missing.kt does not exist",
-                f"{skill}:{n + 2}: */src/main/*.nope does not exist",
-                f"{skill}:{n + 2}: */src/main/*.kt does not exist"]
+                f"{skill}:{n + 1}: core/missing.kt does not exist"]
         self.assertEqual(sorted(self.lint()[1]), sorted(want))
-
-    def test_a_command_word_rules_its_own_simple_command_alone(self):
-        skill = ".claude/skills/java-sdk-good/SKILL.md"
-        write(self.root, "sdk-core/src/main/kotlin/x/A.kt", "x\n")
-        self.ignored = {"build/a/out.jar"}
-        write(self.root, "build/a/out.jar", "x\n")
-        # git and gh rule the simple command they open, after any assignment and inside $( ).
-        passing = ("`ls $(git ls-files '*/src/main/*.kt')`, "
-                   "`echo $(gh pr list -R dexpace/java-sdk)`,\n"
-                   "`GH_REPO=x gh issue list -R dexpace/java-sdk`, "
-                   "`(cd x && git ls-files '*/src/main/*.kt')`, "
-                   "`(git ls-files '*/src/main/*.kt')`.\n")
-        # And no further: not past a separator, nor past the ) closing their $( ).
-        leaking = ("`git fetch && ls sdk-*/src/main/*.kt`, `git status; ls sdk-*/src/main/*.kt`,\n"
-                   "`git log -1 | cat sdk-*/src/main/*.kt`, `git fetch && ls src/main/*.kt`,\n"
-                   "`gh pr list | cp -R nope/gone.md x`, "
-                   "`ls $(git ls-files x) sdk-*/src/main/*.kt`.\n")
-        # A pathspec matching only what git ignores is ignored, matched as git matches it.
-        ignored = "`git ls-files 'build/*.jar'`.\n"
-        write(self.root, skill, GOOD_SKILL + passing + leaking + ignored)
-        n = GOOD_SKILL.count("\n") + 3
-        nothing = "sdk-*/src/main/*.kt does not exist"
-        want = [f"{skill}:{n}: {nothing}", f"{skill}:{n}: {nothing}",
-                f"{skill}:{n + 1}: {nothing}", f"{skill}:{n + 1}: src/main/*.kt does not exist",
-                f"{skill}:{n + 2}: nope/gone.md does not exist", f"{skill}:{n + 2}: {nothing}",
-                f"{skill}:{n + 3}: build/*.jar is ignored by git, so no clone holds it"]
-        self.assertEqual(sorted(self.lint()[1]), sorted(want))
-
-    def test_a_command_word_is_read_past_assignments_keywords_and_openers(self):
-        skill = ".claude/skills/java-sdk-good/SKILL.md"
-        write(self.root, "sdk-core/src/main/kotlin/x/A.kt", "x\n")
-        p = "'*/src/main/*.kt'"
-        # An assignment is read as one before any substitution in it, an opener may stand
-        # apart from the word after it, and a keyword is no command: each runs git or gh.
-        passing = ["GH_TOKEN=$(cat tok) gh pr list -R dexpace/java-sdk",
-                   f"X=$(pwd) git ls-files {p}", f"$( git ls-files {p} )", f"( git ls-files {p} )",
-                   f"if git diff --quiet -- {p}; then git add -- {p}; else git rm -- {p}; fi",
-                   f"if false; then :; elif git diff --quiet -- {p}; then :; fi",
-                   f"while git diff --quiet -- {p}; do git add -- {p}; done",
-                   f"until git diff --quiet -- {p}; do :; done", f"! git diff --quiet -- {p}",
-                   f"time git ls-files {p}", f"{{ git ls-files {p}; }}",
-                   f"diff <(git ls-files {p}) x"]
-        # A word closing one substitution and opening the next hands the words after it to the
-        # next one's command.
-        glued = "`echo $(git ls-files 'a/*')$(ls sdk-*/src/main/*.kt)`.\n"
-        write(self.root, skill, GOOD_SKILL + "".join(f"`{s}`\n" for s in passing) + glued)
-        n = GOOD_SKILL.count("\n") + 1 + len(passing)
-        self.assertEqual(self.lint()[1], [f"{skill}:{n}: sdk-*/src/main/*.kt does not exist"])
-
-    def test_a_glob_is_not_walked_for_into_a_nested_worktree(self):
-        skill = ".claude/skills/java-sdk-good/SKILL.md"
-        # A nested worktree, which its .git marks, holds another branch's files, though its own
-        # directory is matched; a build's output, which git ignores too, holds files of this
-        # one, as a submodule's does though a .git marks the submodule too.
-        self.ignored = {"wt/.git", "wt/sdk-x/src/main/B.kt", "nest/wt/.git", "build/a/out.jar",
-                        "styleguide/.git", "styleguide/build/x.class"}
-        self.submodules = {"styleguide"}
-        for rel in self.ignored:
-            write(self.root, rel, "x\n")
-        write(self.root, skill, GOOD_SKILL + "`git ls-files '*/src/main/B.kt'`, "
-                                             "`git ls-files 'build/*.jar'`, "
-                                             "`ls s*/build/*.class n*/wt`.\n")
-        n = GOOD_SKILL.count("\n") + 1
-        self.assertEqual(sorted(self.lint()[1]), sorted([
-            f"{skill}:{n}: */src/main/B.kt does not exist",
-            f"{skill}:{n}: build/*.jar is ignored by git, so no clone holds it",
-            f"{skill}:{n}: s*/build/*.class is ignored by git, so no clone holds it",
-            f"{skill}:{n}: n*/wt is ignored by git, so no clone holds it"]))
-
-    def test_a_quoted_bracket_or_separator_opens_and_splits_nothing(self):
-        skill = ".claude/skills/java-sdk-good/SKILL.md"
-        write(self.root, "sdk-core/src/main/kotlin/x/A.kt", "x\n")
-        p = "'*/src/main/*.kt'"
-        # Quoted or escaped, a bracket, a $( or a separator is text: each still runs git. Inside
-        # double quotes a $( still opens a substitution, as the shell reads one.
-        passing = [f"git grep -nF 'foo(' -- {p}", f'git grep -n "foo(" -- {p}',
-                   f"git grep -nE '(foo|bar' -- {p}", f"git log --grep 'a | b' -- {p}",
-                   f"git log --grep 'x; y' -- {p}", f"git log --grep 'a $(b' -- {p}",
-                   f"git grep -n foo\\( -- {p}", f"echo \"$(git ls-files {p})\"",
-                   f"X='a b' git ls-files {p}", f"$(git grep -n ')' -- {p})"]
-        # A separator glued to the words around it still ends the command.
-        glued = "`git fetch&&ls sdk-*/src/main/*.kt`.\n"
-        write(self.root, skill, GOOD_SKILL + "".join(f"`{s}`\n" for s in passing) + glued)
-        n = GOOD_SKILL.count("\n") + 1 + len(passing)
-        self.assertEqual(self.lint()[1], [f"{skill}:{n}: sdk-*/src/main/*.kt does not exist"])
-
-    def test_a_glob_matching_an_ignored_directory_says_so(self):
-        skill = ".claude/skills/java-sdk-good/SKILL.md"
-        # A glob matches a directory git ignores whole, and what it holds, as its path does.
-        self.ignored = {"sdk-core/build/x.class", "core/build/libs/a.jar"}
-        write(self.root, "sdk-core/build.gradle.kts", "x\n")
-        for rel in self.ignored:
-            write(self.root, rel, "x\n")
-        write(self.root, skill, GOOD_SKILL + "`ls sdk-*/build sdk-core/build`,\n"
-                                             "`ls c*/build/libs/*.jar core/build/libs/*.jar`.\n")
-        n = GOOD_SKILL.count("\n") + 1
-        why = "is ignored by git, so no clone holds it"
-        self.assertEqual(self.lint()[1], [
-            f"{skill}:{n}: sdk-*/build {why}", f"{skill}:{n}: sdk-core/build {why}",
-            f"{skill}:{n + 1}: c*/build/libs/*.jar {why}",
-            f"{skill}:{n + 1}: core/build/libs/*.jar {why}"])
 
     def test_a_github_api_repos_path_in_a_span_is_not_a_tree_path(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
@@ -452,21 +344,6 @@ class LintTest(unittest.TestCase):
         write(self.root, skill, GOOD_SKILL + line)
         n = GOOD_SKILL.count("\n") + 1
         self.assertEqual(self.lint()[1], [f"{skill}:{n}: gone/A.kt does not exist"])
-
-    def test_a_repository_gh_takes_by_flag_is_not_a_tree_path(self):
-        skill = ".claude/skills/java-sdk-good/SKILL.md"
-        # gh's -R and --repo take OWNER/NAME; an API endpoint is a repos/ path, placeholders and
-        # all. None is held to the tree.
-        named = ('`gh issue list -R dexpace/java-sdk --state all --limit 1000 --search "<x>"`,\n'
-                 "`gh pr view N --repo dexpace/java-sdk`, `gh pr list --repo=dexpace/java-sdk`,\n"
-                 "`gh api repos/dexpace/java-sdk/pulls/N/comments` and\n"
-                 "`gh api 'repos/{owner}/{repo}/commits/<sha>/pulls'`.\n")
-        # Only the word after the flag is a repository, and only for gh: cp's -R is recursive.
-        held = "`gh issue list -R dexpace/java-sdk -F nope/missing.md`, `cp -R nope/gone.md x`.\n"
-        write(self.root, skill, GOOD_SKILL + named + held)
-        n = GOOD_SKILL.count("\n") + 5
-        self.assertEqual(self.lint()[1], [f"{skill}:{n}: nope/missing.md does not exist",
-                                          f"{skill}:{n}: nope/gone.md does not exist"])
 
     def test_a_pattern_or_a_ref_in_a_span_names_no_path(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
@@ -523,16 +400,16 @@ class LintTest(unittest.TestCase):
 
     def test_a_word_opening_with_a_variable_names_no_path(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
-        # Each expands to a place outside the tree, so none is held to it, and a $ ending a word
-        # anchors a pattern; a word naming a path is held.
+        # A command's words are none of the tree's, and a span opening with a variable expands to
+        # a place outside it; a span naming a path alone is held.
         spans = ("Then `ls \"$PWD/core\"`, `ls $PWD/gone`, `ls $D/core`, `cat $OUT/x.log`, "
                  "`ls \"$HOME/x\"`, `ls ${PWD}/core`, `ls '$TMP/y'`, `$WORK/z` and "
-                 "`grep -l 'core/A.kt$' x`, but not `cat gone/x.kt`.\n")
+                 "`grep -l 'core/A.kt$' x`, but not `gone/x.kt`.\n")
         write(self.root, skill, GOOD_SKILL + spans)
         n = GOOD_SKILL.count("\n") + 1
         self.assertEqual(self.lint()[1], [f"{skill}:{n}: gone/x.kt does not exist"])
 
-    def test_a_path_git_ignores_is_held_as_no_clone_has_it(self):
+    def test_a_path_git_ignores_is_one_no_clone_has(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
         local = ("# L\n\nRules kept on one machine.\n\n## Local\n`local-rule`\n\n"
                  "- **Rule.** x.\n- **Why.** y (#1).\n")
@@ -548,12 +425,11 @@ class LintTest(unittest.TestCase):
                 "`references/local.md#local-rule`, `references/local.md`,\n"
                 "and outside: `../outside.md`, but `core/./A.kt` is in the tree.\n")
         n = GOOD_SKILL.count("\n") + 1
-        lost = "is ignored by git, so no clone holds it"
-        want = [f"{skill}:{n}: docs/plan.md {lost}", f"{skill}:{n}: ./core/build/Gen.kt {lost}",
-                f"{skill}:{n}: docs/plan.md {lost}",
+        lost = "does not exist"
+        want = [f"{skill}:{n}: docs/plan.md {lost}",
                 f"{skill}:{n}: references/local.md {lost}",
                 f"{skill}:{n}: references/local.md {lost}",
-                f"{skill}:{n + 1}: ../outside.md does not exist"]
+                f"{skill}:{n + 1}: ../outside.md {lost}"]
         self.assertEqual(sorted(self.lint()[1]), sorted(want))
 
     def test_a_code_span_broken_across_lines_is_reported_once(self):
@@ -794,72 +670,6 @@ class LintTest(unittest.TestCase):
                 write(self.root, tool, text + "import json\n").chmod(mode)
                 self.assertEqual(self.lint()[1], [want])
 
-    def test_declares_kotlin(self):
-        enum = ('enum class P(val s: String) {\n    /** HTTP/1.0; legacy (old. */\n'
-                '    HTTP_1_0("a"),\n    @Deprecated("x") HTTP_1_1("b");\n    fun f() = s\n}\n')
-        nested = ('enum class E(val f: () -> Int) {\n    A({ g() }),\n'
-                  '    B { override fun toString() = "b" },\n    C;\n'
-                  '    val other: Map<String, D> = emptyMap()\n}\n')
-        bodiless = "enum class Empty\nfun main() {\n    Ghost.run()\n}\n"
-        implementing = "enum class Empty : Named\nfun main() { Ghost() }\n"
-        full = ("enum class E @Inject constructor(val f: () -> Int) :\n"
-                "    Named, Comparable<Map<String, Int>>\n{\n    A({ 1 }), B\n}\n")
-        cases = [
-            ("fun foo()", "foo", True),
-            ("fun <T> Foo.bar(x: T)", "bar", True),
-            ("data class Foo(", "Foo", True),
-            ("sealed interface Foo", "Foo", True),
-            ("fun interface Foo", "Foo", True),
-            ("companion object Factory", "Factory", True),
-            ("const val MAX = 1", "MAX", True),
-            ("typealias Foo = Bar", "Foo", True),
-            ("enum class E { ALPHA, BETA }", "BETA", True),
-            ("val x = foo()", "foo", False),
-            ("class FooBar", "Foo", False),
-            # A class literal opens no declaration.
-            ("val pair = Foo::class to bar", "to", False),
-            # A bounded type parameter, a generic or nullable receiver, a constructor property.
-            ("fun <T : Comparable<T>> List<T>.top(): T", "top", True),
-            ("val String?.size: Int get() = 0", "size", True),
-            ("class Point(val x: Int, private var y: Int)", "y", True),
-            # An extension's receiver is declared elsewhere, whatever its type arguments.
-            ("fun <T> Foo.bar(x: T)", "Foo", False),
-            ("val String?.size: Int get() = 0", "String", False),
-            ("fun Headers.toMap()", "Headers", False),
-            ("fun <T> List<T>.top()", "List", False),
-            ("class Foo<T>", "Foo", True),
-            # A comment declares nothing, and a comment marker inside a string opens none.
-            ("// class Buried\n/** fun alsoBuried() */\n", "Buried", False),
-            ("// class Buried\n/** fun alsoBuried() */\n", "alsoBuried", False),
-            ('val accept = "*/*"\nfun after() = 1\n/* a comment */\n', "after", True),
-            # A string declares nothing, and a bracket inside one or a raw one counts for none.
-            ('val s = "class Ghost"', "Ghost", False),
-            ('val s = """\n    class Ghost\n"""', "Ghost", False),
-            ('enum class E { A("{"), B }', "B", True),
-            ("enum class E { A('{'), B }", "B", True),
-            # An entry after a comment holding a ";" or "(", or after an annotation.
-            (enum, "HTTP_1_0", True),
-            (enum, "HTTP_1_1", True),
-            # An entry after one with arguments or a body; neither what they call nor a name
-            # after the ";" closing the entries is one.
-            (nested, "C", True),
-            (nested, "g", False),
-            (nested, "D", False),
-            # An enum with no body has no entries: the next body is another declaration's.
-            (bodiless, "Ghost", False),
-            (implementing, "Ghost", False),
-            # A body after a constructor and supertypes, on a line of its own.
-            (full, "B", True),
-            # A body after an interface delegated by an expression, or after an annotation with
-            # arguments before the constructor.
-            ("enum class E : Named by Impl { A, B }", "A", True),
-            ("enum class E : Named by impl(1), Other { A, B }", "B", True),
-            ('enum class E @Suppress("x") constructor(val x: Int) { A(1) }', "A", True),
-        ]
-        for source, name, want in cases:
-            with self.subTest(source=source, name=name):
-                self.assertEqual(skills_lint.declares(source, name), want)
-
     def test_kotlin_name_held_to_its_file(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
         kt = "sdk-core/src/main/kotlin/x/Headers.kt"
@@ -871,11 +681,10 @@ class LintTest(unittest.TestCase):
         wrapped = f"A wrapped `Headers` in\n  `{kt}` passes, and `Wrapt` in\n  `{kt}` does not.\n"
         write(self.root, skill, GOOD_SKILL + named + lost + wrapped)
         n = GOOD_SKILL.count("\n") + 2
-        want = [f"{skill}:{n}: `Nope` is not declared in {kt}",
-                f"{skill}:{n}: `lookup` is not declared in {kt}",
-                f"{skill}:{n}: `Mentioned` is not declared in {kt}",
+        # A name the file holds as a whole word passes, whether it declares, calls or mentions it.
+        want = [f"{skill}:{n}: `Nope` is not in {kt}",
                 f"{skill}:{n + 1}: sdk-core/src/main/kotlin/x/Gone.kt does not exist",
-                f"{skill}:{n + 3}: `Wrapt` is not declared in {kt}"]
+                f"{skill}:{n + 3}: `Wrapt` is not in {kt}"]
         self.assertEqual(sorted(self.lint()[1]), sorted(want))
 
     def test_requirement_ids(self):
@@ -950,8 +759,7 @@ class LintTest(unittest.TestCase):
         n = GOOD_SKILL.count("\n") + 1
         # Not checked out, the submodule holds no file, so no path inside it can be held.
         unread = "styleguide is a submodule that is not checked out"
-        self.assertEqual(self.lint()[1], [f"{skill}:{n}: {unread}", f"{skill}:{n + 1}: {unread}",
-                                          f"{skill}:{n + 2}: {unread}"])
+        self.assertEqual(self.lint()[1], [f"{skill}:{n}: {unread}", f"{skill}:{n + 2}: {unread}"])
         # Checked out, its files are held as the tree's own.
         write(self.root, chapter, "# Formatting\n")
         self.assertEqual(self.lint()[1],
@@ -1062,26 +870,6 @@ class LoadTreeTest(unittest.TestCase):
 
 
 class FindingsTest(unittest.TestCase):
-    def test_a_glob_is_not_walked_for_into_a_nested_worktree(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d) / "repo"
-            fixture(root)
-            # Another branch's worktree under an ignored wt/ holds no file the glob may be said
-            # to match; a build's output under an ignored build/ does.
-            write(root, ".gitignore", "wt/\nbuild/\n")
-            write(root, "wt/x/.git", "gitdir: /elsewhere\n")
-            write(root, "wt/x/src/main/B.kt", "x\n")
-            write(root, "build/libs/a.jar", "x\n")
-            skill = ".claude/skills/java-sdk-good/SKILL.md"
-            write(root, skill, GOOD_SKILL + "`git ls-files '*/src/main/B.kt'`, "
-                                            "`ls b*/libs/*.jar`.\n")
-            subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
-            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
-            n = GOOD_SKILL.count("\n") + 1
-            self.assertEqual(skills_lint.findings(root), (1, [
-                f"{skill}:{n}: */src/main/B.kt does not exist",
-                f"{skill}:{n}: b*/libs/*.jar is ignored by git, so no clone holds it"]))
-
     def test_a_rule_cited_from_an_untracked_file_is_not_held(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "repo"

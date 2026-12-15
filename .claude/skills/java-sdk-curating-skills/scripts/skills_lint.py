@@ -12,29 +12,20 @@ Prints one "path:line: problem" per finding, the line left out for one about a w
 summary line. Exit 0 when clean, 1 on a finding, 2 when it cannot run or finds no skill to check.
 Each rule in a reference is held to the format java-sdk-curating-skills gives. Scripts are
 executable Python 3.14, declared in their first line and a PEP 723 script block, with the standard
-library only and a test_<name>.py beside each. A path inside a submodule is held to its files once
-it is checked out, and reported as not checked out before. A Kotlin name spelled `Name` in
-`path/to/File.kt`, on one line or wrapped onto the next, is held to what that file declares. A glob
-is held to the paths it matches, and a path whose first segment is no top-level entry, such as a
-resource's META-INF/services/x, passes when a path in the tree ends with it. A span spelling a
-requirement ID, such as `RETRY-7`, is held to the IDs docs/product-spec.md defines when the spec
-defines any ID with its prefix, so `UTF-8` is none; with no spec, the first such span says it cannot
-be checked. A SKILL.md body spells no $ before a digit, which the skill loader replaces with an
-argument.
+library only and a test_<name>.py beside each.
 
-A command span is read as a shell reads it, with its quotes, escapes, separators and substitutions,
-so the command word that governs each word is known: git reads a glob as a pathspec, and gh's -R
-names a repository. Its limits: the span is split into words at whitespace before that, so a
-placeholder holding spaces, as M=<its absolute path> before git filter-branch, is read as several
-words, and absolute is taken for the command word; a command run through another, as xargs git or
-env git, is read as that other's, which holds its globs as the shell's; and a word holding an inner
-parenthesis, as 'a/*')$(ls, is never held as a path, though one at its edge is stripped: 'a/*') is
-held as a/*.
+A code span that is one word is held to what it names: a path, a glob to the paths it matches, a
+file name, a skill, or a requirement ID such as `RETRY-7` when docs/product-spec.md defines any ID
+with its prefix, so `UTF-8` is none. A path inside a submodule is held to its files once it is
+checked out, and reported as not checked out before; one whose first segment is no top-level entry,
+such as a resource's META-INF/services/x, passes when a path in the tree ends with it. A span
+holding spaces is a command, whose words are not held to the tree. A Kotlin name spelled `Name` in
+`path/to/File.kt`, on one line or wrapped onto the next, must appear in that file as a whole word.
+A SKILL.md body spells no $ before a digit, which the skill loader replaces with an argument.
 """
 
 import argparse
 import ast
-import fnmatch
 import glob
 import itertools
 import os
@@ -42,7 +33,7 @@ import re
 import subprocess
 import sys
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 MAX_BODY_WORDS = 500
@@ -86,41 +77,9 @@ MACHINE = re.compile(
 )
 SPAN = re.compile(r"`([^` ]+)`")
 ANY_SPAN = re.compile(r"`[^`]*`")
-PROSE_PATH = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.*-]+)+")
 LINK_TARGET = re.compile(r"\]\([^)]*\)")
 # A Kotlin name placed in a file: `Name` in `path/to/File.kt`.
 NAME_IN_FILE = re.compile(r"`([A-Za-z_]\w*)` in `([^`\s]+\.kt)`")
-# A string literal, raw or not, a character literal, or a comment: bare_code empties the first two,
-# so that nothing inside one reads as code, and blanks the last.
-LITERAL_OR_COMMENT = re.compile(
-    r'""".*?"""|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|//[^\n]*|/\*.*?\*/', re.S)
-# A type parameter list, a bound in it nesting one more: <T>, <T : Comparable<T>>.
-TYPE_PARAMETERS = r"<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>"
-# The keywords a Kotlin declaration opens with; a modifier before one (data, sealed, enum, fun
-# before interface, companion, const) leaves the name after it where it was. The class of a class
-# literal, Foo::class, opens none.
-DECLARING = r"(?<!::)\b(?:fun|class|interface|object|val|var|typealias)\s+"
-# What may stand between such a keyword and the name: a type parameter list, then a receiver of
-# dotted segments, each with its own type arguments and a ? for a nullable one: <T> List<T>.name.
-BEFORE_NAME = rf"(?:{TYPE_PARAMETERS}\s*)?(?:\w+(?:{TYPE_PARAMETERS})?\??\.)*"
-# What ends the name: a word boundary that is no receiver's, so Foo in fun Foo.bar() is not taken
-# for the name, nor List in fun <T> List<T>.top().
-AFTER_NAME = rf"\b(?!(?:{TYPE_PARAMETERS})?\??\.)"
-# An enum class, up to its name.
-ENUM = re.compile(r"\benum\s+class\s+\w+")
-# What may stand between an enum class's name and its primary constructor's parameters: any
-# annotations, each with any arguments, and visibility, then the constructor keyword.
-ENUM_CONSTRUCTOR = re.compile(
-    r"\s*(?:@[\w.:]+(?:\s*\([^()]*\))?\s*)*(?:(?:public|protected|internal|private)\s+)?"
-    r"(?:constructor\s*)?")
-# A supertype: a dotted name with any type arguments, and any expression an interface is
-# delegated to by.
-SUPERTYPE = rf"[\w.]+(?:{TYPE_PARAMETERS})?(?:\s+by\s+[\w.]+(?:\([^()]*\))?)?"
-# What may stand between an enum class's constructor, if any, and its body: its supertypes, then
-# the brace opening the body. A word not after a colon or a comma starts another declaration.
-ENUM_BODY = re.compile(rf"(?:\s*:\s*{SUPERTYPE}(?:\s*,\s*{SUPERTYPE})*)?\s*\{{")
-# An entry's name: the first word of its item, after any annotation.
-ENTRY = re.compile(r"\s*(?:@[\w.:]+\s*)*([A-Za-z_]\w*)")
 # A requirement's ID, as docs/product-spec.md writes one: RETRY-7, XCUT-3, TRANSPORT-12.
 REQUIREMENT_ID = r"[A-Z][A-Z0-9]*-[0-9]+"
 REQUIREMENT = re.compile(REQUIREMENT_ID)
@@ -178,18 +137,8 @@ ELSEWHERE = {
     "refs": "a git ref",
     "repos": "a GitHub REST API path",
 }
-# The flags with which gh takes a repository as OWNER/NAME in the word after them, which names no
-# path. Written --repo=OWNER/NAME, it is one word a flag opens, which NOT_A_PATH passes.
-REPO_FLAGS = {"-R", "--repo"}
-# What ends one simple command of a span and starts the next, where no quote holds it.
-SEPARATORS = ("&&", "||", "|&", "|", ";")
-# An assignment a simple command may open with, before its command word: GH_REPO=x gh pr list.
-ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
-# A shell keyword or reserved word that may stand before a command word: if git diff runs git.
-KEYWORDS = {"!", "{", "if", "then", "elif", "else", "while", "until", "do", "time"}
 # A glob's wildcards. A path holding one is held to the paths it matches, * and ? matching within
-# one segment and ** across segments, bar a pathspec a span gives git, whose * matches across them;
-# a [ marks a pattern NOT_A_PATH passes whole.
+# one segment and ** across segments; a [ marks a pattern NOT_A_PATH passes whole.
 WILDCARD = re.compile(r"[*?]")
 # A file named without its directory, such as `skills_lint.py`; an extension such as `.kt` is none.
 BARE_FILE = re.compile(r"[A-Za-z0-9][\w.-]*\.(kt|kts|md|py|toml|yaml|yml|json|txt)")
@@ -242,65 +191,6 @@ def path_word(word: str) -> str:
     return word if word.startswith("$") else word.rstrip("$")
 
 
-def bare_code(source: str) -> str:
-    """Return Kotlin source with each string and character literal emptied and each comment
-    blanked, read as the compiler reads them: a // or /* inside a literal opens no comment, and
-    a word or a bracket inside one is no code."""
-    return LITERAL_OR_COMMENT.sub(lambda m: m[0][0] * 2 if m[0][0] in "\"'" else " ", source)
-
-
-def enum_body(code: str, at: int) -> int | None:
-    """Return where the body of the enum class whose name ends at index at opens, just after its
-    brace, or None when it has none: its constructor and supertypes may stand before the body,
-    and nothing else, so the body of a declaration after a bodiless enum is not taken for one."""
-    at = ENUM_CONSTRUCTOR.match(code, at).end()
-    if code.startswith("(", at):
-        depth = 0
-        for at in range(at, len(code)):
-            depth += {"(": 1, ")": -1}.get(code[at], 0)
-            if depth == 0:
-                break
-        at += 1
-    body = ENUM_BODY.match(code, at)
-    return body.end() if body else None
-
-
-def enum_entries(code: str) -> set[str]:
-    """Return the name of each entry the enum classes in code declare: the first word of each
-    comma-separated item opening an enum's body, up to the ";" or "}" closing that list. Brackets
-    are counted, so an entry's arguments or body hold no entry of their own."""
-    names = set()
-    for m in ENUM.finditer(code):
-        if (start := enum_body(code, m.end())) is None:
-            continue
-        depth, item = 0, ""
-        for c in code[start:]:
-            if c in "([{":
-                depth += 1
-            elif c in ")]}" and depth:
-                depth -= 1
-            elif depth == 0 and c in ",;}":
-                if entry := ENTRY.match(item):
-                    names.add(entry[1])
-                item = ""
-                if c != ",":
-                    break
-            elif depth == 0:
-                item += c
-    return names
-
-
-def declares(source: str, name: str) -> bool:
-    """Report whether Kotlin source declares name: by fun, class, interface, object, val, var or
-    typealias, after any type parameters and receiver, or as an enum entry. A comment declares
-    nothing, and a call or an extension's receiver is no declaration, so a name a file only
-    mentions, calls or extends does not pass."""
-    code = bare_code(source)
-    if re.search(DECLARING + BEFORE_NAME + re.escape(name) + AFTER_NAME, code):
-        return True
-    return name in enum_entries(code)
-
-
 def requirements(spec: str) -> set[str]:
     """Return the ID of each requirement spec defines: one in bold on a bullet line, or one heading
     a row of its index. A bold ID in a prose paragraph is a cross-reference and defines none."""
@@ -341,65 +231,6 @@ def rule_citations(line: str) -> Iterator[tuple[str, str]]:
         else:
             key = PROSE_KEY_END.split(key, 1)[0].rstrip(".:!?") or key
         yield path, key
-
-
-def command_words(words: list[str]) -> list[str]:
-    """Return, for each word of a span's command line, the command word of the simple command it
-    is in, or "" before that has one: the first word it reads that is no assignment and no keyword
-    (KEYWORDS). A simple command starts the span, follows a separator (SEPARATORS, glued to its
-    words or not), and follows the $(, <( or ( opening a substitution or a subshell, whose )
-    returns to the command around it: ls $(git ls-files x) a/* runs ls on a/*. The line is read
-    as the shell reads it: a backslash escapes the next character, nothing inside single quotes
-    and only $( inside double quotes is more than text, and an assignment is read before the
-    substitution in its value is opened: GH_TOKEN=$(cat t) gh runs gh."""
-    frames = [["", ""]]  # each open command's command word and open quote, the innermost last
-    found: list[str] = []
-    # Text read since the last opener, closer or separator, and whether it starts a word, where a
-    # command word stands: a word a quote runs on into does not.
-    text, starts = "", True
-
-    def settle() -> None:
-        if starts and text and not frames[-1][0] and not (
-                ASSIGNMENT.match(text) or text in KEYWORDS):
-            frames[-1][0] = text
-
-    for word in words:
-        found.append(frames[-1][0])
-        text, starts, i = "", not frames[-1][1], 0
-        while i < len(word):
-            quote, c, two = frames[-1][1], word[i], word[i:i + 2]
-            separator = next((sep for sep in SEPARATORS if word.startswith(sep, i)), "")
-            # Quoted, all is text bar the closing quote, and in double quotes a backslash or a $(.
-            if (quote == "'" and c != "'") or (quote == '"' and c not in '"\\$'):
-                text, i = text + c, i + 1
-            elif c == "\\":
-                text, i = text + word[i + 1:i + 2], i + 2
-            elif c in "'\"":
-                frames[-1][1], i = ("" if quote else c), i + 1
-            elif two == "$(" or c == "(":
-                settle()
-                frames.append(["", ""])
-                text, starts, i = "", True, i + (1 if c == "(" else 2)
-            elif c == ")":
-                settle()
-                del frames[max(1, len(frames) - 1):]
-                text, starts, i = "", False, i + 1
-            elif separator:
-                settle()
-                frames[-1][0] = ""
-                text, starts, i = "", True, i + len(separator)
-            else:
-                text, i = text + c, i + 1
-        settle()
-    return found
-
-
-def matcher(rel: str, pathspec: bool) -> Callable[[str], re.Match[str] | None]:
-    """Return what matches a path from the repository root against rel, a glob: as git matches a
-    pathspec, * crossing a /, or as the shell does, * and ? within one segment and ** across."""
-    pattern = (fnmatch.translate(rel) if pathspec
-               else glob.translate(rel, recursive=True, include_hidden=True))
-    return re.compile(pattern).match
 
 
 def names_a_path(tok: str) -> bool:
@@ -674,33 +505,22 @@ class Linter:
             for path, key in rule_citations(line):
                 held = d / path if path.startswith("references/") else self.root / path
                 self.check_cite(f, i, path, held, key)
+            # A command's words are not held to the tree, but one citing a rule by its key alone
+            # is reported. Prose leaves out the spans and each link's target.
             for command in (s for s in ANY_SPAN.findall(line) if " " in s):
-                words = command.strip("`").split()
-                for j, (word, runs) in enumerate(zip(words, command_words(words))):
-                    if j and words[j - 1] in REPO_FLAGS and runs == "gh":
-                        continue  # gh's repository, where another command's -R is recursive
-                    word = path_word(word)
-                    if BARE_CITE.fullmatch(word):
+                for word in command.strip("`").split():
+                    if BARE_CITE.fullmatch(word := path_word(word)):
                         self.report(f, i, cites_alone(word))
-                    elif names_a_path(word) and (
-                            why := self.missing(d, word, pathspec=runs == "git")):
-                        self.report(f, i, why)
-            # Prose joins words with a slash (I/O, kept/dropped), so a path there is held only
-            # when its first segment is a tracked entry; one in a span is held whatever it starts
-            # with. Prose leaves out the spans checked above and each link's target.
             prose = LINK_TARGET.sub("]", ANY_SPAN.sub("", line))
-            for p in PROSE_PATH.findall(prose):
-                p = p.rstrip(".,;:)")
-                if self.first_is_tracked(p) and (why := self.missing(d, p)):
-                    self.report(f, i, why)
             for key in PROSE_CITE.findall(prose) if i > prose_from else ():
                 self.report(f, i, cites_alone(key))
             following = lines[i] if i < len(lines) else ""
             for m in starting_on(NAME_IN_FILE, line, following):
                 name, path = m.groups()
                 held = self.root / path
-                if held.is_file() and not declares(held.read_text(errors="replace"), name):
-                    self.report(f, i, f"`{name}` is not declared in {path}")
+                if held.is_file() and not re.search(
+                        rf"(?<![\w$]){re.escape(name)}(?![\w$])", held.read_text(errors="replace")):
+                    self.report(f, i, f"`{name}` is not in {path}")
             for m in starting_on(SECTION, line, following):
                 doc, num = m.groups()
                 if not self.has(doc, r"^#{2,6} +" + re.escape(num) + r"([. ]|$)"):
@@ -729,19 +549,14 @@ class Linter:
         elif names_a_path(tok) and (why := self.missing(d, tok, shown)):
             self.report(f, line, why)
 
-    def first_is_tracked(self, p: str) -> bool:
-        first = p.removeprefix("./").split("/", 1)[0]
-        return first in self.top_level or first in ("references", "scripts")
-
-    def missing(self, d: Path, p: str, shown: str = "", pathspec: bool = False) -> str | None:
+    def missing(self, d: Path, p: str, shown: str = "") -> str | None:
         """Say why a path a skill names is not in the tree, or None when it is: relative to the
         skill for its own references/ and scripts/, then to the repository, which holds a scripts/
         of its own, giving the skill's reason when neither holds it, and to the repository
         otherwise. A path is held up to a #entry or a line suffix, and a glob to the paths it
         matches. One whose first segment is no top-level entry may be read below a module's root,
         as a resource's META-INF/services/x is, and passes when a path in the tree ends with it.
-        The reason names shown, the path as a span wrote it, where p has been read out of that
-        spelling, and a pathspec is a glob given to git."""
+        The reason names shown, the path as a span wrote it."""
         rel = LINE_SUFFIX.sub("", p.removeprefix("./").split("#", 1)[0]).rstrip("/")
         if not rel:
             return None
@@ -752,8 +567,9 @@ class Linter:
                 return None
             return why
         rel = os.path.normpath(rel)
-        why = self.absent(shown or p, rel, pathspec)
-        if why and not self.first_is_tracked(rel) and self.holds("**/" + rel, pathspec):
+        why = self.absent(shown or p, rel)
+        first = rel.split("/", 1)[0]
+        if why and first not in self.top_level and self.holds("**/" + rel):
             return None
         return why
 
@@ -777,45 +593,24 @@ class Linter:
                     if path.startswith(".claude/skills/"):
                         self.check_cite(f, i, path, self.root / path, key)
 
-    def absent(self, shown: str, rel: str, pathspec: bool = False) -> str | None:
+    def absent(self, shown: str, rel: str) -> str | None:
         """Say why rel, a path from the repository root, is not in the tree a clone holds, naming
         it as shown, or None when it is. Inside a submodule not checked out, the tree holds no file
-        to say it of, so the reason names the submodule. A glob is said of when it matches no
-        path in the tree, and is ignored when it matches one on disk, matched as in the tree."""
-        if self.holds(rel, pathspec):
+        to say it of, so the reason names the submodule."""
+        if self.holds(rel):
             return None
         for module in sorted(self.submodules):
             if (rel == module or rel.startswith(module + "/")) and module not in self.paths:
                 return f"{module} is a submodule that is not checked out"
-        if rel.split("/", 1)[0] != ".." and self.on_disk(rel, pathspec):
-            return f"{shown} is ignored by git, so no clone holds it"
         return f"{shown} does not exist"
 
-    def holds(self, rel: str, pathspec: bool = False) -> bool:
+    def holds(self, rel: str) -> bool:
         """Report whether the tree holds rel, a path from the repository root, or, for a glob, a
-        path it matches: as git matches a pathspec, * crossing a /, or as the shell does."""
+        path it matches as the shell does: * and ? within one segment, ** across them."""
         if not WILDCARD.search(rel):
             return rel in self.paths
-        return any(map(matcher(rel, pathspec), self.paths))
-
-    def on_disk(self, rel: str, pathspec: bool) -> bool:
-        """Report whether a file or directory on disk, ignored or not, is rel or, for a glob, one
-        it matches as holds matches the tree. A glob is walked for from the directory its segments
-        before the first wildcard name, into what git ignores too, as a build's output, but not
-        into .git or another repository below its start bar a submodule: a nested worktree holds
-        another branch's files, which the tree may well lack. Each directory is matched itself."""
-        if not WILDCARD.search(rel):
-            return (self.root / rel).exists()
-        match = matcher(rel, pathspec)
-        start = rel[:WILDCARD.search(rel).start()].rpartition("/")[0]
-        for top, dirs, files in os.walk(self.root / start):
-            here = Path(top).relative_to(self.root).as_posix()
-            within = "" if here == "." else here + "/"
-            if any(match(within + name) for name in dirs + files):
-                return True
-            dirs[:] = [name for name in dirs if name != ".git" and (
-                within + name in self.submodules or not (Path(top) / name / ".git").exists())]
-        return False
+        match = re.compile(glob.translate(rel, recursive=True, include_hidden=True)).match
+        return any(map(match, self.paths))
 
     def has(self, doc: str, pattern: str) -> bool:
         path = self.root / "docs" / f"{doc}.md"

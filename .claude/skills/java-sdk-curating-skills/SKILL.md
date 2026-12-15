@@ -46,7 +46,7 @@ citations, headings and routing live in `references/rule-format.md`.
 - A reference file stays within 4,000 words. A full file takes a rule only by merging or removing
   one.
 - Commands run from a fresh clone's root and paths start there, bar those inside the skill's
-  folder, each in a code span the lint holds to the tree.
+  folder; the lint holds a lone path in a code span to the tree.
 - Scripts are executable Python 3.14, standard library only, each beside a `test_<name>.py`.
 
 ## Upkeep
