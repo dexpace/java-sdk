@@ -14,9 +14,9 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
 - **Why.** #8 and #202 listed their removals with their replacements, #8's
   `HttpRedirectOptions.allowedMethods` returning `Set` for `EnumSet` among them. #208 listed "the
   notable ones", leaving out `Io.installProvider` and `Io.provider` turning static.
-- **Probe.** Each line `references/api-lessons.md#lost-signature-read-by-class`'s Probe prints
-  has an entry in the Breaking section (`gh pr view N -R dexpace/java-sdk --json body --jq .body`). On `b88e042` it
-  prints `Io`'s pair, which #208's lacks, and no `HttpPipeline` header.
+- **Probe.** Each line `references/api-lessons.md#lost-signature-read-by-class` reads as lost has
+  an entry in the Breaking section (`gh pr view N -R dexpace/java-sdk --json body --jq .body`). On
+  `b88e042`, `Io`'s `getProvider` and `installProvider` are lost, and #208's section lacks them.
 
 ## Read a removed dump line by its class, name and descriptor
 `lost-signature-read-by-class`
@@ -28,10 +28,10 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
 - **Why.** #208 removed `HttpPipeline`'s header for "an additive public-supertype change"; #161
   dropped `ConfigurationBuilder.build`'s `final`; #189 removed overrides `RequestBody` and `Enum`
   still implement.
-- **Probe.** `git diff -U99999 origin/main...HEAD -- '*/api/*.api' | awk 'function m(x){gsub(/(final|abstract)[ ]/,"",x);sub(/protected/,"public",x);sub(/([ ]:.*)?[ ][{]$/,"",x);return(x)}function s(h){if(h!~":")return(",");sub(/.*:./,"",h);sub(/.[{]$/,"",h);gsub(/,./,",",h);return(","h",")}function ok(l,n,q,x){if(n~"final[ ]"&&l!~"final[ ]"||n~"abstract[ ]"&&l!~"abstract[ ]"||n~"protected"&&l!~"protected")return(0);for(q=split(s(l),x,",");q>0;q--)if(x[q]!=""&&!index(s(n),","x[q]","))return(0);return(1)}function up(c,l,q,x){if(l~"<init>")return(0);if(l!~"static"&&l~"fun.(toString.[(][)]Ljava/lang/String;|hashCode.[(][)]I|equals.[(]Ljava/lang/Object;[)]Z)$")return(1);gsub(/(final|abstract)[ ]/,"",l);for(q=split(s(h[c]),x,",");q>0;q--)if(x[q]!=""&&(x[q],l)in d)return(1);return(0)}/^(diff|index|new|deleted|---[ ]|[+][+][+][ ]|@@|\\)/{next}{g=substr($0,1,1);l=substr($0,2)}l~"^[^\t}]"{c=l;sub(/[ ]*(:.*)?[{]$/,"",c);sub(/.*[ ]/,"",c);if(g!="+")o=c;if(g!="-"){w=c;h[c]=l}}g!="-"&&l~"^\t"&&l!~"abstract[ ]"{v=l;sub(/final[ ]/,"",v);d[w,v]=1}g=="-"&&l~"^[^}]"{r[++i]=l;rc[i]=o}g=="+"{a[w,m(l)]=l}END{for(j=1;j<=i;j++){n=a[rc[j],m(r[j])];if((n==""||!ok(r[j],n))&&!up(rc[j],r[j]))print(rc[j]": "r[j])}}'`
-  prints each lost signature, less `Object`'s and those a direct supertype in the diff
-  implements: check the rest by hand. Via
-  `git show -U99999 --format= 3421dc2 -- '*/api/*.api'`, it prints nothing.
+- **Probe.** `git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^-[^-]'` lists each removed
+  line; read each against its class's block in the new dump for the exceptions above. On
+  `3421dc2` it lists `FileRequestBody`'s `toReplayable` and `Method`'s `toString`, overrides
+  `RequestBody` and `Enum` still implement, so neither is lost.
 
 ## A parameter added to a published function moves the stub compiled Kotlin callers invoke
 `added-parameter-moves-default-stub`

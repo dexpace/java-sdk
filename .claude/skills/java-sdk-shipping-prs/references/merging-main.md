@@ -115,7 +115,7 @@ merge says nothing about it. These rules are the ways a merge loses one side.
   `Merge remote-tracking branch 'origin/main' into HEAD`, which its fixes would have pushed and a
   squash pasting every commit's message would land (dexpace/morphic#1629).
 - **Probe.** `git log --merges --format=%s "origin/<base>"..HEAD | grep -E "into HEAD$|'refs/"`
-  prints nothing; the push checklist's `cs` grep matches `into HEAD`.
+  prints nothing.
 
 ## Replay a branch's diff onto main off an unneeded/missing base
 `replay-own-diff-onto-main`

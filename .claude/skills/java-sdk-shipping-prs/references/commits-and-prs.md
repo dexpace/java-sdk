@@ -39,8 +39,8 @@ reads.
   its body, and six days on no such issue existed, every check green: morphic's link test reads no
   `#` before letters (dexpace/morphic#1659).
 - **Probe.** `gh issue view <N> -R dexpace/java-sdk --json url --jq .url` prints an `/issues/` URL
-  for each issue a limitation names, where a pull request's number prints `/pull/`, and the push
-  checklist's `cs` grep prints no `#` before capitals.
+  for each issue a limitation names, where a pull request's number prints `/pull/`, and
+  `git diff origin/main...HEAD | grep -nE '^\+.*#[A-Z]'` prints no `#` before capitals.
 
 ## Read a branch's own commits against the branch it targets
 `own-commits-against-the-base`
@@ -251,11 +251,10 @@ reads.
 ## Grep an edited body before its send
 `grep-an-edited-body-before-its-send`
 
-- **Rule.** An edited body's send runs behind the push checklist's greps over the edited file, with
-  its `allowed`, `pat` and `cs`,
-  `! grep -viE "${allowed:?}" "$f" | grep -niE "${pat:?}" && ! grep -viE "${allowed:?}" "$f" | grep -nE "${cs:?}"`,
-  as `references/commits-and-prs.md#send-only-what-the-fetch-produced` chains them: an edit made
-  once the push lands brings text the checklist never read.
+- **Rule.** An edited body's send runs behind the push checklist's grep over the edited file, with
+  its `leak`, `! grep -niE "${leak:?}" "$f"`, as
+  `references/commits-and-prs.md#send-only-what-the-fetch-produced` chains it: an edit made once
+  the push lands brings text the checklist never read.
 - **Why.** The checklist grepped the body that the edit after the push replaced, so a sentence
   written for that push reached the live body unread (dexpace/morphic#1589).
 - **Probe.** An edit adding a line the pattern holds stops the chain before its send.
