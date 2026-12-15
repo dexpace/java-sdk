@@ -1,6 +1,7 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to a coding agent working with code in this repository. Claude Code loads it by
+name, and [`AGENTS.md`](AGENTS.md) sends an agent that loads that file here.
 
 ## Build & Run
 
@@ -16,23 +17,25 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 All quality gates break the build: ktlint + detekt (`config/detekt.yml`), `allWarningsAsErrors`, explicit-API
 strict mode, binary-compatibility-validator, and an 80% aggregate line-coverage floor (Kover, wired into the
-root `check` task — see `build.gradle.kts`). Detekt is skipped on the two non-Java-8 modules,
-`sdk-transport-jdkhttp` (11) and `sdk-async-virtualthreads` (21) — detekt 1.23.x crashes on the JDK-25+
-system toolchain when a module targets a non-8 toolchain; see those build scripts for the upstream issue and
-re-enable conditions. It runs everywhere else, including `sdk-transport-okhttp`.
+root `check` task — see `build.gradle.kts`). Detekt is skipped on the modules that target a non-8 toolchain,
+`sdk-transport-jdkhttp` (11), `sdk-async-virtualthreads` (21) and the test-only `sdk-shrink-test` (11) —
+detekt 1.23.x crashes on the JDK-25+ system toolchain when a module targets a non-8 toolchain; see those build
+scripts for the upstream issue and re-enable conditions. It runs everywhere else, including
+`sdk-transport-okhttp`.
 
 `check` (so a plain `./gradlew build`) also runs the R8 shrink-survival guard in the test-only
 `sdk-shrink-test` module. That step **requires a JDK 11 toolchain** (Gradle auto-provisions one if absent)
-and network access to **Google's Maven repo** to fetch `com.android.tools:r8`. An offline build, or one
-that cannot provision JDK 11, will fail on `:sdk-shrink-test:r8Run`; scope the build (e.g. build specific
-modules) to skip it. See that module's `build.gradle.kts` for the pipeline.
+and network access to **Google's Maven repo** to fetch `com.android.tools:r8`. An offline build fails on
+`:sdk-shrink-test:r8Run`; `./gradlew build -x :sdk-shrink-test:r8Run` skips it and keeps the root
+`:koverVerify`. One that cannot provision JDK 11 also fails on `sdk-transport-jdkhttp`; build the Java 8
+modules alone (e.g. `./gradlew :sdk-core:build`). See `sdk-shrink-test`'s `build.gradle.kts` for the pipeline.
 
 ## Repository Layout
 
-Eleven Gradle modules (see `settings.gradle.kts`). `gradle/libs.versions.toml` is the single source of
-truth for dependency and plugin versions. Group `org.dexpace`, version `0.0.1-alpha.1`. (Two are
-unpublished and not listed below: `sdk-shrink-test`, a test-only R8 shrink-survival guard, and
-`sdk-example`, a runnable end-to-end usage sample.)
+The Gradle modules are the `include(...)` lines of `settings.gradle.kts`. `gradle/libs.versions.toml` is the
+single source of truth for dependency and plugin versions, and `gradle.properties` for the group and version.
+Unpublished and not listed below: `sdk-shrink-test`, a test-only R8 shrink-survival guard, and
+`sdk-example`, a runnable end-to-end usage sample.
 
 | Module | Purpose | JVM target |
 |---|---|---|
@@ -59,10 +62,40 @@ view returned by `byPage()`, `PagedIterable`, 3 strategies, internal `PageWalker
 `instrumentation` (+`.metrics`), `io`,
 `config`, `util`, `generics`. The full package map with highlights is in `README.md`.
 
-`docs/` (read before structural changes): `architecture.md`, `http.md`, `io.md`, `pipelines.md`,
-`http-body-logging-and-concurrency.md`, `implementation-plan.md` (phased work-unit plan),
-`refs-comparison.md` (survey of peer SDKs). `styleguide/` holds the Kotlin / Kotlin-JVM style guides this
-codebase follows.
+`docs/` (read before structural changes): `product-spec.md` (normative; see "The spec is in charge"),
+`architecture.md`, `http.md`, `io.md`, `pipelines.md`, `http-body-logging-and-concurrency.md`,
+`implementation-plan.md` (phased work-unit plan), `refs-comparison.md` (survey of peer SDKs). `styleguide/`
+holds the Kotlin / Kotlin-JVM style guides this codebase follows.
+
+## The spec is in charge
+
+`docs/product-spec.md` is normative for java-sdk's behaviour. It supersedes the per-subsystem design notes
+elsewhere in `docs/`, and every requirement in it carries a stable ID (`RETRY-7`, `SEAM-5`). Before changing a
+behaviour, read the requirements it falls under: `grep -n 'RETRY-' docs/product-spec.md` finds one
+subsystem's.
+
+- **Code that disagrees with a requirement is a defect in the code**, fixed or filed as one ("Filing issues"
+  below), never a reason to read the requirement so that it fits the code.
+- **Where an issue records a contradiction, the issue decides until the spec is fixed.** Some requirements
+  contradict each other, the code or the standard they cite; #338 lists those found at `941cb74`, where the
+  spec landed.
+- **A change that alters a requirement's behaviour amends that requirement in the same PR**, and takes `!`
+  when it breaks ("Commits & pull requests" below).
+- **Cite a requirement by its ID with the file**: `RETRY-7` in `docs/product-spec.md`. Rules, reviews and
+  issues cite it that way rather than restating it.
+
+## Correctness comes first
+
+Correctness outranks every other quality of a change, whether it is code, a design or a document. Simplicity,
+scale, performance and developer experience are weighed only among options already shown correct: a design
+that scales and reads well but gives a consumer the wrong result has no value. So before weighing anything
+else, state the result a consumer should get on real input, which is the requirement in `docs/product-spec.md`
+where one exists, and show that it does ("Verify by executing" below). A design's premises are measured, not
+assumed, and showing a design is complete does not show it is right.
+
+Style concerns resolve in the order of the Kotlin styleguide's Style Priorities (`styleguide/kotlin/README.md`):
+clarity, simplicity, concision, maintainability, consistency. Consistency is the last tiebreaker and never
+overrides the others, so matching the surrounding code is no defence of what is unclear or wrong there.
 
 ## Architecture — Big Picture
 
@@ -98,7 +131,8 @@ Layered, from the bottom up:
 
 ## Conventions (enforced — match these when adding code)
 
-- **Java 8 bytecode everywhere except** `sdk-transport-jdkhttp` (11) and `sdk-async-virtualthreads` (21).
+- **Java 8 bytecode everywhere except** `sdk-transport-jdkhttp` (11), `sdk-async-virtualthreads` (21) and the
+  test-only `sdk-shrink-test` (11).
   Avoid `InputStream.transferTo` (9+), `Thread.threadId()` (19+), records, sealed `permits` in Java-8
   modules. A module that genuinely needs a newer JDK must override **all three** of `jvmToolchain(N)`,
   the `java { sourceCompatibility / targetCompatibility = VERSION_N + toolchain }` block, and
@@ -129,7 +163,6 @@ Layered, from the bottom up:
   `publishing {}`/`signing {}` block in a module; a new publishable module just applies the plugin, and a
   module that must not be published simply omits it. Coordinates (`group`/`version`) come from
   `gradle.properties` and apply to every project.
-- **Commit style:** `feat:` / `test:` / `docs:` / `chore:` prefixes; `merge:` for work-unit merge commits.
 
 ## Things That Will Bite You
 
@@ -150,3 +183,232 @@ Layered, from the bottom up:
 - **There is no generated/compat code and no `sdk-core/src/main/java/` tree** — `sdk-core` is pure Kotlin.
   The root Kover filter excludes only test fixtures (`org.dexpace.sdk.core.testing.*`); do not reintroduce
   a Java source tree or broad package-glob excludes.
+
+## Repository rules
+
+- Branch from `main`: `type/short-desc` (e.g. `feat/pagination-unification`,
+  `fix/header-name-crlf-validation`, `docs/product-spec`).
+- No CODEOWNERS, PR/issue templates, `CONTRIBUTING.md` or `CODE_OF_CONDUCT.md` exist in this repo — don't
+  assume them or invent content for files that aren't there.
+- CI is one workflow (`.github/workflows/ci.yml`) with one `build` job, which runs `./gradlew build` on every
+  PR and on push to `main`. Keep it that way: add a check to that job, as a task the build's `check` runs or
+  as a step, rather than as a new job or workflow.
+
+## Commits & pull requests
+
+- **Zero nits, zero flaws — correctness before shipping.** A PR is not ready because it works; it is ready
+  when there is nothing left to find. Every known defect is fixed or explicitly justified in writing before
+  the PR opens — never deferred silently, never left for the reviewer to catch. This applies to the small
+  things too: a doc comment that is imprecise, a commit subject over the 72-char cap, a test that passes
+  without asserting what its name claims. "Minor" is a severity, not a permission to ship it.
+  - Review the **final** state, not an intermediate one. If commits land after a review, that review is
+    stale — re-review the branch as it will be merged.
+  - Prefer proving a claim over asserting it — see "Verify by executing" below.
+  - A limitation that is deliberately out of scope must be stated in the code and in the PR body, in a place
+    the next reader will actually reach — not only in a commit message or a scratch note.
+  - **A line you were forced onto may already have a decision recorded.** When a change makes an unrelated
+    line fail to compile or fail a new check, search the tracker for it, closed issues included, before
+    choosing — `gh issue list -R dexpace/java-sdk --state all --limit 1000 --search "<file or symbol>"`.
+    Follow the recorded reasoning or say why you are departing from it, but do not settle an open decision
+    as a side effect of something else; a reversal the change's own new check forces stays in the change
+    (`.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#forced-reversal-stays-in-the-change`).
+- **Verify by executing.** These rules are all one mistake: *asking a question whose answer the thing under
+  test already controls.* Reading the code, reading the test, regenerating a snapshot, running one
+  interleaving — none of these can disagree with you. Disagreement has to enter from outside: a planted
+  mutation, a probe, another order or thread.
+  - **Probe, don't read.** Drive the code with real input and inspect everything it produces: the result, the
+    exception, and the request that reached the server (`mockwebserver3` records it).
+  - **Check a fact where it happens, not where it is configured.** A setting, a default, a document, a
+    comment or a skill says what should happen; a log, a probe or the tree says what does. Before a change, a
+    finding or a rule rests on a fact, name it and check it the second way. A comment in `LoggingEvent` said
+    per-event fields override global-context keys, while a key set in both was emitted twice (#81).
+  - **Break what a test claims to catch.** Assertions that look correct on the page find nothing. Plant the
+    defect and watch the test go red.
+  - **A regeneration that changes nothing looks exactly like a broken one.** A generated snapshot, such as
+    the `api/*.api` files `./gradlew apiDump` writes, shares the blind spots of what generates it, so confirm
+    a deliberate change to its input reddens `apiCheck` before trusting an unchanged dump.
+  - **A check that runs is not a check that reaches.** A verifier can be complete, well-tested and wired into
+    CI while never meeting the code it exists to check. Establish where it reaches before claiming what it
+    covers: detekt runs in every `./gradlew build` and never meets the modules "Build & Run" above names.
+  - **Scope a result narrowly, a defect widely.** These pull opposite ways on purpose. A mutation proves
+    something about the site it was planted at, not every site of its kind — so name the site in the
+    sentence. But a defect is a property of its *mechanism*: #119 routed `JdkHttpTransport.executeAsync`'s
+    request-adaptation failures through the returned future and left the dispatch call after it free to
+    throw on the caller's thread, until #134. Sweep every site of the mechanism before closing it.
+  - **Derive counts; never maintain them.** A count, version or universal in prose is held by no test, so it
+    drifts: at `941cb74`, `README.md` named Kotlin and Gradle versions the build had moved past (#337).
+    Prefer the command that derives a number, or omit it. If a claim about code must be written down, name
+    the revision it was true at.
+- **Conventional Commits**: `type(scope): subject`, imperative mood, no trailing period, ≤72 chars. The
+  accepted types are `feat`, `fix`, `refactor`, `docs`, `test`, `build`, `chore`, `ci` and `perf`. The scope
+  is optional: the touched Gradle module's directory without `sdk-` (`core`, `transport-okhttp`,
+  `serde-jackson`), or `skills` for the files that carry the skills and the agent process (`CLAUDE.md`,
+  `AGENTS.md`, `.agents/`, `.claude/skills`), when it narrows things down; omit it when the change spans
+  modules. There is no `merge:` type: merging `main` into a branch makes a plain merge commit, which
+  the subject check in `java-sdk-shipping-prs` skips, and the `merge:` subjects already in the history stay
+  as they are.
+- **Breaking changes** mark the type with `!` (`feat!:`, `refactor!:`) and explain the break in the commit
+  body — don't bury it in the subject line alone.
+- **The PR title is the commit subject, unless the branch has one commit.** PRs are squash-merged, so the
+  *title* — not the branch's commit subjects — is what lands on `main`. A branch with one commit of its own
+  lands under that commit's subject instead, a merge of `main` being no second commit:
+  `gh api repos/dexpace/java-sdk --jq .squash_merge_commit_title` names the setting. PR #79, titled `docs:`
+  and landed as `chore:`, shows it, and PR #88, one commit and a merge of `main`, landed under that
+  commit's subject too. Both take the same Conventional Commits form and the same rules:
+  `type(scope): subject`, imperative, no trailing period. A well-formed commit under a prose PR title still
+  merges as a non-conforming commit. To list the squash-merged subjects on `main` (those ending in ` (#N)`)
+  that don't conform:
+
+  ```bash
+  git log --format='%s' origin/main | grep -E '\(#[0-9]+\)$' |
+    grep -vE '^(feat|fix|refactor|docs|test|build|chore|ci|perf)(\([^()]+\))?!?: [^ ]'
+  ```
+
+- **Budget the appended number inside the 72-char cap.** GitHub appends ` (#N)` to the squashed subject
+  automatically — never type it yourself, but do count it, at the number the PR will get, on the title and on
+  a branch's one commit, which lands under its subject. A subject the squash replaces lands, if at all, in
+  the body, where nothing is appended, so it holds to 72 without the number. Measure before opening, don't
+  eyeball: `java-sdk-shipping-prs` measures a subject with the number one past
+  `gh api 'repos/dexpace/java-sdk/issues?state=all&per_page=1' --jq '.[0].number'` appended. It counts
+  characters, where `wc -c` and macOS's `awk` count bytes and call a subject with a `→` long. A subject
+  within the cap until the number is appended is the failure this prevents. To find those on `main`, pipe
+  `git log --format='%s' origin/main | grep -E '\(#[0-9]+\)$'` through `perl -CS -nle 'print if length > 72'`,
+  then through `sed -E 's/ \(#[0-9]+\)$//'` and the same `perl` again: what the second pass drops, the number
+  alone pushed over.
+- **Never rewrite a pushed PR branch.** Every change to an open PR, whether a review round's fixes or `main`
+  merged in, goes on as new commits pushed as a fast-forward. Never amend, squash, rebase or force-push it,
+  not even to keep it at one commit. A force-push deletes the per-round diffs a reviewer reads and orphans
+  their comments, and the squash merge keeps `main` clean whatever the branch holds. To pick up `main`, merge
+  it in rather than rebasing. The squash commit's *body* is settled when merging, not by shaping the branch:
+  `gh api repos/dexpace/java-sdk --jq .squash_merge_commit_message` names what a default squash pastes, and
+  `COMMIT_MESSAGES` pastes every branch commit's body. So write commit messages that could stand on `main`,
+  and set the squash body at merge time.
+- PR description: Summary / Test plan (/ Breaking, when applicable). Keep PRs scoped to one logical change;
+  split unrelated changes into separate PRs. Every hunk traces to the change's request or to a site of its
+  mechanism ("Scope a result narrowly, a defect widely" above); a cleanup or bug the change neither needs nor
+  exposes is filed, not folded in.
+- **Review a PR as soon as it opens.** Right after creating one, run `java-sdk-reviewing-prs` on it, its
+  second round when the first ran before the push, land what it finds as new commits, and run the next round
+  on them, until one finds no `issue:` or `nit:` and leaves no cell unreached or reopened
+  (`.claude/skills/java-sdk-reviewing-prs/references/rounds.md#review-ends-with-nothing-left`).
+- Write self-contained, human-framed titles and descriptions. No session artifacts in prose ("the brief",
+  "subagent", "scratchpad"), no personal paths, no internal audit or finding IDs, no "remediation" or "audit
+  sweep" framing. State problem, change, and rationale on their own terms. The attribution lines a tool adds
+  (such as a `Co-Authored-By:` trailer naming the model, a `Claude-Session:` trailer, a "Generated with
+  Claude Code" footer with its session link) are allowed, a deliberate departure from `dexpace/morphic`,
+  where this process comes from, that a later port from there must not undo.
+
+## Filing issues
+
+An issue is read later by someone who was not in this session. File it so the problem can be reproduced,
+ranked and fixed from its text alone. Labels are set by hand (nothing syncs them), so the filer sets them.
+
+### Before filing
+
+- **Search the tracker.**
+  `gh issue list -R dexpace/java-sdk --state all --limit 1000 --search "<symbol, file or requirement ID>"`.
+  Every `gh` list command here passes a limit: without one `gh` stops at a default number of results, and
+  outside a terminal it says nothing of what it left out. A duplicate gets a comment on the existing issue. A
+  recorded decision is followed, or the new issue says why it departs from it.
+- **Probe, don't read.** Reproduce the problem before writing it up: a failing test (for a transport, against
+  `mockwebserver3`), quoting the observed result and the expected one, with the requirement's ID where
+  `docs/product-spec.md` has one. The reproduction is code, not a description of code. A negative claim ("X
+  is never checked") names the probe that shows it.
+- **One mechanism per issue, every site of it in that issue.** Sweep the sites before filing and list them,
+  so a fix scoped to where the bug was noticed shows as incomplete. Unrelated findings are separate issues,
+  each ranked, scheduled and closed on its own. An issue whose sites differ in severity is split so each part
+  carries its own.
+- **File an adjacent bug; don't fix it inline.** The PR stays one logical change.
+
+### Title and body
+
+The title is `area: statement`. `area` is the module, type or document (`OkHttp`, `JDK transport`,
+`RetryRecovery`, `product-spec.md`); `gh issue list -R dexpace/java-sdk --state open --limit 1000 --json title`
+shows the prefixes in use, so reuse one. After the colon: lowercase, no trailing period. A defect states what
+happens (`RetryRecovery: retried responses skip responseSteps`), a proposal is an imperative, and an open
+question starts `decide whether`.
+
+```markdown
+## Problem
+<what happens, on its own terms: the failing test, the observed result, the expected result and its requirement ID>
+
+## Cause
+<symbol or file at the named revision; omit when unknown>
+
+## Direction
+<a proposal, labelled as one; the alternatives weighed when there is a real choice>
+
+## Out of scope
+<what this issue deliberately leaves, stated where the next reader will reach it>
+
+Related: #N
+
+Severity (a defect only): <level>, <what a consumer sees>. <command> → <result> (java-sdk @<sha>).
+```
+
+- **Name the revision** each observation came from and the command behind every number. A count in prose is
+  a claim about one revision.
+- **Self-contained and human-framed**, as for a commit message or PR: no session artifacts (probe labels,
+  "the brief"), no internal finding IDs, no "audit" or "remediation" framing. The attribution lines a commit
+  or PR may carry have no place in an issue.
+- **No third-party tool or repo as the reason or origin.** State the problem itself. Standards (the RFCs and
+  the WHATWG text `docs/product-spec.md` cites) may be cited, and so may the spec's requirements. Grep the
+  draft for what it must not say before filing.
+- **Direction is a draft.** The implementer reasons about it and improves it before building it as written.
+
+### Severity
+
+A defect, an issue labelled `bug`, carries exactly one `severity:` label. The label's description defines each
+level (`gh label list -R dexpace/java-sdk --limit 1000 --search severity`), and the level is ranked by what a
+consumer of the SDK sees. An issue that is not a defect carries none: an enhancement, a design proposal, tech
+debt, a test gap, build work or a tracking issue. There are no priority tiers.
+
+- **Show the probe** in the Severity line. A level above `severity: low` with no command behind it is a guess.
+- **Re-rank on new evidence.** When a fix part-addresses an issue, or a probe returns something new, re-run
+  the probe and edit the label in place with a comment saying what changed.
+- **A tracking issue** states the end goal and the ordered plan. Each step is its own issue, with the
+  blocked-by relations set on the issues.
+
+### Labels
+
+The kind: `bug` for a defect, otherwise whichever of `enhancement`, `design`, `tech-debt`, `tests`, `build`,
+`documentation` and `Spike` fit. Then `security` when it applies, an area label (`sdk-core`, `codegen`) when
+one does, and a `severity:` label on a `bug`. `gh label list -R dexpace/java-sdk --limit 1000` gives the
+vocabulary and what each label means; use only labels it lists. Read the body from a file so quoting cannot
+alter it:
+
+```bash
+gh issue create -R dexpace/java-sdk --title "<title>" --body-file draft.md --label bug --label 'severity: medium'
+```
+
+To audit a severity, read each issue's own `labels`: filtering the REST issues endpoint by label returns stale
+matches after a label is recreated.
+
+## Skills
+
+`.claude/skills/` holds the procedures for recurring work, such as verifying a change or reviewing a PR, the
+lessons past PRs taught, and the scripts they use, one directory per skill. A skill's `SKILL.md` says when to
+load it and indexes the rules its `references/` hold. `grep '^description:' .claude/skills/*/SKILL.md` lists
+the skills and when each applies, so this file keeps no list of them. A skill links to this file and to
+`docs/` rather than restating them, and `java-sdk-curating-skills` says where a new lesson goes. The scripts
+need Python 3.14, run as `python3.14`.
+
+`AGENTS.md` sends other agents to this file. Antigravity does not look for skills under `.claude`, so
+`.agents/skills.json` names `.claude/skills` for it, and a skill is written once and read in place.
+Antigravity would also load a skill from `.agents/skills`, where the lint in `java-sdk-curating-skills` does
+not look, so none goes there. `.gitignore` keeps the rest of `.claude/` local; `.claude/skills/` is its one
+tracked exception.
+
+A rule's Why cites the issue or PR whose work showed its failure: `#N` for java-sdk, and `dexpace/morphic#N`
+for a process rule carried over from morphic, whose git, `gh` and review mechanics are the same as here.
+
+**The skills are experimental.** A rule can be wrong or stale, and a script can report what its input does
+not support. Treat what a skill says as a claim to check, not a result: before relying on what a script
+prints, confirm it with a probe of your own, and before following a rule that turns on a fact about the code,
+check that fact on `main`. A Why's issue or PR may not describe the failure the rule records, so a rule is
+checked by its Probe, not by its citation. After using a skill, say in your report whether it helped and
+where it was wrong, unclear or missing something the task needed, and file each flaw it showed as an issue by
+"Filing issues" above: titled `skills: <statement>`; labelled `bug` and `severity: low` for a wrong rule or
+script (a consumer of the SDK sees nothing of it), `enhancement` for a missing one, or `documentation` for
+unclear wording; and with the command and output that showed it. A defect in the code that the flaw let
+through is an issue of its own.

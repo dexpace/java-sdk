@@ -27,5 +27,9 @@ gradle-app.setting
 .kotlin/
 hs_err_pid*.log
 
-# Claude Code agent worktrees (never commit material)
-.claude/worktrees/
+# Agent scratch space — not project content. The skills under .claude/skills
+# are the exception: reviewed project content, read in place by agents. A clone
+# whose .git/info/exclude lists .claude/ hides a new file there from status and
+# add until that line reads .claude/* instead.
+.claude/*
+!.claude/skills/
