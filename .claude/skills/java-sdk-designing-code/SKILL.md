@@ -29,15 +29,14 @@ Bite You" outrank what follows.
 
 Before changing a layer an open decision or redesign may retire, read that issue
 (`.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#follow-recorded-decisions`).
-`gh issue list -R dexpace/java-sdk --state open --limit 1000 --label design` lists them, #524's
-pipeline redesign among them.
+`gh issue list -R dexpace/java-sdk --state open --limit 1000` lists them under
+`--search 'Decision in:title'`, `--search 'decide in:title'` and `--label design`.
 
 ## Already checked
 
 Leave formatting, explicit API, warnings, an unregenerated API dump and the coverage floor to
 `./gradlew build`, binary compatibility to `java-sdk-changing-the-public-api`, the style rules the
-build loosens or omits to `java-sdk-checking-style`, and proving a design right to
-`java-sdk-verifying-changes`.
+build loosens or omits to `java-sdk-checking-style`, and proof to `java-sdk-verifying-changes`.
 
 ## References
 

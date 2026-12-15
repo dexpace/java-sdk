@@ -94,7 +94,7 @@ reads.
 - **Probe.** `git diff --stat origin/main...HEAD`, matching each path to the PR title, and
   `git diff --name-only --diff-filter=A origin/main...HEAD -- docs | grep -iE 'plan|notes|rewrite|superpowers'`.
 
-## Open a pull request without labels
+## Add no label to a PR an agent opens or updates
 `pr-takes-no-labels`
 
 - **Rule.** A PR an agent opens or updates takes no `--label`: labels are an issue's, set as
@@ -187,8 +187,9 @@ reads.
 
 - **Rule.** When a finished diff becomes several commits, build each commit's tree from whole file
   states rather than hunk subsets, check that the last tree equals the working tree, and run
-  `./gradlew :<module>:check` for each touched module in a detached worktree of each commit. A
-  test-first commit's new test alone may fail there.
+  `./gradlew :<module>:check` for each touched module, and Upkeep's checks
+  (`.claude/skills/java-sdk-curating-skills/SKILL.md`) for one touching `.claude/skills`, in a
+  detached worktree of each commit. A test-first commit's new test alone may fail there.
 - **Why.** Hunk subsets applied with `git apply --unidiff-zero` produced trees that did not parse
   (dexpace/morphic#948); a helper split from its caller failed a whole-tree check on two trees
   (dexpace/morphic#1141).
@@ -199,14 +200,14 @@ reads.
 ## Edit a posted PR or issue body from its live copy
 `edit-body-from-live-copy`
 
-- **Rule.** Build an edited PR or issue body from the live one, not a draft, after fetching the
-  branch for other authors' work: fetch the body by
+- **Rule.** Build an edited PR or issue body from the live one, not a draft, after fetching a
+  PR's branch for others' work: fetch the body by
   `gh pr view <N> -R dexpace/java-sdk --json body --template '{{.body}}'` (`gh issue view`), which
   adds no newline, and send it, behind
   `references/commits-and-prs.md#send-only-what-the-fetch-produced`, by
   `gh api -X PATCH repos/dexpace/java-sdk/pulls/<N> -F body=@<file>` (`issues/<N>`), not `--input`,
   which sends the file as the request. Anchor a scripted edit on the text as written, line breaks
-  included, an absent one stopping it.
+  included; an absent anchor stops it.
 - **Why.** A body rebuilt from a stale draft erased another author's rewrite
   (dexpace/morphic#1143); `gh pr edit` applied a body, never exiting (dexpace/morphic#724).
   `--jq .body` appends a newline, so 26 blank lines gathered, one per edit (dexpace/morphic#1143).

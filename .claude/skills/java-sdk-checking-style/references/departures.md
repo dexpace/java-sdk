@@ -75,12 +75,12 @@ during initial adoption" and saying to "Tighten incrementally".
 - **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp`,
   `sdk-async-virtualthreads` and `sdk-shrink-test` disable its task, so a line a change adds there is
   held in review to detekt's defaults as amended by `config/detekt.yml`, or checked by running detekt
-  in a throwaway worktree with the module's disable block removed, on a JDK below 25, reading only
-  findings on the change's lines.
+  in a throwaway worktree with the module's disable block removed, on a JDK below 25, reading
+  findings on the change's lines only.
 - **Why.** `978b208`, `5085d74` and #106 disabled it for a crash detekt 1.23.x has on a JDK 25+ system
-  toolchain, and #8 wrote the skip into `CLAUDE.md`; the skip holds on CI's JDK 21 too (#326). At
-  `941cb74`, with the blocks removed, detekt crashes on JDK 27, and on JDK 21 runs, failing
-  `sdk-transport-jdkhttp` on findings it already holds.
+  toolchain, and #8 wrote the skip into `CLAUDE.md`; it holds on CI's JDK 21 too (#326). At
+  `941cb74`, with the blocks removed, detekt crashes on JDK 27; on JDK 21 it runs and fails
+  `sdk-transport-jdkhttp` on findings already there, `sdk-shrink-test` too from `d9b4a86`.
 - **Probe.** Each task prints `SKIPPED` in
   `./gradlew :sdk-transport-jdkhttp:detekt :sdk-async-virtualthreads:detekt :sdk-shrink-test:detekt --console=plain`.
 

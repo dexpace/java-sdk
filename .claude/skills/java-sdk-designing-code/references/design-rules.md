@@ -64,7 +64,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   `git grep -n -A8 'fun toSdkProtocol' -- 'sdk-transport-*/src/main/*' | grep -E 'toSdkProtocol|else ->'`
   prints an `else ->` under the OkHttp mapping only.
 
-## Make arithmetic on outside numbers saturate, clamp or fail soft
+## Make arithmetic on outside numbers saturate, clamp, fail soft, or wrap as a requirement says
 `outside-numbers-cannot-overflow`
 
 - **Rule.** Arithmetic on a number from a server, a configuration value or a long-lived counter
