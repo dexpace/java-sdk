@@ -13,7 +13,7 @@ two together both ways.
 - **Why.** Each such count went stale silently ("thirteen" internal packages when there were
   fourteen, "one of the two" policies after a third merged), and no test reads prose
   (dexpace/morphic#301, dexpace/morphic#119).
-- **Probe.** `git diff origin/main...HEAD | grep -nE '^\+(.*[^[:alnum:]_])?(one|two|three|four|five|six|seven|eight|nine|ten|[0-9]+)([^[:alnum:]_]|$)'`
+- **Probe.** `git diff origin/main...HEAD | grep -niE '^\+(.*[^[:alnum:]_])?(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|hundred|[0-9]+)([^[:alnum:]_]|$)'`
   over comments and docs; derive or delete each hit. With `(^|[^[:alnum:]_])` for the `^\+`
   prefix, run it over `git log --format=%B origin/main..HEAD` for what a default squash pastes: fix
   false counts in the squash body at merge (dexpace/morphic#1162).

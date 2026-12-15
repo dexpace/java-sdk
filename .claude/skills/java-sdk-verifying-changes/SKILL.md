@@ -9,8 +9,8 @@ A result holds only when something outside could disagree: a planted defect, a p
 control, another order or thread. `CLAUDE.md`'s "Verify by executing" is the rule; this skill is
 how.
 
-The bar is `CLAUDE.md`'s: done means nothing left to find, shown by `java-sdk-reviewing-prs`'s
-first round. A defect `main` shares inside the change's mechanism is fixed or filed, never a reason
+The bar is `CLAUDE.md`'s: done means nothing left to find, shown by the round that ends the review
+(`.claude/skills/java-sdk-reviewing-prs/references/rounds.md#review-ends-with-nothing-left`). A defect `main` shares inside the change's mechanism is fixed or filed, never a reason
 to stop (`.claude/skills/java-sdk-reviewing-prs/references/correctness.md#better-than-main`), and a
 fix goes to the type owning the broken state
 (`references/sweep-every-site.md#fix-at-the-invariants-owner`).
@@ -34,8 +34,9 @@ fix goes to the type owning the broken state
 - Read every result line: an uncompiled mutant, an unrun test and another test's failure look like
   verdicts (`references/mutation.md#read-the-kill-in-the-output`).
 - Iterate with `./gradlew :<module>:test --tests '<FQCN>'` on the touched modules.
-- Before finishing, run the build `references/toolchain.md#build-before-done` names on the final
-  head.
+- Before finishing a change you wrote, run the build `references/toolchain.md#build-before-done`
+  names on the final head; a review reads CI's run instead
+  (`.claude/skills/java-sdk-reviewing-prs/references/rounds.md#ci-is-the-gate`).
 
 ## References
 

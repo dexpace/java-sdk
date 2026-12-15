@@ -1,6 +1,6 @@
 # Large changes
 
-Rules for a change that closes several issues or builds a whole feature, in three runs: those for
+Rules for a change that closes several issues or builds a whole feature, in runs: those for
 any such change, from `references/large-changes.md#measure-the-family-first`; those for one built in
 slices or parallel parts, from `references/large-changes.md#review-each-slice-as-it-lands`; and
 those for several pull requests at once, from
@@ -85,8 +85,8 @@ ones.
 - **Probe.** For each such decision, write its two most natural readings and the input telling them
   apart; the text excludes one.
 
-## Cite the design with capped counts at handoff, and probe returned claims
-`handoff-points-at-the-design`
+## Cite the design with capped counts at hand-off, and probe returned claims
+`hand-off-points-at-the-design`
 
 - **Rule.** A task handed to another session cites the design's section rather than restating it,
   and states every count as a cap, never a floor. A returned "Breaking: none" or "not checked" is a
@@ -102,14 +102,14 @@ ones.
 `changed-decision-updates-every-record`
 
 - **Rule.** When a decision changes, update at once every record that states it: the design, the
-  tracking issue's body, each task statement handed on, and the pull request's body, read by
+  tracking issue's body, each brief handed on, and the pull request's body, read by
   `.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#reread-prose-after-a-redesign`.
 - **Why.** A decision moved dexpace/morphic#988 into dexpace/morphic#1937, but the design's header
   still said it stayed open, so a reviewer turned its closing keyword into a `Related:` line and
   the next round restored it (dexpace/morphic#1937).
 - **Probe.** A grep of each record for the old wording prints nothing: the design's file,
-  `gh issue view <tracking issue> -R dexpace/java-sdk --json body`, and
-  `gh pr view <N> -R dexpace/java-sdk --json body`.
+  `gh issue view <tracking issue> -R dexpace/java-sdk --json body --jq .body`, and
+  `gh pr view <N> -R dexpace/java-sdk --json body --jq .body`.
 
 ## Route each out-of-task defect to its mechanism's owner with a number or reason
 `found-issue-goes-to-its-mechanism`
@@ -140,14 +140,14 @@ ones.
 ## Keep a tracking issue's state in its body
 `tracking-issue-state-in-its-body`
 
-- **Rule.** A tracking issue's current plan and state live in its body: update it in place, from a
-  fetched copy, by `gh issue edit <N> -R dexpace/java-sdk --body-file <file>`, never by a comment
-  alone. A comment carries only one issue's closing evidence or what `CLAUDE.md` asks one for,
+- **Rule.** A tracking issue's current plan and state live in its body: update it in place, as
+  `.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#edit-body-from-live-copy`
+  edits a body, never by a comment alone. A comment carries only one issue's closing evidence or what `CLAUDE.md` asks one for,
   such as a re-rank's reason, and the body says whatever of it the state needs.
 - **Why.** dexpace/morphic#1918's progress update, begun as a comment, moved into the body at the
   maintainer's request (dexpace/morphic#1918), and the Probe read the re-rank comment `CLAUDE.md`
   asks for as a breach (dexpace/morphic#2306).
-- **Probe.** `gh issue view <N> -R dexpace/java-sdk --json body` alone gives the latest state;
+- **Probe.** `gh issue view <N> -R dexpace/java-sdk --json body --jq .body` alone gives the latest state;
   each comment after the body's `lastEditedAt`, as
   `gh api graphql -f query='{repository(owner:"dexpace",name:"java-sdk"){issue(number:<N>){lastEditedAt comments(last:100){nodes{createdAt body}}}}}'`
   prints, gives one issue's closing evidence or answers `CLAUDE.md`.

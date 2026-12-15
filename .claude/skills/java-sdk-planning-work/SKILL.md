@@ -1,6 +1,6 @@
 ---
 name: java-sdk-planning-work
-description: "Use when scoping or designing a change that closes several issues or builds a whole feature, in one pull request or several (a tracking issue, a milestone, a handoff): cutting it into slices or pull requests, writing a design or brief that another session builds from, building parts in parallel and joining them, deciding where an issue found during that work goes, or updating a tracking issue's state."
+description: "Use when scoping or designing a change that closes several issues or builds a whole feature, in one pull request or several (a tracking issue, a milestone, a brief): cutting it into slices or pull requests, writing a design or brief that another session builds from, building parts in parallel and joining them, deciding where an issue found during that work goes, or updating a tracking issue's state."
 ---
 
 # Planning large java-sdk changes
@@ -30,7 +30,7 @@ logical change, and a large one is reviewed slice by slice. The rules are in
   (`.claude/skills/java-sdk-designing-code/references/deciding-once.md#decide-each-policy-once`,
   `.claude/skills/java-sdk-designing-code/references/deciding-once.md#shared-transport-logic-in-core`).
 - **Handing work on** points at the design and caps every count
-  (`references/large-changes.md#handoff-points-at-the-design`); a changed decision changes every
+  (`references/large-changes.md#hand-off-points-at-the-design`); a changed decision changes every
   record of it (`references/large-changes.md#changed-decision-updates-every-record`).
 - **What the work finds** goes to its mechanism's owner with a number
   (`references/large-changes.md#found-issue-goes-to-its-mechanism`); a deferred finding is recorded

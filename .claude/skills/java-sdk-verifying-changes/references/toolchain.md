@@ -7,9 +7,8 @@ A scoped Gradle run answers for the tasks it ran. What it skipped, it says nothi
 
 - **Rule.** Before calling a change done, run `./gradlew build` on its final head: a module's own
   `build` skips `:sdk-shrink-test:r8Run`, which runs a consumer shrunk with the shipped keep rules,
-  and the root's `:koverVerify`. Offline, `./gradlew build -x :sdk-shrink-test:r8Run` keeps
-  `:koverVerify`; with no JDK 11, scope the build per `CLAUDE.md`'s "Build & Run". The PR's Test
-  plan names what was skipped.
+  and the root's `:koverVerify`. Offline or with no JDK 11, scope it as `CLAUDE.md`'s "Build & Run"
+  says. The PR's Test plan names what was skipped.
 - **Why.** Only the shrunk run caught Jackson keep rules stripping annotation enums
   `SerializationConfig`'s static initializer reads; no module's own build shrinks (#106). A body
   named the root build it skipped (#156).
@@ -43,12 +42,13 @@ A scoped Gradle run answers for the tasks it ran. What it skipped, it says nothi
   (`JavaVersion.current() >= JavaVersion.VERSION_25` for the detekt 1.23 crash), keeps the gate
   reachable from `check`, and runs the gate on each module it covers under the CI JDK; a gate
   printing `SKIPPED` there is a finding.
-- **Why.** Detekt is off unconditionally on `sdk-transport-jdkhttp`, `sdk-async-virtualthreads` and
-  `sdk-shrink-test`; enabled on JDK 21, it fails `sdk-transport-jdkhttp` (#326). #8 found the
+- **Why.** Detekt is off unconditionally on the modules
+  `.claude/skills/java-sdk-checking-style/references/departures.md#detekt-skipped-modules-reviewed`
+  names, though JDK 21 runs it there (#326). #8 found the
   documented 80% floor unreachable from `check`, and detekt off on `sdk-transport-okhttp`, which
   the crash never affected.
 - **Probe.** With a JDK 21 as `JAVA_HOME`,
-  `./gradlew --offline --console=plain :sdk-transport-jdkhttp:detekt :sdk-async-virtualthreads:detekt`
-  prints `SKIPPED` for both, which a terminal's default rich console hides. With the
-  `enabled = false` block deleted from `sdk-transport-jdkhttp/build.gradle.kts`, its `detekt`
-  fails.
+  `./gradlew :sdk-transport-jdkhttp:detekt :sdk-async-virtualthreads:detekt :sdk-shrink-test:detekt --console=plain`
+  prints `SKIPPED` for each, which a terminal's default rich console hides. With the
+  `enabled = false` block deleted from `sdk-transport-jdkhttp/build.gradle.kts`, its `detekt` runs
+  and fails on findings.

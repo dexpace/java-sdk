@@ -84,7 +84,7 @@ it.
   append point" survived the change that made it false (dexpace/morphic#198, dexpace/morphic#213);
   two examples quoting dexpace/morphic#1309's input outlived its fix, matching none of those words
   (dexpace/morphic#1642).
-- **Probe.** `git grep -nE 'only|never|single|the one|records|reports'` in the touched modules, and
+- **Probe.** `git grep -niE 'only|never|single|the one|records|reports'` in the touched modules, and
   `git grep -nF '<input>'` over the tree for each input whose result changed; read each hit against
   the new code; list callers for each precondition.
 
@@ -100,7 +100,7 @@ it.
   sentences crediting the overlay outlived several review rounds, one in a doc outside the touched
   packages (dexpace/morphic#1370, dexpace/morphic#1680). An amended lookup kept its old comparison
   in its document's own code block (dexpace/morphic#2241, dexpace/morphic#2305).
-- **Probe.** `git grep -nE '<words of the old meaning, in sentence order>' -- .` over the whole tree;
+- **Probe.** `git grep -niE '<words of the old meaning, in sentence order>' -- .` over the whole tree;
   read each hit's sentence against the new meaning.
 
 ## Update the normative doc a change makes untrue, in the same change
@@ -121,11 +121,11 @@ it.
 `widened-reach-sweeps-the-docs`
 
 - **Rule.** A change that widens what an existing check, step or guard covers sweeps every summary
-  of its old reach, not only its own doc comment. Grep `docs/`, `README.md`, `CLAUDE.md` and KDoc
-  for each sentence naming the check (backticked or bold), and read each hit against the new
-  reach.
+  of its old reach, not only its own doc comment. Grep `docs/`, `README.md`, `CLAUDE.md`,
+  `.claude/skills` and KDoc for each sentence naming the check (backticked or bold), and read each
+  hit against the new reach.
 - **Why.** A widened check kept three summaries, in the README, an architecture doc and the check's
   own package comment, stating its old reach across four review rounds (dexpace/morphic#1759,
   dexpace/morphic#1764).
-- **Probe.** `git grep -nE '<name of the check>' -- docs README.md CLAUDE.md '*.kt'` lists each
+- **Probe.** `git grep -nE '<name of the check>' -- docs README.md CLAUDE.md .claude/skills '*.kt'` lists each
   summary; read each against the new reach.

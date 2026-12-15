@@ -10,12 +10,12 @@ yourself. These rules are the ways that reading still lies.
   the tree you work in: `git add` new files, then
   `git worktree add --detach <dir> $(git stash create)`, which holds uncommitted work without
   touching the stash list. Restore with `git -C <dir> reset -q --hard && git -C <dir> clean -qfd`,
-  which undoes a `git mv` too, then `git worktree remove --force` it. Run Python with
-  `PYTHONDONTWRITEBYTECODE=1`.
+  which undoes a `git mv` too, then `git worktree remove --force` it. Python takes
+  `references/mutation.md#python-plant-without-bytecode`.
 - **Why.** Restores in the working tree failed: a backup from the wrong copy (dexpace/morphic#591),
   one backup shared by two same-named files (dexpace/morphic#566), a full disk
-  (dexpace/morphic#1141, dexpace/morphic#1143), bytecode outliving a same-size Python mutant
-  (dexpace/morphic#1143), and a `git mv` plant surviving `checkout` (dexpace/morphic#1541).
+  (dexpace/morphic#1141, dexpace/morphic#1143), and a `git mv` plant surviving `checkout`
+  (dexpace/morphic#1541).
 - **Probe.** `git status --short` in your own tree lists only your changes, and
   `git worktree list` no longer names the throwaway.
 
@@ -152,7 +152,7 @@ yourself. These rules are the ways that reading still lies.
   where a diff left 23 (dexpace/morphic#1191, dexpace/morphic#1216). A diff of production files
   alone misses a merge removing the test that held a kill.
 - **Probe.** For each verdict carried over,
-  `git diff --stat <revision of the verdict> <head> -- <paths>`, over those four, prints nothing, and
+  `git diff --stat <revision of the verdict> <head> -- <paths>`, over them, prints nothing, and
   `git ls-files --error-unmatch -- <paths>` exits 0 at the head, lest a path matching nothing pass.
 
 ## Require a clean baseline and a control that must survive
