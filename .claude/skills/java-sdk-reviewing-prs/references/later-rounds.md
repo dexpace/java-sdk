@@ -2,7 +2,7 @@
 
 What a round reads from the third on, when it questions earlier fix text
 (`references/later-rounds.md#question-the-fixed-text-first`), narrows to fixes, widens on a miss,
-or settles a repeat mechanism (`references/later-rounds.md#mechanism-found-twice-gets-a-sweep`),
+or settles a repeat SDK code mechanism (`references/later-rounds.md#mechanism-found-twice-gets-a-sweep`),
 each from the reports `references/later-rounds.md#keep-each-rounds-report` keeps, what a hand-off
 between rounds rechecks, and when the main session compacts. `references/rounds.md` says how a round runs and when the
 loop ends.
@@ -146,13 +146,13 @@ loop ends.
 - **Probe.** For such a finding, the main session says from earlier reports and `git log` whether
   its cell was filled and unchanged; a body sentence needs no date (dexpace/morphic#1588).
 
-## Settle a mechanism found in two rounds with a derived sweep
+## Settle an SDK code mechanism found in two rounds with a derived sweep
 `mechanism-found-twice-gets-a-sweep`
 
-- **Rule.** Once one SDK code mechanism has drawn findings in two rounds, the next round
+- **Rule.** Once an SDK code mechanism has drawn findings in two rounds, the next round
   settles it with a sweep test in the tree, written where the review fixes and else asked for in an
   `issue:`, not by reading for its next site: rows derived from what the code declares (each step,
-  header, status or builder option) or from `docs/product-spec.md`'s requirements, and a control,
+  header, status or option) or from `docs/product-spec.md`'s requirements, and a control,
   the fix reverted, reddening rows
   (`.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md#sweep-every-site-of-the-mechanism`).
 - **Why.** Five mechanisms drew findings round after round until a sweep settled them, among them
@@ -160,4 +160,4 @@ loop ends.
   readers of a registry key as an ID (dexpace/morphic#1938) and a YAML number comparison, swept
   against both YAML specifications (dexpace/morphic#1940).
 - **Probe.** The report names the sweep test, its rows' source and the rows the control reddens, or
-  the `issue:` asking for it.
+  the `issue:` for it.

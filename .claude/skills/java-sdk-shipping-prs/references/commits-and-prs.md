@@ -39,8 +39,7 @@ reads.
   its body, and six days on no such issue existed, every check green: morphic's link test reads no
   `#` before letters (dexpace/morphic#1659).
 - **Probe.** `gh issue view <N> -R dexpace/java-sdk --json url --jq .url` prints an `/issues/` URL
-  for each issue a limitation names, where a pull request's number prints `/pull/`, and
-  `git diff origin/main...HEAD | grep -nE '^\+.*#[A-Z]'` prints no `#` before capitals.
+  for each issue a limitation names, where a pull request's number prints `/pull/`.
 
 ## Read a branch's own commits against the branch it targets
 `own-commits-against-the-base`
@@ -242,8 +241,8 @@ reads.
 
 - **Rule.** Gate a body's send on its fetch in one command, keeping the fetched copy to restore
   from: a failed fetch leaves an empty or partial file, and sending it replaces the description:
-  `f=$(mktemp) && gh pr view <N> -R dexpace/java-sdk --json body --template '{{.body}}' > "$f" && test -s "$f" && [ "$(grep -c '^Closes #' "$f")" -eq <its Closes count> ] && cp "$f" "$f.orig" && <edit "$f"> && <greps> && gh api -X PATCH repos/dexpace/java-sdk/pulls/<N> -F body=@"$f"`,
-  its `<greps>` those `references/commits-and-prs.md#grep-an-edited-body-before-its-send` gives.
+  `f=$(mktemp) && gh pr view <N> -R dexpace/java-sdk --json body --template '{{.body}}' > "$f" && test -s "$f" && [ "$(grep -c '^Closes #' "$f")" -eq <its Closes count> ] && cp "$f" "$f.orig" && <edit "$f"> && <grep> && gh api -X PATCH repos/dexpace/java-sdk/pulls/<N> -F body=@"$f"`,
+  its `<grep>` the one `references/commits-and-prs.md#grep-an-edited-body-before-its-send` gives.
 - **Why.** A timed-out fetch left an empty file that a send outside the `&&` chain put on
   dexpace/morphic#1322, and a fetch from a removed worktree wrote one on dexpace/morphic#1219.
 - **Probe.** With `<N>` set to 0, the command stops at the fetch and sends nothing.

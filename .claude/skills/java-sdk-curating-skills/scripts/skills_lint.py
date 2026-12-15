@@ -183,12 +183,9 @@ def cites_rules(rel: str) -> bool:
 
 
 def path_word(word: str) -> str:
-    """Return what a word of a code span spells, for the checks a one-word span and a command's
-    words share. A double quote is no part of a path wherever it is written; a single quote, a
-    shell's punctuation around the word and a $ ending it, as a pattern's anchor does, are none
-    either. A variable keeps its $, which NOT_A_PATH reads: $PWD/core names no path in the tree."""
-    word = word.replace('"', "").strip("'();,")
-    return word if word.startswith("$") else word.rstrip("$")
+    """Return what a one-word code span spells: a double quote is no part of a path wherever it is
+    written, and a single quote or a shell's punctuation around the word is none either."""
+    return word.replace('"', "").strip("'();,")
 
 
 def requirements(spec: str) -> set[str]:
@@ -509,7 +506,7 @@ class Linter:
             # is reported. Prose leaves out the spans and each link's target.
             for command in (s for s in ANY_SPAN.findall(line) if " " in s):
                 for word in command.strip("`").split():
-                    if BARE_CITE.fullmatch(word := path_word(word)):
+                    if BARE_CITE.fullmatch(word):
                         self.report(f, i, cites_alone(word))
             prose = LINK_TARGET.sub("]", ANY_SPAN.sub("", line))
             for key in PROSE_CITE.findall(prose) if i > prose_from else ():
@@ -519,7 +516,7 @@ class Linter:
                 name, path = m.groups()
                 held = self.root / path
                 if held.is_file() and not re.search(
-                        rf"(?<![\w$]){re.escape(name)}(?![\w$])", held.read_text(errors="replace")):
+                        rf"\b{re.escape(name)}\b", held.read_text(errors="replace")):
                     self.report(f, i, f"`{name}` is not in {path}")
             for m in starting_on(SECTION, line, following):
                 doc, num = m.groups()

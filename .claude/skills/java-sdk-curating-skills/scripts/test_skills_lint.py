@@ -385,10 +385,10 @@ class LintTest(unittest.TestCase):
         n = GOOD_SKILL.count("\n") + 1
         self.assertEqual(self.lint()[1], [f"{skill}:{n}: scripts/none.sh does not exist"])
 
-    def test_a_quoted_one_word_span_is_read_as_a_commands_word_is(self):
+    def test_a_quoted_one_word_span_is_held(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"
         named = ("See `\"core/A.kt\"`, `'core/A.kt'`, `\"tool.py\"`, `'java-sdk-good'`, "
-                 "`core/A.kt,`,\n`cat core/A.kt; true` and `cat \"core/A.kt\"`.\n")
+                 "`core/A.kt,`,\nand nothing else.\n")
         lost = "Not `\"core/gone.kt\"`, `'core/lost.kt'`, `\"gone.py\"` or `'java-sdk-gone'`.\n"
         write(self.root, skill, GOOD_SKILL + named + lost)
         n = GOOD_SKILL.count("\n") + 3
@@ -404,7 +404,7 @@ class LintTest(unittest.TestCase):
         # a place outside it; a span naming a path alone is held.
         spans = ("Then `ls \"$PWD/core\"`, `ls $PWD/gone`, `ls $D/core`, `cat $OUT/x.log`, "
                  "`ls \"$HOME/x\"`, `ls ${PWD}/core`, `ls '$TMP/y'`, `$WORK/z` and "
-                 "`grep -l 'core/A.kt$' x`, but not `gone/x.kt`.\n")
+                 "but not `gone/x.kt`.\n")
         write(self.root, skill, GOOD_SKILL + spans)
         n = GOOD_SKILL.count("\n") + 1
         self.assertEqual(self.lint()[1], [f"{skill}:{n}: gone/x.kt does not exist"])
@@ -676,13 +676,13 @@ class LintTest(unittest.TestCase):
         write(self.root, kt, "package x\n\n/** Not class Mentioned. */\n"
                              "public class Headers {\n    public fun get(): String = lookup()\n}\n")
         named = f"`Headers` in `{kt}` and `get` in `{kt}`.\n"
-        lost = (f"`Nope` in `{kt}`, `lookup` in `{kt}`, `Mentioned` in `{kt}` and\n"
+        lost = (f"`Nope` in `{kt}`, `Head` in `{kt}`, `lookup` in `{kt}`, `Mentioned` in `{kt}` and\n"
                 "`Lost` in `sdk-core/src/main/kotlin/x/Gone.kt`.\n")
         wrapped = f"A wrapped `Headers` in\n  `{kt}` passes, and `Wrapt` in\n  `{kt}` does not.\n"
         write(self.root, skill, GOOD_SKILL + named + lost + wrapped)
         n = GOOD_SKILL.count("\n") + 2
         # A name the file holds as a whole word passes, whether it declares, calls or mentions it.
-        want = [f"{skill}:{n}: `Nope` is not in {kt}",
+        want = [f"{skill}:{n}: `Nope` is not in {kt}", f"{skill}:{n}: `Head` is not in {kt}",
                 f"{skill}:{n + 1}: sdk-core/src/main/kotlin/x/Gone.kt does not exist",
                 f"{skill}:{n + 3}: `Wrapt` is not in {kt}"]
         self.assertEqual(sorted(self.lint()[1]), sorted(want))

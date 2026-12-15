@@ -362,7 +362,7 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   ends on a round with no `issue:` or `nit:` and no cell unreached or reopened
   (`references/readers.md#audit-what-a-reader-cleared`,
   `references/rounds.md#unfinished-run-leaves-its-cell-unreached`); after any other, the next round
-  runs from the setup (settling repeat mechanisms by
+  runs from the setup (settling repeat SDK code mechanisms by
   `references/later-rounds.md#mechanism-found-twice-gets-a-sweep`), and from the third round reads
   what `references/later-rounds.md#later-rounds-read-what-moved` or
   `references/later-rounds.md#nit-round-checks-its-fixes` says.
