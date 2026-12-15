@@ -9,8 +9,10 @@ design rules.
 `decide-each-policy-once`
 
 - **Rule.** Before writing a status set, throwable classifier, re-send check, backoff formula,
-  limit, default or constant, `git grep` the modules for code that already decides it (`Status`,
-  `RetryPolicySupport`, `IDEMPOTENT_METHODS`) and call it. A value two sites need is declared
+  limit, default, constant or helper, search for code that already decides it (`Status`,
+  `RetryPolicySupport`, `IDEMPOTENT_METHODS`), as
+  `.claude/skills/java-sdk-reviewing-prs/references/reuse.md#mechanism-exists` searches, and call
+  it. A value two sites need is declared
   once, in the narrowest scope both reach (an `internal const`, `gradle/libs.versions.toml`), so
   both retry stacks, both transports, or a sync step and its async mirror call one definition.
 - **Why.** The two retry stacks drifted on defaults, jitter and 408 until #97 (#38);
@@ -76,10 +78,10 @@ design rules.
   bar the native call, lives once in `sdk-core`, each transport keeping only its native mapping,
   and a case both must pass is tested as
   `.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md#transport-test-at-the-wire`
-  says. Before writing a private helper in a transport, search
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util` and the other transport, and call what is
-  there. Where it is `internal`, which stops at its module, widen it in `sdk-core` with `apiDump`
-  rather than copy it (#455 proposes the shape).
+  says. A helper `references/deciding-once.md#decide-each-policy-once` finds in the other
+  transport, or `internal` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util`, where it stops
+  at its module, moves to or is widened in `sdk-core` with `apiDump`, never copied (#455 proposes
+  the shape).
 - **Why.** The dropped-header warning dedup, its cap and its test were copied into both transports
   (#390); private `closeQuietly` copies sit beside the one in
   `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Closeables.kt` (#396); both transports

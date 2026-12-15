@@ -152,15 +152,16 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
 ## Declare a library `api` when its types are in the module's ABI, and drop one only tests use
 `dependency-scope-follows-the-abi`
 
-- **Rule.** A library whose types appear in a published module's `api/<module>.api` (parameter,
-  return type or supertype) is declared `api(...)`, not `implementation(...)`, so it reaches
-  consumers' compile classpath; a dependency only tests reach, directly or through code only tests
-  call, is removed. #510 will hold the scopes; until it lands, check each dependency a change
-  touches by hand.
+- **Rule.** A library whose types appear in a non-synthetic signature of a published module's
+  `api/<module>.api` (parameter, return type or supertype) is declared `api(...)`, not
+  `implementation(...)`, so it reaches consumers' compile classpath. SLF4J, named only by a
+  synthetic constructor, keeps the scope #473 decides. A dependency only tests reach goes with the
+  code only tests call
+  (`.claude/skills/java-sdk-designing-code/references/design-rules.md#no-declaration-without-a-production-caller`).
+  #510 will hold the scopes; until it lands, check each dependency a change touches by hand.
 - **Why.** No module declares an `api(...)` dependency, so a consumer calling
   `JacksonSerde.from(ObjectMapper)` or `OkHttpTransport.create(OkHttpClient)` fails to compile
-  without declaring the library itself (#273, #457); `sdk-core` ships `kotlin-reflect` for helpers
-  only tests call (#418).
+  without declaring the library itself (#273, #457).
 - **Probe.** `./gradlew :sdk-serde-jackson:generatePomFileForLibraryPublication`, then
   `grep -rh -A2 --include=pom-default.xml '<artifactId>jackson-module-kotlin' sdk-serde-jackson`
   prints `<scope>runtime</scope>` while

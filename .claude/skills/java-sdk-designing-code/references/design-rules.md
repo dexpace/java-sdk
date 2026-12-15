@@ -83,13 +83,13 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 ## Surface each failure of a public operation or SPI as a type its contract names
 `failures-surface-as-the-declared-type`
 
-- **Rule.** Every failure path of a public operation or SPI implementation surfaces as a type its
-  `@Throws`, KDoc or `docs/product-spec.md` names (XCUT-4, TRANSPORT-20). A transport's `execute`
-  runs request adaptation (`toURI()`, header and body adapters), dispatch and response adaptation
-  inside the `try` that maps failures to `IOException`, with any other exception as the cause; a
-  header the native grammar rejects is dropped, not failed (TRANSPORT-12). Each checked exception
-  carries `@Throws`, constructors included, and a category exception is the supertype of the
-  specific ones it covers.
+- **Rule.** Every failure of a public operation or SPI implementation surfaces as a type its
+  `@Throws`, KDoc or `docs/product-spec.md` names (XCUT-4, TRANSPORT-20). A transport maps an
+  undeclared checked exception, as `toURI()`'s `URISyntaxException`, to `IOException` with it as
+  cause; a copied body's own write failure propagates unchanged, a streamed one as the
+  transport-failure type (TRANSPORT-18); a header the native grammar rejects is dropped
+  (TRANSPORT-12). Each checked exception carries `@Throws`, constructors included; a category
+  exception is the supertype of the specific ones it covers.
 - **Why.** OkHttp's `IllegalArgumentException` for a body-less POST escaped `execute` until #82;
   `catch (ServerErrorException)` misses a 500, as `InternalServerErrorException` extends
   `HttpException` (#250); Java cannot catch the `NoSuchFileException` `FileRequestBody`'s
@@ -193,9 +193,9 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 
 - **Rule.** A path that may send a `Request` more than once (retry, redirect, auth replay, the next
   page, a transport's fallback or re-subscription) writes its body again only if `isReplayable()`,
-  or converts it once with `toReplayable()` before the first send. A one-shot body is written at
-  most once, and a failed first write surfaces its own `IOException` (`docs/product-spec.md`
-  TRANSPORT-17, XCUT-10).
+  else declines (BODY-4, TRANSPORT-18), never buffering it whole by `toReplayable()`, which #319
+  allows only for a paginator's template body. A one-shot body is written at most once
+  (`docs/product-spec.md` TRANSPORT-17, XCUT-10).
 - **Why.** Retries re-sent one-shot PUT bodies and masked the 503 with `IllegalStateException`
   (#13); the JDK transport's fallback re-drove a consumed body (#82); every pagination strategy
   sends the initial one-shot body again for page 2 (#319).
@@ -340,14 +340,15 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   or cause, or a `toString` only through `UrlRedactor` or a masking `toString`; a `data class`
   holding one overrides the generated `toString`, and MDC folded into SDK events stays allow-listed.
   Read each new `.field(...)`, message template and such type against XCUT-19 and TRANSPORT-30
-  (`docs/product-spec.md`).
+  (`docs/product-spec.md`); REDIR-28's malformed-`Location` event, logged raw, is the spec's one
+  carve-out.
 - **Why.** `ProxyOptions` logged `HTTPS_PROXY`'s `user:pass@` at WARN (#231); `Headers`, `Request`
   and `AuthorizationHeader` print `Authorization` and `Cookie` values (#303);
   `BearerToken.toString()` printed the token until #8.
 - **Probe.** `git grep -n -E '\.field\("[a-z_.]*url' -- '*/src/main/*'` lists URL log fields: at
   `941cb74`, lines 212, 222 and 234 of `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/ProxyOptions.kt`
   pass the raw `url`. `git grep -n -E 'data class' -- 'sdk-core/src/main/*'` lists the generated
-  `toString`s to read, `Headers`, `Request` and `AuthorizationHeader` among them.
+  `toString`s to read.
 
 ## Build a redactor's output only from parts it split out and judged safe
 `redactor-masks-what-it-cannot-parse`
@@ -367,13 +368,13 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 ## Add a declaration or branch only with the production code that uses it
 `no-declaration-without-a-production-caller`
 
-- **Rule.** Each function, override, option, parameter and branch a change adds is used by
-  `src/main` code in that change, or waits for the feature that uses it. One that only tests call
-  is deleted with its test, and no KDoc says the SDK calls what nothing calls. A
-  `docs/product-spec.md` requirement naming it excepts it, unless an issue records that the
+- **Rule.** Each function, override, option, parameter and branch a change adds has a `src/main`
+  caller in it, or waits for the feature that calls it. One only tests call goes with its test and
+  any dependency only it reached; no KDoc says the SDK calls what nothing calls. An issue or
+  `docs/product-spec.md` requirement asking for one excepts it, unless an issue records the
   requirement only described the code (#419).
 - **Why.** `getAnnotation` and `hasAnnotation` have only test callers, yet make `sdk-core` ship
   `kotlin-reflect` (#418); KDoc says the pipeline calls `newTracer`, which no main code does (#365);
-  every `JdkHttpTransport` passes `ownedExecutor = null`, so its `close()` branch never runs (#393).
+  no `JdkHttpTransport` passes an `ownedExecutor`, so its `close()` branch never runs (#393).
 - **Probe.** At `941cb74`, `git grep -n -w -E 'getAnnotation|hasAnnotation' -- 'sdk-*/src/main/*.kt'`
-  prints only `Annotations.kt`; for an added name, the same grep prints more than its declaration.
+  prints only `Annotations.kt`; for an added name, it prints more than the declaration.

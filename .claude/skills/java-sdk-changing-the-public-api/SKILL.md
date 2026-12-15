@@ -1,15 +1,14 @@
 ---
 name: java-sdk-changing-the-public-api
-description: Use when changing a public or protected declaration of a published module (one applying dexpace.published-module), an @Jvm annotation or default argument on one, what one accepts, throws or returns, its api/*.api dump, a ServiceLoader SPI or the META-INF/services and keep-rule files behind it, a module's JVM target or toolchain, or a published module's dependencies; or when deciding whether a change is breaking.
+description: Use when adding, changing or removing a public or protected declaration of a published module (one applying dexpace.published-module), an @Jvm annotation or default argument on one, what one accepts, throws or returns, its api/*.api dump, a ServiceLoader SPI or the META-INF/services and keep-rule files behind it, a module's JVM target or toolchain, or a published module's dependencies; or when deciding whether a change is breaking.
 ---
 
 # Changing the java-sdk public API
 
 A published module commits the JVM signatures of its public and protected declarations to
-`<module>/api/<module>.api`, and `apiCheck` holds the build to that dump. `CLAUDE.md`'s
-"Conventions" and "Things That Will Bite You" give the rules; this skill adds what the dump does
-not show. `grep -l 'id("dexpace.published-module")' */build.gradle.kts` lists the published
-modules.
+`<module>/api/<module>.api`, and `apiCheck` holds the build to that dump. This skill adds what the
+dump does not show to `CLAUDE.md`'s "Conventions" and "Things That Will Bite You".
+`grep -l 'id("dexpace.published-module")' */build.gradle.kts` lists the published modules.
 
 ## Before writing it
 
@@ -54,9 +53,9 @@ modules.
   JDK, so it takes `!`; `javap -v` prints a class's `major version` (`java-sdk-verifying-changes`).
 - **Dependencies.** A dependency whose type a published signature names ties consumers to its
   version, and a major bump of it can break them;
-  `grep -ohE '(L|[:,] )[a-z0-9_]+(/[a-z0-9_]+)*/' */api/*.api | sed -E 's/^(L|[:,] )//' | sort -u | grep -vE '^(java|javax|kotlin|org/dexpace)/'`
-  lists those packages, a supertype's included.
-  `references/api-lessons.md#dependency-scope-follows-the-abi` holds the scope.
+  `grep -hvw synthetic */api/*.api | grep -oE '(L|[:,] )[a-z0-9_]+(/[a-z0-9_]+)*/' | sed -E 's/^(L|[:,] )//' | sort -u | grep -vE '^(java|javax|kotlin|org/dexpace)/'`
+  lists those packages, a supertype's included
+  (`references/api-lessons.md#dependency-scope-follows-the-abi`).
 
 ## References
 
