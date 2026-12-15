@@ -12,8 +12,8 @@ Before any fetch: take the round's number from the rounds and heads kept in
 session reads. Where it runs a second round's angles itself, which must stay unanchored, it reads
 only each round's first line until they finish, and a delegated reader gets only what
 `references/readers.md#fresh-reader-for-the-second-round` allows. With no `origin`, or in a
-repository that must stay unwritten, take `references/rounds.md#review-without-origin`; check that
-no other checkout holds work on the PR's branch (`references/rounds.md#branch-held-elsewhere`); and
+repository that must stay unwritten, take `references/rounds.md#review-without-origin`; find each
+checkout holding unpushed work on the PR (`references/rounds.md#branch-held-elsewhere`); and
 where the PR's stacked base has landed, as
 `gh pr view <base PR> -R dexpace/java-sdk --json state,mergedAt` shows while a `baseRefName` read
 before the retarget still names the deleted branch, take
@@ -26,6 +26,18 @@ not from the detached setup. Where the PR is open and a checkout holds unpushed 
 under any branch name (`references/rounds.md#branch-held-elsewhere`), the worktree is added at that
 checkout's `HEAD`, the first `--is-ancestor` check still holding the fetched ref, and the gate cell
 stays unreached until a push gives that head a run (`references/rounds.md#ci-is-the-gate`).
+
+Before the setup, list each checkout holding unpushed work on the PR
+(`references/rounds.md#branch-held-elsewhere`); before the PR exists, `h` is the branch and `p` its
+head:
+
+```bash
+h=$(gh pr view <N> -R dexpace/java-sdk --json headRefName --jq .headRefName)
+git fetch origin "+pull/<N>/head:refs/rv<session>/<N>" && p=$(git rev-parse refs/rv<session>/<N>) &&
+  git worktree list --porcelain | awk '/^worktree /{w=$2} /^HEAD /{s=$2} /^branch /{b=$2} /^$/{print w, s, b; b=""}' |
+  while read -r w s b; do ! git merge-base --is-ancestor "$s" "$p" &&
+    { git merge-base --is-ancestor "$p" "$s" || [ "$b" = "refs/heads/$h" ]; } && echo "$w"; done
+```
 
 Each round reviews the tree as it will land, in a throwaway worktree
 (`references/rounds.md#review-head-in-own-ref`):
@@ -138,18 +150,27 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   it and switch to a commit holding the same blob, then `cmp` that file against the same file in a
   `-n` clone switched there.
 
-## Find each checkout holding unpushed work on the PR, and recheck the remote before each push
+## Find each checkout holding unpushed work on the PR before the setup
 `branch-held-elsewhere`
 
-- **Rule.** After the setup's fetch, list each checkout, under any branch name, whose `HEAD`
-  descends from the fetched head `$p` and differs from it:
-  `git worktree list --porcelain | awk '/^worktree /{w=$2} /^HEAD /{print w, $2}' | while read -r w s; do [ "$s" != "$p" ] && git merge-base --is-ancestor "$p" "$s" && echo "$w"; done`.
-  Read the commits each holds (`git -C <dir> log --oneline "$p"..HEAD`) before reviewing, and ask
-  who owns the branch before pushing. Before each push, `git fetch origin <branch>`, then
-  `git merge-base --is-ancestor origin/<branch> HEAD` confirms nothing moved the remote.
+- **Rule.** Before the setup, run the block this file gives for it, which lists each checkout
+  holding commits the fetched head `$p` lacks, on the PR's branch `$h` or descending from `$p`
+  under any name. Read the commits each holds before reviewing, ask who owns the branch before
+  pushing, and push by `references/rounds.md#remote-rechecked-before-push`.
 - **Why.** A second worktree on dexpace/morphic#1269's branch held eight unpushed fixes the setup
   never led to (dexpace/morphic#1269).
-- **Probe.** The loop, run after the fetch, lists each such checkout.
+- **Probe.** In a scratch repository, a worktree on `$h` behind `$p` with a commit of its own and one
+  on another branch descending from `$p` are listed; one at `$p` or behind it is not.
+
+## Recheck the PR's branch on the remote before each push
+`remote-rechecked-before-push`
+
+- **Rule.** Before each push of a review's fixes, run `git fetch origin <branch>`, then
+  `git merge-base --is-ancestor origin/<branch> HEAD`, which confirms nothing moved the remote
+  since the setup. The setup's fetch refreshes no `origin/<branch>`.
+- **Why.** Another checkout's owner can push meanwhile (dexpace/morphic#1269); in a clone the setup
+  built, the check failed with `Not a valid object name` until that fetch (#551).
+- **Probe.** In a `git clone -n` the setup used, the check exits 128 before the fetch and 0 after it.
 
 ## Read the gate from CI, and run locally only what CI cannot
 `ci-is-the-gate`
@@ -300,7 +321,7 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   its own diff can affect, Developer experience included, sweep its mechanism, and reread what it
   adds as unreviewed
   (`.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#reread-prose-after-a-redesign`).
-  Push a round's fixes on an open PR once, after `references/rounds.md#author-pass-before-hand-off`,
+  Push a round's fixes on an open PR once, after `references/later-rounds.md#author-pass-before-hand-off`,
   by the push checklist from the detached setup, with its merges, which CI's `build` job holds
   (`.claude/skills/java-sdk-shipping-prs/references/merging-main.md#merge-main-first`); from the
   base's merge alone where the base conflicts with `main`
@@ -311,26 +332,6 @@ narrowed: <round before>, <its findings>, <each commit since, its finding, why i
   a later round found five nits (dexpace/morphic#1411).
 - **Probe.** Before pushing or posting, apply the fixes in a throwaway worktree, reading
   `git diff <round's base>..HEAD` with those angles.
-
-## Recheck what a round's fixes can move before the next hand-off
-`author-pass-before-hand-off`
-
-- **Rule.** Before each hand-off, on the fix commit: rerun each plant whose verdict
-  `.claude/skills/java-sdk-verifying-changes/references/mutation.md#verdict-outlives-unchanged-files`
-  does not carry across the fixes; derive each number the PR body states from a command run
-  there, its output kept beside the body draft
-  (`.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#body-states-the-head`); and
-  rerun the trial merges
-  `.claude/skills/java-sdk-shipping-prs/references/merging-main.md#trial-merge-open-prs` and
-  `.claude/skills/java-sdk-shipping-prs/references/merging-main.md#trial-merge-lints-the-skills`
-  call for.
-- **Why.** dexpace/morphic#1532's seventh-round findings sat in the sixth round's fixes, body or
-  commits: a rewritten test passed a mutant stopping a scan at a file's first citing line,
-  and the body counted 14 open PRs sharing a file, not six. Trial merges rerun after a fix found a
-  conflict it gave an open PR (dexpace/morphic#1532).
-- **Probe.** The round's saved state (`references/later-rounds.md#compact-at-a-round-boundary`),
-  never the reader's brief, lists each plant rerun with its verdict, each body number with its command, and
-  each trial merge's commit.
 
 ## Recheck the merged tree after fixes land or `main` or the base merges in
 `recheck-against-final-tree`

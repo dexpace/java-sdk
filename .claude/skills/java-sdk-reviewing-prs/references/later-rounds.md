@@ -3,8 +3,8 @@
 What a round reads from the third on, when it questions earlier fix text
 (`references/later-rounds.md#question-the-fixed-text-first`), narrows to fixes, widens on a miss,
 or settles a repeat mechanism (`references/later-rounds.md#mechanism-found-twice-gets-a-sweep`),
-each from the reports `references/later-rounds.md#keep-each-rounds-report` keeps, and when the
-main session compacts between rounds. `references/rounds.md` says how a round runs and when the
+each from the reports `references/later-rounds.md#keep-each-rounds-report` keeps, what a hand-off
+between rounds rechecks, and when the main session compacts. `references/rounds.md` says how a round runs and when the
 loop ends.
 
 ## Keep each round's report where the next round reads it
@@ -37,6 +37,26 @@ loop ends.
   token count doubled by counting transcript records, with no sign either was unchecked
   (dexpace/morphic#1532, dexpace/morphic#1542).
 - **Probe.** The first calls after a compaction read those three.
+
+## Recheck what a round's fixes can move before the next hand-off
+`author-pass-before-hand-off`
+
+- **Rule.** Before each hand-off, on the fix commit: rerun each plant whose verdict
+  `.claude/skills/java-sdk-verifying-changes/references/mutation.md#verdict-outlives-unchanged-files`
+  does not carry across the fixes; derive each number the PR body states from a command run
+  there, its output kept beside the body draft
+  (`.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md#body-states-the-head`); and
+  rerun the trial merges
+  `.claude/skills/java-sdk-shipping-prs/references/merging-main.md#trial-merge-open-prs` and
+  `.claude/skills/java-sdk-shipping-prs/references/merging-main.md#trial-merge-lints-the-skills`
+  call for.
+- **Why.** dexpace/morphic#1532's seventh-round findings sat in the sixth round's fixes, body or
+  commits: a rewritten test passed a mutant stopping a scan at a file's first citing line,
+  and the body counted 14 open PRs sharing a file, not six. Trial merges rerun after a fix found a
+  conflict it gave an open PR (dexpace/morphic#1532).
+- **Probe.** The round's saved state (`references/later-rounds.md#compact-at-a-round-boundary`),
+  never the reader's brief, lists each plant rerun with its verdict, each body number with its command, and
+  each trial merge's commit.
 
 ## Read what moved, from the third round on
 `later-rounds-read-what-moved`
