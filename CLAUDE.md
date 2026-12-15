@@ -294,9 +294,9 @@ Layered, from the bottom up:
 - Write self-contained, human-framed titles and descriptions. No session artifacts in prose ("the brief",
   "subagent", "scratchpad"), no personal paths, no internal audit or finding IDs, no "remediation" or "audit
   sweep" framing. State problem, change, and rationale on their own terms. The attribution lines a tool adds
-  (such as a `Co-Authored-By:` trailer naming the model, a `Claude-Session:` trailer, a "Generated with Claude Code"
-  footer with its session link) are allowed, a deliberate departure from `dexpace/morphic`, where this
-  process comes from, that a later port from there must not undo.
+  (such as a `Co-Authored-By:` trailer naming the model, a `Claude-Session:` trailer, a "Generated with
+  Claude Code" footer with its session link) are allowed, a deliberate departure from `dexpace/morphic`,
+  where this process comes from, that a later port from there must not undo.
 
 ## Filing issues
 

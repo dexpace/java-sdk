@@ -403,7 +403,7 @@ class LintTest(unittest.TestCase):
         # A command's words are none of the tree's, and a span opening with a variable expands to
         # a place outside it; a span naming a path alone is held.
         spans = ("Then `ls \"$PWD/core\"`, `ls $PWD/gone`, `ls $D/core`, `cat $OUT/x.log`, "
-                 "`ls \"$HOME/x\"`, `ls ${PWD}/core`, `ls '$TMP/y'`, `$WORK/z` and "
+                 "`ls \"$HOME/x\"`, `ls ${PWD}/core`, `ls '$TMP/y'`, `$WORK/z`, "
                  "but not `gone/x.kt`.\n")
         write(self.root, skill, GOOD_SKILL + spans)
         n = GOOD_SKILL.count("\n") + 1
@@ -676,13 +676,14 @@ class LintTest(unittest.TestCase):
         write(self.root, kt, "package x\n\n/** Not class Mentioned. */\n"
                              "public class Headers {\n    public fun get(): String = lookup()\n}\n")
         named = f"`Headers` in `{kt}` and `get` in `{kt}`.\n"
-        lost = (f"`Nope` in `{kt}`, `Head` in `{kt}`, `lookup` in `{kt}`, `Mentioned` in `{kt}` and\n"
-                "`Lost` in `sdk-core/src/main/kotlin/x/Gone.kt`.\n")
+        checked = (f"`Nope` in `{kt}`, `Head` in `{kt}`, `eaders` in `{kt}`, `lookup` in `{kt}`,\n"
+                   f"`Mentioned` in `{kt}` and `Lost` in `sdk-core/src/main/kotlin/x/Gone.kt`.\n")
         wrapped = f"A wrapped `Headers` in\n  `{kt}` passes, and `Wrapt` in\n  `{kt}` does not.\n"
-        write(self.root, skill, GOOD_SKILL + named + lost + wrapped)
+        write(self.root, skill, GOOD_SKILL + named + checked + wrapped)
         n = GOOD_SKILL.count("\n") + 2
         # A name the file holds as a whole word passes, whether it declares, calls or mentions it.
         want = [f"{skill}:{n}: `Nope` is not in {kt}", f"{skill}:{n}: `Head` is not in {kt}",
+                f"{skill}:{n}: `eaders` is not in {kt}",
                 f"{skill}:{n + 1}: sdk-core/src/main/kotlin/x/Gone.kt does not exist",
                 f"{skill}:{n + 3}: `Wrapt` is not in {kt}"]
         self.assertEqual(sorted(self.lint()[1]), sorted(want))

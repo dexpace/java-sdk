@@ -184,8 +184,8 @@ def cites_rules(rel: str) -> bool:
 
 def path_word(word: str) -> str:
     """Return what a one-word code span spells: a double quote is no part of a path wherever it is
-    written, and a single quote or a shell's punctuation around the word is none either."""
-    return word.replace('"', "").strip("'();,")
+    written, and a single quote or a comma around the word is none either."""
+    return word.replace('"', "").strip("',")
 
 
 def requirements(spec: str) -> set[str]:
