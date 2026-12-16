@@ -33,12 +33,12 @@ request touches the issue's symbol or mechanism without doing what it asks), `un
 
 A row governed by a decision marked "needs maintainer confirmation" shows the outcome under the design's recommended
 answer, then the outcome if it is refused. The answer comes before the build of that part, so before the pull request
-opens (SD-92 item 4).
+is marked ready for review (SD-92 item 4).
 
 **Proof** names the test that must pass at the head. For a defect it also says what `a204323` does on the same input,
 the issue's own reproduction; each is run at `a204323` in a throwaway worktree and at the head, and the Test plan quotes
-both results (§10.5). Before the pull request opens, and again before a report says it closes an issue, each closing
-issue is re-read whole, comments included, and its `updatedAt` recorded
+both results (§10.5). Before the pull request is marked ready, and again before a report says it closes an issue, each
+closing issue is re-read whole, comments included, and its `updatedAt` recorded
 (`closing-issues.md#closing-issue-read-whole`); the states and titles here are those of 2026-12-16.
 
 ## Tracker searches this ledger rests on
@@ -83,7 +83,9 @@ number (#553); those are not issues and have no row.
 ## Issues the design files before S1
 
 Not in the tracker on 2026-12-16, so without a row; each gets one when SD-94's re-search finds it, with the outcome
-named here:
+named here. The credential leaks among them (M13, M15, M17's two, M19) are reported privately first, as draft security
+advisories, unless the maintainer decides otherwise, and get a row only once public (SD-94; the implementation plan,
+§1.3):
 
 - SD-40's two trusted-origin leaks live at `a204323`, the lookalike host (M13) and the backslash spelling a paginator
   follows (M15): filed with their probes; **Closes**.

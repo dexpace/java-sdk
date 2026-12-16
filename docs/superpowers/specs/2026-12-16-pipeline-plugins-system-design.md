@@ -360,10 +360,10 @@ parallel after its predecessor):
 | S3 Old runtime aside | Mechanical move of `http.pipeline` and `http.pipeline.steps` to `http.pipeline.legacy[.steps]`, imports updated, no behaviour change (SD-11) | — |
 | S4 Foundation | `RequestOptions` v2 with its `Configuration` methods (SD-98), `AttributeKey`, `Call`, `Chain`, `Sender`, `HttpTransport` (SD-103), the engine and both drivers, the plan, ordering, `build()` validation, `describe()`, slot framework, response ownership, trusted origins and the secret check, propagators, waits, fork, side-pipeline mechanism, the event API and every core event definition, `DeadlineExceededException`, `TransportFailures`, `Response.buffered/peek`; the gate's `bare`, `empty`, `oneHook`, `timeout` and `async` ported to the new API (SD-5) | #527, #528, #530, #531, #532, #533, #543, #443–#447, #471, #291, #526 (answered) |
 | S5 ‖ Transports | SPI v2 on both transports, watchdog, BYO enforcement, the JDK body read timeout, the shared transport helpers, `HttpTransportContract` on both transports and on JDK 21 (SD-103–SD-105, §10.3) | #529, #394, #401, #243, #397, #221, #390, #392, #455 (part), #458 |
-| S6 ‖ Built-ins | Redirect ‖ Retry ‖ Auth ‖ Logging ‖ Idempotency, UserAgent, SetDate, ThrowOnHttpError; then the side pipeline's composition and the no-thread-held test; the gate's plugin scenarios ported or written (SD-5) | #534–#538 and their folds, #339; #448, #460, #463 (part) |
+| S6 ‖ Built-ins | Redirect ‖ Retry ‖ Auth ‖ Logging ‖ Idempotency, UserAgent, SetDate, ThrowOnHttpError; then the side pipeline's composition and the no-thread-held test; the gate's plugin scenarios ported or written (SD-5) | #534–#538 and their folds; #448, #460, #463 (part) |
 | S7 Event consumers | `Monitor`, metrics removal, `HttpTracer` removal, the trace types Java can implement and `sdk-instrumentation-otel` (SD-102), `Tracer`'s `startSpan(name)` overload (SD-75); the gate's two `Monitor` scenarios (SD-5) | #544, #545, #365, #366, #468, #264, #376 |
 | S8 Consumers | Paginators ‖ push SSE parser ‖ adapters (virtual-threads module deleted) ‖ example and shrink test ‖ `HttpPluginContract` | #539, #540, #541, #547 (built), #549 and their folds, #442; #459 (part) |
-| S9 Delete | Legacy packages, recovery layer, `http.context`, `AsyncHttpClient`, the old `HttpClient`, `tags`, the auth families of SD-60/SD-61, the `Configuration` keys and slot (SD-98), `FileRequestBody.toByteBuffer` (SD-106), the fixes of SD-107, keep rules; final `apiDump` | #542, #472, #374, #467, #346, #347, #353, #420, #476, #479, #453 (part) |
+| S9 Delete | Legacy packages, recovery layer, `http.context`, `AsyncHttpClient`, the old `HttpClient`, `tags`, the auth families of SD-60/SD-61, the `Configuration` keys and slot (SD-98), `FileRequestBody.toByteBuffer` (SD-106), `InstrumentationContext` and the trace value types (SD-102), `HttpExceptionFactory`'s `SC_*` ints and `isErrorStatus` (SD-68), the fixes of SD-107, keep rules; final `apiDump` | #542, #472, #374, #467, #339, #346, #347, #353, #420, #476, #479, #453 (part) |
 | S10 Docs | Docs and `CLAUDE.md`/skills sweep finished (spec sections land with their slices, SD-2) | #548 |
 
 Each slice is reviewed by `java-sdk-reviewing-prs` over its own diff when built; S4 is reviewed before S5 starts; the
@@ -430,7 +430,7 @@ scenario reaches. Scenario map:
 
 | Id | Today (`a204323`) | New | Gated against |
 |---|---|---|---|
-| `bare` | `transport.execute(request)` | `transport.execute(request)` | reference only |
+| `bare` | `transport.execute(request)` | `transport.execute(request)` | ≤ 1 B (the fake allocates nothing, §10.6) |
 | `empty` | `HttpPipeline.of(transport).execute(request)` | `Sender.of(transport).send(request)` | `bare` + 1 B, same run |
 | `redirectRetry` | builder + `DefaultRedirectStep` + `DefaultRetryStep` | `HttpPipeline.builder(t).build()` | baseline + margin |
 | `standard` | `HttpPipeline.standard(t)` (adds instrumentation at NONE) | builder + `Logging` at NONE without tracer | baseline + margin; new `redirectRetry` + 1 B, same run |
@@ -1886,7 +1886,8 @@ untouched, as it does the issues §1.3 calls unaffected without naming them:
    table, and #255, #274, #303, #305, #322 and #505); §1.4's out-of-scope issues; and the tracking issues #524 and
    #552, whose bodies are updated in place. The issue ledger's **Referenced** rows are exactly these.
 4. An issue a "needs maintainer confirmation" decision governs takes outcome 1, 2 or 3 by the answer, which comes
-   before the build of that part and so before the pull request opens.
+   before the build of that part and so before the pull request is marked ready for review (it opens as a draft
+   after S1, since CI runs only on pull requests and SD-8 needs CI's measurement in S1; the implementation plan, §2.3).
 
 Before the body lists an issue under outcome 1 or 2, the issue is read whole and each question it leaves open is
 carried to an open issue or the PR text (`closing-issues.md#closing-issue-read-whole`,
@@ -1915,7 +1916,9 @@ first, so the re-search finds them: the lookalike-host and backslash leaks (M13,
 SD-31), a caller-set `Proxy-Authorization` inside a tunnel (M17; §1.4), the JDK client's `authenticator()` and the
 managed builder's `CONNECT` 407 (M18; §1.4), the no-authority URL `UrlRedactor` returns verbatim (M19; SD-70),
 RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2 (SD-55), the deferred-features issue (SD-92) and, where it
-comes as an issue, SD-91's precondition; the issue ledger names each one's outcome.
+comes as an issue, SD-91's precondition; the issue ledger names each one's outcome. The credential leaks among them
+(M13, M15, M17's two, M19) are reported privately first, as draft security advisories, not public issues, unless the
+maintainer decides otherwise; "filed" in this design means reported that way for them (the implementation plan, §1.3).
 
 **SD-95 — "Companion spec"** in the approved design §11 and #548 means `docs/product-spec.md` §15 (instrumentation) and
 §18 (async adapters); no other file exists.
@@ -2071,9 +2074,12 @@ unset, and the call span is `INTERNAL` (#262; plant: end every span as a success
 caller-set `Authorization` and a planted value of a `secretQueryParameter`, and one whose URL holds a two-`@`
 userinfo, each once answered and once failing on a refused connection through the OkHttp transport (a Java 8 test
 dependency of the module), export no span attribute and no recorded exception event (its `exception.message` and
-`exception.stacktrace`) holding a planted value (XCUT-19 for the spans this module exports; SD-29, SD-70). *Slice:* S7.
-*Evidence:* #468, #264; `grep -c 'getTraceId-\|getSpanId-\|getNOOP-' sdk-core/api/sdk-core.api` → 12 at `a204323`;
-the 1.69.0 jar's `io/opentelemetry/api/trace/Span.class` header.
+`exception.stacktrace`) holding a planted value (XCUT-19 for the spans this module exports; SD-29, SD-70). *Slice:* S7,
+but the deletion of `InstrumentationContext`, `NoopInstrumentationContext`, the trace value classes and `TraceIdType`,
+which lands in S9: `CallContext` and the other `http.context` types hold an `InstrumentationContext` until S9 deletes
+them (`git grep -l InstrumentationContext a204323 -- 'sdk-core/src/main/**'`). *Evidence:* #468, #264;
+`grep -c 'getTraceId-\|getSpanId-\|getNOOP-' sdk-core/api/sdk-core.api` → 12 at `a204323`; the 1.69.0 jar's
+`io/opentelemetry/api/trace/Span.class` header.
 
 **SD-103 — The transport SPI is `HttpTransport` (#458's remainder).** The SPI SD-29 describes is
 `org.dexpace.sdk.core.client.HttpTransport`, not `HttpClient`, which ends the clash with `java.net.http.HttpClient` that
