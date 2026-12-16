@@ -133,7 +133,7 @@ its description in the design and the issue ledger before P5 merges.
 |---|---|---|
 | JDK 8, 11 and 21 toolchains (local or provisioned by the foojay resolver in `settings.gradle.kts`) | Java 8 modules; `sdk-transport-jdkhttp` and `sdk-shrink-test` on 11; the gate's launcher and the `testOnJdk21` tasks on 21 (SD-8, SD-78) | `./gradlew -q javaToolchains` lists 8, 11 and 21 |
 | Maven Central and the Gradle Plugin Portal | `me.champeau.jmh` 0.7.4 (SD-8), `opentelemetry-api` 1.69.0 (SD-102), JUnit platform 1.10.2 (SD-76) | `./gradlew :sdk-core:dependencies` resolves; after S1, `./gradlew :sdk-benchmarks:jmh` starts |
-| Google's Maven repository (`dl.google.com`) | `com.android.tools:r8` for `:sdk-shrink-test:r8Run` (`CLAUDE.md`, "Build & Run") | `./gradlew :sdk-shrink-test:r8Run` passes on `a204323`. It was unreachable where this plan was checked (a request to `https://dl.google.com/dl/android/maven2/com/android/tools/r8/maven-metadata.xml` was refused by the network proxy on 2026-12-16); a machine without it builds with `-x :sdk-shrink-test:r8Run`, and the Test plan names where `r8Run` ran |
+| Google's Maven repository (`dl.google.com`) | `com.android.tools:r8` for `:sdk-shrink-test:r8Run` (`CLAUDE.md`, "Build & Run") | `./gradlew :sdk-shrink-test:r8Run` passes on `a204323`. It was unreachable where this plan was checked (a request to `https://dl.google.com/dl/android/maven2/com/android/tools/r8/maven-metadata.xml` was refused by the network proxy on 2026-12-16); a machine without it builds with `-x :sdk-shrink-test:r8Run` (§2.4's `x`), CI's run of each pushed head runs `r8Run` in its place, and the Test plan names the run. A plant is never pushed, so the one plant `r8Run` judges (S8 C2's keep rule) waits for a machine that reaches this host |
 | `python3.14` and the `styleguide` submodule | the skills lint and the shipping scripts (`CLAUDE.md`, "Skills") | `python3.14 --version`; `git submodule update --init styleguide` |
 | `gh` with write access | issues, the pull request, the advisories' texts | `gh auth status` |
 
@@ -252,21 +252,57 @@ add. Then, from the repository root:
 
 ```bash
 d=$(mktemp -d)   # the commit message is written to "$d/msg" beforehand
+x='-x :sdk-shrink-test:r8Run'   # only where §1.5's Google row fails; empty (x=) where it passes
+keep() {  # prints each class a keep rule names that no module compiled
+  for c in $(sed -nE 's/^-keep[a-z]* (class|interface|enum) (org\.dexpace\.[A-Za-z0-9_.$]+) .*/\2/p' \
+               sdk-*/src/main/resources/META-INF/proguard/*.pro); do
+    ls sdk-*/build/classes/kotlin/main/"$(printf %s "$c" | tr . /)".class > /dev/null 2>&1 || echo "$c"
+  done
+}
 changed=$({ git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
-if printf '%s\n' "$changed" | grep -qE '\.gradle\.kts$|^gradle|^build-logic/|^config/|^\.editorconfig$'; then
-  set -- build            # every module, the gate and :koverVerify; -x :sdk-shrink-test:r8Run only where §1.5 says
+if printf '%s\n' "$changed" |
+    grep -qE '\.gradle\.kts$|^gradle|^build-logic/|^config/|^\.editorconfig$|/META-INF/(proguard|services)/'; then
+  set -- build            # every module, the gate, :koverVerify and, unless $x skips it, r8Run
 elif printf '%s\n' "$changed" | grep -q '^sdk-'; then
-  set -- $(printf '%s\n' "$changed" | awk -F/ '/^sdk-/ {print ":" $1 ":check"}' | sort -u) :koverVerify
+  set -- $(printf '%s\n' "$changed" | awk -F/ '/^sdk-/ {print ":" $1 ":check"}' | sort -u) \
+    :koverVerify :sdk-example:check :sdk-shrink-test:check
   printf '%s\n' "$changed" | grep -qE '^sdk-(core/src/main|benchmarks)/' &&
     set -- "$@" :sdk-benchmarks:verifyAllocations
 else
   set -- help             # no module touched: documents only
 fi
-./gradlew "$@" > "$d/check.log" 2>&1 && git add -A && git commit -F "$d/msg"
+./gradlew "$@" $x > "$d/check.log" 2>&1 && [ -z "$(keep)" ] && git add -A && git commit -F "$d/msg"
 ```
 
 `:sdk-benchmarks:verifyAllocations` exists from S1 commit 2. A `skills` commit runs the Upkeep checks before its
-commit. A merge commit runs the same gate on the merged tree before `git commit --no-edit`.
+commit. A merge commit runs the same gate on the merged tree before `git commit --no-edit`. Which form a commit takes
+is decided by this script alone; a slice's "Verify" line below only adds checks to it. What each form reaches, so
+that nothing is credited to it that it skips:
+
+- `:koverVerify` builds and runs the `test` tasks of every module the root Kover aggregate lists, and no task of
+  `sdk-example` or `sdk-shrink-test` (`./gradlew :koverVerify --dry-run` at `a204323`). Those two consume the library
+  modules from outside the aggregate, so the module form runs their `check` too: a declaration a commit removes or
+  renames that either still uses would otherwise pass the gate and fail CI.
+- A keep-rule or service file changes what the shrunk consumer sees, so it takes the full build and `r8Run`. `r8Run`
+  fails only when the shrunk app breaks, and the app calls the builders and transports directly, so a rule naming a
+  class that no longer exists (a renamed builder, S2 commit 5; a deleted `HttpClient`, S9 commit 5) keeps nothing
+  and fails no task; `keep` catches it. At `a204323` it prints nothing; with `Request$RequestBuilder` replaced by
+  `Request$Builder` in `sdk-core.pro` it prints `org.dexpace.sdk.core.http.request.Request$Builder`.
+- detekt runs in `check` on `src/{main,test}/{kotlin,java}` only, and is disabled in `sdk-transport-jdkhttp` and
+  `sdk-shrink-test`: it never meets the JDK transport's new code (S5, S8's SSE part, S9 commit 5), the shrink test
+  (S8 C2), the benchmarks' `jmh` sources or `sdk-core`'s `testFixtures` (an `if` with an empty body planted in a
+  fixture passed `:sdk-core:detekt` at `a204323`; the same in `Io.kt` failed it). Those lines are held as
+  `java-sdk-checking-style`'s `departures.md#detekt-skipped-modules-reviewed` says: detekt run in a throwaway copy
+  with the module's disable block removed, on JDK 21, reading findings on the slice's lines only (at `a204323` it
+  fails `sdk-transport-jdkhttp` with 71 weighted issues already there).
+- `testOnJdk21` (S4 commit 9, S5 commit 3, S8 K1) is a `Test` task, which a Kover module's `check` reaches through its
+  own `koverVerify` even unwired (a `Test` task registered in `sdk-core` at `a204323` was listed by
+  `./gradlew :sdk-core:check --dry-run`); its script wires it into `check` as design §10.3 and SD-78 say all the same.
+  It is checked to run what it claims after the commit that adds it, and again after each commit adding rows to it:
+  `grep -ho '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*"' <module>/build/test-results/testOnJdk21/*.xml`
+  lists each class its filter names with `tests` above 0, and
+  `grep -h -B1 '<skipped' <module>/build/test-results/testOnJdk21/*.xml | grep -o 'testcase name="[^"]*"'` names no
+  virtual-thread or JDK ≥ 16 row: an `assumeTrue` that fails on JDK 21 skips the row, and the task still passes.
 
 **Upkeep checks** (`java-sdk-curating-skills`):
 
@@ -276,10 +312,22 @@ git submodule update --init styleguide &&
   printf '%s\n' .claude/skills/*/scripts | xargs -n1 python3.14 -m unittest discover -s
 ```
 
-**Plant** (mutation.md#plant-in-a-throwaway-worktree): `git worktree add --detach <dir> HEAD`, plant the one defect
-design §10.6 names, run `./gradlew :<module>:test --tests '<FQCN>' --rerun` (or the task the row names), read that the
-named test fails and the mutant compiled, then `git worktree remove --force <dir>`; the clean tree passes. A race row
-runs 10 times and reports its kill rate (mutation.md#kill-rate-for-a-scheduled-detector).
+**Plant** (mutation.md#plant-in-a-throwaway-worktree): after the commit that carries the row's test, so that `HEAD`
+holds it, `git worktree add --detach <dir> HEAD`, plant the one defect design §10.6 names, run
+`./gradlew :<module>:test --tests '<FQCN>' --rerun` (or the task the row names, `testOnJdk21` or `r8Run`), read that
+the named test fails and the mutant compiled, then `git worktree remove --force <dir>`; the clean tree passes, and
+one no-op plant per batch (a changed comment) survives (mutation.md#mutation-controls). A race row runs at least 10
+times, or the count its row names, and reports its kill rate (mutation.md#kill-rate-for-a-scheduled-detector). Every
+row a commit's table lists is planted before the slice's first review round; a survivor is a finding, fixed by a new
+commit through the gate. Each verdict is appended to the plant log,
+`"$(git rev-parse --path-format=absolute --git-common-dir)/java-sdk-review/<N>-plants.md"` (no commit carries it):
+the row, its literal edit (file, line, text before and after: claims.md#cite-a-plant-by-its-edit), the command, the
+revision planted, and the failing test as the output names it, or `survived`. The Test plan's plant list is copied
+from it. Before each hand-off to a review round and before §5's last step, every verdict whose planted file or test
+file changed since its revision (`git diff --stat <revision> HEAD -- <planted file> <test file>` prints a line, or
+`git ls-files --error-unmatch -- <planted file> <test file>` fails) is planted again and its line replaced
+(later-rounds.md#author-pass-before-hand-off,
+mutation.md#verdict-outlives-unchanged-files).
 
 **Reproduction at base** (design §10.5): `git worktree add --detach <dir> a204323`, write the issue's reproduction
 against the API there, run it, keep its output for the Test plan, remove the worktree.

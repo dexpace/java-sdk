@@ -2558,8 +2558,8 @@ Beside the grid: a dispatch test recording the thread of every hook, interceptor
 pool and virtual-thread rows asserts none is a transport's or the scheduler's thread, and on the direct-executor row
 asserts each resumption ran inside the executor's `execute` (SD-26); the interrupt-poisoning test in two forms, a
 deterministic one (a blocking interceptor that swallows the interrupt and returns; the single pooled thread's next task
-must see no interrupt) and a race one (the cancel timed to the region's exit by a barrier, 100,000 races per run, the
-count §B.12 (A) ran), each run 10 times, plus its
+must see no interrupt), run 10 times, and a race one (the cancel timed to the region's exit by a barrier, 100,000
+races, the count §B.12 (A) ran), run once per test task as the other 100,000-race rows below are, plus its
 converse (an executor's `shutdownNow` interrupt the call did not deliver is still set after the region);
 `sendAsync`'s executor-rejection and scheduler-rejection rows (SD-26; the scheduler rejecting a backoff task, and,
 shut down, rejecting the deadline timer of an awaited stage that completes afterwards with a `Response`, which is
@@ -2577,7 +2577,10 @@ OkHttp through `HttpTransportContract` for the wire): each call either delivers 
 no `onAbort` ran, or ends cancelled with the response closed (SD-27's flags word). The two counts follow from the
 probe's rates (§B.12): the plants of §10.6 for these two rows went wrong in 30 to 42 and in 9 to 27 of 100,000 races,
 so 1,000 races per run would catch them in only 26 % to 34 % and 9 % to 24 % of runs (1 − e^(−n·p)), where 100,000 miss
-them in a run with odds below e^-30 and e^-9 (1 in 8,000); a worker of a test
+them in a run with odds below e^-30 and e^-9 (1 in 8,000). So each 100,000-race row runs once per test task, not 10
+times: a model of these races (§B.12) took about 9 s per 100,000 on JDK 21, and ten runs of three such rows in
+`sdk-core`'s `test` and `testOnJdk21`, which run one after the other, would take some 9 minutes of the CI step's 10; a
+worker of a test
 executor that never clears interrupts, its flag set before the task, running a blocking interceptor that waits on a
 volatile field rather than an interruptible call, while another thread cancels the future: the worker's flag is still
 set after the task (SD-27's "delivered"); `complete`, `obtrudeException` and a late deadline timer on a
@@ -3963,6 +3966,34 @@ cells the issues found, kept as named tests so a reader finds each issue's repro
 | `trustOrigin` keeps cookies (SD-46) | `trustOrigin(B)`; A redirects to B: B receives the caller-set `Cookie`, and no `SecretStripped` names the caller-set `Proxy-Authorization`, which the transport then keeps from B as from every origin (TRANSPORT-30); a caller-set `Authorization` is still removed by Redirect on every hop (REDIR-7) |
 | Paginator over the empty pipeline | `Paginator(Sender.of(transport), …)` with a template carrying `Authorization`, next link to B: B gets none (the fast paths stand down under an anchor, SD-18) |
 
+**The URL corpus.** SD-40's origin function, SD-41's userinfo function and `UrlRedactor` (SD-70) read a URL as
+`java.net.URL` does, while the transports reach what OkHttp's `HttpUrl` and `java.net.URI` read, and findings on that
+gap recurred (M13, M15, M19, #230, #313, #515); so one generated test, `sdk-core`'s `UrlCorpusTest`, holds the three
+functions to both parsers instead of a row per finding. The test builds its spellings from two sources: RFC 3986
+§3.2's authority grammar (each `unreserved` and `sub-delims` character, `:`, `@` and a `pct-encoded` triplet in a trust
+root's userinfo, host and port; each host form, IPv4, IPv6, IPv6 with an RFC 6874 zone id, IPvFuture and empty; each
+port form, absent, empty, the scheme's default, the other scheme's, a leading zero, a sign, another and one out of
+range), and every hostile class found so far (each character outside that grammar that `URL` passes, `\`, space, tab,
+`"`, `<`, `>`, `^`, `` ` ``, `{`, `|`, `}` and U+00E9, in each position and as a `B\@A` prefix; U+0130, U+0131,
+U+017F and U+212A for the ASCII letters they fold to, and `ß` for `ss`; `%40` in userinfo and host; two `@`; no `//`
+after the scheme, `https:h/p`, `https:/u:p@h/p` and `https:///u:p@h/p`; trailing dots; upper-case schemes and hosts;
+`?@` and `#@` endings). Each spelling is resolved against seven trust roots (M15's six and
+`https://strasse.kiosk.example/`) by `URL(root, spelling)`, as the paginator and Redirect resolve a link, and carries
+its own token as the password, a non-allow-listed query value, a registered secret query parameter, a `;` pair behind
+`api-version` and a fragment `key=value`; `redactUrlValue` also gets it as written, scheme-relative and with the scheme
+`wss`. Every row asserts: (a) when SD-40 calls it same-origin as a root, OkHttp (`HttpUrl.parse` of
+`toExternalForm()`) and `URI` (read as SD-29's adapter reads it) each refuse it or reach the root's scheme, host and
+port as they read the root; (b) when `URL` reads an authority, the row after SD-41's strip gives OkHttp an empty
+username and password and `URI` no userinfo; (c) no token that OkHttp, `URI` or `URL` reads outside the path (as
+userinfo, a query value the allow-list does not keep, or a fragment value) appears in `redact`'s or `redactUrlValue`'s
+output, and neither throws; (d) when `URL` reads an authority and OkHttp accepts the row, OkHttp reads the redacted
+text as the scheme, host and port it reads from the row after SD-41's strip, so a log line names where the request
+went. It runs on the JDK 8 `test` task and in `sdk-core`'s `testOnJdk21`, whose filter gains it, since `URL` takes a
+`\` userinfo on JDK 8, 11 and 17 and refuses it on 21 (M15); OkHttp joins `sdk-core`'s test dependencies only, its
+parser being the oracle. A prototype holding the rules as SD-40, SD-41 and SD-70 state them failed no row (M15), and
+§10.6's plants are its control, each failing the rows named there. It replaces `OriginTest`'s hostile spellings and the
+generated set #515 asks of `UrlRedactorTest`, and closes #515.
+
 Each issue the pull request closes as fixed or moot has a reproduction that fails at `a204323`, run in a throwaway
 worktree against the API that exists there, and a successor test with the same input that passes at the head; the
 Test plan quotes both results. A moot issue's code is deleted, so its successor shows the redesigned path handles the
@@ -4446,8 +4477,9 @@ offered, with the reason.
 | A delegating transport handing a nested pipeline `Call.NONE` | SD-45, SD-29 |
 | A BYO OkHttp client's origin `authenticator` answering an untrusted host's 401 | SD-31 |
 | OkHttp's `proxyAuthenticator`, managed and BYO, answering an origin's 407 from inside an HTTPS tunnel with the proxy credentials (M17, TRANSPORT-30) | SD-31 |
-| A JDK client's `authenticator()`: answering any host's 401, failing an unanswered one as `IOException`, and dropping `Authorization` on JDK 17 and 21 (M18); the managed builder's Basic proxy credentials never sent on a `CONNECT` under the JDK's default, the proxy's 407 failing as a `NullPointerException` (M18) | SD-31, §1.4 |
-| A caller-set `Proxy-Authorization` that OkHttp sends inside a tunnel to the origin, where the JDK client never sends it (M17) | SD-31, §1.4 |
+| A JDK client's `authenticator()`: answering any host's 401, failing an unanswered one as `IOException`, and dropping `Authorization` on JDK 17 and 21 (M18); the managed builder's Basic proxy credentials never sent on a `CONNECT` under the JDK's default (M18) | SD-31, §1.4 |
+| Every `CONNECT` 407 the JDK client does not answer failing as a `NullPointerException` from the response adapter (a null body; M18) | SD-31 |
+| A caller-set `Proxy-Authorization` that OkHttp sends to the origin, directly and inside a tunnel, where the JDK client never sends it to one (M17) | SD-31 |
 | Native exception messages quoting the request URL, Auth's query key included (the JDK transport's `URISyntaxException` and "unsupported URI", M16) | SD-29 |
 | `UrlRedactor`'s open bypasses (#230, #313, a non-`http(s)` userinfo, a scheme-relative value's userinfo) reaching the new event and span routes (M19) | SD-70 |
 | An `http` or `https` URL with no authority whose path OkHttp reads as userinfo and host (`https:/u:secret@h/p`), returned verbatim by `UrlRedactor` and quoted by the JDK transport's message (M19) | SD-41, SD-70 |
