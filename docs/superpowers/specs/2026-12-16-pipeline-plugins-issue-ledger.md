@@ -88,7 +88,8 @@ named here:
 - SD-31's OkHttp `proxyAuthenticator` answering an origin's 407 inside a tunnel (M17): filed with its probe;
   **Closes**.
 - §1.4's JDK client `authenticator()` behaviour (M18): filed; **Referenced**, left open.
-- SD-55's contradiction between RETRY-5 and RFC 9110 §9.2.2, filed against `docs/product-spec.md`: **Referenced**.
+- SD-55's contradiction between RETRY-5 and RETRY-12 and RFC 9110 §9.2.2, filed against `docs/product-spec.md`:
+  **Referenced**.
 - The deferred features: the approved design §13's list, `Monitor` async delivery (SD-72), the Reactor `Context` mapping
   (SD-82) and #543's transport connection events, carried there from #540, #543 and #544 (SD-92): **Referenced**.
 - SD-91's precondition, where it comes as an issue rather than the maintainer's own message: **Closes** (S10 meets it).
@@ -264,7 +265,7 @@ Each reproduction is run at `a204323` in a throwaway worktree and its successor 
 | # | Title | Verdict | How it closes | Design | Proof | Remainder or blocker |
 |---|---|---|---|---|---|---|
 | #228 | Cross-origin redirect forwards a custom-header KeyCredential (e.g. X-Api-Key) to the foreign host | fixed | **Closes** | SD-40–SD-42, §6.6 | §10.5's #228 row. At `a204323`: `DefaultRedirectStep` + `KeyCredentialAuthStep` with `X-Api-Key`, A 302 → B: B receives `X-Api-Key` | — |
-| #324 | Reactor SSE Flux has no single-subscriber guard and blocks the requesting thread | fixed | **Closes** | SD-82, §6.12 | `ReactorTest`: a second `toFlux()` subscriber gets `IllegalStateException`; `events(…)` twice makes two requests; reads on `boundedElastic`. At `a204323`: `toFlux()` twice reads one source; `request(n)` from `parallel()` reads on that thread | — |
+| #324 | Reactor SSE Flux has no single-subscriber guard and blocks the requesting thread | fixed | **Closes** | SD-82, §6.12 | `ReactorTest`: a second `toFlux()` subscriber gets `IllegalStateException`; `serverSentEvents(…)` twice makes two requests; reads on `boundedElastic`. At `a204323`: `toFlux()` twice reads one source; `request(n)` from `parallel()` reads on that thread | — |
 | #218 | Add an opt-in AsyncRedirectStep for sync/async redirect parity | done | **Closes** | SD-59, §8.3 | Every `RedirectTest` row on the async driver. At `a204323`: `AsyncHttpPipeline.standard` returns a 302 unfollowed | An enhancement, met because every caller follows redirects |
 | #220 | Gate the async 401 re-challenge replay on body replayability and stop closing the caller-owned 401 | moot | **Closes** | SD-56 | `AuthTest`'s challenge × one-shot body row: one request, the 401 returned open. At `a204323`: the 401 is closed and a body-consumed `IOException` surfaces | — |
 | #222 | Skip the surfaced exception when attaching the prior-attempt trail in the synchronous retry step | moot | **Closes** | SD-55 | `RetryTest`'s same-instance row. At `a204323`: `IllegalArgumentException: Self-suppression not permitted` | — |
@@ -341,8 +342,8 @@ same input (the issue's own reproduction).
 | #245 | Redirects to non-HTTP schemes (ftp:, file:, jar:) are followed | fixed | **Closes** | SD-59 | `RedirectTest`'s `file:` and `ftp:` rows: the 3xx returned, no second request. At `a204323`: `Location: file:///etc/passwd` is followed and the transport throws | — |
 | #246 | A custom shouldRedirect predicate with follow303=false re-sends a POST body on 303 | fixed | **Closes** | SD-59 | §10.5's 303-after-POST row. At `a204323`: a scratch test printed `second=POST body=true` | — |
 | #248 | Retry steps decide interrupt-vs-timeout by exception type and force-set the interrupt flag | fixed | **Closes** | SD-29, SD-55 | §10.3's classification pairs: OkHttp's `InterruptedIOException("timeout")` on a thread that is not interrupted is retried and leaves the flag clear. At `a204323`: not retried, flag set | — |
-| #249 | Stage retry ignores the Retryable capability, so the two retry stacks disagree | fixed | **Closes** | SD-55 | `RetryTest`'s exception axis: a `RuntimeException : Retryable` with `isRetryable` true is retried. At `a204323`: never | — |
-| #254 | LoggableRequestBody.toReplayable() disconnects the logger's capture (JDK transport logs size=0) | fixed | **Closes** | SD-63 | `LoggingTest`: a one-shot body that the transport makes replayable (`toReplayable()`, as a third-party transport may) is logged with its bytes. At `a204323`: the copy `LoggableRequestBody.toReplayable` returns captures into a buffer the step never reads, so size 0 is logged | The JDK transport's own call that showed it is gone since #141; the defect stays in `LoggableRequestBody`, which this pull request keeps |
+| #249 | Stage retry ignores the Retryable capability, so the two retry stacks disagree | fixed | **Closes** | SD-23, SD-55 | `RetryTest`'s exception axis: an `IOException : Retryable` with `isRetryable` false is not retried, alone and as the cause of a plain `IOException`. At `a204323`: the stage stack retries both (`RetryUtils.isRetryable` reads only the type) | The issue's other scenarios are declined: a non-`IOException`, `Retryable` or not (an `HttpException` from a nested pipeline's `ThrowOnHttpError` included), propagates after one attempt (SD-23, XCUT-6), so a nested `ThrowOnHttpError` belongs at the outer pipeline's CALL position (PIPE-37); its `Closes` line says so (section 16) |
+| #254 | LoggableRequestBody.toReplayable() disconnects the logger's capture (JDK transport logs size=0) | fixed | **Closes** | SD-63 | `LoggingTest`: a one-shot body that the transport makes replayable (`toReplayable()`, as a third-party transport may) is logged with its bytes. At `a204323`: the copy `LoggableRequestBody.toReplayable` returns captures into a buffer the step never reads, so size 0 is logged | The JDK transport's own call that showed it is gone since #141; the defect lives in `LoggableRequestBody`, which this pull request keeps and fixes: its `toReplayable()` writes into the same capture (SD-63) |
 | #257 | LoggableResponseBody holds its lock during blocking network reads, so close() can't interrupt them | fixed | **Closes** | SD-63 | `ObservedResponseBody`'s test: `close()` from another thread returns while a read is blocked. At `a204323`: `close()` waits on the lock the drain holds | — |
 | #258 | SSE streams with CR-only line endings deliver each event one message late | fixed | **Closes** | SD-83 | §6.11's blocking-source CR row. At `a204323`: `data: a\r\r` is delivered only when the next bytes arrive | — |
 | #260 | Closing an SseStream from another thread races the non-thread-safe Okio buffer | fixed | **Closes** | SD-83 | SD-83's stress test: cancel during reads of a buffered fast stream, OkHttp and JDK 21, 20 runs, no exception but the cancellation's | — |
@@ -354,13 +355,13 @@ same input (the issue's own reproduction).
 | #276 | OkHttp async: 5 concurrent calls per host by default, and queue time isn't covered by the per-call timeout | fixed | **Closes** | SD-30, §8.3 | A contract row: six concurrent calls to one host whose server answers only once all six arrived complete. At `a204323`: OkHttp's async path holds the sixth in its dispatcher queue | OkHttp is called only through `execute`, which its dispatcher does not limit per host (M5) |
 | #282 | A throwing redirect predicate leaks the 3xx response | fixed | **Closes** | SD-23, §6.5 | §6.5's exit tests: a throwing `shouldRedirect` closes the 3xx | — |
 | #283 | Sync retry with zero delay never checks the interrupt flag and keeps re-sending | fixed | **Closes** | SD-55 | `RetryTest`: zero delay, thread interrupted between attempts → no further send | — |
-| #284 | Sync retry leaks the response when logging or sleep throws, and a throwing predicate drops the failure trail | fixed | **Closes** | SD-23, SD-55 | `RetryTest`: a `RetryDelay` returning `ChronoUnit.FOREVER.getDuration()` is clamped; a throwing predicate or delay closes the response (SD-23) | — |
+| #284 | Sync retry leaks the response when logging or sleep throws, and a throwing predicate drops the failure trail | fixed | **Closes** | SD-23, SD-55 | `RetryTest`: a `RetryDelay` returning `ChronoUnit.FOREVER.getDuration()` is clamped; a throwing predicate or delay closes the response (SD-23) and surfaces its exception with every earlier attempt's failure, the one it was judging included, as suppressed (SD-55, RETRY-34). At `a204323`: the sync step drops both | — |
 | #297 | An interrupt during FileRequestBody.writeTo surfaces as a retryable IOException | fixed | **Closes** | SD-29, SD-55 | §10.3's `FileRequestBody` interrupt row: `InterruptedIOException`, flag kept, one attempt | — |
 | #230 | UrlRedactor leaks credentials when the URL's userinfo contains more than one '@' | fixed | **Closes** | SD-70 | `UrlRedactorTest`: `redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` keeps no secret. At `a204323`: the URL is returned verbatim (M19) | Fixed where `Logging`, every event payload and SD-29's messages carry URLs |
 | #313 | UrlRedactor: a ';' separator gets past an allow-listed query parameter | fixed | **Closes** | SD-70 | `UrlRedactorTest`: an allow-listed `api-version=1;sig=S3CR3T` is redacted whole. At `a204323`: the secret is returned (M19) | As #230 |
 | #302 | HttpHeaderName.fromString interns header names without bound when logging is on | fixed | **Closes** | SD-64, SD-70 | `LoggingTest` at HEADERS: 1,000 responses each with a distinct header name leave `HttpHeaderName`'s intern map (read reflectively) the same size. At `a204323`: `InstrumentationEmitter.kt:224` interns every name | The new header comparisons never call `HttpHeaderName.fromString` per response header |
 | #312 | Instrumentation post-processing failures leak the span and the live response; sync double-records metrics | fixed | **Closes** | SD-62, §6.5 | `LoggingTest`: a throwing tracer ends no call; the span is ended once with the error and every response closed | Its metrics half is moot (SD-69) |
-| #314 | Obsolete HTTP-date formats (RFC 850, asctime) are rejected; RFC 9110 requires accepting them | fixed | **Closes** | SD-55 | `RetryAfterTest`'s RFC 850 and asctime rows | — |
+| #314 | Obsolete HTTP-date formats (RFC 850, asctime) are rejected; RFC 9110 requires accepting them | fixed | **Closes** | SD-55 | `RetryAfterTest`'s RFC 850 and asctime rows, `Sunday, 06-Nov-94 08:49:37 GMT` read as 1994 (RFC 9110 §5.6.7). At `a204323`: both forms parse to `null`, so the backoff applies | — |
 | #397 | Fix stale and wrong KDoc in the JDK transport (cancel propagation, ProxyAuthenticator scope) | done | **Closes** | SD-32 | Review reads the three comments at the head | All three of its stale comments are corrected (SD-32) |
 | #477 | Pagination: a null from a Java PaginationStrategy leaks the page response | fixed | **Closes** | SD-84 | The paginator ports: a Java strategy returning `null` closes the page's response (counted) | — |
 
@@ -431,7 +432,7 @@ Each is named in the PR body with the reason here, so a reader of the diff does 
 | #309 | TypedSseStream mishandles a Java mapper that returns null | left open | **Referenced** | SD-83 | — | As #308 |
 | #422 | Remove dead public SSE surface (ServerSentEventListener, readServerSentEventsAsIterable, isEmpty) | left open | **Referenced** | SD-83, SD-101 | — | As #304; SD-101 names `readServerSentEventsAsIterable` as the Java route to the `Sequence` form, which #422 proposes deleting |
 | #423 | SseStream: collapse three factories into one | left open | **Referenced** | SD-83 | — | As #308 |
-| #465 | SSE: one response-owning typed EventStream with map, and a mapper that sees the whole event | left open | **Referenced** | SD-80, SD-82, SD-83 | — | As #304; the adapters' `events(…)` own one response per subscription |
+| #465 | SSE: one response-owning typed EventStream with map, and a mapper that sees the whole event | left open | **Referenced** | SD-80, SD-82, SD-83 | — | As #304; the adapters' `serverSentEvents(…)` own one response per subscription |
 | #305 | SSE end-of-stream dispatch and last-event-id handling diverge from WHATWG | left open | **Referenced** | SD-83 | — | SSE-14's end-of-input dispatch is kept, the divergence #338 records as deliberate |
 | #319 | Pagination strategies reuse a one-shot request body for pages 2..N | left open | **Referenced** | SD-84 | — | Pagination strategies are the pagination engine (#461, #462), beyond taking a `Sender` |
 | #321 | Pagination spins forever on a repeated cursor with the default maxPages = Long.MAX_VALUE | left open | **Referenced** | SD-84 | — | As #319, for the walk's termination |
@@ -624,7 +625,9 @@ four and the **Not planned** count by two.
 
 As it should appear under the recommended answers, one keyword per issue (`closing-issues.md#closing-keywords`); each
 proving test is in the Test plan. The lines after the `Closes` lines use no closing keyword before a number, so they
-close nothing (`closing-issues.md#negated-keyword-still-closes`).
+close nothing (`closing-issues.md#negated-keyword-still-closes`). The `#<…>` lines stand for the issues this design
+files before S1 (above); each takes its number, and its row, when SD-94's re-search finds it, and until then the check
+below does not see it.
 
 ```text
 Closes #107
@@ -649,7 +652,7 @@ Closes #245
 Closes #246
 Closes #247 — deleted: `DefaultAsyncRetryStep`
 Closes #248
-Closes #249
+Closes #249 — the `Retryable` capability decides an I/O failure (SD-55); a runtime exception is never retried (SD-23)
 Closes #252 — deleted: `AsyncHttpClient.asBlocking`
 Closes #254
 Closes #257
@@ -751,6 +754,10 @@ Closes #545
 Closes #546
 Closes #548
 Closes #549 — the parser is internal (SD-83)
+Closes #<filed before S1: a lookalike host judged as the trusted origin (M13, SD-40)>
+Closes #<filed before S1: a backslash authority judged as the trusted origin (M15, SD-40)>
+Closes #<filed before S1: OkHttp's proxyAuthenticator answering an origin's 407 in a tunnel (M17, SD-31)>
+Closes #<SD-91's precondition, only where it comes as an issue>
 
 - Left open, partly done (the remainder named in the issue ledger): #332, #333, #334, #335, #453, #455, #464, #470, #547
 - Left open on a symbol or mechanism this pull request touches: #41, #159, #212, #213, #214, #215, #216, #217, #231,
@@ -763,6 +770,7 @@ Closes #549 — the parser is internal (SD-83)
 - After merge, by a comment recording the declined part: #27, #448, #459, #463; #526 by a comment with S4's numbers
 - After merge, as not planned: #225, #317, #343, #356, #360, #361, #371, #488
 - Deferred features (approved design §13, SD-72, SD-82): the issue filed for them before this pull request opens (SD-92)
+- Filed before S1 and left open: the JDK client's `authenticator()` behaviour (M18); RETRY-5 against RFC 9110 (SD-55)
 ```
 
 If a confirmation is refused, the block changes as section 15 says: the `Closes` lines of #292 (SD-60), #460 (SD-60),
