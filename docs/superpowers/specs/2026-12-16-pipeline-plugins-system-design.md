@@ -2835,8 +2835,8 @@ lookalikes and M15's among them, against OkHttp's and `java.net.URI`'s readings)
 case of scheme and host and an explicit default port, trusted (`IBM.EXAMPLE`, `:443`); another port; a `[::1]`
 literal; userinfo; `ıbm` against `ibm`, untrusted; a malformed URL and `https:evil.example/p` (no authority, also as a
 trust root), untrusted; `https://a@b@evil.example/` against the trust root `https://a@b@ibm.example/` (empty hosts,
-which OkHttp reads as `evil.example` and `ibm.example`), untrusted; `trustOrigin` with a path, a query, a non-`http(s)` scheme, a relative URL, a `*` host and a
-`\` authority, each rejected or reduced as SD-40 says); `SecretCheckTest` (SD-41's deciding input; every value of a
+which OkHttp reads as `evil.example` and `ibm.example`), untrusted; `trustOrigin` with a path, a query, a
+non-`http(s)` scheme, a relative URL, a `*` host and a `\` authority, each rejected or reduced as SD-40 says); `SecretCheckTest` (SD-41's deciding input; every value of a
 repeated secret header; a header name in another case; userinfo, with one `@` and with two, removed whole; an
 authenticator re-aiming the URL is judged at its output's origin; `SecretStripped` raised only when something was
 removed).
@@ -4081,6 +4081,7 @@ scheduled detectors run ≥ 10 times.
 | Secret check strips untrusted | invert the trusted test | §10.5 #228 rows |
 | Redirect hop from its own input | build the hop from `response.request` | §10.5 query and ATTEMPT-hook rows |
 | A relative `Location` resolves against Redirect's own input (SD-42, REDIR-14) | resolve it against the URL the transport was sent | `RedirectTest` SD-42 deciding-input row: the second request reaches the server as `/v2/v2/y` |
+| A relative `Location` resolves by RFC 3986 where `URL(base, ref)` follows RFC 2396 (SD-59) | resolve it with `URL(base, ref)` alone | `RedirectTest`'s `?page=2` row: `/v1/?page=2`; its `/v1/../v2` row on the JDK transport: `/v1/../v2` |
 | Paginator anchor | anchor = each page's own origin | §10.5 #268 row |
 | Paginator drops the built-in secret headers itself | rely on the anchor alone | §10.5 paginator-over-a-lambda-`Sender` row |
 | The paginator strips userinfo and judges origins through SD-40's and SD-41's functions | read the next page's userinfo from `URL.userInfo`; separately, compare its origin by `URL.host` | §10.5 paginator-over-a-lambda-`Sender` row: the two-`@` link's password reaches B (first plant); the `\` link's request carries `Authorization` (second) |
