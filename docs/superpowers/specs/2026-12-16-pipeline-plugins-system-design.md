@@ -931,15 +931,15 @@ request is never altered (TRUST-4), so OkHttp sends it. The JDK client removes i
 `jdk.httpclient.allowRestrictedHeaders=proxy-authorization` as well (M17), which §1.4 states and §10.3 pins. OkHttp
 builds the `CONNECT` from the route alone, so a caller's header authenticates no OkHttp tunnel; `OkHttpTransport`'s
 KDoc names `ProxyOptions` and the client's `proxyAuthenticator` as the ways to give a proxy credentials (§1.4). Live
-and unfiled at `a204323`, the in-tunnel send is filed with M17's probe before S1 (SD-94). JDK `create(client)` throws `IllegalArgumentException`
-when `client.followRedirects() != NEVER` (a JDK client cannot be derived). A JDK client's `authenticator()` is asked for
-every 401 and 407 the client receives and cannot be split, so it is accepted, and the KDoc of `create(client)` states
-what it does, which §10.3 pins (M18): one that answers `RequestorType.SERVER` sends its credentials to every host that
-challenges, untrusted redirect targets included, beneath the secret check, so it must answer only
-`RequestorType.PROXY`; a 401 with a Basic challenge it leaves unanswered fails the attempt with a retryable
-`NetworkException` ("No credentials provided"), which Retry re-sends when the request is re-sendable (SD-55),
-instead of reaching the Auth slot; and on JDK 17 and 21 (17.0.21 and 21.0.13 measured; 11.0.33 sends it) a client
-with any authenticator drops the request's own `Authorization` header, Auth's included. The last two
+and unfiled at `a204323`, the in-tunnel send is filed with M17's probe before S1 (SD-94). JDK `create(client)` throws
+`IllegalArgumentException` when `client.followRedirects() != NEVER` (a JDK client cannot be derived). A JDK client's
+`authenticator()` is asked for every 401 and 407 the client receives and cannot be split, so it is accepted, and the
+KDoc of `create(client)` states what it does, which §10.3 pins (M18): one that answers `RequestorType.SERVER` sends
+its credentials to every host that challenges, untrusted redirect targets included, beneath the secret check, so it
+must answer only `RequestorType.PROXY`; a 401 with a Basic challenge it leaves unanswered fails the attempt with a
+retryable `NetworkException` ("No credentials provided"), which Retry re-sends when the request is re-sendable
+(SD-55), instead of reaching the Auth slot; and on JDK 17 and 21 (17.0.21 and 21.0.13 measured; 11.0.33 sends it) a
+client with any authenticator drops the request's own `Authorization` header, Auth's included. The last two
 hold for the managed builder with proxy credentials too, which installs one; they are left open (§1.4). So is a third
 behaviour of that builder, the JVM's process-wide setting: under the JDK's default
 `jdk.http.auth.tunneling.disabledSchemes=Basic` it sends no Basic credentials on a `CONNECT`. A 407 the client does
@@ -966,8 +966,9 @@ the same JDK behaviours, so rejecting would not remove them from the module); a 
 without them, M17); removing `Proxy-Authorization` from every `https` request in the request adapter (a direct one
 loses a header that addresses its origin, and only the connection's route says whether it would cross a tunnel);
 removing it from every request but one to a plain HTTP proxy (a gateway in front of a trusted origin, reached
-directly, loses a header the caller addressed to it, which the secret check leaves on that request, TRUST-4); failing the JDK's null-body 407 as a `NetworkException`, OkHttp's outcome (the proxy's
-status and challenge are lost, and Retry re-sends a request the proxy refuses). *Evidence:* M5; M17; M18;
+directly, loses a header the caller addressed to it, which the secret check leaves on that request, TRUST-4);
+failing the JDK's null-body 407 as a `NetworkException`, OkHttp's outcome (the proxy's status and challenge are lost,
+and Retry re-sends a request the proxy refuses). *Evidence:* M5; M17; M18;
 `OkHttpTransport.kt:373`; TRANSPORT-30; anti-goal 1.
 
 **SD-32 — JDK transport.** Implements both members, both over `client.sendAsync`, with the request timeout = min(
