@@ -399,8 +399,8 @@ skips:
   `grep -c '\[WARN\]' sdk-core/build/test-results/interleavingTest/*.xml` prints 0 for every file. Its invocation
   count per scenario is the largest at which the task's `testsuite` time stays under 60 s on the build machine while
   every §10.9 plant still fails it: where this plan was checked, a two-thread scenario over SD-27's region took
-  25–40 s per 5,000 invocations (JDK 8u514, a Gradle `Test` task without the agent), so §B.20's 34 scenarios at that
-  count would take 14–23 minutes, past the CI step's 10 (§7's CI estimate).
+  25–40 s per 5,000 invocations (JDK 8u514, a Gradle `Test` task without the agent), so §B.20's 77 scenarios at that
+  count would take 32–51 minutes, past the CI step's 10 (§7's CI estimate).
 
 **Upkeep checks** (`java-sdk-curating-skills`):
 
