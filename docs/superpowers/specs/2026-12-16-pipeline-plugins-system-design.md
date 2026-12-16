@@ -3452,8 +3452,9 @@ The launcher, iterations and JVM flags are the settings §B.18's runs used. Cost
 on one launcher (a fork each), against 96.7 s with 3 × 1 s of warm-up and measurement (M20), so each SD-5 scenario adds
 about 1 s to a build, about 14 s for the table as it stands; a latency run (SD-6) costs about 6.5 s per scenario and
 runs only when asked for. `JMHTask` is not cacheable (§B.6), so every CI run pays the gate's run, against a `Build`
-step of 71–280 s on four green runs of `main` up to `a204323` (`gh api 'repos/dexpace/java-sdk/actions/runs/<id>/jobs'`,
-step `Build`, runs 49537009318, 49234884070, 49188437149, 49209091617) and its 10-minute limit (§11).
+step of 55–280 s, median 163 s, on the 73 green runs of `main` up to `a204323`
+(`gh api 'repos/dexpace/java-sdk/actions/runs?branch=main&status=success&per_page=100'` on 2026-12-16, then
+`gh api 'repos/dexpace/java-sdk/actions/runs/<id>/jobs'`, step `Build`) and its 10-minute limit (§11).
 
 `import java.util.Properties` is required in the script (inside a build script `java.` resolves to the `java {}`
 extension). The benchmark sources are linted by ktlint; detekt does not reach a JMH source set (it reports `NO-SOURCE`),
@@ -5081,7 +5082,13 @@ transport stage enters its region and runs an inner one-hook pipeline's call, gi
 then removed, in a region table the registration put in place of the outer's region field (a `ReentrantLock`, a list
 of threads and one of registrations), and the same without the registration; and `a204323`'s pipeline with one
 `HttpStep`, with two, and with one whose `HttpClient` is another such pipeline (cast to `HttpClient`, since the
-`HttpPipeline` constructor of `HttpPipelineBuilder` copies the steps instead): M24.
+`HttpPipeline` constructor of `HttpPipelineBuilder` copies the steps instead): M24. Last, the shape of §6.2's
+100,000-race row of a cancel against the engine's delivery, over that prototype: per race an async call on a direct
+executor awaits a stage not yet complete, then a second thread completes the stage while a third cancels the call
+(flags, leaf, compare-and-set, hand-off), the two aligned by a `CyclicBarrier` or by spinning on a volatile counter,
+with Kover 0.9.8's agent attached as Gradle attaches it (`-javaagent:kover-jvm-agent-0.9.8.jar=file:<args>`, the
+arguments of `sdk-core`'s `test` task at `a204323`) and without, JDK 8u514 and 21.0.13: 1.8–5.1 s per 100,000 with the
+barrier, agent or not, and 0.16–0.29 s spinning, 0.28–0.62 s with the agent.
 
 **B.19 Reproductions and test seams at `a204323`.** In a clone of `a204323`, scratch test classes in `sdk-core`'s and
 `sdk-transport-okhttp`'s test source sets, run with `./gradlew --offline :<module>:test --tests '<FQCN>' --rerun` on
@@ -5179,4 +5186,7 @@ Lincheck's time, on JDK 8u514 without Kover's agent, from one JVM, on a four-cor
 region probe above took 2.8 s for one invocation and 28 s for 10,000, its planted exit failing within 100; a
 three-thread scenario over §B.18's engine prototype (an async call on a direct executor awaiting a stage, a second
 thread completing the stage, a third cancelling as `Call.cancel` resumes a leaf) took about 5 s to start, then 6.7 s
-per run of 1,000 invocations and 18 s per run of Lincheck's default 10,000 (§10.9).
+per run of 1,000 invocations and 18 s per run of Lincheck's default 10,000 (§10.9), and, the JVM warm, 2.7–3.1 s per
+run of one invocation and 4.5–4.8 s per run of 100: a `runConcurrentTest` call costs seconds whatever its invocations
+(one over a two-thread block incrementing an `AtomicInteger` took 0.5 s), and Lincheck 4.0, attached at run time,
+installs and removes its instrumentation in each call (`withLincheckJavaAgent`).
