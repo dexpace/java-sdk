@@ -19,7 +19,8 @@ it), SD-31 (BYO clients' native redirects, retries and origin
 authenticator), SD-47 (`CapturedContext.restore()` in place of the approved `run { }`), SD-52 (side requests never
 their own trust root), SD-58 (`HttpTracer` deleted), SD-60 (the auth descriptor ladder deleted), SD-69 (the metrics SPI
 deleted), SD-80 (the SSE adapter function named `serverSentEvents`, not the approved `events`), SD-82 (Reactor
-`Context` not mapped) and SD-98 (the process-wide `Configuration` slot deleted). A builder who
+`Context` not mapped), SD-94 (the credential leaks filed as public issues, not reported privately) and SD-98 (the
+process-wide `Configuration` slot deleted). A builder who
 finds a decision wrong on real input stops that part and reports the input, the observed and the expected result and
 the options; the decision is changed here before the part is built on
 (`.claude/skills/java-sdk-planning-work/references/large-changes.md#decisions-made-before-the-build`).
@@ -917,10 +918,10 @@ returned, the response is closed and the attempt fails as a timeout (SD-29), sin
 the caller's body read. OkHttp's sockets ignore a thread interrupt, so a sync caller's interrupt reaches nothing while
 `execute()` waits (probed on OkHttp 5.0.0 with JDK 11.0.33 and 21.0.13: a thread interrupted 300 ms into an
 `execute()` whose server held its headers 3 s got the 200 at about 3.1 s, its flag still set). So the interrupt
-aborts the exchange only when `execute()` returns, where SD-33's check closes the response and fails the attempt, or
-when a bound ends it first (the watchdog, OkHttp's read timeout), while a cancel from another thread (`onAbort`)
-aborts it at once (M4). The `OkHttpTransport` KDoc says so.
-The managed builder keeps its native connect, read, write and call
+aborts the exchange only when `execute()` returns, where the pipeline's check (SD-33) closes the response and fails
+the attempt (a direct `execute(request)` returns the response), or when a bound ends it first (the watchdog, OkHttp's
+read timeout), while a cancel from another thread (`onAbort`) aborts it at once (M4). The `OkHttpTransport` KDoc says
+so. The managed builder keeps its native connect, read, write and call
 timeouts (user settings; the call timeout spans the body by OkHttp's contract). Import aliases resolve `okhttp3.Call`
 and `okhttp3.Authenticator`. *Rejected:* `okCall.timeout()` (cuts the body, M1); an SDK timer thread (SEAM-18);
 `okCall.enqueue` awaited interruptibly so a sync interrupt aborts at once (a second thread per sync call, and the
@@ -941,9 +942,10 @@ OkHttp 5.0.0), so a BYO authenticator would answer an untrusted redirect target'
 inside an HTTPS tunnel, and the managed builder's lambda answers that with the proxy credentials, which the origin then
 reads (M17; TRANSPORT-30: "only to a matching proxy (407) challenge"). So the managed builder's authenticator, and the
 derived BYO client's, which wraps the client's own, answer a 407 only when `response.request.method` is `CONNECT`
-(OkHttp's preemptive and tunnel challenges) or the route needs no tunnel (`Route.requiresTunnel()` false: `http` through
-the proxy), and return `null` otherwise, so the origin's 407 reaches the SDK as a response; at `a204323` this is live
-and unfiled (`… search/issues` for `proxyAuthenticator`, `tunnel` finds only #397, #278, #215, #290, none on it), and
+(OkHttp's preemptive and tunnel challenges) or the route needs no tunnel (`Route.requiresTunnel()` false: the proxy
+forwards the request itself), and return `null` otherwise, so the origin's 407 reaches the SDK as a response; at `a204323` this is live
+and unfiled (`… search/issues` for `proxyAuthenticator`, `tunnel` finds only #397, #278, #215, #290 and the closed
+#109, none on it), and
 is filed with M17's probe before S1 (SD-94). The JDK client asks its authenticator about an origin's in-tunnel 407 as a
 `PROXY` request naming the proxy's host and port, so the managed `ProxyAuthenticator` cannot tell it from the proxy's
 and answers, but the client re-sends once inside the tunnel without `Proxy-Authorization` and the SDK sees the re-sent
@@ -1155,8 +1157,7 @@ percent-encoded host, only make two spellings distinct). *Evidence:* approved de
 `a204323` both leaks are live,
 the lookalike in `DefaultRedirectStep` and the `\` spelling in `LinkHeaderPaginationStrategy` (behind #268, which leaks
 any cross-origin page), and no issue records either (`gh api -X GET search/issues` for `IDN`, `punycode`, `dotless`,
-`hostsEqual`, `backslash` → none); each is reported with its probe (M13, M15) before S1 as a draft security advisory
-(SD-94), which no keyword closes (SD-92).
+`hostsEqual`, `backslash` → none); each is filed with its probe (M13, M15) before S1 (SD-94).
 
 **SD-41 — The secret registry and the secret check.** Secret headers: `Authorization`, `Proxy-Authorization`, `Cookie`,
 every `Authenticator.secretHeaders` entry, every `secretHeader(…)`. Secret query parameters: every
@@ -1934,15 +1935,17 @@ untouched, as it does the issues §1.3 calls unaffected without naming them:
    before the build of that part and so before the pull request is marked ready for review (it opens as a draft
    after S1, since CI runs only on pull requests and SD-8 needs CI's measurement in S1; the implementation plan, §2.3).
 
-A credential leak reported as a draft security advisory (SD-94: M13, M15, M17's two, M19) is no issue and takes none
-of these outcomes: a keyword cannot close an advisory, and a public text naming one before it is published discloses
-it. So no commit, title, body line or Test plan row names one or quotes its input's `a204323` result before it is
-published, also where a public issue's proof names that input beside its own (#514's M13 and M15 targets, #515's URL
-with no authority). The maintainer resolves each by the route the implementation plan's §1.3 records: fixed on `main`
-first, it is published before this design reaches `main`, and this pull request carries its tests as regression tests
-and resolves nothing of it; fixed here, it is published no later than this design reaches `main` (SD-96), which
-describes it, the closing
-block then lists it by identifier alone, and after merge the maintainer records the merge commit in it as the fix.
+The credential leaks (M13, M15, M17's two, M19) are public issues (SD-94) and take these outcomes as any defect does,
+by the route the implementation plan's §1.3 records: fixed here, outcome 1; fixed on `main` first, none, as the pull
+request that fixed it closes it and this one carries its tests as regression tests
+(`closing-issues.md#closing-issue-fixed-upstream`). Under SD-94's alternative, a leak reported as a draft security
+advisory is no issue and takes none of these outcomes: a keyword cannot close an advisory, and a public text naming
+one before it is published discloses it. So no commit, title, body line or Test plan row then names one or quotes its
+input's `a204323` result before it is published, also where a public issue's proof names that input beside its own
+(#514's M13 and M15 targets, #515's URL with no authority); fixed on `main` first, it is published before this design
+reaches `main`, and this pull request resolves nothing of it; fixed here, it is published no later than this design
+reaches `main` (SD-96), which describes it, the closing block then lists it by identifier alone, and after merge the
+maintainer records the merge commit in it as the fix.
 
 Before the body lists an issue under outcome 1 or 2, the issue is read whole and each question it leaves open is
 carried to an open issue or the PR text (`closing-issues.md#closing-issue-read-whole`,
@@ -1958,7 +1961,7 @@ loops, #258's reader and #448's drain still behave as filed.
 (`.claude/skills/java-sdk-planning-work/references/large-changes.md#tracking-issue-state-in-its-body`).
 
 **SD-93 — Title, body, Breaking.** Title `feat!: replace the step pipeline with plugins and one engine` (60 characters,
-67 with ` (#553)` appended; re-measured at opening with the number it will get, which must stay ≤ 72). The body's
+67 with a three-digit ` (#N)` appended; re-measured at opening with the number it will get, which must stay ≤ 72). The body's
 Breaking section is derived mechanically from `git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^-[^-]'`, grouped
 by class and read by class, name and descriptor (a removed `synthetic` `$default` or `DefaultConstructorMarker` line is
 a lost stub too), each entry with what a caller writes instead; plus each `@Throws` added or dropped on a surviving
@@ -1974,9 +1977,13 @@ SD-31), a caller-set `Proxy-Authorization` OkHttp sends to an origin in a tunnel
 `UrlRedactor` returns verbatim (M19; SD-70), Redirect resolving a query-only `Location` to another resource (SD-59),
 RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2 (SD-55), the deferred-features issue (SD-92) and, where it
 comes as an issue, SD-91's precondition; the issue ledger names each one's outcome. The credential leaks among them
-(M13, M15, M17's two, M19) are reported privately first, as draft security advisories, not public issues, unless the
-maintainer decides otherwise; "filed" in this design means reported that way for them (the implementation plan, §1.3),
-the re-search does not find them, and the issue ledger gives them no row: SD-92 says how each is resolved.
+(M13, M15, M17's two, M19) are public issues like the rest, filed by `CLAUDE.md`'s "Filing issues" (`bug`, `security`,
+the severity the probe shows), each with an issue-ledger row and SD-92's outcome: a private report would keep nothing
+private, since the repository and the branch carrying this design's probes are public, this design reaches `main`
+before S1 (SD-96), nothing is released, and private vulnerability reporting is off (the implementation plan, §1.3,
+gives each fact's command). **Needs maintainer confirmation**, as the channel for a security defect is the
+maintainer's to choose: the alternative is a draft security advisory per leak, which the re-search does not find and
+the issue ledger gives no row, resolved as SD-92 says.
 
 **SD-95 — "Companion spec"** in the approved design §11 and #548 means `docs/product-spec.md` §15 (instrumentation) and
 §18 (async adapters); no other file exists.
@@ -3728,7 +3735,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | Secrets on untrusted origins | only `Authorization`, `Cookie`, `Proxy-Authorization` stripped cross-origin | every registered secret header and query parameter, and userinfo, stripped |
 | Origin of a host spelled with non-ASCII letters (`ıbm.example`, `bücher.example`) | same origin as its ASCII lookalike (`equals(ignoreCase = true)`); a call sent to it is stamped by Auth | no origin, as for any character outside RFC 3986's (SD-40): untrusted even as the call's own trust root, so Auth skips it and its secrets are stripped; its A-label (`xn--bcher-kva.example`, the host OkHttp connects to) is trusted |
 | A URL whose authority holds a character outside RFC 3986's (`https://evil.example\@api.example/`, which `URL` reads as host `api.example` on JDK 8, 11 and 17) | judged by `URL.host`; OkHttp connects to `evil.example` | no origin: untrusted, credentials stripped (SD-40); userinfo, with two `@` too, removed whole (SD-41), so the request reaches `api.example`, which a redirect or next-page link reaches as its own, trusted URL, Redirect and the paginator removing the userinfo first (REDIR-12, SD-44) |
-| `trustOrigin` hosts on redirect | cookies stripped cross-origin | kept |
+| `trustOrigin` hosts on redirect | `Cookie` and `Proxy-Authorization` stripped cross-origin | kept (SD-46), so a caller-set `Proxy-Authorization` reaches such a host through OkHttp on a route without an HTTP proxy (SD-31) |
 | Paginator next page on another origin | the template's headers copied, Auth stamps it (#268) | `Authorization`, `Proxy-Authorization`, `Cookie` and userinfo dropped by the paginator; Auth skips it (SD-44) |
 | `Logging.LEVEL` set by an interceptor's chain attribute | — | lowers the level only (SD-64) |
 | Body-less POST with `Idempotency-Key` | not retried | retried |
@@ -3750,7 +3757,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | A query-only relative `Location` (`?page=2` on `/v1/items`), and a relative `Location` or `rel="next"` link whose absolute path holds a dot segment (`/v1/../v2`) | the `Location`'s last path segment dropped (`/v1/?page=2`); the dot segments sent as written on the JDK transport | resolved by RFC 3986 §5.2.2: `/v1/items?page=2`, and `/v2` on both transports (SD-59) |
 | A 401 from an untrusted redirect target | the challenge hook ran (#244) | returned unchanged; no authenticator sees it |
 | A transport failure on an interrupted thread that is not an `InterruptedIOException` (`ClosedByInterruptException`) | retryable `IOException` (#297) | `InterruptedIOException`, never retried |
-| A sync caller interrupted while a transport that ignores interrupts (OkHttp) waits for headers | the response returned once the headers arrived, the flag still set (OkHttp probed, SD-30; `OkHttpTransport.execute` reads the flag only on a failure) | the response closed and `InterruptedIOException` thrown when they arrive, the flag kept (SD-33) |
+| A pipeline's sync caller interrupted while a transport that ignores interrupts (OkHttp) waits for headers | the response returned once the headers arrived, the flag still set (OkHttp probed, SD-30; `OkHttpTransport.execute` reads the flag only on a failure) | the response closed and `InterruptedIOException` thrown when they arrive, the flag kept (SD-33); a direct `transport.execute(request)` still returns it, since the pipeline makes the check |
 | A retry predicate or delay provider that throws | sync: the predicate's exception wrapped in `IllegalStateException`; a throwing delay provider replaced by the default delay | propagates unchanged; the retryable response closed (SD-23) |
 | A runtime exception declaring `Retryable` with `isRetryable` true, thrown by a step, the transport or a nested pipeline (an `HttpException` from its `ThrowOnHttpError`) | retried by `RetryRecovery`, which reads `Retryable` on any throwable; never by the stage stack (#249) | propagates after one attempt (SD-23, XCUT-6); an `IOException` declaring `Retryable` is judged by its flag (SD-55) |
 | Negative `maxRetries` on the retry options | clamped to the default count | `Retry.Builder.build()` throws `IllegalArgumentException` (SD-54) |
