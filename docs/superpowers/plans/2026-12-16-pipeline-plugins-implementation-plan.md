@@ -289,7 +289,14 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
     `a204323` and its successor at the head (design §10.5; the issue ledger's Proof column); the plants of design
     §10.6 run, each with the failing test's name; the gate's values and the latency runs (§3 S1, S4, S6, S7); the
     per-class coverage review (§5); the dispositions of test files deleted without a successor; every step that could
-    not run where it was built, `r8Run` included.
+    not run where it was built, `r8Run` included. GitHub refuses a body or comment over 65,536 characters, and these
+    lists run past it (a verdict per §10.6 and §10.9 plant and per ported test's *row*, two results per closing
+    issue), so the body's section holds the commands, the gate's values and each list's counts, and each per-row list (plant verdicts,
+    reproductions, per-class coverage, dispositions) is a pull request comment the section links, split where one
+    would pass the limit and kept to the head as the body is (edited in place from its live copy). "The Test plan"
+    below means the section with its comments. Every send of the body or a comment is gated on
+    `python3 -c 'import sys; print(len(open(sys.argv[1], encoding="utf-8").read()))' <file>` printing under 65536;
+    the closing block alone, ledger §16's under the recommended answers, measures 5,442 by it (2026-12-16).
   - *Breaking*: derived as SD-93 says, from the dump diff read by class, the `@Throws` grep and design §8.3, each
     entry with what a caller writes instead; checked against design §8.2 (§5).
   - *Closing block*: in the body from the draft's opening, the issue ledger §16's block under the answers known then,
@@ -351,8 +358,9 @@ slice's "Verify" line below only adds checks to it. What each form reaches, so t
 skips:
 
 - `:koverVerify` builds and runs every `Test` task (`test`, `testOnJdk21`) of every module the root Kover aggregate
-  lists, but one Kover does not instrument (`interleavingTest`, below), and no task of `sdk-example` or `sdk-shrink-test` (`./gradlew :koverVerify --dry-run` at `a204323`). Those
-  two consume the library modules from outside the aggregate, so the module form runs their `check` too: a
+  lists, but one Kover does not instrument (`interleavingTest`, below), and no task of `sdk-example` or
+  `sdk-shrink-test` (`./gradlew :koverVerify --dry-run` at `a204323`). Those two consume the library modules from
+  outside the aggregate, so the module form runs their `check` too: a
   declaration a commit removes or renames that either still uses would otherwise pass the gate and fail CI. A root
   `kover(project(…))` line for a module that does not apply the Kover plugin adds nothing and fails nothing (one for
   `sdk-example` at `a204323`: `./gradlew :koverVerify --dry-run` succeeds and lists no `sdk-example` task), so a
@@ -382,16 +390,16 @@ skips:
   `grep -h -B1 '<skipped' <module>/build/test-results/testOnJdk21/*.xml | grep -o 'testcase name="[^"]*"'` names no
   virtual-thread or JDK ≥ 16 row: an `assumeTrue` that fails on JDK 21 skips the row, and the task still passes.
 - `interleavingTest` (S4 commit 9) runs `CallStateInterleavingTest` alone, on the JDK 8 launcher, with Kover's
-  instrumentation disabled for it (design §10.9), `test` and `testOnJdk21` leaving the class out and `check` depending
-  on the task, which
-  `:koverVerify` then leaves out (at `a204323`, `./gradlew :sdk-core:check --dry-run` listed such a task and
-  `:koverVerify --dry-run` did not). Under Kover's agent, Lincheck 4.0 wrote `[WARN] Unable to transform` for the class
-  holding its scenario into the JUnit XML's `system-err`, and the run passed with its planted race unfound; so a run
-  counts only where `grep -c '\[WARN\]' sdk-core/build/test-results/interleavingTest/*.xml` prints 0 for every file.
-  Its invocation count per scenario is the largest at which the task's `testsuite` time stays under 60 s on the
-  build machine while every §10.9 plant still fails it: a two-thread scenario over SD-27's region took 25–40 s per
-  5,000 invocations there (JDK 8u514, Gradle `Test` task without the agent), so §B.20's 34 scenarios at that count
-  would take 14–23 minutes, past the CI step's 10 (§7's CI estimate).
+  instrumentation disabled for it (design §10.9), `test` and `testOnJdk21` leaving the class out and `check`
+  depending on the task, which `:koverVerify` then leaves out (at `a204323`, `./gradlew :sdk-core:check --dry-run`
+  listed such a task and `:koverVerify --dry-run` did not). Under Kover's agent, Lincheck 4.0 wrote
+  `[WARN] Unable to transform` for the class holding its scenario into the JUnit XML's `system-err`, and the run
+  passed with its planted race unfound; so a run counts only where
+  `grep -c '\[WARN\]' sdk-core/build/test-results/interleavingTest/*.xml` prints 0 for every file. Its invocation
+  count per scenario is the largest at which the task's `testsuite` time stays under 60 s on the build machine while
+  every §10.9 plant still fails it: where this plan was checked, a two-thread scenario over SD-27's region took
+  25–40 s per 5,000 invocations (JDK 8u514, a Gradle `Test` task without the agent), so §B.20's 34 scenarios at that
+  count would take 14–23 minutes, past the CI step's 10 (§7's CI estimate).
 
 **Upkeep checks** (`java-sdk-curating-skills`):
 
@@ -695,7 +703,7 @@ commit 6).
 
 | # | Subject (chars) | What it touches | Tests first; plants (design §10.6) | Spec rows | Dumps |
 |---|---|---|---|---|---|
-| 1 | `fix(core): redact two-@ userinfo and ;-joined query values` (58) | `UrlRedactor` (SD-70: #230, #313, OBS-15's sentinel, `redactUrlValue`), and the internal userinfo reader and query-name comparison SD-41 shares | `UrlCorpusTest` (design §10.5's URL corpus, its rows (b)–(d) here, (a) in commit 13; OkHttp joins `sdk-core`'s test dependencies only), which replaces the generated set #515 asks of `UrlRedactorTest`; `UrlRedactorTest` rows with #230's and #313's own inputs (design §10.5); reproductions at base (M19, quoted as §1.3 says); plants "Userinfo is the authority up to its last `@`", "`UrlRedactor` redacts an allow-listed value holding `;`", "`UrlRedactor` returns OBS-15's sentinel for an `http(s)` URL with no authority, and only for one" (its JDK-message row in S5 commit 3), "`redactUrlValue` reads a scheme-relative value as the `https` URL it denotes" | OBS-11, 12, 16 | none |
+| 1 | `fix(core): redact two-@ userinfo and ;-joined query values` (58) | `UrlRedactor` (SD-70: #230, #313, OBS-15's sentinel, `redactUrlValue`), and the internal userinfo reader and query-name comparison SD-41 shares | `UrlCorpusTest` (design §10.5's URL corpus, its rows (b)–(d) here, (a) in commit 13; OkHttp joins `sdk-core`'s test dependencies only), which replaces the generated set #515 asks of `UrlRedactorTest`; `UrlRedactorTest` rows with #230's and #313's own inputs (design §10.5); reproductions at base (M19, quoted as §1.3 says); plants "Userinfo is the authority up to its last `@`", "`UrlRedactor` redacts an allow-listed value holding `;`", "`UrlRedactor` returns OBS-15's sentinel for an `http(s)` URL with no authority, and only for one" (its JDK-message row in S5 commit 3), "`redactUrlValue` reads a scheme-relative value as the `https` URL it denotes", "`UrlRedactor` keeps the path" | OBS-11, 12, 16 | none |
 | 2 | `fix(core): keep the default when a configured duration overflows` (64) | `Configuration.parseDuration` (#291, SD-98) | `ConfigurationTest`'s #291 row; plant "Configuration never throws" | — | none |
 | 3 | `feat(core): add the header names the built-in plugins use` (57) | `HttpHeaderName` (SD-4's row) | the constants' names and values | — | `sdk-core` |
 | 4 | `feat(core): give RequestOptions per-call fields and attributes` (62) | `RequestOptions` v2 beside `tags` (SD-11, SD-16), `AttributeKey` (SD-17), `SecurityRequirement` (the type; selection in S6); its KDoc says the legacy runtime still reads `timeout` per attempt until S9 (decided here) | `RequestOptionsTest` (§6.1); plant "Per-field options merge" | HTTP-34 | `sdk-core` |
