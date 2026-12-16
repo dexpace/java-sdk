@@ -4432,11 +4432,10 @@ table's lock, the dispatch test, a nested pipeline over a fake transport that ig
 a side call awaiting headers when its parent's call deadline aborts the parent (`SidePipelineTest`; the bound call's
 error); those rows are checked in the orders their seams set, and §B.20's model, not the code, in every other. Lincheck
 4.0 puts no switch point at a lambda-taking atomic update (`getAndUpdate`, `updateAndGet`, `getAndAccumulate`,
-`accumulateAndGet`): a flag read and
-then such an update passed all 108 interleavings it explored, the same with `compareAndSet` failed within 10 (§B.20), so
-the per-call state updates by `compareAndSet` loops (SD-27), and plants are written with them or plain writes. Each row
-holds in every explored execution and ordered run, and fails under its plants, made and listed as §10.6's are (a row no
-plant fails is not counted as checked):
+`accumulateAndGet`): a flag read and then such an update passed all 108 interleavings it explored, the same with
+`compareAndSet` failed within 10 (§B.20), so the per-call state updates by `compareAndSet` loops (SD-27), and plants
+are written with them or plain writes. Each row holds in every explored execution and ordered run, and fails under its
+plants, made and listed as §10.6's are (a row no plant fails is not counted as checked):
 
 | Row | Source | Plant that fails it |
 |---|---|---|
