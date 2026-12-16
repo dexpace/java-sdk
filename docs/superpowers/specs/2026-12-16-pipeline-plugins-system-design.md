@@ -1095,7 +1095,8 @@ comparison exists (REDIR-15's downgrade check reads only the two schemes, and th
 decides routing, not trust). `trustOrigin(origin: String)` accepts an absolute
 `http` or `https` URL whose host is non-empty and holds no `*` and whose authority passes that scan, and keeps only its
 origin; anything else throws `IllegalArgumentException` (no wildcards). No handler can add to the set. *Rejected:*
-`equals(ignoreCase = true)` and IDNA conversion (each trusts a host the transport resolves elsewhere, M13);
+`equals(ignoreCase = true)` and IDNA conversion (each, were the scan ever relaxed to admit a non-ASCII host, trusts a
+host the transport resolves elsewhere, M13);
 trailing-dot folding (a spelling the transport sends as written); `URL.host` without the authority scan (M15);
 `URL.toURI()` per check, which rejects the same spellings but allocates a `URI` per send (§6.2.3); OkHttp's `HttpUrl` as
 the parser (core does not depend on OkHttp, and a third-party transport's parser is unknown; across M15's 65 hostile
@@ -3972,26 +3973,26 @@ functions to both parsers instead of a row per finding. The test builds its spel
 §3.2's authority grammar (each `unreserved` and `sub-delims` character, `:`, `@` and a `pct-encoded` triplet in a trust
 root's userinfo, host and port; each host form, IPv4, IPv6, IPv6 with an RFC 6874 zone id, IPvFuture and empty; each
 port form, absent, empty, the scheme's default, the other scheme's, a leading zero, a sign, another and one out of
-range), and every hostile class found so far (each character outside that grammar that `URL` passes, `\`, space, tab,
-`"`, `<`, `>`, `^`, `` ` ``, `{`, `|`, `}` and U+00E9, in each position and as a `B\@A` prefix; U+0130, U+0131,
-U+017F and U+212A for the ASCII letters they fold to, and `ß` for `ss`; `%40` in userinfo and host; two `@`; no `//`
-after the scheme, `https:h/p`, `https:/u:p@h/p` and `https:///u:p@h/p`; trailing dots; upper-case schemes and hosts;
-`?@` and `#@` endings). Each spelling is resolved against seven trust roots (M15's six and
-`https://strasse.kiosk.example/`) by `URL(root, spelling)`, as the paginator and Redirect resolve a link, and carries
-its own token as the password, a non-allow-listed query value, a registered secret query parameter, a `;` pair behind
-`api-version` and a fragment `key=value`; `redactUrlValue` also gets it as written, scheme-relative and with the scheme
-`wss`. Every row asserts: (a) when SD-40 calls it same-origin as a root, OkHttp (`HttpUrl.parse` of
+range), and every hostile class found so far (each character outside that grammar, `\`, space, tab, `"`, `<`, `>`,
+`^`, `` ` ``, `{`, `|`, `}` and U+00E9, in each position and as a `B\@A` prefix; U+0130, U+0131, U+017F and U+212A for
+the ASCII letters they fold to, and `ß` for `ss`; `%40` in userinfo and host; two `@`; no `//` after the scheme,
+`https:h/p`, `https:/u:p@h/p` and `https:///u:p@h/p`; trailing dots; upper-case schemes and hosts; `?@` and `#@`
+endings). Each spelling is resolved against seven trust roots (M15's six and `https://strasse.kiosk.example/`) by
+`URL(root, spelling)`, as the paginator and Redirect resolve a link, and carries its own token as the password, a
+non-allow-listed query value, a registered secret query parameter, a `;` pair behind `api-version` and a fragment
+`key=value`; `redactUrlValue` also gets it as written, scheme-relative and with the scheme `wss`, so a spelling `URL`
+refuses still meets (c). Every row asserts: (a) when SD-40 calls it same-origin as a root, OkHttp (`HttpUrl.parse` of
 `toExternalForm()`) and `URI` (read as SD-29's adapter reads it) each refuse it or reach the root's scheme, host and
 port as they read the root; (b) when `URL` reads an authority, the row after SD-41's strip gives OkHttp an empty
 username and password and `URI` no userinfo; (c) no token that OkHttp, `URI` or `URL` reads outside the path (as
-userinfo, a query value the allow-list does not keep, or a fragment value) appears in `redact`'s or `redactUrlValue`'s
-output, and neither throws; (d) when `URL` reads an authority and OkHttp accepts the row, OkHttp reads the redacted
-text as the scheme, host and port it reads from the row after SD-41's strip, so a log line names where the request
-went. It runs on the JDK 8 `test` task and in `sdk-core`'s `testOnJdk21`, whose filter gains it, since `URL` takes a
-`\` userinfo on JDK 8, 11 and 17 and refuses it on 21 (M15); OkHttp joins `sdk-core`'s test dependencies only, its
-parser being the oracle. A prototype holding the rules as SD-40, SD-41 and SD-70 state them failed no row (M15), and
-§10.6's plants are its control, each failing the rows named there. It replaces `OriginTest`'s hostile spellings and the
-generated set #515 asks of `UrlRedactorTest`, and closes #515.
+userinfo, a query value the allow-list does not keep, or a fragment value; a relative value read once resolved against
+the root) appears in `redact`'s or `redactUrlValue`'s output, and neither throws; (d) when `URL` reads an authority
+and OkHttp accepts the row, OkHttp reads the redacted text as the scheme, host and port it reads from the row after
+SD-41's strip, so a log line names where the request went. It runs on the JDK 8 `test` task and in `sdk-core`'s
+`testOnJdk21`, whose filter gains it, since `URL` takes a `\` userinfo on JDK 8, 11 and 17 and refuses it on 21 (M15);
+OkHttp joins `sdk-core`'s test dependencies only, its parser being the oracle. A prototype holding the rules as SD-40,
+SD-41 and SD-70 state them failed no row (M15), and §10.6's plants are its control, each failing the rows named there.
+It replaces `OriginTest`'s hostile spellings and the generated set #515 asks of `UrlRedactorTest`, and closes #515.
 
 Each issue the pull request closes as fixed or moot has a reproduction that fails at `a204323`, run in a throwaway
 worktree against the API that exists there, and a successor test with the same input that passes at the head; the
@@ -4256,7 +4257,7 @@ component tests above; these are the rest, each a row of the named test, run on 
 | JDK 11 cannot abort an exchange | documented; late response closed | the contract's JDK 11 case fails (connection not released) |
 | R8 strips something the plugin SPI needs | the shrink test exercises a third-party plugin | `r8Run` fails in CI |
 | MDC propagator loads SLF4J where it is absent | class probe | the no-SLF4J test task fails |
-| Virtual-thread pinning in plugin or engine code | no monitors; `ReentrantLock`, `LockSupport` | `-Djdk.tracePinnedThreads=full` prints a stack in `testOnJdk21` |
+| Virtual-thread pinning in plugin or engine code | no monitors; `ReentrantLock`, `LockSupport` | the kit's launcher-session listener fails a `testOnJdk21` task on a pinned-thread trace (§10.2) → the monitor the trace names is replaced; the flag alone fails nothing, since the trace a Gradle `Test` task's virtual thread printed on 21.0.13 reached neither the task's output nor its JUnit XML (probed at `a204323`) |
 | Hooks adoption: most third-party plugins need interceptors (approved design §15) | `describe()` names thread-holding interceptors | none in this PR; recorded for #547's publication |
 | Review scale (whole-diff readers) | ten slices reviewed as built; the foundation before others | a slice review round finds an `issue:` in an earlier slice's mechanism → that slice is re-reviewed |
 | A decision marked "needs maintainer confirmation" is refused | each names its alternative; the build of the part it governs waits for the answer (header, SD-92 (4)) | the alternative is written into the decision before that part is built, so nothing is built twice |
