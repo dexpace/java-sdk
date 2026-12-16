@@ -1,0 +1,12 @@
+[-Dfix=false]
+fix=false (1) O cancelled holding I's response: I delivered=true, exchange aborts=0
+fix=false (2) O delivered=true, its handle fired: exchange aborts=0
+fix=false (3) O delivered, then cancelled: exchange aborts=0
+[-Dfix=true]
+fix=true (1) O cancelled holding I's response: I delivered=true, exchange aborts=1
+fix=true (2) O delivered=true, its handle fired: exchange aborts=1
+fix=true (3) O delivered, then cancelled: exchange aborts=0
+[-Dfix=true -Dplant.HOOK_READS_FIELD=true]
+fix=true (1) O cancelled holding I's response: I delivered=true, exchange aborts=1
+fix=true (2) O delivered=true, its handle fired: exchange aborts=0
+fix=true (3) O delivered, then cancelled: exchange aborts=0

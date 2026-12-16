@@ -226,7 +226,7 @@ base: 94.96 % (`./gradlew koverXmlReport`, LINE counter of the root report).
 | M20 | With escape analysis off, C2's string-concatenation optimisation still removes allocations, so the count moves with what C2 has compiled when measurement starts: at `a204323`, redirect + retry measured 624 B after 3 × 1 s of warm-up and 627 B and 652 B in two runs after 1 × 200 ms (JDK 21.0.13). With `-XX:-OptimizeStringConcat` added it measured 680 B (JDK 11.0.33: 672 B) after either warm-up, the other base scenarios as M14, a `Response` built per call 296 B (JDK 11.0.33: 272 B), and 15 benchmarks (§B.11's base scenarios and budgeted prototype, and §B.18's six prototypes) agreed within 0.01 B between 1 × 200 ms of warm-up with 2 × 200 ms of measurement and 3 × 1 s of each, which took 15.7 s and 96.7 s for the 15 on one launcher | §B.18 |
 | M22 | Under M20's flags (JDK 11.0.33 and 21.0.13 alike but where noted), §6.2.3's budgeted prototype with a `Call` holding every field §5.2 names, the suspended leaf and the fork owner (SD-51) included, its hook field swapped by compare-and-set (empty, one hook, a copy-on-write array, a shared marker) and its region field entered and left by compare-and-set, over a transport stage that calls `checkBeforeSend`, reads `remaining()` and registers one `onAbort` hook per attempt, as both reference transports do: one hook 176 B, redirect + retry 288 B, and the gate's `async` (the empty pipeline's `sendAsync` on a direct executor, the `CallFuture` also the coroutine's completion, driver and first task, and the MDC propagator capturing nothing) 200 B; a transport registering a second `onAbort` hook per attempt, 200 B and 312 B; the hooks in a list created at the first hook, 256 B; the delivered response rebuilt around a wrapping body that carries the abort handle, 608 B (576 B on JDK 11) for one hook; fast path 1 with SD-40's authority scan, 0 B, as the bare transport. An exact count by class (JDK 21.0.13, Epsilon GC, class histograms 1,000,000 calls apart): `Call` 104 B, the shell's continuation 40 B, the sync driver 16 B and the coroutine start's wrapper 16 B, summing to JMH's 176 B; with a second hook, a `Runnable[]` of 24 B more. JMH's JFR profiler, given the same call with a `Call` lacking the last two fields (168 B by both counts), put 140 B of it on the continuation and 17 B on the 96 B `Call` | §B.18 |
 | M23 | Under M20's flags (JDK 11.0.33 and 21.0.13 alike), M22's prototype with a sync driver able to park, holding the owner thread and a one-slot mailbox that also takes the result: 24 B where M22's held only the result (16 B), so 8 B more on each sync call (one hook 184 B, redirect + retry 296 B). Over a fake whose `executeAsync` stage is not complete when the engine registers its callback (the stage, 24 B, is the transport's own and left out below), a suspension adds 96 B: the leaf 32 B, which is the callback, the compare-and-set state and the task the driver hands its resumption to, and what `CompletableFuture.whenComplete` allocates, a 40 B completion node and the 24 B stage it returns; a deadline timer the stage beats (a task holding the leaf, scheduled 30 s out on a `ScheduledThreadPoolExecutor` with `setRemoveOnCancelPolicy(true)`, then cleared and cancelled) adds 113 B more. So one hook 280 B and redirect + retry 392 B (sync), and `sendAsync` on a direct executor 296 B over the empty pipeline or one hook (320 B with a separate 24 B task per resumption) and 408 B over redirect + retry. At `a204323`, over the same fake, `AsyncHttpPipeline.of` added nothing to the transport's future, one `AsyncHttpStep` 48 B and `DefaultAsyncRetryStep` 352 B; a `CompletableFuture.get` that blocks, which `JdkHttpTransport.execute` reaches through `HttpClient.send`, allocates a 48 B `Signaller`. The suspended calls counted exactly by class as M22's | §B.18 |
-| M24 | Under M20's flags (JDK 11.0.33 and 21.0.13 alike), M23's prototype over the blocking fake: one interceptor passing the request on, with SD-24's `Chain` (32 B) and, per `proceed`, a nested sync driver (24 B) and the nested coroutine's start (16 B), 256 B when `descend` calls it and 312 B when its position also takes a frame (56 B), against 184 B for one hook and 48 B for one `HttpStep` at `a204323`; a pipeline with one hook used through `asTransport()` as the transport of another with one hook, its call bound to the outer call (SD-45) and registered in the outer call's region table (SD-27), 536 B, of which the table its registration creates (its lock, thread list and registration list) is 168 B, and 384 B with the nested call registered instead as an `onAbort` hook of the outer attempt (SD-27's *Rejected*), against 96 B for two `a204323` pipelines of one `HttpStep` each, one the other's `HttpClient` | §B.18 |
+| M24 | Under M20's flags (JDK 11.0.33 and 21.0.13 alike), M23's prototype over the blocking fake: one interceptor passing the request on, with SD-24's `Chain` (32 B) and, per `proceed`, a nested sync driver (24 B) and the nested coroutine's start (16 B), 256 B when `descend` calls it and 312 B when its position also takes a frame (56 B), against 184 B for one hook and 48 B for one `HttpStep` at `a204323`; a pipeline with one hook used through `asTransport()` as the transport of another with one hook, its call bound to the outer call (SD-45) and registered in the outer call's region table (SD-27), 536 B, of which the table its registration creates (its lock, thread list and registration list) is 168 B, 552 B with an `onAbort` hook holding the nested response (SD-45's holds the nested call: one reference either way) registered on the outer call once the nested call returned it, and 384 B with the nested call registered instead as an `onAbort` hook of the outer attempt (SD-27's *Rejected*), against 96 B for two `a204323` pipelines of one `HttpStep` each, one the other's `HttpClient` | §B.18 |
 
 ### 2.5 Consumer × mechanism matrix
 
@@ -434,9 +434,9 @@ equivalent pipeline plus the small fixed margin", such a call therefore exceeds 
 blocking one with one hook by 24 B, an async one by 136 B empty and 88 B with one hook) and, async with a deadline and
 a scheduler, also with the default Redirect and Retry (by 9 B, the timer measured apart). On any transport, so does a
 call through one interceptor, by 48 B (its `Chain` and, per `proceed`, a nested driver and the nested coroutine's
-start, SD-24), and a pipeline used through `asTransport()`, by 280 B with one hook in each, 120 B with a margin per
-pipeline (a second `Call` and driver, SD-45, and the 168 B region table its registration with the outer call creates,
-SD-27; SD-45's hook for its response, one object more, not measured); no scenario reaches either (M24).
+start, SD-24), and a pipeline used through `asTransport()`, by 296 B with one hook in each, 136 B with a margin per
+pipeline (a second `Call` and driver, SD-45, the 168 B region table its registration with the outer call creates,
+SD-27, and SD-45's 16 B hook for its response); no scenario reaches either (M24).
 **Needs maintainer confirmation** of the value, and of these excesses: recommended, accept them, since a future that
 aborts the call needs the `Call` and the `CallFuture` (the gate's `async`), a stage's callback and timer cost what
 `CompletableFuture` and the scheduler allocate, an interceptor's downstream is a coroutine of its own on its thread, and
@@ -1267,11 +1267,12 @@ rule `credentials-stay-with-the-seed-origin` (no credential copied from the temp
 it receives); its deadlines are the outer call's (SD-21's rule for bound calls); cancelling the outer call cancels it,
 through the nested call's registration with the outer one (SD-27). Returning its response commits the nested call and
 ends that registration, so a cancel no longer reaches it (SD-27); `asTransport()` then registers on the outer attempt
-one `onAbort` hook that fires that response's abort handle (the nested call's delivered attempt's hooks, its
-transport's native abort), as a transport registers its own. So an abort of the outer call while its engine holds the
-response (a hook, an interceptor or Logging reading the body) reaches the nested exchange, and so does the delivered
-response's handle, which each engine sets to its own call before delivering (SD-83's close from another thread):
-without the hook, neither reached it (§B.20). Called with `Call.NONE`, it trusts
+one `onAbort` hook that holds the nested call and fires its delivered attempt's hooks (its transport's native abort),
+as a transport registers its own. So an abort of the outer call while its engine holds the response (a hook, an
+interceptor or Logging reading the body) reaches the nested exchange, and so does the delivered response's handle,
+which each engine sets to its own call before delivering (SD-83's close from another thread); a hook reading the
+response's handle when it fires would find the outer call there and reach nothing. Without the hook, neither reached
+the exchange (§B.20). Called with `Call.NONE`, it trusts
 the received request's origin, as a `send()` would. So a transport that delegates to another `HttpTransport` passes
 `call` unchanged (SEAM-11 amended, `HttpTransport` KDoc): a wrapper calling `delegate.execute(request)` between an outer
 pipeline and a nested one hands it `Call.NONE`, and the nested Auth then stamps the outer Redirect's untrusted target.
@@ -2011,7 +2012,7 @@ untouched, as it does the issues §1.3 calls unaffected without naming them:
    before the build of that part and so before the pull request is marked ready for review (it opens as a draft
    after S1, since CI runs only on pull requests and SD-8 needs CI's measurement in S1; the implementation plan, §2.3).
 
-The credential leaks (M13, M15, M17's two, M19, SD-59's raw `Location` record) are public issues (SD-94) and take
+The credential leaks (M13, M15, M16, M17's two, M19, SD-59's raw `Location` record) are public issues (SD-94) and take
 these outcomes as any defect does, by the route the implementation plan's §1.3 records: fixed here, outcome 1; fixed
 on `main` first, none, as the pull request that fixed it closes it and this one carries its tests as regression tests
 (`closing-issues.md#closing-issue-fixed-upstream`). Under SD-94's alternative, a leak reported as a draft security
@@ -2049,11 +2050,13 @@ this design with a decision or is named outside it with the reason. The issues t
 first, so the re-search finds them: the lookalike-host and backslash leaks (M13, M15; SD-40), the tunnel 407 (M17;
 SD-31), a caller-set `Proxy-Authorization` OkHttp sends to an origin in a tunnel (M17; SD-31), the JDK client's
 `authenticator()` (M18; §1.4) and the JDK transport's `NullPointerException` on a `CONNECT` 407 (M18; SD-31), the
-no-authority URL `UrlRedactor` returns verbatim (M19; SD-70), Redirect's record of a `Location` it cannot resolve,
-which logs the value raw, a key in its query included (SD-59), Redirect and the paginator resolving links by RFC 2396
-(SD-59), RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2 (SD-55), the deferred-features issue (SD-92) and,
-where it comes as an issue, SD-91's precondition; the issue ledger names each one's outcome. The credential leaks
-among them (M13, M15, M17's two, M19, the raw `Location` record) are public issues like the rest, filed by
+raw `InterruptedException` OkHttp's connect throws out of `OkHttpTransport.execute` (SD-30), the no-authority URL
+`UrlRedactor` returns verbatim (M19; SD-70), the JDK transport's URL failures quoting the whole request URL, a key in
+its query included (M16; SD-29), Redirect's record of a `Location` it cannot resolve, which logs the value raw, a key
+in its query included (SD-59), Redirect and the paginator resolving links by RFC 2396 (SD-59), RETRY-5's and
+RETRY-12's departures from RFC 9110 §9.2.2 (SD-55), the deferred-features issue (SD-92) and, where it comes as an
+issue, SD-91's precondition; the issue ledger names each one's outcome. The credential leaks among them (M13, M15,
+M16, M17's two, M19, the raw `Location` record) are public issues like the rest, filed by
 `CLAUDE.md`'s "Filing issues" (`bug`, `security`, the severity the probe shows), each with an issue-ledger row and
 SD-92's outcome: a private report would keep nothing private, since the repository and the branch carrying this
 design's probes are public, this design reaches `main` before S1 (SD-96), nothing is released, and private
@@ -3030,7 +3033,9 @@ allowing POST, answered 307 to an untrusted host → the 307 returned, that host
 bound-call deciding input, an ATTEMPT hook's `call.send` held past a 2 s `attemptTimeout` with `timeout` 60 s → a
 retryable `NetworkException` and a second attempt, not `DeadlineExceededException`; the parent's `Call.cancel` by its
 call deadline, called as its timer calls it, while that `call.send` awaits headers from a transport its `onAbort` hook
-releases → `call.send` throws `DeadlineExceededException`, not `InterruptedIOException` (SD-27's cascade, CALL-6)).
+releases → `call.send` throws `DeadlineExceededException`, not `InterruptedIOException` (SD-27's cascade, CALL-6); an
+interceptor calling `call.send` after its `proceed` failed with that abort → `DeadlineExceededException`, the server's
+`requestCount == 0` (SD-27's refused registration)).
 
 ### 6.8 Built-in plugins
 
@@ -4469,7 +4474,8 @@ cancel. Lincheck seeds its search the same in every run, so a plant fails at a f
 state, where the twelve took 47–50 s on JDK 8u514, §B.20). That invocation moves with the JDK (one plant failed at 100
 on 8u514, 230 on 11.0.33 and 192 on 17.0.21, §B.20), so the budget holds on JDK 8 alone: the test fails, never skips,
 when `java.specification.version` is not `1.8`, so moving the task to another launcher re-measures every plant there
-first. Whether a JDK 8 update moves them is not measured. The table's other plants each fail in every run of an ordered
+first. Whether another JDK 8 build moves them (the toolchain resolves CI's, by version alone) is not measured. The
+table's other plants each fail in every run of an ordered
 test over the same classes, the order set by a seam: a rejecting executor or scheduler (a continuation resumed twice, a
 future never completed), the `ManualScheduler`'s deadline timers on a direct executor, which runs the next attempt
 inside the hand-off (the deadline's name, a lost attempt's hooks), a nested driver parked before the cancel or its own
@@ -4477,8 +4483,8 @@ deadline (its interrupts, its flag), §6.2's cancelled rows under a sync interru
 whether its thread holds the table's lock, the dispatch test, a nested pipeline over a fake transport that ignores
 interrupts (its registration; and, once it returned its response to an outer interceptor holding it, the outer call's
 cancel and the outer response's fired handle each running the fake's `onAbort` hook once, SD-45's hook), and a side
-call awaiting headers when its parent's call deadline aborts the parent
-(`SidePipelineTest`; the bound call's error); those rows are checked in the orders their seams set, and §B.20's model,
+call awaiting headers when its parent's call deadline aborts the parent, or started after it did (`SidePipelineTest`;
+the bound call's error); those rows are checked in the orders their seams set, and §B.20's model,
 not the code, in every other. Lincheck 4.0 puts no switch point at a lambda-taking atomic update (`getAndUpdate`,
 `updateAndGet`, `getAndAccumulate`, `accumulateAndGet`): a flag read and then such an update passed all 108
 interleavings it explored, the same with `compareAndSet` failed within 10 (§B.20), so the per-call state updates by
@@ -4495,13 +4501,13 @@ counted as checked):
 | No hook runs on, and no close reaches, a delivered response | ASYNC-20, CALL-7 | check the other side's flag, then write one's own (§B.12 (D)) |
 | An aborted call runs its attempt's hook once, unless that attempt's response arrived and was closed; an attempt abort runs no later attempt's hook | ASYNC-3, CALL-7 | the hooks in a list beside an aborted flag; separately, drop them when their attempt fails; separately, fire a lost attempt's hooks after handing its resumption to the driver |
 | No timer or backoff task holds its leaf once the call ends | CALL-9 | skip the leaf's check of its own state after arming |
-| A call aborted by its call deadline alone ends with `DeadlineExceededException`, and so does each bound call its abort cancels | CALL-5, CALL-6, SD-21 | set the cancelled flag for a call-deadline abort; separately, a nested driver takes every interrupt as its caller's; separately, a region's end cancels a call already aborted; separately, the cancel cancels its bound calls as cancelled; separately, a bound call's region end reads its own flags alone |
+| A call aborted by its call deadline alone ends with `DeadlineExceededException`, and so does each bound call its abort cancels | CALL-5, CALL-6, SD-21 | set the cancelled flag for a call-deadline abort; separately, a nested driver takes every interrupt as its caller's; separately, a region's end cancels a call already aborted; separately, the cancel cancels its bound calls as cancelled; separately, a refused registration cancels its bound call as cancelled; separately, a bound call's region end reads its own flags alone |
 | No cancel's interrupt reaches a thread after it left its region | ASYNC-4 | leave without the table's lock when the exit compare-and-set fails |
 | A flag set before the cancel read it survives the region, unless the thread's own wait had consumed it and not yet restored it then (SD-27) | ASYNC-4 | count every `interrupt()` as delivered; separately, a nested driver clears the flag to park; separately, a thread inside a region takes the table's lock with `lock()`, to leave it or to enter another call's |
 | A cancel never interrupts the thread running it | CALL-7 | interrupt every snapshotted thread |
 | An interrupted sync caller ends with `InterruptedIOException` and its flag set, whatever a `FailureHook` returns, its flag clear only within ASYNC-4's limits (the caller's interrupt sent after another cancel read the flag inside a region, or consumed by the caller's wait when that cancel read it), and `DeadlineExceededException` only where the call deadline ended an uninterruptible `execute`, or aborted the call, before the interrupt was seen (SD-29, CALL-6); another cancel leaves the flag clear | PIPE-59, ASYNC-4 | the driver leaves the flag clear after clearing it to park; separately, it sets the flag after any cancel; separately, a region's end on an interrupted thread does not cancel the call |
 | No hook runs under the region table's lock | CALL-7 | run the hooks before releasing it |
-| Every fork and bound call of a cancelled call or a returned owner is cancelled, refused or already committed when that cancel returns, and a committed nested call's exchange is aborted by its outer call's abort and by the outer response's handle (SD-45) | CALL-7, CALL-12, TRUST-8 | register a fork without checking its owner; separately, without checking whether the call was cancelled; separately, register no nested pipeline's call; separately, `asTransport()` registers no hook for the response it returns |
+| Every fork and bound call of a cancelled call or a returned owner is cancelled, refused or already committed when that cancel returns, and a committed nested call's exchange is aborted by its outer call's abort and by the outer response's handle (SD-45) | CALL-7, CALL-12, TRUST-8 | register a fork without checking its owner; separately, without checking whether the call was cancelled; separately, register no nested pipeline's call; separately, `asTransport()` registers no hook for the response it returns; separately, that hook reads the response's handle when it fires |
 | Engine code runs on a transport's or the scheduler's thread only in an executor-rejection unwind | PIPE-58 | resume on the completing thread, not through the driver |
 
 ---
@@ -5181,8 +5187,9 @@ calling `chain.proceed(chain.request)`, its `Chain` holding the engine, the `Cal
 interceptor called from `descend` and, separately, from the frame function; with an outer pipeline of one hook whose
 transport stage enters its region and runs an inner one-hook pipeline's call, given the outer deadlines and registered,
 then removed, in a region table the registration put in place of the outer's region field (a `ReentrantLock`, a list
-of threads and one of registrations), the same without the registration, and the same with the inner call's cancel
-registered instead as one `onAbort` hook of the outer call, never removed; and `a204323`'s pipeline with one
+of threads and one of registrations), the same without the registration, the same with one `onAbort` hook holding the
+inner call's response registered on the outer call once that call returned it, and the same with the inner call's
+cancel registered instead as one `onAbort` hook of the outer call, never removed; and `a204323`'s pipeline with one
 `HttpStep`, with two, and with one whose `HttpClient` is another such pipeline (cast to `HttpClient`, since the
 `HttpPipeline` constructor of `HttpPipelineBuilder` copies the steps instead): M24. Last, the shape of §6.2's
 100,000-race row of a cancel against the engine's delivery, over that prototype: per race an async call on a direct
@@ -5360,6 +5367,7 @@ plant failed at the same invocation on JDK 8u514. Given two of its calls, a nest
 call's commit of its response raced against the outer call's cancel (400 invocations, JDK 8u514 and 17.0.21): with the
 registration alone, a cancel after the commit never ran the nested transport's `onAbort` hook, and the outer response's
 handle, fired once the outer call delivered, reached nothing; with SD-45's hook each ran it once, and a cancel after the
-outer delivery ran it in no case. The first program, a row added, reaches an interrupted sync caller, parked on a stage
+outer delivery ran it in no case, while a hook reading the response's handle as it fired left that handle reaching
+nothing. The first program, a row added, reaches an interrupted sync caller, parked on a stage
 or inside an interceptor's `proceed`, ending with `DeadlineExceededException` and its flag set where the call deadline
 aborted the call before the driver saw the interrupt (2 scenarios), which CALL-6 requires and PIPE-59 now names.

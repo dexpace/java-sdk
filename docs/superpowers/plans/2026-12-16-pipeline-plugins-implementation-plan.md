@@ -84,6 +84,8 @@ The design records live credential leaks at `a204323` that no issue tracks, and 
   credentials (M17, SD-31);
 - a caller-set `Proxy-Authorization` that OkHttp sends to the origin inside a tunnel (M17, SD-31);
 - `UrlRedactor` returning an `http` or `https` URL with no authority verbatim, userinfo included (M19, SD-70);
+- the JDK transport's URL failures (`URISyntaxException`, "unsupported URI") quoting the whole request URL, a key in
+  its query included (M16, SD-29);
 - `DefaultRedirectStep`'s WARN record of a `Location` it cannot resolve, which logs the value raw, a key a server
   echoes into its query included (SD-59, REDIR-28).
 
@@ -109,7 +111,7 @@ The design files each as a public issue (SD-94, which **needs maintainer confirm
   name.
 
 The channel, one report per mechanism (`CLAUDE.md`'s "one mechanism per issue": M13 and M15 are two, M17's two
-findings are two, M19 and the raw `Location` record are one each):
+findings are two, M16, M19 and the raw `Location` record are one each):
 
 - **Public issues** (SD-94's answer: by the four facts a private channel has nothing left to keep private, and this is
   `CLAUDE.md`'s route), filed with P4's by §1.4's rules (`bug`, `security`, `sdk-core` where the code is core's, the
@@ -124,19 +126,21 @@ The fix route, in either channel:
 - **Route A (recommended): fix on `main` first**, since the leaks are live and each fix is small at its `a204323` site
   (an ASCII-only host fold in the redirect step's origin comparison; the RFC 3986 authority scan where pages and hops
   are resolved; the `CONNECT`-or-no-tunnel gate and the `Proxy-Authorization` network interceptor of SD-31 on OkHttp's
-  clients; the no-authority sentinel in `UrlRedactor`; `redactUrlValue` on the redirect step's malformed-`Location`
-  record), while this pull request takes ten slices. Each lands before P5 merges, by its own pull request closing its
-  issue or through its advisory's temporary private fork. The build carries the design's tests as regression tests and
-  resolves nothing of these: a public issue's ledger row becomes **Closed already**, fixed on `main` by #N, with no
-  `Closes` line (`closing-issues.md#closing-issue-fixed-upstream`), and an advisory takes no row and no line (SD-92).
-  §1.6's drift check then lists the fixed files, and the findings resting on them are re-checked.
-- **Route B: fix in this pull request** (S4 commit 1 for M19, S4 commit 13 for M13 and M15's origin rule, S5 commit 4
-  for M17's two, S8's paginators part for M15's page rule, S6's Redirect part R1 for the raw `Location` record): each
-  issue takes a `Closes` line, or each advisory is listed by identifier in the closing block, and after merge the
-  maintainer records the merge commit in it as the fix and publishes it (SD-92).
+  clients; the no-authority sentinel in `UrlRedactor`; the redacted URL in the JDK transport's URL failures;
+  `redactUrlValue` on the redirect step's malformed-`Location` record), while this pull request takes ten slices. Each
+  lands before P5 merges, by its own pull request closing its issue or through its advisory's temporary private fork.
+  The build carries the design's tests as regression tests and resolves nothing of these: a public issue's ledger row
+  becomes **Closed already**, fixed on `main` by #N, with no `Closes` line
+  (`closing-issues.md#closing-issue-fixed-upstream`), and an advisory takes no row and no line (SD-92). §1.6's drift
+  check then lists the fixed files, and the findings resting on them are re-checked.
+- **Route B: fix in this pull request** (S4 commit 1 for M19, S4 commit 13 for M13 and M15's origin rule, S5 commit 3
+  for M16, S5 commit 4 for M17's two, S8's paginators part for M15's page rule, S6's Redirect part R1 for the raw
+  `Location` record): each issue takes a `Closes` line, or each advisory is listed by identifier in the closing block,
+  and after merge the maintainer records the merge commit in it as the fix and publishes it (SD-92).
 
-A reproduction at `a204323` of a leak's input (S4 commits 1 and 13, S5 commit 4, S6's R1, S8's paginators part) is run
-as §2.4 says, and its result is quoted in the Test plan as any closing issue's is (§2.3), in either channel (SD-92).
+A reproduction at `a204323` of a leak's input (S4 commits 1 and 13, S5 commits 3 and 4, S6's R1, S8's paginators part)
+is run as §2.4 says, and its result is quoted in the Test plan as any closing issue's is (§2.3), in either channel
+(SD-92).
 
 ### 1.4 Issues filed before S1
 
@@ -148,14 +152,15 @@ own: it carries its probe as code and cites no `SD-n` or `M-n`, as the design is
 |---|---|---|---|---|
 | JDK transport: a client `authenticator()` fails an unanswered Basic 401 and drops `Authorization` on JDK 17 and 21 | `bug`, the `severity:` its probe shows | M18, §1.4 | **Referenced** | `JdkHttpTransport.create` and `Builder.proxy` KDoc (S5 commit 4) |
 | JDK transport: a proxy's `CONNECT` 407 its client does not answer fails with a `NullPointerException` | `bug`, the `severity:` its probe shows | M18, SD-31 | **Closes** (S5 commit 4 fixes it) | — |
+| OkHttp transport: an interrupt during connect escapes `execute` as a raw `InterruptedException`, the flag cleared | `bug`, the `severity:` its probe shows | SD-30 | **Closes** (S5 commit 2 fixes it) | — |
 | Redirect and the paginator: links resolve by RFC 2396, not RFC 3986 (query-only, dot segments, empty hosts, PAGE-19's `<not a url>`, hosts and ports a transport cannot address) | `bug`, the `severity:` its probe shows | SD-59 | **Closes** (S6's Redirect part R1 and S8's paginator part P1 fix it) | — |
 | `product-spec.md`: decide whether RETRY-5 and RETRY-12 follow RFC 9110 §9.2.2 | `documentation`, as #338 | SD-55 | **Referenced** | `Retry`'s KDoc beside `retryIf` (S6's Retry part) |
 | Pipeline redesign: track the features the redesign defers | `enhancement`, `sdk-core`, `pipeline-redesign` | SD-92 item 1 (approved design §13, SD-72, SD-82, #543's connection events) | **Referenced** | `HttpPlugin` KDoc (S4 commit 12), `Monitor` KDoc (S7 commit 1), `ReactorAdapters` KDoc (S8 commit D2) |
 | The SD-91 issue, where that route is taken, filed or named by the maintainer (§1.2) | `documentation` | SD-91 | **Closes** | §1.2 |
 
-§1.3's six leak issues are filed by the same rules, with these (P3, SD-94): labelled `bug`, `security`, `sdk-core` for
-the four in core's code (M13, M15, M19, the raw `Location` record) and the `severity:` the probe shows, each with its
-issue-ledger row, **Closes** under §1.3's route B and **Closed already** under route A; under §1.3's alternative they
+§1.3's seven leak issues are filed by the same rules, with these (P3, SD-94): labelled `bug`, `security`, `sdk-core`
+for the four in core's code (M13, M15, M19, the raw `Location` record) and the `severity:` the probe shows, each with
+its issue-ledger row, **Closes** under §1.3's route B and **Closed already** under route A; under §1.3's alternative they
 are advisories and take neither. A KDoc or rule line names an issue only by a number the tracker holds
 (`commits-and-prs.md#limitation-names-a-filed-issue`): each number replaces its description in the design and the
 issue ledger before P5 merges.
@@ -765,7 +770,7 @@ transport subclassing it at that point pass them (decided here, so each commit s
 | # | Subject (chars) | What it touches | Tests first; plants | Spec rows | Dumps |
 |---|---|---|---|---|---|
 | 1 | `refactor: write the transport header and proxy rules once` (57) | `internal.OutboundHeaderPolicy`, `internal.ResponseAssembly`, `ProxyOptions.toProxySelector()` (SD-105), both transports switched to them, their private copies and `NonProxyHostSelector`s deleted | `OutboundHeaderPolicyTest` replacing the two byte-identical tests (dispositions in its header); the `toProxySelector()` test (SD-105) | — | `sdk-core` (`toProxySelector`) |
-| 2 | `feat!: implement HttpTransport on OkHttp with its contract` (58) | module `sdk-plugin-testing` (SD-76, SD-77: Java 8, unpublished, `apiValidation.ignoredProjects`, the Kover plugin applied in its script beside a root `kover(project(…))` line (the line alone is ignored: §2.4), `include`, all in this commit; the JUnit platform catalog entries); `HttpTransportContract` (§6.15's surface) with the rows OkHttp passes here; `OkHttpTransport.execute(request, call)` with the header watchdog (SD-30), which the old `execute(Request)` now runs through with `Call.NONE`, so a failure on an interrupted thread surfaces as `InterruptedIOException` whatever its type, where a `ClosedByInterruptException` or a `SocketTimeoutException` surfaced as a retryable `NetworkException` and the `InterruptedException` OkHttp's connect throws escaped as itself, the flag cleared (#297; SD-30; design §8.3; the `!`, `behaviour-break-needs-bang`), while a response arriving after the interrupt still reaches that direct caller, the pipeline alone checking for it (SD-33); its contract subclass | §10.3's rows but the BYO, dropped-connection, proxy, read-timeout and JDK-only ones (commits 3–5), the Redirect row (J3) and the two SSE rows (E1); plants "OkHttp watchdog exits at headers", §10.3's "arm the `AsyncTimeout` with `remaining()` unrounded", "A watchdog that fired after `execute()` returned fails the attempt", "An interrupt seen when a blocking `execute` returns aborts the call" (its stage plant), "Flags before classification", "OkHttp's connect `InterruptedException` is classified", "Deadline before send", "Deadline named by the bound that fired" (contract row), "Interrupt flag before retryability" (the `FileRequestBody` row), "Nothing aborts after delivery" | — | `sdk-transport-okhttp` (the kit is ignored) |
+| 2 | `feat!: implement HttpTransport on OkHttp with its contract` (58) | module `sdk-plugin-testing` (SD-76, SD-77: Java 8, unpublished, `apiValidation.ignoredProjects`, the Kover plugin applied in its script beside a root `kover(project(…))` line (the line alone is ignored: §2.4), `include`, all in this commit; the JUnit platform catalog entries); `HttpTransportContract` (§6.15's surface) with the rows OkHttp passes here; `OkHttpTransport.execute(request, call)` with the header watchdog (SD-30), which the old `execute(Request)` now runs through with `Call.NONE`, so a failure on an interrupted thread surfaces as `InterruptedIOException` whatever its type, where a `ClosedByInterruptException` or a `SocketTimeoutException` surfaced as a retryable `NetworkException` and the `InterruptedException` OkHttp's connect throws escaped as itself, the flag cleared (#297; SD-30, §1.4's issue it closes; design §8.3; the `!`, `behaviour-break-needs-bang`), while a response arriving after the interrupt still reaches that direct caller, the pipeline alone checking for it (SD-33); its contract subclass | §10.3's rows but the BYO, dropped-connection, proxy, read-timeout and JDK-only ones (commits 3–5), the Redirect row (J3) and the two SSE rows (E1); plants "OkHttp watchdog exits at headers", §10.3's "arm the `AsyncTimeout` with `remaining()` unrounded", "A watchdog that fired after `execute()` returned fails the attempt", "An interrupt seen when a blocking `execute` returns aborts the call" (its stage plant), "Flags before classification", "OkHttp's connect `InterruptedException` is classified", "Deadline before send", "Deadline named by the bound that fired" (contract row), "Interrupt flag before retryability" (the `FileRequestBody` row), "Nothing aborts after delivery" | — | `sdk-transport-okhttp` (the kit is ignored) |
 | 3 | `feat!: implement HttpTransport on the JDK client over sendAsync` (63) | SD-32: both members over `sendAsync`, the bridge taking `call` (#401, #394), the JDK ≥ 16 native cancel and the late-response close (#243), the delivered body's abort handle, the URL adaptation of SD-29 (M16), `internal/TransportFailures.kt` deleted (its test's rows move to core's, dispositions in its header), #397's three KDoc corrections; its contract subclass; `testOnJdk21` filtered to that subclass (§10.3) | the contract's rows shared by both, the JDK 11 late-response row and the M18 pins in the subclass; plants "JDK ≥ 16 cancels natively", "The JDK `execute` classifies its `get()`'s `CancellationException`" (`testOnJdk21`, a kill rate), "On JDK 11 the late response is reached and closed" (both plants), "A transport failure quotes no URL", "`UrlRedactor` returns OBS-15's sentinel…" (§10.3's no-authority row), "Deadline before send, through both transport members" (its `executeAsync` plant), "`ProxyOptions.toProxySelector()` bypass reaches both transports" | SEAM-2, 11, 12, 13, 16; TRANSPORT-3…5, 7, 9, 12, 20, 21, 23; ASYNC-1, 17, 22; new TRANSPORT-31…34, 36 | `sdk-transport-jdkhttp` |
 | 4 | `feat!: stop BYO clients following redirects or retrying` (55) | SD-31 on both transports: builders lose `followRedirects`; OkHttp's derived BYO client; the `proxyAuthenticator` gate and the network interceptor that removes `Proxy-Authorization` from a request written inside a tunnel (managed and BYO; M17's two leaks); the JDK `create(client)` check, and a null response body read as an empty one (M18's `CONNECT` 407, §1.4's issue it closes); the `create` KDocs, the JDK's citing §1.4's open M18 issue | the contract's BYO, dropped-connection and proxy rows (in-tunnel 407, plain-proxy 407, caller-set `Proxy-Authorization`, `CONNECT` 407); reproductions at base (M17's two, quoted as §1.3 says; the `CONNECT` 407 issue); plants "OkHttp BYO origin authenticator off", "OkHttp proxy credentials answer only the proxy", "A proxy forwarding without a tunnel is still answered", "`Proxy-Authorization` crosses no tunnel to an origin", "A null JDK response body is an empty one", "OkHttp BYO retries off" | TRANSPORT-1, 30; new TRANSPORT-35 | both transports' |
 | 5 | `feat!: bound the JDK transport's body reads by a timeout` (56) | SD-104: `Builder.readTimeout`, `create`'s appended parameter, `IdleTimeoutInputStream`, the per-transport watchdog executor | the contract's three read-timeout rows (both transports); the watchdog's thread, context-loader and after-`close()` tests; the `IdleTimeoutInputStream` interleavings (SD-104's *Test*); plants "JDK body read timeout", "The watchdog's task claims its read's deadline", "The watchdog's thread ends when idle", "The watchdog's thread holds the transport's class loader", "The read watchdog re-arms", "A read its buffer can serve arms nothing" | SEAM-14; new TRANSPORT-37 | `sdk-transport-jdkhttp` |
@@ -773,9 +778,9 @@ transport subclassing it at that point pass them (decided here, so each commit s
 **Verify.** Commits 2 and 3 change build files: `./gradlew build`; the others: the module form. After commit 3,
 `testOnJdk21` is checked as §2.4 says; the JDK transport's new lines are held to detekt as §2.4 says. **Exit.** The
 contract passes on each transport's `test` task (OkHttp's module on its JDK 8 toolchain, the JDK transport on 11) and
-in `sdk-transport-jdkhttp`'s `testOnJdk21`; every row has the
-plant its §10.6 line names; the reproductions of #221, #243, the `CONNECT` 407 issue (§1.4) and M17's two leaks
-(quoted as §1.3 says) show the defect at base and not at the head; S5's review has ended.
+in `sdk-transport-jdkhttp`'s `testOnJdk21`; every row has the plant its §10.6 line names; the reproductions of #221,
+#243, the `CONNECT` 407 and connect-interrupt issues (§1.4) and M17's two leaks (quoted as §1.3 says) show the defect
+at base and not at the head; S5's review has ended.
 
 ### S6 — Built-ins
 

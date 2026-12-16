@@ -12,6 +12,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class NestedHandle {
     static final boolean FIX = Boolean.getBoolean("fix");
+    /** Plant: the hook reads the response's handle field when it fires, after the outer engine reset it to the outer call. */
+    static final boolean READS_FIELD = Boolean.getBoolean("plant.HOOK_READS_FIELD");
+    /** The response's handle field: each engine writes its own call before delivering. */
+    static volatile CallState handleField;
     static final CallState.Marker DELIVERED = new CallState.Marker("delivered");
 
     /** The delivered response's abort handle of call c: fires c's delivered attempt's hooks once (SD-83's close). */
@@ -22,7 +26,8 @@ public final class NestedHandle {
         o.registerBound(i);                                   // refused: i is cancelled with o's abort
         i.registerHook(exchangeAborts::incrementAndGet);      // the inner transport's onAbort (runs at once if aborted)
         if (!i.markDone()) return false;                      // i ends with its abort; its cancel fired the hook
-        if (FIX) o.registerHook(() -> fireHandle(i));         // the fix: o's attempt reaches i's delivered exchange
+        handleField = i;                                      // the nested engine writes its call before returning
+        if (FIX) o.registerHook(READS_FIELD ? () -> fireHandle(handleField) : () -> fireHandle(i)); // the fix
         return true;                                          // the response goes back to o's engine
     }
 
@@ -37,7 +42,8 @@ public final class NestedHandle {
             CallState o2 = new CallState(Runnable::run), i2 = new CallState(Runnable::run); AtomicInteger ex2 = new AtomicInteger();
             nested(o2, i2, ex2);
             boolean oDelivered = o2.markDone();
-            fireHandle(o2); // each engine writes its own call into the response before delivery: the caller holds O's
+            handleField = o2;                                 // the outer engine writes its own call before delivering
+            fireHandle(handleField); // each engine writes its own call into the response before delivery: the caller holds O's
             System.out.printf("fix=%s (2) O delivered=%s, its handle fired: exchange aborts=%d%n", FIX, oDelivered, ex2.get());
             // (3) O's late cancel after O delivered aborts nothing (ASYNC-20)
             o2.cancel(CallState.CANCELLED);

@@ -1,0 +1,2 @@
+[https://localhost:1/search?q=a b&api_key=planted] -> java.net.URISyntaxException: Illegal character in query at index 30: https://localhost:1/search?q=a b&api_key=planted
+[https://ıbm.example/x?api_key=planted] -> java.lang.IllegalArgumentException: unsupported URI https://ıbm.example/x?api_key=planted
