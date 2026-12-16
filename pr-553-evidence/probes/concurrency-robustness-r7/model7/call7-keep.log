@@ -1,0 +1,6 @@
+variant FIXED plants [SYNC_KEEPS_FLAG]: 728883 states; rows failing: none
+variant FIXED plants [NO_FLAG_RESTORE, SYNC_KEEPS_FLAG]: 728247 states; rows failing: {CALLER_FLAG=10}
+variant FIXED plants [RESTORE_AFTER_ANY_CANCEL, SYNC_KEEPS_FLAG]: 727745 states; rows failing: {CALLER_FLAG=8}
+variant FIXED plants [SYNC_KEEPS_FLAG, AQS_LOCK]: 737684 states; rows failing: {CALLER_FLAG=2, PRIOR_FLAG_SURVIVES=3}
+variant FIXED plants [NESTED_CLEARS_FLAG, SYNC_KEEPS_FLAG]: 793415 states; rows failing: {CALLER_FLAG=1, PRIOR_FLAG_SURVIVES=2}
+variant FIXED plants [ENGINE_INTERRUPT_NO_CANCEL, SYNC_KEEPS_FLAG]: 726567 states; rows failing: {CALLER_FLAG=2}

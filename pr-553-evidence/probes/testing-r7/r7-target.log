@@ -15,7 +15,7 @@ Actual: DefaultDaemonContext[uid=fd5d2f12-bf60-45fb-8759-9e2f9d7b1fb1,javaHome=/
 
   Looking for a different daemon...
 The client will now receive all logging from the daemon (pid: 26327). The daemon log file: /root/.gradle/daemon/9.5.0/daemon-26327.out.log
-Starting 5th build in daemon [uptime: 8 mins 12.101 secs, performance: 99%, GC rate: 0.00/s, heap usage: 2% of 512 MiB, non-heap usage: 30% of 384 MiB]
+Starting 6th build in daemon [uptime: 18 mins 36.02 secs, performance: 100%, GC rate: 0.00/s, heap usage: 2% of 512 MiB, non-heap usage: 30% of 384 MiB]
 Using 4 worker leases.
 Operational build model parameters: {cachingModelBuilding=false, configurationCache=false, configurationCacheDisabledReason=null, configurationCacheParallelLoad=false, configurationCacheParallelStore=false, configureOnDemand=false, invalidateCoupledProjects=false, isolatedProjects=false, modelAsProjectDependency=false, modelBuilding=false, parallelModelBuilding=false, parallelProjectConfiguration=false, parallelProjectExecution=true, resilientModelBuilding=false}
 Now considering [/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo, /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/build-logic] as hierarchies to watch
@@ -29,7 +29,7 @@ Using local directory build cache for build ':build-logic' (location = /root/.gr
 Evaluating project ':build-logic' using build file '/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/build-logic/build.gradle.kts'.
 Resolved plugin [id: 'org.gradle.kotlin.kotlin-dsl', version: '6.5.7']
 Resolved plugin [id: 'org.jlleitschuh.gradle.ktlint', version: '12.1.1']
-Build 6cd248a2-ff49-4e93-84d9-c383b83479d0 is started
+Build 85918b2e-6a38-41ed-84f2-586e6487b24a is started
 Using Kotlin Gradle Plugin gradle813 variant
 kotlin scripting plugin: created the scripting discovery configuration: kotlinScriptDef
 kotlin scripting plugin: created the scripting discovery configuration: testKotlinScriptDef
@@ -49,73 +49,75 @@ Resolved plugin [id: 'org.jetbrains.kotlinx.binary-compatibility-validator', ver
 Resolved plugin [id: 'org.jlleitschuh.gradle.ktlint', version: '12.1.1']
 Resolved plugin [id: 'io.gitlab.arturbosch.detekt', version: '1.23.6']
 Path for java installation '/usr/lib/jvm/openjdk-21' (Common Linux Locations) auto-detected does not contain a java executable
-Resolve mutations for :build-logic:checkKotlinGradlePluginConfigurationErrors (Thread[#244,Execution worker,5,main]) started.
-:build-logic:checkKotlinGradlePluginConfigurationErrors (Thread[#244,Execution worker,5,main]) started.
+Resolve mutations for :build-logic:checkKotlinGradlePluginConfigurationErrors (Thread[#297,Execution worker,5,main]) started.
+:build-logic:checkKotlinGradlePluginConfigurationErrors (Thread[#297,Execution worker,5,main]) started.
 
 > Task :build-logic:checkKotlinGradlePluginConfigurationErrors SKIPPED
 Skipping task ':build-logic:checkKotlinGradlePluginConfigurationErrors' as task onlyIf 'errorDiagnostics are present' is false.
-Resolve mutations for :build-logic:generateExternalPluginSpecBuilders (Thread[#244,Execution worker,5,main]) started.
-:build-logic:generateExternalPluginSpecBuilders (Thread[#244,Execution worker,5,main]) started.
+Resolve mutations for :build-logic:generateExternalPluginSpecBuilders (Thread[#297,Execution worker,5,main]) started.
+:build-logic:generateExternalPluginSpecBuilders (Thread[#297,Execution worker,5,main]) started.
 
 > Task :build-logic:generateExternalPluginSpecBuilders UP-TO-DATE
 Build cache key for task ':build-logic:generateExternalPluginSpecBuilders' is cc5c8807a4d5364d38f5a326059e9d41
 Skipping task ':build-logic:generateExternalPluginSpecBuilders' as it is up-to-date.
-Resolve mutations for :build-logic:extractPrecompiledScriptPluginPlugins (Thread[#244,Execution worker,5,main]) started.
-:build-logic:extractPrecompiledScriptPluginPlugins (Thread[#244,Execution worker,5,main]) started.
+Resolve mutations for :build-logic:extractPrecompiledScriptPluginPlugins (Thread[#297,Execution worker,5,main]) started.
+:build-logic:extractPrecompiledScriptPluginPlugins (Thread[#297,Execution worker,5,main]) started.
 
 > Task :build-logic:extractPrecompiledScriptPluginPlugins UP-TO-DATE
 Build cache key for task ':build-logic:extractPrecompiledScriptPluginPlugins' is 15c732964a604fdceb5193ab0838ad16
 Skipping task ':build-logic:extractPrecompiledScriptPluginPlugins' as it is up-to-date.
-Resolve mutations for :build-logic:compilePluginsBlocks (Thread[#244,Execution worker,5,main]) started.
-:build-logic:compilePluginsBlocks (Thread[#244,Execution worker,5,main]) started.
+Resolve mutations for :build-logic:compilePluginsBlocks (Thread[#297,Execution worker,5,main]) started.
+:build-logic:compilePluginsBlocks (Thread[#297,Execution worker,5,main]) started.
 
 > Task :build-logic:compilePluginsBlocks UP-TO-DATE
 Custom actions are attached to task ':build-logic:compilePluginsBlocks'.
 Build cache key for task ':build-logic:compilePluginsBlocks' is 2f3a0a350b1f25d8e9a9f560b4e3f225
 Skipping task ':build-logic:compilePluginsBlocks' as it is up-to-date.
-Resolve mutations for :build-logic:generatePrecompiledScriptPluginAccessors (Thread[#245,Execution worker Thread 2,5,main]) started.
+Resolve mutations for :build-logic:generatePrecompiledScriptPluginAccessors (Thread[#298,Execution worker Thread 2,5,main]) started.
+:build-logic:generatePrecompiledScriptPluginAccessors (Thread[#298,Execution worker Thread 2,5,main]) started.
 
 > Task :build-logic:generatePrecompiledScriptPluginAccessors UP-TO-DATE
 Build cache key for task ':build-logic:generatePrecompiledScriptPluginAccessors' is 07f9d2bdcc0d193cb7effcc1dac6c031
 Skipping task ':build-logic:generatePrecompiledScriptPluginAccessors' as it is up-to-date.
-Resolve mutations for :build-logic:generateScriptPluginAdapters (Thread[#244,Execution worker,5,main]) started.
-:build-logic:generateScriptPluginAdapters (Thread[#247,Execution worker Thread 3,5,main]) started.
+Resolve mutations for :build-logic:generateScriptPluginAdapters (Thread[#298,Execution worker Thread 2,5,main]) started.
+:build-logic:generateScriptPluginAdapters (Thread[#298,Execution worker Thread 2,5,main]) started.
 
 > Task :build-logic:generateScriptPluginAdapters UP-TO-DATE
 Build cache key for task ':build-logic:generateScriptPluginAdapters' is 86fa029dc0606c4188723dd2dd4e1749
 Skipping task ':build-logic:generateScriptPluginAdapters' as it is up-to-date.
-Resolve mutations for :build-logic:compileKotlin (Thread[#247,Execution worker Thread 3,5,main]) started.
-:build-logic:compileKotlin (Thread[#247,Execution worker Thread 3,5,main]) started.
+Resolve mutations for :build-logic:compileKotlin (Thread[#298,Execution worker Thread 2,5,main]) started.
+:build-logic:compileKotlin (Thread[#298,Execution worker Thread 2,5,main]) started.
 
 > Task :build-logic:compileKotlin UP-TO-DATE
 Custom actions are attached to task ':build-logic:compileKotlin'.
 Build cache key for task ':build-logic:compileKotlin' is 783e8d4f386d57798085b3ec38d4b6b3
 Skipping task ':build-logic:compileKotlin' as it is up-to-date.
-:build-logic:compileJava (Thread[#245,Execution worker Thread 2,5,main]) started.
+Resolve mutations for :build-logic:compileJava (Thread[#299,Execution worker Thread 3,5,main]) started.
+:build-logic:compileJava (Thread[#299,Execution worker Thread 3,5,main]) started.
 
 > Task :build-logic:compileJava NO-SOURCE
 Skipping task ':build-logic:compileJava' as it has no source files and no previous output files.
-Resolve mutations for :build-logic:pluginDescriptors (Thread[#245,Execution worker Thread 2,5,main]) started.
-:build-logic:pluginDescriptors (Thread[#245,Execution worker Thread 2,5,main]) started.
+Resolve mutations for :build-logic:pluginDescriptors (Thread[#299,Execution worker Thread 3,5,main]) started.
+:build-logic:pluginDescriptors (Thread[#299,Execution worker Thread 3,5,main]) started.
 
 > Task :build-logic:pluginDescriptors UP-TO-DATE
 Caching disabled for task ':build-logic:pluginDescriptors' because:
   Not worth caching
 Skipping task ':build-logic:pluginDescriptors' as it is up-to-date.
-Resolve mutations for :build-logic:processResources (Thread[#244,Execution worker,5,main]) started.
-:build-logic:processResources (Thread[#244,Execution worker,5,main]) started.
+Resolve mutations for :build-logic:processResources (Thread[#299,Execution worker Thread 3,5,main]) started.
+:build-logic:processResources (Thread[#299,Execution worker Thread 3,5,main]) started.
 
 > Task :build-logic:processResources UP-TO-DATE
 Caching disabled for task ':build-logic:processResources' because:
   Not worth caching
 Skipping task ':build-logic:processResources' as it is up-to-date.
-Resolve mutations for :build-logic:classes (Thread[#244,Execution worker,5,main]) started.
-:build-logic:classes (Thread[#244,Execution worker,5,main]) started.
+Resolve mutations for :build-logic:classes (Thread[#299,Execution worker Thread 3,5,main]) started.
+:build-logic:classes (Thread[#299,Execution worker Thread 3,5,main]) started.
 
 > Task :build-logic:classes UP-TO-DATE
 Skipping task ':build-logic:classes' as it has no actions.
-Resolve mutations for :build-logic:jar (Thread[#244,Execution worker,5,main]) started.
-:build-logic:jar (Thread[#244,Execution worker,5,main]) started.
+Resolve mutations for :build-logic:jar (Thread[#299,Execution worker Thread 3,5,main]) started.
+:build-logic:jar (Thread[#299,Execution worker Thread 3,5,main]) started.
 
 > Task :build-logic:jar UP-TO-DATE
 Caching disabled for task ':build-logic:jar' because:
@@ -127,9 +129,7 @@ Evaluating project ':sdk-async-coroutines' using build file '/tmp/claude-0/s/270
 Resolved plugin [id: 'org.jetbrains.kotlin.jvm']
 Resolved plugin [id: 'org.jetbrains.kotlinx.kover']
 Resolved plugin [id: 'dexpace.published-module']
-:build-logic:generatePrecompiledScriptPluginAccessors (Thread[#243,included builds,5,main]) started.
-Resolve mutations for :build-logic:compileJava (Thread[#243,included builds,5,main]) started.
-Build 16100399-12e4-4442-a7b4-7bb9340617d8 is started
+Build f7e45903-0dea-4cf9-8660-497b404bb624 is started
 Using Kotlin Gradle Plugin gradle813 variant
 kotlin scripting plugin: created the scripting discovery configuration: kotlinScriptDef
 kotlin scripting plugin: created the scripting discovery configuration: testKotlinScriptDef
@@ -228,53 +228,46 @@ Task name matched 'test'
 Selected primary task 'test' from project :sdk-transport-okhttp
 Tasks to be executed: [task ':sdk-core:checkKotlinGradlePluginConfigurationErrors', task ':sdk-core:compileKotlin', task ':sdk-core:compileJava', task ':sdk-core:processResources', task ':sdk-core:classes', task ':sdk-core:jar', task ':sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors', task ':sdk-transport-okhttp:compileKotlin', task ':sdk-transport-okhttp:compileJava', task ':sdk-transport-okhttp:processResources', task ':sdk-transport-okhttp:classes', task ':sdk-transport-okhttp:jar', task ':sdk-core:compileTestFixturesKotlin', task ':sdk-core:compileTestFixturesJava', task ':sdk-core:processTestFixturesResources', task ':sdk-core:testFixturesClasses', task ':sdk-core:testFixturesJar', task ':sdk-io-okio3:checkKotlinGradlePluginConfigurationErrors', task ':sdk-io-okio3:compileKotlin', task ':sdk-io-okio3:compileJava', task ':sdk-io-okio3:processResources', task ':sdk-io-okio3:classes', task ':sdk-io-okio3:jar', task ':sdk-transport-okhttp:compileTestKotlin', task ':sdk-transport-okhttp:compileTestJava', task ':sdk-transport-okhttp:koverFindJar', task ':sdk-transport-okhttp:processTestResources', task ':sdk-transport-okhttp:testClasses', task ':sdk-transport-okhttp:test']
 Tasks that were excluded: []
-Resolve mutations for :sdk-core:checkKotlinGradlePluginConfigurationErrors (Thread[#243,included builds,5,main]) started.
-:sdk-core:checkKotlinGradlePluginConfigurationErrors (Thread[#243,included builds,5,main]) started.
-Resolve mutations for :sdk-io-okio3:checkKotlinGradlePluginConfigurationErrors (Thread[#245,Execution worker Thread 2,5,main]) started.
-:sdk-io-okio3:checkKotlinGradlePluginConfigurationErrors (Thread[#245,Execution worker Thread 2,5,main]) started.
-Resolve mutations for :sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors (Thread[#244,Execution worker,5,main]) started.
-:sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors (Thread[#247,Execution worker Thread 3,5,main]) started.
-
-> Task :sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors SKIPPED
-Skipping task ':sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors' as task onlyIf 'errorDiagnostics are present' is false.
-Resolve mutations for :sdk-transport-okhttp:processResources (Thread[#247,Execution worker Thread 3,5,main]) started.
-:sdk-transport-okhttp:processResources (Thread[#247,Execution worker Thread 3,5,main]) started.
+Resolve mutations for :sdk-core:checkKotlinGradlePluginConfigurationErrors (Thread[#297,Execution worker,5,main]) started.
+Resolve mutations for :sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors (Thread[#299,Execution worker Thread 3,5,main]) started.
+:sdk-core:checkKotlinGradlePluginConfigurationErrors (Thread[#297,Execution worker,5,main]) started.
+:sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors (Thread[#299,Execution worker Thread 3,5,main]) started.
+Resolve mutations for :sdk-io-okio3:checkKotlinGradlePluginConfigurationErrors (Thread[#298,Execution worker Thread 2,5,main]) started.
+:sdk-io-okio3:checkKotlinGradlePluginConfigurationErrors (Thread[#298,Execution worker Thread 2,5,main]) started.
 
 > Task :sdk-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
 Skipping task ':sdk-core:checkKotlinGradlePluginConfigurationErrors' as task onlyIf 'errorDiagnostics are present' is false.
-Resolve mutations for :sdk-core:compileKotlin (Thread[#243,included builds,5,main]) started.
-:sdk-core:compileKotlin (Thread[#243,included builds,5,main]) started.
+Resolve mutations for :sdk-core:compileKotlin (Thread[#297,Execution worker,5,main]) started.
 
 > Task :sdk-io-okio3:checkKotlinGradlePluginConfigurationErrors SKIPPED
 Skipping task ':sdk-io-okio3:checkKotlinGradlePluginConfigurationErrors' as task onlyIf 'errorDiagnostics are present' is false.
-Resolve mutations for :sdk-io-okio3:processResources (Thread[#245,Execution worker Thread 2,5,main]) started.
-:sdk-io-okio3:processResources (Thread[#245,Execution worker Thread 2,5,main]) started.
+Resolve mutations for :sdk-io-okio3:processResources (Thread[#298,Execution worker Thread 2,5,main]) started.
+:sdk-io-okio3:processResources (Thread[#298,Execution worker Thread 2,5,main]) started.
+:sdk-core:compileKotlin (Thread[#297,Execution worker,5,main]) started.
+
+> Task :sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors SKIPPED
+Skipping task ':sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors' as task onlyIf 'errorDiagnostics are present' is false.
+Resolve mutations for :sdk-transport-okhttp:processResources (Thread[#299,Execution worker Thread 3,5,main]) started.
+:sdk-transport-okhttp:processResources (Thread[#299,Execution worker Thread 3,5,main]) started.
+
+> Task :sdk-transport-okhttp:processResources UP-TO-DATE
+Caching disabled for task ':sdk-transport-okhttp:processResources' because:
+  Not worth caching
+Skipping task ':sdk-transport-okhttp:processResources' as it is up-to-date.
+Resolve mutations for :sdk-transport-okhttp:koverFindJar (Thread[#299,Execution worker Thread 3,5,main]) started.
+:sdk-transport-okhttp:koverFindJar (Thread[#299,Execution worker Thread 3,5,main]) started.
 
 > Task :sdk-io-okio3:processResources UP-TO-DATE
 Caching disabled for task ':sdk-io-okio3:processResources' because:
   Not worth caching
 Skipping task ':sdk-io-okio3:processResources' as it is up-to-date.
 
-> Task :sdk-transport-okhttp:processResources
-Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/resources/main
-Caching disabled for task ':sdk-transport-okhttp:processResources' because:
-  Not worth caching
-Task ':sdk-transport-okhttp:processResources' is not up-to-date because:
-  Output property 'destinationDir' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/resources/main has been removed.
-  Output property 'destinationDir' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r6/repo/sdk-transport-okhttp/build/resources/main/META-INF has been removed.
-  Output property 'destinationDir' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r6/repo/sdk-transport-okhttp/build/resources/main/META-INF/proguard has been removed.
-  and more...
-Resolve mutations for :sdk-transport-okhttp:koverFindJar (Thread[#247,Execution worker Thread 3,5,main]) started.
-:sdk-transport-okhttp:koverFindJar (Thread[#247,Execution worker Thread 3,5,main]) started.
-
-> Task :sdk-transport-okhttp:koverFindJar
-Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kover/kover-jvm-agent-0.9.8.jar
+> Task :sdk-transport-okhttp:koverFindJar UP-TO-DATE
 Caching disabled for task ':sdk-transport-okhttp:koverFindJar' because:
   Local file operations are faster then using build cache
-Task ':sdk-transport-okhttp:koverFindJar' is not up-to-date because:
-  Output property 'agentJar' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kover/kover-jvm-agent-0.9.8.jar has been removed.
-Resolve mutations for :sdk-transport-okhttp:processTestResources (Thread[#247,Execution worker Thread 3,5,main]) started.
-:sdk-transport-okhttp:processTestResources (Thread[#247,Execution worker Thread 3,5,main]) started.
+Skipping task ':sdk-transport-okhttp:koverFindJar' as it is up-to-date.
+Resolve mutations for :sdk-transport-okhttp:processTestResources (Thread[#298,Execution worker Thread 2,5,main]) started.
+:sdk-transport-okhttp:processTestResources (Thread[#296,included builds,5,main]) started.
 
 > Task :sdk-transport-okhttp:processTestResources NO-SOURCE
 Skipping task ':sdk-transport-okhttp:processTestResources' as it has no source files and no previous output files.
@@ -282,134 +275,116 @@ Skipping task ':sdk-transport-okhttp:processTestResources' as it has no source f
 > Task :sdk-core:compileKotlin UP-TO-DATE
 Build cache key for task ':sdk-core:compileKotlin' is 2f10e68582300cd0a6b3107564745604
 Skipping task ':sdk-core:compileKotlin' as it is up-to-date.
-Resolve mutations for :sdk-core:compileJava (Thread[#243,included builds,5,main]) started.
-:sdk-core:compileJava (Thread[#243,included builds,5,main]) started.
+Resolve mutations for :sdk-core:compileJava (Thread[#299,Execution worker Thread 3,5,main]) started.
+:sdk-core:compileJava (Thread[#299,Execution worker Thread 3,5,main]) started.
 
 > Task :sdk-core:compileJava NO-SOURCE
 Skipping task ':sdk-core:compileJava' as it has no source files and no previous output files.
-Resolve mutations for :sdk-core:processResources (Thread[#243,included builds,5,main]) started.
-:sdk-core:processResources (Thread[#243,included builds,5,main]) started.
+Resolve mutations for :sdk-core:processResources (Thread[#298,Execution worker Thread 2,5,main]) started.
+:sdk-core:processResources (Thread[#298,Execution worker Thread 2,5,main]) started.
 
 > Task :sdk-core:processResources UP-TO-DATE
 Caching disabled for task ':sdk-core:processResources' because:
   Not worth caching
 Skipping task ':sdk-core:processResources' as it is up-to-date.
-Resolve mutations for :sdk-core:classes (Thread[#247,Execution worker Thread 3,5,main]) started.
-:sdk-core:classes (Thread[#247,Execution worker Thread 3,5,main]) started.
+Resolve mutations for :sdk-core:classes (Thread[#299,Execution worker Thread 3,5,main]) started.
+:sdk-core:classes (Thread[#296,included builds,5,main]) started.
 
 > Task :sdk-core:classes UP-TO-DATE
 Skipping task ':sdk-core:classes' as it has no actions.
-Resolve mutations for :sdk-core:jar (Thread[#244,Execution worker,5,main]) started.
-:sdk-core:jar (Thread[#244,Execution worker,5,main]) started.
+Resolve mutations for :sdk-core:jar (Thread[#296,included builds,5,main]) started.
+:sdk-core:jar (Thread[#296,included builds,5,main]) started.
 
 > Task :sdk-core:jar UP-TO-DATE
 Caching disabled for task ':sdk-core:jar' because:
   Not worth caching
 Skipping task ':sdk-core:jar' as it is up-to-date.
-work action resolve sdk-core-0.0.1-alpha.1.jar (project :sdk-core) (Thread[#244,Execution worker,5,main]) started.
-Resolve mutations for :sdk-transport-okhttp:compileKotlin (Thread[#244,Execution worker,5,main]) started.
-:sdk-transport-okhttp:compileKotlin (Thread[#244,Execution worker,5,main]) started.
-Resolve mutations for :sdk-io-okio3:compileKotlin (Thread[#245,Execution worker Thread 2,5,main]) started.
-:sdk-io-okio3:compileKotlin (Thread[#245,Execution worker Thread 2,5,main]) started.
-Resolve mutations for :sdk-core:compileTestFixturesKotlin (Thread[#243,included builds,5,main]) started.
-:sdk-core:compileTestFixturesKotlin (Thread[#243,included builds,5,main]) started.
+work action resolve sdk-core-0.0.1-alpha.1.jar (project :sdk-core) (Thread[#296,included builds,5,main]) started.
+Resolve mutations for :sdk-transport-okhttp:compileKotlin (Thread[#296,included builds,5,main]) started.
+Resolve mutations for :sdk-io-okio3:compileKotlin (Thread[#299,Execution worker Thread 3,5,main]) started.
+:sdk-transport-okhttp:compileKotlin (Thread[#296,included builds,5,main]) started.
+:sdk-io-okio3:compileKotlin (Thread[#297,Execution worker,5,main]) started.
+Resolve mutations for :sdk-core:compileTestFixturesKotlin (Thread[#298,Execution worker Thread 2,5,main]) started.
+:sdk-core:compileTestFixturesKotlin (Thread[#298,Execution worker Thread 2,5,main]) started.
 
 > Task :sdk-core:compileTestFixturesKotlin UP-TO-DATE
 Build cache key for task ':sdk-core:compileTestFixturesKotlin' is abdaed743562611b52d407c6a0f47d79
 Skipping task ':sdk-core:compileTestFixturesKotlin' as it is up-to-date.
-Resolve mutations for :sdk-core:compileTestFixturesJava (Thread[#247,Execution worker Thread 3,5,main]) started.
-:sdk-core:compileTestFixturesJava (Thread[#247,Execution worker Thread 3,5,main]) started.
+Resolve mutations for :sdk-core:compileTestFixturesJava (Thread[#298,Execution worker Thread 2,5,main]) started.
+:sdk-core:compileTestFixturesJava (Thread[#298,Execution worker Thread 2,5,main]) started.
 
 > Task :sdk-core:compileTestFixturesJava NO-SOURCE
 Skipping task ':sdk-core:compileTestFixturesJava' as it has no source files and no previous output files.
-work action resolve testFixtures (project :sdk-core) (Thread[#247,Execution worker Thread 3,5,main]) started.
-work action resolve testFixtures (project :sdk-core) (Thread[#247,Execution worker Thread 3,5,main]) started.
-Resolve mutations for :sdk-core:processTestFixturesResources (Thread[#247,Execution worker Thread 3,5,main]) started.
-:sdk-core:processTestFixturesResources (Thread[#247,Execution worker Thread 3,5,main]) started.
+work action resolve testFixtures (project :sdk-core) (Thread[#299,Execution worker Thread 3,5,main]) started.
+work action resolve testFixtures (project :sdk-core) (Thread[#299,Execution worker Thread 3,5,main]) started.
+Resolve mutations for :sdk-core:processTestFixturesResources (Thread[#299,Execution worker Thread 3,5,main]) started.
+:sdk-core:processTestFixturesResources (Thread[#299,Execution worker Thread 3,5,main]) started.
 
 > Task :sdk-core:processTestFixturesResources NO-SOURCE
 Skipping task ':sdk-core:processTestFixturesResources' as it has no source files and no previous output files.
-Resolve mutations for :sdk-core:testFixturesClasses (Thread[#247,Execution worker Thread 3,5,main]) started.
-:sdk-core:testFixturesClasses (Thread[#247,Execution worker Thread 3,5,main]) started.
+Resolve mutations for :sdk-core:testFixturesClasses (Thread[#298,Execution worker Thread 2,5,main]) started.
+:sdk-core:testFixturesClasses (Thread[#298,Execution worker Thread 2,5,main]) started.
 
 > Task :sdk-core:testFixturesClasses UP-TO-DATE
 Skipping task ':sdk-core:testFixturesClasses' as it has no actions.
-Resolve mutations for :sdk-core:testFixturesJar (Thread[#247,Execution worker Thread 3,5,main]) started.
-:sdk-core:testFixturesJar (Thread[#247,Execution worker Thread 3,5,main]) started.
+Resolve mutations for :sdk-core:testFixturesJar (Thread[#299,Execution worker Thread 3,5,main]) started.
+:sdk-core:testFixturesJar (Thread[#299,Execution worker Thread 3,5,main]) started.
+
+> Task :sdk-io-okio3:compileKotlin UP-TO-DATE
+Build cache key for task ':sdk-io-okio3:compileKotlin' is 5a9e2c41315fbb9b16724ae990dc2ce3
+Skipping task ':sdk-io-okio3:compileKotlin' as it is up-to-date.
+Resolve mutations for :sdk-io-okio3:compileJava (Thread[#297,Execution worker,5,main]) started.
+:sdk-io-okio3:compileJava (Thread[#297,Execution worker,5,main]) started.
 
 > Task :sdk-core:testFixturesJar UP-TO-DATE
 Caching disabled for task ':sdk-core:testFixturesJar' because:
   Not worth caching
 Skipping task ':sdk-core:testFixturesJar' as it is up-to-date.
-work action resolve sdk-core-0.0.1-alpha.1-test-fixtures.jar (project :sdk-core) (Thread[#247,Execution worker Thread 3,5,main]) started.
-
-> Task :sdk-io-okio3:compileKotlin UP-TO-DATE
-Build cache key for task ':sdk-io-okio3:compileKotlin' is 5a9e2c41315fbb9b16724ae990dc2ce3
-Skipping task ':sdk-io-okio3:compileKotlin' as it is up-to-date.
-Resolve mutations for :sdk-io-okio3:compileJava (Thread[#245,Execution worker Thread 2,5,main]) started.
-:sdk-io-okio3:compileJava (Thread[#245,Execution worker Thread 2,5,main]) started.
+work action resolve sdk-core-0.0.1-alpha.1-test-fixtures.jar (project :sdk-core) (Thread[#299,Execution worker Thread 3,5,main]) started.
 
 > Task :sdk-io-okio3:compileJava NO-SOURCE
 Skipping task ':sdk-io-okio3:compileJava' as it has no source files and no previous output files.
-Resolve mutations for :sdk-io-okio3:classes (Thread[#243,included builds,5,main]) started.
-:sdk-io-okio3:classes (Thread[#243,included builds,5,main]) started.
+Resolve mutations for :sdk-io-okio3:classes (Thread[#297,Execution worker,5,main]) started.
+:sdk-io-okio3:classes (Thread[#297,Execution worker,5,main]) started.
 
 > Task :sdk-io-okio3:classes UP-TO-DATE
 Skipping task ':sdk-io-okio3:classes' as it has no actions.
-Resolve mutations for :sdk-io-okio3:jar (Thread[#243,included builds,5,main]) started.
-:sdk-io-okio3:jar (Thread[#243,included builds,5,main]) started.
+Resolve mutations for :sdk-io-okio3:jar (Thread[#297,Execution worker,5,main]) started.
+:sdk-io-okio3:jar (Thread[#297,Execution worker,5,main]) started.
 
 > Task :sdk-io-okio3:jar UP-TO-DATE
 Caching disabled for task ':sdk-io-okio3:jar' because:
   Not worth caching
 Skipping task ':sdk-io-okio3:jar' as it is up-to-date.
-work action resolve sdk-io-okio3-0.0.1-alpha.1.jar (project :sdk-io-okio3) (Thread[#243,included builds,5,main]) started.
+work action resolve sdk-io-okio3-0.0.1-alpha.1.jar (project :sdk-io-okio3) (Thread[#297,Execution worker,5,main]) started.
 
-> Task :sdk-transport-okhttp:compileKotlin FROM-CACHE
-Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/classes/kotlin/main
-Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileKotlin/cacheable
-Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileKotlin/classpath-snapshot
+> Task :sdk-transport-okhttp:compileKotlin UP-TO-DATE
 Build cache key for task ':sdk-transport-okhttp:compileKotlin' is ec6ae3ea8ca7178b84bd9898e1d6d566
-Task ':sdk-transport-okhttp:compileKotlin' is not up-to-date because:
-  Output property 'classpathSnapshotProperties.classpathSnapshotDir' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileKotlin/classpath-snapshot has been removed.
-  Output property 'classpathSnapshotProperties.classpathSnapshotDir' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r6/repo/sdk-transport-okhttp/build/kotlin/compileKotlin/classpath-snapshot/shrunk-classpath-snapshot.bin has been removed.
-  Output property 'destinationDirectory' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/classes/kotlin/main has been removed.
-  and more...
-Loaded cache entry for task ':sdk-transport-okhttp:compileKotlin' with cache key ec6ae3ea8ca7178b84bd9898e1d6d566
-Resolve mutations for :sdk-transport-okhttp:compileJava (Thread[#244,Execution worker,5,main]) started.
-:sdk-transport-okhttp:compileJava (Thread[#244,Execution worker,5,main]) started.
+Skipping task ':sdk-transport-okhttp:compileKotlin' as it is up-to-date.
+Resolve mutations for :sdk-transport-okhttp:compileJava (Thread[#296,included builds,5,main]) started.
+:sdk-transport-okhttp:compileJava (Thread[#296,included builds,5,main]) started.
 
 > Task :sdk-transport-okhttp:compileJava NO-SOURCE
 Skipping task ':sdk-transport-okhttp:compileJava' as it has no source files and no previous output files.
-Resolve mutations for :sdk-transport-okhttp:classes (Thread[#244,Execution worker,5,main]) started.
-:sdk-transport-okhttp:classes (Thread[#244,Execution worker,5,main]) started.
+Resolve mutations for :sdk-transport-okhttp:classes (Thread[#296,included builds,5,main]) started.
+:sdk-transport-okhttp:classes (Thread[#296,included builds,5,main]) started.
 
-> Task :sdk-transport-okhttp:classes
+> Task :sdk-transport-okhttp:classes UP-TO-DATE
 Skipping task ':sdk-transport-okhttp:classes' as it has no actions.
-Resolve mutations for :sdk-transport-okhttp:jar (Thread[#244,Execution worker,5,main]) started.
-:sdk-transport-okhttp:jar (Thread[#244,Execution worker,5,main]) started.
+Resolve mutations for :sdk-transport-okhttp:jar (Thread[#296,included builds,5,main]) started.
+:sdk-transport-okhttp:jar (Thread[#296,included builds,5,main]) started.
 
-> Task :sdk-transport-okhttp:jar
-Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/libs/sdk-transport-okhttp-0.0.1-alpha.1.jar
+> Task :sdk-transport-okhttp:jar UP-TO-DATE
 Caching disabled for task ':sdk-transport-okhttp:jar' because:
   Not worth caching
-Task ':sdk-transport-okhttp:jar' is not up-to-date because:
-  Output property 'archiveFile' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/libs/sdk-transport-okhttp-0.0.1-alpha.1.jar has been removed.
-file or directory '/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/classes/java/main', not found
-Resolve mutations for :sdk-transport-okhttp:compileTestKotlin (Thread[#245,Execution worker Thread 2,5,main]) started.
-:sdk-transport-okhttp:compileTestKotlin (Thread[#245,Execution worker Thread 2,5,main]) started.
+Skipping task ':sdk-transport-okhttp:jar' as it is up-to-date.
+Resolve mutations for :sdk-transport-okhttp:compileTestKotlin (Thread[#296,included builds,5,main]) started.
+:sdk-transport-okhttp:compileTestKotlin (Thread[#296,included builds,5,main]) started.
 
 > Task :sdk-transport-okhttp:compileTestKotlin
-Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/classes/kotlin/test
-Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileTestKotlin/classpath-snapshot
-Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileTestKotlin/cacheable
-Build cache key for task ':sdk-transport-okhttp:compileTestKotlin' is 73787bd93c1e18cb36aeba02fd2a69d9
+Build cache key for task ':sdk-transport-okhttp:compileTestKotlin' is 30abdab96a89e9470f99b3feb61e7bc1
 Task ':sdk-transport-okhttp:compileTestKotlin' is not up-to-date because:
-  Output property 'classpathSnapshotProperties.classpathSnapshotDir' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileTestKotlin/classpath-snapshot has been removed.
-  Output property 'classpathSnapshotProperties.classpathSnapshotDir' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r6/repo/sdk-transport-okhttp/build/kotlin/compileTestKotlin/classpath-snapshot/shrunk-classpath-snapshot.bin has been removed.
-  Output property 'destinationDirectory' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/classes/kotlin/test has been removed.
-  and more...
-The input changes require a full rebuild for incremental task ':sdk-transport-okhttp:compileTestKotlin'.
+  Input property 'sources' file /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/src/test/kotlin/org/dexpace/sdk/transport/okhttp/repro7/R7TargetProbeTest.kt has changed.
 file or directory '/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/src/test/java', not found
 file or directory '/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/src/test/java', not found
 file or directory '/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/src/test/java', not found
@@ -420,22 +395,23 @@ Script source files:
 Script file extensions: 
 Using Kotlin/JVM incremental compilation
 [KOTLIN] Kotlin compilation 'jdkHome' argument: /usr/lib/jvm/java-8-openjdk-amd64
-i: Options for KOTLIN DAEMON: IncrementalCompilationOptions(super=CompilationOptions(compilerMode=INCREMENTAL_COMPILER, targetPlatform=JVM, reportCategories=[0], reportSeverity=2, requestedCompilationResults=[0], kotlinScriptExtensions=[], generateCompilerRefIndex=false), sourceChanges=org.jetbrains.kotlin.buildtools.api.SourcesChanges$Unknown@24cd63bb, classpathChanges=NotAvailableDueToMissingClasspathSnapshot, workingDir=/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileTestKotlin/cacheable, multiModuleICSettings=null, icFeatures=IncrementalCompilationFeatures(usePreciseJavaTracking=true, withAbiSnapshot=false, preciseCompilationResultsBackup=true, keepIncrementalCompilationCachesInMemory=true, enableUnsafeIncrementalCompilationForMultiplatform=false, enableMonotonousIncrementalCompileSetExpansion=true), outputFiles=[/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/classes/kotlin/test, /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileTestKotlin/cacheable, /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileTestKotlin/local-state])
+i: Options for KOTLIN DAEMON: IncrementalCompilationOptions(super=CompilationOptions(compilerMode=INCREMENTAL_COMPILER, targetPlatform=JVM, reportCategories=[0], reportSeverity=2, requestedCompilationResults=[0], kotlinScriptExtensions=[], generateCompilerRefIndex=false), sourceChanges=org.jetbrains.kotlin.buildtools.api.SourcesChanges$Known@4251cbe2, classpathChanges=NoChanges, workingDir=/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileTestKotlin/cacheable, multiModuleICSettings=null, icFeatures=IncrementalCompilationFeatures(usePreciseJavaTracking=true, withAbiSnapshot=false, preciseCompilationResultsBackup=true, keepIncrementalCompilationCachesInMemory=true, enableUnsafeIncrementalCompilationForMultiplatform=false, enableMonotonousIncrementalCompileSetExpansion=true), outputFiles=[/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/classes/kotlin/test, /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileTestKotlin/cacheable, /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kotlin/compileTestKotlin/local-state])
 i: Finished executing kotlin compiler using DAEMON strategy
-Stored cache entry for task ':sdk-transport-okhttp:compileTestKotlin' with cache key 73787bd93c1e18cb36aeba02fd2a69d9
-Resolve mutations for :sdk-transport-okhttp:compileTestJava (Thread[#244,Execution worker,5,main]) started.
-:sdk-transport-okhttp:compileTestJava (Thread[#243,included builds,5,main]) started.
+Stored cache entry for task ':sdk-transport-okhttp:compileTestKotlin' with cache key 30abdab96a89e9470f99b3feb61e7bc1
+Resolve mutations for :sdk-transport-okhttp:compileTestJava (Thread[#296,included builds,5,main]) started.
+:sdk-transport-okhttp:compileTestJava (Thread[#296,included builds,5,main]) started.
 
 > Task :sdk-transport-okhttp:compileTestJava NO-SOURCE
 Skipping task ':sdk-transport-okhttp:compileTestJava' as it has no source files and no previous output files.
-Resolve mutations for :sdk-transport-okhttp:testClasses (Thread[#243,included builds,5,main]) started.
-:sdk-transport-okhttp:testClasses (Thread[#243,included builds,5,main]) started.
+Resolve mutations for :sdk-transport-okhttp:testClasses (Thread[#296,included builds,5,main]) started.
+:sdk-transport-okhttp:testClasses (Thread[#296,included builds,5,main]) started.
 
 > Task :sdk-transport-okhttp:testClasses UP-TO-DATE
 Skipping task ':sdk-transport-okhttp:testClasses' as it has no actions.
-Resolve mutations for :sdk-transport-okhttp:test (Thread[#245,Execution worker Thread 2,5,main]) started.
-:sdk-transport-okhttp:test (Thread[#243,included builds,5,main]) started.
-Gradle Test Executor 5 started executing tests.
+Resolve mutations for :sdk-transport-okhttp:test (Thread[#296,included builds,5,main]) started.
+:sdk-transport-okhttp:test (Thread[#296,included builds,5,main]) started.
+Gradle Test Executor 6 started executing tests.
+Gradle Test Executor 6 finished executing tests.
 
 > Task :sdk-transport-okhttp:test
 Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/test-results/test/binary
@@ -443,11 +419,33 @@ Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testi
 Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/test-results/test
 Deleting stale output file: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/reports/tests/test
 Custom actions are attached to task ':sdk-transport-okhttp:test'.
-Build cache key for task ':sdk-transport-okhttp:test' is 2575b6441531681606ae38eee6d2deee
+Build cache key for task ':sdk-transport-okhttp:test' is fda0a2e07c294f95a1e5f3baffb6b426
 Task ':sdk-transport-okhttp:test' is not up-to-date because:
   Task.upToDateWhen is false.
 file or directory '/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/classes/java/test', not found
-Starting process 'Gradle Test Executor 5'. Working directory: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp Command: /usr/lib/jvm/java-8-openjdk-amd64/bin/java -Djava.security.manager=worker.org.gradle.process.internal.worker.child.BootstrapSecurityManager -Dorg.gradle.internal.worker.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/tmp/test/work -javaagent:/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kover/kover-jvm-agent-0.9.8.jar=file:/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/tmp/test/kover-agent.args -Xmx512m -Dfile.encoding=UTF-8 -Duser.country=US -Duser.language=en -Duser.variant -ea -cp /root/.gradle/caches/9.5.0/workerMain/gradle-worker.jar worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 5'
-Successfully started process 'Gradle Test Executor 5'
+Starting process 'Gradle Test Executor 6'. Working directory: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp Command: /usr/lib/jvm/java-8-openjdk-amd64/bin/java -Djava.security.manager=worker.org.gradle.process.internal.worker.child.BootstrapSecurityManager -Dorg.gradle.internal.worker.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/tmp/test/work -javaagent:/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/kover/kover-jvm-agent-0.9.8.jar=file:/tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/tmp/test/kover-agent.args -Xmx512m -Dfile.encoding=UTF-8 -Duser.country=US -Duser.language=en -Duser.variant -ea -cp /root/.gradle/caches/9.5.0/workerMain/gradle-worker.jar worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 6'
+Successfully started process 'Gradle Test Executor 6'
 Picked up JAVA_TOOL_OPTIONS: 
 Picked up _JAVA_OPTIONS: 
+
+R7TargetProbeTest > recorded url and target for a dot-segment request line() STANDARD_OUT
+    PROBE-TARGET url=http://localhost:43025/v2 target=/v1/../v2 requestLine=GET /v1/../v2 HTTP/1.1
+Generating HTML test report...
+Finished generating test html results (0.004 secs) into: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/reports/tests/test
+Finished generating test XML results (0.0 secs) into: /tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/sdk-transport-okhttp/build/test-results/test
+Stored cache entry for task ':sdk-transport-okhttp:test' with cache key fda0a2e07c294f95a1e5f3baffb6b426
+Build 85918b2e-6a38-41ed-84f2-586e6487b24a is closed
+Build f7e45903-0dea-4cf9-8660-497b404bb624 is closed
+
+[Incubating] Problems report is available at: file:///tmp/claude-0/s/270675820248/scratchpad/probes/testing-r7/repo/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.5.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 3s
+23 actionable tasks: 2 executed, 21 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html
+exit 0
