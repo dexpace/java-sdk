@@ -1908,7 +1908,8 @@ and every behaviour break of §8.3 (`.claude/skills/java-sdk-changing-the-public
 **SD-94 — Tracker re-search** right before S1, with the terms of §12 and `created:>=2026-12-16`; each new issue joins
 this design with a decision or is named outside it with the reason. The issues this design files before S1 are filed
 first, so the re-search finds them: the lookalike-host and backslash leaks (M13, M15; SD-40), the tunnel 407 (M17;
-SD-31), the JDK client's `authenticator()` (M18; §1.4), RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2
+SD-31), a caller-set `Proxy-Authorization` inside a tunnel (M17; §1.4), the JDK client's `authenticator()` and the
+managed builder's `CONNECT` 407 (M18; §1.4), the no-authority URL `UrlRedactor` returns verbatim (M19; SD-70), RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2
 (SD-55), the deferred-features issue (SD-92) and, where it comes as an issue, SD-91's precondition; the issue ledger
 names each one's outcome.
 
@@ -3712,7 +3713,7 @@ new Appendix D lists the retired requirements. #338's rows are decided as SD-89 
 |---|---|---|
 | `docs/pipelines.md` "Async Dispatch" | `cancel(false)` does not interrupt the worker | every external completion of the future aborts the call (SD-27) |
 | `docs/pipelines.md` "Step Ordering and Dependencies" | no automatic dependency resolution or topological sorting | `requires` and Kahn ordering in `build()` (SD-35, SD-38) |
-| `docs/pipelines.md` "Why ordered stages, not nested decorators" (added by closed #77) | stages over nesting; the cost is the `next.copy()` re-drive contract | interceptors nest and `proceed` is re-callable; "exactly one" survives as runtime-owned slots; inspection moves to `describe()` |
+| `docs/pipelines.md` "Why ordered stages, not nested decorators" (written for closed #77) | stages over nesting; the cost is the `next.copy()` re-drive contract | interceptors nest and `proceed` is re-callable; "exactly one" survives as runtime-owned slots; inspection moves to `describe()` |
 | `docs/pipelines.md` "Retry" eligibility | a body-less POST is never re-sent | re-sent when it carries the idempotency header (SD-55) |
 | `docs/refs-comparison.md` "Pipeline / Middleware" | "No `chain.proceed(...)` looping" | re-callable `Chain.proceed` (#443) |
 | `docs/refs-comparison.md` "Where We Already Lead" #6 | eager-buffer-then-peek response logging | record as read (#448) |

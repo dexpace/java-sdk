@@ -89,7 +89,15 @@ named here:
   follows (M15): filed with their probes; **Closes**.
 - SD-31's OkHttp `proxyAuthenticator` answering an origin's 407 inside a tunnel (M17): filed with its probe;
   **Closes**.
-- §1.4's JDK client `authenticator()` behaviour (M18): filed; **Referenced**, left open.
+- §1.4's JDK client `authenticator()` behaviour, `Authorization` dropped on JDK 17 and 21 included (M18): filed;
+  **Referenced**, left open.
+- §1.4's JDK managed builder failing a tunnelling proxy's Basic 407 with a `NullPointerException` from
+  `ResponseAdapter.adapt` under the JDK's default `jdk.http.auth.tunneling.disabledSchemes` (M18): filed with its probe;
+  **Referenced**, left open.
+- §1.4's caller-set `Proxy-Authorization` that OkHttp sends to the origin inside a tunnel (M17): filed with its probe;
+  **Referenced**, left open.
+- `UrlRedactor` returning an `http` or `https` URL with no authority verbatim, userinfo OkHttp reads from its path
+  included, and the JDK transport quoting it (M19, SD-41, SD-70): filed with its probe; **Closes**.
 - SD-55's contradiction between RETRY-5 and RETRY-12 and RFC 9110 §9.2.2, filed against `docs/product-spec.md`:
   **Referenced**.
 - The deferred features: the approved design §13's list, `Monitor` async delivery (SD-72), the Reactor `Context` mapping
@@ -359,7 +367,7 @@ same input (the issue's own reproduction).
 | #283 | Sync retry with zero delay never checks the interrupt flag and keeps re-sending | fixed | **Closes** | SD-55 | `RetryTest`: zero delay, thread interrupted between attempts → no further send. At `a204323`: with `Retry-After: 0` the sync loop keeps sending from the interrupted thread | — |
 | #284 | Sync retry leaks the response when logging or sleep throws, and a throwing predicate drops the failure trail | fixed | **Closes** | SD-23, SD-55 | `RetryTest`: a `RetryDelay` returning `ChronoUnit.FOREVER.getDuration()` is clamped; a throwing predicate or delay closes the response (SD-23) and surfaces its exception with every earlier attempt's failure, the one it was judging included, as suppressed (SD-55, RETRY-34). At `a204323`: the sync step drops both | — |
 | #297 | An interrupt during FileRequestBody.writeTo surfaces as a retryable IOException | fixed | **Closes** | SD-29, SD-55 | §10.3's `FileRequestBody` interrupt row: `InterruptedIOException`, flag kept, one attempt. At `a204323`: the `ClosedByInterruptException` is classified retryable and, with a zero delay, the upload is sent again | — |
-| #230 | UrlRedactor leaks credentials when the URL's userinfo contains more than one '@' | fixed | **Closes** | SD-70 | `UrlRedactorTest`: `redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` keeps no secret. At `a204323`: the URL is returned verbatim (M19) | Fixed where `Logging`, every event payload and SD-29's messages carry URLs |
+| #230 | UrlRedactor leaks credentials when the URL's userinfo contains more than one '@' | fixed | **Closes** | SD-70 | `UrlRedactorTest`: `redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` keeps no secret and names `api.example`, with a query too (OBS-14); `redactUrlValue("//u:S3CR3T@h.example/x")`, the issue's second path, keeps no secret. At `a204323`: both are returned verbatim (M19) | Fixed where `Logging`, every event payload and SD-29's messages carry URLs |
 | #313 | UrlRedactor: a ';' separator gets past an allow-listed query parameter | fixed | **Closes** | SD-70 | `UrlRedactorTest`: an allow-listed `api-version=1;sig=S3CR3T` is redacted whole. At `a204323`: the secret is returned (M19) | As #230 |
 | #302 | HttpHeaderName.fromString interns header names without bound when logging is on | fixed | **Closes** | SD-64, SD-70 | `LoggingTest` at HEADERS: 1,000 responses each with a distinct header name leave `HttpHeaderName`'s intern map (read reflectively) the same size. At `a204323`: `InstrumentationEmitter.kt:224` interns every name | The new header comparisons never call `HttpHeaderName.fromString` per response header |
 | #312 | Instrumentation post-processing failures leak the span and the live response; sync double-records metrics | fixed | **Closes** | SD-62, §6.5 | `LoggingTest`: a failure escaping after the attempt span started (a transport failure, a body wrapper that throws) ends the span once with the error and closes every response; a throwing tracer propagates, as OBS-20 says, and leaves no response open. At `a204323`: a throw in the async step's post-processing (a meter, the body wrapping) leaves the span un-ended and the response unclosed | Its metrics half is moot: the code that records metrics goes with the steps whether SD-69 is confirmed or not (#545) |
@@ -393,7 +401,7 @@ Classed by whether the new suites carry each scenario the issue lists.
 | #335 | Transport spec clauses with no real test (native cancel, explicit Content-Type, 503 Retry-After, concurrency, JDK 21 close) | partly done | **Referenced** | §10.3, SD-105 | Carried: TRANSPORT-7 at the wire, TRANSPORT-10, TRANSPORT-26, OkHttp's derived retry setting | TRANSPORT-8's OkHttp-internal cancel, the concurrency clauses, TRANSPORT-16 on JDK 21 (#242), TRANSPORT-18's writer-side failure and #274's 503 stay |
 | #484 | Instrumentation steps: no test asserts the redacted url.full or the forwarded query allow-list | done | **Closes** | SD-62, SD-70 | `LoggingTest` on both drivers asserts the exact redacted `url.full` on both events and a non-default `allowedQueryParamNames` reaching the `Location` header; #484's plant (log `request.url.toString()`) fails it | — |
 | #514 | auth: test every credential carrier through every path that re-aims a request | done | **Closes** | §10.5 | §10.5's security suite, whose carrier list is checked against the tree | — |
-| #515 | UrlRedactor: test with a secret in every URL component and spelling | done | **Closes** | SD-70 | `UrlRedactorTest`'s generated spellings, the sentinel in every slot (OBS-11…16); `redactUrlValue("wss://u:S3CR3T@h/x")` keeps no secret. At `a204323`: it returns the secret (M19) | — |
+| #515 | UrlRedactor: test with a secret in every URL component and spelling | done | **Closes** | SD-70 | `UrlRedactorTest`'s generated spellings, the sentinel in every slot (OBS-11…16), its schemes also covering an `http(s)` URL with no authority (`https:/u:S3CR3T@h/x`); `redactUrlValue("wss://u:S3CR3T@h/x")` keeps no secret. At `a204323`: it returns the secret, as for the no-authority spelling (M19) | The issue's scheme list gains the no-authority spelling (SD-70) |
 
 ### 13.7 Left open on a symbol or mechanism the pull request touches
 
@@ -579,7 +587,7 @@ searches found that records none.
 | #47 | Redact secrets in KeyCredential and NamedKeyCredential toString() | followed | **Closed already** | SD-57, SD-101 | `AuthTest`'s `toString` rows | No credential type or authenticator prints a secret |
 | #48 | Add a checkRequired(name, value) builder helper | followed | **Closed already** | SD-99 | — | Builders keep `checkRequired`, now in the internal tier |
 | #63 | Generate per-operation auth descriptors with a precedence ladder | reversed | **Closed already** | SD-60 | — | The descriptor ladder is deleted if SD-60 is confirmed; the PR body says why |
-| #77 | Document why the HTTP pipeline uses ordered stages rather than nested client decorators | reversed | **Closed already** | §9.3 | — | The approved design replaces ordered stages; §9.3 rewrites the section #77 added |
+| #77 | Document why the HTTP pipeline uses ordered stages rather than nested client decorators | reversed | **Closed already** | §9.3 | — | The approved design replaces ordered stages; §9.3 rewrites the section written for #77 (pull request #86) |
 | #122 | Decide whether executeAsync should catch Exception or RuntimeException for adaptation failures | followed | **Closed already** | §10.3 | §10.3's synchronous-failure row | `executeAsync` keeps routing adaptation failures through its stage, `execute` throws them |
 | #150 | feat: add per-phase timeout value type to sdk-core (pull request, closed unmerged) | followed | **Closed already** | SD-16 | — | Per-phase timeouts stay on the transport builders (#41) |
 
