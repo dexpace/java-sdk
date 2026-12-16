@@ -84,7 +84,7 @@ it; "blocked" means the remainder waits on the open decision or issue named, so 
 | #448 | deleting the opt-in read-ahead, which the approved design §7.3 keeps: declined |
 | #453 | deleting `BufferedSource.slice` (IO-20…24, IO-38) and `IoProvider.underlying`: blocked on #474 (SD-106); `BodyPublishers.ofFile` for whole files: not adopted, recorded on the issue |
 | #455 | publishing the transport conformance suite as an artifact: blocked on #457, as the kit is (SD-105) |
-| #459 | deleting `sdk-async-netty`, which the approved design §10.1 keeps: declined |
+| #459 | deleting `sdk-async-netty`, which the approved design §10.1 keeps, and adding a `Paginator<T>.asFlow()`, which its adapter list lacks: declined |
 | #460 | closes if SD-60 is confirmed; otherwise the descriptor ladder's deletion |
 | #463 | a public `CachingTokenCredential`: declined (SD-57 keeps one cache, in the authenticator); client-credentials: moved to #214, closed #32 having put OAuth token exchange outside `sdk-core` |
 | #464 | deleting the `ChallengeHandler`/Digest family and `ProxyOptions.challengeHandler`: blocked on the maintainer's open decision (#552 §2) |
@@ -100,7 +100,7 @@ They are treated in the classes below; the issue ledger holds the row for each (
 |---|---|---|
 | Bugs moot by deletion | `Closes #N`: the defective code is gone at the head; the PR body names the deleted symbol, and #234, #238 and #259 have regression tests on the code that replaces theirs (§10.5; #259's: `Sender`'s default `sendAsync` on a direct executor leaves an interrupted caller's flag set, SD-14) | #219, #234, #238, #252, #259, #265, #279, #281, #285, #316, #318, #320, #325, #487 (SD-104's watchdog, the one thread the PR adds, sets its context class loader as #487 asks); #292 only if SD-60 is confirmed; #263 (the code recording the metric goes with the steps whether or not SD-69 is confirmed, #545); #294 (SD-61) |
 | Other issues moot by deletion | Closed after merge as not planned, each comment naming the deleted symbol, as #552 §3 closed its moot issues (SD-92) | #225, #371 (SD-102 deletes `TraceIdType`), #488; #356, #360 only if SD-60 is confirmed; and the bug #317, whose `RetryRecovery` is deleted while SD-26 keeps the stage retry's rule it asks to reverse (a rejected backoff fails the call), the comment recording that decision |
-| Enhancement met in substance | Closed after merge by a comment recording the declined parts (SD-92) | #27: per-call options are `RequestOptions` (SD-16, SD-17); a per-call credential is declined (SD-57 keeps credentials out of options) and its "transport SPI unchanged" is superseded by SPI v2 |
+| Enhancement met in substance | Closed after merge by a comment recording the declined parts (SD-92) | #27: per-call options are `RequestOptions` (SD-16, SD-17); a per-call credential is declined (SD-57 keeps credentials out of options), and so is a per-call response-validation switch (`ThrowOnHttpError` is installed per pipeline; a derived pipeline gives a call another policy), and its "transport SPI unchanged" is superseded by SPI v2 |
 | Defects in mechanisms the PR rewrites | Constraints the new code must meet; each has a proving test in §10.5 or the issue ledger and closes with the PR | #107, #108, #230, #236, #237, #239, #243, #244, #245, #246, #248, #249, #254, #257, #258, #260, #262, #266, #268, #270, #271, #276, #282, #283, #284, #297, #302, #312, #313, #314, #397, #477 |
 | Fixed by the #552 work of §4.15 | Closed with the decision that fixes each, its test in that decision | #221 (SD-104), #264 (SD-102), #291 (SD-98), #376 (SD-102), #390 and #392 (SD-105), #418 (SD-100), #476 (SD-107) |
 | Unaffected or deliberately left | Left open; the PR body names, with the reason, the ones a reader might expect closed (the issue ledger's **Referenced**) and not the others (its **Untouched**) | #255 (`throwOnError` not rewritten), #274 (OkHttp's 503 follow-up: no client setting controls it, SD-31), #305, #322, #338 (only its rows in rewritten sections are settled), #505 (SD-87), the rest of the issue ledger's section 13.7, and the remaining build, serde, I/O, codegen and Digest issues |
@@ -132,8 +132,8 @@ and #428 among them).
 | Reactor `Context` → thread-local mapping | Needs a key mapping the SDK cannot know (SD-82) | `ReactorAdapters` KDoc; the deferred-features issue (SD-92) |
 | Body-borne secrets added by third-party handlers, and a caller's body re-sent on a method-preserving redirect the caller allowed (REDIR-3/4) | The secret check covers headers, query parameters and userinfo (SD-41); the side pipeline re-sends no body to an untrusted origin (SD-52) | `HttpPipeline.Builder.secretHeader` and `Redirect.Builder.allowedMethods` KDoc |
 | Code a BYO client runs beneath the secret check: OkHttp interceptors, a JDK client's `authenticator()` | The caller's own code, kept; OkHttp's origin `authenticator` is turned off, and its `proxyAuthenticator` answers only the proxy (SD-31) | `OkHttpTransport.create` and `JdkHttpTransport.create` KDoc |
-| What the JDK client does when it has an `authenticator()`, the managed builder's proxy-credential one included (M18): a 401 with a Basic challenge it leaves unanswered fails as a `NetworkException` instead of reaching the Auth slot, and on JDK 17 and 21 (17.0.21 and 21.0.13; 11.0.33 sends it) it drops the request's own `Authorization`, so Auth's header credentials never reach the server; and, under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`, the managed builder sends no Basic credentials on a `CONNECT`, and the proxy's 407 fails the call with a `NullPointerException` from `ResponseAdapter.adapt` (a null body) | No client setting turns the first two off; the fix (proxy credentials without a `java.net.Authenticator`) is its own design, and the third is the response adapter's (it reads that null body as non-null), an adjacent defect that SD-104's rewrite of the same read leaves as it is. Each pre-existing at `a204323` and unfiled; filed with M18's probe before S1 (SD-94), and §10.3 pins the first two on JDK 11 and 21 so a JDK change shows (no task runs JDK 17) | `JdkHttpTransport.create` and `Builder.proxy` KDoc, PR body |
-| A `Proxy-Authorization` header the caller sets on an `https` request through an HTTP proxy (M17) | The caller's header, not the proxy configuration TRANSPORT-30 governs: OkHttp sends it inside the tunnel to the origin, a trusted one keeping it (TRUST-4), while the JDK client never sends it to the origin; moving it to the `CONNECT` is not something an OkHttp request can ask for. Pre-existing at `a204323`; reported with M17's probe before S1 as a draft security advisory (SD-94), and §10.3 pins it on both transports | `OkHttpTransport` KDoc (proxy credentials go in `ProxyOptions` or the client's `proxyAuthenticator`); its advisory, not the PR body (SD-92) |
+| What the JDK client does when it has an `authenticator()`, the managed builder's proxy-credential one included (M18): a 401 with a Basic challenge it leaves unanswered fails as a `NetworkException` instead of reaching the Auth slot, and on JDK 17 and 21 (17.0.21 and 21.0.13; 11.0.33 sends it) it drops the request's own `Authorization`, so Auth's header credentials never reach the server; and, under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`, the managed builder sends no Basic credentials on a `CONNECT`, so a proxy demanding them answers 407, which reaches the caller as a response (SD-31) | No client setting turns the first two off, and the fix (proxy credentials without a `java.net.Authenticator`) is its own design; the third is the JVM's process-wide setting, which the application owns. Each pre-existing at `a204323` and unfiled; filed with M18's probe before S1 (SD-94), and §10.3 pins the first two on JDK 11 and 21 so a JDK change shows (no task runs JDK 17) | `JdkHttpTransport.create` and `Builder.proxy` KDoc, PR body |
+| A `Proxy-Authorization` header the caller sets to authenticate an OkHttp tunnel (M17) | OkHttp builds the `CONNECT` from the route, so no request header reaches it (the JDK client puts the caller's there); the transport removes the header from every request it does not send to a proxy, so it reaches no origin on either transport (SD-31), and §10.3 pins both | `OkHttpTransport` KDoc (proxy credentials go in `ProxyOptions` or the client's `proxyAuthenticator`) |
 | `Request`, `Response` and `Headers` `toString` printing header values (#303) | Those classes are not rewritten here; the types this PR adds print no header or query value (SD-57, SD-75), and `AuthorizationHeader`'s `toString`, which SD-101 writes by hand, redacts its value | #303 stays open, PR body |
 
 ---
@@ -218,8 +218,8 @@ base: 94.96 % (`./gradlew koverXmlReport`, LINE counter of the root report).
 | M14 | Allocation per call (B/op) with a fake transport returning a pre-built `Response`, escape analysis off, identical on JDK 11.0.33 and 21.0.13 but where noted. At `a204323`: bare 0, `HttpPipeline.of` 0, with a 30 s `timeout` 0, one `HttpStep` 48, redirect + retry 616 (JDK 11) / 624 (JDK 21), `toAsync(Runnable::run)` 112. Prototypes of the new sync path, one hook / redirect + retry: as §6.2 first described it (a frame per stage, a per-call `ReentrantLock` and region list, origin strings) 896 / 952; the same frames over the budgeted per-call state 416 / 472; as §6.2.3 budgets it 160 / 272. With escape analysis on: base 48 / 576 (JDK 11) and 48 / 552 (JDK 21); budgeted 48 / 272 (JDK 11) and 160 / 272 (JDK 21); a `Response` built per call measured 240 B (JDK 11) where M7's benchmark class measured 200 B | §B.11 |
 | M15 | Authorities two parsers split differently. `URL(URL("https://api.example/v1/items?page=1"), "https://evil.example\\@api.example/v1/items?page=2")` reads host `api.example`, userinfo `evil.example\` on JDK 8u514, 11.0.33 and 17.0.21 (21.0.13 throws `MalformedURLException: Illegal character found in user-info: '\'`), while OkHttp 5.0.0's `HttpUrl.get` of its `toExternalForm()` reads host `evil.example` and `URI` rejects it. At `a204323` on JDK 11.0.33, a `Paginator` over `KeyCredentialAuthStep` (`X-Api-Key`) and a BYO `OkHttpTransport`, page 1 on HTTPS server A linking `rel="next"` to `https://127.0.0.1:<B>\@localhost:<A>/p2`, whose `URL` host and port are A's: server B received the page request with `X-Api-Key: secret-key`; through the JDK transport the walk failed with `URISyntaxException`. A two-`@` authority (`https://bob@corp.example:S3CR3T@api.example/p`, resolved through `URI.resolve`): `URI.userInfo`, `URL.userInfo` null, `URL.host` empty, OkHttp's host `api.example` and password `S3CR3T` (JDK 8u514, 21.0.13). `URI.resolve` of `https:evil.example/p` gives a `URL` with an empty host and no authority, which OkHttp sends to `evil.example`, so two such URLs compare equal by (scheme, host, port). SD-40's rule as written, applied to 65 hostile spellings (backslashes, `%40`, one and two `@`, IPv6 literals with and without a zone id, upper-case schemes, explicit default ports, `http://host:443`, trailing dots, an empty port, sub-delimiters, non-ASCII letters and whitespace in the host, no authority) resolved against six trust roots: on JDK 8u514, 11.0.33, 17.0.21 and 21.0.13, every spelling it judged same-origin as a root reached that root's scheme, host and port through OkHttp and `java.net.URI`, or was refused by them; `a204323`'s `CrossOriginRedirectMarker` comparison judged five same-origin that OkHttp sends to `evil.example`, each a `\` spelling (none on 21.0.13) | §B.13 |
 | M16 | Exception messages quoting the request URL, at `a204323` on JDK 11.0.33 and 21.0.13: the JDK transport throws `URISyntaxException: Illegal character in query at index 30: https://localhost:1/search?q=a b&api_key=planted` for a URL `java.net.URL` accepts, and `IllegalArgumentException: unsupported URI https://ıbm.example/x?api_key=planted` (likewise for a two-`@` authority), whole query included; OkHttp's failures for the same inputs quote only a host (`Invalid URL host: "exa mple.com"`) or a port (`Invalid URL port: "99999"`) or name none | §B.14 |
-| M17 | OkHttp 5.0.0's `RetryAndFollowUpInterceptor.followUpRequest` hands every 407 on a route through an HTTP proxy to `proxyAuthenticator`, an origin's 407 inside an HTTPS tunnel included. At `a204323` on JDK 11.0.33, 17.0.21 and 21.0.13, `OkHttpTransport.builder().proxy(ProxyOptions(HTTP, …, "proxy-user", "proxy-password"))` through a `mockwebserver3` proxy whose origin answers 407 inside the TLS tunnel: the origin's second request carried `Proxy-Authorization: Basic` with the proxy credentials. An authenticator answering only a 407 to a `CONNECT` or on a route with `requiresTunnel()` false sent them on the `CONNECT` alone and returned the origin's 407. The JDK transport's `ProxyAuthenticator` put none on the origin's re-sent request: a JDK client asks its authenticator about that 407 as `RequestorType.PROXY` with the proxy's host and port, then re-sends once inside the tunnel without `Proxy-Authorization` and returns the re-sent request's 200, with the JDK's default `jdk.http.auth.tunneling.disabledSchemes` and with it cleared; a POST with a 13-byte one-shot `InputStream` body reached the origin twice, whole each time (11.0.33, 17.0.21, 21.0.13). A caller-set `Proxy-Authorization` on the request, no proxy credentials configured: OkHttp (managed and BYO) sent it on the in-tunnel request and not on the `CONNECT`; the JDK client (managed and BYO) sent it on the `CONNECT` with that property cleared and on neither under its default `Basic` | §B.15 |
-| M18 | A JDK client's `authenticator()`, JDK 11.0.33, 17.0.21 and 21.0.13: one answering every request, given a host's 401 with `WWW-Authenticate: Basic`, makes the client re-send to that host with `Authorization: Basic` and return the 200 (the SDK sees one exchange); one answering only `RequestorType.PROXY` makes the same 401 fail with `IOException: No credentials provided` (a `NetworkException` at `a204323`). On 17.0.21 and 21.0.13 a client with any authenticator, the managed `JdkHttpTransport.builder().proxy(…)` with proxy credentials included, sends no `Authorization` header although the request carries one (11.0.33 sends it). That managed builder, under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`, against an HTTPS-tunnelling proxy answering the `CONNECT` with 407 `Proxy-Authenticate: Basic`: no credentials sent, and the call failed with `NullPointerException: body(...) must not be null` at `ResponseAdapter.adapt(ResponseAdapter.kt:65)` (11.0.33, 17.0.21, 21.0.13; with the property cleared the `CONNECT` is re-sent with the credentials and the call succeeds) | §B.16 |
+| M17 | OkHttp 5.0.0's `RetryAndFollowUpInterceptor.followUpRequest` hands every 407 on a route through an HTTP proxy to `proxyAuthenticator`, an origin's 407 inside an HTTPS tunnel included. At `a204323` on JDK 11.0.33, 17.0.21 and 21.0.13, `OkHttpTransport.builder().proxy(ProxyOptions(HTTP, …, "proxy-user", "proxy-password"))` through a `mockwebserver3` proxy whose origin answers 407 inside the TLS tunnel: the origin's second request carried `Proxy-Authorization: Basic` with the proxy credentials. An authenticator answering only a 407 to a `CONNECT` or on a route with `requiresTunnel()` false sent them on the `CONNECT` alone and returned the origin's 407. The JDK transport's `ProxyAuthenticator` put none on the origin's re-sent request: a JDK client asks its authenticator about that 407 as `RequestorType.PROXY` with the proxy's host and port, then re-sends once inside the tunnel without `Proxy-Authorization` and returns the re-sent request's 200, with the JDK's default `jdk.http.auth.tunneling.disabledSchemes` and with it cleared; a POST with a 13-byte one-shot `InputStream` body reached the origin twice, whole each time (11.0.33, 17.0.21, 21.0.13). A caller-set `Proxy-Authorization` on the request, no proxy credentials configured: OkHttp (managed and BYO) sent it on the in-tunnel request and not on the `CONNECT`; the JDK client (managed and BYO) sent it on the `CONNECT` with that property cleared and on neither under its default `Basic`. A caller-set `Proxy-Authorization: Bearer …` on each route (11.0.33 and 21.0.13, both settings): OkHttp, managed and BYO, sent it to the origin on a direct `http` and `https` request and inside the tunnel, and to a plain HTTP proxy; the JDK client, managed and BYO, sent it to no origin, and on the `CONNECT` and to the plain proxy; a BYO OkHttp client whose last network interceptor removes it unless the connection's route is an HTTP proxy without a tunnel sent it to no origin and still to the plain proxy | §B.15 |
+| M18 | A JDK client's `authenticator()`, JDK 11.0.33, 17.0.21 and 21.0.13: one answering every request, given a host's 401 with `WWW-Authenticate: Basic`, makes the client re-send to that host with `Authorization: Basic` and return the 200 (the SDK sees one exchange); one answering only `RequestorType.PROXY` makes the same 401 fail with `IOException: No credentials provided` (a `NetworkException` at `a204323`). On 17.0.21 and 21.0.13 a client with any authenticator, the managed `JdkHttpTransport.builder().proxy(…)` with proxy credentials included, sends no `Authorization` header although the request carries one (11.0.33 sends it). That managed builder, under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`, against an HTTPS-tunnelling proxy answering the `CONNECT` with 407 `Proxy-Authenticate: Basic`: no credentials sent, and the call failed with `NullPointerException: body(...) must not be null` at `ResponseAdapter.adapt(ResponseAdapter.kt:65)` (11.0.33, 17.0.21, 21.0.13; with the property cleared the `CONNECT` is re-sent with the credentials and the call succeeds). The same exception follows every `CONNECT` 407 the client does not answer, under either setting, the managed builder without credentials and a BYO client without an authenticator included (11.0.33, 21.0.13): `java.net.http` itself returns that 407 with `body()` null and `Proxy-Authenticate` kept, while OkHttp's managed builder, with or without credentials, fails it with `NetworkException: Failed to authenticate with proxy`; a plain HTTP proxy's 407 reaches both transports as a response with a body | §B.16 |
 | M19 | `UrlRedactor` at `a204323` (JDK 8u514 and 21.0.13) returns the planted secret for `redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` (#230), `…?api-version=1;sig=S3CR3T` (#313) and `redactUrlValue("wss://u:S3CR3T@h/x")` (#515), and so it does for `redactUrlValue("//u:S3CR3T@h.example/x")` (#230's second path) and for `redact(URL("https:/u:S3CR3T@h.example/x"))`, a URL with no authority (likewise `https:u:…` and `https:///u:…`) whose `toExternalForm()` OkHttp 5.0.0 reads as user `u`, password `S3CR3T`, host `h.example`; sent as `http:/u:S3CR3T@localhost:<port>/p`, OkHttp reached the server with no `S3CR3T` on the wire and the JDK transport threw `IllegalArgumentException: unsupported URI http:/u:S3CR3T@localhost:…` (11.0.33, 21.0.13); a bare `?S3CR3T` and `#S3CR3T` are kept, as OBS-12 and OBS-13 have it | §B.17 |
 | M20 | With escape analysis off, C2's string-concatenation optimisation still removes allocations, so the count moves with what C2 has compiled when measurement starts: at `a204323`, redirect + retry measured 624 B after 3 × 1 s of warm-up and 627 B and 652 B in two runs after 1 × 200 ms (JDK 21.0.13). With `-XX:-OptimizeStringConcat` added it measured 680 B (JDK 11.0.33: 672 B) after either warm-up, the other base scenarios as M14, a `Response` built per call 296 B (JDK 11.0.33: 272 B), and 15 benchmarks (§B.11's base scenarios and budgeted prototype, and §B.18's six prototypes) agreed within 0.01 B between 1 × 200 ms of warm-up with 2 × 200 ms of measurement and 3 × 1 s of each, which took 15.7 s and 96.7 s for the 15 on one launcher | §B.18 |
 | M22 | Under M20's flags (JDK 11.0.33 and 21.0.13 alike but where noted), §6.2.3's budgeted prototype with a `Call` holding every field §5.2 names, the suspended leaf and the fork owner (SD-51) included, its hook field swapped by compare-and-set (empty, one hook, a copy-on-write array, a shared marker) and its region field entered and left by compare-and-set, over a transport stage that calls `checkBeforeSend`, reads `remaining()` and registers one `onAbort` hook per attempt, as both reference transports do: one hook 176 B, redirect + retry 288 B, and the gate's `async` (the empty pipeline's `sendAsync` on a direct executor, the `CallFuture` also the coroutine's completion, driver and first task, and the MDC propagator capturing nothing) 200 B; a transport registering a second `onAbort` hook per attempt, 200 B and 312 B; the hooks in a list created at the first hook, 256 B; the delivered response rebuilt around a wrapping body that carries the abort handle, 608 B (576 B on JDK 11) for one hook; fast path 1 with SD-40's authority scan, 0 B, as the bare transport. An exact count by class (JDK 21.0.13, Epsilon GC, class histograms 1,000,000 calls apart): `Call` 104 B, the shell's continuation 40 B, the sync driver 16 B and the coroutine start's wrapper 16 B, summing to JMH's 176 B; with a second hook, a `Runnable[]` of 24 B more. JMH's JFR profiler, given the same call with a `Call` lacking the last two fields (168 B by both counts), put 140 B of it on the continuation and 17 B on the 96 B `Call` | §B.18 |
@@ -582,18 +582,18 @@ values checked with `type.cast` on read. *Rejected:* name equality (two plugins 
 
 **SD-18 — Two fast paths for `send`.** `build()` decides whether a pipeline may take them (no handlers, no slots, no
 call span); each call then picks one by its merged options and the sinks. (1) No event sink and no `timeout` or
-`attemptTimeout`: `send` calls `transport.execute(request, Call.NONE)`. (2) A timeout or a sink: `send` creates a real
-`Call`, checks the deadline before sending, raises the call and attempt events, and calls
+`attemptTimeout`: `send` calls `transport.execute(request, Call.NONE)`, then SD-33's interrupt check. (2) A timeout or a
+sink: `send` creates a real `Call`, checks the deadline before sending, raises the call and attempt events, and calls
 `transport.execute(request, call)` directly, without an engine coroutine. Fast path 2 runs the call's start and finish
-through the same internal functions the engine's `runCall` and transport stage call (the before-send deadline check,
-the four call and attempt events with their payloads and outcome, the classification of a failure, closing on exit),
-so the two cannot differ (approved design anti-goal 5); `EventsTest` and the deadline rows of `EngineTest` run each
-case on a pipeline with and without a slot and expect the same events and exceptions. Both apply only when the call's
-trust root is the request's own origin (not under `asTransport()`, a paginator anchor or a side call, SD-44/45/52)
-and that request has one (SD-40: a URL whose authority falls outside RFC 3986's has none), which makes the skipped
-secret check a no-op. `sendAsync` takes neither: its future must be able to abort the call, so
-it always runs the engine. *Evidence:* approved design §10.2 rule 1; M8, M14 (`timeout` at base allocates nothing, so
-the engine's `Call`, driver and shell frame would spend the margin before the transport's `Duration`).
+through the same internal functions the engine's `runCall` and transport stage call (the before-send deadline check, the
+four call and attempt events with their payloads and outcome, the classification of a failure, closing on exit), so the
+two cannot differ (approved design anti-goal 5); `EventsTest` and the deadline rows of `EngineTest` run each case on a
+pipeline with and without a slot and expect the same events and exceptions. Both apply only when the call's trust root
+is the request's own origin (not under `asTransport()`, a paginator anchor or a side call, SD-44/45/52) and that request
+has one (SD-40: a URL whose authority falls outside RFC 3986's has none), which makes the skipped secret check a no-op.
+`sendAsync` takes neither: its future must be able to abort the call, so it always runs the engine. *Evidence:* approved
+design §10.2 rule 1; M8, M14 (`timeout` at base allocates nothing, so the engine's `Call`, driver and shell frame would
+spend the margin before the transport's `Duration`).
 
 **SD-19 — `Call`.** A final class with an internal constructor; members as compiled in §6.1. `id` is a process-unique
 `Long` from one `AtomicLong`, never derived from trace or span ids; `Call.NONE` has id 0. `Call.NONE`: not cancelled,
@@ -879,11 +879,10 @@ headers, so body reads keep OkHttp's read timeout. When `exit()` reports that `t
 returned, the response is closed and the attempt fails as a timeout (SD-29), since the cancelled `okCall` would fail
 the caller's body read. OkHttp's sockets ignore a thread interrupt, so a sync caller's interrupt reaches nothing while
 `execute()` waits (probed on OkHttp 5.0.0 with JDK 11.0.33 and 21.0.13: a thread interrupted 300 ms into an
-`execute()` whose server held its headers 3 s got the 200 at about 3.1 s, its flag still set). So when `execute()`
-returns while the calling thread's interrupt flag is set, the transport closes the response and throws
-`InterruptedIOException` with the flag kept, the outcome `TransportFailures.classify` gives a failure on an interrupted
-thread (SD-29); the interrupt aborts the exchange only then, or when a bound ends it first (the watchdog, OkHttp's read
-timeout), while a cancel from another thread (`onAbort`) aborts it at once (M4). The `OkHttpTransport` KDoc says so.
+`execute()` whose server held its headers 3 s got the 200 at about 3.1 s, its flag still set). So the interrupt
+aborts the exchange only when `execute()` returns, where SD-33's check closes the response and fails the attempt, or
+when a bound ends it first (the watchdog, OkHttp's read timeout), while a cancel from another thread (`onAbort`)
+aborts it at once (M4). The `OkHttpTransport` KDoc says so.
 The managed builder keeps its native connect, read, write and call
 timeouts (user settings; the call timeout spans the body by OkHttp's contract). Import aliases resolve `okhttp3.Call`
 and `okhttp3.Authenticator`. *Rejected:* `okCall.timeout()` (cuts the body, M1); an SDK timer thread (SEAM-18);
@@ -932,9 +931,15 @@ challenges, untrusted redirect targets included, beneath the secret check, so it
 instead of reaching the Auth slot; and on JDK 17 and 21 (17.0.21 and 21.0.13 measured; 11.0.33 sends it) a client
 with any authenticator drops the request's own `Authorization` header, Auth's included. The last two
 hold for the managed builder with proxy credentials too, which installs one; they are left open (§1.4). So is a third
-behaviour of that builder: under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic` the client sends
-no Basic credentials on a `CONNECT`, and the proxy's 407 there comes back with a null body, which the transport's
-`ResponseAdapter.adapt` turns into a `NullPointerException` at `a204323` (M18; filed before S1). A BYO OkHttp
+behaviour of that builder, the JVM's process-wide setting: under the JDK's default
+`jdk.http.auth.tunneling.disabledSchemes=Basic` it sends no Basic credentials on a `CONNECT`. A 407 the client does
+not answer on a `CONNECT` (that case, the managed builder without credentials, and a BYO client without an
+authenticator, under either setting) comes back with a null body, which `ResponseAdapter.adapt` turns into a
+`NullPointerException` at `a204323` (M18). Every reader of `HttpResponse.body()` in the transport (the response
+adapter, and SD-32's abort hook and late-response close) takes a null body as an empty one, so the proxy's 407 reaches
+the SDK as a response, its `Proxy-Authenticate` kept; OkHttp fails the same input with its own `IOException` ("Failed
+to authenticate with proxy"), a `NetworkException`, which no client setting changes (M18), and §10.3 pins both. Filed
+with M18's probe before S1, it closes with this PR. A BYO OkHttp
 client's interceptors run beneath the secret check on every request the pipeline sends; they are the caller's code,
 kept, and the KDoc says so (§1.4). OkHttp's 503 + `Retry-After: 0` re-send (#274) is not controlled by any client
 setting (M5) and is left open, documented in the transport's KDoc. Neither is the JDK client's own re-send
@@ -947,8 +952,11 @@ bypasses the Redirect slot and the secret check, so a custom-header key reaches 
 (impossible); rejecting a JDK client with an `authenticator()` (it is also the client's proxy authenticator, the
 managed builder offers no `SSLContext` a caller may need beside one, and the managed builder's own authenticator shows
 the same JDK behaviours, so rejecting would not remove them from the module); a `proxyAuthenticator` that answers every
-407 (the origin behind a tunnel reads the proxy credentials, M17). *Evidence:* M5; M17; M18; `OkHttpTransport.kt:373`;
-TRANSPORT-30; anti-goal 1.
+407 (the origin behind a tunnel reads the proxy credentials, M17); removing `Proxy-Authorization` from every `https`
+request in the request adapter (a direct `http` request still carries it to the origin: only the connection's route
+says whether a proxy reads it); failing the JDK's null-body 407 as a `NetworkException`, OkHttp's outcome (the proxy's
+status and challenge are lost, and Retry re-sends a request the proxy refuses). *Evidence:* M5; M17; M18;
+`OkHttpTransport.kt:373`; TRANSPORT-30; anti-goal 1.
 
 **SD-32 — JDK transport.** Implements both members, both over `client.sendAsync`, with the request timeout = min(
 `remaining()`, `responseTimeout`), rounded up to 1 ms, never zero or negative (TRANSPORT-6). `executeAsync`: the
@@ -986,10 +994,17 @@ cancel made it fail with "Broken pipe" (the response closed); on 21.0.13 the int
 released it.
 
 **SD-33 — Which transport member the engine calls.** The engine awaits `executeAsync` whenever it returns non-null, in
-sync and async mode alike (a sync caller parks); otherwise it calls `execute` inside a blocking region. `describe()`
-reports "transport non-blocking" when the transport class's `executeAsync(Request, Call)` is declared by a class other
-than `HttpTransport` (`getMethod(…).declaringClass`, computed once at `build()`; `sdk-core.pro` keeps `HttpTransport`'s
-member names). *Rejected:* a new SPI flag (could disagree with what `executeAsync` returns).
+sync and async mode alike (a sync caller parks); otherwise it calls `execute` inside a blocking region, and when
+`execute` returns a response on a thread whose interrupt flag is set, it closes the response and fails the attempt
+with `InterruptedIOException`, the flag kept, as SD-29 classifies a failure on an interrupted thread. The check sits in
+the transport stage fast path 2 shares (SD-18), and fast path 1 makes it after its bare call (a flag read, no
+allocation): a native call that ignores interrupts, as OkHttp's does (SD-30), returns normally after the caller's
+interrupt, so PIPE-59 holds for every blocking transport, a third-party one included, only where every transport's
+return passes. `describe()` reports "transport non-blocking" when the transport class's `executeAsync(Request, Call)`
+is declared by a class other than `HttpTransport` (`getMethod(…).declaringClass`, computed once at `build()`;
+`sdk-core.pro` keeps `HttpTransport`'s member names). *Rejected:* a new SPI flag (could disagree with what
+`executeAsync` returns); the interrupt check in each transport (a third-party transport that ignores interrupts would
+deliver the response to an interrupted caller).
 
 **SD-34 — Transport conformance.** `HttpTransportContract` (JUnit 5 abstract class, `mockwebserver3`) in
 `sdk-plugin-testing`; both transports' test suites extend it. Its cases are listed in §10.3.
@@ -1172,7 +1187,7 @@ transports, stated where their authors read it. *Evidence:* §3 row 15.
 **SD-46 — Redirect and the secret check split credential hygiene.** Redirect keeps REDIR-7 (strips `Authorization` on
 every hop; Auth re-applies per hop) and REDIR-10 (same-origin keeps `Cookie`). REDIR-9's cross-origin stripping of
 `Cookie` and `Proxy-Authorization` moves to the secret check, so a `trustOrigin` host keeps them (a behaviour change
-listed under Breaking). *Evidence:* the spec contradiction XCUT-17 (seed origin vs trusted set) is resolved by judging
+listed under Breaking; on the wire `Proxy-Authorization` still reaches only a proxy, SD-31). *Evidence:* the spec contradiction XCUT-17 (seed origin vs trusted set) is resolved by judging
 against the trusted set.
 
 ### 4.9 Context, waits, fork, side requests
@@ -1855,8 +1870,6 @@ with no authority). The maintainer resolves each by the route the implementation
 first, it is published before this design reaches `main`, and this pull request carries its tests as regression tests
 and resolves nothing of it; fixed here, it is published no later than the push that discloses its fix, the closing
 block then lists it by identifier alone, and after merge the maintainer records the merge commit in it as the fix.
-§1.4's caller-set `Proxy-Authorization` (M17), which neither route fixes, stays the maintainer's advisory and is named
-nowhere in the pull request.
 
 Before the body lists an issue under outcome 1 or 2, the issue is read whole and each question it leaves open is
 carried to an open issue or the PR text (`closing-issues.md#closing-issue-read-whole`,
@@ -1882,8 +1895,9 @@ and every behaviour break of §8.3 (`.claude/skills/java-sdk-changing-the-public
 **SD-94 — Tracker re-search** right before S1, with the terms of §12 and `created:>=2026-12-16`; each new issue joins
 this design with a decision or is named outside it with the reason. The issues this design files before S1 are filed
 first, so the re-search finds them: the lookalike-host and backslash leaks (M13, M15; SD-40), the tunnel 407 (M17;
-SD-31), a caller-set `Proxy-Authorization` inside a tunnel (M17; §1.4), the JDK client's `authenticator()` and the
-managed builder's `CONNECT` 407 (M18; §1.4), the no-authority URL `UrlRedactor` returns verbatim (M19; SD-70),
+SD-31), a caller-set `Proxy-Authorization` OkHttp sends to an origin (M17; SD-31), the JDK client's `authenticator()`
+(M18; §1.4) and the JDK transport's `NullPointerException` on a `CONNECT` 407 (M18; SD-31), the no-authority URL
+`UrlRedactor` returns verbatim (M19; SD-70),
 RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2 (SD-55), the deferred-features issue (SD-92) and, where it
 comes as an issue, SD-91's precondition; the issue ledger names each one's outcome. The credential leaks among them
 (M13, M15, M17's two, M19) are reported privately first, as draft security advisories, not public issues, unless the
@@ -2418,8 +2432,9 @@ SD-26. PIPE-58: plugin code never runs on a transport's or the scheduler's threa
 caller chose runs it and in the unwind after the executor or scheduler rejects a task (both SD-26). PIPE-59: an
 interrupted sync caller aborts the call and gets `InterruptedIOException` with its flag restored, after the engine has
 closed what it held; the interrupt is seen when the caller's thread next reaches code that reads it (its park, a wait,
-the JDK transport's `get()`), and inside a blocking call that ignores interrupts (OkHttp's `execute()`) only when that
-call returns or a deadline ends it (SD-30), which PIPE-59's text states.
+the JDK transport's `get()`), and inside a blocking call that ignores interrupts (OkHttp's `execute()`, SD-30) only
+when that call returns, where the engine checks the flag for every transport (SD-33), or a deadline ends it, which
+PIPE-59's text states.
 
 #### 6.2.3 Fast paths and allocation budget
 
@@ -2528,8 +2543,11 @@ clock with a 200 ms timeout and assert the outcome and a lower bound only. On th
   after delivery) × `cancel(true)`, `cancel(false)`, `complete`, `completeExceptionally`, `obtrudeValue`,
   `orTimeout` and a sync interrupt, each asserting the transport's abort, the close counts and the flag; a phase is held
   open by a latch, never reached by sleeping; with a CALL `FailureHook` that maps every `IOException` to another type,
-  the sync interrupt still ends in `InterruptedIOException` with the flag restored (SD-22); an executor that rejects
-  the first task → the returned future fails with the `RejectedExecutionException`, nothing thrown (ASYNC-2, SD-14);
+  the sync interrupt still ends in `InterruptedIOException` with the flag restored (SD-22); the sync interrupt while
+  awaiting headers also over a blocking transport that ignores interrupts and returns its response once released, on the
+  empty pipeline (fast path 1) and with a slot → `InterruptedIOException`, the response closed (SD-33); an executor that
+  rejects the first task → the returned future fails with the `RejectedExecutionException`, nothing thrown (ASYNC-2,
+  SD-14);
 - **deadline-expired:** the same phases with the call deadline passing in each (advance the `FixedClock`, run the
   `ManualScheduler`'s due task) → `DeadlineExceededException`, the abort and the closes; the attempt deadline passing
   with call time left → a retry;
@@ -2803,7 +2821,8 @@ ASYNC-12 deleted.
 
 **Tests.** Each of the four classes below calls through `send` (the blocking path), through `sendAsync` on a pool and
 on a direct executor, and, in `sdk-core`'s `testOnJdk21` (§6.2.6), through `sendAsync` on a virtual thread (#533's
-Done-when). `PropagationTest` (MDC visible in every hook on an executor thread, previous MDC restored after each segment,
+Done-when).
+`PropagationTest` (MDC visible in every hook on an executor thread, previous MDC restored after each segment,
 a call from a thread with an empty MDC run on an executor thread an earlier task left holding `{stale=1}` → the hooks
 see an empty MDC and the thread holds `{stale=1}` again afterwards (§6.2.3 rule 3), SD-47's restore-order deciding
 input with a recording tracer and a test propagator, nothing captured on the sync path, a caller MDC key outside
@@ -3522,11 +3541,22 @@ git grep -nwE 'AsyncHttpClient|AsyncHttpPipeline|PipelineNext|HttpStep|StagedSte
 git grep -n 'sdk-async-virtualthreads' -- . ':!docs/superpowers' ':!docs/refs-comparison.md' ':!docs/openai-java-deep-dive.md' ':!docs/implementation-plan.md' ':!AUDIT.md'
 git grep -nE 'org\.dexpace\.sdk\.core\.(util|generics)\b|\b(RequestBuilder|ResponseBuilder|ConfigurationBuilder|HttpPipelineBuilder|InstrumentationContext|TraceIdType|getGlobalConfiguration|setGlobalConfiguration)\b' \
   -- . ':!docs/superpowers' ':!docs/refs-comparison.md' ':!docs/openai-java-deep-dive.md' ':!docs/implementation-plan.md' ':!AUDIT.md'
+git grep -nwE 'AsyncHttpPipelineBuilder|AsyncHttpStep|AsyncPipelineNext|PipelineCallState|AsyncPipelineCallState|InsertPosition|AsyncPipelineBridges|AsyncResponseHandlers|AuthStep|AsyncAuthStep|RedirectStep|RetryStep|AsyncRetryStep|InstrumentationStep|AsyncBearerTokenAuthStep|AsyncThrowOnHttpErrorStep|DefaultAsyncInstrumentationStep|DefaultAsyncRetryStep|ThrowOnHttpErrorStep|SetDateStep|HttpRetryOptions|HttpRetryConditionPredicate|HttpRetryDelayProvider|HttpRetryCondition|RetryPolicySupport|HttpRedirectOptions|HttpRedirectPredicate|HttpRedirectCondition|InstrumentationEmitter|BodyPreview|LoggableResponseBody|KeyCredential|NamedKeyCredential|BearerTokenProvider|NoopInstrumentationContext|interruptibleFuture|NonProxyHostSelector|ContentTypeResolver|completableFutureOf|asAsyncCoroutines|executeMono|executeNetty|readServerSentEventsAsFlux|VirtualThreadAsyncHttpClient|MdcAwareExecutor' \
+  -- . ':!docs/superpowers' ':!docs/refs-comparison.md' ':!docs/openai-java-deep-dive.md' ':!docs/implementation-plan.md' ':!AUDIT.md'
+git grep -nwE 'HttpTracer|HttpTracerFactory|NoopHttpTracer|NoopHttpTracerFactory|LongCounter|DoubleHistogram|NoopMeter|AuthDescriptor|AuthDescriptorResolver|AuthDescriptorTier|AuthRequirement|AuthResolution|AuthResolutionException|AuthScheme' \
+  -- . ':!docs/superpowers' ':!docs/refs-comparison.md' ':!docs/openai-java-deep-dive.md' ':!docs/implementation-plan.md' ':!AUDIT.md'
 ```
 
-print nothing, and each excluded historical document carries its revision line (SD-90). SD-103's old name has no
-command that prints nothing, since `HttpClient` also names the JDK's client, which `sdk-transport-jdkhttp` imports, and
-third-party clients in `docs/http.md`: at the head, `git grep -nw HttpClient -- <the exclusions above> ':!*/api/*.api' |
+print nothing, and each excluded historical document carries its revision line (SD-90). The fourth command holds the
+other names §7.1 and §7.2 delete or rename: at `a204323`, outside the exclusions, `sdk-*/src` and the API dumps, its
+pattern matches 113 lines in 18 files, 93 of them on no line the first three match,
+`docs/codegen/service-method-tiers.md`'s `ThrowOnHttpErrorStep` and `HttpRedirectOptions` and `docs/io.md`'s
+`LoggableResponseBody` among them, which no rewrite of §9.2 reaches. The fifth holds the names of SD-58, SD-60 and
+SD-69, each name leaving it if its decision is refused. Deleted names that are also English words or OpenTelemetry's
+own types (`Stage`, `Credential`, `Meter`, `TraceId`, `SpanId`, `TraceFlags`, `TraceState`) are in no command and are
+read hit by hit, as `HttpClient` is below. SD-103's old name has no command that prints nothing, since `HttpClient`
+also names the JDK's client, which `sdk-transport-jdkhttp` imports, and third-party clients in `docs/http.md`: at the
+head, `git grep -nw HttpClient -- <the exclusions above> ':!*/api/*.api' |
 grep -vE 'java\.net\.http|AsyncHttpClient'` is read hit by hit, and no line it prints names the SDK's transport SPI,
 in a KDoc link (`[HttpClient]`) or a `.pro` comment included. The `CLAUDE.md` and
 `.claude/skills` part of the sweep is blocked on SD-91's precondition. The skills lint holds backticked paths and ids to
@@ -3610,7 +3640,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 |---|---|---|
 | `RequestOptions.timeout` | per attempt; OkHttp applied it to the whole exchange including the body, JDK to headers | whole call until the final response's headers; `attemptTimeout` per attempt until headers |
 | Default plugins | `HttpPipelineBuilder` started empty | `HttpPipeline.builder(t)` installs Redirect and Retry |
-| A pipeline nested as another's transport, sent per-call options | the options reached the inner pipeline's `send` (PIPE-26) | they do not (SEAM-11): the inner pipeline runs on its own defaults, with the outer call's deadline, cancellation and trusted set (SD-45) |
+| A pipeline nested as another's transport, sent per-call options | the options reached the inner pipeline's `send` (PIPE-26) | they do not (SEAM-11): the inner pipeline runs on its own defaults, with the outer call's deadline, cancellation and trust (SD-45) |
 | Async redirects | the async pipeline followed none (REDIR-25) | every caller follows redirects |
 | `cancel(false)` | did not interrupt | aborts the call, interrupting blocking code |
 | `sendAsync` without an executor | — | throws `IllegalStateException` |
@@ -3630,13 +3660,15 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | JDK BYO client following redirects | used verbatim | rejected at `create()` |
 | OkHttp BYO client | used verbatim | derived with redirects, connection retries and the origin `authenticator` off |
 | OkHttp through an HTTPS proxy with credentials (managed, or a BYO `proxyAuthenticator`), the origin answering 407 inside the tunnel | re-sent to the origin with `Proxy-Authorization` carrying the proxy credentials (M17) | the 407 returned unanswered; the proxy's own 407 on `CONNECT` still answered (SD-31) |
+| A caller-set `Proxy-Authorization` through OkHttp, managed or BYO | sent to the origin on a direct request and inside a tunnel (M17) | sent only to a plain HTTP proxy, as the JDK transport sends it (SD-31) |
+| A proxy's `CONNECT` 407 that the JDK client does not answer | `NullPointerException` (M18) | the 407 returned as a response with an empty body (SD-31) |
 | JDK transport, a URL `java.net.URI` rejects or reads with no host | checked `URISyntaxException` or `IllegalArgumentException` quoting the whole URL (M16) | `IllegalArgumentException` naming the reason and the redacted URL, no cause (SD-29) |
 | A logged or emitted `http(s)` URL with no authority or an empty host (`https:/u:secret@h/p`), and a scheme-relative header value with userinfo (`//u:secret@h/x`) | verbatim, the secret included (M19) | OBS-15's sentinel `[malformed url]`; the userinfo masked (SD-70) |
 | Async auth challenge replay | replayed a one-shot body (#220) | declined; 401 returned |
 | A 303 followed by a custom `shouldRedirect` with `follow303` false | re-sent with the original method and body (#246) | re-issued as a body-less GET |
 | A 401 from an untrusted redirect target | the challenge hook ran (#244) | returned unchanged; no authenticator sees it |
 | A transport failure on an interrupted thread that is not an `InterruptedIOException` (`ClosedByInterruptException`) | retryable `IOException` (#297) | `InterruptedIOException`, never retried |
-| A sync caller interrupted while OkHttp waits for headers | the response returned once the headers arrived, the flag still set (OkHttp probed, SD-30; `OkHttpTransport.execute` reads the flag only on a failure) | the response closed and `InterruptedIOException` thrown when they arrive, the flag kept |
+| A sync caller interrupted while a transport that ignores interrupts (OkHttp) waits for headers | the response returned once the headers arrived, the flag still set (OkHttp probed, SD-30; `OkHttpTransport.execute` reads the flag only on a failure) | the response closed and `InterruptedIOException` thrown when they arrive, the flag kept (SD-33) |
 | A retry predicate or delay provider that throws | sync: the predicate's exception wrapped in `IllegalStateException`; a throwing delay provider replaced by the default delay | propagates unchanged; the retryable response closed (SD-23) |
 | A runtime exception declaring `Retryable` with `isRetryable` true, thrown by a step, the transport or a nested pipeline (an `HttpException` from its `ThrowOnHttpError`) | retried by `RetryRecovery`, which reads `Retryable` on any throwable; never by the stage stack (#249) | propagates after one attempt (SD-23, XCUT-6); an `IOException` declaring `Retryable` is judged by its flag (SD-55) |
 | Negative `maxRetries` on the retry options | clamped to the default count | `Retry.Builder.build()` throws `IllegalArgumentException` (SD-54) |
@@ -3832,14 +3864,15 @@ shuts its server down before the transport is closed, and teardown's `close()` i
 | `attemptTimeout` 300 ms, `timeout` 30 s, headers held 10 s | `NetworkException` with `isRetryable`, not `DeadlineExceededException` |
 | `remaining() ≤ 0` before send (a `FixedClock` past the deadline) | `DeadlineExceededException`, server `requestCount == 0` |
 | `remaining()` positive at `checkBeforeSend` and zero when the watchdog is armed (a clock that reaches the deadline on its first read after `checkBeforeSend`); headers held 10 s | the call ends with `DeadlineExceededException` well before 10 s; the plant "arm the `AsyncTimeout` with `remaining()` unrounded" waits the full 10 s (Okio reads 0 as no timeout, SD-30) |
-| Cancel while awaiting headers (`execute` by `onAbort` from another thread, on OkHttp and on the JDK transport in `testOnJdk21`, where its `get()` then throws `CancellationException`, which SD-32 classifies; on JDK 11–15 the JDK hook cannot cancel an incomplete exchange, and `execute` ends on the interrupt the engine's cancel delivers with it, SD-27; and, separately, by interrupting its thread; `executeAsync` by `onAbort`); the server holds its headers 1 s, then streams a body larger than the socket buffers | `InterruptedIOException`, never `NetworkException`, the interrupt flag still set in the interrupt case; the abort is seen at the wire as the server's write failing with an `IOException` within the failsafe (OkHttp on any JDK; the JDK transport in `testOnJdk21`). On OkHttp an interrupt takes effect only when the held headers arrive, where the transport closes the response (SD-30). On JDK 11 the exchange runs on, the late response arrives and the transport closes it, seen the same way; without that close the server's write blocks once the buffers fill and never fails, so the row fails at the failsafe |
+| Cancel while awaiting headers (`execute` by `onAbort` from another thread, on OkHttp and on the JDK transport in `testOnJdk21`, where its `get()` then throws `CancellationException`, which SD-32 classifies; on JDK 11–15 the JDK hook cannot cancel an incomplete exchange, and `execute` ends on the interrupt the engine's cancel delivers with it, SD-27; and, separately, by interrupting its thread; `executeAsync` by `onAbort`); the server holds its headers 1 s, then streams a body larger than the socket buffers | `InterruptedIOException`, never `NetworkException`, the interrupt flag still set in the interrupt case; the abort is seen at the wire as the server's write failing with an `IOException` within the failsafe (OkHttp on any JDK; the JDK transport in `testOnJdk21`). On OkHttp an interrupt takes effect only when the held headers arrive, where the engine closes the response (SD-30, SD-33). On JDK 11 the exchange runs on, the late response arrives and the transport closes it, seen the same way; without that close the server's write blocks once the buffers fill and never fails, so the row fails at the failsafe |
 | Interrupt during a `FileRequestBody` upload | `InterruptedIOException`, flag kept, one attempt (#297) |
 | 302 from the server | returned as is, `requestCount == 1` (managed and BYO) |
 | Connection closed by the server after reading the request, before any response byte, on a connection a first request (answered 200) left pooled | OkHttp: a GET and a POST each reach the server once (the derived client's `retryOnConnectionFailure(false)`; with it on, `RetryAndFollowUpInterceptor.recover` re-sends a request whose body is not one-shot after a failure that is not an `InterruptedIOException`, so the plant "leave it on" makes two). The pooled connection is what makes the plant show: OkHttp 5.0.0 re-sends only over a reused connection, so on a fresh one each request reached the server once with the setting on or off, and on a pooled one twice with it on (answered 200) and once with it off (probed at `a204323`, §B.19). JDK: a POST reaches the server once and a GET twice, because `java.net.http` re-sends an idempotent request once in this case and no client setting turns it off (§B.10); the row pins both counts, so a change in the JDK shows |
 | JDK BYO client with redirects | `create()` throws `IllegalArgumentException` |
 | OkHttp BYO client whose `authenticator` adds `Authorization: Basic …`; the server answers 401 with `WWW-Authenticate: Basic` | the 401 is returned, `requestCount == 1`, no recorded request carries `Authorization` (SD-31) |
 | OkHttp through a `mockwebserver3` HTTPS proxy (`inTunnel()`) with proxy credentials, managed and through a BYO client's `proxyAuthenticator`; the origin answers 407 with `Proxy-Authenticate: Basic` inside the tunnel | the 407 is returned; the `CONNECT` carries `Proxy-Authorization`, no in-tunnel request does, and the server records no second in-tunnel request (SD-31, TRANSPORT-30, M17). Through the JDK transport's managed builder with the same options, no in-tunnel request carries `Proxy-Authorization`, and the client's one re-send returns the 200 (M17) |
-| A caller-set `Proxy-Authorization` on an `https` request through a `mockwebserver3` HTTPS proxy (`inTunnel()`) configured with no credentials, through each transport | OkHttp: the in-tunnel request carries it and the `CONNECT` does not; JDK: no in-tunnel request carries it. Pins §1.4's row (M17), so a change in either client shows |
+| A caller-set `Proxy-Authorization: Bearer …` (a scheme the JDK's default `disabledSchemes` does not filter), no proxy credentials configured, through each transport's managed builder and a BYO client: a direct `http` and a direct `https` request; an `http` request through a `mockwebserver3` plain proxy; an `https` request through a `mockwebserver3` HTTPS proxy (`inTunnel()`) | no origin request carries it, direct or in the tunnel, and the plain proxy's does (SD-31, TRANSPORT-30); the `CONNECT` carries it on the JDK transport and not on OkHttp (§1.4), pinned so a change in either client shows. The plant "drop OkHttp's network interceptor" puts it on the direct and in-tunnel requests (M17) |
+| A `mockwebserver3` HTTPS proxy answering every `CONNECT` with 407 `Proxy-Authenticate: Basic`, through OkHttp's managed builder with and without proxy credentials, the JDK transport's without them, and a BYO JDK client without an authenticator (inputs no setting of `jdk.http.auth.tunneling.disabledSchemes` changes) | the JDK transport returns a 407 response with an empty body and the proxy's `Proxy-Authenticate`; OkHttp throws a `NetworkException`; neither throws anything else (SD-31; the plant "read `HttpResponse.body()` as non-null" throws `NullPointerException` on the JDK transport, M18) |
 | OkHttp, managed and through a BYO client's `proxyAuthenticator`, with proxy credentials: an `http` request through a `mockwebserver3` proxy (no tunnel) that answers 407 with `Proxy-Authenticate: Basic`, then 200 | the 200 is returned and the proxy's second request carries `Proxy-Authorization` (SD-31's second arm, TRANSPORT-30: a 407 from the proxy itself is answered; `a204323` answers it so, probed, §B.19) |
 | JDK client with an `authenticator()` (BYO answering every request; BYO answering only `PROXY`; the managed builder with proxy credentials and the server's host as a non-proxy host); a request carrying `Authorization: Bearer …`; the server answers 401 with `WWW-Authenticate: Basic`, then 200 | pins M18 on the JDK 11 `test` task and in `testOnJdk21`, so a JDK change shows: the first re-sends with `Authorization: Basic` and returns the 200 (the hazard the KDoc names), the other two fail with a `NetworkException`; on JDK 21 the server's first request carries no `Authorization`, on JDK 11 the caller's (SD-31; 17.0.21 behaves as 21.0.13, M18, and no task runs JDK 17) |
 | A URL `java.net.URL` accepts and `java.net.URI` rejects (`?q=a b`), one with two `@`, each with `&api_key=planted`, and one with no authority whose path OkHttp reads as userinfo (`http:/u:planted@localhost:<port>/p`) | OkHttp sends each (`requestCount` 1 per URL; the last with no `planted` on the wire, SD-41); the JDK transport throws `IllegalArgumentException`, `requestCount == 0`; no message in either transport's cause chain holds `planted` (SD-29, M16) |
@@ -3898,12 +3931,15 @@ against `mockwebserver3` servers A (the trust root) and B, asserting on each `Re
   A → B → A (credentials re-applied on the return to A, never sent to B).
 
 The expected outcome of every cell follows from one rule, so the test computes it rather than listing it: a request to a
-trusted origin carries what Auth and the handlers put on it; one to an untrusted origin carries none of the registered
-secrets (headers or query parameters) and no userinfo, keeps its non-secret headers, raises `SecretStripped` when
-something was removed, and is never challenged-and-replayed, no authenticator member being called for it (SD-43, the
-one guard for what an authenticator writes without registering it); `http` to a trusted origin with credentials
-throws before any send (SD-43); a side request whose own origin is untrusted and that carries a secret throws before
-any send (SD-52);
+trusted origin carries what the caller, Auth and the handlers put on it, on any scheme (TRUST-4); one to an untrusted
+origin carries none of the registered secrets (headers or query parameters) and no userinfo, keeps its non-secret
+headers, raises `SecretStripped` when something was removed, and is never challenged-and-replayed, no authenticator
+member being called for it (SD-43, the one guard for what an authenticator writes without registering it); `http` to
+a trusted origin for which Auth selects an authenticator throws before any send (SD-43); a side request whose own
+origin is untrusted and that carries a secret throws before any send (SD-52);
+two carriers reach no origin's wire whatever its trust, URL userinfo (no transport sends it, SD-41) and
+`Proxy-Authorization` (TRANSPORT-30, SD-31), so for them a cell reads `SecretStripped`, which names them for an
+untrusted target only;
 and no exception a cell ends with holds a planted secret value or userinfo in its message or any cause's (SD-29), nor
 does any captured log line, event payload or recorded span attribute (SD-64, SD-70). The named rows below are the
 cells the issues found, kept as named tests so a reader finds each issue's reproduction.
@@ -3924,7 +3960,7 @@ cells the issues found, kept as named tests so a reader finds each issue's repro
 | 303 after a POST (#246) | `shouldRedirect = { true }`, `follow303` false: the next hop is a body-less GET; a 307 after a POST with a one-shot body and POST allowed: `IllegalStateException`, the 307 closed, one request (REDIR-6) |
 | Plugin widening trust | a plugin calling `trustOrigin` in `install()` fails `build()`; one keeping its install scope and calling `trustOrigin` after `install()` returns, from a thread it started, gets `IllegalStateException` and the application's next `build()` does not trust the host (SD-35) |
 | Challenge on an untrusted hop (#244's scenario) | A redirects to `http://B` (downgrade allowed), B answers 401 with `WWW-Authenticate`: no authenticator's `onChallenge` is called, the 401 is returned, B saw one request with no credential |
-| `trustOrigin` keeps cookies (SD-46) | `trustOrigin(B)`; A redirects to B: B receives the caller-set `Cookie` and `Proxy-Authorization`; a caller-set `Authorization` is still removed by Redirect on every hop (REDIR-7) |
+| `trustOrigin` keeps cookies (SD-46) | `trustOrigin(B)`; A redirects to B: B receives the caller-set `Cookie`, and no `SecretStripped` names the caller-set `Proxy-Authorization`, which the transport then keeps from B as from every origin (TRANSPORT-30); a caller-set `Authorization` is still removed by Redirect on every hop (REDIR-7) |
 | Paginator over the empty pipeline | `Paginator(Sender.of(transport), …)` with a template carrying `Authorization`, next link to B: B gets none (the fast paths stand down under an anchor, SD-18) |
 
 Each issue the pull request closes as fixed or moot has a reproduction that fails at `a204323`, run in a throwaway
@@ -3997,6 +4033,8 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | OkHttp BYO origin authenticator off | keep it | §10.3 BYO-authenticator row: two requests, the second with the credential |
 | OkHttp proxy credentials answer only the proxy | answer every 407, in the managed builder and the BYO wrapper in turn | §10.3 in-tunnel 407 row: a second in-tunnel request carries the proxy credentials |
 | A proxy forwarding without a tunnel is still answered (SD-31's second arm) | answer only a `CONNECT`'s 407, in the managed builder and the BYO wrapper in turn | §10.3 plain-`http` proxy row: the 407 is returned and the proxy records one request |
+| `Proxy-Authorization` reaches only a proxy (SD-31) | drop OkHttp's network interceptor, in the managed builder and the derived BYO client in turn; then let it remove the header on a plain-proxy route too | §10.3 caller-set `Proxy-Authorization` row: the direct and in-tunnel requests carry it (first plant); the plain proxy's does not (second) |
+| A null JDK response body is an empty one (SD-31) | read `HttpResponse.body()` as non-null in the response adapter | §10.3 `CONNECT` 407 row: `NullPointerException` |
 | A transport failure quotes no URL | let the JDK transport throw its native `URISyntaxException` | §10.3 `?q=a b` row: the message holds `planted` |
 | Nested trust | inner trusts the received request | §10.5 nested row |
 | Trust before HTTPS | swap the two checks | closed #9 row |
@@ -4057,7 +4095,7 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | OkHttp watchdog exits at headers | exit after the body | contract body-trickle case: the call fails at about 1 s |
 | A watchdog that fired after `execute()` returned fails the attempt (SD-30) | return the response when `exit()` reports the fire | OkHttp's direct test of the step after `exit()` (§6.3): nothing is thrown and the response's close count stays 0 |
 | On JDK 11 the late response is reached and closed (SD-32) | always cancel the native future; separately, implement `execute` with `client.send` | contract JDK 11 late-response case (through `execute` for the second) |
-| OkHttp turns an interrupt seen at return into the caller's cancel (SD-30) | return the response whatever the interrupt flag | contract cancel row, interrupt case on OkHttp: a 200 delivered |
+| An interrupt seen when a blocking `execute` returns aborts the call (SD-33) | deliver the response whatever the interrupt flag, in the transport stage; separately, in fast path 1 | contract cancel row, interrupt case on OkHttp: a 200 delivered (first plant); `EngineTest`'s sync-interrupt × awaiting-headers row on the empty pipeline over a blocking fake transport that ignores interrupts: a 200 delivered (second) |
 | Deadline named by the bound that fired | throw `DeadlineExceededException` when only the attempt deadline passed | contract "attempt timeout with call time left"; SD-21's replay deciding input in `RetryTest` |
 | A bound call takes its parent's deadlines as they are (SD-21) | give a side call the parent's `remaining()` as its call deadline | `SidePipelineTest` bound-call row: `DeadlineExceededException`, one attempt |
 | Retry judges waits by the call deadline | compare the delay with `remaining()` | SD-21's `Retry-After: 5` deciding input in `RetryTest` |
@@ -4420,7 +4458,7 @@ offered, with the reason.
 | A leaf's timer armed after its completion callback; cancelled timers pinning calls in a default-policy scheduler | SD-25 |
 | An executor rejecting a resumption: the delivered response and held ones leaked, the coroutine never unwound | SD-26 |
 | A sync park interrupted by another source's cancel, leaving or losing the caller's interrupt flag | SD-26, SD-27 |
-| A sync caller's interrupt reaching nothing inside OkHttp's `execute()`, whose response came back with the flag set | SD-30, §6.2.2 (PIPE-59) |
+| A sync caller's interrupt reaching nothing inside OkHttp's `execute()`, or any transport's that ignores interrupts, whose response came back with the flag set | SD-30, SD-33, §6.2.2 (PIPE-59) |
 | `sendAwait` and `sendMono` dropping, unclosed, a response whose delivery a cancellation raced (#271) | SD-80, SD-82 |
 | A sync caller or token waiter parked on a fork or fetch queued behind its own thread on a bounded executor | SD-26, SD-51, SD-57 |
 | `onAbort` registered after the abort, run under the call lock, never dropped, or fired on a delivered response | SD-27 |
@@ -4764,7 +4802,13 @@ lambda's logic: two recorded requests, the 407 returned. Re-run on JDK 17.0.21 a
 type, host and port, on JDK 11.0.33, 17.0.21 and 21.0.13 alike. Then, with no proxy credentials configured, a request
 carrying `Proxy-Authorization: Basic …` of its own through the same proxy, over the managed and a BYO client of each
 transport, under both settings of that property; and a POST with a 13-byte one-shot `InputStream` body through the
-managed JDK transport, its origin answering 407 inside the tunnel (M17).
+managed JDK transport, its origin answering 407 inside the tunnel (M17). Last, a request carrying
+`Proxy-Authorization: Bearer …` over each route, one `MockWebServer` recording it: direct `http`, direct `https`
+(`useHttps`), `http://origin.invalid/x` through it as a plain proxy, and `https://localhost:4443/x` through it as a
+tunnelling proxy; over the managed and a BYO client of each transport (BYO with `Proxy.NO_PROXY` or
+`HttpClient.Builder.NO_PROXY` when direct), and a BYO `OkHttpClient` whose last network interceptor removes the header
+unless `chain.connection().route()` has an `HTTP` proxy and `requiresTunnel()` false, on JDK 11.0.33 and 21.0.13 under
+both settings of the property (M17).
 
 **B.16 A JDK client's `authenticator()`.** `JdkHttpTransport.create` over `java.net.http.HttpClient`s with
 `followRedirects(NEVER)` and `NO_PROXY`: one whose `Authenticator` answers every request (recording its requestor type,
@@ -4775,7 +4819,11 @@ proxy credentials and `localhost` as a non-proxy host. A `MockWebServer` answere
 17.0.21 and 21.0.13. Then `JdkHttpTransport.builder().proxy(ProxyOptions(HTTP, <server>, [], "proxy-user",
 "proxy-password"))` against B.15's proxy answering the `CONNECT` with 407 `Proxy-Authenticate: Basic` (`inTunnel()`),
 then `inTunnel()`, then 200, requesting `https://localhost:4443/x`, with the JDK's default
-`jdk.http.auth.tunneling.disabledSchemes` and with it cleared, printing the failure's stack (M18).
+`jdk.http.auth.tunneling.disabledSchemes` and with it cleared, printing the failure's stack (M18). Then the same proxy
+answering every `CONNECT` with that 407, through a bare `java.net.http.HttpClient` (no authenticator, and one answering
+Basic; `body()` and `Proxy-Authenticate` printed), the managed JDK transport with and without credentials, a BYO JDK
+client without an authenticator, and OkHttp's managed builder with and without credentials; and a plain HTTP proxy
+answering a forwarded `GET` with 407, through the same clients (11.0.33 and 21.0.13, both settings; M18).
 
 **B.17 `UrlRedactor`'s bypasses.** `UrlRedactor.redact(URL(…))` and `redactUrlValue(…)` from the `a204323` jar over
 URLs carrying `S3CR3T` as userinfo (one and two `@`), a bare query, a `;`-joined pair behind `api-version`, a bare

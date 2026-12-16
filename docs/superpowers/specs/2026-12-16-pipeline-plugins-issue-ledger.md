@@ -91,14 +91,13 @@ line in the closing block, and is resolved as SD-92's advisory paragraph says:
 - Advisories: SD-40's two trusted-origin leaks live at `a204323`, the lookalike host (M13) and the backslash spelling a
   paginator follows (M15); SD-31's OkHttp `proxyAuthenticator` answering an origin's 407 inside a tunnel (M17);
   `UrlRedactor` returning an `http` or `https` URL with no authority verbatim, userinfo OkHttp reads from its path
-  included, and the JDK transport quoting it (M19, SD-41, SD-70): each fixed by this design. §1.4's caller-set
-  `Proxy-Authorization` that OkHttp sends to the origin inside a tunnel (M17): not fixed, its advisory left to the
-  maintainer.
+  included, and the JDK transport quoting it (M19, SD-41, SD-70); a caller-set `Proxy-Authorization` that OkHttp sends
+  to the origin, directly or inside a tunnel (M17, SD-31): each fixed by this design.
 - §1.4's JDK client `authenticator()` behaviour, `Authorization` dropped on JDK 17 and 21 included (M18): filed;
   **Referenced**, left open.
-- §1.4's JDK managed builder failing a tunnelling proxy's Basic 407 with a `NullPointerException` from
-  `ResponseAdapter.adapt` under the JDK's default `jdk.http.auth.tunneling.disabledSchemes` (M18): filed with its probe;
-  **Referenced**, left open.
+- The JDK transport failing a proxy's `CONNECT` 407 that its client does not answer with a `NullPointerException` from
+  `ResponseAdapter.adapt` (a null body; the managed builder with or without credentials, a BYO client without an
+  authenticator, M18, SD-31): filed with its probe; **Closes**.
 - SD-55's contradiction between RETRY-5 and RETRY-12 and RFC 9110 §9.2.2, filed against `docs/product-spec.md`:
   **Referenced**.
 - The deferred features: the approved design §13's list, `Monitor` async delivery (SD-72), the Reactor `Context` mapping
@@ -167,7 +166,7 @@ change and its evidence).
 
 | # | Title | Verdict | How it closes | Design | Proof | Remainder or blocker |
 |---|---|---|---|---|---|---|
-| #459 | Fold the four async adapter modules into two and make cancellation behave the same everywhere | partly done | **Comment** after merge, recording the decline | SD-27, SD-80–SD-82, SD-85, §6.12 | `EngineTest`'s `cancel(false)` rows (it aborts the call); §7.1 deletes the virtual-threads module, `completableFutureOf` and `asAsyncCoroutines` | Deleting `sdk-async-netty`: declined by the approved design §10.1 |
+| #459 | Fold the four async adapter modules into two and make cancellation behave the same everywhere | partly done | **Comment** after merge, recording the decline | SD-27, SD-80–SD-82, SD-85, §6.12 | `EngineTest`'s `cancel(false)` rows (it aborts the call); §7.1 deletes the virtual-threads module, `completableFutureOf` and `asAsyncCoroutines` | Deleting `sdk-async-netty`, and adding the `Paginator<T>.asFlow()` its proposal lists: declined by the approved design §10.1, whose adapters keep Netty and have no paginator `Flow`; its `SseStream.asFlow()` and `toFlux()` are `Sender.serverSentEvents` and `ServerSentEventReader.toFlux()` (SD-80, SD-82) |
 | #467 | One configuration model: pipeline-held defaults, a richer per-call RequestOptions, same timeout meaning on every transport | done | **Closes** (if SD-98's slot deletion is refused: comment after merge recording it) | SD-16, SD-31, SD-98, §6.1 | `RequestOptionsTest`'s merge deciding input; `RequestOptionsConfigurationTest` (#467's acceptance) | Deleting the process-wide slot needs maintainer confirmation |
 
 ## 6. #552 section 2: partly adopted
@@ -208,7 +207,7 @@ Named by #552 or the approved design, and not sub-issues of #552.
 | #347 | Replace hand-written hashCode in Request and ServerSentEvent with Objects.hash | done | **Closes** | SD-16, SD-107 | `RequestTest` and `ServerSentEventTest` pass unchanged | — |
 | #353 | DigestChallengeHandler: fix the misleading evictOldestNonce name and its stale eviction comment | done | **Closes** | SD-107 | `DigestChallengeHandlerTest` passes unchanged | Not blocked on #464 (Appendix A.5); the replay risk on eviction stays #289's |
 | #361 | Use Futures.failed in BearerTokenProvider.fetchAsync and fix its wrong KDoc | moot | **Not planned** after merge | SD-61, §7.1 | — | `BearerTokenProvider` is deleted |
-| #365 | HttpTracer and HttpTracerFactory are never called: delete or wire them (owner call) | done | **Closes** | SD-58 | The dump diff (no `HttpTracer` family) | SD-58 needs maintainer confirmation; refused, the family is wired as a `Logging` option and #365 still closes |
+| #365 | HttpTracer and HttpTracerFactory are never called: delete or wire them (owner call) | done | **Closes** | SD-58 | The dump diff (no `HttpTracer` family) | SD-58 needs maintainer confirmation; refused, the family is wired as a `Logging` option and #365 still closes. Shape: of the docs it names, `docs/architecture.md`'s Instrumentation section is rewritten (§9.2), while `docs/implementation-plan.md` and `docs/refs-comparison.md` keep their mentions under SD-90's revision line |
 | #366 | Replace the Java static-helper companions on Tracer, LongCounter and DoubleHistogram with interface overloads | done | **Closes** | SD-69, SD-75 | The dump diff (`Tracer.startSpan$default` gone, `startSpan(name)` an interface default) | Metrics half moot by SD-69; if SD-69 is refused, the same overloads on `LongCounter.add` and `DoubleHistogram.record` |
 | #396 | Replace the private closeQuietly copies in the JDK transport with one shared helper | done | **Closes** | SD-99 | The JDK transport's suite on the shared `closeQuietly` | Shape: public only inside the opt-in internal tier (#469) |
 | #420 | Use the existing util helpers at call sites that re-implement closeQuietly, Futures.failed and checkRequired | done | **Closes** | SD-60, SD-61, SD-84, SD-107 | `FuturesTest` (bar its four `delay` tests); the `AsyncPaginatorTest` port | Item 2 moot (SD-61); item 3 moot if SD-60 is confirmed, else `checkRequired` |
@@ -334,7 +333,7 @@ Closed after merge by a comment recording the parts it declines (SD-92).
 
 | # | Title | Verdict | How it closes | Design | Proof | Remainder or blocker |
 |---|---|---|---|---|---|---|
-| #27 | Add a per-call options channel on the request context | partly done | **Comment** after merge, recording the declines | SD-16, SD-17, SD-57 | `RequestOptionsTest` (per-call fields and attributes, per-field merge) | An enhancement: a per-call credential is declined (SD-57: no credential in options; `security` selects among registered authenticators), and its "transport SPI unchanged" is superseded by SPI v2 |
+| #27 | Add a per-call options channel on the request context | partly done | **Comment** after merge, recording the declines | SD-16, SD-17, SD-57 | `RequestOptionsTest` (per-call fields and attributes, per-field merge) | An enhancement: a per-call credential is declined (SD-57: no credential in options; `security` selects among registered authenticators), and so is a per-call response-validation switch (`ThrowOnHttpError` is installed per pipeline, approved design §8; a call wanting another policy goes through a derived pipeline, `newBuilder()`); its "transport SPI unchanged" is superseded by SPI v2 |
 
 ### 13.4 Defects in mechanisms the pull request rewrites
 
@@ -380,7 +379,7 @@ same input (the issue's own reproduction).
 
 | # | Title | Verdict | How it closes | Design | Proof | Remainder or blocker |
 |---|---|---|---|---|---|---|
-| #221 | Bound response-body reads on the JDK transport under the single per-call timeout | fixed | **Closes** | SD-104 | §10.3's read-timeout rows. At `a204323`: headers at once, body stalled 3 s: the read blocks until the server writes | — |
+| #221 | Bound response-body reads on the JDK transport under the single per-call timeout | fixed | **Closes** | SD-104 | §10.3's read-timeout rows. At `a204323`: headers at once, body stalled 3 s: the read blocks until the server writes | Shape: the bound is the builder's `readTimeout` between body bytes (default 10 s), not the per-call `timeout` #221 names, which ends at the final headers (SD-16, SD-104); #221's comment names #150's per-phase `readTimeout`, which closing #150 left to the transport builders (#41) |
 | #264 | Java cannot implement InstrumentationContext or use the value-class NOOP constants (mangled names) | fixed | **Closes** | SD-102 | The Java `Tracer`/`Span` implementation checked with `javap`. At `a204323`, probed (design §B.19; JDK 8 `javac`): a Java class implementing `InstrumentationContext` does not compile (`does not override abstract method getTraceState-0Ay6N4s()`), nor does `TraceId.getNOOP()` (`cannot find symbol`) | — |
 | #291 | Configuration.getDuration can throw ArithmeticException, violating CFG-5's never-throw rule | fixed | **Closes** | SD-98 | `ConfigurationTest`: `getDuration` of `200000000000000d` returns the default. At `a204323`, probed (design §B.19): `ArithmeticException: long overflow` | — |
 | #376 | Tracer KDoc names an OpenTelemetry module that doesn't exist | done | **Closes** | SD-102 | The `Tracer` KDoc names `sdk-instrumentation-otel` | — |
@@ -636,9 +635,10 @@ four and the **Not planned** count by two.
 
 As it should appear under the recommended answers, one keyword per issue (`closing-issues.md#closing-keywords`); each
 proving test is in the Test plan. The lines after the `Closes` lines use no closing keyword before a number, so they
-close nothing (`closing-issues.md#negated-keyword-still-closes`). The `#<…>` line stands for SD-91's precondition
-where it comes as an issue; it takes its number, and its row, when SD-94's re-search finds it, and until then the check
-below does not see it. No line names an advisory or its leak (SD-92).
+close nothing (`closing-issues.md#negated-keyword-still-closes`). The `#<…>` lines stand for the issue filed before S1
+for M18's `CONNECT` 407 and for SD-91's precondition where it comes as an issue; each takes its number, and its row,
+when SD-94's re-search finds it, and until then the check below does not see it. No line names an advisory or its
+leak (SD-92).
 
 ```text
 Closes #107
@@ -646,7 +646,7 @@ Closes #108
 Closes #218 — every caller follows redirects (§8.3)
 Closes #219 — deleted: `CrossOriginRedirectMarker`
 Closes #220 — the Auth slot replays only a replayable body (SD-56)
-Closes #221
+Closes #221 — the JDK builder's `readTimeout` bounds each body read, not the call `timeout` (SD-104)
 Closes #222 — the Retry slot skips the surfaced exception (SD-55)
 Closes #223 — deleted: `RetryRecovery`
 Closes #228
@@ -765,6 +765,7 @@ Closes #545
 Closes #546
 Closes #548
 Closes #549 — the parser is internal (SD-83)
+Closes #<filed before S1: the JDK transport's NullPointerException on a proxy's CONNECT 407 (M18, SD-31)>
 Closes #<SD-91's precondition, only where it comes as an issue>
 
 - Left open, partly done (the remainder named in the issue ledger): #332, #333, #334, #335, #453, #455, #464, #470, #547
@@ -778,8 +779,8 @@ Closes #<SD-91's precondition, only where it comes as an issue>
 - After merge, by a comment recording the declined part: #27, #448, #459, #463; #526 by a comment with S4's numbers
 - After merge, as not planned: #225, #317, #343, #356, #360, #361, #371, #488
 - Deferred features (approved design §13, SD-72, SD-82): the issue filed for them before this pull request opens (SD-92)
-- Filed before S1 and left open: the JDK client's `authenticator()` behaviour and the managed builder's `CONNECT` 407
-  failing with a `NullPointerException` (M18); RETRY-5 and RETRY-12 against RFC 9110 (SD-55)
+- Filed before S1 and left open: the JDK client's `authenticator()` behaviour (M18); RETRY-5 and RETRY-12 against
+  RFC 9110 (SD-55)
 - Security advisories fixed here: each by identifier alone, once published (SD-92); none if they were fixed on `main`
 ```
 
