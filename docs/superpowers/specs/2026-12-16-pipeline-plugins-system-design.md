@@ -1303,9 +1303,9 @@ widened `allowedMethods`, is returned unfollowed. Deciding input: a token creden
 `trustOrigin("https://login.example")` (which also trusts that host for the main pipeline's calls); with its secret in
 the form body instead → sent (bodies are out of scope, §1.4). `call.send(request)` is bound (the side call's deadlines
 are the parent's, by SD-21's rule for bound calls, so the parent's attempt deadline ends it as an attempt timeout;
-cancelling the parent cancels it; it is not a re-send). `call.sideSender` is unbound (its
-own options). Side calls raise events with `side = true`. Rule (1) **needs maintainer confirmation** (a token endpoint on
-another host that takes header credentials now needs `trustOrigin`). *Rejected:* trusting the side request's own origin
+cancelling the parent cancels it; it is not a re-send). `call.sideSender` is unbound (its own options). Side calls
+raise events with `side = true`. Rule (1) **needs maintainer confirmation** (a token endpoint on another host that
+takes header credentials now needs `trustOrigin`). *Rejected:* trusting the side request's own origin
 (a handler that copies the call's request, or `response.request`, which holds what Auth stamped, into a side request
 sends the call's credentials to any host, so `call.send` would be the route anti-goal 1 forbids, and a handler would
 make an origin trusted by building a request for it, which approved design §7.5 forbids for rewriting a URL); stripping
@@ -1909,9 +1909,9 @@ and every behaviour break of §8.3 (`.claude/skills/java-sdk-changing-the-public
 this design with a decision or is named outside it with the reason. The issues this design files before S1 are filed
 first, so the re-search finds them: the lookalike-host and backslash leaks (M13, M15; SD-40), the tunnel 407 (M17;
 SD-31), a caller-set `Proxy-Authorization` inside a tunnel (M17; §1.4), the JDK client's `authenticator()` and the
-managed builder's `CONNECT` 407 (M18; §1.4), the no-authority URL `UrlRedactor` returns verbatim (M19; SD-70), RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2
-(SD-55), the deferred-features issue (SD-92) and, where it comes as an issue, SD-91's precondition; the issue ledger
-names each one's outcome.
+managed builder's `CONNECT` 407 (M18; §1.4), the no-authority URL `UrlRedactor` returns verbatim (M19; SD-70),
+RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2 (SD-55), the deferred-features issue (SD-92) and, where it
+comes as an issue, SD-91's precondition; the issue ledger names each one's outcome.
 
 **SD-95 — "Companion spec"** in the approved design §11 and #548 means `docs/product-spec.md` §15 (instrumentation) and
 §18 (async adapters); no other file exists.
@@ -2800,11 +2800,13 @@ host, `ıbm`, `İbm`, U+212A `Key`, `straße` against `strasse`, and a trailing 
 and `:443` are trusted; M15's `https://evil.example\@ibm.example/`, `https://a@b@ibm.example/` and
 `https:evil.example/p` (no authority; also against a trust root with none), each untrusted, and
 each of RFC 3986's authority characters accepted in a userinfo while one character outside them (`\`, a space, `"`,
-U+00E9) is not; `trustOrigin` with a path, a query, a non-`http(s)` scheme, a relative URL, a `*` host and a `\`
-authority, each rejected or reduced as SD-40 says); `SecretCheckTest` (SD-41's deciding input; every value of a
-repeated secret header; a header name in another case; userinfo, with one `@` and with two, removed whole; an
-authenticator re-aiming the URL is judged at its output's origin; `SecretStripped` raised only when something was
-removed).
+U+00E9) is not; M15's other hostile spellings, each judged as M15 measured the rule: an empty port (`host:`) and
+`:0443` trusted, `http://host:443` against `https://host` and `https://host:80` untrusted, `%40` in a userinfo trusted
+and in a host untrusted, an IPv6 literal with a zone id untrusted against another zone (`%25eth0`, `%25eth1`);
+`trustOrigin` with a path, a query, a non-`http(s)` scheme, a relative URL, a `*` host and a `\` authority, each
+rejected or reduced as SD-40 says); `SecretCheckTest` (SD-41's deciding input; every value of a repeated secret header;
+a header name in another case; userinfo, with one `@` and with two, removed whole; an authenticator re-aiming the URL
+is judged at its output's origin; `SecretStripped` raised only when something was removed).
 
 ### 6.7 Context propagation, waits, fork, side requests
 
@@ -3644,6 +3646,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | OkHttp BYO client | used verbatim | derived with redirects, connection retries and the origin `authenticator` off |
 | OkHttp through an HTTPS proxy with credentials (managed, or a BYO `proxyAuthenticator`), the origin answering 407 inside the tunnel | re-sent to the origin with `Proxy-Authorization` carrying the proxy credentials (M17) | the 407 returned unanswered; the proxy's own 407 on `CONNECT` still answered (SD-31) |
 | JDK transport, a URL `java.net.URI` rejects or reads with no host | checked `URISyntaxException` or `IllegalArgumentException` quoting the whole URL (M16) | `IllegalArgumentException` naming the reason and the redacted URL, no cause (SD-29) |
+| A logged or emitted `http(s)` URL with no authority or an empty host (`https:/u:secret@h/p`), and a scheme-relative header value with userinfo (`//u:secret@h/x`) | verbatim, the secret included (M19) | OBS-15's sentinel `[malformed url]`; the userinfo masked (SD-70) |
 | Async auth challenge replay | replayed a one-shot body (#220) | declined; 401 returned |
 | A 303 followed by a custom `shouldRedirect` with `follow303` false | re-sent with the original method and body (#246) | re-issued as a body-less GET |
 | A 401 from an untrusted redirect target | the challenge hook ran (#244) | returned unchanged; no authenticator sees it |
@@ -3670,11 +3673,10 @@ At `a204323` the index holds 664 rows (`grep -cE '^\| [A-Z]+-[0-9]+ \|' docs/pro
 prefixes `PLUG`, `CALL`, `TRUST` and `EVT` are free (`grep -cE "\b$p-[0-9]+\b"` → 0 each). The spec ledger gives a
 verdict on every row of SEAM, CTX, PIPE, RECOV, RETRY, REDIR, AUTH, TRANSPORT, ASYNC and XCUT, every other row of the
 sections its header's second selection names, and every row elsewhere that names a redesigned mechanism or that this
-design cites:
-457 rows, of which, after resolving the contradictions as §4 decides (Appendix A.3's 17 rows, which the ledger's §4
-groups by mechanism, and the 19 more it lists), 174 are kept, 164 amended, 117 deleted and 2 moved (RECOV-32 and
-RECOV-33, into §8.2), and it adds the 118 new ids below. The ledger is the source of these counts and states the
-commands that derive them from it (its §5).
+design cites. After resolving the contradictions as §4 decides (Appendix A.3's 17 rows, which the ledger's §4.1 groups
+by mechanism, and the others it lists), it keeps, amends, deletes or moves each row (RECOV-32 and RECOV-33 move into
+§8.2) and adds the new ids below. The ledger's §5 derives the number of rows, of each verdict and of new ids by the
+commands it states; this document keeps none of those counts, so an edit to the ledger cannot leave one stale here.
 
 | New ids | Section |
 |---|---|
@@ -3961,7 +3963,7 @@ others restate their issue's scenario and are run in the build.
 | #235 | `AsyncHttpPipelineBuilder(okHttp).throwOnHttpError()`, `cancel(true)`: the OkHttp call completes and its response is never closed (probed with `mockwebserver3`: after the cancel the call ran to completion and its connection stayed in use, the pool holding 1 connection and 0 idle, where closing the response instead leaves 1 and 1; over a fake transport the cancel never reached the transport's future and the late response was closed 0 times) | `EngineTest` cancel rows with ThrowOnHttpError, Auth and Logging installed: the server's write fails (§10.3's wire observation), the late response is closed, the span ended |
 | #247 | `DefaultAsyncRetryStep`, 429 `Retry-After: 86400`, then cancel: the scheduled task stays queued (probed with default options on a `ScheduledThreadPoolExecutor` at its default policy: after `cancel(true)` the queue still held the backoff task, live, with 86,399 s to run) | `RetryTest` async: cancel during backoff → `ManualScheduler` holds no task, its `ScheduledFuture` cancelled |
 | #324 | `toFlux()` subscribed twice reads one source from two subscribers; `request(n)` from `parallel()` reads on that thread | `ReactorTest`: second `toFlux()` subscriber gets `IllegalStateException`; `serverSentEvents(…)` twice makes two requests; reads observed on a `boundedElastic` thread |
-| #230 | `UrlRedactor.redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` returns its input, `S3CR3T` included (M19) | `UrlRedactorTest`'s generated spellings (#515): no output holds the sentinel; `EventsTest` and `LoggingTest` rows with a two-`@` userinfo in every URL field and log line (SD-70) |
+| #230 | `UrlRedactor.redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` returns its input, `S3CR3T` included, and so does `redactUrlValue("//u:S3CR3T@h.example/x")`, the issue's second path (M19) | `UrlRedactorTest`'s generated spellings (#515), scheme-relative values and `http(s)` URLs with no authority among them: no output holds the sentinel, and a two-`@` URL with a query keeps its host (OBS-14); `EventsTest` and `LoggingTest` rows with a two-`@` userinfo in every URL field and log line (SD-70) |
 | #313 | `UrlRedactor.redact(URL("https://h/p?api-version=1;sig=S3CR3T"))` keeps `S3CR3T` (M19) | the same generated test's `;`-joined pairs behind an allow-listed name |
 
 The other constraint issues of §1.3 each have a named test in the issue ledger; the costliest: #236 (503
@@ -4004,6 +4006,9 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | Origin compared with ASCII-only folding | compare hosts with `equals(ignoreCase = true)`; separately, through `IDN.toASCII` | §10.5 lookalike row; `OriginTest` `ıbm`/`İbm` rows (first plant) and `straße` row (second) |
 | No origin for an authority outside RFC 3986 | compare `URL.host` without the authority scan; separately, accept any number of `@` | §10.5 `\` row (the key reaches B); `OriginTest` `\` rows (first plant); `OriginTest`'s `https://a@b@ibm.example/` row and §10.5's two-`@` target, judged trusted (second) |
 | Userinfo is the authority up to its last `@` | read it from `URL.userInfo` | `SecretCheckTest` two-`@` row; `UrlRedactorTest` two-`@` spellings |
+| `UrlRedactor` returns OBS-15's sentinel for an `http(s)` URL with no authority or an empty host | rebuild it from `URL`'s parts, its path verbatim | `UrlRedactorTest` no-authority spellings (`https:/u:S3CR3T@h/x`); §10.3's no-authority URL row (the JDK transport's message) |
+| `redactUrlValue` masks a scheme-relative value's userinfo | mask only an absolute value's | `UrlRedactorTest` `//u:S3CR3T@h/x` spelling |
+| An event's URL-valued header passes `redactUrlValue` | copy allow-listed values verbatim | `EventsTest` `Location` row |
 | `UrlRedactor` redacts an allow-listed value holding `;` | split pairs on `&` alone | `UrlRedactorTest` `;` spellings |
 | Secret query names matched decoded and case-insensitively | match names exactly | `SecretCheckTest` SD-41 deciding input |
 | Logs and events compare secret query names as the check does (SD-41's one function) | in `UrlRedactor`, match registered names exactly while the allow-list keeps the shared comparison (a plant in the shared function changes both sides and proves nothing) | `LoggingTest` and `EventsTest` variant-spelling rows, which allow-list `api_key`: `API_KEY`'s and `api%5Fkey`'s values appear verbatim |
