@@ -691,12 +691,15 @@ which is also the `whenComplete` callback, extends `AtomicInteger`, so the state
 race won by cancellation or the deadline closes a `Response` that arrives later. (4) A leaf never resumes on the thread
 that completed the stage or ran the scheduled task: it hands the resumption to the driver held in the coroutine's
 context. (5) Resumption with cancellation or deadline throws at the suspension point, so each stage's `try`/`finally`
-closes what it holds. (6) A leaf records itself in the call's leaf field (the one `Call.cancel` reads to resume it) and
-arms its deadline timer, then re-reads the call's flags and ends at once with the cancellation or the deadline when one
-is set, all before it registers the completion callback; after that registration it touches nothing but its own state
-and the return of `COROUTINE_SUSPENDED`: a stage completed in the window between the fast check and `whenComplete` runs
-the callback on the registering thread, so the engine may already have moved on, or finished the call, when the
-registration returns. `Call.cancel` sets the flags before it reads the leaf field, so a cancel and a leaf that start
+closes what it holds. (6) A leaf records itself in the call's leaf field (the one `Call.cancel` reads to resume it),
+arms its deadline timer (`delay`: schedules its task), registers its completion callback, then re-reads the call's
+flags: when one is set it tries the CAS of (3) itself and, winning, ends at once with the cancellation or the deadline.
+So every leaf past the fast check has a callback, and a `Response` its stage delivers after the leaf ended, or in the
+window between the fast check and `whenComplete`, meets the loser of (3) and is closed (re-reading before registering
+and ending at once left that `Response` unclosed, §B.20). After the registration the leaf reads only the call's flags
+and writes only its own state: a stage completed in that window runs the callback on the registering thread, so the
+engine may already have moved on, or finished the call, and the leaf's own CAS then fails. `Call.cancel` sets the
+flags before it reads the leaf field, so a cancel and a leaf that start
 together always meet: one finds the other, or both do and the CAS of (3) settles it. Without the re-read, a cancel that
 set the flags just before the leaf recorded itself was lost until the stage completed on its own, for a backoff `delay`
 up to `maxWait` and for an authenticator's stage without bound (a model leaf whose stage never completes stayed
@@ -704,7 +707,9 @@ suspended in 97,964 to 99,250 of 100,000 races per JDK, and in none with the re-
 leaf only through a field the CAS winner clears, and the winner cancels it: a `ScheduledThreadPoolExecutor` keeps a
 cancelled task queued until its delay elapses unless `setRemoveOnCancelPolicy(true)` was set, so without the cleared
 field every call would pin its leaf, continuation and responses for up to its whole timeout;
-`HttpPipeline.Builder.scheduler`'s KDoc recommends the policy. (8) `delay` suspends only in async mode with a scheduler;
+`HttpPipeline.Builder.scheduler`'s KDoc recommends the policy. A cancel that wins between the leaf's record and its
+arming finds no timer, so a leaf that finds its state decided once its timer or task is armed clears and cancels it
+itself (else that timer held the leaf until it fired, §B.20). (8) `delay` suspends only in async mode with a scheduler;
 otherwise (sync, or no scheduler) it calls the pipeline clock's `sleep` inside a blocking region, which a cancel's
 interrupt ends. *Rejected* for (8): the sync driver's timed park, which waits in real time whatever the clock, so a
 `FixedClock` could not drive a backoff and every sync `RetryTest` row would wait out its delay (`Retry-After: 5` → 5 s).
@@ -731,14 +736,14 @@ or waits, and its `FailureHook`s and `CallFinished` run; the future completes ex
 `RejectedExecutionException`. Abandoning the suspended coroutine instead would leak the delivered response and every
 response the call holds; resuming with the exception on a call not marked cancelled would let Retry re-send on the
 rejecting thread, since SD-55 reads an `InterruptedIOException` on a thread that is not interrupted as a timeout. A
-scheduler rejecting a backoff task, or the deadline timer a leaf arms (SD-25 (6)), is handled the same way on the
-thread that called `schedule`, and a leaf whose timer was rejected still registers its completion callback as the loser
-of SD-25 (3)'s race, so a `Response` its stage delivers later is closed rather than left with no callback (`schedule`
-after `shutdown()` throws `RejectedExecutionException`, §B.12); these rejection unwinds run engine and plugin code on a
-transport's or the scheduler's thread, or inside the `cancel` call whose resumption the executor rejected. Outside them,
-plugin code runs
-only on the caller's thread (sync), the executor's threads (async), or an interceptor's thread (nested), never on a
-transport's or the scheduler's thread. One executor narrows that too: a direct
+scheduler rejecting a backoff task, or the deadline timer a leaf arms (`schedule` after `shutdown()` throws
+`RejectedExecutionException`, §B.12), makes the leaf cancel the call as a rejected resumption does (`Call.cancel`, the
+future failing with the `RejectedExecutionException`) and then go on as SD-25 (6) says: the cancel resumes it through
+the CAS of SD-25 (3) and the driver, and its callback closes a `Response` its stage delivers later (ending the leaf at
+once on that thread as well resumed the continuation twice, §B.20). The executor's rejection unwinds run engine and
+plugin code on a transport's or the scheduler's thread, or inside the `cancel` call whose resumption it rejected.
+Outside them, plugin code runs only on the caller's thread (sync), the executor's threads (async), or an interceptor's
+thread (nested), never on a transport's or the scheduler's thread. One executor narrows that too: a direct
 executor (`Runnable::run`) runs each task on the thread that hands it over, so with it a resumption runs on the
 transport's or the scheduler's thread; it still passes through `Executor.execute`, which is what the dispatch test
 asserts for that executor, and the `sendAsync` KDoc says so. *Evidence:* approved design §7.2; PIPE-58/59.
@@ -795,15 +800,16 @@ interrupts the thread blocked in its transport's `execute` left that pooled thre
 ran before the cancel's snapshot (the flag found set, so not delivered) or after the thread left (§B.12), and the
 `onAbort` KDoc says so. A hook registered after its attempt was aborted runs at
 once on the registering thread, so a transport registering between `checkBeforeSend` and `execute` still aborts; a
-throwing hook is logged at WARN and the rest still run; hooks are dropped when their attempt fails or its response is
-closed (the delivered attempt's live until the caller closes the response, as the delivered response's internal abort
-handle, which only an SSE stream closed from another thread fires, SD-83; the engine attaches that handle as one
-internal field of the delivered `Response` referring to its `Call`, written before delivery and outside `equals`,
-never by wrapping the body or rebuilding the `Response`, which put `oneHook` 400 B over its limit, M22). The call
-holds its current attempt's hooks in one field, changed only by compare-and-set: empty, then the first hook itself,
-then a copy-on-write array, until an abort swaps in a marker and runs what it took (the call's marker is final; an
-attempt's is cleared by the engine as the next attempt starts) or the attempt's end swaps back to empty; a
-registration that finds a marker runs its hook at once. So each hook runs at most once and none is lost to a
+throwing hook is logged at WARN and the rest still run; an attempt's hooks stay live until the next attempt starts,
+the delivered attempt's until the caller closes the response, as the delivered response's internal abort handle (which
+only an SSE stream closed from another thread fires, SD-83; the engine attaches that handle as one internal field of
+the delivered `Response` referring to its `Call`, written before delivery and outside `equals`, never by wrapping the
+body or rebuilding the `Response`, which put `oneHook` 400 B over its limit, M22). Dropping them when their attempt
+failed let an engine that saw the abort first, at a leaf's re-read, drop them before the cancel fired them, so the
+native call ran on (§B.20). The call holds its current attempt's hooks in one field, changed only by compare-and-set:
+empty, then the first hook itself, then a copy-on-write array, until an abort swaps in a marker and runs what it took
+(the call's marker is final), or the next attempt's start or the caller's close of the delivered response swaps the
+field back to empty (never the call's marker); a registration that finds a marker runs its hook at once. So each hook runs at most once and none is lost to a
 registration racing the abort, where a list allocated on the first hook beside an aborted flag left the hook unrun in 30
 to 42 of 100,000 such races per JDK (§B.12). A leaf that loses to the attempt deadline fires that attempt's hooks before
 it hands its resumption to the driver, so an attempt abort never reaches the next attempt's hooks. The internal
@@ -1837,8 +1843,10 @@ zero-copy paragraph (SD-106), and `README.md`'s claim that Digest authentication
 **SD-91 — `CLAUDE.md` and skills: precondition.** Edits to `CLAUDE.md` (module table, Java-21 and detekt exceptions,
 package list, architecture layers, "Build & Run"), `AGENTS.md` and `.claude/skills/*` (references to deleted paths,
 modules and requirement ids; the `-jvm-default` departure rule SD-74 adds to
-`java-sdk-checking-style/references/departures.md`) need the maintainer's own message or an issue filed before the
-build starts (`java-sdk-curating-skills` "Upkeep"); they take scope `skills` and run the skills lint and its unit tests.
+`java-sdk-checking-style/references/departures.md`) need the maintainer's own message, or an issue the maintainer files
+or names before the build starts, since the builder's own message authorises none (`java-sdk-curating-skills`
+"Upkeep"); they take scope `skills`, or none in a commit that also moves a file they name (the implementation plan,
+§2.2), and run the skills lint and its unit tests.
 Until then S10 cannot finish and the build does not start.
 
 **SD-92 — Closing.** Each issue §1.2–§1.4 name by number takes one of four outcomes, by what the diff does to it
@@ -3780,7 +3788,7 @@ behaviour's defect in its successor (§10.6).
 | Transport suites | native tests kept; the 19 async-path tests get dispositions (below); the JDK transport's `TransportFailuresTest` moves to core with `TransportFailures` |
 | Adapter suites, `VirtualThreadsTest` | rewritten; each runs the plugin contract on its route (§10.2); `VirtualThreadsTest` dropped with the module (SD-85) |
 | The two byte-identical `RequestAdapterDroppedHeaderLoggingTest` files | one `OutboundHeaderPolicyTest` in `sdk-core` (SD-105), with dispositions; `ProxyOptions.toProxySelector()` gets new tests, since neither transport's `NonProxyHostSelector` has one at `a204323` (SD-105) |
-| `AnnotationsKtTest`, `TraceIdTypeTest`, `NoopInstrumentationContextTest`, `InstrumentationContextTracerTest`; `FileRequestBodyTest`'s nine `toByteBuffer` cases; `FuturesTest`'s four `delay` and two `interruptibleFuture` cases | deleted with their subjects (SD-100, SD-102, SD-106, SD-107, SD-14), dispositions as for the 22 |
+| `AnnotationsKtTest`, `TraceIdTypeTest`, `NoopInstrumentationContextTest` (`InstrumentationContextTracerTest` tests only `httpTracerFactory`, so it goes with the tracer tests above, SD-58); `FileRequestBodyTest`'s nine `toByteBuffer` cases; `FuturesTest`'s four `delay` and two `interruptibleFuture` cases | deleted with their subjects (SD-100, SD-102, SD-106, SD-107, SD-14), dispositions as for the 22 |
 | Every test that installs a configuration through the global slot at `a204323`: `ConfigurationTest`'s slot and `MAX_RETRY_ATTEMPTS`/`LOG_LEVEL` rows, `LeakDetectorTest`, `LeakDetectionEndToEndTest` (through `LeakTesting.withGlobalConfiguration`), `ProxyOptionsTest`'s `fromEnvironment` rows, and both transports' `proxyFromEnvironment*` tests (`git grep -lE 'GlobalConfiguration' -- '*/src/test/**'`) | *changed* by SD-98, as its *Test* says: hermetic rows call `ProxyOptions.fromConfiguration` and `LeakDetector`'s internal resolution with a hermetic `Configuration`; the keys' and the slot's own rows *dropped* |
 | Tests in `util`, `generics` and every test naming a renamed builder or moved type | moved and updated with SD-99–SD-101, no behaviour change |
 
