@@ -434,14 +434,15 @@ equivalent pipeline plus the small fixed margin", such a call therefore exceeds 
 blocking one with one hook by 24 B, an async one by 136 B empty and 88 B with one hook) and, async with a deadline and
 a scheduler, also with the default Redirect and Retry (by 9 B, the timer measured apart). On any transport, so does a
 call through one interceptor, by 48 B (its `Chain` and, per `proceed`, a nested driver and the nested coroutine's
-start, SD-24), and a pipeline used through `asTransport()`, by 280 B with one hook in each (a second `Call` and driver,
-SD-45, and the 168 B region table its registration with the outer call creates, SD-27); no scenario reaches either
-(M24). **Needs maintainer confirmation** of the value, and of these excesses: recommended, accept them, since a future
-that aborts the call needs the `Call` and the `CallFuture` (the gate's `async`), a stage's callback and timer cost what
-`CompletableFuture` and the scheduler allocate, an interceptor's downstream is a coroutine of its own on its thread,
-and a nested pipeline's call is a call; refused, a sync call blocks in `execute` instead (SD-33), which brings the
-blocking excess back under the margin, and the others get margins of their own. *Rejected:* an object-count margin
-(JMH's GC profiler reports bytes); a percentage margin (scales with today's waste, not with the engine's cost).
+start, SD-24), and a pipeline used through `asTransport()`, by 280 B with one hook in each, 120 B with a margin per
+pipeline (a second `Call` and driver, SD-45, and the 168 B region table its registration with the outer call creates,
+SD-27); no scenario reaches either (M24). **Needs maintainer confirmation** of the value, and of these excesses:
+recommended, accept them, since a future that aborts the call needs the `Call` and the `CallFuture` (the gate's
+`async`), a stage's callback and timer cost what `CompletableFuture` and the scheduler allocate, an interceptor's
+downstream is a coroutine of its own on its thread, and a nested pipeline's call is a call; refused, a sync call
+blocks in `execute` instead (SD-33), which brings the blocking excess back under the margin, and the others get
+margins of their own. *Rejected:* an object-count margin (JMH's GC profiler reports bytes); a percentage margin (scales
+with today's waste, not with the engine's cost).
 *Evidence:* M7, M8, M14, M20, M22, M23, M24.
 
 **SD-7 — The gate is a task under `check`, in the one CI job.** `sdk-benchmarks` is unpublished: in
@@ -784,7 +785,8 @@ call deadline) runs, in order: set the flags (an abort by the call deadline reco
 `isCancelled` false, so SD-29's classification yields `DeadlineExceededException`, not `InterruptedIOException`); under
 the region table's lock, snapshot the threads inside a blocking region of this call and its bound-call and fork
 registrations, and interrupt each such thread but the one running the cancel; after releasing the lock, cancel each
-snapshotted bound call and fork, fire the current attempt's `onAbort` hooks, and resume the call's suspended leaf, if
+snapshotted fork, and each bound call with this call's abort (one by the call deadline is the bound call's own, SD-21,
+so its error names it, CALL-6), fire the current attempt's `onAbort` hooks, and resume the call's suspended leaf, if
 any (SD-25 (6)), with cancellation (the interrupt under the lock is the order §B.12 (A) raced; the hooks follow the
 lock so no user code runs under it). Blocking regions (transport `execute`, blocking interceptors and
 authenticators, waits, forks, SD-21's blocking await of a stage) take a lock only once one is needed: the call keeps the
@@ -796,9 +798,12 @@ which no other thread reads, so the table's publisher copies the owner thread al
 and exit takes that lock: a thread whose exit compare-and-set fails leaves under the lock, so it leaves either before
 the cancel's snapshot (and is not interrupted) or after the cancel's interrupt (and clears it), and a thread entering a
 region of a cancelled call finds the flags set under the lock and throws `InterruptedIOException` without blocking. A
-call that is never cancelled and keeps to one thread allocates no table (§6.2.3: a lock and a region list per call were
-part of the per-call objects that put the engine as first described over budget, M14). In 100,000 barrier-aligned races
-of an exit against a cancel per JDK, no interrupt reached a thread after it left its region,
+thread already inside one of the call's regions takes that lock by `tryLock()` in a loop that yields, never `lock()`,
+whose acquire clears a waiting thread's interrupt flag until it holds the lock: a cancel holding the lock read the flag
+of a thread waiting to leave as clear, counted its interrupt delivered, and the exit cleared one the thread had before
+(§B.20). A call that is never cancelled and keeps to one thread allocates no table (§6.2.3: a lock and a region list
+per call were part of the per-call objects that put the engine as first described over budget, M14). In 100,000
+barrier-aligned races of an exit against a cancel per JDK, no interrupt reached a thread after it left its region,
 whether the cancel took the table's lock before or after publishing it (§B.12). The sync park is not a region (SD-26),
 and a nested driver's park inside `Chain.proceed` lies within its interceptor's region. Regions on one thread nest (an
 interceptor's region holds the transport's region of its `proceed`): the cancel interrupts a thread once, and the thread
@@ -4385,20 +4390,26 @@ over the engine's own classes, each actor a thread the test starts, in a JDK 8 `
 `testOnJdk21` (Lincheck 4.0 found a planted region exit without the table's lock on JDK 8, 11 and 17 and missed it on
 21.0.13, §B.20; with Kover's agent attached, as it is to every `Test` task of a module applying Kover, it could not
 instrument the class holding its scenario and missed a planted race it caught without the agent, JDK 8u514, probed at
-`a204323`). Its scenarios are §B.20's: an async call on a one-thread executor awaiting a transport stage, against a
-completion of its future of each kind, the stage completing or never, the deadline timer, a rejecting executor or
-scheduler; the sync driver against its caller's interrupt, a parent's cancel and its deadline; a pooled thread in an
-OkHttp-shaped and a JDK-`get()`-shaped region against a cancel, a foreign interrupt, a second thread in a region and a
-deadline it detects itself, then a task on that thread; two attempts, the first lost to its attempt deadline; a backoff
-`delay`; a fork that forks and sends a bound side call while its interceptor returns; the sync caller's thread in both
-shapes of region against its own interrupt and a parent's cancel, a CALL `FailureHook` mapping every `IOException`; an
-interceptor whose `proceed` parks a nested driver, against the scheduler's deadline timer, its own timed park, a
-cancel, a foreign interrupt and its caller's; a nested pipeline under `asTransport()` over an OkHttp-shaped and a
-JDK-shaped transport, against its outer call's cancel and both its deadlines. Each row holds in every explored
-execution, and each fails, on that task, under its plant, made and listed as §10.6's are (a row no plant fails is not
-counted as checked). Each scenario runs at the most invocations that keep the task under a minute while every plant
-still fails it, not at Lincheck's default 10,000: at the default a three-thread scenario over an engine prototype took
-about 18 s on JDK 8u514, so the scenarios would take the CI step's 10 minutes and more (§11, §B.20):
+`a204323`). A `runConcurrentTest` call over these classes costs about 2.5 s before its first invocation (§B.20), so
+§B.20's 77 model scenarios would take over three minutes at any invocation count; its scenarios are the smallest that
+race steps no seam of an ordered test can put in order, ten of two or three threads: a stage that never completes
+against a cancel; that stage completed with a `Response` by a third thread; a leaf arming its timer against a cancel;
+the engine's delivery against a cancel; an `onAbort` registration against a cancel; an attempt's hook, its leaf ending
+at the re-read, against a cancel; a thread entering and leaving a region against a cancel, and the same with its own
+interrupt set first; a fork registering against a cancel, and against its owner's return. Lincheck seeds its search the
+same in every run, so a plant fails at a fixed invocation; each scenario runs 200, at least twice the latest at which
+one of its plants fails (at most 76 over a prototype of the per-call state, where the ten took 40–42 s on JDK 8u514,
+§B.20). The table's other plants each fail in every run of an ordered test over the same classes, the order set by a
+seam: a rejecting executor or scheduler (a continuation resumed twice, a future never completed), the
+`ManualScheduler`'s deadline timers on a direct executor, which runs the next attempt inside the hand-off (the
+deadline's name, a lost attempt's hooks), a nested driver parked before the cancel or its own deadline (its interrupts,
+its flag), §6.2's cancelled rows under a sync interrupt (the caller's flag), a hook reading whether its thread holds the
+table's lock, the dispatch test, and a nested pipeline over a fake transport that ignores interrupts (its registration).
+Lincheck 4.0 puts no switch point at a lambda-taking atomic update (`getAndUpdate`, `updateAndGet`, `accumulateAndGet`):
+a flag read and then such an update passed all 108 interleavings it explored, the same with `compareAndSet` failed
+within 10 (§B.20), so the per-call state updates by `compareAndSet` loops (SD-27), and plants are written with them or
+plain writes. Each row holds in every explored execution and ordered run, and fails under its plants, made and listed as
+§10.6's are (a row no plant fails is not counted as checked):
 
 | Row | Source | Plant that fails it |
 |---|---|---|
@@ -4409,9 +4420,9 @@ about 18 s on JDK 8u514, so the scenarios would take the CI step's 10 minutes an
 | No hook runs on, and no close reaches, a delivered response | ASYNC-20, CALL-7 | check the other side's flag, then write one's own (§B.12 (D)) |
 | An aborted call runs its attempt's hook once, unless that attempt's response arrived and was closed; an attempt abort runs no later attempt's hook | ASYNC-3, CALL-7 | the hooks in a list beside an aborted flag; separately, drop them when their attempt fails; separately, fire a lost attempt's hooks after handing its resumption to the driver |
 | No timer or backoff task holds its leaf once the call ends | CALL-9 | skip the leaf's check of its own state after arming |
-| A call aborted by its call deadline alone ends with `DeadlineExceededException` | CALL-5, CALL-6 | set the cancelled flag for a call-deadline abort; separately, a nested driver takes every interrupt as its caller's; separately, a region's end cancels a call already aborted |
+| A call aborted by its call deadline alone ends with `DeadlineExceededException`, and so does each bound call its abort cancels | CALL-5, CALL-6, SD-21 | set the cancelled flag for a call-deadline abort; separately, a nested driver takes every interrupt as its caller's; separately, a region's end cancels a call already aborted; separately, the cancel cancels its bound calls as cancelled |
 | No cancel's interrupt reaches a thread after it left its region | ASYNC-4 | leave without the table's lock when the exit compare-and-set fails |
-| A flag set before the cancel read it survives the region, unless the thread's own wait had consumed it and not yet restored it then (SD-27) | ASYNC-4 | count every `interrupt()` as delivered; separately, a nested driver clears the flag to park |
+| A flag set before the cancel read it survives the region, unless the thread's own wait had consumed it and not yet restored it then (SD-27) | ASYNC-4 | count every `interrupt()` as delivered; separately, a nested driver clears the flag to park; separately, a thread inside a region takes the table's lock with `lock()` |
 | A cancel never interrupts the thread running it | CALL-7 | interrupt every snapshotted thread |
 | An interrupted sync caller ends with `InterruptedIOException` and its flag set, whatever a `FailureHook` returns, its flag clear only where another cancel read it while the caller's own wait had consumed it (ASYNC-4's limit), and `DeadlineExceededException` only where the call deadline ended an uninterruptible `execute` first (SD-29); another cancel leaves the flag clear | PIPE-59, ASYNC-4 | the driver does not restore the flag; separately, it restores the flag after any cancel; separately, a region's end on an interrupted thread does not cancel the call |
 | No hook runs under the region table's lock | CALL-7 | run the hooks before releasing it |
@@ -4426,7 +4437,7 @@ about 18 s on JDK 8u514, so the scenarios would take the CI step's 10 minutes an
 |---|---|---|
 | Engine allocations exceed the margin (the budget's prototype leaves a one-hook call 24 B under it, M23; a call suspended on a non-blocking transport's stage, through an interceptor or through a nested pipeline can exceed it, SD-6) | §6.2.3's budget: frames only for stages with work on the way back, no per-call helper objects; fast paths 1 and 2; the gate measures the engine from S4 (SD-5) | `verifyAllocations` fails a scenario after the slice that ports it → the excess attributed by class with SD-9's exact count, then SD-9's state machine or a fix at the allocating site |
 | Gate disagrees between local JDKs and CI's | one launcher, escape analysis and C2's string-concatenation optimisation off, so neither JIT differences nor warm-up reach the count (M14, M20); recorded from CI if it differs | a CI measurement differs from the committed baseline by > 1 B on unmodified code → re-record from CI's printed values in S1 |
-| CI time grows past the step's 10-minute limit | the gate's one launcher with 1 × 200 ms of warm-up and 2 × 200 ms of measurement, which SD-8's flags make enough (M20), about 1 s per scenario; each 100,000-race row of §6.2 run once per test task; §10.9's invocations capped so its task takes under a minute; their sum, Kover's agent and the contract's real-clock rows included, estimated in the implementation plan's §7 against a 71–280 s `Build` step at base (§6.17) | the `build` step exceeds 8 min on two consecutive runs → `./gradlew build --profile` names the tasks that grew; the slowest is trimmed first (§10.9's invocations as far as its plants still fail, a real-clock wait in a contract row, §10.3), else the step's `timeout-minutes` is raised in a `ci:` commit; the gate's own run (about 14 s) is not the lever |
+| CI time grows past the step's 10-minute limit | the gate's one launcher with 1 × 200 ms of warm-up and 2 × 200 ms of measurement, which SD-8's flags make enough (M20), about 1 s per scenario; each 100,000-race row of §6.2 run once per test task, 1.8–5.1 s each (§B.18); §10.9's ten scenarios at 200 invocations, about 40–60 s (§B.20; the implementation plan's §2.4); so `sdk-core`'s path, the longest, gains about 1 to 2 minutes, Kover's agent and the contract's real-clock rows included (the implementation plan's §7), against a `Build` step of 55–280 s at base, median 163 s (§6.17) | the `build` step exceeds 8 min on two consecutive runs → `./gradlew build --profile` names the tasks that grew; the slowest is trimmed first (§10.9's invocations down to twice the latest at which a plant fails, a real-clock wait in a contract row, §10.3), else the step's `timeout-minutes` is raised in a `ci:` commit; the gate's own run (about 14 s) is not the lever |
 | Interrupt delivered to a pooled thread after the call (ASYNC-4) | the handshake of SD-27 | the poisoning test fails, in any of its deterministic variant's 10 runs or its race variant's 100,000 races (§6.2) |
 | New code under-tested while the aggregate passes (the floor admits new code at 55–65 % coverage, §10.7) | new code is tested by its own suites; the per-class review of §10.7 | a new or rewritten class with an uncovered line no reason names → a test for it, or the line deleted |
 | JDK 11 cannot abort an exchange | documented; late response closed | the contract's JDK 11 case fails (connection not released) |
@@ -4683,7 +4694,7 @@ offered, with the reason.
 | The cancel's steps composed: two orders stated for its hooks and interrupts, its cascade to side calls and forks placed nowhere, a hook free to interrupt the thread blocked in `execute`, a cancel interrupting the thread running it (a nested park's call deadline then read as an interrupt), a fork registered for an interceptor owner as it returns | SD-27, SD-51 |
 | A leaf whose deadline timer the scheduler rejects, its stage left with no callback to close a late response; the JDK `execute`'s `get()` throwing the `CancellationException` its own `onAbort` hook causes | SD-26, SD-32 |
 | A rejected resumption unwinding on a call not marked cancelled, which Retry re-sends on the rejecting thread | SD-26 |
-| The per-call state over every interleaving (§B.20): a leaf ending at its re-read with no callback for a late `Response`; a failed attempt's hooks dropped before the cancel fired them; a timer armed after its race was decided; a rejected `schedule` resuming the continuation twice; a nested driver taking a cancel's interrupt as its caller's, or clearing the flag to park; a nested pipeline's call the outer cancel never reached; a bound call's Retry backing off past its parent's attempt deadline; an interrupt a JDK wait consumed, cleared at the region's exit | SD-21, SD-25, SD-26, SD-27, SD-33, SD-55, §10.9 |
+| The per-call state over every interleaving (§B.20): a leaf ending at its re-read with no callback for a late `Response`; a failed attempt's hooks dropped before the cancel fired them; a timer armed after its race was decided; a rejected `schedule` resuming the continuation twice; a nested driver taking a cancel's interrupt as its caller's, or clearing the flag to park; a nested pipeline's call the outer cancel never reached; a bound call's Retry backing off past its parent's attempt deadline; an interrupt a JDK wait consumed, cleared at the region's exit; a thread's own interrupt cleared at the exit while `ReentrantLock.lock()` hid it from the cancel; a bound call its parent's deadline aborted named cancelled | SD-21, SD-25, SD-26, SD-27, SD-33, SD-55, §10.9 |
 | The JDK body watchdog: a thread per never-closed transport, an unchecked rejection from reads after `close()`, first-use creation racing `close()`, a reused task closing the next read's stream | SD-104 |
 | A delivered JDK response's abort handle relying on the native cancel, which frees no body read once headers arrived (an SSE stream closed from another thread stayed blocked) | SD-32, SD-83 |
 
@@ -5202,6 +5213,29 @@ region probe above took 2.8 s for one invocation and 28 s for 10,000, its plante
 three-thread scenario over §B.18's engine prototype (an async call on a direct executor awaiting a stage, a second
 thread completing the stage, a third cancelling as `Call.cancel` resumes a leaf) took about 5 s to start, then 6.7 s
 per run of 1,000 invocations and 18 s per run of Lincheck's default 10,000 (§10.9), and, the JVM warm, 2.7–3.1 s per
-run of one invocation and 4.5–4.8 s per run of 100: a `runConcurrentTest` call costs seconds whatever its invocations
+run of one invocation and 4.5–4.8 s per run of 100 or of 200: a `runConcurrentTest` call costs seconds whatever its
+invocations
 (one over a two-thread block incrementing an `AtomicInteger` took 0.5 s), and Lincheck 4.0, attached at run time,
 installs and removes its instrumentation in each call (`withLincheckJavaAgent`).
+
+So §10.9's scenarios were measured on a Java prototype of the per-call state built from the engine's primitives (the
+flags word, region field and hook field as field-updater compare-and-sets, the region table's `ReentrantLock`,
+`Thread.interrupt()`, a leaf extending `AtomicInteger` that is its stage's `whenComplete` callback, a scheduler whose
+tasks the scenario inspects), on JDK 8u514 under the same conditions. Ten scenarios of two or three threads, one per
+race §10.9 lists, each plant reverting one fix: in each of 10 JVMs at 200 invocations every plant failed, and at the
+same invocation in all ten (the leaf's re-read dropped at 4, re-read before registering 12, no check after arming 31,
+check-then-write 10, hooks in a list beside a flag 12, hooks dropped on failure 11, an exit without the lock 39, every
+`interrupt()` counted delivered 12, the exit's lock taken by `lock()` 76, a registration without the cancelled check 4,
+without the owner check 2), since Lincheck seeds its search with `Random(0)`; the ten clean scenarios at 200 invocations
+took 40.3–41.8 s in one JVM over three runs, each call 2.4–3.0 s before its first invocation. A check-then-write written
+with `getAndUpdate`, `updateAndGet` or `accumulateAndGet` (field updater or `AtomicInteger`) passed all 108
+interleavings Lincheck explored before reporting its search complete, on JDK 8u514 and 17.0.21, and failed within 10
+written with `compareAndSet` or `getAndAdd`. The prototype taking the exit's lock with `lock()`, which SD-27 did not
+then rule out, failed the prior-flag row at invocation 98 with no plant: the exit queued on the lock while the cancel
+held it, and a thread waiting in `ReentrantLock.lock()` reads as not interrupted until it acquires the lock, when its
+flag is restored (200 of 200 waits each on JDK 8u514, 11.0.33, 17.0.21 and 21.0.13), so the cancel counted its interrupt
+delivered and the exit cleared the thread's own; in 100 ordered runs with real threads on JDK 8u514 and 21.0.13 the
+thread lost its interrupt in all 100 with `lock()` and in none with `tryLock()` in a yielding loop. The model of the
+first paragraphs, taking a lock acquisition as one step, could not show this; given that step, it fails a flag set
+before the cancel in 3 of its 59 scenarios and a sync caller's own interrupt under a parent's cancel in 2 (738,014
+states). Its 77 scenarios take about 6 s on JDK 21.0.13: cheap, but a proof of the protocol, not of the code.

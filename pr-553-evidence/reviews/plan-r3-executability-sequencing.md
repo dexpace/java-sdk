@@ -75,21 +75,46 @@ joins, diff checks) · H what moved since `344b327` reflected.
 8. **nit — §3.4's "as of" (text from `c7a32e1`).** The rule was last applied after RETRY-46's amendment, not
    REDIR-14's. Fix: reworded.
 
+9. **nit — §2.4's plant command (text from `c1f2bce`).** "`interleavingTest` for §10.9's rows", while §10.9 now holds
+   some rows by ordered tests whose class it does not fix. Fix: "for a test in `CallStateInterleavingTest`".
+10. **issue — §2.4's `interleavingTest` cap (text from `c7a32e1`/`d59599e`).** The invocation count was "the largest
+    that keeps the task under 60 s" over §B.20's 77 scenarios, priced by invocations alone; probed (below), each
+    Lincheck call costs about 2.5 s whatever its invocations, so 77 calls exceed 60 s at one invocation each and the step
+    could not be executed. Fixed first by stating the fixed cost in §2.4; superseded the same round by §10.9's ten
+    scenarios at 200 invocations, with §2.4, §7 and §8 aligned by the design's owner (my timings kept in §2.4).
+
+Counts: 5 `issue:` (1, 2, 3, 4, 10), 4 `nit:` (5, 6, 8, 9), all fixed; item 7 is the coordinator's decision applied.
 Net change to the plan from these fixes: about +2 lines (provisions +1, §8 +1, §1.6 −1, the rest inside table rows).
 
-## Interleaving test (design §10.9) against the plan's S4 commits
+## Interleaving test (design §10.9): the time probe
 
 Measured in the clone, a registered `interleavingTest` `Test` task on the JDK 8 launcher without Kover's agent, 20
-`Lincheck.runConcurrentTest` calls over r2's two-thread region probe (load average about 3 on 4 cores): 55.7 s at 1
-invocation each (2.4–4.1 s a call), 105.5 s at 100 (4.6–7.3 s), 175.6 s at 1,000 (6.7–11.3 s). Each call costs
-about 2.5 s whatever its invocations, which the design's §B.20 now states too (concurrent edit, `5327399`). So §B.20's
-77 scenarios as 77 calls take over three minutes at one invocation each: the 60 s cap §10.9 and plan §2.4 set holds
-only for about 20 calls. §10.9's form was still being settled when this report was written; the final check of S4's
-commits against it is in "Final §10.9 check" below.
+`Lincheck.runConcurrentTest` calls over round 2's two-thread region probe (load average about 3 on 4 cores): 55.7 s at
+1 invocation each (2.4–4.1 s a call), 105.5 s at 100 (4.6–7.3 s), 175.6 s at 1,000 (6.7–11.3 s). Each call costs
+about 2.5 s whatever its invocations (the design's §B.20 states the same, `5327399`), so the earlier form, §B.20's 77
+scenarios under a 60 s cap, was unsatisfiable at any invocation count: a plan-side defect in §2.4's arithmetic (it
+priced invocations only), which I first fixed by adding the fixed cost to §2.4; the design's owner of §10.9 then
+settled ten scenarios at 200 invocations and rewrote §2.4 around these timings.
 
 ## Final §10.9 check
 
-(see below — filled at the end of the round)
+Re-read at the end of the round (working tree after `36063b7`). §10.9 now holds ten Lincheck scenarios at 200
+invocations each, at least twice the latest invocation a plant fails at, and moves the table's other plants to
+ordered tests over the same classes; the plan's §2.4, §7 and §8 were aligned concurrently (my timings are quoted in
+§2.4). S4 checked against it, and fixed where it did not match:
+
+- Commit 9: the rows but the fork row, over the scenarios but the two fork ones and the ordered tests but the nested
+  pipeline's (rejecting executor or scheduler, `ManualScheduler`'s timers on a direct executor, a parked nested driver,
+  §6.2's cancelled rows under a sync interrupt, a hook reading the table's lock, the dispatch test), each with its
+  plants but the deadline row's new bound-call plant. Each piece exists by commit 9 (regions and hooks c6, engine and
+  nested driver c8, scheduler, leaves and rejection unwinds c9).
+- Commit 14: the fork row over the two fork scenarios ("a fork registering against a cancel, and against its owner's
+  return") and the ordered nested-pipeline test ("its registration"), plus the deadline row's bound-call plant ("the
+  cancel cancels its bound calls as cancelled"), which need the bound-call binding finding 1 places there.
+- Plant command (§2.4): `interleavingTest` named "for §10.9's rows", though ordered tests may sit outside
+  `CallStateInterleavingTest`; now "for a test in `CallStateInterleavingTest`" (**nit**, fixed, finding 9).
+
+Matches after these edits.
 
 ## Unreached cells
 
