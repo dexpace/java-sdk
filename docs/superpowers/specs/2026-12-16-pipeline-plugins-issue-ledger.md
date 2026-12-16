@@ -37,7 +37,8 @@ is marked ready for review (SD-92 item 4).
 
 **Proof** names the test that must pass at the head. For a defect it also says what `a204323` does on the same input,
 the issue's own reproduction; each is run at `a204323` in a throwaway worktree and at the head, and the Test plan quotes
-both results (§10.5). Before the pull request is marked ready, and again before a report says it closes an issue, each
+both results (§10.5), but never the `a204323` result of an advisory's input, also where a row names one beside its
+own (SD-92). Before the pull request is marked ready, and again before a report says it closes an issue, each
 closing issue is re-read whole, comments included, and its `updatedAt` recorded
 (`closing-issues.md#closing-issue-read-whole`); the states and titles here are those of 2026-12-16.
 
@@ -82,24 +83,22 @@ number (#553); those are not issues and have no row.
 
 ## Issues the design files before S1
 
-Not in the tracker on 2026-12-16, so without a row; each gets one when SD-94's re-search finds it, with the outcome
-named here. The credential leaks among them (M13, M15, M17's two, M19) are reported privately first, as draft security
-advisories, unless the maintainer decides otherwise, and get a row only once public (SD-94; the implementation plan,
-§1.3):
+Not in the tracker on 2026-12-16, so without a row; each issue gets one when SD-94's re-search finds it, with the
+outcome named here. The credential leaks (M13, M15, M17's two, M19) are not issues: each is reported as a draft
+security advisory, unless the maintainer decides otherwise (SD-94; the implementation plan, §1.3), gets no row and no
+line in the closing block, and is resolved as SD-92's advisory paragraph says:
 
-- SD-40's two trusted-origin leaks live at `a204323`, the lookalike host (M13) and the backslash spelling a paginator
-  follows (M15): filed with their probes; **Closes**.
-- SD-31's OkHttp `proxyAuthenticator` answering an origin's 407 inside a tunnel (M17): filed with its probe;
-  **Closes**.
+- Advisories: SD-40's two trusted-origin leaks live at `a204323`, the lookalike host (M13) and the backslash spelling a
+  paginator follows (M15); SD-31's OkHttp `proxyAuthenticator` answering an origin's 407 inside a tunnel (M17);
+  `UrlRedactor` returning an `http` or `https` URL with no authority verbatim, userinfo OkHttp reads from its path
+  included, and the JDK transport quoting it (M19, SD-41, SD-70): each fixed by this design. §1.4's caller-set
+  `Proxy-Authorization` that OkHttp sends to the origin inside a tunnel (M17): not fixed, its advisory left to the
+  maintainer.
 - §1.4's JDK client `authenticator()` behaviour, `Authorization` dropped on JDK 17 and 21 included (M18): filed;
   **Referenced**, left open.
 - §1.4's JDK managed builder failing a tunnelling proxy's Basic 407 with a `NullPointerException` from
   `ResponseAdapter.adapt` under the JDK's default `jdk.http.auth.tunneling.disabledSchemes` (M18): filed with its probe;
   **Referenced**, left open.
-- §1.4's caller-set `Proxy-Authorization` that OkHttp sends to the origin inside a tunnel (M17): filed with its probe;
-  **Referenced**, left open.
-- `UrlRedactor` returning an `http` or `https` URL with no authority verbatim, userinfo OkHttp reads from its path
-  included, and the JDK transport quoting it (M19, SD-41, SD-70): filed with its probe; **Closes**.
 - SD-55's contradiction between RETRY-5 and RETRY-12 and RFC 9110 §9.2.2, filed against `docs/product-spec.md`:
   **Referenced**.
 - The deferred features: the approved design §13's list, `Monitor` async delivery (SD-72), the Reactor `Context` mapping
@@ -487,7 +486,7 @@ Each is named in the PR body with the reason here, so a reader of the diff does 
 | #507 | build: fail when a published API dump holds a name Java cannot call | left open | **Referenced** | SD-101 | — | A build rule; SD-101's grep holds this pull request to it |
 | #508 | build: forbid ::addSuppressed callable references in main sources | left open | **Referenced** | SD-55 | — | A build rule; SD-55's suppressed-trail rule holds this pull request to it |
 | #512 | detekt: forbid synchronized, @Synchronized and default-mode lazy in main sources | left open | **Referenced** | SD-52, SD-104 | — | A build rule; the pull request adds no `synchronized` and no default-mode `lazy` |
-| #523 | CI: test the Java 8 modules on newer JDKs too | left open | **Referenced** | SD-78, §6.2, §10.3 | — | `testOnJdk21` runs only the engine, propagation, kit and JDK contract tests; the rest of the suites stay its own |
+| #523 | CI: test the Java 8 modules on newer JDKs too | left open | **Referenced** | SD-78, §6.2, §10.3 | — | `testOnJdk21` runs only the engine tests, §6.7's four classes, the kit and the JDK contract tests; the rest of the suites stay its own |
 
 ### 13.8 Unaffected
 
@@ -637,9 +636,9 @@ four and the **Not planned** count by two.
 
 As it should appear under the recommended answers, one keyword per issue (`closing-issues.md#closing-keywords`); each
 proving test is in the Test plan. The lines after the `Closes` lines use no closing keyword before a number, so they
-close nothing (`closing-issues.md#negated-keyword-still-closes`). The `#<…>` lines stand for the issues this design
-files before S1 (above); each takes its number, and its row, when SD-94's re-search finds it, and until then the check
-below does not see it.
+close nothing (`closing-issues.md#negated-keyword-still-closes`). The `#<…>` line stands for SD-91's precondition
+where it comes as an issue; it takes its number, and its row, when SD-94's re-search finds it, and until then the check
+below does not see it. No line names an advisory or its leak (SD-92).
 
 ```text
 Closes #107
@@ -766,9 +765,6 @@ Closes #545
 Closes #546
 Closes #548
 Closes #549 — the parser is internal (SD-83)
-Closes #<filed before S1: a lookalike host judged as the trusted origin (M13, SD-40)>
-Closes #<filed before S1: a backslash authority judged as the trusted origin (M15, SD-40)>
-Closes #<filed before S1: OkHttp's proxyAuthenticator answering an origin's 407 in a tunnel (M17, SD-31)>
 Closes #<SD-91's precondition, only where it comes as an issue>
 
 - Left open, partly done (the remainder named in the issue ledger): #332, #333, #334, #335, #453, #455, #464, #470, #547
@@ -784,6 +780,7 @@ Closes #<SD-91's precondition, only where it comes as an issue>
 - Deferred features (approved design §13, SD-72, SD-82): the issue filed for them before this pull request opens (SD-92)
 - Filed before S1 and left open: the JDK client's `authenticator()` behaviour and the managed builder's `CONNECT` 407
   failing with a `NullPointerException` (M18); RETRY-5 and RETRY-12 against RFC 9110 (SD-55)
+- Security advisories fixed here: each by identifier alone, once published (SD-92); none if they were fixed on `main`
 ```
 
 If a confirmation is refused, the block changes as section 15 says: the `Closes` lines of #292 (SD-60), #460 (SD-60),
