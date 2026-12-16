@@ -699,14 +699,14 @@ futures with nothing rethrown).
 in resolved order, then one stage descriptor per configured slot, the secret check, and the transport. An internal
 `suspend fun descend(stage, request): Response` runs the request-only stages and a blocking transport inline and
 tail-calls `proceedFrom(stage, request)` at the first stage with work after its downstream returns (a slot active for
-the call, a position with `onResponse`/`onFailure` hooks), which runs that stage and calls `descend`
-for `stage + 1`; a slot loops inside its own stage; absent slots have no stage. So a call allocates one continuation
-for its shell and one per stage with work on the way back, none for the rest (§6.2.3; a continuation per stage and a
-capturing start lambda added 256 B to a one-hook call over the budget's 160 B, M14). `descend` calls a position's
-interceptors as plain blocking calls and returns what they return, with no frame (a frame there added 56 B, M24);
-`Chain.proceed` drives the rest of the position (its hooks and
-everything downstream) as a nested coroutine on the interceptor's thread through a `SyncDriver`, so an interceptor holds
-its thread for the downstream duration. *Evidence:* approved design §7.1 layout, §7.2.
+the call, a position with `onResponse`/`onFailure` hooks), which runs that stage and calls `descend` for `stage + 1`;
+a slot loops inside its own stage; absent slots have no stage. So a call allocates one continuation for its shell and
+one per stage with work on the way back, none for the rest (§6.2.3; a continuation per stage and a capturing start
+lambda added 256 B to a one-hook call over the budget's 160 B, M14). `descend` calls a position's interceptors as plain
+blocking calls and returns what they return, with no frame (a frame there added 56 B, M24); `Chain.proceed` drives the
+rest of the position (its hooks and everything downstream) as a nested coroutine on the interceptor's thread through a
+`SyncDriver`, so an interceptor holds its thread for the downstream duration. *Evidence:* approved design §7.1 layout,
+§7.2.
 
 **SD-25 — Continuation discipline.** (1) Exactly two leaf suspension functions exist, in one internal file: `awaitStage`
 (a transport or authenticator `CompletionStage`) and `delay`; no other code calls `suspendCoroutine*`. (2) A leaf
@@ -4404,12 +4404,13 @@ seam: a rejecting executor or scheduler (a continuation resumed twice, a future 
 `ManualScheduler`'s deadline timers on a direct executor, which runs the next attempt inside the hand-off (the
 deadline's name, a lost attempt's hooks), a nested driver parked before the cancel or its own deadline (its interrupts,
 its flag), §6.2's cancelled rows under a sync interrupt (the caller's flag), a hook reading whether its thread holds the
-table's lock, the dispatch test, and a nested pipeline over a fake transport that ignores interrupts (its registration).
-Lincheck 4.0 puts no switch point at a lambda-taking atomic update (`getAndUpdate`, `updateAndGet`, `accumulateAndGet`):
-a flag read and then such an update passed all 108 interleavings it explored, the same with `compareAndSet` failed
-within 10 (§B.20), so the per-call state updates by `compareAndSet` loops (SD-27), and plants are written with them or
-plain writes. Each row holds in every explored execution and ordered run, and fails under its plants, made and listed as
-§10.6's are (a row no plant fails is not counted as checked):
+table's lock, the dispatch test, and a nested pipeline over a fake transport that ignores interrupts (its registration);
+those rows are checked in the orders their seams set, and §B.20's model, not the code, in every other. Lincheck 4.0 puts
+no switch point at a lambda-taking atomic update (`getAndUpdate`, `updateAndGet`, `accumulateAndGet`): a flag read and
+then such an update passed all 108 interleavings it explored, the same with `compareAndSet` failed within 10 (§B.20), so
+the per-call state updates by `compareAndSet` loops (SD-27), and plants are written with them or plain writes. Each row
+holds in every explored execution and ordered run, and fails under its plants, made and listed as §10.6's are (a row no
+plant fails is not counted as checked):
 
 | Row | Source | Plant that fails it |
 |---|---|---|
