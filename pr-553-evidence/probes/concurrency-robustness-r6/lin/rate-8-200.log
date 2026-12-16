@@ -5,3 +5,4 @@ CHECK_THEN_WRITE (flags) budget=200 killed 10/10 at: 10 10 10 10 10 10 10 10 10 
 HOOK_LIST_AND_FLAG (hookRegister) budget=200 killed 10/10 at: 12 12 12 12 12 12 12 12 12 12
 DROP_ON_FAILURE (dropOnFailure) budget=200 killed 10/10 at: 11 11 11 11 11 11 11 11 11 11
 EXIT_WITHOUT_LOCK (regionExit) budget=200 killed 10/10 at: 39 39 39 39 39 39 39 39 39 39
+EVERY_INTERRUPT_DELIVERED (priorFlag) budget=200 killed 10/10 at: 12 12 12 12 12 12 12 12 12 12
