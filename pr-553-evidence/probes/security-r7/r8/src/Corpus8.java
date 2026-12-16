@@ -245,7 +245,7 @@ public class Corpus8 {
             + " log-leaks=" + logRed + " event-leaks=" + evRed + " redacted-host-differs=" + hostRed);
         System.out.println("verdicts " + verdicts);
         int shown = 0;
-        for (String k : bad.keySet()) if (shown++ < 40) System.out.println("     BAD " + k);
+        for (String k : bad.keySet()) if (shown++ < Integer.getInteger("bad", 40)) System.out.println("     BAD " + k);
         System.out.println("followed rows a transport refuses, by class (" + refusedClasses.size() + "):");
         shown = 0;
         for (Map.Entry<String, Integer> e : refusedClasses.entrySet()) if (shown++ < Integer.getInteger("show", 60)) System.out.println("     " + e.getValue() + "x " + e.getKey());

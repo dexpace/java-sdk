@@ -56,14 +56,13 @@ public class Hosts8 {
   static int PORT;
 
   public static void main(String[] args) throws Exception {
-    org.dexpace.sdk.core.io.Io.installProvider(new org.dexpace.sdk.io.okio3.OkioIoProvider());
     try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) { PORT = ss.getLocalPort(); }
     fresh();
     String label64 = "a".repeat(64);
-    String[] hosts = { "my_host", "ex%61mple.com", "bücher.example", "a.1b", "[fe80::1%25lo]", label64 + ".example", "localhost" };
+    String[] hosts = args.length > 0 ? args : new String[]{ "my_host", "ex%61mple.com", "bücher.example", "a.1b", "[fe80::1%25lo]", label64 + ".example", "localhost" };
     String base = "http://localhost:" + PORT + "/v1/items?page=1";
     for (String h : hosts) {
-      String target = "http://" + h + ":" + PORT + "/p2";
+      String target = "http://" + h.replace("LABEL64", label64) + ":" + PORT + "/p2";
       String urlHost, uriHost, okHost;
       try { urlHost = new URL(target).getHost(); } catch (Exception e) { urlHost = ex(e); }
       try { uriHost = String.valueOf(new URI(target).getHost()); } catch (Exception e) { uriHost = ex(e); }

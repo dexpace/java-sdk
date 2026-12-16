@@ -1,0 +1,172 @@
+Picked up JAVA_TOOL_OPTIONS: 
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+Picked up JAVA_TOOL_OPTIONS: 
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r6/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 1 iterations, 200 ms each
+# Measurement: 2 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6NestedOneHookEach
+
+# Run progress: 0.00% complete, ETA 00:00:01
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: 
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 962841.622 ops/s
+Iteration   1: 4151899.288 ops/s
+                 gc.alloc.rate:      2113.307 MB/sec
+                 gc.alloc.rate.norm: 536.007 B/op
+                 gc.count:           4.000 counts
+                 gc.time:            30.000 ms
+
+Iteration   2: 4355260.102 ops/s
+                 gc.alloc.rate:      2222.572 MB/sec
+                 gc.alloc.rate.norm: 536.007 B/op
+                 gc.count:           2.000 counts
+                 gc.time:            16.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6NestedOneHookEach":
+  4253579.695 ops/s
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6NestedOneHookEach:gc.alloc.rate":
+  2167.940 MB/sec
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6NestedOneHookEach:gc.alloc.rate.norm":
+  536.007 B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6NestedOneHookEach:gc.count":
+  3.000 counts
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6NestedOneHookEach:gc.time":
+  23.000 ms
+
+
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r6/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 1 iterations, 200 ms each
+# Measurement: 2 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6OneHook
+
+# Run progress: 33.33% complete, ETA 00:00:01
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: 
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 5465984.499 ops/s
+Iteration   1: 10411512.766 ops/s
+                 gc.alloc.rate:      1792.017 MB/sec
+                 gc.alloc.rate.norm: 184.003 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            20.000 ms
+
+Iteration   2: 12042047.750 ops/s
+                 gc.alloc.rate:      2077.786 MB/sec
+                 gc.alloc.rate.norm: 184.002 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            17.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6OneHook":
+  11226780.258 ops/s
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6OneHook:gc.alloc.rate":
+  1934.902 MB/sec
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6OneHook:gc.alloc.rate.norm":
+  184.003 B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6OneHook:gc.count":
+  3.000 counts
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l6OneHook:gc.time":
+  18.500 ms
+
+
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r6/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 1 iterations, 200 ms each
+# Measurement: 2 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.L6NestedBenchmark.l8NestedWithHandleHook
+
+# Run progress: 66.67% complete, ETA 00:00:01
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: 
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 1151601.073 ops/s
+Iteration   1: 4097509.329 ops/s
+                 gc.alloc.rate:      2152.389 MB/sec
+                 gc.alloc.rate.norm: 552.007 B/op
+                 gc.count:           4.000 counts
+                 gc.time:            27.000 ms
+
+Iteration   2: 4542458.226 ops/s
+                 gc.alloc.rate:      2388.340 MB/sec
+                 gc.alloc.rate.norm: 552.006 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            18.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l8NestedWithHandleHook":
+  4319983.777 ops/s
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l8NestedWithHandleHook:gc.alloc.rate":
+  2270.365 MB/sec
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l8NestedWithHandleHook:gc.alloc.rate.norm":
+  552.007 B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l8NestedWithHandleHook:gc.count":
+  3.500 counts
+
+Secondary result "org.dexpace.sdk.benchmarks.L6NestedBenchmark.l8NestedWithHandleHook:gc.time":
+  22.500 ms
+
+
+# Run complete. Total time: 00:00:03
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+Benchmark                                                     Mode  Cnt         Score   Error   Units
+L6NestedBenchmark.l6NestedOneHookEach                        thrpt    2   4253579.695           ops/s
+L6NestedBenchmark.l6NestedOneHookEach:gc.alloc.rate          thrpt    2      2167.940          MB/sec
+L6NestedBenchmark.l6NestedOneHookEach:gc.alloc.rate.norm     thrpt    2       536.007            B/op
+L6NestedBenchmark.l6NestedOneHookEach:gc.count               thrpt    2         6.000          counts
+L6NestedBenchmark.l6NestedOneHookEach:gc.time                thrpt    2        46.000              ms
+L6NestedBenchmark.l6OneHook                                  thrpt    2  11226780.258           ops/s
+L6NestedBenchmark.l6OneHook:gc.alloc.rate                    thrpt    2      1934.902          MB/sec
+L6NestedBenchmark.l6OneHook:gc.alloc.rate.norm               thrpt    2       184.003            B/op
+L6NestedBenchmark.l6OneHook:gc.count                         thrpt    2         6.000          counts
+L6NestedBenchmark.l6OneHook:gc.time                          thrpt    2        37.000              ms
+L6NestedBenchmark.l8NestedWithHandleHook                     thrpt    2   4319983.777           ops/s
+L6NestedBenchmark.l8NestedWithHandleHook:gc.alloc.rate       thrpt    2      2270.365          MB/sec
+L6NestedBenchmark.l8NestedWithHandleHook:gc.alloc.rate.norm  thrpt    2       552.007            B/op
+L6NestedBenchmark.l8NestedWithHandleHook:gc.count            thrpt    2         7.000          counts
+L6NestedBenchmark.l8NestedWithHandleHook:gc.time             thrpt    2        45.000              ms
+
+Benchmark result is saved to /tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r6/repo/sdk-benchmarks/build/results/jmh/results.json
+exit 0

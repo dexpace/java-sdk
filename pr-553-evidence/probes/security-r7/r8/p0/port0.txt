@@ -1,0 +1,14 @@
+== jdk11
+http://127.0.0.1:0/p2 -> java.net.ConnectException: Connection refused
+  okhttp IllegalArgumentException: Invalid URL port: "0"
+http://localhost:0/p2 -> java.net.ConnectException: Connection refused
+  okhttp IllegalArgumentException: Invalid URL port: "0"
+http://127.0.0.1:65536/p2 -> java.lang.IllegalArgumentException: port out of range:65536
+  okhttp IllegalArgumentException: Invalid URL port: "65536"
+== jdk21
+http://127.0.0.1:0/p2 -> java.net.ConnectException: null
+  okhttp IllegalArgumentException: Invalid URL port: "0"
+http://localhost:0/p2 -> java.net.ConnectException: null
+  okhttp IllegalArgumentException: Invalid URL port: "0"
+http://127.0.0.1:65536/p2 -> java.lang.IllegalArgumentException: port out of range:65536
+  okhttp IllegalArgumentException: Invalid URL port: "65536"

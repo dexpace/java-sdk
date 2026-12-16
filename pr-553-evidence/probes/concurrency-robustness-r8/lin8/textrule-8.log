@@ -1,0 +1,31 @@
+  flags            ran=  200   5.65s ok
+  regionExit       ran=  200   4.55s ok
+  priorFlag        ran=  200   5.59s ok
+  selfInterrupt    ran=    5   2.72s ok
+  hookRegister     ran=  200   3.39s ok
+  hooksUnderLock   ran=    5   2.74s ok
+  leafNoStage      ran=  200   4.72s ok
+  leafLate         ran=  200   5.46s ok
+  timer            ran=  200   4.37s ok
+  dropOnFailure    ran=  200   5.71s ok
+  forkCancel       ran=  200   6.24s ok
+  forkOwner        ran=  200   6.34s ok
+  rejectSchedule   ran=  200   6.76s ok
+  crossCall        ran=  200  10.10s ok
+  boundKind        ran=  200   4.84s ok
+budget 200: 15 scenarios 79.2s in all (JVM start not included)
+clean boundKind2: boundKind2 inv=200 ran=200 5.22s no failure
+NO_RECHECK (leafNoStage): leafNoStage inv=400 ran=4 3.75s FAILED: the call never ended
+REREAD_BEFORE_REGISTER (leafLate): leafLate inv=400 ran=12 3.94s FAILED: response delivered=false closed 0 times
+NO_SELF_CHECK (timer): timer inv=400 ran=31 5.68s FAILED: a live timer holds the leaf after the call ended
+CHECK_THEN_WRITE (flags): flags inv=400 ran=10 3.95s FAILED: a hook ran on a delivered response
+HOOK_LIST_AND_FLAG (hookRegister): hookRegister inv=400 ran=12 4.23s FAILED: the hook ran 0 times
+DROP_ON_FAILURE (dropOnFailure): dropOnFailure inv=400 ran=11 4.65s FAILED: the aborted attempt's hook ran 0 times
+EXIT_WITHOUT_LOCK (regionExit): regionExit inv=400 ran=40 4.93s FAILED: the worker's next task sees the cancel's interrupt
+EVERY_INTERRUPT_DELIVERED (priorFlag): priorFlag inv=400 ran=12 5.10s FAILED: the thread's own interrupt was cleared at the region's exit
+LOCK_IN_REGION (priorFlag): priorFlag inv=400 ran=77 5.52s FAILED: the thread's own interrupt was cleared at the region's exit
+REGISTER_NO_CANCEL_CHECK (forkCancel): forkCancel inv=400 ran=4 4.50s FAILED: a fork registered as its call was cancelled ran on
+NO_OWNER_CHECK (forkOwner): forkOwner inv=400 ran=2 4.26s FAILED: a fork created as its owner returned ran on
+ENTRY_LOCK (crossCall): crossCall inv=400 ran=17 4.22s FAILED: the thread's own interrupt was cleared at P's region exit
+OWN_FLAGS_ONLY (boundKind): boundKind inv=400 ran=100 4.64s FAILED: the bound call ended with abort bits 3, not its parent's deadline
+BOUND_AS_CANCELLED (boundKind): boundKind inv=400 ran=2 3.33s FAILED: the bound call ended with abort bits 1, not its parent's deadline

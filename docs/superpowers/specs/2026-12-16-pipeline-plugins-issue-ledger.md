@@ -83,18 +83,21 @@ no row.
 ## Issues the design files before S1
 
 Not in the tracker on 2026-12-16, so without a row; each issue gets one when SD-94's re-search finds it, with the
-outcome named here. The credential leaks (M13, M15, M17's two, M19) are public issues like the others (SD-94, which
-**needs maintainer confirmation**; the implementation plan, §1.3); under SD-94's alternative each is a draft security
-advisory instead, with no row and no `Closes` line, which can coordinate the fix and a CVE identifier but not keep the
-leak private, the design describing each publicly, resolved as SD-92's paragraph on the leaks says:
+outcome named here. The credential leaks (M13, M15, M17's two, M19, SD-59's raw `Location` record) are public issues
+like the others (SD-94, which **needs maintainer confirmation**; the implementation plan, §1.3); under SD-94's
+alternative each is a draft security advisory instead, with no row and no `Closes` line, which can coordinate the fix
+and a CVE identifier but not keep the leak private, the design describing each publicly, resolved as SD-92's
+paragraph on the leaks says:
 
 - The credential leaks, one issue each: SD-40's two trusted-origin leaks live at `a204323`, the lookalike host (M13)
   and the backslash spelling a paginator follows (M15); SD-31's OkHttp `proxyAuthenticator` answering an origin's 407
   inside a tunnel (M17); a caller-set `Proxy-Authorization` that OkHttp sends to the origin inside a tunnel (M17,
   SD-31); `UrlRedactor` returning an `http` or `https` URL with no authority verbatim, userinfo OkHttp reads from its
-  path included, and the JDK transport quoting it (M19, SD-41, SD-70): each filed with its probe and fixed by this
-  design, **Closes**; fixed on `main` first instead (the implementation plan §1.3's route A), **Closed already**, by
-  the pull request that fixed it (SD-92).
+  path included, and the JDK transport quoting it (M19, SD-41, SD-70); `DefaultRedirectStep`'s WARN record of a
+  `Location` it cannot resolve, which logs the value raw, a key a server echoes into its query included (SD-59,
+  REDIR-28, contradiction 27 of the spec ledger): each filed with its probe and fixed by this design, **Closes**;
+  fixed on `main` first instead (the implementation plan §1.3's route A), **Closed already**, by the pull request that
+  fixed it (SD-92).
 - §1.4's JDK client `authenticator()` behaviour, `Authorization` dropped on JDK 17 and 21 included (M18): filed;
   **Referenced**, left open.
 - The JDK transport failing a proxy's `CONNECT` 407 that its client does not answer with a `NullPointerException` from
@@ -647,7 +650,7 @@ proving test is in the Test plan. The lines after the `Closes` lines use no clos
 close nothing (`closing-issues.md#negated-keyword-still-closes`). The `#<…>` lines stand for the issues filed before S1
 that close (section "Issues the design files before S1") and for SD-91's precondition where it comes as an issue;
 each takes its number, and its row, when SD-94's re-search finds it, and until then the check below does not see it.
-The five credential-leak lines hold where this pull request fixes the leak (the implementation plan §1.3's route B);
+The six credential-leak lines hold where this pull request fixes the leak (the implementation plan §1.3's route B);
 one fixed on `main` first (route A) has no line, its issue closed by that fix (SD-92).
 
 ```text
@@ -781,6 +784,7 @@ Closes #<filed before S1: a paginator sending credentials past a backslash in a 
 Closes #<filed before S1: OkHttp's proxyAuthenticator answering an origin's 407 inside a tunnel (M17, SD-31)>
 Closes #<filed before S1: OkHttp sending a caller-set Proxy-Authorization to the origin in a tunnel (M17, SD-31)>
 Closes #<filed before S1: UrlRedactor returning an http(s) URL with no authority verbatim (M19, SD-70)>
+Closes #<filed before S1: Redirect logging a Location it cannot resolve raw, a query key included (SD-59, REDIR-28)>
 Closes #<SD-91's precondition, only where it comes as an issue>
 
 - Left open, partly done (the remainder named in the issue ledger): #332, #333, #334, #335, #453, #455, #464, #470, #547
@@ -803,7 +807,7 @@ Closes #<SD-91's precondition, only where it comes as an issue>
 
 If a confirmation is refused, the block changes as section 15 says: the `Closes` lines of #292 (SD-60), #460 (SD-60),
 #467 (SD-98) and #468 (SD-58, SD-69) go, #460 joins the partly-done list, #467 and #468 the comment list, and #356 and
-#360 leave the not-planned list. If SD-94 is refused, the five credential-leak lines go, and a last line lists each
+#360 leave the not-planned list. If SD-94 is refused, the six credential-leak lines go, and a last line lists each
 advisory this pull request fixes, by identifier; one fixed on `main` first is not listed (SD-92).
 
 Check, before opening and after each body edit, with `B` the body's file (`B="$F"` checks the block above): the

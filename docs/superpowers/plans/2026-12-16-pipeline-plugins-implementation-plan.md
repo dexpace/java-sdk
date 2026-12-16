@@ -83,7 +83,9 @@ The design records live credential leaks at `a204323` that no issue tracks, and 
 - OkHttp's `proxyAuthenticator`, managed and BYO, answering an origin's 407 inside an HTTPS tunnel with the proxy
   credentials (M17, SD-31);
 - a caller-set `Proxy-Authorization` that OkHttp sends to the origin inside a tunnel (M17, SD-31);
-- `UrlRedactor` returning an `http` or `https` URL with no authority verbatim, userinfo included (M19, SD-70).
+- `UrlRedactor` returning an `http` or `https` URL with no authority verbatim, userinfo included (M19, SD-70);
+- `DefaultRedirectStep`'s WARN record of a `Location` it cannot resolve, which logs the value raw, a key a server
+  echoes into its query included (SD-59, REDIR-28).
 
 The design files each as a public issue (SD-94, which **needs maintainer confirmation**), for four facts:
 
@@ -107,7 +109,7 @@ The design files each as a public issue (SD-94, which **needs maintainer confirm
   name.
 
 The channel, one report per mechanism (`CLAUDE.md`'s "one mechanism per issue": M13 and M15 are two, M17's two
-findings are two, M19 is one):
+findings are two, M19 and the raw `Location` record are one each):
 
 - **Public issues** (SD-94's answer: by the four facts a private channel has nothing left to keep private, and this is
   `CLAUDE.md`'s route), filed with P4's by §1.4's rules (`bug`, `security`, `sdk-core` where the code is core's, the
@@ -122,19 +124,19 @@ The fix route, in either channel:
 - **Route A (recommended): fix on `main` first**, since the leaks are live and each fix is small at its `a204323` site
   (an ASCII-only host fold in the redirect step's origin comparison; the RFC 3986 authority scan where pages and hops
   are resolved; the `CONNECT`-or-no-tunnel gate and the `Proxy-Authorization` network interceptor of SD-31 on OkHttp's
-  clients; the no-authority sentinel in `UrlRedactor`), while this pull request takes ten slices. Each lands before P5
-  merges, by its own pull request closing its issue or through its advisory's temporary private fork. The build
-  carries the design's tests as regression tests and resolves nothing of these: a public issue's ledger row becomes
-  **Closed already**, fixed on `main` by #N, with no `Closes` line (`closing-issues.md#closing-issue-fixed-upstream`),
-  and an advisory takes no row and no line (SD-92). §1.6's drift check then lists the fixed files, and the findings
-  resting on them are re-checked.
+  clients; the no-authority sentinel in `UrlRedactor`; `redactUrlValue` on the redirect step's malformed-`Location`
+  record), while this pull request takes ten slices. Each lands before P5 merges, by its own pull request closing its
+  issue or through its advisory's temporary private fork. The build carries the design's tests as regression tests and
+  resolves nothing of these: a public issue's ledger row becomes **Closed already**, fixed on `main` by #N, with no
+  `Closes` line (`closing-issues.md#closing-issue-fixed-upstream`), and an advisory takes no row and no line (SD-92).
+  §1.6's drift check then lists the fixed files, and the findings resting on them are re-checked.
 - **Route B: fix in this pull request** (S4 commit 1 for M19, S4 commit 13 for M13 and M15's origin rule, S5 commit 4
-  for M17's two, S8's paginators part for M15's page rule): each issue takes a `Closes` line, or each advisory is
-  listed by identifier in the closing block, and after merge the maintainer records the merge commit in it as the fix
-  and publishes it (SD-92).
+  for M17's two, S8's paginators part for M15's page rule, S6's Redirect part R1 for the raw `Location` record): each
+  issue takes a `Closes` line, or each advisory is listed by identifier in the closing block, and after merge the
+  maintainer records the merge commit in it as the fix and publishes it (SD-92).
 
-A reproduction at `a204323` of a leak's input (S4 commits 1 and 13, S5 commit 4, S8's paginators part) is run as §2.4
-says, and its result is quoted in the Test plan as any closing issue's is (§2.3), in either channel (SD-92).
+A reproduction at `a204323` of a leak's input (S4 commits 1 and 13, S5 commit 4, S6's R1, S8's paginators part) is run
+as §2.4 says, and its result is quoted in the Test plan as any closing issue's is (§2.3), in either channel (SD-92).
 
 ### 1.4 Issues filed before S1
 
@@ -151,10 +153,10 @@ own: it carries its probe as code and cites no `SD-n` or `M-n`, as the design is
 | Pipeline redesign: track the features the redesign defers | `enhancement`, `sdk-core`, `pipeline-redesign` | SD-92 item 1 (approved design §13, SD-72, SD-82, #543's connection events) | **Referenced** | `HttpPlugin` KDoc (S4 commit 12), `Monitor` KDoc (S7 commit 1), `ReactorAdapters` KDoc (S8 commit D2) |
 | The SD-91 issue, where that route is taken, filed or named by the maintainer (§1.2) | `documentation` | SD-91 | **Closes** | §1.2 |
 
-§1.3's five leak issues are filed by the same rules, with these (P3, SD-94): labelled `bug`, `security`, `sdk-core` for
-the three in core's code (M13, M15, M19) and the `severity:` the probe shows, each with its issue-ledger row,
-**Closes** under §1.3's route B and **Closed already** under route A; under §1.3's alternative they are advisories and
-take neither. A KDoc or rule line names an issue only by a number the tracker holds
+§1.3's six leak issues are filed by the same rules, with these (P3, SD-94): labelled `bug`, `security`, `sdk-core` for
+the four in core's code (M13, M15, M19, the raw `Location` record) and the `severity:` the probe shows, each with its
+issue-ledger row, **Closes** under §1.3's route B and **Closed already** under route A; under §1.3's alternative they
+are advisories and take neither. A KDoc or rule line names an issue only by a number the tracker holds
 (`commits-and-prs.md#limitation-names-a-filed-issue`): each number replaces its description in the design and the
 issue ledger before P5 merges.
 
@@ -404,7 +406,9 @@ skips:
   an update after it apart (the command prints nothing at `a204323`, and names a planted untracked
   `a.updateAndGet { it or 1 }`; a pattern ending in `\(` misses that trailing-lambda form). It runs design
   §10.9's twelve scenarios at 200 invocations each, at least twice the latest at which one of their plants fails (each
-  plant's run is repeated with the count set to 100, and fails there too). Each
+  plant's run is repeated with the count set to 100, and fails there too), on JDK 8 alone: where a plant fails moves
+  with the JDK (one failed at 230 on 11.0.33, design §B.20), so the class fails at its start on any other
+  `java.specification.version` (shown once, after commit 9, by running it on the JDK 21 launcher). Each
   `runConcurrentTest` call costs seconds whatever its invocations (design §B.20): where this plan was checked, 20
   calls over a two-thread scenario of SD-27's region in one Gradle `Test` task without the agent took 55.7 s at one
   invocation each, 105.5 s at 100 and 175.6 s at 1,000 (JDK 8u514, load average about 3), so the twelve take 50–70 s
@@ -551,7 +555,7 @@ and the commit gate, before `git commit --no-edit`.
 
 SD-2 and SD-4 put each row in the slice, and among parallel parts the part, whose behaviour it states, with the test
 that drives its conformance note (design §10.8). The design does not give the row-by-row split, so this plan decides
-it by one rule, applied to every row of the spec ledger at `d32af9c`:
+it by one rule, applied to every row of the spec ledger at `7d8b20d`, its rows' last change:
 
 1. A `delete` row lands in the commit that deletes the code it governs: the old runtime's rows in S9; OBS-28, OBS-29
    and OBS-33 in S7; SEAM-25, ASYNC-7, ASYNC-12, ASYNC-15 and ASYNC-16 in S8.
@@ -726,7 +730,7 @@ commit 6).
 | 11 | `feat(core): add the event API and raise the call events` (55) | `EventDefinition`, `EventSink`, `CoreEvents` with every payload and `CallPhase` (SD-70, §6.9), `emitIfObserved`, `Call.isObserved`/`emit`, `eventSink`; the runtime's call, attempt, deadline and cancel events, fast path 2's included | `EventsTest` (the rows reachable without slots), `EmitTest`, the dispatch test's event rows; plants "Unobserved event allocates no payload", "A sink receives only what it observes", "Fast path 2 shares the engine's call lifecycle", "Event headers default-deny", "An event's URL-valued header passes `redactUrlValue`" | EVT-1, 3, 6, 7, 14; PIPE-41, 58 | `sdk-core` |
 | 12 | `feat(core): install plugins with requires, ordering and checks` (62) | `HttpPlugin`, `install`/`remove` entries, the install scope (SD-35), reserved ids (SD-36), `requires` order and `requiresSdk` (SD-38, SD-39), `build()`'s problem list, `describe()` whole, `propagate`; the deferred-features issue cited in `HttpPlugin`'s KDoc (§1.4) | `BuildValidationTest`, `InstallScopeTest`, `DescribeTest`, `OrderResolverTest`'s SD-38 inputs, the Java plugin test; plants "`install()` order", "`requiresSdk` by SemVer precedence" | PLUG-1, 5, 7…9, 13…15, 17; PIPE-49; XCUT-11 | `sdk-core` |
 | 13 | `feat(core): strip registered secrets bound for untrusted origins` (64) | `Origin`, `SecretCheck` (SD-40, SD-41), `trustOrigin`, `secretHeader`, `secretQueryParameter`, `SecretStripped`; the call's trust root and nested trust (SD-45); fast paths standing down (SD-18); `RedactedToStringTest` with its tree check (SD-75) | `OriginTest`, `SecretCheckTest`, `UrlCorpusTest`'s (a) rows, the §10.5 cells needing no plugin (hook-added secrets, userinfo, caller-set headers, a CALL interceptor proceeding to B, an ATTEMPT hook rewriting to B, lookalike hosts, plugin widening trust), all on `FakeHttpTransport` recording each request, since no transport implements `HttpTransport` before S5 commit 2 (J3 reruns them on the wire); reproductions at base (M13, quoted as §1.3 says); plants "Lookalike hosts have no origin", "No origin for an authority outside RFC 3986" (`OriginTest`, `UrlCorpusTest`), "Secret query names matched decoded and case-insensitively", "Install scope", "Nested trust", "Origin normalisation" | TRUST-1, 2, 4, 6, 10 | `sdk-core` |
-| 14 | `feat(core): add forks, side requests and the side pipeline` (58) | `call.fork` (SD-51), `call.send`, `call.sideSender` and the side pipeline built on first use with the secret check and rule (1) of SD-52; the binding of a call to its parent (the parent's deadlines, SD-21; the registration its cancel cascades through, SD-27), for `call.send` and for a nested pipeline's call under `asTransport()` (SD-45) | `ForkTest`, `SidePipelineTest`'s trust and bound-deadline rows, `CallStateInterleavingTest`'s fork row with its §10.9 plants, over §10.9's two fork scenarios, its two over two calls (an entry into a second call's region, a bound call's region end) and its ordered nested-pipeline test, with the deadline row's bound-call plants (the cascade's, which `SidePipelineTest`'s parent-deadline row fails, and the region end's) and the prior-flag row's `lock()` for that entry; plants "Side calls inherit the parent's trust", "Fork and bound side-call registrations checked under the table lock", "Claim before parking", "A bound call takes its parent's deadlines" | CALL-3, 12, 14; PIPE-61 | `sdk-core` |
+| 14 | `feat(core): add forks, side requests and the side pipeline` (58) | `call.fork` (SD-51), `call.send`, `call.sideSender` and the side pipeline built on first use with the secret check and rule (1) of SD-52; the binding of a call to its parent (the parent's deadlines, SD-21; the registration its cancel cascades through, SD-27), for `call.send` and for a nested pipeline's call under `asTransport()`, with the outer-attempt hook `asTransport()` registers for the response that call returns (SD-45) | `ForkTest`, `SidePipelineTest`'s trust and bound-deadline rows, `CallStateInterleavingTest`'s fork row with its §10.9 plants, over §10.9's two fork scenarios, its two over two calls (an entry into a second call's region, a bound call's region end) and its ordered nested-pipeline test, with the deadline row's bound-call plants (the cascade's, which `SidePipelineTest`'s parent-deadline row fails, and the region end's) and the prior-flag row's `lock()` for that entry; plants "Side calls inherit the parent's trust", "Fork and bound side-call registrations checked under the table lock", "Claim before parking", "A bound call takes its parent's deadlines" | CALL-3, 12, 14; PIPE-61 | `sdk-core` |
 | 15 | `test(benchmarks): measure the base scenarios on the new engine` (62) | `bare`, `empty`, `oneHook`, `timeout`, `async` ported to the new API, each legacy form deleted in this commit (SD-5); the new fake (`checkBeforeSend`, one `remaining()`, one pre-built `onAbort` hook); the five `gate` lines unchanged | the gate; plants "Fast path 1", "`onAbort` storage and the abort handle cost no object", "The fake transport allocates nothing" (new fake) | PIPE-55; PLUG-10 | none |
 
 **Verify.** Commits 1, 9, 10 and 14 change `sdk-core`'s build script: `./gradlew build`; the rest: the commit gate's
@@ -761,7 +765,7 @@ transport subclassing it at that point pass them (decided here, so each commit s
 | # | Subject (chars) | What it touches | Tests first; plants | Spec rows | Dumps |
 |---|---|---|---|---|---|
 | 1 | `refactor: write the transport header and proxy rules once` (57) | `internal.OutboundHeaderPolicy`, `internal.ResponseAssembly`, `ProxyOptions.toProxySelector()` (SD-105), both transports switched to them, their private copies and `NonProxyHostSelector`s deleted | `OutboundHeaderPolicyTest` replacing the two byte-identical tests (dispositions in its header); the `toProxySelector()` test (SD-105) | — | `sdk-core` (`toProxySelector`) |
-| 2 | `feat!: implement HttpTransport on OkHttp with its contract` (58) | module `sdk-plugin-testing` (SD-76, SD-77: Java 8, unpublished, `apiValidation.ignoredProjects`, the Kover plugin applied in its script beside a root `kover(project(…))` line (the line alone is ignored: §2.4), `include`, all in this commit; the JUnit platform catalog entries); `HttpTransportContract` (§6.15's surface) with the rows OkHttp passes here; `OkHttpTransport.execute(request, call)` with the header watchdog (SD-30), which the old `execute(Request)` now runs through with `Call.NONE`, so a failure on an interrupted thread surfaces as `InterruptedIOException` whatever its type, where a `ClosedByInterruptException` or a `SocketTimeoutException` surfaced as a retryable `NetworkException` and the `InterruptedException` OkHttp's connect throws escaped as itself, the flag cleared (#297; SD-30; design §8.3; the `!`, `behaviour-break-needs-bang`), while a response arriving after the interrupt still reaches that direct caller, the pipeline alone checking for it (SD-33); its contract subclass | §10.3's rows but the BYO, proxy, read-timeout and JDK-only ones; plants "OkHttp watchdog exits at headers", §10.3's "arm the `AsyncTimeout` with `remaining()` unrounded", "A watchdog that fired after `execute()` returned fails the attempt", "An interrupt seen when a blocking `execute` returns aborts the call" (its stage plant), "Flags before classification", "OkHttp's connect `InterruptedException` is classified", "Deadline before send", "Deadline named by the bound that fired" (contract row), "Interrupt flag before retryability" (the `FileRequestBody` row), "Nothing aborts after delivery" | — | `sdk-transport-okhttp` (the kit is ignored) |
+| 2 | `feat!: implement HttpTransport on OkHttp with its contract` (58) | module `sdk-plugin-testing` (SD-76, SD-77: Java 8, unpublished, `apiValidation.ignoredProjects`, the Kover plugin applied in its script beside a root `kover(project(…))` line (the line alone is ignored: §2.4), `include`, all in this commit; the JUnit platform catalog entries); `HttpTransportContract` (§6.15's surface) with the rows OkHttp passes here; `OkHttpTransport.execute(request, call)` with the header watchdog (SD-30), which the old `execute(Request)` now runs through with `Call.NONE`, so a failure on an interrupted thread surfaces as `InterruptedIOException` whatever its type, where a `ClosedByInterruptException` or a `SocketTimeoutException` surfaced as a retryable `NetworkException` and the `InterruptedException` OkHttp's connect throws escaped as itself, the flag cleared (#297; SD-30; design §8.3; the `!`, `behaviour-break-needs-bang`), while a response arriving after the interrupt still reaches that direct caller, the pipeline alone checking for it (SD-33); its contract subclass | §10.3's rows but the BYO, dropped-connection, proxy, read-timeout and JDK-only ones (commits 3–5), the Redirect row (J3) and the two SSE rows (E1); plants "OkHttp watchdog exits at headers", §10.3's "arm the `AsyncTimeout` with `remaining()` unrounded", "A watchdog that fired after `execute()` returned fails the attempt", "An interrupt seen when a blocking `execute` returns aborts the call" (its stage plant), "Flags before classification", "OkHttp's connect `InterruptedException` is classified", "Deadline before send", "Deadline named by the bound that fired" (contract row), "Interrupt flag before retryability" (the `FileRequestBody` row), "Nothing aborts after delivery" | — | `sdk-transport-okhttp` (the kit is ignored) |
 | 3 | `feat!: implement HttpTransport on the JDK client over sendAsync` (63) | SD-32: both members over `sendAsync`, the bridge taking `call` (#401, #394), the JDK ≥ 16 native cancel and the late-response close (#243), the delivered body's abort handle, the URL adaptation of SD-29 (M16), `internal/TransportFailures.kt` deleted (its test's rows move to core's, dispositions in its header), #397's three KDoc corrections; its contract subclass; `testOnJdk21` filtered to that subclass (§10.3) | the contract's rows shared by both, the JDK 11 late-response row and the M18 pins in the subclass; plants "JDK ≥ 16 cancels natively", "The JDK `execute` classifies its `get()`'s `CancellationException`" (`testOnJdk21`, a kill rate), "On JDK 11 the late response is reached and closed" (both plants), "A transport failure quotes no URL", "`UrlRedactor` returns OBS-15's sentinel…" (§10.3's no-authority row), "Deadline before send, through both transport members" (its `executeAsync` plant), "`ProxyOptions.toProxySelector()` bypass reaches both transports" | SEAM-2, 11, 12, 13, 16; TRANSPORT-3…5, 7, 9, 12, 20, 21, 23; ASYNC-1, 17, 22; new TRANSPORT-31…34, 36 | `sdk-transport-jdkhttp` |
 | 4 | `feat!: stop BYO clients following redirects or retrying` (55) | SD-31 on both transports: builders lose `followRedirects`; OkHttp's derived BYO client; the `proxyAuthenticator` gate and the network interceptor that removes `Proxy-Authorization` from a request written inside a tunnel (managed and BYO; M17's two leaks); the JDK `create(client)` check, and a null response body read as an empty one (M18's `CONNECT` 407, §1.4's issue it closes); the `create` KDocs, the JDK's citing §1.4's open M18 issue | the contract's BYO, dropped-connection and proxy rows (in-tunnel 407, plain-proxy 407, caller-set `Proxy-Authorization`, `CONNECT` 407); reproductions at base (M17's two, quoted as §1.3 says; the `CONNECT` 407 issue); plants "OkHttp BYO origin authenticator off", "OkHttp proxy credentials answer only the proxy", "A proxy forwarding without a tunnel is still answered", "`Proxy-Authorization` crosses no tunnel to an origin", "A null JDK response body is an empty one", "OkHttp BYO retries off" | TRANSPORT-1, 30; new TRANSPORT-35 | both transports' |
 | 5 | `feat!: bound the JDK transport's body reads by a timeout` (56) | SD-104: `Builder.readTimeout`, `create`'s appended parameter, `IdleTimeoutInputStream`, the per-transport watchdog executor | the contract's three read-timeout rows (both transports); the watchdog's thread, context-loader and after-`close()` tests; the `IdleTimeoutInputStream` interleavings (SD-104's *Test*); plants "JDK body read timeout", "The watchdog's task claims its read's deadline", "The watchdog's thread ends when idle", "The watchdog's thread holds the transport's class loader", "The read watchdog re-arms", "A read its buffer can serve arms nothing" | SEAM-14; new TRANSPORT-37 | `sdk-transport-jdkhttp` |
@@ -932,12 +936,12 @@ removal (§5); the gate passes on every scenario (SD-9 runs "after S9" too); S9'
    still one implementation; otherwise each class over §6.2.3's budget is fixed where it is allocated. The numbers
    before and after go into the Test plan. The other triggers of design §11 act as its last column says: the CI
    `Build` step over 480 s on two consecutive runs, as §3.2's gate cell records it (`./gradlew build --profile`, trim
-   the slowest it names, a real-clock row or `interleavingTest`'s invocations down to twice the latest at which a
-   §10.9 plant fails, else raise `timeout-minutes` in a `ci:` commit); the poisoning test failing in its deterministic
-   variant's 10 runs or its race variant's 100,000 races (stop, fix the handshake); a JDK 21 SSE suite
-   idling past the read timeout (that suite sets `Duration.ZERO`, the docs say so); a pinned-thread trace, which
-   fails a `testOnJdk21` task only through the kit's listener (design §10.2). The flag alone is no trigger: in a
-   `Test` task on JDK 21.0.13 with `-Djdk.tracePinnedThreads=full` at `a204323`, a virtual thread sleeping inside
+   the slowest it names, a real-clock row or each `interleavingTest` scenario's invocations down to twice the latest
+   at which one of its own §10.9 plants fails, else raise `timeout-minutes` in a `ci:` commit); the poisoning test
+   failing in its deterministic variant's 10 runs or its race variant's 100,000 races (stop, fix the handshake); a
+   JDK 21 SSE suite idling past the read timeout (that suite sets `Duration.ZERO`, the docs say so); a pinned-thread
+   trace, which fails a `testOnJdk21` task only through the kit's listener (design §10.2). The flag alone is no trigger:
+   in a `Test` task on JDK 21.0.13 with `-Djdk.tracePinnedThreads=full` at `a204323`, a virtual thread sleeping inside
    `synchronized` passed, and its trace reached neither the task's output nor its JUnit XML, while a `System.out` the
    test installed itself caught `reason:MONITOR`. So no task watches for pinning before S8 K1; a trace K1's listener
    then finds in code an earlier slice wrote reopens that slice's review (design §11, "Review scale").

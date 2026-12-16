@@ -436,13 +436,13 @@ a scheduler, also with the default Redirect and Retry (by 9 B, the timer measure
 call through one interceptor, by 48 B (its `Chain` and, per `proceed`, a nested driver and the nested coroutine's
 start, SD-24), and a pipeline used through `asTransport()`, by 280 B with one hook in each, 120 B with a margin per
 pipeline (a second `Call` and driver, SD-45, and the 168 B region table its registration with the outer call creates,
-SD-27); no scenario reaches either (M24). **Needs maintainer confirmation** of the value, and of these excesses:
-recommended, accept them, since a future that aborts the call needs the `Call` and the `CallFuture` (the gate's
-`async`), a stage's callback and timer cost what `CompletableFuture` and the scheduler allocate, an interceptor's
-downstream is a coroutine of its own on its thread, and a nested pipeline's call is a call; refused, a sync call
-blocks in `execute` instead (SD-33), which brings the blocking excess back under the margin, and the others get
-margins of their own. *Rejected:* an object-count margin (JMH's GC profiler reports bytes); a percentage margin (scales
-with today's waste, not with the engine's cost).
+SD-27; SD-45's hook for its response, one object more, not measured); no scenario reaches either (M24).
+**Needs maintainer confirmation** of the value, and of these excesses: recommended, accept them, since a future that
+aborts the call needs the `Call` and the `CallFuture` (the gate's `async`), a stage's callback and timer cost what
+`CompletableFuture` and the scheduler allocate, an interceptor's downstream is a coroutine of its own on its thread, and
+a nested pipeline's call is a call; refused, a sync call blocks in `execute` instead (SD-33), which brings the blocking
+excess back under the margin, and the others get margins of their own. *Rejected:* an object-count margin (JMH's GC
+profiler reports bytes); a percentage margin (scales with today's waste, not with the engine's cost).
 *Evidence:* M7, M8, M14, M20, M22, M23, M24.
 
 **SD-7 — The gate is a task under `check`, in the one CI job.** `sdk-benchmarks` is unpublished: in
@@ -751,8 +751,9 @@ caller's flag set. A park can still lie within a region: a nested driver's (`Cha
 interceptor's, and that of a driver started by code inside another call's region (a bound call's, SD-21, as a
 pipeline's under `asTransport()` always is, or another pipeline's `send` from an interceptor or authenticator) within
 that region, where a cancel's interrupt reaches it. So no driver clears its thread's flag: on an interrupt it cancels
-the call only when neither the call nor a call it is bound to, at any depth, is aborted (else the interrupt is that
-abort's, whose cancel reaches the call through its registration, SD-27), then waits for the resumption that cancel
+the call only when neither the call nor a call it is bound to, at any depth, is aborted (else the call ends with that
+abort, CALL-6, whether the interrupt was the abort's or the caller's own: a parent's abort reaches the call through its
+registration, SD-27), then waits for the resumption that cancel
 hands it in a loop that yields its thread (`Thread.yield()`; a park returns at once while the flag is set), and the
 call unwinds with its abort, `InterruptedIOException` for the caller's own interrupt, the flag left as the regions'
 exits decide. Taking every interrupt as its caller's ended a call its scheduler's deadline timer had aborted, and a
@@ -848,14 +849,16 @@ ran before the cancel's snapshot (the flag found set, so not delivered) or after
 once on the registering thread, so a transport registering between `checkBeforeSend` and `execute` still aborts; a
 throwing hook is logged at WARN and the rest still run; an attempt's hooks stay live until the next attempt starts,
 the delivered attempt's until the caller closes the response, as the delivered response's internal abort handle (which
-only an SSE stream closed from another thread fires, SD-83; the engine attaches that handle as one internal field of
-the delivered `Response` referring to its `Call`, written before delivery and outside `equals`, never by wrapping the
-body or rebuilding the `Response`, which put `oneHook` 400 B over its limit, M22). Dropping them when their attempt
-failed let an engine that saw the abort first, at a leaf's re-read, drop them before the cancel fired them, so the
-native call ran on (§B.20). The call holds its current attempt's hooks in one field, changed only by compare-and-set:
-empty, then the first hook itself, then a copy-on-write array, until an abort swaps in a marker and runs what it took
-(the call's marker is final), or the next attempt's start or the caller's close of the delivered response swaps the
-field back to empty (never the call's marker); a registration that finds a marker runs its hook at once. So each
+only an SSE stream closed from another thread fires, SD-83, and, for a nested pipeline's response, the outer attempt's
+abort, SD-45; the engine attaches that handle as one internal field of the delivered `Response` referring to its
+`Call` (each engine its own, so the outermost call's once delivered), written before delivery and outside `equals`,
+never by wrapping the body or rebuilding the `Response`, which put `oneHook` 400 B over its limit, M22). Dropping them
+when their attempt failed let an engine that saw the abort first, at a leaf's re-read, drop them before the cancel fired
+them, so the native call ran on (§B.20). The call holds its current attempt's hooks in one field, changed only by
+compare-and-set: empty, then the first hook itself, then a copy-on-write array, until an abort swaps in a marker and
+runs what it took (the call's marker is final), or the next attempt's start or the caller's close of the delivered
+response swaps the field back to empty (never the call's marker); a registration that finds a marker runs its hook at
+once. So each
 hook runs at most once and none is lost to a registration racing the abort, where a list allocated on the first hook
 beside an aborted flag left the hook unrun in 30 to 42 of 100,000 such races per JDK (§B.12). A leaf that loses to
 the attempt deadline fires that attempt's hooks before it hands its resumption to the driver, so an attempt abort
@@ -868,7 +871,8 @@ that region receives does not stop a transport that ignores interrupts (SD-30): 
 call over OkHttp ran on, its exchange unaborted, until its server answered (§B.20). One is
 added only while the call is neither cancelled nor ended and, for a fork, while its owner has not returned (SD-51: an
 owner's return marks it returned under the same lock, then cancels its forks), checked under that lock, and otherwise
-the bound call is cancelled before it sends (`fork` throws, SD-51), so a bound call or fork started as its parent is
+the bound call is cancelled before it sends, with this call's abort as the cascade's are (CALL-6), else as cancelled
+(`fork` throws, SD-51), so a bound call or fork started as its parent is
 cancelled, or as its owner returns, is never missed by the cascade (checking the call alone would let a fork's task
 create a fork owned by an interceptor that had just returned, to run unawaited until the call ended). An external
 completion of the returned future aborts the call when it takes effect before the engine sets its done flag (below):
@@ -885,7 +889,8 @@ done is not set; an engine whose compare-and-set finds an abort closes its respo
 checking the other's flag and then writing its own let both act in 9 to 27 of 100,000 races per JDK, an `onAbort` fired
 on a delivered response (§B.12). *Rejected:* honouring `cancel(false)` as "do not interrupt" (kotlinx `await()` cancels
 with `cancel(false)`, so coroutine cancellation would never abort a call); registering a nested pipeline's call as an
-`onAbort` hook of the outer attempt, as a transport registers its abort, which saved 152 B of a nested call's allocation
+`onAbort` hook of the outer attempt in place of its registration (SD-45's hook only fires the handle of a response the
+nested call returned), as a transport registers its abort, which saved 152 B of a nested call's allocation
 (M24), but would cancel the nested call after the outer attempt's hooks rather than before them (CALL-7's order), from
 an abort hook that interrupts any other thread in the nested call's regions (which CALL-7 and ASYNC-4 forbid a hook),
 and split the bound calls' cascade over two mechanisms. *Evidence:* approved design §7.4; the spec contradiction ASYNC-3
@@ -1260,7 +1265,13 @@ rule `credentials-stay-with-the-seed-origin` (no credential copied from the temp
 **SD-45 — Nested pipelines inherit trust.** A pipeline used through `asTransport()` runs as a nested call of the outer
 `Call`: its trusted set = the outer call's trusted set ∪ its own `trustOrigin` entries (never the origin of the request
 it receives); its deadlines are the outer call's (SD-21's rule for bound calls); cancelling the outer call cancels it,
-through the nested call's registration with the outer one (SD-27). Called with `Call.NONE`, it trusts
+through the nested call's registration with the outer one (SD-27). Returning its response commits the nested call and
+ends that registration, so a cancel no longer reaches it (SD-27); `asTransport()` then registers on the outer attempt
+one `onAbort` hook that fires that response's abort handle (the nested call's delivered attempt's hooks, its
+transport's native abort), as a transport registers its own. So an abort of the outer call while its engine holds the
+response (a hook, an interceptor or Logging reading the body) reaches the nested exchange, and so does the delivered
+response's handle, which each engine sets to its own call before delivering (SD-83's close from another thread):
+without the hook, neither reached it (§B.20). Called with `Call.NONE`, it trusts
 the received request's origin, as a `send()` would. So a transport that delegates to another `HttpTransport` passes
 `call` unchanged (SEAM-11 amended, `HttpTransport` KDoc): a wrapper calling `delegate.execute(request)` between an outer
 pipeline and a nested one hands it `Call.NONE`, and the nested Auth then stamps the outer Redirect's untrusted target.
@@ -2000,9 +2011,9 @@ untouched, as it does the issues §1.3 calls unaffected without naming them:
    before the build of that part and so before the pull request is marked ready for review (it opens as a draft
    after S1, since CI runs only on pull requests and SD-8 needs CI's measurement in S1; the implementation plan, §2.3).
 
-The credential leaks (M13, M15, M17's two, M19) are public issues (SD-94) and take these outcomes as any defect does,
-by the route the implementation plan's §1.3 records: fixed here, outcome 1; fixed on `main` first, none, as the pull
-request that fixed it closes it and this one carries its tests as regression tests
+The credential leaks (M13, M15, M17's two, M19, SD-59's raw `Location` record) are public issues (SD-94) and take
+these outcomes as any defect does, by the route the implementation plan's §1.3 records: fixed here, outcome 1; fixed
+on `main` first, none, as the pull request that fixed it closes it and this one carries its tests as regression tests
 (`closing-issues.md#closing-issue-fixed-upstream`). Under SD-94's alternative, a leak reported as a draft security
 advisory is no issue and takes none of these outcomes, as a keyword cannot close an advisory. The advisory can
 coordinate the fix in a temporary private fork and request a CVE identifier; it cannot keep the leak private, since
@@ -2037,19 +2048,20 @@ what a caller writes instead; plus each `@Throws` added or dropped on a survivin
 this design with a decision or is named outside it with the reason. The issues this design files before S1 are filed
 first, so the re-search finds them: the lookalike-host and backslash leaks (M13, M15; SD-40), the tunnel 407 (M17;
 SD-31), a caller-set `Proxy-Authorization` OkHttp sends to an origin in a tunnel (M17; SD-31), the JDK client's
-`authenticator()`
-(M18; §1.4) and the JDK transport's `NullPointerException` on a `CONNECT` 407 (M18; SD-31), the no-authority URL
-`UrlRedactor` returns verbatim (M19; SD-70), Redirect and the paginator resolving links by RFC 2396 (SD-59),
-RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2 (SD-55), the deferred-features issue (SD-92) and, where it
-comes as an issue, SD-91's precondition; the issue ledger names each one's outcome. The credential leaks among them
-(M13, M15, M17's two, M19) are public issues like the rest, filed by `CLAUDE.md`'s "Filing issues" (`bug`, `security`,
-the severity the probe shows), each with an issue-ledger row and SD-92's outcome: a private report would keep nothing
-private, since the repository and the branch carrying this design's probes are public, this design reaches `main`
-before S1 (SD-96), nothing is released, and private vulnerability reporting is off (the implementation plan, §1.3,
-gives each fact's command). **Needs maintainer confirmation**, as the channel for a security defect is the
-maintainer's to choose: the alternative is a draft security advisory per leak, which can coordinate the fix and a CVE
-identifier but cannot keep a leak's description or probe private, this design publishing both; the re-search does not
-find an advisory and the issue ledger gives it no row, resolved as SD-92 says.
+`authenticator()` (M18; §1.4) and the JDK transport's `NullPointerException` on a `CONNECT` 407 (M18; SD-31), the
+no-authority URL `UrlRedactor` returns verbatim (M19; SD-70), Redirect's record of a `Location` it cannot resolve,
+which logs the value raw, a key in its query included (SD-59), Redirect and the paginator resolving links by RFC 2396
+(SD-59), RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2 (SD-55), the deferred-features issue (SD-92) and,
+where it comes as an issue, SD-91's precondition; the issue ledger names each one's outcome. The credential leaks
+among them (M13, M15, M17's two, M19, the raw `Location` record) are public issues like the rest, filed by
+`CLAUDE.md`'s "Filing issues" (`bug`, `security`, the severity the probe shows), each with an issue-ledger row and
+SD-92's outcome: a private report would keep nothing private, since the repository and the branch carrying this
+design's probes are public, this design reaches `main` before S1 (SD-96), nothing is released, and private
+vulnerability reporting is off (the implementation plan, §1.3, gives each fact's command). **Needs maintainer
+confirmation**, as the channel for a security defect is the maintainer's to choose: the alternative is a draft security
+advisory per leak, which can coordinate the fix and a CVE identifier but cannot keep a leak's description or probe
+private, this design publishing both; the re-search does not find an advisory and the issue ledger gives it no row,
+resolved as SD-92 says.
 
 **SD-95 — "Companion spec"** in the approved design §11 and #548 means `docs/product-spec.md` §15 (instrumentation) and
 §18 (async adapters); no other file exists.
@@ -2582,7 +2594,8 @@ closed what it held; the interrupt is seen when the caller's thread next reaches
 the JDK transport's `get()`, OkHttp's connect and HTTP/2 stream wait), and inside a blocking call that ignores
 interrupts (OkHttp's `execute()` over HTTP/1.1 once connected, SD-30) only when that call returns, where the engine
 checks the flag for every transport (SD-33), or a bound ends it, the call deadline then failing the call with
-`DeadlineExceededException` instead (SD-29's order), which PIPE-59's text states.
+`DeadlineExceededException` instead (SD-29's order); so does a call its deadline aborted before the driver saw the
+interrupt (SD-26, CALL-6), the flag kept either way, which PIPE-59's text states.
 
 #### 6.2.3 Fast paths and allocation budget
 
@@ -3186,7 +3199,7 @@ public class HttpBearerAuthenticator @JvmOverloads constructor(
 
 | Plugin | Kind | Rules | Folded issues | Tests (replacing) |
 |---|---|---|---|---|
-| Redirect | slot, default on | SD-59, SD-42, SD-46; REDIR-1…28 kept, amended or deleted (REDIR-11, REDIR-25); REDIR-29/30/31 | #218 (async redirects), #245, #246, #282; moots #219 | `RedirectTest` table-driven, every row on both drivers: 301/302/303/307/308 × body absent/replayable/one-shot × method × same/cross origin × host name/IPv4/[IPv6] ± userinfo/port × target scheme (`http`, `https`, `file`, `ftp`, `jar`, `mailto`); `shouldRedirect = { true }`; `Location` missing, empty, relative, malformed (`http://h:x/p`, which `URL` refuses: returned unfollowed, nothing thrown, REDIR-18), with characters `URI` rejects (`::not a url::`, `/a b`, `https://B\@A/`), `//`, `///h/p` and `////h/p` (an empty host), and `http://my_host/` and `http://<host>:65536/` (no host `java.net.URI` reads, a port outside 1–65535; each of these, `?api_key=SECRET` appended, returned unfollowed, its WARN record holding no `SECRET`, SD-59); on `/v1/items?page=1`, `?page=2` → `/v1/items?page=2`, and `/v1/../v2`, `../../../x` and `//<host>/a/./b/../c` → `/v2`, `/x` and `/a/c`, handed to the transport (at the server on both transports: §10.3's REDIR-14 row), and an absolute one with a dot segment handed to the transport as written (SD-59; `a204323` sends `/v1/?page=2`); 300, 304 and 404 not followed; `maxHops` 0 and at N − 1, N and N + 1 hops; a loop A → B → A returned with its body open; a predicate that throws (the 3xx closed, #282); the `RedirectContext` a predicate receives; a counting predicate not called for a 404 or for a 302 without a usable `Location` (REDIR-21); SD-42's deciding input, an ATTEMPT hook prefixing `/v2`, `/x` answered `Location: y`, the second request recorded as `/v2/y` (TRUST-7, REDIR-14) (replaces `RedirectStepTest`, 1,346 lines) |
+| Redirect | slot, default on | SD-59, SD-42, SD-46; REDIR-1…28 kept, amended or deleted (REDIR-11, REDIR-25); REDIR-29/30/31 | #218 (async redirects), #245, #246, #282; moots #219 | `RedirectTest` table-driven, every row on both drivers: 301/302/303/307/308 × body absent/replayable/one-shot × method × same/cross origin × host name/IPv4/[IPv6] ± userinfo/port × target scheme (`http`, `https`, `file`, `ftp`, `jar`, `mailto`); `shouldRedirect = { true }`; `Location` missing, empty, relative, malformed (`http://h:x/p`, which `URL` refuses: returned unfollowed, nothing thrown, REDIR-18), with characters `URI` rejects (`::not a url::`, `/a b`, `https://B\@A/`), `//`, `///h/p` and `////h/p` (an empty host), and `http://my_host/` and `http://<host>:65536/` (no host `java.net.URI` reads, a port outside 1–65535), each from `http://h:x/p` on, `?api_key=SECRET` appended, returned unfollowed, its WARN record holding no `SECRET` (SD-59); on `/v1/items?page=1`, `?page=2` → `/v1/items?page=2`, and `/v1/../v2`, `../../../x` and `//<host>/a/./b/../c` → `/v2`, `/x` and `/a/c`, handed to the transport (at the server on both transports: §10.3's REDIR-14 row), and an absolute one with a dot segment handed to the transport as written (SD-59; `a204323` sends `/v1/?page=2`); 300, 304 and 404 not followed; `maxHops` 0 and at N − 1, N and N + 1 hops; a loop A → B → A returned with its body open; a predicate that throws (the 3xx closed, #282); the `RedirectContext` a predicate receives; a counting predicate not called for a 404 or for a 302 without a usable `Location` (REDIR-21); SD-42's deciding input, an ATTEMPT hook prefixing `/v2`, `/x` answered `Location: y`, the second request recorded as `/v2/y` (TRUST-7, REDIR-14) (replaces `RedirectStepTest`, 1,346 lines) |
 | Retry | slot, default on | SD-54, SD-55; RETRY-1…45 kept, amended or deleted (the recovery stack's and the async trampoline's); RETRY-46…50; XCUT-7 amended (the predicate, by default the status classifier, replaces the configured status set) | #405, #412, #266, #314, #283, #284, #249, #236, #248; moots #222, #223, #247, #238, #265, #316–#318, #487 | `RetryTest` table-driven, every row on both drivers with a `FixedClock` coupled to a `ManualScheduler`, over status × exception (each `Retryable` and `IOException` kind, a `SocketTimeoutException` on a thread that is and is not interrupted, the same instance every attempt) × body × method × header × hints × `maxWait` × deadline × scheduler presence; per-call `maxRetries` 0, null and above the plugin's; `maxRetries` at N − 1, N, N + 1 attempts; jitter bounds over 1,000 draws (`ThreadLocalRandom`, unseeded as at `a204323`: the bounds hold for every draw, and a plant widening the jitter to 0.3 stays inside ±0.2 for all 1,000 with probability (2/3)^1000); backoff at the `maxDelay` cap and past the shift limit; a `retryIf` and a `RetryDelay` that throw (SD-23); `ServerOverrideRetryPredicate`'s tokens; a retryable response whose `close()` throws; the scheduler rejecting the backoff; cancel during backoff (#247); `RetryAfterTest` (every form; 365-day ceiling incl. `X-RateLimit-Reset` with `Long.MAX_VALUE / 2` and `retry-after-ms: 9223372036855` (#266); negative, zero, empty, non-numeric and past-date values; RFC 850 and asctime dates, and RFC 850's `Sunday, 06-Nov-94 08:49:37 GMT` read as 1994, so past, and, under a `FixedClock` at 2026-12-16, a `-75` year read as 2075 and a `-77` one as 1977, either side of the 50-year limit) (replaces `RetryStepTest` 2,232, `DefaultAsyncRetryStepTest` 753, `RetryRecoveryTest` 827, `BackoffCalculatorTest`, `RetryAfterParserTest`, `RetrySettingsTest`, `RetryDefaultsReconciliationTest`) |
 | Auth | slot | SD-56, SD-57, SD-43; AUTH-1…38 kept, amended or deleted (AUTH-38); AUTH-39…45 | #228, #239, #244; moots #220, #294, #361 | `AuthTest`, every row on both drivers: selection deciding inputs, authenticator order, HTTPS × trust table (scheme in either case), challenge replay × body × origin (the 401 returned open when declined; a second 401 after the replay returned without another replay; `onChallenge` throwing closes the 401), challenges by `WWW-Authenticate` shape (none, only non-Bearer, Basic and Bearer on separate lines (#239), both in one line), a token credential returning an expired token or (from Java) `null`, the token windows (expiry, `refreshAhead`, the `refreshAhead / 10` pause) driven by the pipeline's `FixedClock` (SD-57), bearer cache concurrency (single flight under 32 threads released by a barrier, 10 runs; refresh-ahead; per-waiter deadline; failure not cached; the 65th key evicts the least recently used; two calls with equal scope lists share one fetch; a waiter cancelling its copy leaves the fetch running for the others; a detached fetch outliving its starter's deadline while another caller waits on it (one request at the endpoint), and cancelled once its last waiter leaves, the next caller starting a new one; SD-57's claim deciding input (the claiming waiter ends at 1 s, not 5 s, and the starter fetches anew); with no executor, a refresh ahead of expiry that fails leaves its caller the still-valid token; `WWW-Authenticate: Basic realm="Bearer"` evicting nothing and `bearer` in lower case evicting; a failing endpoint under 1,000 calls inside `refreshAhead` sees one ahead-refresh per `refreshAhead / 10`; a sync caller on the only thread of the pipeline's one-thread executor completes a cold fetch, SD-26's claim); each authenticator's `toString` and a `describe()` naming it free of a planted key, password and token; a `RequestHook` and a `ResponseHook` at both positions recording `call.options`, its `toString`, every attribute an SDK key defines and `call.toString()` find none of the planted values (SD-57: no SDK code stores a credential in a `Call` or its options) (replaces `AuthStepTest`, `BearerTokenAuthStepTest`, `AsyncBearerTokenAuthStepTest`) |
 | Logging | slot | SD-62–SD-64; OBS-17/18/20/34/36/37/42 amended; OBS-44/45/46; BODY-24…27 and BODY-29 amended, BODY-22, BODY-23 and BODY-28 deleted; BODY-38/41 | #448, #453, #341, #107, #108, #254, #257, #262, #312; moots #343 | `LoggingTest`, every row on both drivers: level × body kind (replayable, one-shot, file, unknown length, SSE, empty, binary, ISO-8859-1 and undeclared charsets) × read pattern (full, partial, none, error); an SSE response whose server withholds event 2, with `readAheadPreview` off and on: the caller receives event 1 first; with it on, an unknown-length body and one declared longer than the preview are not read before they are returned (OBS-37); a 503 Retry supersedes has its body line logged before its close (BODY-38); body length at `bodyPreviewMaxBytes` − 1, at it and + 1; redaction of an allow-listed secret header, a secret query value, a URL with userinfo (one `@` and two, #230) and the `Location` header's query, the exact redacted `url.full` asserted on both events and a non-default `allowedQueryParamNames` reaching the `Location` header (#484's acceptance); an allow-listed secret query parameter still redacted, also when registered as `api_key` and sent as `API_KEY` and `api%5Fkey` (SD-41's one comparison); SD-64's level deciding inputs (a chain attribute raising the level is ignored); SD-62's deciding input, the plugin at NONE and a call whose options set `Logging.LEVEL = HEADERS`: its headers are logged (OBS-45); at NONE with a recording tracer, no request or response line while the call and attempt spans start and end (OBS-34); a tracer that throws; spans with a recording fake tracer (each attempt span's SD-62 attributes; a 404 and a 503 ended as errors with the status as `error.type`, a 200 as a success, #262; a span ended on every exit, #312); `ObservedResponseBodyTest`: close once on every path, a zero read failing fast, and end of stream raced against a close from another thread by a `CyclicBarrier` (1,000 races per run, 10 runs), exactly one `http.response.body` line each (SD-63's once-guard), and a close returning while the reader is blocked in the delegate's read (#257: no lock held across it); the observer reporting the original's content length (BODY-29); with leak detection on, a body released by a read to its end, by a failed read and by a close mid-read leaving the detector's live set (OBS-42) (replaces `InstrumentationStepTest`, `AsyncInstrumentationStepTest`, `BodyPreviewTest`) |
@@ -4452,14 +4465,19 @@ interrupt set first; a fork registering against a cancel, and against its owner'
 region, its own interrupt set, entering a region of a second call whose fork registers, against the first call's
 cancel; a bound call's region ending on its thread inside its parent's region against the parent's call-deadline
 cancel. Lincheck seeds its search the same in every run, so a plant fails at a fixed invocation; each scenario runs
-200, at least twice the latest at which one of its plants fails (at most 100 over a prototype of the per-call state,
-where the twelve took 47–50 s on JDK 8u514, §B.20). The table's other plants each fail in every run of an ordered
+200, at least twice the latest at which one of its plants fails on JDK 8 (at most 100 over a prototype of the per-call
+state, where the twelve took 47–50 s on JDK 8u514, §B.20). That invocation moves with the JDK (one plant failed at 100
+on 8u514, 230 on 11.0.33 and 192 on 17.0.21, §B.20), so the budget holds on JDK 8 alone: the test fails, never skips,
+when `java.specification.version` is not `1.8`, so moving the task to another launcher re-measures every plant there
+first. Whether a JDK 8 update moves them is not measured. The table's other plants each fail in every run of an ordered
 test over the same classes, the order set by a seam: a rejecting executor or scheduler (a continuation resumed twice, a
 future never completed), the `ManualScheduler`'s deadline timers on a direct executor, which runs the next attempt
 inside the hand-off (the deadline's name, a lost attempt's hooks), a nested driver parked before the cancel or its own
 deadline (its interrupts, its flag), §6.2's cancelled rows under a sync interrupt (the caller's flag), a hook reading
 whether its thread holds the table's lock, the dispatch test, a nested pipeline over a fake transport that ignores
-interrupts (its registration), and a side call awaiting headers when its parent's call deadline aborts the parent
+interrupts (its registration; and, once it returned its response to an outer interceptor holding it, the outer call's
+cancel and the outer response's fired handle each running the fake's `onAbort` hook once, SD-45's hook), and a side
+call awaiting headers when its parent's call deadline aborts the parent
 (`SidePipelineTest`; the bound call's error); those rows are checked in the orders their seams set, and §B.20's model,
 not the code, in every other. Lincheck 4.0 puts no switch point at a lambda-taking atomic update (`getAndUpdate`,
 `updateAndGet`, `getAndAccumulate`, `accumulateAndGet`): a flag read and then such an update passed all 108
@@ -4481,9 +4499,9 @@ counted as checked):
 | No cancel's interrupt reaches a thread after it left its region | ASYNC-4 | leave without the table's lock when the exit compare-and-set fails |
 | A flag set before the cancel read it survives the region, unless the thread's own wait had consumed it and not yet restored it then (SD-27) | ASYNC-4 | count every `interrupt()` as delivered; separately, a nested driver clears the flag to park; separately, a thread inside a region takes the table's lock with `lock()`, to leave it or to enter another call's |
 | A cancel never interrupts the thread running it | CALL-7 | interrupt every snapshotted thread |
-| An interrupted sync caller ends with `InterruptedIOException` and its flag set, whatever a `FailureHook` returns, its flag clear only within ASYNC-4's limits (the caller's interrupt sent after another cancel read the flag inside a region, or consumed by the caller's wait when that cancel read it), and `DeadlineExceededException` only where the call deadline ended an uninterruptible `execute` first (SD-29); another cancel leaves the flag clear | PIPE-59, ASYNC-4 | the driver leaves the flag clear after clearing it to park; separately, it sets the flag after any cancel; separately, a region's end on an interrupted thread does not cancel the call |
+| An interrupted sync caller ends with `InterruptedIOException` and its flag set, whatever a `FailureHook` returns, its flag clear only within ASYNC-4's limits (the caller's interrupt sent after another cancel read the flag inside a region, or consumed by the caller's wait when that cancel read it), and `DeadlineExceededException` only where the call deadline ended an uninterruptible `execute`, or aborted the call, before the interrupt was seen (SD-29, CALL-6); another cancel leaves the flag clear | PIPE-59, ASYNC-4 | the driver leaves the flag clear after clearing it to park; separately, it sets the flag after any cancel; separately, a region's end on an interrupted thread does not cancel the call |
 | No hook runs under the region table's lock | CALL-7 | run the hooks before releasing it |
-| Every fork and bound call of a cancelled call or a returned owner is cancelled, refused or already committed when that cancel returns | CALL-7, CALL-12, TRUST-8 | register a fork without checking its owner; separately, without checking whether the call was cancelled; separately, register no nested pipeline's call |
+| Every fork and bound call of a cancelled call or a returned owner is cancelled, refused or already committed when that cancel returns, and a committed nested call's exchange is aborted by its outer call's abort and by the outer response's handle (SD-45) | CALL-7, CALL-12, TRUST-8 | register a fork without checking its owner; separately, without checking whether the call was cancelled; separately, register no nested pipeline's call; separately, `asTransport()` registers no hook for the response it returns |
 | Engine code runs on a transport's or the scheduler's thread only in an executor-rejection unwind | PIPE-58 | resume on the completing thread, not through the driver |
 
 ---
@@ -4494,7 +4512,7 @@ counted as checked):
 |---|---|---|
 | Engine allocations exceed the margin (the budget's prototype leaves a one-hook call 24 B under it, M23; a call suspended on a non-blocking transport's stage, through an interceptor or through a nested pipeline can exceed it, SD-6) | §6.2.3's budget: frames only for stages with work on the way back, no per-call helper objects; fast paths 1 and 2; the gate measures the engine from S4 (SD-5) | `verifyAllocations` fails a scenario after the slice that ports it → the excess attributed by class with SD-9's exact count, then SD-9's state machine or a fix at the allocating site |
 | Gate disagrees between local JDKs and CI's | one launcher, escape analysis and C2's string-concatenation optimisation off, so neither JIT differences nor warm-up reach the count (M14, M20); recorded from CI if it differs | a CI measurement differs from the committed baseline by > 1 B on unmodified code → re-record from CI's printed values in S1 |
-| CI time grows past the step's 10-minute limit | the gate's one launcher with 1 × 200 ms of warm-up and 2 × 200 ms of measurement, which SD-8's flags make enough (M20), about 1 s per scenario; each 100,000-race row of §6.2 run once per test task, 1.8–5.1 s each (§B.18); §10.9's twelve scenarios at 200 invocations, about 50–70 s (§B.20; the implementation plan's §2.4); so `sdk-core`'s path, the longest, gains about 1 to 2 minutes, Kover's agent and the contract's real-clock rows included (the implementation plan's §7), against a `Build` step of 55–280 s at base, median 163 s (§6.17) | the `build` step exceeds 8 min on two consecutive runs → `./gradlew build --profile` names the tasks that grew; the slowest is trimmed first (§10.9's invocations down to twice the latest at which a plant fails, a real-clock wait in a contract row, §10.3), else the step's `timeout-minutes` is raised in a `ci:` commit; the gate's own run (about 14 s) is not the lever |
+| CI time grows past the step's 10-minute limit | the gate's one launcher with 1 × 200 ms of warm-up and 2 × 200 ms of measurement, which SD-8's flags make enough (M20), about 1 s per scenario; each 100,000-race row of §6.2 run once per test task, 1.8–5.1 s each (§B.18); §10.9's twelve scenarios at 200 invocations, about 50–70 s (§B.20; the implementation plan's §2.4); so `sdk-core`'s path, the longest, gains about 1 to 2 minutes, Kover's agent and the contract's real-clock rows included (the implementation plan's §7), against a `Build` step of 55–280 s at base, median 163 s (§6.17) | the `build` step exceeds 8 min on two consecutive runs → `./gradlew build --profile` names the tasks that grew; the slowest is trimmed first (each §10.9 scenario's invocations down to twice the latest at which one of its own plants fails, a real-clock wait in a contract row, §10.3), else the step's `timeout-minutes` is raised in a `ci:` commit; the gate's own run (about 14 s) is not the lever |
 | Interrupt delivered to a pooled thread after the call (ASYNC-4) | the handshake of SD-27 | the poisoning test fails, in any of its deterministic variant's 10 runs or its race variant's 100,000 races (§6.2) |
 | New code under-tested while the aggregate passes (the floor admits new code at 55–65 % coverage, §10.7) | new code is tested by its own suites; the per-class review of §10.7 | a new or rewritten class with an uncovered line no reason names → a test for it, or the line deleted |
 | JDK 11 cannot abort an exchange | documented; late response closed | the contract's JDK 11 case fails (connection not released) |
@@ -4751,7 +4769,7 @@ offered, with the reason.
 | The cancel's steps composed: two orders stated for its hooks and interrupts, its cascade to side calls and forks placed nowhere, a hook free to interrupt the thread blocked in `execute`, a cancel interrupting the thread running it (a nested park's call deadline then read as an interrupt), a fork registered for an interceptor owner as it returns | SD-27, SD-51 |
 | A leaf whose deadline timer the scheduler rejects, its stage left with no callback to close a late response; the JDK `execute`'s `get()` throwing the `CancellationException` its own `onAbort` hook causes | SD-26, SD-32 |
 | A rejected resumption unwinding on a call not marked cancelled, which Retry re-sends on the rejecting thread | SD-26 |
-| The per-call state over every interleaving (§B.20): a leaf ending at its re-read with no callback for a late `Response`; a failed attempt's hooks dropped before the cancel fired them; a timer armed after its race was decided; a rejected `schedule` resuming the continuation twice; a nested driver taking a cancel's interrupt as its caller's, or clearing the flag to park; a nested pipeline's call the outer cancel never reached; a bound call's Retry backing off past its parent's attempt deadline; an interrupt a JDK wait consumed, cleared at the region's exit; a thread's own interrupt cleared at the exit while `ReentrantLock.lock()` hid it from the cancel, of its call or of another call it was inside; a bound call its parent's deadline aborted named cancelled, by the cascade or by its own thread meeting the parent's interrupt first; a driver's wait holding a virtual thread's carrier from the cancel it waited for | SD-21, SD-25, SD-26, SD-27, SD-33, SD-55, §10.9 |
+| The per-call state over every interleaving (§B.20): a leaf ending at its re-read with no callback for a late `Response`; a failed attempt's hooks dropped before the cancel fired them; a timer armed after its race was decided; a rejected `schedule` resuming the continuation twice; a nested driver taking a cancel's interrupt as its caller's, or clearing the flag to park; a nested pipeline's call the outer cancel never reached, or, once it returned its response, whose exchange neither the outer abort nor the outer response's handle reached; a bound call's Retry backing off past its parent's attempt deadline; an interrupt a JDK wait consumed, cleared at the region's exit; a thread's own interrupt cleared at the exit while `ReentrantLock.lock()` hid it from the cancel, of its call or of another call it was inside; a bound call its parent's deadline aborted named cancelled, by the cascade or by its own thread meeting the parent's interrupt first; a driver's wait holding a virtual thread's carrier from the cancel it waited for | SD-21, SD-25, SD-26, SD-27, SD-33, SD-45, SD-55, §10.9 |
 | The JDK body watchdog: a thread per never-closed transport, an unchecked rejection from reads after `close()`, first-use creation racing `close()`, a reused task closing the next read's stream | SD-104 |
 | A delivered JDK response's abort handle relying on the native cancel, which frees no body read once headers arrived (an SSE stream closed from another thread stayed blocked) | SD-32, SD-83 |
 
@@ -4814,8 +4832,8 @@ its blocker:
 
 ## Appendix B — Probes behind the measurements
 
-Each probe ran at `a204323` on Ubuntu with OpenJDK 8u514, 11.0.33 and 21.0.13 installed, Gradle 9.5.0 (wrapper) and the
-Gradle cache's Kotlin 2.4.0 compiler. Nothing in the repository was changed by them.
+Each probe ran at `a204323` on Ubuntu with OpenJDK 8u514, 11.0.33, 17.0.21 and 21.0.13 installed, Gradle 9.5.0
+(wrapper) and the Gradle cache's Kotlin 2.4.0 compiler. Nothing in the repository was changed by them.
 
 **B.1 API shapes compile and serve Java.** `org.jetbrains.kotlin.cli.jvm.K2JVMCompiler` from
 `kotlin-compiler-embeddable-2.4.0.jar` (with `kotlin-stdlib`, `kotlin-reflect`, `kotlin-script-runtime`,
@@ -5331,3 +5349,17 @@ On JDK 21.0.13 with one carrier (`jdk.virtualThreadScheduler.parallelism=1`), a 
 unmounted on a contended lock, and neither ended within 5 s, in each of three JVMs; with four carriers and four such
 pairs, each of three JVMs hung within its first eight runs of 20; with `Thread.yield()` in the loop, every run ended at
 either parallelism (three JVMs of 20 runs each), the slowest in 18 ms.
+
+Each of the prototype's fourteen plants then ran in a JVM of its own at 400 invocations on JDK 8u514, 11.0.33, 17.0.21
+and 21.0.13. Eleven failed at the same invocation on the first three, two earlier on 11 and 17 than on 8 (re-reading
+before registering at 8, no check after arming at 23), and the own-flags check at 100, 230 and 192: on 11.0.33 it failed
+at 230 in each of three JVMs and not at all with 200 invocations. On 21.0.13 four plants were not found within 400 and
+one stopped on an `IndexOutOfBoundsException` inside Lincheck. The prototype sets an abort flag only while no abort flag
+is set, where SD-27 sets one while done is not set; with SD-27's rule the fifteen scenarios passed at 200 and every
+plant failed at the same invocation on JDK 8u514. Given two of its calls, a nested one bound to an outer one, the nested
+call's commit of its response raced against the outer call's cancel (400 invocations, JDK 8u514 and 17.0.21): with the
+registration alone, a cancel after the commit never ran the nested transport's `onAbort` hook, and the outer response's
+handle, fired once the outer call delivered, reached nothing; with SD-45's hook each ran it once, and a cancel after the
+outer delivery ran it in no case. The first program, a row added, reaches an interrupted sync caller, parked on a stage
+or inside an interceptor's `proceed`, ending with `DeadlineExceededException` and its flag set where the call deadline
+aborted the call before the driver saw the interrupt (2 scenarios), which CALL-6 requires and PIPE-59 now names.
