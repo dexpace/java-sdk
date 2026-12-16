@@ -92,7 +92,7 @@ security advisory, unless the maintainer decides otherwise (SD-94; the implement
   paginator follows (M15); SD-31's OkHttp `proxyAuthenticator` answering an origin's 407 inside a tunnel (M17);
   `UrlRedactor` returning an `http` or `https` URL with no authority verbatim, userinfo OkHttp reads from its path
   included, and the JDK transport quoting it (M19, SD-41, SD-70); a caller-set `Proxy-Authorization` that OkHttp sends
-  to the origin, directly or inside a tunnel (M17, SD-31): each fixed by this design.
+  to the origin inside a tunnel (M17, SD-31): each fixed by this design.
 - §1.4's JDK client `authenticator()` behaviour, `Authorization` dropped on JDK 17 and 21 included (M18): filed;
   **Referenced**, left open.
 - The JDK transport failing a proxy's `CONNECT` 407 that its client does not answer with a `NullPointerException` from
