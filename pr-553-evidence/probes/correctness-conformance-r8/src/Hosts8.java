@@ -70,7 +70,7 @@ public class Hosts8 {
       System.out.println("== " + target);
       System.out.println("   URL.host=" + urlHost + " | URI.host=" + uriHost + " | HttpUrl.host=" + okHost);
       for (String tn : new String[]{"okhttp", "jdk"}) {
-        for (boolean viaProxy : new boolean[]{false, true}) {
+        for (boolean viaProxy : Boolean.getBoolean("noproxy") ? new boolean[]{false} : new boolean[]{false, true}) {
           fresh();
           String setup = tn + (viaProxy ? "/proxy" : "/dns");
           // (D) direct

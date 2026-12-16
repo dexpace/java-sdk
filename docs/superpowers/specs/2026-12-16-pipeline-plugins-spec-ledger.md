@@ -32,8 +32,8 @@ The verdict rows of §2 are the union of three selections, all at `a204323`:
      grep -oE '[A-Z]+-[0-9]+' | grep -vE '^(SEAM|CTX|PIPE|RECOV|RETRY|REDIR|AUTH|TRANSPORT|ASYNC|XCUT)-' | sort -u | wc -l
    ```
 
-3. 52 requirements elsewhere that name a mechanism the design deletes or changes, or that the design cites (each row's
-   reason names which): HTTP-3/5/6/52, BODY-6/7/9/12/30/31/34/36, PAGE-3/6/10/13/19/23/36, SSE-2/3/12/14,
+3. 53 requirements elsewhere that name a mechanism the design deletes or changes, or that the design cites (each row's
+   reason names which): HTTP-3/5/6/52, BODY-6/7/9/12/30/31/34/36, PAGE-3/6/10/13/19/23/36, SSE-2/3/12/14/31,
    SERDE-27/28, OBS-10…19, CFG-3/5/32/35/36, NFR-10/11/15, IO-1/20/21/22/23/24/37/38/40. They were found by
    reading the Appendix C rows a keyword search for the redesigned mechanisms returns, and every ID the design cites
    (`grep -oE '\b[A-Z]+-[0-9]+\b' docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md | sort -u`).
@@ -111,6 +111,7 @@ is unchanged.
 | 12.9 | Asynchronous paging | rewritten | rows of §2 |
 | 13.1, 13.2 | Line and field parsing; Dispatch and end-of-stream | amended | SSE-2, SSE-12; SSE-14 |
 | 13.3 | Reader statefulness and ownership | rewritten | SSE-16 amended, SSE-42 new |
+| 13.5 | The streaming facade (resource lifecycle) | amended | SSE-31 amended |
 | 13.7 | Toolkit boundaries and backpressure | rewritten | SSE-39 amended |
 | 15.3 | Redaction policy | amended | OBS-11, OBS-12, OBS-16, OBS-17, OBS-18 |
 | 15.4, 15.5 | Failure containment; Tracing | rewritten | OBS-20; OBS-23, OBS-24, OBS-25 |
@@ -123,7 +124,7 @@ is unchanged.
 | 16.3 | Immutability and derivation | amended | CFG-13 deleted; CFG-14, CFG-37 amended |
 | 16.4 | Clock and async primitives | amended | CFG-18 deleted; CFG-20, CFG-21 amended |
 | 16.5 | Proxy model | amended | CFG-28 amended |
-| 17 | Transport Adapter Conformance Contract | rewritten | intro of §1.2; 17.1 TRANSPORT-1 amended, TRANSPORT-35 new; 17.2 "Cancellation, deadlines, and timeout classification": TRANSPORT-3, -4, -5, -7, -9 amended, TRANSPORT-31, -32, -33, -36 new, TRANSPORT-8 deleted; 17.3 TRANSPORT-12; 17.4 TRANSPORT-17; 17.5 TRANSPORT-20, -21, -23, -30 amended, TRANSPORT-34, -37 new |
+| 17 | Transport Adapter Conformance Contract | rewritten | intro of §1.2; 17.1 TRANSPORT-1 amended, TRANSPORT-35 new; 17.2 "Cancellation, deadlines, and timeout classification": TRANSPORT-3, -4, -5, -7, -9 amended, TRANSPORT-31, -32, -33, -36 new, TRANSPORT-8 deleted; 17.3 TRANSPORT-12; 17.4 TRANSPORT-17; 17.5 TRANSPORT-20, -21, -23, -30 amended, TRANSPORT-34, -37, -38 new |
 | 18 | Asynchronous Runtime Adapter Contract | rewritten | "Asynchronous Front Door and Runtime Adapter Contract", intro of §1.2; 18.1 ASYNC-23 new; 18.4 ASYNC-14 deleted; 18.5 "Executors and lifecycle": ASYNC-15, -16 deleted, ASYNC-17 amended, ASYNC-24 new; 18.6 ASYNC-18 deleted, ASYNC-25, -26 new |
 | 19.1–19.5, 19.7 | Cross-cutting sections | amended | rows of §2; the intro sentence of §1.2 |
 | 20.3 | Enforced quality gates | amended | NFR-17 amended; NFR-18, NFR-20 new |
@@ -548,7 +549,7 @@ applies the rest of the row under either answer and drops only that part if SD-n
 | REDIR-15 | keep | SD-43 | Unchanged; an allowed downgrade hop is untrusted, so it goes out credential-free (AUTH-29). |
 | REDIR-16 | amend | SD-59 | **REDIR-16** (**MUST**): Redirect MUST detect loops by recording every visited absolute URI (seeded with the original request's URI when the first redirect is followed) and, when a redirect would revisit a seen URI, stop and return the CURRENT redirect response WITHOUT throwing, its body left open for the caller. |
 | REDIR-17 | amend | SD-59 | Body text unchanged; the index row is regenerated from it, dropping "the step". **REDIR-17** (**MUST**): the number of followed redirects MUST be capped by max-hops (default 3); on reaching the cap the last response is returned as-is even if itself a 3xx, without throwing, and max-hops 0 MUST disable redirect following entirely. |
-| REDIR-18 | amend | SD-59 (#245) | **REDIR-18** (**MUST**): A malformed or unresolvable Location (one that does not resolve into a valid URL as PAGE-19 defines it: an invalid URI, illegal characters, no host or a port outside 1–65535 once resolved; or a scheme other than http or https, REDIR-31) MUST NOT throw — Redirect logs it and returns the current redirect response unfollowed. |
+| REDIR-18 | amend | SD-59 (#245) | **REDIR-18** (**MUST**): A malformed or unresolvable Location (one that does not resolve into a valid URL as PAGE-19 defines it: an invalid URI, illegal characters, an empty host or a port outside 1–65535 once resolved; a scheme other than http or https, REDIR-31; or a URL the pipeline's transport cannot send, TRANSPORT-38) MUST NOT throw — Redirect logs it and returns the current redirect response unfollowed. |
 | REDIR-19 | keep | SD-59 | Unchanged. |
 | REDIR-20 | amend | SD-59 | **REDIR-20** (**MUST**): A configured redirect predicate MUST fully override the built-in decision and receive a read-only context: the hop's request as Redirect passed it downstream, the response, the resolved target, the number of redirects already followed, whether the target is cross-origin (REDIR-8), and the call; a predicate that throws propagates its exception after the 3xx is closed (REDIR-22). |
 | REDIR-21 | amend | SD-59; design §6.8 | **REDIR-21** (**SHOULD**): on a status that is not a recognized redirect code Redirect SHOULD short-circuit without allocating anything (REDIR-29) and MUST NOT consult the predicate; a recognized 3xx consults the predicate once its Location resolves to a target, and one with no usable Location is returned unfollowed (REDIR-18, REDIR-19) without consulting it, since the predicate's context always carries a target. |
@@ -615,7 +616,7 @@ and which reads `SecurityRequirement` either way; SD-60 decides only whether the
 | PAGE-6 | keep | SD-84 | Unchanged; one call per page. |
 | PAGE-10 | keep | §1.2 (#338) | Untouched; its #338 row stays open. |
 | PAGE-13 | keep | SD-84 (#477) | Already covers a Java strategy returning null: the response is closed before the walk fails. |
-| PAGE-19 | amend | SD-44 (#268), SD-59 | **PAGE-19 (MUST) — reference resolution.** A rel=next target MUST resolve as an RFC 3986 reference against the originating page's response URL: absolute targets used as-is, relative targets resolved against the base. A query-only reference (starting with `?`) MUST preserve the base URL's full path and replace only the query (it MUST NOT drop the last path segment, the RFC 2396 behavior). A target that cannot resolve into a valid URL (one whose text `java.net.URI` rejects, or from which, its userinfo removed, `java.net.URI` reads no host or a port outside 1–65535), or whose scheme is not http or https, MUST be treated as end-of-stream, not an error. *Conformance: base `/repo/issues?page=1` + `<?page=2>; rel=next` → `/repo/issues?page=2`; `<not a url>; rel=next`, `<http://my_host/p2>; rel=next` and `<file:///etc/hosts>; rel=next` → stream ends, no exception, no request sent.* |
+| PAGE-19 | amend | SD-44 (#268), SD-59 | **PAGE-19 (MUST) — reference resolution.** A rel=next target MUST resolve as an RFC 3986 reference against the originating page's response URL: absolute targets used as-is, relative targets resolved against the base. A query-only reference (starting with `?`) MUST preserve the base URL's full path and replace only the query (it MUST NOT drop the last path segment, the RFC 2396 behavior). A target that cannot resolve into a valid URL (one whose text `java.net.URI` rejects, or whose host, its userinfo removed, is empty or whose port is outside 1–65535), whose scheme is not http or https, or that the transport of the paginator's `Sender` cannot send (TRANSPORT-38; asked when the `Sender` is a pipeline) MUST be treated as end-of-stream, not an error. *Conformance: base `/repo/issues?page=1` + `<?page=2>; rel=next` → `/repo/issues?page=2`; `<not a url>; rel=next`, `<///h/p>; rel=next` and `<file:///etc/hosts>; rel=next` → stream ends, no exception, no request sent; `<http://my_host/p2>; rel=next` → the same through a transport whose `canSend` refuses it, and page 2 sent through one that takes it.* |
 | PAGE-23 | amend | SD-44 (#268); contradiction 17 | **PAGE-23 (MUST).** Setting a query parameter MUST replace the first existing occurrence in place (dropping further duplicates — single-value convention for paging params), append if absent, and remove entirely when the new value is null/absent; order MUST otherwise be preserved. Following an absolute/whole next URL MUST swap only the request's URL, preserving the template's method, body and headers, except that a next URL whose origin differs from the initial request's (TRUST-1's comparison), or that has none, drops `Authorization`, `Proxy-Authorization`, `Cookie` and any userinfo (PAGE-37). *Conformance: `?page=1&sort=asc` set page=2 → `?page=2&sort=asc`; set page=null → `?sort=asc`; a same-origin next URL keeps every template header; a cross-origin one keeps `Accept` and drops `Authorization`.* |
 | PAGE-25 | amend | SD-84 (#237) | **PAGE-25 (MUST).** The async engine MUST drive fetch, parse, delivery, and re-arm through the sender's `sendAsync` futures without any thread blocking on a page. Cancelling or completing the walk's result future MUST halt the walk (no further pages) and cancel the in-flight page's `sendAsync` future, which aborts that call (ASYNC-3). *Conformance: run a walk; assert no worker thread blocks per page; cancel the result future mid-walk and assert the in-flight call is aborted and no further exchange dispatched.* |
 | PAGE-26 | keep | SD-84 | Unchanged. |
@@ -640,6 +641,7 @@ and which reads `SecurityRequirement` either way; SD-60 decides only whether the
 | SSE-17 | keep | SD-83 | Unchanged. |
 | SSE-18 | keep | SD-83 | Unchanged; the cross-thread close is SSE-31's. |
 | SSE-19 | keep | SD-83 | Unchanged: no size cap, as at base; the parser's documentation states the exposure. |
+| SSE-31 | amend | SD-83, SD-105 (#260) | **SSE-31 (MUST).** `close()` MUST be safe from a different thread than the one iterating (to cancel a long-lived stream); the closed state is guarded atomically. A close observed *between* pulls ends iteration cleanly; a close while a read is blocked *in-flight* MUST abort the response's exchange through its abort handle, never closing the buffer the reader is inside (IO-37), and the read surfaces as a read failure (an I/O error). A response with no abort handle, which only a third-party transport called on the shared empty call (CALL-3) returns, ends a blocked read only when that read returns. Either way the resource is released exactly once. *Conformance: park a reader thread inside a blocking read of a response from a pipeline, and of one from each reference transport called directly, close from another thread, and assert an I/O-style error plus one release; separately close between pulls and assert a clean end.* |
 | SSE-37 | keep | SD-83 | Unchanged. |
 | SSE-38 | keep | SD-83 | Unchanged. |
 | SSE-39 | amend | SD-82, SD-83 (#324) | **SSE-39 (MUST).** Event delivery MUST be pull-based with no eager read-ahead: the blocking reader reads one chunk from its source only when no complete event is queued, so a blocking source read is the backpressure mechanism and no unbounded internal buffer accumulates; a reactive or coroutine adapter MUST preserve this, reading at most one chunk per unit of downstream demand that finds no queued event. The typed layer may pull several raw events per yielded element to drain Skips, but only as many as needed to produce one element. *Conformance: a counting source sees no read while an event is queued; for the reactive adapter, `request(n)` causes at most n source reads.* |
@@ -956,6 +958,7 @@ Rows are in the order they land in the spec, under the section of §1.1.
 | TRANSPORT-36 | 17.2 | **TRANSPORT-36 (MUST).** Where the native client offers no per-exchange abort (`java.net.http` before JDK 16), cancelling a call MUST end it at once and the transport MUST close the exchange's response when it arrives; the transport MUST NOT cancel the native future first on such a runtime, because a future cancelled first never hands the late response to the close. *Conformance: on JDK 11, cancel while awaiting headers and assert, at the server, that the late body's write fails within the failsafe because the response was closed.* | SD-32 (#243, #397) |
 | TRANSPORT-34 | 17.5 | **TRANSPORT-34 (MUST).** A transport MUST return a non-null stage from `executeAsync` only when that path never blocks the calling thread, and the stage MUST complete on a thread of the transport's, never by running the exchange on the caller's. *Conformance: `executeAsync` is non-null only on the non-blocking transport, and its stage completes on a transport thread.* | SD-29, SD-33 |
 | TRANSPORT-37 | 17.5 | **TRANSPORT-37 (MUST).** A transport MUST bound response-body reads by an idle read timeout — the longest gap allowed between body bytes — that is configurable, defaults to 10 s, and means no bound when zero, for a quiet stream; a read that times out MUST fail with the retryable transport failure whose cause is a socket timeout, leaving the interrupt flag alone. *Conformance: headers at once, then a body stalled 3 s under a 1 s read timeout → the retryable failure after at least 1 s and before 3 s; read timeout zero → the read is still blocked at 2 s and completes when the server writes.* | SD-104 (#221, #458) |
+| TRANSPORT-38 | 17.5 | **TRANSPORT-38 (MUST).** A transport's `canSend(url)` MUST return `false` for a URL its `execute` would refuse before sending anything — one whose scheme, host or port its native client cannot address — and `true` for any other; the SPI's default returns `true`, and a transport that delegates to another MUST return its delegate's answer. Redirect and the paginator ask it before following a link (REDIR-18, PAGE-19). *Rationale: native clients differ in what they can address (`java.net.URI`, which the JDK client takes, reads no host from `my_host`, which OkHttp sends), so only the transport can say whether a link is one it can follow.* *Conformance: for `_`, percent-encoded, non-ASCII, IPv6-zone-identifier and 64-character-label hosts and the port 65536, `canSend` is `false` exactly where `execute` throws `IllegalArgumentException`.* | SD-29, SD-59 |
 | ASYNC-23 | 18.1 | **ASYNC-23 (MUST).** An adapter MUST build on the sender's `sendAsync`: it lets the core capture context on the calling or subscribing thread, calls `sendAsync` once per subscription or invocation, maps its runtime's cancellation to completing the returned future, which aborts the call (ASYNC-3), and maps the future's completion to its runtime's signal. Each adapter runs the plugin contract on its route. *Conformance: per adapter, the plugin contract passes, and cancelling the runtime primitive aborts the call at the wire.* | SD-79…SD-82, SD-78 |
 | ASYNC-24 | 18.5 | **ASYNC-24 (MUST).** An adapter's executor MUST be the one the caller passes, else the sender's own, else — for the coroutine and reactive adapters only — its library's pool designated for blocking work (an elastic I/O pool); the event-loop adapter requires an executor and never runs the call on its event loop. *Conformance: with no executor anywhere the coroutine adapter runs on its I/O pool, the reactive adapter on its bounded-elastic pool, and the event-loop adapter fails.* | SD-79, SD-81 |
 | ASYNC-25 | 18.6 | **ASYNC-25 (MUST).** An adapter MUST close a response that arrives after its runtime primitive was cancelled or its promise could not take the value. *Conformance: 1,000 barrier-aligned races between completion and cancellation per run, 10 runs: every response is closed exactly once or delivered unclosed.* | SD-80, SD-81 |
@@ -1031,8 +1034,8 @@ records a verdict the design left to this ledger.
 Derived from this file; re-run the commands after any edit.
 
 Verdict rows, `grep -oE '^\| [A-Z]+-[0-9]+ \| (keep|amend|delete|move) \|' <this file> | awk -F'|' '{gsub(/ /,"",$3);
-print $3}' | sort | uniq -c` → **457 rows: 171 keep, 167 amend, 117 delete, 2 move**. They are exactly the union of
-the three selections of the header (311 + 94 + 52, no ID twice), which `comm` of the sorted row IDs against the
+print $3}' | sort | uniq -c` → **458 rows: 171 keep, 168 amend, 117 delete, 2 move**. They are exactly the union of
+the three selections of the header (311 + 94 + 53, no ID twice), which `comm` of the sorted row IDs against the
 sorted output of the three selection commands confirms.
 
 Per prefix (keep / amend / delete / move), the same rows split by `awk -F'[| -]+' '{print $2, $4}'`:
@@ -1050,7 +1053,7 @@ Per prefix (keep / amend / delete / move), the same rows split by `awk -F'[| -]+
 | REDIR | 14 | 12 | 2 | 0 |
 | AUTH | 15 | 22 | 1 | 0 |
 | PAGE | 9 | 7 | 0 | 0 |
-| SSE | 8 | 5 | 0 | 0 |
+| SSE | 8 | 6 | 0 | 0 |
 | SERDE | 2 | 0 | 0 | 0 |
 | OBS | 9 | 20 | 4 | 0 |
 | CFG | 20 | 5 | 2 | 0 |
@@ -1060,10 +1063,10 @@ Per prefix (keep / amend / delete / move), the same rows split by `awk -F'[| -]+
 | NFR | 11 | 2 | 0 | 0 |
 
 New requirements, `grep -oE '^\| [A-Z]+-[0-9]+ \| [0-9]+\.[0-9]+ \| \*\*' <this file> | awk -F'[| -]+' '{print $2}' |
-sort | uniq -c` → **118**: PIPE 21, CALL 18, PLUG 17, EVT 14, TRUST 10, AUTH 7, TRANSPORT 7, RETRY 5, ASYNC 4, BODY 4,
+sort | uniq -c` → **119**: PIPE 21, CALL 18, PLUG 17, EVT 14, TRUST 10, TRANSPORT 8, AUTH 7, RETRY 5, ASYNC 4, BODY 4,
 NFR 3, OBS 3, REDIR 3, PAGE 1, SSE 1.
 
-Effect on Appendix C: 664 rows at `a204323` − 117 deleted + 118 new = 665 rows after the PR, in the 22 prefixes other
+Effect on Appendix C: 664 rows at `a204323` − 117 deleted + 119 new = 666 rows after the PR, in the 22 prefixes other
 than CTX (Appendix C's count line re-derives it once the rows are applied; a whole-file `grep -c` adds Appendix D's
 117 rows).
 

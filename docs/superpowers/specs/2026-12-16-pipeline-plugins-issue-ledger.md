@@ -111,9 +111,10 @@ paragraph on the leaks says:
   `/v1/items?page=1` sent as `/v1/?page=2` through both transports), dot segments a `Location` or next link keeps
   (`/v1/../v2`, `../../../x`) sent as written by the JDK transport, PAGE-19's `<not a url>` next link sent by OkHttp
   and failing on the JDK transport, a link to an empty host (`///h/p`) followed, by Redirect to `/h/p` on its
-  base's origin and by the paginator through OkHttp to host `h`, and a link to a host `java.net.URI` reads none of
-  (`my_host`) or to port 65536 followed, ending the call with the JDK transport's `IllegalArgumentException` (both
-  transports' for the port) (REDIR-14, REDIR-18, PAGE-19, SD-59): filed with its probe; **Closes**.
+  base's origin and by the paginator through OkHttp to host `h`, and a link its transport cannot send followed,
+  ending the call with that transport's `IllegalArgumentException`: a host `java.net.URI` reads none of (`my_host`)
+  through the JDK transport, an IPv6 zone identifier or a label over 63 characters through OkHttp, port 65536 through
+  either (REDIR-14, REDIR-18, PAGE-19, SD-59, TRANSPORT-38): filed with its probe; **Closes**.
 - SD-55's contradiction between RETRY-5 and RETRY-12 and RFC 9110 §9.2.2, filed against `docs/product-spec.md`:
   **Referenced**.
 - The deferred features: the approved design §13's list, `Monitor` async delivery (SD-72), the Reactor `Context` mapping

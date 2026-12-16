@@ -111,7 +111,14 @@ public class Corpus8 {
         if (paginator) sent = ro != null && ro.equals(Corpus6n.origin(x)) ? x : stripped;
         else sent = stripped;
         URL checked = CHECK.equals("sent") ? sent : stripped;
-        if (rule.equals("urlHostEmpty")) {
+        if (rule.equals("cap")) {
+            // the transport-capability rule: URL.host empty or URL.port outside 1-65535, then the transport's canSend
+            if (checked.getHost() == null || checked.getHost().isEmpty()) return "U-NOHOST";
+            if (checked.getPort() != -1 && (checked.getPort() < 1 || checked.getPort() > 65535)) return "U-PORT";
+            String t = System.getProperty("transport", "none");
+            if (t.equals("ok") && okConn(sent.toExternalForm()).equals("REFUSED")) return "U-CANSEND";
+            if (t.equals("jdk") && jdkConn(sent.toExternalForm()).startsWith("REFUSED")) return "U-CANSEND";
+        } else if (rule.equals("urlHostEmpty")) {
             if (checked.getHost() == null || checked.getHost().isEmpty()) return "U-NOHOST";
         } else if (!rule.equals("dropNoHost")) {
             URI su;
