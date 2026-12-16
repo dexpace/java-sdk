@@ -809,7 +809,8 @@ commit body, and `LC_ALL=C comm -23` of each deleted file's test names against i
 commit also rewrites the comments and KDoc links of surviving files that name what it deletes, so the exit's sweep
 holds commit by commit: at `a204323` design §7.3's first command finds such lines in surviving files no row below
 otherwise touches (`HttpHeaderName.kt`, `Method.kt`, `Retryable.kt`, `Tracer.kt`, `NoopTracer.kt`, and `Futures.kt`
-and `SdkInfo.kt`, which S2 moves to `internal`), and its `.pro` hits are the transports' rule comments (§7.1).
+and `SdkInfo.kt`, which S2 moves to `internal`), and its `.pro` hits beside the rule commit 5 deletes are the
+transports' rule comments, which commit 5 rewrites (§7.1).
 
 | # | Subject (chars) | What it deletes or changes | Spec rows |
 |---|---|---|---|

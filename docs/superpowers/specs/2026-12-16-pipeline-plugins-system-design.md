@@ -809,10 +809,11 @@ failed let an engine that saw the abort first, at a leaf's re-read, drop them be
 native call ran on (§B.20). The call holds its current attempt's hooks in one field, changed only by compare-and-set:
 empty, then the first hook itself, then a copy-on-write array, until an abort swaps in a marker and runs what it took
 (the call's marker is final), or the next attempt's start or the caller's close of the delivered response swaps the
-field back to empty (never the call's marker); a registration that finds a marker runs its hook at once. So each hook runs at most once and none is lost to a
-registration racing the abort, where a list allocated on the first hook beside an aborted flag left the hook unrun in 30
-to 42 of 100,000 such races per JDK (§B.12). A leaf that loses to the attempt deadline fires that attempt's hooks before
-it hands its resumption to the driver, so an attempt abort never reaches the next attempt's hooks. The internal
+field back to empty (never the call's marker); a registration that finds a marker runs its hook at once. So each
+hook runs at most once and none is lost to a registration racing the abort, where a list allocated on the first hook
+beside an aborted flag left the hook unrun in 30 to 42 of 100,000 such races per JDK (§B.12). A leaf that loses to
+the attempt deadline fires that attempt's hooks before it hands its resumption to the driver, so an attempt abort
+never reaches the next attempt's hooks. The internal
 registrations that carry a cancellation to bound side calls and forks live in the region table, under its lock (the
 first of them creates it), and are removed when those end, so a long call making many side requests keeps none; one is
 added only while the call is neither cancelled nor ended and, for a fork, while its owner has not returned (SD-51: an
@@ -2437,8 +2438,8 @@ SD-25. The two leaves and their invariants:
 
 | Leaf | Fast return | Registration | Resumption | Cancel / deadline |
 |---|---|---|---|---|
-| `awaitStage(stage)` | stage already complete → its value | records itself in the call's leaf field and re-reads the call's flags (set: ends at once with the cancellation or deadline), then `whenComplete` on the stage | via the coroutine's driver, after winning the CAS | CAS-win → resume with `InterruptedIOException` / the passed deadline's exception (SD-21); a later `Response` is closed on arrival |
-| `delay(d)` | `d ≤ 0` → return | async with a scheduler: records itself and re-reads the flags as above, then `scheduler.schedule`; otherwise (sync, or no scheduler) the pipeline clock's `sleep(d)` inside a blocking region, so a `FixedClock` makes every backoff instant and exact in tests | via the driver | scheduled: CAS-win → cancel the `ScheduledFuture` (#247) and resume with the cancellation; blocking: the cancel's interrupt ends the sleep (SD-27) |
+| `awaitStage(stage)` | stage already complete → its value | records itself in the call's leaf field, arms its timer, `whenComplete` on the stage, then re-reads the call's flags (set: tries the CAS and, winning, ends at once with the cancellation or deadline) | via the coroutine's driver, after winning the CAS | CAS-win → resume with `InterruptedIOException` / the passed deadline's exception (SD-21); a later `Response` is closed on arrival |
+| `delay(d)` | `d ≤ 0` → return | async with a scheduler: records itself, `scheduler.schedule`, then re-reads the flags as above; otherwise (sync, or no scheduler) the pipeline clock's `sleep(d)` inside a blocking region, so a `FixedClock` makes every backoff instant and exact in tests | via the driver | scheduled: CAS-win → cancel the `ScheduledFuture` (#247) and resume with the cancellation; blocking: the cancel's interrupt ends the sleep (SD-27) |
 
 #### 6.2.2 Dispatch rule and drivers
 
