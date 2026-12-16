@@ -2891,8 +2891,47 @@ public interface EventSink {
     public fun observes(definition: EventDefinition<*>): Boolean
     public fun <T : Any> accept(definition: EventDefinition<T>, payload: T, callId: Long)
 }
-public object CoreEvents { @JvmField public val RETRY_SCHEDULED: EventDefinition<RetryScheduled> /* one field per row of SD-70 */ }
-public class RetryScheduled internal constructor(/* fields of SD-70 */)
+public object CoreEvents {                      // one @JvmField per payload class, named after it
+    @JvmField public val CALL_STARTED: EventDefinition<CallStarted>
+    @JvmField public val RETRY_SCHEDULED: EventDefinition<RetryScheduled>   // … CALL_FINISHED, ATTEMPT_STARTED, …
+}
+public enum class CallPhase { QUEUED, HANDLER, TRANSPORT, WAIT }   // where a cancel or deadline found the call
+// Each payload: a final class, internal constructor, the vals SD-70 lists, typed as below; sets are unmodifiable
+// copies, and every String URL or origin has passed UrlRedactor (SD-70).
+public class CallStarted internal constructor(
+    public val callId: Long, public val operationName: String?, public val method: Method, public val url: String,
+    public val side: Boolean,
+)
+public class CallFinished internal constructor(
+    public val callId: Long, public val operationName: String?, public val method: Method, public val url: String,
+    public val outcome: Outcome, public val status: Int?, public val errorType: String?, public val durationNanos: Long,
+    public val attempts: Int, public val hops: Int, public val side: Boolean,
+) { public enum class Outcome { SUCCESS, FAILURE, CANCELLED, DEADLINE_EXCEEDED } }
+public class AttemptStarted internal constructor(
+    public val callId: Long, public val attempt: Int, public val hop: Int, public val replay: Boolean, public val url: String,
+)
+public class AttemptFinished internal constructor(
+    public val callId: Long, public val attempt: Int, public val hop: Int, public val replay: Boolean,
+    public val status: Int?, public val headers: Headers, public val errorType: String?, public val timeToHeadersNanos: Long,
+)                                               // status null and headers empty when the attempt failed
+public class RetryScheduled internal constructor(
+    public val callId: Long, public val reason: String, public val delay: Duration, public val retryAfterUsed: Boolean,
+    public val nextAttempt: Int,
+)
+public class RedirectFollowed internal constructor(
+    public val callId: Long, public val from: String, public val to: String, public val status: Int,
+    public val crossOrigin: Boolean, public val removedHeaders: Set<String>,
+)
+public class AuthChallenged internal constructor(
+    public val callId: Long, public val scheme: String, public val replayed: Boolean, public val reason: String,
+)
+public class CredentialRefreshed internal constructor(public val callId: Long, public val scheme: String, public val ahead: Boolean)
+public class SecretStripped internal constructor(
+    public val callId: Long, public val headerNames: Set<String>, public val queryParameterNames: Set<String>,
+    public val targetOrigin: String,
+)
+public class DeadlineExceeded internal constructor(public val callId: Long, public val phase: CallPhase, public val elapsedNanos: Long)
+public class CallCancelled internal constructor(public val callId: Long, public val phase: CallPhase, public val elapsedNanos: Long)
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
@@ -3827,6 +3866,7 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | A response the `Mono` discards is closed (#271) | drop the `doOnDiscard` hook | `ReactorTest` adapter-edge race, read the same way |
 | One call per Reactor subscription | share one future across subscriptions | `ReactorTest`: two subscriptions, two requests |
 | JDK ≥ 16 cancels natively | never cancel | `testOnJdk21` contract cancel row |
+| A delivered JDK body's abort handle closes the body stream (SD-32) | cancel the native future instead | contract stalled-SSE close row: the JDK read stays blocked until the server writes |
 | OkHttp BYO retries off | keep `retryOnConnectionFailure` | contract connection-closed row (OkHttp) |
 | Deadline before send | skip `checkBeforeSend` | contract `requestCount == 0` |
 | OkHttp watchdog exits at headers | exit after the body | contract body-trickle case |
@@ -4157,6 +4197,7 @@ offered, with the reason.
 | The lock-free per-call state: a cancel landing as a leaf records itself (lost until the stage completes), `onAbort` registrations racing the abort, delivery and abort each checking the other's flag, "delivered" interrupts that include a flag the thread already had | SD-25 (6), SD-27, §6.2.3 |
 | A rejected resumption unwinding on a call not marked cancelled, which Retry re-sends on the rejecting thread | SD-26 |
 | The JDK body watchdog: a thread per never-closed transport, an unchecked rejection from reads after `close()`, first-use creation racing `close()`, a reused task closing the next read's stream | SD-104 |
+| A delivered JDK response's abort handle relying on the native cancel, which frees no body read once headers arrived (an SSE stream closed from another thread stayed blocked) | SD-32, SD-83 |
 
 ### A.5 The rest of #552, brought into this pull request
 
@@ -4412,7 +4453,11 @@ task due at 3 s fired at 3,001–3,002 ms, no thread was left 1.5 s later, a lat
 cancelled 30 s task left neither a thread nor a queued task; `schedule` after `shutdown()` threw
 `RejectedExecutionException`. Forcing a reused task to start at read N's deadline and stall until read N + 1 was armed:
 read N's `cancel(false)` returned `true` although the task was running, and a task checking an "armed" flag then closed
-the stream under read N + 1 before its deadline; one claiming the recorded deadline by compare-and-set did not.
+the stream under read N + 1 before its deadline; one claiming the recorded deadline by compare-and-set did not. A third
+Java program (JDK 11.0.33 and 21.0.13) against a `com.sun.net.httpserver` server that sends headers, one body byte, then
+stalls 5 s: with a reader blocked on the second byte, another thread's `cancel(true)` on the completed `sendAsync`
+future returned `false` and the read returned the server's byte at 4,989 and 4,990 ms; closing the body `InputStream`
+instead failed the read with `IOException: closed` at 306 and 304 ms (SD-32).
 
 **B.13 Authorities two parsers split.** Java programs compiled with JDK 8 `javac` against `okhttp-jvm` 5.0.0,
 `okio-jvm` 3.15.0 and the `a204323` jars of `sdk-core`, `sdk-transport-okhttp`, `sdk-transport-jdkhttp` and
