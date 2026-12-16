@@ -2836,10 +2836,10 @@ case of scheme and host and an explicit default port, trusted (`IBM.EXAMPLE`, `:
 literal; userinfo; `ıbm` against `ibm`, untrusted; a malformed URL and `https:evil.example/p` (no authority, also as a
 trust root), untrusted; `https://a@b@evil.example/` against the trust root `https://a@b@ibm.example/` (empty hosts,
 which OkHttp reads as `evil.example` and `ibm.example`), untrusted; `trustOrigin` with a path, a query, a
-non-`http(s)` scheme, a relative URL, a `*` host and a `\` authority, each rejected or reduced as SD-40 says); `SecretCheckTest` (SD-41's deciding input; every value of a
-repeated secret header; a header name in another case; userinfo, with one `@` and with two, removed whole; an
-authenticator re-aiming the URL is judged at its output's origin; `SecretStripped` raised only when something was
-removed).
+non-`http(s)` scheme, a relative URL, a `*` host and a `\` authority, each rejected or reduced as SD-40 says);
+`SecretCheckTest` (SD-41's deciding input; every value of a repeated secret header; a header name in another case;
+userinfo, with one `@` and with two, removed whole; an authenticator re-aiming the URL is judged at its output's
+origin; `SecretStripped` raised only when something was removed).
 
 ### 6.7 Context propagation, waits, fork, side requests
 
