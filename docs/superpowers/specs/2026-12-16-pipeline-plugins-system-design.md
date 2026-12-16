@@ -784,19 +784,19 @@ asserts for that executor, and the `sendAsync` KDoc says so. *Evidence:* approve
 **SD-27 — Cancellation.** `Call.cancel` (internal; reached by future completion, a sync interrupt, a parent call, or the
 call deadline) runs, in order: set the flags (an abort by the call deadline records the deadline and leaves
 `isCancelled` false, so SD-29's classification yields `DeadlineExceededException`, not `InterruptedIOException`); fire
-`onAbort` hooks; interrupt each thread currently inside a registered
-blocking region of this call; resume the call's suspended leaf, if any (SD-25 (6)), with cancellation. Blocking regions
-(transport `execute`, blocking interceptors and authenticators, waits, forks, SD-21's blocking await of a stage) take
-a lock only once one is needed: the call keeps the one thread in its regions in one field, which that thread sets from
-empty when it enters its first region and clears when it leaves its outermost one, each by compare-and-set, its nesting depth its own, as `FutureTask`
-keeps its runner. The first cancel, fork or bound side call, or the first region a second thread enters, replaces that
-field by compare-and-set with a region table (the threads with their depths, and a `ReentrantLock`), and from then on
-every entry and exit takes that lock: a thread whose exit compare-and-set fails leaves under the lock, so it leaves
-either before the cancel's snapshot (and is not interrupted) or after the cancel's interrupt (and clears it), and a
-thread entering a region of a cancelled call finds the flags set under the lock and throws `InterruptedIOException`
-without blocking. A call that is never cancelled and keeps to one thread allocates no table (§6.2.3: a lock and a region
-list per call were part of the per-call objects that put the engine as first described over budget, M14). In 100,000
-barrier-aligned races of an exit against a cancel per JDK, no interrupt reached a thread after it left its region,
+`onAbort` hooks; interrupt each thread currently inside a registered blocking region of this call; resume the call's
+suspended leaf, if any (SD-25 (6)), with cancellation. Blocking regions (transport `execute`, blocking interceptors and
+authenticators, waits, forks, SD-21's blocking await of a stage) take a lock only once one is needed: the call keeps the
+one thread in its regions in one field, which that thread sets from empty when it enters its first region and clears
+when it leaves its outermost one, each by compare-and-set, its nesting depth its own, as `FutureTask` keeps its runner.
+The first cancel, fork or bound side call, or the first region a second thread enters, replaces that field by
+compare-and-set with a region table (the threads with their depths, and a `ReentrantLock`), and from then on every entry
+and exit takes that lock: a thread whose exit compare-and-set fails leaves under the lock, so it leaves either before
+the cancel's snapshot (and is not interrupted) or after the cancel's interrupt (and clears it), and a thread entering a
+region of a cancelled call finds the flags set under the lock and throws `InterruptedIOException` without blocking. A
+call that is never cancelled and keeps to one thread allocates no table (§6.2.3: a lock and a region list per call were
+part of the per-call objects that put the engine as first described over budget, M14). In 100,000 barrier-aligned races
+of an exit against a cancel per JDK, no interrupt reached a thread after it left its region,
 whether the cancel took the table's lock before or after publishing it (§B.12). The sync park is not a region (SD-26),
 and a nested driver's park inside `Chain.proceed` lies within its interceptor's region. Regions on one thread nest (an
 interceptor's region holds the transport's region of its `proceed`): the cancel interrupts a thread once, and the thread
@@ -1986,18 +1986,19 @@ arms a one-shot task before each blocking `read` and cancels it when `read` retu
 `ScheduledThreadPoolExecutor` per transport, built with the transport, with `setRemoveOnCancelPolicy(true)` and
 `allowCoreThreadTimeOut(true)` under a 1 s keep-alive: its one thread starts at the first armed read and ends after a
 second with nothing queued, so it lives only while a read is armed or just was, and `close()` does not shut the
-executor down. Its thread factory names the thread and sets its context class loader to the transport's own, as
-`LeakDetector`'s reaper does, since each restart runs on the reading thread and would otherwise keep that caller's
-loader (#487's mechanism, closed with `RetryRecovery`'s scheduler). A transport is often never closed (a BYO
-client's, or one built per use), and a default-policy executor keeps its thread forever, one per such transport; an
-executor shut down in `close()` throws
-`RejectedExecutionException`, unchecked, out of the `read` of a body that outlives the transport (on JDK 11–20 a
-managed client's `close()` waits for no open body, and a BYO client's never does); and one created on first use races
-`close()` into a thread nothing ends (§B.12: a task due at 3 s under the 1 s keep-alive fired at 3,001–3,002 ms, the
-thread was gone 1.5 s later and a later task started a new one, on JDK 8u514, 11.0.33 and 21.0.13). This is the one
-thread the SDK starts for a deadline, and not what SD-21 and SD-30 reject: those bound a call, which the caller's
-scheduler, its parked thread or Okio's watchdog serves, while a body is read after the call has returned, where none of
-them exists, and the JDK client has no read timeout, so the transport that owns the socket owns this bound (IO-40). A
+executor down (SEAM-14's owned executor is released all the same: its thread is gone a second after the last read, the
+transport closed or not, which the *Test* below waits for). Its thread factory names the
+thread and sets its context class loader to the transport's own, as `LeakDetector`'s reaper does, since each restart
+runs on the reading thread and would otherwise keep that caller's loader (#487's mechanism, closed with
+`RetryRecovery`'s scheduler). A transport is often never closed (a BYO client's, or one built per use), and a
+default-policy executor keeps its thread forever, one per such transport; an executor shut down in `close()` throws
+`RejectedExecutionException`, unchecked, out of the `read` of a body that outlives the transport (on JDK 11–20 a managed
+client's `close()` waits for no open body, and a BYO client's never does); and one created on first use races `close()`
+into a thread nothing ends (§B.12: a task due at 3 s under the 1 s keep-alive fired at 3,001–3,002 ms, the thread was
+gone 1.5 s later and a later task started a new one, on JDK 8u514, 11.0.33 and 21.0.13). This is the one thread the SDK
+starts for a deadline, and not what SD-21 and SD-30 reject: those bound a call, which the caller's scheduler, its parked
+thread or Okio's watchdog serves, while a body is read after the call has returned, where none of them exists, and the
+JDK client has no read timeout, so the transport that owns the socket owns this bound (IO-40). A
 `read` that the JDK
 body stream's `available()` says its current buffer can serve arms nothing (that stream serves a read from its current
 buffer without waiting; where `available()` reports 0 the task is armed), and each stream reuses one `Runnable`, so on
@@ -2421,8 +2422,9 @@ clock with a 200 ms timeout and assert the outcome and a lower bound only. On th
 - **hostile (each callee's exception):** an `IOException`, a `RuntimeException` and an `Error` from each user-code site
   (hook, interceptor, authenticator, predicate, `RetryDelay`, transport), asserting SD-23 (no `onFailure` call for the
   unchecked ones, one attempt, every response closed, a `VirtualMachineError` also rethrown on the executor thread);
-- **cancelled:** every phase (queued, in a hook, in a blocking interceptor, awaiting headers, in backoff, reading the
-  body after delivery) × `cancel(true)`, `cancel(false)`, `complete`, `completeExceptionally`, `obtrudeValue`,
+- **cancelled:** every phase (queued, in a hook, in a blocking interceptor, awaiting headers, awaiting an
+  authenticator's stage, which async mode without a scheduler awaits blocking (SD-21), in backoff, reading the body
+  after delivery) × `cancel(true)`, `cancel(false)`, `complete`, `completeExceptionally`, `obtrudeValue`,
   `orTimeout` and a sync interrupt, each asserting the transport's abort, the close counts and the flag; a phase is held
   open by a latch, never reached by sleeping; with a CALL `FailureHook` that maps every `IOException` to another type,
   the sync interrupt still ends in `InterruptedIOException` with the flag restored (SD-22); an executor that rejects
@@ -2684,7 +2686,8 @@ OBS-10's allow-list (`session=planted`) visible to a hook on the executor thread
 `sdk-core`'s test runtime carries `slf4j-nop` and,
 through it, `slf4j-api` (`sdk-core/build.gradle.kts`), so a separate `Test` task whose classpath excludes both, filtered
 to one test class that names no SLF4J type, runs `sendAsync` without `NoClassDefFoundError`; plant: register the MDC
-propagator unconditionally); `WaitsTest` (each wait × {completes in time, deadline passes, interrupt, cancel}, with a
+propagator unconditionally); `WaitsTest` (each wait × {completes in time, deadline passes, interrupt, cancel while
+waiting, cancel before it starts: throws at once without blocking, SD-27}, with a
 zero, a negative and a `Long.MAX_VALUE`-nanosecond duration, time from a `FixedClock`, so `sleep` returns at once and
 a deadline already passed reaches `await`'s `get` with zero left; the one real wait, `await` timing out mid-wait in
 `get(remaining)`, takes a 50 ms deadline and asserts the outcome and a lower bound only; and
@@ -2699,7 +2702,9 @@ completes with a `Response` after abandonment has it closed; `allOf` over two fo
 neither, as the `fork` KDoc states, shown without waiting out a timeout: while the interceptor holds the pool's thread
 on the test's latch, a helper thread joins the composition, and once it reads `WAITING` both forks are still unstarted
 (each sets a flag when it runs) and the pool's queue holds them; the latch then lets the interceptor return, which
-cancels both forks (SD-51) and fails the composition; `fork` after the call ended throws);
+cancels both forks (SD-51) and fails the composition; `fork` after the call ended throws; a fork's task calling `fork`
+and `call.send` while its owner returns, 1,000 barrier-aligned races per run, 10 runs: each new fork and side call is
+cancelled before it starts or refused, none runs or sends after the call ended (SD-27's table lock));
 `SidePipelineTest` (no Auth, no handlers; cross-origin redirect strips a side request's `Authorization`; SD-52's
 deciding input both ways, through `call.send` and `call.sideSender`; a hook copying the call's request, and another
 copying `response.request` after Auth stamped it, into a side request to another host → `IllegalStateException`, the
@@ -3520,7 +3525,7 @@ these sections are decided as SD-89 says; its other rows stay open.
 | Document | Change |
 |---|---|
 | `docs/pipelines.md` | rewritten whole |
-| `docs/architecture.md` | Module Structure, Context System, Pipeline Architecture, Client Interface, Pagination, Instrumentation, Data Flow, Zero Dependencies wording, Toolchain module list, Cancellation, Lifecycle, Leak Detection, File Inventory |
+| `docs/architecture.md` | Module Structure, Context System, Pipeline Architecture, Client Interface, Pagination, Instrumentation, Data Flow, Zero Dependencies wording, Toolchain module list, Cancellation, Lifecycle (the JDK transport's body-read watchdog thread ends when idle, not in `close()`, SD-104, beside the leak detector's reaper as the SDK's own threads), Leak Detection, File Inventory |
 | `docs/http.md` | Context System deleted; the `HttpClient` interface section rewritten for `HttpTransport`; `HttpExceptionFactory` wiring; Operation Input Projection |
 | `docs/http-body-logging-and-concurrency.md` | response logging (record as read), request logging (unwrapped replayable bodies), per-concurrency-model guidance, virtual-threads mention |
 | `README.md` | quick start, modules, transports, sync and async pipelines, adapters, virtual threads, body logging, auth (Digest no longer advertised, #464), errors, timeout override, pagination, leak caveat and how to turn leak detection on without the global slot (SD-98), package map |
@@ -3900,6 +3905,8 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | Delivered means "found clear and set" | record every `interrupt()` call as delivered | the prior-flag interleaving: the worker's flag is gone after the task |
 | Rejected resumption unwinds | complete the future and drop the resumption | resumption-rejection row's close counts |
 | Rejected resumption cancels the call first | resume with the exception on a call not marked cancelled | resumption-rejection row with Retry: a second attempt is sent |
+| Fork and bound side-call registrations checked under the table lock (SD-27) | register without checking whether the call was cancelled or ended | `ForkTest` owner-return race: a fork runs, or a side call sends, after the call ended |
+| SD-21's blocking await is a region | await the authenticator's stage outside a region | `EngineTest` cancel × "awaiting an authenticator's stage" (async, no scheduler): the call ends only when the stage or the deadline does |
 | Claim before parking | park on an unstarted fork or token fetch | one-thread-executor claim test hits the module's failsafe |
 | Timer releases its leaf | keep the leaf reference in the cancelled timer | the recorded-timer row: a resolved call's timer still holds its leaf |
 | Foreign cancellation is a failure | rethrow a hook's `CancellationException` unchanged | `isCancelled()` reads true |
@@ -4203,7 +4210,8 @@ offered, with the reason.
 | Token cache keyed by an identity-compared `TokenRequest`; an undefined fetch timeout; a refresh storm | SD-57 |
 | SSE streams closed from another thread mid-read on a single-threaded buffer (#260); unbounded lines unstated | SD-83 |
 | `CallCancelled`/`DeadlineExceeded` raised on the cancelling or scheduler thread | SD-70 |
-| The lock-free per-call state: a cancel landing as a leaf records itself (lost until the stage completes), `onAbort` registrations racing the abort, delivery and abort each checking the other's flag, "delivered" interrupts that include a flag the thread already had | SD-25 (6), SD-27, §6.2.3 |
+| The lock-free per-call state: a cancel landing as a leaf records itself (lost until the stage completes), `onAbort` registrations racing the abort, delivery and abort each checking the other's flag, "delivered" interrupts that include a flag the thread already had, a fork or bound side call registered as its call is cancelled or ends | SD-25 (6), SD-27, §6.2.3 |
+| SD-21's blocking await of a stage (async, no scheduler) outside any region, so a cancel waited for the stage or the deadline | SD-21, SD-27 |
 | A rejected resumption unwinding on a call not marked cancelled, which Retry re-sends on the rejecting thread | SD-26 |
 | The JDK body watchdog: a thread per never-closed transport, an unchecked rejection from reads after `close()`, first-use creation racing `close()`, a reused task closing the next read's stream | SD-104 |
 | A delivered JDK response's abort handle relying on the native cancel, which frees no body read once headers arrived (an SSE stream closed from another thread stayed blocked) | SD-32, SD-83 |

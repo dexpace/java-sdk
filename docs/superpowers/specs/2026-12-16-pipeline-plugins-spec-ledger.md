@@ -945,3 +945,57 @@ the order they land in the spec, under the section of §1.1.
 | NFR-20 | 20.3 | **NFR-20 (SHOULD).** The SDK SHOULD provide a plugin contract and a transport contract — test suites a plugin's or a transport's author runs against their implementation — checking, for plugins, ordering, derivation, concurrency, cancellation, context, response closing, secret handling and pinning on the blocking, executor and virtual-thread paths (the adapters running it on theirs), and, for transports, deadlines, aborts, classification and the native behaviours TRANSPORT-35 turns off; each SHOULD come with a known-bad sample per case that fails exactly that case. *Conformance: every built-in plugin and both transports pass their contract; each known-bad sample fails exactly its case.* | SD-34, SD-76…SD-78 |
 | NFR-19 | 20.6 | **NFR-19 (MUST).** A test MUST show that an asynchronous call through a non-blocking transport, with hooks only and a scheduler set, holds no thread while it waits for headers or backs off: holding each phase open itself, it observes the executor's running-task count fall to zero and stay there. *Conformance: the test passes, and fails when the engine joins the stage on its thread or sleeps the backoff there.* | design §10.4 |
 
+---
+
+## 4. Contradictions
+
+### 4.1 Between the spec and the design, and inside the spec
+
+Each row is a place where a requirement at `a204323` and the design (or two requirements) cannot both hold, with the
+amendment that resolves it. Rows 1–7 are the design's Appendix A.3; rows 11, 12, 22, 23 and 24 are #338's rows in the
+sections this redesign rewrites, which the PR decides (#338 keeps its other rows); the rest were found while writing
+this ledger.
+
+| # | Requirements | At `a204323` | The design | Resolved by |
+|---|---|---|---|---|
+| 1 | BODY-5, RETRY-5, RETRY-7, XCUT-10; glossary "Retry-safety" | A body-less non-idempotent request is never retried | A body-less request carrying the configured idempotency header is re-sendable (SD-55) | All four amended to add the header arm, which never makes a single-use body re-sendable; glossary amended |
+| 2 | RETRY-4, RETRY-24, TRANSPORT-4, TRANSPORT-20, XCUT-2, XCUT-4; glossary "Transport error" | Every timeout is a retryable transport failure; the taxonomy has two branches | Reaching the call deadline is terminal (`DeadlineExceededException`); an attempt or native timeout with call time left stays retryable (SD-21, SD-22) | Each amended to split the two; XCUT-4 gains a third branch; glossary amended |
+| 3 | RETRY-20 | A hint past a deadline is clamped to it and waited | Retry gives up and returns the response (SD-55) | RETRY-20 amended; RETRY-46 new |
+| 4 | ASYNC-3 (SEAM-17's caveat, ASYNC-7, CFG-20) | Cancelling without the interrupt flag does not interrupt | Every external completion aborts the call, interrupting blocking code (SD-27) | ASYNC-3, SEAM-17 and CFG-20 amended; ASYNC-7 deleted |
+| 5 | BODY-22, BODY-23, BODY-24 (BODY-26…29, OBS-36, OBS-37) | Response logging drains once, ahead of the caller | Logging records as the caller reads; read-ahead only opt-in (SD-63) | BODY-22, -23, -28 deleted; BODY-24 amended to the `peek` regime; BODY-38…40 new; the rest amended |
+| 6 | XCUT-17 (REDIR-8, REDIR-9, AUTH-29) | Redirect hygiene is judged against the seed origin, Redirect strips cookies cross-origin | Judged against the trusted set; the secret check strips (SD-40, SD-46) | All amended; Redirect keeps REDIR-7 and REDIR-10 |
+| 7 | NFR-2 | An optional unit depends on core plus at most one library | The kit holds the plugin and transport contracts (SD-76…SD-78) | NFR-2 kept: the kit is unpublished, not an installable unit, and the adapters' routes run in the adapters' own suites |
+| 8 | ASYNC-4 | The worker clears its own interrupt flag before reuse | Only an interrupt this call's cancellation delivered is cleared; another source's survives (SD-27) | ASYNC-4 amended (the design called it kept; its §6.2.4 now says amended) |
+| 9 | ASYNC-2 | No construction failure is thrown synchronously | `sendAsync` with no executor, and an event-loop executor rejected by class, throw at the call site (SD-14, SD-53) | ASYNC-2 amended with exactly those two exceptions; executor rejection still goes through the future |
+| 10 | XCUT-7, RETRY-37, RECOV-17 | A configurable status set, default {408, 429, 500, 502, 503, 504}, is authoritative (the recovery stack's; the stage stack used the classifier) | The default predicate consults the classifier (SD-55 rule 3) | XCUT-7 amended to the predicate; RETRY-37 and RECOV-17 deleted |
+| 11 | PIPE-40 vs REDIR-6, REDIR-22 (#338) | PIPE-40 returns an abandoned re-drive's response unclosed; REDIR-6/22 fail and close it | Decided for REDIR (SD-59, design §6.5) | PIPE-40 deleted; PIPE-51…53 |
+| 12 | RETRY-2 vs XCUT-6 (#338) | The type classifier and the capability each claim to decide | Capability first (SD-55 rule 4) | Both amended |
+| 13 | RETRY-41 vs RECOV-34 | A negative retry count is clamped (RETRY-41) or rejected (RECOV-34) | Rejected (SD-16, SD-54) | RETRY-41 amended; RECOV-34 deleted into RETRY-49 |
+| 14 | REDIR-14 | "The current hop's request URL" | Hops are built from Redirect's own input (SD-42) | REDIR-14 amended to name that request |
+| 15 | RETRY-40 | A throwing delay override falls back; a throwing predicate is wrapped | Both propagate unchanged (SD-23) | RETRY-40 amended, SHOULD → MUST |
+| 16 | XCUT-12 | Holding the cache lock across the fetch is "acceptable and intended" | Each waiter waits on its own handle with its own deadline (SD-57) | XCUT-12 amended; CALL-15 new |
+| 17 | PAGE-23 | Following a whole next URL keeps the template's headers | A cross-origin page drops the built-in secrets and userinfo (SD-44) | PAGE-23 amended; PAGE-37 new |
+| 18 | PAGE-29 | The consumer runs inline on the page-completion thread by default | It runs on the walk's executor, else the walk fails at start (SD-84) | PAGE-29 amended |
+| 19 | CFG-13 | A process-wide configuration slot SHOULD exist | Deleted (SD-98, waiting on confirmation) | CFG-13 deleted; CFG-28, CFG-37 and OBS-41 amended |
+| 20 | REDIR-25, PIPE-32 | The async pipeline follows no redirects | Every caller follows them (SD-59) | Both deleted |
+| 21 | OBS-23 | A non-recording span's MDC push is skipped (the code gates on recording) | SD-102 said the keys are written "only when traceId is not all zeros (today's isValid)" | OBS-23 kept; SD-102 corrected to keep today's gate |
+| 22 | SSE-12, SSE-14, SSE-16 (#338's SSE-14/16 rows) | A pull reader that sees end-of-stream and peeks for a BOM | A push parser told of the end of input (SD-83) | Amended mechanism-neutrally; the WHATWG divergence #338 records stays open |
+| 23 | RETRY-27 vs RETRY-20 (#338) | The recovery stack's budget vs the hint rule | One stack; give-up (SD-55) | RETRY-27 deleted; row 3 |
+| 24 | §8.3 (#338) | "A port MUST NOT collapse the two layers" | One layer | §8.3 deleted |
+| 25 | XCUT-20 vs OBS-20 | XCUT-20: span and metric recording never throw into the request; OBS-20: a throwing tracer or meter propagates | Metrics leave the core (SD-69); tracers keep their contract | XCUT-20 scoped to redaction, logs and events; tracers governed by OBS-30 |
+
+### 4.2 Where this ledger departs from the design's wording
+
+The design was edited to match each of these.
+
+| Requirement | The design said | This ledger | Why |
+|---|---|---|---|
+| TRANSPORT-8 | amended (§6.3) | deleted, successor TRANSPORT-32 | Its only implementer, OkHttp's async path, is deleted, and classification by the call's flags covers what remains |
+| OBS-28, OBS-29, OBS-33 | amended (§6.9, SD-69) | deleted, successors EVT-1/EVT-4, EVT-5, OBS-31 | Nothing they govern survives in the core; amending them would restate EVT rows |
+| ASYNC-4 | kept (§6.2.4) | amended | Contradiction 8 |
+| TRANSPORT-1 | not named | amended | SD-31 removes the follow-redirects option it names |
+| CFG-18, ASYNC-18 | not named | deleted, successor CALL-9 | SD-107 deletes the scheduled-delay helper they govern |
+| BODY-36 | not named | deleted | SD-106 deletes its only realisation |
+| XCUT-7 | not named | amended | Contradiction 10 |
+| RETRY-40, OBS-37 | not named | amended, SHOULD → MUST | SD-23 and SD-63 make each a hard rule |
+
