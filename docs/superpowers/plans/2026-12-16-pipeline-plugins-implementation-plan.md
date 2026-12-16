@@ -160,8 +160,8 @@ own: it carries its probe as code and cites no `SD-n` or `M-n`, as the design is
 
 §1.3's seven leak issues are filed by the same rules, with these (P3, SD-94): labelled `bug`, `security`, `sdk-core`
 for the four in core's code (M13, M15, M19, the raw `Location` record) and the `severity:` the probe shows, each with
-its issue-ledger row, **Closes** under §1.3's route B and **Closed already** under route A; under §1.3's alternative they
-are advisories and take neither. A KDoc or rule line names an issue only by a number the tracker holds
+its issue-ledger row, **Closes** under §1.3's route B and **Closed already** under route A; under §1.3's alternative
+they are advisories and take neither. A KDoc or rule line names an issue only by a number the tracker holds
 (`commits-and-prs.md#limitation-names-a-filed-issue`): each number replaces its description in the design and the
 issue ledger before P5 merges.
 
@@ -779,7 +779,7 @@ transport subclassing it at that point pass them (decided here, so each commit s
 `testOnJdk21` is checked as §2.4 says; the JDK transport's new lines are held to detekt as §2.4 says. **Exit.** The
 contract passes on each transport's `test` task (OkHttp's module on its JDK 8 toolchain, the JDK transport on 11) and
 in `sdk-transport-jdkhttp`'s `testOnJdk21`; every row has the plant its §10.6 line names; the reproductions of #221,
-#243, the `CONNECT` 407 and connect-interrupt issues (§1.4) and M17's two leaks (quoted as §1.3 says) show the defect
+#243, the `CONNECT` 407 and connect-interrupt issues (§1.4) and M16's and M17's two leaks (quoted as §1.3 says) show the defect
 at base and not at the head; S5's review has ended.
 
 ### S6 — Built-ins
