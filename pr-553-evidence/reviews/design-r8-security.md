@@ -43,6 +43,18 @@ change to what feeds SD-40 (`d0ce45e`, the `java.net.URI` host refusal).
   trusted, a = 0. So the §10.6 plants' named rows (`///h/p`, `my_host`, port 65536) do flip, as §10.6 states; and a
   host-refusal rule narrowed to an empty host (the transport left to fail or follow the rest) keeps (A) and (B) at 0 on
   all four JDKs, should the rule be changed that way.
+- **Re-run on SD-59 as it stands at the end of the round** (the correctness angle's change, in the working tree after
+  `0628735`): clause 3 now refuses an empty `URL.host` or a `URL.port` outside 1–65535, and a fourth asks the
+  transport's `canSend` (TRANSPORT-38: OkHttp's `toHttpUrlOrNull()` non-null; the JDK's `URI` adaptation with a host
+  and a port of at most 65535), Redirect always, the paginator only when its `Sender` is a pipeline. `Corpus8
+  -Dplant=cap -Dtransport=ok|jdk|none`, 34,304 rows × 3 transports × 4 JDKs: **trusted but a transport connects
+  elsewhere = 0, userinfo on the wire = 0, log leaks = 0, event leaks = 0, redacted-host mismatches = 0 in every run**;
+  over OkHttp 15,096 followed (8,400 trusted), none OkHttp refuses (`ıbm…`, `bücher…` followed and untrusted, as §10.5's
+  updated lookalike row says; `my_host`, `ex%61mple.com`, `+443` followed, SD-40 reading the host OkHttp reaches or
+  judging the spelling a distinct origin); over the JDK transport the same 13,866/9,258 as the previous rule; over a
+  lambda `Sender`, not asked, 17,290 followed, still 0 on every security count. SD-59's "a percent-encoded or non-ASCII
+  spelling … can only lose a credential by it" holds: a percent-encoded host is trusted only against the same spelling,
+  which OkHttp decodes alike for root and hop.
 - `Port0.java` (JDK 11.0.33, 21.0.13): port 0 → JDK client `ConnectException`, OkHttp `Invalid URL port: "0"`; port
   65536 → `IllegalArgumentException` through both (the SD-59/§8.3 port-0 wording `f49a0a1` corrected concurrently).
 - `RedirLog` (`a204323` `DefaultRedirectStep` over OkHttp, JDK 11.0.33, re-run): `Location: /a b?api_key=S3CR3T` →
@@ -63,7 +75,7 @@ normative text consistent across design, ledgers and plan; (D) tested by a plant
 
 | Component | A | B | C | D |
 |---|---|---|---|---|
-| SD-59 refusal: no `URI` host, port outside 1–65535 (assignment 1) | 34,304 rows × 4 JDKs, both callers, both readings: 0; JDK refuses no followed row; OkHttp refuses only the two named host classes | 0 (logs, events, OkHttp's messages quote a host) | SD-59, §6.8, §6.10, §8.3, §10.6, REDIR-18, PAGE-19, plan R1/P1, ledger row agree; port-0 evidence fixed by `f49a0a1` (not mine) | plants 4–6 flip their named rows (probed) |
+| SD-59 refusal: no `URI` host, port outside 1–65535 (assignment 1), then the `canSend` rule that replaced it | 34,304 rows × 4 JDKs, both callers, both readings: 0 under both rules, each transport and a lambda `Sender`; under the first, JDK refuses no followed row and OkHttp only the two named host classes; under `canSend`, the asked transport refuses none | 0 (logs, events, OkHttp's messages quote a host) | SD-59, §6.8, §6.10, §8.3, §10.5's lookalike row, §10.6, TRANSPORT-38, REDIR-18, PAGE-19, plan R1/P1 agree at the end; port-0 evidence fixed by `f49a0a1` (not mine) | the clauses' plants flip their named rows (probed for empty host, port, `URI`, `URL.host`, `////`) |
 | SD-59 `////` empty authority (assignment 2) | refused on 4 JDKs; dropped, it reaches the base host only | 0 | ok | resolution plant 1 also fails the `////h/p` row (round 7) |
 | Redacted record of an unresolvable `Location` (assignment 3) | n/a | model 0 leaks over every raw value | **F1** §6.8's row no longer gave `/a b`, `///h/p` a `SECRET` → fixed; **F2** the leak is missing from the filed-leak list → fixed | §10.6 plant names `/a b`, `///h/p`, which now carry `SECRET` |
 | OkHttp's raw `InterruptedException` (assignment 4; SD-30, SD-29) | n/a | converted by `TransportFailures.interrupted`, a message naming no URL; OkHttp's `poll` exception has none | SD-30, §8.3, §10.3, §10.6, plan S5 commit 2 agree | §10.6 plant on the contract row |
@@ -80,7 +92,8 @@ normative text consistent across design, ledgers and plan; (D) tested by a plant
   ones that fail, and REDIR-28's conformance names `/a b?api_key=SECRET` and `///h/p?api_key=SECRET`. Narrowed in place:
   "…`:65536/` (no host …, a port outside 1–65535), each from `http://h:x/p` on, `?api_key=SECRET` appended, …" (the
   missing and empty `Location` rows stay without it: an empty one plus the suffix is a valid query-only reference).
-  Design 0 lines.
+  Design 0 lines. The correctness angle's later rewrite of the row for `canSend` kept the clause, now covering the
+  `my_host` row through a refusing transport too (re-read at the end).
 - **issue F2 — SD-92, SD-94; plan §1.3, §1.4, S5 exit; issue ledger "Issues the design files before S1" and §16 (list
   from `eaee5f7`/`de25a2e`).** The design files "live credential leaks at `a204323` that no issue tracks" and lets the
   maintainer choose their channel and route (route A: fix on `main` first). Two it records were outside that list: the

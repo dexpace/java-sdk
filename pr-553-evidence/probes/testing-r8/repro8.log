@@ -1,0 +1,18 @@
+Reproductions at a204323 (plain copy of an a204323 clone; each test encodes the fixed behaviour, so FAILED = reproduces).
+./gradlew --offline :sdk-core:test --tests 'org.dexpace.sdk.core.repro8.R8ReproTest' --rerun -i   (JDK 8u514)
+  4 tests completed, 4 failed
+  PROBE #294 future failed with java.lang.InterruptedException, caller flag after fetchAsync=false
+  PROBE #488 2,000 rounds of 16 threads: rounds with a lost add=4, with a null slot=2, adds that threw=0
+  PROBE #317 invoke threw java.util.concurrent.RejectedExecutionException: Task ...ScheduledFutureTask@... rejected from ...ScheduledThreadPoolExecutor@...[Terminated, ...]; suppressed=[]
+  PROBE #292 requirements class=java.util.ArrayList cleared=true ... after=AuthDescriptor(requirements=[]) isEmpty=true; scopes ArrayList added=true -> [a, b, admin]; params LinkedHashMap put=true -> {x=1, y=2, z=3}
+./gradlew --offline :sdk-async-virtualthreads:test --tests '*R8VtReproTest' --rerun -i   (JDK 21.0.13; LC_ALL=C.UTF-8)
+  1 failed
+  PROBE #325 close() returned within 2 s of its thread's interrupt: false; the task saw an interrupt: true; closer alive=true
+  PROBE #325 cancel(true) interrupted the virtual thread: true (the KDoc says to use coroutines for that)
+./gradlew --offline :sdk-transport-okhttp:test --tests '*R8OkReproTest' :sdk-transport-jdkhttp:test --tests '*R8JdkReproTest' --rerun --continue -i
+  OkHttp (JDK 8u514): 2 tests completed, 2 failed
+  PROBE OkHttp execute interrupted before a new connection: java.lang.InterruptedException, flag=false, requestCount=0
+  PROBE OkHttp Redirect to port 0: threw java.lang.IllegalArgumentException: Invalid URL port: "0"
+  JDK (JDK 11.0.33): 2 tests completed, 1 failed
+  PROBE JDK execute interrupted before a new connection: java.io.InterruptedIOException, flag=true, requestCount=0   (control: passes)
+  PROBE JDK Redirect to port 0: threw org.dexpace.sdk.core.http.response.exception.NetworkException: Connection refused

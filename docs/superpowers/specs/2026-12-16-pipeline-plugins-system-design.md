@@ -933,13 +933,12 @@ over: a URL `java.net.URI` rejects, or one it reads with no host (a non-ASCII ho
 native `URISyntaxException` and `HttpRequest.newBuilder`'s "unsupported URI" quote the whole URL (M16); OkHttp's parse
 failures quote only a host or a port (M16), so they keep their own. `canSend(url)` (default `true`) answers whether
 `execute` would send to a URL rather than refuse it before sending: OkHttp's is `toHttpUrlOrNull()` of
-`toExternalForm()` being non-null, the parse its `execute` makes; the JDK transport's is the adaptation above
-succeeding with a port of at most 65535, which its client otherwise refuses at send (TRANSPORT-38). Redirect and the
-paginator ask it before following a link (SD-59). #256's other half, validating at `Request.url`, stays its own. A
-transport that delegates to another passes `call` unchanged (SD-45) and returns its delegate's `canSend`, as
-`asTransport()` returns its pipeline's transport's. Body reads are bounded by each
-transport's idle read timeout: OkHttp's own, and the JDK transport's new one (SD-104, #221). *Evidence:* #458 (abstract
-member is the two-argument one), #455 and
+`toExternalForm()` being non-null, the parse its `execute` makes; the JDK transport's is the adaptation above succeeding
+with a port of at most 65535, which its client otherwise refuses at send (TRANSPORT-38). Redirect and the paginator ask
+it before following a link (SD-59). #256's other half, validating at `Request.url`, stays its own. A transport that
+delegates to another passes `call` unchanged (SD-45) and returns its delegate's `canSend`, as `asTransport()` returns
+its pipeline's transport's. Body reads are bounded by each transport's idle read timeout: OkHttp's own, and the JDK
+transport's new one (SD-104, #221). *Evidence:* #458 (abstract member is the two-argument one), #455 and
 `.claude/skills/java-sdk-designing-code/references/deciding-once.md#shared-transport-logic-in-core`; M4; M16;
 `.claude/skills/java-sdk-designing-code/references/design-rules.md#secrets-leave-only-through-a-redactor` (an exception
 message or cause).
@@ -4098,7 +4097,7 @@ shuts its server down before the transport is closed, and teardown's `close()` i
 | Interrupt during a `FileRequestBody` upload | `InterruptedIOException`, flag kept, one attempt (#297) |
 | A thread interrupted before `execute`, with no pooled connection (OkHttp's connect throws `InterruptedException`, SD-30) | `InterruptedIOException`, the flag set |
 | 302 from the server | returned as is, `requestCount == 1` (managed and BYO) |
-| `canSend`, then `execute`, on `http://my_host:<port>/`, `http://ex%61mple.com:<port>/`, `http://bücher.example:<port>/`, `http://[fe80::1%25lo]:<port>/`, a host with a 64-character label and `http://localhost:65536/` | `canSend` is `false` exactly for the URLs `execute` refuses with `IllegalArgumentException`: the first three and the port on the JDK transport, the last three on OkHttp, the others reaching the network (TRANSPORT-38; `execute` splits them so at `a204323`, probed) |
+| `canSend`, then `execute`, on `http://my_host.invalid:<port>/`, `http://ex%61mple.invalid:<port>/`, `http://bücher.invalid:<port>/`, `http://[fe80::1%25lo]:<port>/`, a `.invalid` host with a 64-character label and `http://localhost:65536/` (RFC 6761's `.invalid`, so no lookup reaches a real host) | `canSend` is `false` exactly for the URLs `execute` refuses with `IllegalArgumentException`: the first three and the port on the JDK transport, the last three on OkHttp, the others reaching the network (TRANSPORT-38; `execute` splits them so at `a204323`, probed) |
 | Connection closed by the server after reading the request, before any response byte, on a connection a first request (answered 200) left pooled | OkHttp: a GET and a POST each reach the server once (the derived client's `retryOnConnectionFailure(false)`; with it on, `RetryAndFollowUpInterceptor.recover` re-sends a request whose body is not one-shot after a failure that is not an `InterruptedIOException`, so the plant "leave it on" makes two). The pooled connection is what makes the plant show: OkHttp 5.0.0 re-sends only over a reused connection, so on a fresh one each request reached the server once with the setting on or off, and on a pooled one twice with it on (answered 200) and once with it off (probed at `a204323`, §B.19). JDK: a POST reaches the server once and a GET twice, because `java.net.http` re-sends an idempotent request once in this case and no client setting turns it off (§B.10); the row pins both counts, so a change in the JDK shows |
 | JDK BYO client with redirects | `create()` throws `IllegalArgumentException` |
 | OkHttp BYO client whose `authenticator` adds `Authorization: Basic …`; the server answers 401 with `WWW-Authenticate: Basic` | the 401 is returned, `requestCount == 1`, no recorded request carries `Authorization` (SD-31) |
