@@ -919,16 +919,19 @@ is filed with M17's probe before S1 (SD-94). The JDK client asks its authenticat
 and answers, but the client re-sends once inside the tunnel without `Proxy-Authorization` and the SDK sees the re-sent
 request's response: the origin reads nothing (M17). That re-send is native and not idempotence-gated (a POST is sent
 twice, its body from the transport's copy), another the JDK transport's KDoc names beside the one below. A
-`Proxy-Authorization` header, a caller-set one included, is meant for a proxy (RFC 9110 §11.7.2): the JDK client never
-sends it to an origin, directly or inside a tunnel (it goes on the `CONNECT`, a Basic one only when Basic tunnelling is
-enabled), while OkHttp at `a204323` sends it to the origin on every route but a plain HTTP proxy, direct `http` and
-`https` and inside a tunnel alike (M17). So both OkHttp clients, managed and derived, end their network interceptors
-with one that removes `Proxy-Authorization` from a request whose connection's route does not go to an HTTP proxy
-without a tunnel (`route.proxy.type()` other than `HTTP`, or `route.requiresTunnel()`), which gives OkHttp the JDK
-client's behaviour (TRANSPORT-30; probed, M17). OkHttp builds the `CONNECT` from the route alone, so a caller's header
-authenticates no OkHttp tunnel; `OkHttpTransport`'s KDoc names `ProxyOptions` and the client's `proxyAuthenticator` as
-the ways to give a proxy credentials (§1.4). Live and unfiled at `a204323`, it is filed with M17's probe before S1
-(SD-94). JDK `create(client)` throws `IllegalArgumentException`
+`Proxy-Authorization` header, a caller-set one included, addresses the next inbound proxy (RFC 9110 §11.7.2). Inside a
+tunnel that is the proxy the route goes through, which reads only the `CONNECT`, so the header reaches the origin
+instead: OkHttp at `a204323` sends it there, while the JDK client puts it on the `CONNECT` (a Basic one only when Basic
+tunnelling is enabled) and sends it to no origin on any route (M17). So both OkHttp clients, managed and derived, end
+their network interceptors with one that removes `Proxy-Authorization` from a request whose connection's route tunnels
+(`route.requiresTunnel()`) (TRANSPORT-30; probed, M17). On any other route the header reaches the party it addresses:
+the plain proxy, or, with no HTTP proxy on the route, the origin the request is sent to, which a gateway in front of it
+may authenticate the caller by; the secret check has removed it unless that origin is trusted (SD-41), and a trusted
+request is never altered (TRUST-4), so OkHttp sends it. The JDK client removes it there too, with
+`jdk.httpclient.allowRestrictedHeaders=proxy-authorization` as well (M17), which §1.4 states and §10.3 pins. OkHttp
+builds the `CONNECT` from the route alone, so a caller's header authenticates no OkHttp tunnel; `OkHttpTransport`'s
+KDoc names `ProxyOptions` and the client's `proxyAuthenticator` as the ways to give a proxy credentials (§1.4). Live
+and unfiled at `a204323`, the in-tunnel send is filed with M17's probe before S1 (SD-94). JDK `create(client)` throws `IllegalArgumentException`
 when `client.followRedirects() != NEVER` (a JDK client cannot be derived). A JDK client's `authenticator()` is asked for
 every 401 and 407 the client receives and cannot be split, so it is accepted, and the KDoc of `create(client)` states
 what it does, which §10.3 pins (M18): one that answers `RequestorType.SERVER` sends its credentials to every host that
@@ -4899,7 +4902,11 @@ default ports) and resolved 65 hostile spellings with `URL(root, spelling)` agai
 root it compared `HttpUrl.get(url.toExternalForm())`'s and `url.toURI()`'s scheme, host and port with the root's, and
 counted a mismatch where neither refused the URL (none on JDK 8u514, 11.0.33, 17.0.21 or 21.0.13); it then did the same
 for the spellings `a204323`'s `CrossOriginRedirectMarker.isCrossOrigin` comparison (scheme and host
-`equals(ignoreCase = true)`, effective ports) calls same-origin (M15).
+`equals(ignoreCase = true)`, effective ports) calls same-origin (M15). A sixth prototyped §10.5's URL corpus: its rows
+over its seven roots, resolved by `URL(root, spelling)` and, where `URI.resolve` accepts them, by that too; SD-40's
+scan and fold, SD-41's strip and a model of SD-70's redactor as written; assertions (a)–(d) against
+`HttpUrl.parse` and `URI`; then each plant of §10.6's URL rows in turn, and a redactor writing `/` for every path,
+with (d) comparing the path and without it (M15).
 
 **B.14 Exception messages from the transports.** The B.13 classpath: `JdkHttpTransport.builder().build()` and
 `OkHttpTransport.builder().build()` each executed `https://localhost:1/search?q=a b&api_key=planted`,
