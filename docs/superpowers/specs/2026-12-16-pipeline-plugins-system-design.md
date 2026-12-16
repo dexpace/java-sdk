@@ -4241,7 +4241,7 @@ component tests above; these are the rest, each a row of the named test, run on 
 | CALL-13 | `SidePipelineTest` | a side call's `CallStarted` and `CallFinished` carry `isSideCall` true |
 | CALL-14 | `SidePipelineTest` | cancelling the parent while its `call.send` awaits headers runs the side attempt's `onAbort` and closes a late response |
 | CALL-17, AUTH-30 | `AuthTest` | a 401 replayed once: the ATTEMPT hook ran once, and the replay's `AttemptStarted` and `AttemptFinished` carry the rejected attempt's number and are marked replays |
-| CALL-18 | `EngineTest` | the async × async-transport deadline rows without a scheduler, which await the stage blocking (SD-21), on the system clock with a 200 ms `timeout`, asserting the outcome and a lower bound only |
+| CALL-18 | `EngineTest` | async without a scheduler, an authenticator's stage that never completes, which the engine awaits blocking (SD-21): `DeadlineExceededException` on the system clock with a 200 ms `timeout`, asserting the outcome and a lower bound only |
 | OBS-23, OBS-26 | `OpenTelemetryTracingTest` | a span from a tracer whose sampler drops it, with valid ids, puts `trace.id` and `span.id` in the MDC inside `makeCurrentWithLoggingContext`; `NoopSpan` reports 32 and 16 zeros; it puts no key, nor does a test `Span` with a valid trace id and a zero span id, or one the other way round (each arm of SD-102's check) |
 | RETRY-1, XCUT-5, XCUT-7 | `RetryTest` | for every status 100–599, `Retry.defaultRetryIf()` and the internal classifier agree, and for every 4xx and 5xx so does the baked `isRetryable` of the `HttpException` `HttpExceptionFactory` builds for it, 507 retried and 501 not; a `retryIf` retrying 501 retries it; one excluding 500 leaves a 500 unretried |
 | RETRY-13 | `SidePipelineTest` | a side call answered 503 `Retry-After: 2`, then 200, waits 2 s on the pipeline's `FixedClock`, as a main call does |
@@ -4257,6 +4257,41 @@ component tests above; these are the rest, each a row of the named test, run on 
 | PLUG-4 | `ChainTest` | an interceptor returning a response without `proceed` reaches no transport |
 | PLUG-12 | `ChainTest` | an attribute an interceptor sets with `Chain.with` is read by the next interceptor and by the slots, and not by the interceptor above it |
 | PLUG-13 | review, after `apiDump` | the dump lists no `copy`, no `componentN` and no public `<init>` but a private constructor's `synthetic` accessor for the SDK-implemented types SD-75 lists or the event payloads |
+
+### 10.9 The per-call state over every interleaving
+
+SD-25–SD-27's per-call state (the flags word, the leaf field and each leaf's state, the region field and table, the
+hook field, the drivers' hand-off, the fork and side-call registrations) drew findings in every review of this design,
+four of them in text earlier fixes wrote (§B.20); the barrier-aligned races of §6.2 sample its interleavings, and a
+reader cannot cover them. So S4 adds `CallStateInterleavingTest` to `sdk-core`'s tests: Lincheck's model checking
+(`org.jetbrains.lincheck:lincheck` 4.0, test-only, in `gradle/libs.versions.toml`; `Lincheck.runConcurrentTest`)
+over the engine's own classes, each actor a thread the test starts, on the JDK 8 `test` task, not `testOnJdk21`
+(Lincheck 4.0 found a planted region exit without the table's lock on JDK 8, 11 and 17 and missed it on 21.0.13,
+§B.20). Its scenarios are §B.20's: an async call on a one-thread executor awaiting a transport stage, against a
+completion of its future of each kind, the stage completing or never, the deadline timer, a rejecting executor or
+scheduler; the sync driver against its caller's interrupt, a parent's cancel and its deadline; a pooled thread in an
+OkHttp-shaped and a JDK-`get()`-shaped region against a cancel, a foreign interrupt, a second thread in a region and a
+deadline it detects itself, then a task on that thread; two attempts, the first lost to its attempt deadline; a backoff
+`delay`; a fork that forks and sends a bound side call while its interceptor returns. Each row holds in every explored
+execution, and each fails, on that task, under its plant (a row no plant fails is not counted as checked):
+
+| Row | Source | Plant that fails it |
+|---|---|---|
+| A continuation resumes at most once | SD-25 (3), PIPE-57 | end the leaf at once after a rejected `schedule` as well |
+| The call ends | CALL-7, CALL-18, PIPE-57 | drop the leaf's re-read of the flags |
+| The returned future completes | PIPE-57, ASYNC-1 | skip completing it in the rejection unwind |
+| Each `Response` is delivered unclosed or closed exactly once | ASYNC-5, ASYNC-25, PIPE-52 | re-read and end at once before registering the callback |
+| No hook runs on, and no close reaches, a delivered response | ASYNC-20, CALL-7 | check the other side's flag, then write one's own (§B.12 (D)) |
+| An aborted call runs its attempt's hook once, unless that attempt's response arrived and was closed; an attempt abort runs no later attempt's hook | ASYNC-3, CALL-7 | the hooks in a list beside an aborted flag; separately, drop them when their attempt fails |
+| No timer or backoff task holds its leaf once the call ends | CALL-9 | skip the leaf's check of its own state after arming |
+| A call aborted by its call deadline alone ends with `DeadlineExceededException` | CALL-5, CALL-6 | set the cancelled flag for a call-deadline abort |
+| No cancel's interrupt reaches a thread after it left its region | ASYNC-4 | leave without the table's lock when the exit compare-and-set fails |
+| A flag set before the cancel read it survives the region | ASYNC-4 | count every `interrupt()` as delivered |
+| A cancel never interrupts the thread running it | CALL-7 | interrupt every snapshotted thread |
+| An interrupted sync caller ends with its flag set; another cancel leaves it clear | PIPE-59 | the driver does not restore the flag |
+| No hook runs under the region table's lock | CALL-7 | run the hooks before releasing it |
+| Every fork and bound side call of a cancelled call or a returned owner is cancelled or refused | CALL-7, CALL-12 | register a fork without checking its owner |
+| Engine code runs on a transport's or the scheduler's thread only in an executor-rejection unwind | PIPE-58 | resume on the completing thread, not through the driver |
 
 ---
 
@@ -4522,6 +4557,7 @@ offered, with the reason.
 | The cancel's steps composed: two orders stated for its hooks and interrupts, its cascade to side calls and forks placed nowhere, a hook free to interrupt the thread blocked in `execute`, a cancel interrupting the thread running it (a nested park's call deadline then read as an interrupt), a fork registered for an interceptor owner as it returns | SD-27, SD-51 |
 | A leaf whose deadline timer the scheduler rejects, its stage left with no callback to close a late response; the JDK `execute`'s `get()` throwing the `CancellationException` its own `onAbort` hook causes | SD-26, SD-32 |
 | A rejected resumption unwinding on a call not marked cancelled, which Retry re-sends on the rejecting thread | SD-26 |
+| The per-call state over every interleaving (§B.20): a leaf ending at its re-read with no callback for a late `Response`; a failed attempt's hooks dropped before the cancel fired them; a timer armed after its race was decided; a rejected `schedule` resuming the continuation twice | SD-25, SD-26, SD-27, §10.9 |
 | The JDK body watchdog: a thread per never-closed transport, an unchecked rejection from reads after `close()`, first-use creation racing `close()`, a reused task closing the next read's stream | SD-104 |
 | A delivered JDK response's abort handle relying on the native cancel, which frees no body read once headers arrived (an SSE stream closed from another thread stayed blocked) | SD-32, SD-83 |
 
@@ -4951,3 +4987,24 @@ the same way, ran the other reproductions the issue ledger marks probed, each fa
 #219, #222, #223, #238, #266 (async half), #281, #282, #283, #291, #320 and #477 (its own test) in `sdk-core`, #324 in
 `sdk-async-reactor` and #234 in `sdk-async-coroutines`; #264 is JDK 8 `javac` compiling a Java
 `InstrumentationContext` and a `TraceId.getNOOP()` call against `sdk-core`'s classes.
+
+**B.20 The per-call state over every interleaving.** A Java program (JDK 21.0.13) models §6.2's per-call state as the
+text at `e2bddca` states it, each shared access one atomic step: the flags word set by compare-and-set, the leaf field,
+each leaf's state and timer, the region field and table (its `ReentrantLock`, the threads inside, the threads delivered
+to), the hook field, the drivers' hand-off (a one-thread executor that may reject; the sync driver's one-slot mailbox
+and timed park) and the fork and side-call registrations. Its actors are the engine thread, a canceller completing the
+future in each way or a parent's cancel, the transport completing the stage or never, the scheduler's timer, a foreign
+interrupter, a second thread in a region and a fork. A depth-first search visits every interleaving of 34 scenarios of
+§10.9's kinds, states deduplicated by content (289,907 states), and checks §10.9's 15 rows in each. Four rows failed: a
+`Response` the stage delivered after the leaf had ended at its re-read, or between the fast check and that re-read, was
+never closed (10 scenarios); an aborted call's hook never ran and its exchange was never released when the engine,
+having seen the abort at the re-read, dropped the failed attempt's hooks before the cancel fired them (16); a timer
+armed after a cancel won between the leaf's record and its arming, or `delay`'s backoff task scheduled then, still held
+its leaf when the call ended (8); a rejected `schedule` ended the leaf at once while the cancel it called resumed the
+same continuation through the driver (4). With SD-25 (6)'s order (register, then re-read), SD-25 (7)'s check after
+arming, SD-26's leaf that goes on after a rejected `schedule` and SD-27's hooks kept until the next attempt, no row
+fails (292,025 states), and each of 18 plants, §10.9's and the earlier reviews' fixes reverted, fails its row. Lincheck
+4.0's `runConcurrentTest` (5,000 invocations) over SD-27's region handshake built from a field-updater compare-and-set,
+a `ReentrantLock` and `Thread.interrupt()`, a worker entering and leaving a region and then reading its flag against a
+cancel, found no failure on JDK 8u514, 11.0.33, 17.0.21 and 21.0.13; with the exit's lock removed it reported the stale
+interrupt on the first three and missed it on 21.0.13, where it warned that it could not read a field's offset.

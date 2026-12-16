@@ -153,7 +153,7 @@ its description in the design and the issue ledger before P5 merges.
 
 | Need | Why | Check |
 |---|---|---|
-| JDK 8, 11 and 21 toolchains (local or provisioned by the foojay resolver in `settings.gradle.kts`) | Java 8 modules; `sdk-transport-jdkhttp` and `sdk-shrink-test` on 11; the gate's launcher and the `testOnJdk21` tasks on 21 (SD-8, SD-78) | `./gradlew -q javaToolchains` lists 8, 11 and 21 |
+| JDK 8, 11 and 21 toolchains (local or provisioned by the foojay resolver in `settings.gradle.kts`) | Java 8 modules; `sdk-transport-jdkhttp` and `sdk-shrink-test` on 11; the gate's launcher and the `testOnJdk21` tasks on 21 (SD-8, SD-78) | `./gradlew -q javaToolchains` lists 8, 11 and 21 (a JDK the resolver provisions is listed only once a build has asked for it, so run it after `./gradlew build` on `a204323`, whose modules ask for all three) |
 | Maven Central and the Gradle Plugin Portal | `me.champeau.jmh` 0.7.4 (SD-8), `opentelemetry-api` 1.69.0 (SD-102), JUnit platform 1.10.2 (SD-76) | `./gradlew :sdk-core:dependencies` resolves; after S1, `./gradlew :sdk-benchmarks:jmh` starts |
 | Google's Maven repository (`dl.google.com`) | `com.android.tools:r8` for `:sdk-shrink-test:r8Run` (`CLAUDE.md`, "Build & Run") | `./gradlew :sdk-shrink-test:r8Run` passes on `a204323`. It was unreachable where this plan was checked (a request to `https://dl.google.com/dl/android/maven2/com/android/tools/r8/maven-metadata.xml` was refused by the network proxy on 2026-12-16); a machine without it builds with `-x :sdk-shrink-test:r8Run` (§2.4's `x`), CI's run of each pushed head runs `r8Run` in its place, and the Test plan names the run. A plant is never pushed, so the one plant `r8Run` judges (S8 C2's keep rule) waits for a machine that reaches this host |
 | `python3.14` and the `styleguide` submodule | the skills lint and the shipping scripts (`CLAUDE.md`, "Skills") | `python3.14 --version`; `git submodule update --init styleguide` |
@@ -168,9 +168,12 @@ git fetch origin main
 git diff --stat a204323..origin/main -- . ':!docs/superpowers'
 for f in $(git diff --name-only a204323..origin/main -- . ':!docs/superpowers'); do
   echo "== $f"
-  grep -nF "$(basename "$f" | sed 's/\.[a-z]*$//')" docs/superpowers/specs/2026-12-16-pipeline-plugins-*.md
+  grep -nF "$(basename "$f" | sed 's/\.[a-z]*$//')" docs/superpowers/*/2026-12-16-pipeline-plugins-*.md
 done
 ```
+
+The glob takes in this plan, whose commit rows rest on files too (S3's moved references, the tests §3 names); where P5
+left it off `main`, the loop's `grep` runs on its branch's copy as well.
 
 Each finding the loop prints rests on a file `main` changed: re-run its probe on `origin/main`, and record the result
 in the design through a docs pull request (large-changes.md#design-against-its-base). A finding that no longer holds
@@ -207,7 +210,8 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
   from `origin/main` once P5 has merged. S1–S5, S7, S8's kit commits, S9 and S10 are committed on it in order.
 - **Part branches** hold the parallel parts of S6 and S8: `part/s6-redirect`, `part/s6-retry`, `part/s6-auth`,
   `part/s6-logging`, `part/s6-small`, `part/s8-paginators`, `part/s8-sse`, `part/s8-adapters` and
-  `part/s8-consumers`. Each is cut from the commit the slice names, built in its own worktree
+  `part/s8-consumers`, with `part/s6-provisions` or `part/s8-provisions` only when a part needs a member S4 owns
+  (§3.3). Each is cut from the commit the slice names, built in its own worktree
   (`git worktree add -b part/s6-retry <dir> <base commit>`, then `git branch --show-current` before every commit), and
   joined into the pull request branch by a merge (§3.3). A part branch pushed for safekeeping is never rewritten,
   as for the pull request branch.
@@ -286,9 +290,9 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
     route left it: each published advisory this pull request fixes by identifier alone (route B), none under route A,
     and a leak filed publicly instead and fixed here as an issue with its own `Closes` line (SD-92). A draft cannot
     merge, so no keyword closes early, while the ledger's check runs before opening and
-    `scope-settled-by-the-second-round` holds each `Closes` line the opening body lacked to the mechanism it changes: an issue whose outcome waits on a
-    confirmation (§1.1) is listed without a keyword until answered. Before the first push each closing issue is read
-    whole, those whose `updated_at` is later than the ledger's reading first
+    `scope-settled-by-the-second-round` holds each `Closes` line the opening body lacked to the mechanism it changes:
+    an issue whose outcome waits on a confirmation (§1.1) is listed without a keyword until answered. Before the first
+    push each closing issue is read whole, those whose `updated_at` is later than the ledger's reading first
     (`closing-issues.md#closing-issue-read-whole`), and each slice's review holds the `Closes` lines of the issues its
     slices finish to their sites (`#closing-issue-met-at-its-site`).
   - It ends with the attribution lines `CLAUDE.md` allows.
@@ -413,9 +417,9 @@ ledger and the maintainer confirms the Development sidebar links nothing more.
 ### 3.1 Order
 
 ```
-P1–P9 ► S1 ► S2 ► S3 ► S4 ► review ─┬─► S5 (PR branch) ► review ─┐
-                                    └─► S6 parts (part branches) ─┴─► S6 join ► review ► S7 ► S8a
-S8a ► S8 parts (part branches) ► S8 join ► review ► S9 ► review ► S10 ► review ► finishing (§5)
+P1–P9 ► S1 ► review ► S2 ► review ► S3 ► review ► S4 ► review ─┬─► S5 (PR branch) ► review ──┐
+                                                               └─► S6 parts (part branches) ─┴─► S6 join ► review ►
+S7 ► review ► S8a ► S8 parts (part branches) ► S8 join ► review ► S9 ► review ► S10 ► review ► finishing (§5)
 ```
 
 S5 and S6's parts start after S4's review has ended (SD-1). S6's parts are reviewed on their branches meanwhile and
@@ -461,14 +465,15 @@ large-changes.md#review-each-slice-as-it-lands require:
 Parts settle what they share by the owner tables of S6 and S8 below (SD-4,
 large-changes.md#parts-settle-what-they-share). A part needing a member of a type S4 owns (`Call`, `Chain`,
 `RequestOptions`, `AttributeKey`, `Sender`, `HttpTransport`, `CoreEvents`, `HttpHeaderName`) stops: the owner adds it
-as a commit of its own on `part/provisions`, a branch cut from the parts' base and reviewed as a follow-up of S4; every
-part of the slice merges that branch, and the join below takes its head as `B`. Not on the pull request branch: in S6
-that branch carries S5's commits past the parts' base, which a merge of one commit of it would bring into the part, its
-review and its diff from `B`. S4 adds up front what the parts are known to need (its "provisions" list). Each part gets round 1 of its review on its own
-branch before the join. The join, on the pull request branch, part by part:
+as a commit of its own on `part/s6-provisions` (or `part/s8-provisions`), a branch cut from the parts' base and
+reviewed as a follow-up of S4; every part of the slice merges that branch, and the join below takes its head as `B`.
+Not on the pull request branch: in S6 that branch carries S5's commits past the parts' base, which a merge of one
+commit of it would bring into the part, its review and its diff from `B`. S4 adds up front what the parts are known to
+need (its "provisions" list). Each part gets round 1 of its review on its own branch before the join. The join, on the
+pull request branch, part by part:
 
 ```bash
-B=<the parts' base commit>; d=$(mktemp -d); parts="<the slice's part branches>"
+B=<the parts' base commit, or the provisions branch's head>; d=$(mktemp -d); parts="<the slice's part branches>"
 for p in $parts; do git diff --name-only "$B...$p" | sort > "$d/${p##*/}.files"; done
 for a in $parts; do for b in $parts; do
   [ "$a" \< "$b" ] && comm -12 "$d/${a##*/}.files" "$d/${b##*/}.files"; done; done | sort -u
@@ -792,7 +797,7 @@ Parts, cut from K2:
 |---|---|---|---|---|
 | Paginators (`part/s8-paginators`) | P1 `feat(core)!: send paginator pages through a Sender` (50) | SD-84, SD-44 | the paginator ports (§6.10); §10.5's paginator cells and the `\` row on the JDK 8 task; reproductions at base (#268, #237; M15, quoted as §1.3 says); plants "Paginator anchor", "Paginator drops the built-in secret headers itself", "The paginator strips userinfo and judges origins through SD-40's and SD-41's functions", "Fast paths stand down under an anchor", "No origin for an authority outside RFC 3986" (the §10.5 row), "`collectAllAsync` cancel reaches the walk" | PAGE-19, 23, 25, 28, 29, 33, 36; new PAGE-37; TRUST-9 |
 | SSE (`part/s8-sse`) | E1 `feat: parse server-sent events from pushed chunks` (49) | SD-83, the reader on the push parser, its chunk read through S4's internal read function (SD-107), the close handshake of #260; the two SSE rows added to `HttpTransportContract` (decided here: this part owns those two rows) | §6.11's rows; the contract's close-mid-read and stalled-close rows on both transports; plants "Push parser dispatches on CR", "SSE close from another thread leaves the buffer to its reader", "A delivered JDK body's abort handle closes the body stream" | SSE-2, 12, 14, 16; new SSE-42 |
-| Adapters (`part/s8-adapters`) | D1 `feat(async-coroutines)!: rebuild the adapter on Sender.sendAsync` (64); D2 `feat(async-reactor)!: rebuild the adapter on Sender.sendAsync` (61); D3 `feat(async-netty)!: rebuild the adapter on Sender.sendAsync` (59); D4 `refactor!: delete the virtual-threads adapter module` (52) | SD-79–SD-82 (D1–D3, each suite subclassing `HttpPluginContract` on its route); SD-85 with its `include`, `kover` line, dump and the CI workflow's comment, and the comments naming the module in the two transports' and the shrink test's build scripts (D4; design §7.3's second command, run on `'*.kts' '*.yml'`, prints those three, the `include` and the `kover` line at `a204323`, and nothing after D4) | each adapter's rows (§6.12); plants "Coroutine cancel aborts the call", "A response the coroutine will not receive is closed" (D1); "A response the `Mono` discards is closed", "One call per Reactor subscription", "Event-loop executors rejected" (D2, D3) | D1: none (each row it reaches names another adapter). D2: ASYNC-10, 21; SEAM-24; SSE-39; new ASYNC-26. D3: ASYNC-6, 19; SEAM-18, 30; new ASYNC-23…25; deleted ASYNC-7. D4: SEAM-17; deleted ASYNC-12, 15, 16; SEAM-25 |
+| Adapters (`part/s8-adapters`) | D1 `feat(async-coroutines)!: rebuild the adapter on Sender.sendAsync` (64); D2 `feat(async-reactor)!: rebuild the adapter on Sender.sendAsync` (61); D3 `feat(async-netty)!: rebuild the adapter on Sender.sendAsync` (59); D4 `refactor!: delete the virtual-threads adapter module` (52) | SD-79–SD-82 (D1–D3, each suite subclassing `HttpPluginContract` on its route; MDC reaches the call through the pipeline's MDC propagator, SD-48, not `MdcSnapshot`, which Reactor's and Netty's main code call at `a204323` and S9 commit 11 makes internal, SD-49); SD-85 with its `include`, `kover` line, dump and the CI workflow's comment, and the comments naming the module in the two transports' and the shrink test's build scripts (D4; design §7.3's second command, run on `'*.kts' '*.yml'`, prints those three, the `include` and the `kover` line at `a204323`, and nothing after D4) | each adapter's rows (§6.12); plants "Coroutine cancel aborts the call", "A response the coroutine will not receive is closed" (D1); "A response the `Mono` discards is closed", "One call per Reactor subscription", "Event-loop executors rejected" (D2, D3) | D1: none (each row it reaches names another adapter). D2: ASYNC-10, 21; SEAM-24; SSE-39; new ASYNC-26. D3: ASYNC-6, 19; SEAM-18, 30; new ASYNC-23…25; deleted ASYNC-7. D4: SEAM-17; deleted ASYNC-12, 15, 16; SEAM-25 |
 | Consumers (`part/s8-consumers`) | C1 `feat(example): show plugins, derived pipelines and call options` (63); C2 `test(shrink-test): exercise a third-party plugin under R8` (57) | SD-86 (C1); SD-87, `ShrinkSurvivalApp`'s `HttpClient.execute` moved to `HttpTransport`, and the shrink test's contract subclass on JDK 11 (C2) | `./gradlew :sdk-example:run`; `r8Run`; plant "A plugin-SPI keep rule" (a rule is added only if its deletion fails `r8Run`) | C2: NFR-8 |
 
 Shared facts: `settings.gradle.kts` and the root build (D4 alone in S8); `sdk-shrink-test/build.gradle.kts` (C2,
@@ -1032,7 +1037,7 @@ Decided here, where the design is silent (each also stated at its place above):
 - The retry math ported into `plugins` while `pipeline.step.retry` stays untouched until S9 (§3 S6, Retry part).
 - The `oneHook` benchmark, and each earlier test whose script a default would redirect or retry, removing the default
   plugins once J1 installs them (§3 S6).
-- Provisions a part needs added on `part/provisions` from the parts' base, not on the pull request branch (§3.3).
+- A member a part needs added on a provisions branch from the parts' base, not on the pull request branch (§3.3).
 - The SSE part owning the two SSE rows of `HttpTransportContract` (§3 S8).
 - Design changes during the build go to `main` by docs pull requests, never inside the build pull request (§4).
 - What the commit gate runs beyond SD-2's list: `sdk-example`'s and `sdk-shrink-test`'s `check`, the full build for
