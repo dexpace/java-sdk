@@ -1572,12 +1572,12 @@ untrusted, so it gets what the same `Location` without userinfo gets; the `Redir
 is unresolvable when `java.net.URI` rejects its text as resolved, userinfo still in it (a space, `|`, `^`, `\`;
 `::not a url::`), which `URL(base, ref)` takes, when `URL(base, ref)` refuses it (`http://h:x/p`, whose port is no
 number, on JDK 8u514, 11.0.33, 17.0.21 and 21.0.13; `https://B\@A/` on 21.0.13), or when, once its userinfo is removed
-(REDIR-12; SD-44 for a next link), `java.net.URI` reads from it no host, such as `//`, `///h/p` and `////h/p` as
-resolved (an empty host) or `http://my_host/` (an `_`, percent-encoded or non-ASCII host, which it reads as a
-registry-based authority), or a port outside 1–65535: Redirect returns the 3xx (REDIR-18) and the paginator ends the
-stream (PAGE-19), as RFC 3986's grammar refuses the first two, RFC 9110 §4.2.1 has a recipient reject an empty host, and
-the rest would end the call with an exception, the JDK client addressing no host `java.net.URI` does not read and
-neither transport reaching such a port. `a204323`'s Redirect returns the first unfollowed on both transports
+(REDIR-12; SD-44 for a next link), its `URL.host` is empty (`//`, `///h/p` and `////h/p` as resolved) or its port
+is outside 1–65535, or when the transport would refuse it: Redirect asks the pipeline's transport `canSend(target)`,
+and the paginator the transport of its `Sender` when that is an `HttpPipeline` (`Sender.of` included; SD-29,
+TRANSPORT-38). Redirect then returns the 3xx (REDIR-18) and the paginator ends the stream (PAGE-19), as RFC 3986's
+grammar refuses the first two, RFC 9110 §4.2.1 has a recipient reject an empty host, no transport reaches such a port,
+and the transport would end the call with `IllegalArgumentException` on the last. `a204323`'s Redirect returns the first unfollowed on both transports
 (`URI.resolve` refuses it), and the second (`toURL()` refuses it, JDK 8u514, probed), while its paginator, resolving
 PAGE-19's own `<not a url>` by `URL(base, ref)`, sent `/v1/not%20a%20url` through OkHttp and failed with
 `URISyntaxException` through the JDK transport (JDK 11.0.33, probed); and `https://B\@A/`, which `URL` reads as host A
@@ -1585,13 +1585,18 @@ on JDK 8–17 and refuses on 21 (M15), gets one outcome on every JDK. Sent as re
 that port through OkHttp, a host its base did not name, and failed with `IllegalArgumentException` through the JDK
 transport; `//` on `/v1/items`, which `a204323`'s Redirect returns unfollowed (`URI.resolve` refuses it), went to host
 `v1` through OkHttp (JDK 11.0.33 and 21.0.13, probed). At `a204323`, a `Location` or next link to
-`http://my_host:<port>/p2`, `http://ıbm.example:<port>/p2` or `http://ex%61mple.com:<port>/p2`, which OkHttp followed,
-ended the call with the JDK transport's `IllegalArgumentException: unsupported URI`, and one to port 65536 with each
-transport's `IllegalArgumentException`, and one to port 0 with OkHttp's and a refused connection through the JDK
-transport (JDK 11.0.33 and 21.0.13, probed): refused, each gets one outcome on every transport, and an OkHttp caller
-no longer follows a link to such a host (§8.3). A host both parsers read and OkHttp
-refuses (an IPv6 zone identifier, a label over 63 characters) still fails the hop through OkHttp with
-`IllegalArgumentException`, as that URL sent directly does, since core does not parse a URL as OkHttp does (SD-40).
+`http://my_host:<port>/p2`, `http://ex%61mple.com:<port>/p2`, `http://bücher.example:<port>/p2` or
+`http://a.1b:<port>/p2`, from each of which `java.net.URI` reads no host (a registry-based authority), reached the
+server through OkHttp as `my_host`, `example.com`, `xn--bcher-kva.example` and `a.1b` (its `Host` header and, through
+an HTTP proxy, its request line), and ended the call with `IllegalArgumentException: unsupported URI` through the JDK
+transport, through a proxy too; one to `[fe80::1%25lo]` or to a host with a 64-character label ended it with OkHttp's
+`IllegalArgumentException: Invalid URL host` and reached the JDK client's connect; one to port 65536 ended it with
+each transport's `IllegalArgumentException`, and one to port 0 with OkHttp's and a refused connection through the JDK
+transport (`DefaultRedirectStep` and `LinkHeaderPaginationStrategy` over each transport, JDK 11.0.33 and 21.0.13,
+probed). So a link is refused only where its transport cannot send it: OkHttp still follows an `_` host, such as a
+container's service name, and SD-40 judges that hop as any other (`URL.host` is the host OkHttp connects to there; a
+percent-encoded or non-ASCII spelling can only be judged untrusted, SD-40). A `Sender` that is not an `HttpPipeline` is
+not asked: its own `send` reports a target its transport refuses, as a direct send does.
 `java.net.URI` takes some text RFC 3986's grammar refuses, which is followed: `[` and `]` in a query (`?page[number]=2`)
 and a non-ASCII path, which both transports send, the non-ASCII percent-encoded as UTF-8 (`java.net.URI` on JDK 8u514,
 11.0.33, 17.0.21 and 21.0.13; the JDK client's request line and OkHttp's `HttpUrl` on 11.0.33 and 21.0.13, probed), and
