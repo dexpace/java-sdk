@@ -222,9 +222,11 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
   `python3 -c 'import sys; print(len(sys.argv[1]))' "<subject>"` (characters, not bytes); the longest is 69. A
   subject the squash replaces is measured without ` (#N)` (`subjects.py`), and the branch's first push carries more
   than one commit, so no commit lands under its own subject.
-- A commit that moves or deletes a file a skill names in a code span updates that span in the same commit, to the new
-  path or, once the file is gone, to its successor (P2 covers it), and so spans the skills and a module and takes no
-  scope. Without it the skills lint, which the push checklist runs on every push, fails from S2 on: at `a204323`,
+- A commit that moves or deletes a file a skill names in a code span updates that span in the same commit (P2 covers
+  it), and so spans the skills and a module and takes no scope: a span naming the file as it is now takes the new path,
+  or once the file is gone its successor; one naming it at a pinned revision (most do: "At `941cb74`, in …") becomes
+  a command span, which the lint does not hold to the tree (`git show 941cb74:<path>`), so the rule's evidence stays.
+  Without it the skills lint, which the push checklist runs on every push, fails from S2 on: at `a204323`,
   `git mv` of `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Futures.kt` (S2) or of `http/pipeline/steps` (S3)
   makes `skills_lint.py` exit 1 on `… does not exist`, and S9 commit 1 deletes what S3 moved. The commit gate runs the
   lint (§2.4); `CLAUDE.md`, whose paths it does not hold, waits for S10.
@@ -232,6 +234,10 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
   explaining the break and what a caller writes instead (§8.2 and §8.3 of the design).
 - Every commit is green for what it touches (SD-2), checked by §2.4's commit gate before it is made, never after.
   Tests are written first and seen failing on the tree before the implementation; the commit carries both.
+- Every public declaration a commit adds takes SD-10's package and SD-12's names and holds SD-75's rules (final
+  SDK-implemented types, Java-first signatures, collections copied with a test that downcasts and mutates one, no
+  value in `toString` and a line in `RedactedToStringTest`). A test a commit ports from a file at `a204323` carries
+  that file's disposition list in its header (§10.1) and no code-prefixed marker (#479).
 - A commit body is written to stand on `main` (the squash pastes every body): what changed and why on its own terms,
   the decisions it builds (`SD-n`), the issues it advances by number without a closing keyword, and, for a test file
   it deletes without a successor, the file's disposition list (§10.1).
@@ -287,7 +293,8 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
     (`#closing-issue-met-at-its-site`).
   - It ends with the attribution lines `CLAUDE.md` allows.
 - **Each push** runs the push checklist of `java-sdk-shipping-prs` (its artifact grep, the touched modules'
-  `ktlintCheck`, `detekt` and `apiCheck`, Upkeep's checks, which it runs on every push, and `subjects.py --pushed`),
+  `ktlintCheck`, `detekt` (where it reaches, §2.4) and `apiCheck`, Upkeep's checks, which it runs on every push, and
+  `subjects.py --pushed`),
   with `<N>` the draft's number and its `gh pr view` reads in their REST form where GraphQL is refused (§2.4).
 
 ### 2.4 Commands used throughout
@@ -317,27 +324,29 @@ else
   set -- help             # no module touched: documents only
 fi
 python3.14 .claude/skills/java-sdk-curating-skills/scripts/skills_lint.py > "$d/check.log" 2>&1 &&
-  ./gradlew "$@" $x >> "$d/check.log" 2>&1 && [ -z "$(keep)" ] && git add -A && git commit -F "$d/msg"
+  ./gradlew "$@" $x >> "$d/check.log" 2>&1 && { [ "$1" = help ] || [ -z "$(keep)" ]; } &&
+  git add -A && git commit -F "$d/msg"
 ```
 
 `:sdk-benchmarks:verifyAllocations` exists from S1 commit 2. The skills lint runs on every commit (§2.2); a commit
-editing `CLAUDE.md` or a skill runs the rest of the Upkeep checks before its commit. A merge commit runs the same gate on the merged tree before `git commit --no-edit`. Which form a commit takes
-is decided by this script alone; a slice's "Verify" line below only adds checks to it. What each form reaches, so
-that nothing is credited to it that it skips:
+editing `CLAUDE.md` or a skill runs the rest of the Upkeep checks before its commit. A merge commit runs the same gate
+on the merged tree before `git commit --no-edit`. Which form a commit takes is decided by this script alone; a
+slice's "Verify" line below only adds checks to it. What each form reaches, so that nothing is credited to it that it
+skips:
 
 - `:koverVerify` builds and runs every `Test` task (`test`, `testOnJdk21`) of every module the root Kover aggregate
-  lists, and no task of
-  `sdk-example` or `sdk-shrink-test` (`./gradlew :koverVerify --dry-run` at `a204323`). Those two consume the library
-  modules from outside the aggregate, so the module form runs their `check` too: a declaration a commit removes or
-  renames that either still uses would otherwise pass the gate and fail CI. A root `kover(project(…))` line for a
-  module that does not apply the Kover plugin adds nothing and fails nothing (one for `sdk-example` at `a204323`:
-  `./gradlew :koverVerify --dry-run` succeeds and lists no `sdk-example` task), so a module joining the aggregate
-  (S5 commit 2, S7 commit 5) is shown in it by that dry run listing its `test` task.
+  lists, and no task of `sdk-example` or `sdk-shrink-test` (`./gradlew :koverVerify --dry-run` at `a204323`). Those
+  two consume the library modules from outside the aggregate, so the module form runs their `check` too: a
+  declaration a commit removes or renames that either still uses would otherwise pass the gate and fail CI. A root
+  `kover(project(…))` line for a module that does not apply the Kover plugin adds nothing and fails nothing (one for
+  `sdk-example` at `a204323`: `./gradlew :koverVerify --dry-run` succeeds and lists no `sdk-example` task), so a
+  module joining the aggregate (S5 commit 2, S7 commit 5) is shown in it by that dry run listing its `test` task.
 - A keep-rule or service file changes what the shrunk consumer sees, so it takes the full build and `r8Run`. `r8Run`
-  fails only when the shrunk app breaks, and the app calls the builders and transports directly, so a rule naming a
-  class that no longer exists (a renamed builder, S2 commit 5; a deleted `HttpClient`, S9 commit 5) keeps nothing
-  and fails no task; `keep` catches it. At `a204323` it prints nothing; with `Request$RequestBuilder` replaced by
-  `Request$Builder` in `sdk-core.pro` it prints `org.dexpace.sdk.core.http.request.Request$Builder`.
+  checks only that the shrunk app still runs, and the app calls the builders and transports directly, so it is not
+  built to see a rule naming a class that no longer exists (a renamed builder, S2 commit 5; a deleted `HttpClient`,
+  S9 commit 5), which keeps nothing; `keep` catches it. At `a204323` it prints nothing; with
+  `Request$RequestBuilder` replaced by `Request$Builder` in `sdk-core.pro` it prints
+  `org.dexpace.sdk.core.http.request.Request$Builder`.
 - detekt runs in `check` on `src/{main,test}/{kotlin,java}` only, and is disabled in `sdk-transport-jdkhttp` and
   `sdk-shrink-test`: it never meets the JDK transport's new code (S5, S8's SSE part, S9 commit 5), the shrink test
   (S8 C2), the benchmarks' `jmh` sources or `sdk-core`'s `testFixtures` (an `if` with an empty body planted in a
@@ -376,8 +385,7 @@ revision planted, and the failing test as the output names it, or `survived`. Th
 from it. Before each hand-off to a review round and before §5's last step, every verdict whose planted file or test
 file changed since its revision (`git diff --stat <revision> HEAD -- <planted file> <test file>` prints a line, or
 `git ls-files --error-unmatch -- <planted file> <test file>` fails) is planted again and its line replaced
-(later-rounds.md#author-pass-before-hand-off,
-mutation.md#verdict-outlives-unchanged-files).
+(later-rounds.md#author-pass-before-hand-off, mutation.md#verdict-outlives-unchanged-files).
 
 **Reproduction at base** (design §10.5): `git worktree add --detach <dir> a204323`, write the issue's reproduction
 against the API there, run it, keep its output for the Test plan, remove the worktree.
@@ -473,8 +481,9 @@ owner, a word in prose is not. Then, for each part in the slice's join order: fr
 `python3.14 .claude/skills/java-sdk-shipping-prs/scripts/subjects.py --base feat/pipeline-plugins <N> "<title>"`
 (merging-main.md#measure-a-side-branch-before-merging-it); on the pull request branch,
 `git merge --no-ff --no-commit part/<name>` titled `Merge branch 'part/<name>' into feat/pipeline-plugins`; conflicts in
-`*/api/*.api` resolved by `./gradlew apiDump`, in `docs/product-spec.md`'s Appendix B, C and D tables by keeping both
-sides' rows in ID order; then
+`*/api/*.api` resolved by `./gradlew apiDump`, in `docs/product-spec.md` by keeping both sides' rows in ID order, in
+the Appendix B, C and D tables and in a body section two parts amend (each row has one owner, §3.4, but neighbours
+conflict: S6's Auth amends XCUT-16 and its Redirect XCUT-17, consecutive lines at `a204323`); then
 
 ```bash
 ./gradlew apiDump && git diff --exit-code -- '*/api/*.api' &&
@@ -485,16 +494,18 @@ and the commit gate, before `git commit --no-edit`.
 
 ### 3.4 Which slice applies which spec-ledger row
 
-SD-2 puts each row in the slice whose behaviour it states; SD-4 names each section's owner among parallel parts. The
-design does not give the row-by-row split, so this plan decides it by one rule, applied to the spec ledger at
-`e2bddca`:
+SD-2 and SD-4 put each row in the slice, and among parallel parts the part, whose behaviour it states, with the test
+that drives its conformance note (design §10.8). The design does not give the row-by-row split, so this plan decides
+it by one rule, applied to the spec ledger at `e2bddca`:
 
 1. A `delete` row lands in the commit that deletes the code it governs: the old runtime's rows in S9; OBS-28, OBS-29
    and OBS-33 in S7; SEAM-25, ASYNC-7, ASYNC-12, ASYNC-15 and ASYNC-16 in S8.
-2. An `amend`, `move` or new row lands in the slice that builds the last behaviour its text states: the latest slice
-   among the decisions its Design column cites, by SD-1's table (SD-60 and SD-61 count as S6 for `amend` rows, whose
-   text states the authenticators that replace those families); a new row by its section; a row marked "waits on
-   SD-n" only once SD-n is confirmed (refused, it stays as at `a204323`).
+2. An `amend`, `move` or new row lands in the commit that builds the last behaviour its text and conformance note
+   state, with the test that drives the note: as a rule the latest slice among the decisions its Design column cites,
+   by SD-1's table (SD-60 and SD-61 count as S6 for `amend` rows, whose text states the authenticators that replace
+   those families), and later where the note needs a later commit's code (CALL-17's 503 → retry → 302, RETRY-13's
+   side-call retry, AUTH-27's slot order and PIPE-50's `Idempotency` line need S6's join; CALL-18's asynchronous wake
+   needs S4 commit 9); a row marked "waits on SD-n" only once SD-n is confirmed (refused, it stays as at `a204323`).
 3. The first slice that applies a row in a section the spec ledger §1.1 rewrites makes that section's structural
    edit (its heading and the prose replacement of spec ledger §1.2). Between slices a section may hold old and new
    rows side by side; the layout of spec ledger §1.1 holds at S10's head.
@@ -506,15 +517,31 @@ The result, which each slice's commits below split further:
 | Slice | Rows |
 |---|---|
 | S1 | NFR-17; new NFR-18 |
-| S4 | ASYNC-2…4, 8, 11; CFG-20, 21; HTTP-34, 35; OBS-11, 12, 16, 24; PIPE-10; TRANSPORT-17; XCUT-1, 3, 4, 11; new BODY-39, 40; CALL-1…12, 14, 16…18; EVT-1…7, 14; PIPE-41…45, 48…53, 55…61; PLUG-1…17; TRUST-1…4, 6, 8, 10 |
+| S4 | ASYNC-2…4, 8, 11; CFG-20, 21; HTTP-34, 35; OBS-11, 12, 16, 24; PIPE-10; TRANSPORT-17; XCUT-1, 3, 4, 11; new BODY-39, 40; CALL-1…12, 14, 16, 18; EVT-1…7, 14; PIPE-41…45, 48, 49, 51…53, 55…61; PLUG-1…17; TRUST-1…4, 6, 8, 10 |
 | S5 | ASYNC-1, 17, 22; SEAM-2, 11…14, 16; TRANSPORT-1, 3…5, 7, 9, 12, 20, 21, 23, 30; XCUT-2; new TRANSPORT-31…37 |
-| S6 | AUTH-1…9, 11, 26…37; BODY-4, 5, 17, 24, 26, 27, 29, 31, 34; OBS-17, 18, 36, 37, 39, 42; PIPE-14, 37; REDIR-5, 8, 9, 14, 16…18, 20…22, 24, 28; RETRY-1, 2, 4, 5, 7, 12, 13, 15, 20…26, 30, 34…36, 38…42, 44, 45; XCUT-5…7, 10, 12, 14, 16, 17, 19; moved RECOV-32, 33; new AUTH-39…45; BODY-38, 41; CALL-13, 15; NFR-19; OBS-44…46; PIPE-46, 47, 54; REDIR-29…31; RETRY-46…50; TRUST-5, 7 |
+| S6 | AUTH-1…9, 11, 26…37; BODY-4, 5, 17, 24, 26, 27, 29, 31, 34; OBS-17, 18, 36, 37, 39, 42; PIPE-14, 37; REDIR-5, 8, 9, 14, 16…18, 20…22, 24, 28; RETRY-1, 2, 4, 5, 7, 12, 13, 15, 20…26, 30, 34…36, 38…42, 44, 45; XCUT-5…7, 10, 12, 14, 16, 17, 19; moved RECOV-32, 33; new AUTH-39…45; BODY-38, 41; CALL-13, 15, 17; NFR-19; OBS-44…46; PIPE-46, 47, 50, 54; REDIR-29…31; RETRY-46…50; TRUST-5, 7 |
 | S7 | OBS-20, 23, 25, 26, 30…32, 34; XCUT-20; new EVT-8…13; deleted OBS-28, 29, 33 |
 | S8 | ASYNC-6, 10, 19, 21; NFR-8; PAGE-19, 23, 25, 28, 29, 33, 36; SEAM-17, 18, 24, 30; SSE-2, 12, 14, 16, 39; new ASYNC-23…26; NFR-20; PAGE-37; SSE-42; TRUST-9; deleted ASYNC-7, 12, 15, 16; SEAM-25 |
 | S9 | ASYNC-9; BODY-25; CFG-14, 28, 37; OBS-41, 43; SEAM-28; deleted ASYNC-14, 18; AUTH-38; BODY-22, 23, 28, 36; CFG-13, 18; CTX-1…20; OBS-27; PIPE-1…9, 11…13, 15…36, 38…40; RECOV-1…31, 34; REDIR-11, 25; RETRY-14, 27, 28, 31…33, 37; TRANSPORT-8 |
 
 Every non-`keep` row of the ledger appears once: the table holds the 165 `amend`, 117 `delete`, 2 `move` and 118 new
 rows spec ledger §5 counts at `e2bddca`. When the ledger changes, the rule is applied again to the changed rows.
+
+### 3.5 Which commit delivers each folded issue
+
+Each slice's Goal names the issues its own decisions close. The issue ledger's other **Closes**, **Comment** and
+**Not planned** rows are delivered here: the commit in brackets writes the proof the ledger's Proof column names, and
+its slice runs the issue's reproduction at `a204323` (§2.4); the S9 row names the commit that deletes the code an
+issue's closing line ("deleted: …") or not-planned comment names. Applied to the issue ledger at `e2bddca`; when it
+changes, each changed row is placed the same way.
+
+| Slice | Issues (commit) |
+|---|---|
+| S4 | #252, #259, #285 (9); #281, #320 (12); #27, closed after merge by a comment (4) |
+| S5 | #248, #276, #279, #297 (2); #487 (5) |
+| S6 | #218, #245, #282 (R1); #236, #247, #249, #266, #283, #284, #314, #316, #317, #318, #405, #412 (T1); #220 (A1); #239 (A2); #302, #312, #484 (L1); #107, #108, #254, #257, #341 (L2); #379 (F2); #219, #235, #331 (J3) |
+| S8 | #406, #414, #477, #514 (P1, the suite's last cells); #258, #424 (E1); #234, #271 (D1); #271, #324 (D2); #270 (D3); #325 (D4) |
+| S9, code deleted | #219, #247, #281, #285, #343 (1); #223, #225, #238, #265, #316, #317, #318, #320, #487 (2); #371, #488 (4); #252, #259, #279 (5); #294, #361 (6); #292, #356, #360 (7) |
 
 ### S1 — Baseline
 
@@ -613,13 +640,13 @@ commit 6).
 | 3 | `feat(core): add the header names the built-in plugins use` (57) | `HttpHeaderName` (SD-4's row) | the constants' names and values | — | `sdk-core` |
 | 4 | `feat(core): give RequestOptions per-call fields and attributes` (62) | `RequestOptions` v2 beside `tags` (SD-11, SD-16), `AttributeKey` (SD-17), `SecurityRequirement` (the type; selection in S6); its KDoc says the legacy runtime still reads `timeout` per attempt until S9 (decided here) | `RequestOptionsTest` (§6.1); plant "Per-field options merge" | HTTP-34 | `sdk-core` |
 | 5 | `feat(core): read RequestOptions fields from Configuration keys` (62) | `timeoutFrom`, `attemptTimeoutFrom`, `maxRetriesFrom` (SD-98) | `RequestOptionsConfigurationTest` but its pipeline row (commit 8) | HTTP-35 | `sdk-core` |
-| 6 | `feat(core): add the Call, its deadlines and the HttpTransport SPI` (65) | `Call` (§6.1; SD-19–SD-21), its waits (SD-50), `TimedWait`, `DeadlineExceededException` (SD-22), `HttpTransport` (SD-103, §6.3), `TransportFailures` (SD-29), `BlockingRegions` (SD-27); fixtures: `FakeHttpTransport` beside `FakeHttpClient`, `ManualScheduler` and `FixedClock` changed (§10.1), the shared close-counting body (SD-76) | `CallTest`, `WaitsTest`, `TransportFailuresTest`; the regions' and hook field's interleavings (§6.2); plants "Late `onAbort` runs at once", "`onAbort` hooks in one compare-and-set field" | CALL-2, 3, 8, 17; XCUT-1, 3, 4 | `sdk-core` |
+| 6 | `feat(core): add the Call, its deadlines and the HttpTransport SPI` (65) | `Call` (§6.1; SD-19–SD-21), its waits (SD-50), `TimedWait`, `DeadlineExceededException` (SD-22), `HttpTransport` (SD-103, §6.3), `TransportFailures` (SD-29), `BlockingRegions` (SD-27); fixtures: `FakeHttpTransport` beside `FakeHttpClient`, `ManualScheduler` and `FixedClock` changed (§10.1), the shared close-counting body (SD-76) | `CallTest`, `WaitsTest`, `TransportFailuresTest`; the regions' and hook field's interleavings (§6.2); plants "Late `onAbort` runs at once", "`onAbort` hooks in one compare-and-set field" | CALL-2, 3, 8; XCUT-1, 3, 4 | `sdk-core` |
 | 7 | `feat(core): add Response.buffered and Response.peek` (51) | `ResponseExtensions.buffered`, `.peek`, `PeekedResponse` (SD-28), the internal read function of SD-107's #476 rule | §6.13's rows; `ZeroReadBodyLoopTest`'s rows for these two loops; plant "Zero read is a violation" on each | BODY-39, 40 | `sdk-core` |
-| 8 | `feat(core): run send through one suspend engine and its hooks` (61) | `Engine`, `Suspensions`, `SyncDriver`, `CallPlan`, `SdkTask` (§5.2); `HttpPipeline` (`send`, `newBuilder`, `asTransport`, `describe`'s first form) and `HttpPipeline.Builder` (handlers, `Order`, `defaults`, `clock`, `executor`, `scheduler`); hooks, `Interceptor`, `Chain`, `Position`, `Order`; `Sender` with its defaults and `Sender.of`; fast paths (SD-18); SD-33's interrupt check where a blocking `execute` returns, in the transport stage and after fast path 1's bare call (no transport checks it); response ownership; `FailureHook`'s fold (PLUG-16); SD-23 | `EngineTest`'s sync rows (the sync-interrupt × awaiting-headers row over a fake blocking transport that ignores interrupts, on the empty pipeline and on a one-hook one, so both of SD-33's plants fail here, before S5 commit 2 adds OkHttp's wire row), `SenderTest`, `ChainTest`, `FailureHookTest`, `OrderResolverTest` for handlers, the Java caller test; plants "Re-proceed closes previous", "Abnormal exit closes", "Fast path 2 checks the deadline", "`sendAsync` without an executor throws at the call site", "Unchecked user exceptions skip `onFailure`", "`onFailure` scope (PLUG-16)", "Kahn with the smallest key", "An interrupt seen when a blocking `execute` returns aborts the call" (both plants) | CALL-1, 4…7, 18; CFG-20, 21; PIPE-10, 41, 43…45, 48, 51…53, 55, 56, 59, 60; PLUG-2…6, 12, 16; TRANSPORT-17 | `sdk-core` |
-| 9 | `feat(core): run sendAsync on the engine without holding threads` (63) | `AsyncDriver`, `CallFuture`, both leaves with a scheduler (SD-25), external completion and rejection unwinds (SD-26, SD-27), event-loop rejection (SD-53), awaiting `executeAsync` (SD-33) and `describe()`'s non-blocking line, with `HttpTransport`'s member keep rule in `sdk-core.pro` (SD-87); `testOnJdk21` in `sdk-core/build.gradle.kts` (M11), filtered to the engine tests, `WaitsTest` and `UrlCorpusTest` here, each later commit adding the classes design §6.2.6 and §6.7 name as it writes them (`PropagationTest` in commit 10, `ForkTest` and `SidePipelineTest` in commit 14: #533's Done-when) | `EngineTest`'s async, virtual-thread and race rows, `WaitsTest`'s `sendAsync` rows (pool, direct, virtual thread), the dispatch test, the poisoning tests (§6.2); plants "Leaf resumes once", "Dispatch rule", "External completion aborts", "Delivery and abort on one flags word", "A wait registers, then re-reads the flags", "Timer releases its leaf", "Rejected resumption unwinds", "Interrupt handshake" (both), "Delivered means found clear and set", "SD-21's blocking await is a region", "Foreign cancellation is a failure", "A cancel never interrupts the thread running it", "A thread whose region-exit compare-and-set fails leaves under the table's lock" | ASYNC-2…4; CALL-9, 16; PIPE-42, 57, 58 | `sdk-core` |
+| 8 | `feat(core): run send through one suspend engine and its hooks` (61) | `Engine`, `Suspensions`, `SyncDriver`, `CallPlan`, `SdkTask` (§5.2); `HttpPipeline` (`send`, `newBuilder`, `asTransport`, `describe`'s first form) and `HttpPipeline.Builder` (handlers, `Order`, `defaults`, `clock`, `executor`, `scheduler`); hooks, `Interceptor`, `Chain`, `Position`, `Order`; `Sender` with its defaults and `Sender.of`; fast paths (SD-18); SD-33's interrupt check where a blocking `execute` returns, in the transport stage and after fast path 1's bare call (no transport checks it); response ownership; `FailureHook`'s fold (PLUG-16); SD-23 | `EngineTest`'s sync rows (the sync-interrupt × awaiting-headers row over a fake blocking transport that ignores interrupts, on the empty pipeline and on a one-hook one, so both of SD-33's plants fail here, before S5 commit 2 adds OkHttp's wire row), `SenderTest`, `ChainTest`, `FailureHookTest`, `OrderResolverTest` for handlers, the Java caller test; plants "Re-proceed closes previous", "Abnormal exit closes", "Fast path 2 checks the deadline", "`sendAsync` without an executor throws at the call site", "Unchecked user exceptions skip `onFailure`", "`onFailure` scope (PLUG-16)", "Kahn with the smallest key", "An interrupt seen when a blocking `execute` returns aborts the call" (both plants) | CALL-1, 4…7; CFG-20, 21; PIPE-10, 41, 43…45, 48, 51…53, 55, 56, 59, 60; PLUG-2…6, 12, 16; TRANSPORT-17 | `sdk-core` |
+| 9 | `feat(core): run sendAsync on the engine without holding threads` (63) | `AsyncDriver`, `CallFuture`, both leaves with a scheduler (SD-25), external completion and rejection unwinds (SD-26, SD-27), event-loop rejection (SD-53), awaiting `executeAsync` (SD-33) and `describe()`'s non-blocking line, with `HttpTransport`'s member keep rule in `sdk-core.pro` (SD-87); `testOnJdk21` in `sdk-core/build.gradle.kts` (M11), filtered to the engine tests, `WaitsTest` and `UrlCorpusTest` here, each later commit adding the classes design §6.2.6 and §6.7 name as it writes them (`PropagationTest` in commit 10, `ForkTest` and `SidePipelineTest` in commit 14: #533's Done-when) | `EngineTest`'s async, virtual-thread and race rows, `WaitsTest`'s `sendAsync` rows (pool, direct, virtual thread), the dispatch test, the poisoning tests (§6.2); plants "Leaf resumes once", "Dispatch rule", "External completion aborts", "Delivery and abort on one flags word", "A wait registers, then re-reads the flags", "Timer releases its leaf", "Rejected resumption unwinds", "Interrupt handshake" (both), "Delivered means found clear and set", "SD-21's blocking await is a region", "Foreign cancellation is a failure", "A cancel never interrupts the thread running it", "A thread whose region-exit compare-and-set fails leaves under the table's lock" | ASYNC-2…4; CALL-9, 16, 18; PIPE-42, 57, 58 | `sdk-core` |
 | 10 | `feat(core): carry context across threads through propagators` (60) | `ContextPropagator`, `Restorer`, `ContextScope`, `CapturedContext` (SD-47), the MDC propagator (SD-48); the no-SLF4J `Test` task (§6.7) | `PropagationTest`; plants "Context save and restore", "An empty capture installs an empty context", "Propagator restore order", "MDC only when SLF4J loads" | CALL-10, 11; OBS-24; ASYNC-8, 11 | `sdk-core` |
-| 11 | `feat(core): add the event API and raise the call events` (55) | `EventDefinition`, `EventSink`, `CoreEvents` with every payload and `CallPhase` (SD-70, §6.9), `emitIfObserved`, `Call.isObserved`/`emit`, `eventSink`; the runtime's call, attempt, deadline and cancel events, fast path 2's included | `EventsTest` (the rows reachable without slots), `EmitTest`; plants "Unobserved event allocates no payload", "A sink receives only what it observes", "Fast path 2 shares the engine's call lifecycle", "Event headers default-deny" | EVT-1…7, 14 | `sdk-core` |
-| 12 | `feat(core): install plugins with requires, ordering and checks` (62) | `HttpPlugin`, `install`/`remove` entries, the install scope (SD-35), reserved ids (SD-36), `requires` order and `requiresSdk` (SD-38, SD-39), `build()`'s problem list, `describe()` whole, `propagate`; the deferred-features issue cited in `HttpPlugin`'s KDoc (§1.4) | `BuildValidationTest`, `InstallScopeTest`, `DescribeTest`, `OrderResolverTest`'s SD-38 inputs, the Java plugin test; plants "`install()` order", "`requiresSdk` by SemVer precedence" | PLUG-1, 7…11, 13…15, 17; PIPE-49, 50; XCUT-11 | `sdk-core` |
+| 11 | `feat(core): add the event API and raise the call events` (55) | `EventDefinition`, `EventSink`, `CoreEvents` with every payload and `CallPhase` (SD-70, §6.9), `emitIfObserved`, `Call.isObserved`/`emit`, `eventSink`; the runtime's call, attempt, deadline and cancel events, fast path 2's included | `EventsTest` (the rows reachable without slots), `EmitTest`; plants "Unobserved event allocates no payload", "A sink receives only what it observes", "Fast path 2 shares the engine's call lifecycle", "Event headers default-deny", "An event's URL-valued header passes `redactUrlValue`" | EVT-1…7, 14 | `sdk-core` |
+| 12 | `feat(core): install plugins with requires, ordering and checks` (62) | `HttpPlugin`, `install`/`remove` entries, the install scope (SD-35), reserved ids (SD-36), `requires` order and `requiresSdk` (SD-38, SD-39), `build()`'s problem list, `describe()` whole, `propagate`; the deferred-features issue cited in `HttpPlugin`'s KDoc (§1.4) | `BuildValidationTest`, `InstallScopeTest`, `DescribeTest`, `OrderResolverTest`'s SD-38 inputs, the Java plugin test; plants "`install()` order", "`requiresSdk` by SemVer precedence" | PLUG-1, 7…11, 13…15, 17; PIPE-49; XCUT-11 | `sdk-core` |
 | 13 | `feat(core): strip registered secrets bound for untrusted origins` (64) | `Origin`, `SecretCheck` (SD-40, SD-41), `trustOrigin`, `secretHeader`, `secretQueryParameter`, `SecretStripped`; the call's trust root and nested trust (SD-45); fast paths standing down (SD-18); `RedactedToStringTest` with its tree check (SD-75) | `OriginTest`, `SecretCheckTest`, `UrlCorpusTest`'s (a) rows, the §10.5 cells needing no plugin (hook-added secrets, userinfo, caller-set headers, a CALL interceptor proceeding to B, an ATTEMPT hook rewriting to B, lookalike hosts on `FakeHttpTransport`, plugin widening trust); reproductions at base (M13, quoted as §1.3 says); plants "Lookalike hosts have no origin", "No origin for an authority outside RFC 3986" (`OriginTest`, `UrlCorpusTest`), "Secret query names matched decoded and case-insensitively", "Install scope", "Nested trust", "Origin normalisation" | TRUST-1…4, 6, 8, 10 | `sdk-core` |
 | 14 | `feat(core): add forks, side requests and the side pipeline` (58) | `call.fork` (SD-51), `call.send`, `call.sideSender` and the side pipeline built on first use with the secret check and rule (1) of SD-52 | `ForkTest`, `SidePipelineTest`'s trust and bound-deadline rows; plants "Side calls inherit the parent's trust", "Fork and bound side-call registrations checked under the table lock", "Claim before parking", "A bound call takes its parent's deadlines" | CALL-12, 14; PIPE-61 | `sdk-core` |
 | 15 | `test(benchmarks): measure the base scenarios on the new engine` (62) | `bare`, `empty`, `oneHook`, `timeout`, `async` ported to the new API, each legacy form deleted in this commit (SD-5); the new fake (`checkBeforeSend`, one `remaining()`, one pre-built `onAbort` hook); the five `gate` lines unchanged | the gate; plants "Fast path 1", "`onAbort` storage and the abort handle cost no object", "The fake transport allocates nothing" (new fake) | — | none |
@@ -656,7 +683,7 @@ transport subclassing it at that point pass them (decided here, so each commit s
 | # | Subject (chars) | What it touches | Tests first; plants | Spec rows | Dumps |
 |---|---|---|---|---|---|
 | 1 | `refactor: write the transport header and proxy rules once` (57) | `internal.OutboundHeaderPolicy`, `internal.ResponseAssembly`, `ProxyOptions.toProxySelector()` (SD-105), both transports switched to them, their private copies and `NonProxyHostSelector`s deleted | `OutboundHeaderPolicyTest` replacing the two byte-identical tests (dispositions in its header); the `toProxySelector()` test (SD-105) | — | `sdk-core` (`toProxySelector`) |
-| 2 | `feat!: implement HttpTransport on OkHttp with its contract` (58) | module `sdk-plugin-testing` (SD-76, SD-77: Java 8, unpublished, `apiValidation.ignoredProjects`, the Kover plugin applied in its script beside a root `kover(project(…))` line (the line alone is ignored: §2.4), `include`, all in this commit; the JUnit platform catalog entries); `HttpTransportContract` (§6.15's surface) with the rows OkHttp passes here; `OkHttpTransport.execute(request, call)` with the header watchdog (SD-30); its contract subclass | §10.3's rows but the BYO, proxy, read-timeout and JDK-only ones; plants "OkHttp watchdog exits at headers", §10.3's "arm the `AsyncTimeout` with `remaining()` unrounded", "A watchdog that fired after `execute()` returned fails the attempt", "An interrupt seen when a blocking `execute` returns aborts the call" (its stage plant), "Flags before classification", "Deadline before send", "Deadline named by the bound that fired" (contract row), "Interrupt flag before retryability" (the `FileRequestBody` row), "Nothing aborts after delivery" | — | `sdk-transport-okhttp` (the kit is ignored) |
+| 2 | `feat!: implement HttpTransport on OkHttp with its contract` (58) | module `sdk-plugin-testing` (SD-76, SD-77: Java 8, unpublished, `apiValidation.ignoredProjects`, the Kover plugin applied in its script beside a root `kover(project(…))` line (the line alone is ignored: §2.4), `include`, all in this commit; the JUnit platform catalog entries); `HttpTransportContract` (§6.15's surface) with the rows OkHttp passes here; `OkHttpTransport.execute(request, call)` with the header watchdog (SD-30), which the old `execute(Request)` now runs through, so a sync caller interrupted while waiting for headers gets `InterruptedIOException` where it got the response (design §8.3; the `!`, `behaviour-break-needs-bang`); its contract subclass | §10.3's rows but the BYO, proxy, read-timeout and JDK-only ones; plants "OkHttp watchdog exits at headers", §10.3's "arm the `AsyncTimeout` with `remaining()` unrounded", "A watchdog that fired after `execute()` returned fails the attempt", "An interrupt seen when a blocking `execute` returns aborts the call" (its stage plant), "Flags before classification", "Deadline before send", "Deadline named by the bound that fired" (contract row), "Interrupt flag before retryability" (the `FileRequestBody` row), "Nothing aborts after delivery" | — | `sdk-transport-okhttp` (the kit is ignored) |
 | 3 | `feat!: implement HttpTransport on the JDK client over sendAsync` (63) | SD-32: both members over `sendAsync`, the bridge taking `call` (#401, #394), the JDK ≥ 16 native cancel and the late-response close (#243), the delivered body's abort handle, the URL adaptation of SD-29 (M16), `internal/TransportFailures.kt` deleted (its test's rows move to core's, dispositions in its header), #397's three KDoc corrections; its contract subclass; `testOnJdk21` filtered to that subclass (§10.3) | the contract's rows shared by both, the JDK 11 late-response row and the M18 pins in the subclass; plants "JDK ≥ 16 cancels natively", "The JDK `execute` classifies its `get()`'s `CancellationException`" (`testOnJdk21`, a kill rate), "On JDK 11 the late response is reached and closed" (both plants), "A transport failure quotes no URL", "`UrlRedactor` returns OBS-15's sentinel…" (§10.3's no-authority row), "Deadline before send, through both transport members" (its `executeAsync` plant), "`ProxyOptions.toProxySelector()` bypass reaches both transports" | SEAM-2, 11, 12, 13, 16; TRANSPORT-3…5, 7, 9, 12, 20, 21, 23; ASYNC-1, 17, 22; XCUT-2; new TRANSPORT-31…34, 36 | `sdk-transport-jdkhttp` |
 | 4 | `feat!: stop BYO clients following redirects or retrying` (55) | SD-31 on both transports: builders lose `followRedirects`; OkHttp's derived BYO client; the `proxyAuthenticator` gate and the network interceptor that removes `Proxy-Authorization` off a plain-proxy route (managed and BYO; M17's two leaks); the JDK `create(client)` check, and a null response body read as an empty one (M18's `CONNECT` 407, §1.4's issue it closes); the `create` KDocs, the JDK's citing §1.4's open M18 issue | the contract's BYO, dropped-connection and proxy rows (in-tunnel 407, plain-proxy 407, caller-set `Proxy-Authorization`, `CONNECT` 407); reproductions at base (M17's two, quoted as §1.3 says; the `CONNECT` 407 issue); plants "OkHttp BYO origin authenticator off", "OkHttp proxy credentials answer only the proxy", "A proxy forwarding without a tunnel is still answered", "`Proxy-Authorization` reaches only a proxy", "A null JDK response body is an empty one", "OkHttp BYO retries off" | TRANSPORT-1, 30; new TRANSPORT-35 | both transports' |
 | 5 | `feat!: bound the JDK transport's body reads by a timeout` (56) | SD-104: `Builder.readTimeout`, `create`'s appended parameter, `IdleTimeoutInputStream`, the per-transport watchdog executor | the contract's three read-timeout rows (both transports); the watchdog's thread, context-loader and after-`close()` tests; the `IdleTimeoutInputStream` interleavings (SD-104's *Test*); plants "JDK body read timeout", "The watchdog's task claims its read's deadline", "The watchdog's thread ends when idle", "The watchdog's thread holds the transport's class loader", "The read watchdog re-arms", "A read its buffer can serve arms nothing" | SEAM-14; new TRANSPORT-37 | `sdk-transport-jdkhttp` |
@@ -678,8 +705,8 @@ S5's review.
 |---|---|---|---|---|
 | Redirect (`part/s6-redirect`) | R1 `feat(core): add the Redirect plugin` (35) | SD-59, SD-42, SD-46; `Redirect`, `RedirectContext`, `RedirectPredicate`, its stage | `RedirectTest` (§6.8), dispositions of `RedirectStepTest` in its header; plants "Redirect hop from its own input" (the ATTEMPT-hook query row), "A relative `Location` resolves against Redirect's own input", "Only `http`/`https` redirect targets" | REDIR-5, 8, 9, 14, 16…18, 20…22, 28; new REDIR-29…31; PIPE-14; TRUST-7; XCUT-17 |
 | Retry (`part/s6-retry`) | T1 `feat(core): add the Retry plugin and one Retry-After parser` (59) | SD-54, SD-55; `Retry`, `RetryContext`, `RetryPredicate`, `RetryDelay`, `ServerOverrideRetryPredicate` in `plugins`, the internal `RetryAfter` and `MAX_PACING_DELAY`, ported from `pipeline.step.retry`, which stays untouched until S9 deletes it, so the head holds one copy (decided here); the KDoc cites §1.4's RETRY-5 issue | `RetryTest`, `RetryAfterTest`, dispositions of the retry tests in their headers; plants "Retry-safety" (three arms), "Close before backoff", "Retry judges waits by the call deadline", "`maxWait` gives up", "`Retry-After` single exit clamp", "Interrupt flag before retryability" (`RetryTest`) | RETRY-1, 2, 4, 5, 7, 12, 15, 20…26, 30, 34…36, 38…42, 44, 45; new RETRY-46…50; XCUT-5…7, 10; BODY-5 |
-| Auth (`part/s6-auth`) | A1 `feat(core): add the Auth plugin with key and Basic authenticators` (65); A2 `feat(core): add the bearer authenticator and its token cache` (60) | SD-43, SD-56, SD-57; `Auth`, `Authenticator`, `ApiKeyAuthenticator`, `HttpBasicAuthenticator` (A1); `TokenCredential`, `TokenRequest`, `HttpBearerAuthenticator` and its cache (A2) | `AuthTest` (§6.8); plants "Auth order is registration order", "The check judges its own input's origin" (A1); "Single-flight token fetch", "An inline fetch is bound to the caller running it", "A detached fetch outlives its starter while a caller waits" (A2) | A1: AUTH-1…7, 26…33; new AUTH-39…41; XCUT-16. A2: AUTH-8, 9, 11, 34…37; new AUTH-42…45; CALL-15; XCUT-12, 14 |
-| Logging (`part/s6-logging`) | L1 `feat(core): add the Logging plugin with per-call levels and spans` (65); L2 `feat(core): record response bodies for logging as they are read` (63) | SD-62, SD-64, `plugins.HttpLogLevel`, `Logging.LEVEL`, the call span through S4's field (L1); SD-63, `ObservedResponseBody`, `LoggableRequestBody` internal (L2) | `LoggingTest`, `ObservedResponseBodyTest`; plants "Chain attribute only lowers the level", "A secret is never logged verbatim" (L1); "Responses logged as read", "The body line is logged once" (L2) | L1: OBS-17, 18, 37, 39; new OBS-44…46; TRUST-5. L2: BODY-17, 24, 26, 27, 29, 34; OBS-36, 42; new BODY-38, 41 |
+| Auth (`part/s6-auth`) | A1 `feat(core): add the Auth plugin with key and Basic authenticators` (65); A2 `feat(core): add the bearer authenticator and its token cache` (60) | SD-43, SD-56, SD-57; `Auth`, `Authenticator`, `ApiKeyAuthenticator`, `HttpBasicAuthenticator` (A1); `TokenCredential`, `TokenRequest`, `HttpBearerAuthenticator` and its cache (A2) | `AuthTest` (§6.8); plants "Auth order is registration order", "The check judges its own input's origin", "Auth judges trust through SD-40's one function" (A1); "Single-flight token fetch", "An inline fetch is bound to the caller running it", "A detached fetch outlives its starter while a caller waits", "The bearer cache reads the call's pipeline clock" (A2) | A1: AUTH-1…7, 26, 28…33; new AUTH-39…41; XCUT-16. A2: AUTH-8, 9, 11, 34…37; new AUTH-42…45; CALL-15; XCUT-12, 14 |
+| Logging (`part/s6-logging`) | L1 `feat(core): add the Logging plugin with per-call levels and spans` (65); L2 `feat(core): record response bodies for logging as they are read` (63) | SD-62, SD-64, `plugins.HttpLogLevel`, `Logging.LEVEL`, the call span through S4's field (L1); SD-63, `ObservedResponseBody` reading through S4's internal read function (SD-107), `LoggableRequestBody` internal (L2) | `LoggingTest`, `ObservedResponseBodyTest`; plants "Chain attribute only lowers the level", "A secret is never logged verbatim", "Logging at NONE keeps its stage for a per-call level", "Logs and events compare secret query names as the check does" (L1); "Responses logged as read", "The body line is logged once", "Zero read is a violation" on the observer (L2) | L1: OBS-17, 18, 37, 39; new OBS-44…46; TRUST-5. L2: BODY-17, 24, 26, 27, 29, 34; OBS-36, 42; new BODY-38, 41 |
 | Small four (`part/s6-small`) | F1 `feat(core): add the Idempotency and UserAgent plugins` (53); F2 `feat(core): add the SetDate and ThrowOnHttpError plugins` (56) | SD-65, SD-66 (F1); SD-67, SD-68 without #339's deletions, which S9 makes (F2; §8) | the four ports of §6.8; plant "Idempotency key once per call" (F1) | F1: moved RECOV-32, 33. F2: PIPE-37; BODY-31 |
 
 Shared facts (SD-4 for S6):
@@ -688,7 +715,7 @@ Shared facts (SD-4 for S6):
 |---|---|---|
 | The members S4's provisions list | S4, on the base | call them; a missing one stops the part (§3.3) |
 | `sdk-core/api/sdk-core.api` | each part its own lines | the join regenerates the file (§3.3) |
-| `docs/product-spec.md` | each part its rows above, in its own sections (§9 Retry, §10 Redirect, §11 Auth, §6.6 and §15 Logging, §8.2 the small four) | Appendix B, C and D tables merged by keeping both sides' rows |
+| `docs/product-spec.md` | each part its own rows above; several parts amend rows of one section (§6, §8, §10.2, §19) | the join keeps both sides' rows in ID order, in Appendix B, C and D and in a body section (§3.3) |
 | `RedactedToStringTest`'s class list (SD-75) | each part adds its own classes, one line each | the join keeps both sides' lines |
 | Default installs, the side pipeline's composition, cross-slot tests | the join commits | none in a part |
 
@@ -697,9 +724,9 @@ then:
 
 | # | Subject (chars) | What it touches | Tests first; plants | Spec rows | Dumps |
 |---|---|---|---|---|---|
-| J1 | `feat(core)!: install Redirect and Retry in every new pipeline` (61) | `HttpPipeline.builder` installs both (SD-13); `describe()` flags an `Idempotency` header that differs from Retry's (SD-54); the `oneHook` benchmark removes both defaults so it stays "empty + one hook" (decided here) | `DescribeTest`'s golden texts; `verifyAllocations` | REDIR-24; new PIPE-46, 47 | `sdk-core` |
-| J2 | `feat(core): compose the side pipeline from the built-in plugins` (63) | SD-52 (2) and (3) | `SidePipelineTest`'s Logging cap, 307 and SD-21 bound-call rows; plant "Side Logging cap" | new CALL-13 | none |
-| J3 | `test(core): run the engine and security suites across the slots` (63) | `EngineTest`'s slot columns (§6.2), §10.5's suite whole but the paginator cells (S8), §10.5's named rows for #228, #244, #246, the #222/#223/#238/#265 rows | plants "Secret check strips untrusted", "Trust before HTTPS", "Rejected resumption cancels the call first", "`attempt` restarts per hop", "Deadline named by the bound that fired" (SD-21's replay input), "ThrowOnHttpError sees the final response"; reproductions at base for every issue S6 closes (issue ledger, Proof) | BODY-4; XCUT-19; new PIPE-54 | none |
+| J1 | `feat(core)!: install Redirect and Retry in every new pipeline` (61) | `HttpPipeline.builder` installs both (SD-13); `describe()` flags an `Idempotency` header that differs from Retry's (SD-54); the `oneHook` benchmark removes both defaults so it stays "empty + one hook" (decided here) | `DescribeTest`'s golden texts; `EngineTest`'s shape row (design §10.8: PIPE-46, AUTH-27, REDIR-24); `verifyAllocations` | AUTH-27; REDIR-24; new PIPE-46, 47, 50 | `sdk-core` |
+| J2 | `feat(core): compose the side pipeline from the built-in plugins` (63) | SD-52 (2) and (3) | `SidePipelineTest`'s Logging cap, 307, retry (RETRY-13) and SD-21 bound-call rows; plants "Side Logging cap", "The side Redirect re-sends no body to an untrusted origin" | RETRY-13; new CALL-13 | none |
+| J3 | `test(core): run the engine and security suites across the slots` (63) | `EngineTest`'s slot columns (§6.2), §10.5's suite whole but the paginator cells (S8), §10.5's named rows for #228, #244, #246, the #222/#223/#238/#265 rows | plants "Secret check strips untrusted", "Trust before HTTPS", "Rejected resumption cancels the call first", "`attempt` restarts per hop", "Deadline named by the bound that fired" (SD-21's replay input), "ThrowOnHttpError sees the final response"; reproductions at base for every issue S6 closes (§3.5) | BODY-4; XCUT-19; new CALL-17, PIPE-54 | none |
 | J4 | `test(transport-jdkhttp): show an async call holds no thread` (59) | §10.4's test (it needs S5's JDK transport and S6's Retry), in `sdk-transport-jdkhttp`'s tests: `sdk-core`'s cannot depend on that Java 11 module (with `testImplementation(project(":sdk-transport-jdkhttp"))` in `sdk-core` at `a204323`, `:sdk-core:compileTestKotlin` fails: "only compatible with JVM runtime version 11 or newer") | its two plants | new NFR-19 | none |
 | J5 | `test(benchmarks): measure the plugin scenarios on the new engine` (64) | `redirectRetry`, `standard` (gaining `sameRun:redirectRetry`), `apiKey`, `logHeaders` ported, `transportDone` (`sameRun:redirectRetry`) and `eventPath` (`reference`) added (SD-5); the legacy fake deleted, its last scenario gone | the gate; plants "Logging at NONE is skipped without a frame", "A completed transport stage returns at once" | — | none |
 
@@ -718,8 +745,8 @@ SD-58 before commit 3 (and before S6's L1).
 | 1 | `feat(core): add the Monitor plugin` (34) | `Monitor`, `EventHandler`, `Subscription` (SD-71, SD-72); the KDoc cites the deferred-features issue | `MonitorTest`; plant "`Monitor` re-entrancy" | OBS-20; XCUT-20; new EVT-8…12 | `sdk-core` |
 | 2 | `refactor(core)!: remove the metrics SPI from the core` (53) | `instrumentation.metrics`, `HttpInstrumentationOptions.meter`, the metric code of the legacy `InstrumentationEmitter` and its tests' metric rows (SD-69; dispositions in the commit body) | `LoggingTest` emits no metric; the dump lists no metrics type | OBS-31, 32, 34; new EVT-13; deleted OBS-33 | `sdk-core` |
 | 3 | `refactor(core)!: delete the unused HTTP tracer family` (53) | `HttpTracer`, `HttpTracerFactory`, `NoopHttpTracer`, `NoopHttpTracerFactory`, `InstrumentationContext.httpTracerFactory` and its no-op override (SD-58) | the dump lists none | OBS-30; deleted OBS-28, 29 | `sdk-core` |
-| 4 | `feat(core)!: expose span ids as strings Java can implement` (58) | `Span.traceId`/`spanId` replacing `Span.context`, `NoopSpan`, `makeCurrentWithLoggingContext` gated on the ids (SD-102); `Tracer.startSpan(name)` as an interface default and `startSpan$default` gone (SD-75, #366). `InstrumentationContext`, the trace value classes and `TraceIdType` stay until S9: `http.context`'s types carry an `InstrumentationContext` until S9 deletes them (`git grep -l InstrumentationContext a204323 -- 'sdk-core/src/main/**'` lists the four context files; §8) | the Java `Tracer`/`Span` implementer and its `javap` check (SD-102) | OBS-23, 25, 26 | `sdk-core` |
-| 5 | `build(instrumentation-otel): add an OpenTelemetry tracer bridge` (63) | module `sdk-instrumentation-otel` (SD-102: Java 8, unpublished, `include`, `ignoredProjects`, the Kover plugin with its root `kover` line, catalog entries, one commit) | `OpenTelemetryTracingTest` (SD-102's *Test*, the #262 plant included) | — | none |
+| 4 | `feat(core)!: expose span ids as strings Java can implement` (58) | `Span.traceId`/`spanId` replacing `Span.context`, `NoopSpan`, `makeCurrentWithLoggingContext` gated on the ids (SD-102); `Tracer.startSpan(name)` as an interface default, the companion helper `Tracer.startSpan(tracer, name)` deleted and `startSpan$default` gone (SD-75, #366; design §7.1). `InstrumentationContext`, the trace value classes and `TraceIdType` stay until S9: `http.context`'s types carry an `InstrumentationContext` until S9 deletes them (`git grep -l InstrumentationContext a204323 -- 'sdk-core/src/main/**'` lists the four context files; §8) | the Java `Tracer`/`Span` implementer and its `javap` check (SD-102) | OBS-23, 25, 26 | `sdk-core` |
+| 5 | `build(instrumentation-otel): add an OpenTelemetry tracer bridge` (63) | module `sdk-instrumentation-otel` (SD-102: Java 8, unpublished, `include`, `ignoredProjects`, the Kover plugin with its root `kover` line, catalog entries, one commit) | `OpenTelemetryTracingTest` (SD-102's *Test*, the #262 plant included); `MonitorRecipeTest` (design §6.9: SD-69's metrics recipe, compiled verbatim as S10 commit 4 prints it in `README.md`; #545, #263) | — | none |
 | 6 | `test(benchmarks): gate an idle Monitor on the event scenarios` (61) | `monitorIdle` (`sameRun:redirectRetry`) and `eventPathMonitorIdle` (`sameRun:eventPath`) added (SD-5) | the gate; plant "An idle `Monitor` costs nothing" | — | none |
 
 **Exit.** The gate passes, the two pairs within 1 B; S7's review has ended.
@@ -740,9 +767,9 @@ Parts, cut from K2:
 
 | Part (branch) | Commits (subject, chars) | Builds | Tests first; plants | Spec rows |
 |---|---|---|---|---|
-| Paginators (`part/s8-paginators`) | P1 `feat(core)!: send paginator pages through a Sender` (50) | SD-84, SD-44 | the paginator ports (§6.10); §10.5's paginator cells and the `\` row on the JDK 8 task; reproductions at base (#268, #237, M15 under §1.3's route); plants "Paginator anchor", "Paginator drops the built-in secret headers itself", "Fast paths stand down under an anchor", "No origin for an authority outside RFC 3986" (the §10.5 row), "`collectAllAsync` cancel reaches the walk" | PAGE-19, 23, 25, 28, 29, 33, 36; new PAGE-37; TRUST-9 |
-| SSE (`part/s8-sse`) | E1 `feat: parse server-sent events from pushed chunks` (49) | SD-83, the reader on the push parser, the close handshake of #260; the two SSE rows added to `HttpTransportContract` (decided here: this part owns those two rows) | §6.11's rows; the contract's close-mid-read and stalled-close rows on both transports; plants "Push parser dispatches on CR", "SSE close from another thread leaves the buffer to its reader", "A delivered JDK body's abort handle closes the body stream" | SSE-2, 12, 14, 16; new SSE-42 |
-| Adapters (`part/s8-adapters`) | D1 `feat(async-coroutines)!: rebuild the adapter on Sender.sendAsync` (64); D2 `feat(async-reactor)!: rebuild the adapter on Sender.sendAsync` (61); D3 `feat(async-netty)!: rebuild the adapter on Sender.sendAsync` (59); D4 `refactor!: delete the virtual-threads adapter module` (52) | SD-79–SD-82 (D1–D3, each suite subclassing `HttpPluginContract` on its route); SD-85 with its `include`, `kover` line, dump and the CI workflow's comment (D4) | each adapter's rows (§6.12); plants "Coroutine cancel aborts the call", "A response the coroutine will not receive is closed" (D1); "A response the `Mono` discards is closed", "One call per Reactor subscription", "Event-loop executors rejected" (D2, D3) | D1–D3: ASYNC-6, 10, 19, 21; SEAM-17, 18, 24, 30; SSE-39; new ASYNC-23…26; deleted ASYNC-7. D4: deleted ASYNC-12, 15, 16; SEAM-25 |
+| Paginators (`part/s8-paginators`) | P1 `feat(core)!: send paginator pages through a Sender` (50) | SD-84, SD-44 | the paginator ports (§6.10); §10.5's paginator cells and the `\` row on the JDK 8 task; reproductions at base (#268, #237; M15, quoted as §1.3 says); plants "Paginator anchor", "Paginator drops the built-in secret headers itself", "The paginator strips userinfo and judges origins through SD-40's and SD-41's functions", "Fast paths stand down under an anchor", "No origin for an authority outside RFC 3986" (the §10.5 row), "`collectAllAsync` cancel reaches the walk" | PAGE-19, 23, 25, 28, 29, 33, 36; new PAGE-37; TRUST-9 |
+| SSE (`part/s8-sse`) | E1 `feat: parse server-sent events from pushed chunks` (49) | SD-83, the reader on the push parser, its chunk read through S4's internal read function (SD-107), the close handshake of #260; the two SSE rows added to `HttpTransportContract` (decided here: this part owns those two rows) | §6.11's rows; the contract's close-mid-read and stalled-close rows on both transports; plants "Push parser dispatches on CR", "SSE close from another thread leaves the buffer to its reader", "A delivered JDK body's abort handle closes the body stream" | SSE-2, 12, 14, 16; new SSE-42 |
+| Adapters (`part/s8-adapters`) | D1 `feat(async-coroutines)!: rebuild the adapter on Sender.sendAsync` (64); D2 `feat(async-reactor)!: rebuild the adapter on Sender.sendAsync` (61); D3 `feat(async-netty)!: rebuild the adapter on Sender.sendAsync` (59); D4 `refactor!: delete the virtual-threads adapter module` (52) | SD-79–SD-82 (D1–D3, each suite subclassing `HttpPluginContract` on its route); SD-85 with its `include`, `kover` line, dump and the CI workflow's comment (D4) | each adapter's rows (§6.12); plants "Coroutine cancel aborts the call", "A response the coroutine will not receive is closed" (D1); "A response the `Mono` discards is closed", "One call per Reactor subscription", "Event-loop executors rejected" (D2, D3) | D1: none (each row it reaches names another adapter). D2: ASYNC-10, 21; SEAM-24; SSE-39; new ASYNC-26. D3: ASYNC-6, 19; SEAM-18, 30; new ASYNC-23…25; deleted ASYNC-7. D4: SEAM-17; deleted ASYNC-12, 15, 16; SEAM-25 |
 | Consumers (`part/s8-consumers`) | C1 `feat(example): show plugins, derived pipelines and call options` (63); C2 `test(shrink-test): exercise a third-party plugin under R8` (57) | SD-86 (C1); SD-87, `ShrinkSurvivalApp`'s `HttpClient.execute` moved to `HttpTransport`, and the shrink test's contract subclass on JDK 11 (C2) | `./gradlew :sdk-example:run`; `r8Run`; plant "A plugin-SPI keep rule" (a rule is added only if its deletion fails `r8Run`) | C2: NFR-8 |
 
 Shared facts: `settings.gradle.kts` and the root build (D4 alone in S8); `HttpTransportContract` (S8a; the SSE part's
@@ -760,7 +787,7 @@ commit body, and `LC_ALL=C comm -23` of each deleted file's test names against i
 
 | # | Subject (chars) | What it deletes or changes | Spec rows |
 |---|---|---|---|
-| 1 | `refactor!: delete the legacy step pipeline` (42) | `http.pipeline.legacy[.steps]`, sync and async, `CrossOriginRedirectMarker`, the legacy `HttpLogLevel` and `ServerOverrideRetryPredicate`, `LoggableResponseBody` (SD-63), their tests | REDIR-11, 25; RETRY-31…33; BODY-22, 23, 28; AUTH-38; PIPE-1…9, 11…13, 15…36, 38…40 (all deleted) |
+| 1 | `refactor!: delete the legacy step pipeline` (42) | `http.pipeline.legacy[.steps]`, sync and async, `CrossOriginRedirectMarker`, the legacy `HttpLogLevel` and `ServerOverrideRetryPredicate`, `LoggableResponseBody` (SD-63), their tests; the skills' code spans naming a deleted file (§2.2) | REDIR-11, 25; RETRY-31…33; BODY-22, 23, 28; AUTH-38; PIPE-1…9, 11…13, 15…36, 38…40 (all deleted) |
 | 2 | `refactor(core)!: delete the recovery layer` (42) | `pipeline`, `pipeline.step`, `pipeline.step.retry` and tests (`IdempotencyKeyStep` and `ClientIdentityStep` with them) | deleted RECOV-1…31, 34; RETRY-14, 27, 28, 37; OBS-43 |
 | 3 | `refactor(core)!: decide error status with Status alone` (54) | #339: `HttpExceptionFactory`'s `SC_*` ints and `isErrorStatus`, whose last other caller commit 2 deleted (SD-68) | — |
 | 4 | `refactor(core)!: delete the context chain and the trace value types` (67) | `http.context`, `OperationParams.toRequestContext` (SD-88), `InstrumentationContext`, `NoopInstrumentationContext`, `TraceId`, `SpanId`, `TraceFlags`, `TraceState`, `TraceIdType` (SD-102; §8); `LeakDetector.kt`'s `CTX-19` citation (design §7.3's hand sweep) | SEAM-28; deleted CTX-1…20, OBS-27 |
@@ -793,7 +820,7 @@ removal (§5); the gate passes on every scenario (SD-9 runs "after S9" too); S9'
 
 | # | Subject (chars) | What it touches |
 |---|---|---|
-| 1 | `docs: rewrite the product spec's front matter and appendices` (60) | spec ledger §1.2's prose not yet applied, the §1.3 glossary, Appendix C's count line, Appendix B's new sections' headings; then `grep -cE '^\| [A-Z]+-[0-9]+ \|' docs/product-spec.md` equals the count spec ledger §5 derives |
+| 1 | `docs: rewrite the product spec's front matter and appendices` (60) | spec ledger §1.2's prose not yet applied, the §1.3 glossary, Appendix C's count line, Appendix B's new sections' headings; then Appendix C's count line, `sed -n '/^## Appendix C/,/^## Appendix D/p' docs/product-spec.md \| grep -cE '^\| [A-Z]+-[0-9]+ \|'`, equals the count spec ledger §5 derives (a whole-file count adds Appendix D's rows) |
 | 2 | `docs: rewrite the pipeline and architecture guides` (50) | `docs/pipelines.md` whole, `docs/architecture.md`'s sections (design §9.2), the verdicts design §9.3 overturns |
 | 3 | `docs: update the HTTP, body-logging, I/O and codegen docs` (57) | `docs/http.md`, `docs/http-body-logging-and-concurrency.md`, `docs/io.md`, `docs/codegen/*` (the 12 lines SD-92 names) |
 | 4 | `docs: rewrite the README for plugins and the new modules` (56) | `README.md` (design §9.2's list, Digest no longer advertised, the metrics recipe of SD-69, `readTimeout(Duration.ZERO)` for SSE) |
@@ -834,7 +861,7 @@ removal (§5); the gate passes on every scenario (SD-9 runs "after S9" too); S9'
 4. **A new issue in the family.** The §1.7 loop runs before each slice from S4 on. A new issue joins the design with a
    decision (stop rule 1's route) when its fix changes this pull request's mechanism; otherwise it is named outside
    with the reason (large-changes.md#found-issue-goes-to-its-mechanism). A defect the build finds outside its task
-   is filed by `CLAUDE.md`'s "Filing issues", or reported privately when it is a credential leak (§1.3), and named in
+   is filed by `CLAUDE.md`'s "Filing issues", or, when it is a credential leak, reported by §1.3's chosen channel, and named in
    the slice's review report with its number. Once the whole-pull-request review of §5 has run its second round, an
    issue joins only if its fix changes the pull request's own mechanism
    (commits-and-prs.md#scope-settled-by-the-second-round).
@@ -850,8 +877,9 @@ In order, on the final head, after S10's review:
 2. **Dumps against design §8.** Plant "`apiCheck` reaches" once more (design §10.6), then `./gradlew apiDump` and
    `git diff --exit-code -- '*/api/*.api'`. Read `git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^-[^-]'`
    by class (api-lessons.md#lost-signature-read-by-class): every removed class and member is a row of design §8.2 or
-   goes into it through stop rule 1; every added public type is one design §6 or SD-10 names. The `@Throws` grep of
-   SD-93 is read the same way.
+   goes into it through stop rule 1, and every §8.2 row a confirmation kept shows among the removals (a §7.1 deletion
+   no commit made shows as its absence); every added public type is one design §6 or SD-10 names, in SD-10's package.
+   The `@Throws` grep of SD-93 is read the same way.
 3. **Coverage per class** (design §10.7): `./gradlew koverHtmlReport koverXmlReport`; for every class the pull request
    adds or rewrites, in every module the root aggregate lists, its LINE counter from `build/reports/kover/report.xml`,
    each uncovered line reached by a test or deleted with its reason
@@ -859,7 +887,12 @@ In order, on the final head, after S10's review:
 4. **Dangling references**: every command design §7.3 lists prints nothing (its `HttpTracer`/`AuthDescriptor`/metrics
    command without the names of a refused SD-58, SD-60 or SD-69), its hit-by-hit reads (`HttpClient`, and the deleted
    names that are English words or OpenTelemetry's types) find no deleted type, its hand-swept requirement ids are
-   gone, and each historical document carries its revision line.
+   gone, and each historical document carries its revision line. No retired id is cited outside the spec and those
+   documents: the skills lint reads an Appendix D row (`| PIPE-29 | … |`) as a definition and passes a skill citing
+   `PIPE-29` (probed by adding such a row with the id's other definitions removed), so, with
+   `ids=$(sed -n '/^## Appendix D/,$p' docs/product-spec.md | grep -oE '^\| [A-Z]+-[0-9]+ \|' | grep -oE '[A-Z]+-[0-9]+' | paste -sd'|' -)`,
+   each hit of `git grep -nwE "$ids" -- .claude CLAUDE.md AGENTS.md docs ':!docs/product-spec.md' ':!docs/superpowers'`
+   with §7.3's historical exclusions is rewritten to the id's successor.
 5. **Closing issues**: each issue the closing block will name is read whole
    (`closing-issues.md#closing-issue-read-whole`, its `updatedAt` recorded), held to its title and Direction at the head
    (`#closing-issue-met-at-its-site`), its reproduction rerun on `a204323` and the head
@@ -868,25 +901,31 @@ In order, on the final head, after S10's review:
    later rounds over what moved, `main` merged in before each, until a round finds no `issue:` or `nit:` and leaves
    no cell unreached (rounds.md#review-ends-with-nothing-left).
 7. **The body's numbers, each re-derived on the final head**: the closing block against the issue ledger and GitHub's
-   linked set (issue ledger §16's `diff` and `gh pr view … closingIssuesReferences`); the gate's values from CI's
+   linked set (issue ledger §16's `diff` and `gh pr view … closingIssuesReferences`, which has no REST form: §2.4);
+   the gate's values from CI's
    `verifyAllocations` output on the head's run; the Kover aggregate and per-class list; `git diff --stat
-   origin/main...HEAD -- '*/api/*.api'`; `grep -cE '^\| [A-Z]+-[0-9]+ \|' docs/product-spec.md` against spec ledger
+   origin/main...HEAD -- '*/api/*.api'`; Appendix C's count line (S10 commit 1) against spec ledger
    §5; each reproduction's two results; the CI run's id and its `Build` step duration. A number the body states that
    no command on the head produces is removed.
-8. **Ready**: the closing block is added (§2.3), the push checklist and the body grep run, then
-   `gh pr ready <N> -R dexpace/java-sdk`.
+8. **Ready**: the closing block is re-derived (§2.3), each closing issue read again
+   (`closing-issues.md#closing-issue-read-whole`), the push checklist and the body grep run, then
+   `gh pr ready <N> -R dexpace/java-sdk` (§2.3 for where GraphQL is refused).
 
 ---
 
 ## 6. After merge
 
 1. **Closing comments** for the issue ledger's **Comment** and **Not planned** rows, each issue read whole first:
-   #27, #448, #459 and #463 by a comment recording the declined part; #526 by a comment with S4's numbers (the gate's
-   values, the class counts and the two latency runs of §3 S4, and S6 J4's no-thread-held result for its second
-   question); as not planned, naming the deleted symbol, #225, #317 (recording SD-26's rule it asks to reverse),
+   #27, #448, #459 and #463 by a comment recording the declined part; #526 by a comment answering each of its three
+   questions and "Done when" items: the gate's values, the class counts and the two latency runs of §3 S4 (the first);
+   S6 J4's no-thread-held result (the second); the Java caller and plugin tests and `sdk-example` (S4 commits 8 and 12,
+   S8 C1; the third); SD-6's margin as confirmed; and SD-3's foundation slice in place of the discarded prototype, each
+   revision named as `#<N>`'s `<sha>`, which `pull/<N>/head` keeps after the squash; as not planned, naming the deleted
+   symbol, #225, #317 (recording SD-26's rule it asks to reverse),
    #343, #356 and #360 (if SD-60 was confirmed), #361, #371 and #488. A refused confirmation adds the comments issue
-   ledger §15 names (#467, #468). Under §1.3's route B, the maintainer records the merge commit in each advisory the
-   pull request fixed as its fix (SD-92).
+   ledger §15 names (#467, #468). Each closes with `state_reason` `completed` for a **Comment** row and `not_planned`
+   for a **Not planned** one (§2.4's REST forms). Under §1.3's route B, the maintainer records the merge commit in
+   each advisory the pull request fixed as its fix (SD-92).
 2. **Tracking issues**, bodies edited in place from their live copies
    (large-changes.md#tracking-issue-state-in-its-body, commits-and-prs.md#edit-body-from-live-copy):
    #524 records the redesign as landed and stays open for #547's publication (after #457); #552 records what closed
@@ -938,8 +977,16 @@ Decided here, where the design is silent (each also stated at its place above):
 
 - The pull request opens as a draft after S1's first review round and is marked ready only after §5 (§2.3): CI runs
   only on pull requests, and SD-8 needs CI's measurement in S1.
-- §1.3's private route and its two options for the credential leaks; M19 and the caller-set `Proxy-Authorization`
-  included in it by default.
+- §1.3's two channels (public issues by `CLAUDE.md`'s "Filing issues", or draft advisories, the design's default
+  and a departure from that rule) and two fix routes for the credential leaks, with the facts the maintainer chooses
+  on: the probes already public on the design's branch, `main` from P5's merge, and no release.
+- The closing block in the body from the draft's opening (§2.3), as the issue ledger's check before opening and
+  `scope-settled-by-the-second-round`'s comparison with the opening body need.
+- The skills lint on every commit, and each skill's code span updated in the commit that moves or deletes its file
+  (§2.2), since the push checklist runs the lint on every push; the retired-id grep §5 step 4 adds, which the lint
+  cannot do; Appendix C's count read within Appendix C (S10).
+- P5's pull request from a `docs/` branch, this plan on `main` only if the maintainer accepts it, and the
+  one-pull-request scope recorded on #552 for the body to cite (§1).
 - The baseline file's format, the `bare` limit of 1 B, and the `allocationHistogram` task (§3 S1).
 - The per-slice review report files and the part pre-join reviews (§3.2, §3.3).
 - The rule placing each spec-ledger row in a slice, and its result (§3.4).
@@ -950,6 +997,10 @@ Decided here, where the design is silent (each also stated at its place above):
 - The `oneHook` benchmark removing the default plugins once J1 installs them (§3 S6).
 - The SSE part owning the two SSE rows of `HttpTransportContract` (§3 S8).
 - Design changes during the build go to `main` by docs pull requests, never inside the build pull request (§4).
+- What the commit gate runs beyond SD-2's list: `sdk-example`'s and `sdk-shrink-test`'s `check`, the full build for
+  a keep-rule or service file, and the `keep` name check; where each check does not reach (detekt, a bare Kover
+  line, `testOnJdk21`'s skipped rows); the plant log and when plants run and are rerun (§2.4).
+- §10.4's no-thread-held test lives in `sdk-transport-jdkhttp`'s tests (§3 S6, J4).
 
 Corrections made to the design with this plan, each a small edit at the named place:
 
@@ -966,3 +1017,6 @@ Corrections made to the design with this plan, each a small edit at the named pl
   "Issues the design files before S1" now say the credential leaks are reported privately first (§1.3).
 - **"Before the pull request opens."** SD-92 item 4 now reads "before the pull request is marked ready for review",
   as this plan opens it as a draft after S1.
+- **§11's pinning trigger.** It read "`-Djdk.tracePinnedThreads=full` prints a stack in `testOnJdk21`"; in a Gradle
+  `Test` task the trace reaches neither the output nor the JUnit XML (§4's second stop rule), so the row now names
+  §10.2's listener as the trigger.

@@ -359,7 +359,7 @@ is fixed here with M8's evidence). *Evidence:* M8; #552's one-PR mandate.
 | `HttpHeaderName` additions (`IDEMPOTENCY_KEY`, `X_SHOULD_RETRY`, …) | S4 | — |
 | `ContextPropagator` capture and restore (approved design gives it to both #528 and #533) | S4 (engine calls it; the SPI and MDC propagator in the same slice) | — |
 | `sdk-core/api/sdk-core.api` | each slice for its own lines; a join re-runs `apiDump` and diffs the meeting lines | — |
-| `docs/product-spec.md` | per section: SEAM-29 S2, §3/§7/§8 S4, §17 S5, §9–§11/§15 S6, §12–§13/§18 S8, §16 (CFG, SD-98) S9, §19/§20 and appendices S10 | — |
+| `docs/product-spec.md` | per row: the slice, and among parallel parts the part, that builds the behaviour the row states, with the test that drives its conformance note (SD-2, §10.8), so one section can take rows from several slices and parts (§19's XCUT rows land from S4 to S7); a rewritten section's heading and prose: the first slice applying a row in it; Appendix C's count line and Appendix A: S10 | a part edits only its own rows; a join keeps both sides' rows in ID order, in the appendices and in a body section two parts amend |
 | `settings.gradle.kts`, root `build.gradle.kts` | S1, S2 (`nonPublicMarkers`), S5 (kit module), S7 (`sdk-instrumentation-otel`), S8 (virtual-threads removal), in that order; a module's `include`, its `apiValidation.ignoredProjects` entry and its `kover(project(…))` line (where it has each) land in, or leave with, one commit, since the validator fails configuration on an ignored project that does not exist ("Cannot find excluded project …", §B.1) | — |
 
 Each join runs `git diff --name-only <base>...<part>` for each part and greps each part's added lines for the other's
@@ -1816,8 +1816,8 @@ The transports' `.pro` comments name `HttpTransport` where they name the SDK's `
 ### 4.14 Spec, docs and bookkeeping
 
 **SD-89 — Spec structure.** Section numbering §1–§20 is kept. New prefixes `PLUG` (plugins and ordering), `CALL` (the
-call), `TRUST` (trusted origins and secrets), `EVT` (events); `PIPE` continues from PIPE-41 so the skills lint keeps
-catching stale citations of retired `PIPE` ids (§9). Retired ids are never reused; a "Retired requirements" appendix
+call), `TRUST` (trusted origins and secrets), `EVT` (events); `PIPE` continues from PIPE-41, since retired ids are
+never reused (§9), and a "Retired requirements" appendix
 maps each to its successor. The contradiction rows of Appendix A.3 are resolved as SD-22, SD-27, SD-40, SD-46, SD-55,
 SD-63 and SD-78 decide: each is amended but BODY-22 and BODY-23, deleted, and NFR-2, kept (the spec ledger's §4.1 rows
 1–7). #338's rows that this pull request decides: RETRY-27/RETRY-20 by SD-55; RETRY-2/XCUT-6 by SD-55's
@@ -1873,7 +1873,8 @@ it. So no commit, title, body line or Test plan row names one or quotes its inpu
 published, also where a public issue's proof names that input beside its own (#514's M13 and M15 targets, #515's URL
 with no authority). The maintainer resolves each by the route the implementation plan's §1.3 records: fixed on `main`
 first, it is published before this design reaches `main`, and this pull request carries its tests as regression tests
-and resolves nothing of it; fixed here, it is published no later than the push that discloses its fix, the closing
+and resolves nothing of it; fixed here, it is published no later than this design reaches `main` (SD-96), which
+describes it, the closing
 block then lists it by identifier alone, and after merge the maintainer records the merge commit in it as the fix.
 
 Before the body lists an issue under outcome 1 or 2, the issue is read whole and each question it leaves open is
@@ -3488,7 +3489,7 @@ ids).
 | `core/client` | `AsyncHttpClient.kt` (`AsyncHttpClient`, `AsyncHttpClients.asAsync`, `asBlocking`) |
 | `core/http/context` | all five files (`CallContext`, `ContextStore`, `DispatchContext`, `RequestContext`, `ExchangeContext`) |
 | `core/pipeline`, `pipeline/step`, `pipeline/step/retry` | all fifteen files; the backoff math moves into `RetryStage` and `RetryAfter` (moved once, SD-55) |
-| `core/instrumentation/metrics` | `Meter`, `LongCounter`, `DoubleHistogram`, `NoopMeter` (SD-69, needs confirmation) |
+| `core/instrumentation/metrics` | `Meter`, `LongCounter`, `DoubleHistogram`, `NoopMeter`, with `HttpInstrumentationOptions.meter` (SD-69, needs confirmation) |
 | `core/instrumentation` | `HttpTracer`, `HttpTracerFactory`, `NoopHttpTracer`, `NoopHttpTracerFactory`, `InstrumentationContext.httpTracerFactory` and its `NoopInstrumentationContext` override (SD-58, needs confirmation); `Tracer`'s companion helper and `startSpan`'s default argument (SD-75) |
 | `core/auth` | the descriptor ladder's seven files (SD-60, needs confirmation); `KeyCredential`, `NamedKeyCredential`, `Credential`, `BearerTokenProvider` (SD-61) |
 | `core/http/response` | `LoggableResponseBody` (SD-63) |
@@ -3499,6 +3500,8 @@ ids).
 | `core/util` (SD-99, SD-100) | `Annotations.kt` and its test, with `kotlin-reflect` from `sdk-core`'s runtime classpath (#418); `Futures.delay` (SD-107); the package itself, its other files moved |
 | `core/generics` (SD-100) | the package; `Builder<T>` and `checkRequired` moved |
 | `core/http/request/FileRequestBody.kt` (SD-106) | `toByteBuffer()` |
+| `core/http/request/RequestOptions.kt` (SD-16, SD-11) | `tags` and `Builder.tag(…)`, in S9 |
+| `core/http/response/exception/HttpExceptionFactory.kt` (SD-68, #339) | the 20 private `SC_*` ints and `isErrorStatus(Int)`, in S9 |
 | `core/instrumentation/ClientLogger.kt`, `core/util/ProxyOptions.kt` (SD-101) | `ClientLogger`'s three `KClass` constructors; `ProxyOptions`' positional constructors |
 | `sdk-transport-okhttp` | the async path (SD-30), the builder's `followRedirects`; `shouldWarnForDroppedHeader`, `addInboundHeader`, `resolveOkHttpContentType` (`ContentTypeResolver.kt`) and `NonProxyHostSelector` (SD-105) |
 | `sdk-transport-jdkhttp` | `internal/TransportFailures.kt` (moved to core), the options overloads, the builder's `followRedirects`; the private `closeQuietly` copies (SD-99), `shouldWarnForDroppedHeader`, `addInboundHeader`, `attachDerivedContentType` and `NonProxyHostSelector` (SD-105) |
@@ -3562,11 +3565,14 @@ also names the JDK's client, which `sdk-transport-jdkhttp` imports, and third-pa
 head, `git grep -nw HttpClient -- <the exclusions above> ':!*/api/*.api' |
 grep -vE 'java\.net\.http|AsyncHttpClient'` is read hit by hit, and no line it prints names the SDK's transport SPI,
 in a KDoc link (`[HttpClient]`) or a `.pro` comment included. The `CLAUDE.md` and
-`.claude/skills` part of the sweep is blocked on SD-91's precondition. The skills lint holds backticked paths and ids to
-the tree (`python3.14 .claude/skills/java-sdk-curating-skills/scripts/skills_lint.py`), and since `PIPE` continues
-(SD-89) it reports the stale `PIPE-29` citations in `java-sdk-checking-style/references/departures.md` and
-`java-sdk-designing-code/SKILL.md`; the unbackticked `PIPE-33`, `REDIR-11`, `PIPE-13` and `CTX-19` citations
-(`design-rules.md`, `deciding-once.md`, `docs/codegen/*`, `docs/architecture.md`, `LeakDetector.kt`) are swept by hand.
+`.claude/skills` part of the sweep is blocked on SD-91's precondition. The skills lint holds backticked paths to the
+tree and ids to the spec (`python3.14 .claude/skills/java-sdk-curating-skills/scripts/skills_lint.py`), but it reads an
+Appendix D row (`| PIPE-29 | … |`) as a definition, so it passes the stale `PIPE-29` citations in
+`java-sdk-checking-style/references/departures.md` and `java-sdk-designing-code/SKILL.md` once PIPE-29 is retired
+(probed at `a204323`: with PIPE-29's definitions removed it reports both, and with such a row added, none). They and
+the unbackticked `PIPE-33`, `REDIR-11`, `PIPE-13` and `CTX-19` citations (`design-rules.md`, `deciding-once.md`,
+`docs/codegen/*`, `docs/architecture.md`, `LeakDetector.kt`) are found by a grep for every retired id (the
+implementation plan, §5 step 4).
 
 ---
 
@@ -4357,7 +4363,7 @@ offered, with the reason.
 | 39 | Publishing the kit before the support matrix | SD-77 | |
 | 40 | Kit runtime coverage | SD-78 | |
 | 41 | `-jvm-default` scope and timing | SD-74 | |
-| 42 | Spec rewrite scope | SD-89 | `PIPE` continues so the skills lint keeps reaching stale citations |
+| 42 | Spec rewrite scope | SD-89 | `PIPE` continues so no retired id is reused |
 | 43 | Other files (`CLAUDE.md`, README, docs, skills) | SD-90, SD-91 | overrules "leave historical docs untouched": each gets a revision line |
 | 44 | SSE parser visibility | SD-83 | overrules "public parser": no production caller outside `sdk-core` |
 | 45 | Closing set | SD-92 | |

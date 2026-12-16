@@ -55,7 +55,9 @@ Each row of §2 is one ID; `grep -cE '^\| [A-Z]+-[0-9]+ \| (keep|amend|delete|mo
   "Events and Monitor", REDIR "Redirect handling", RECOV "Built-in request plugins (carried over from the retired
   recovery chain)". The CTX label goes with its last row. New prefixes sit where their section falls: CALL after BODY,
   PLUG after PIPE, TRUST after REDIR, EVT after OBS. The line "This index lists 664 requirements across 19
-  subsystems" becomes "`grep -cE '^\| [A-Z]+-[0-9]+ \|' docs/product-spec.md` counts its rows." (design SD-89).
+  subsystems" becomes "`sed -n '/^## Appendix C/,/^## Appendix D/p' docs/product-spec.md | grep -cE
+  '^\| [A-Z]+-[0-9]+ \|'` counts its rows." (design SD-89): a whole-file count adds Appendix D's rows, which start the
+  same way.
 - **Appendix D — Retired requirements** (new): one row per `delete` row of §2, `| ID | successor | reason |`, the
   successor and reason being this ledger's.
 - **Appendix B.** A checklist item drops a deleted ID and names its successor when the successor exercises the same
@@ -1061,7 +1063,8 @@ sort | uniq -c` → **118**: PIPE 21, CALL 18, PLUG 17, EVT 14, TRUST 10, AUTH 7
 NFR 3, OBS 3, REDIR 3, PAGE 1, SSE 1.
 
 Effect on Appendix C: 664 rows at `a204323` − 117 deleted + 118 new = 665 rows after the PR, in the 22 prefixes other
-than CTX (`grep -cE '^\| [A-Z]+-[0-9]+ \|' docs/product-spec.md` re-derives it once the rows are applied).
+than CTX (Appendix C's count line re-derives it once the rows are applied; a whole-file `grep -c` adds Appendix D's
+117 rows).
 
 Contradictions resolved: 26 rows in §4.1, of which 25 are resolved by an amendment or deletion and one (row 26) is left
 to its own issue.
