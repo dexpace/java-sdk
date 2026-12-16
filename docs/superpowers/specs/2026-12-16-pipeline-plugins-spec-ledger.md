@@ -558,7 +558,7 @@ applies the rest of the row under either answer and drops only that part if SD-n
 | REDIR-25 | delete | SD-59 | Every caller, blocking or asynchronous, follows redirects. Successor: PIPE-46, PIPE-47. |
 | REDIR-26 | keep | SD-75 | Unchanged. |
 | REDIR-27 | keep | SD-59 | `locationHeader` option. |
-| REDIR-28 | amend | SD-59, SD-70 | **REDIR-28** (**SHOULD**): each followed hop, loop detection, and scheme-downgrade event SHOULD be logged as a structured record with URLs passed through a redactor, redaction failures degrading to a placeholder rather than crashing logging, and each followed hop raises `RedirectFollowed` (REDIR-30); the record of a Location that does not resolve (REDIR-18) passes it through the URL-value redactor (OBS-16), which redacts a value that fails to parse too, keeping its path, so a credential a server echoes into a malformed Location reaches no log (XCUT-19). *Conformance:* a 302 with `Location: /a b?api_key=SECRET`, and one with `Location: ///h/p?api_key=SECRET`, are returned unfollowed and no log record holds `SECRET`. |
+| REDIR-28 | amend | SD-59, SD-70; contradiction 27 | **REDIR-28** (**SHOULD**): each followed hop, loop detection, and scheme-downgrade event SHOULD be logged as a structured record with URLs passed through a redactor, redaction failures degrading to a placeholder rather than crashing logging, and each followed hop raises `RedirectFollowed` (REDIR-30); the record of a Location that does not resolve (REDIR-18) passes it through the URL-value redactor (OBS-16), which redacts a value that fails to parse too, keeping its path, so a credential a server echoes into a malformed Location reaches no log (XCUT-19). *Conformance:* a 302 with `Location: /a b?api_key=SECRET`, and one with `Location: ///h/p?api_key=SECRET`, are returned unfollowed and no log record holds `SECRET`. |
 
 ### 2.9 §11 Authentication
 
@@ -1004,6 +1004,7 @@ decides, with OBS-32's unit (§2.12), and row 22 the #338 row it amends while ke
 | 24 | §8.3 (#338) | "A port MUST NOT collapse the two layers" | One layer | §8.3 deleted |
 | 25 | XCUT-20 vs OBS-20 | XCUT-20: span and metric recording never throw into the request; OBS-20: a throwing tracer or meter propagates | Metrics leave the core (SD-69); tracers keep their contract | XCUT-20 scoped to redaction, logs and events; tracers governed by OBS-30 |
 | 26 | RETRY-5, RETRY-6, RETRY-12 vs RFC 9110 §9.2.1–§9.2.2 | RETRY-6's set omits TRACE; RETRY-5 re-sends a non-idempotent request whose body is replayable, where the RFC says a client SHOULD NOT without knowing it is idempotent; RETRY-12's 3 sends retry a failed automatic retry, which the RFC says a client SHOULD NOT | Keeps all three, the Retry documentation stating the departures (SD-55) | Not resolved here: RETRY-6's set kept (the RFC never requires a retry, so TRACE's omission departs from nothing, SD-55) and RETRY-12's budget kept, RETRY-5 and RETRY-6 amended only for the idempotency header, and RETRY-5's and RETRY-12's conflict filed for its own decision |
+| 27 | REDIR-28 vs XCUT-19, OBS-16 | REDIR-28 logs a malformed Location raw, a query value included, where XCUT-19 (b) and OBS-16 require it redacted | Redirect logs each Location it returns unfollowed under REDIR-18 through the URL-value redactor (SD-59) | REDIR-28 amended |
 
 ### 4.2 Where this ledger departs from the design's wording
 

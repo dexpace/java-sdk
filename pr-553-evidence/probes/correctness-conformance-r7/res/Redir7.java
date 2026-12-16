@@ -25,7 +25,7 @@ public class Redir7 {
           ? OkHttpTransport.create(new okhttp3.OkHttpClient.Builder().followRedirects(false).dns(h -> java.util.Collections.singletonList(java.net.InetAddress.getLoopbackAddress())).callTimeout(java.time.Duration.ofSeconds(5)).build())
           : JdkHttpTransport.create(java.net.http.HttpClient.newBuilder().followRedirects(java.net.http.HttpClient.Redirect.NEVER).connectTimeout(java.time.Duration.ofSeconds(3)).build());
         HttpPipeline p = new HttpPipelineBuilder(t).append(new DefaultRedirectStep()).build();
-        A.enqueue(new MockResponse.Builder().code(302).addHeader("Location", loc).build());
+        A.enqueue(new MockResponse.Builder().code(302).addHeaderLenient("Location", loc).build());
         String out;
         try (Response r = p.send(Request.Companion.get(base))) { out = "status=" + r.getStatus().getCode(); } catch (Exception e) { out = "EX " + e; }
         RecordedRequest a1 = A.takeRequest(1, TimeUnit.SECONDS), a2 = A.takeRequest(300, TimeUnit.MILLISECONDS), b1 = B.takeRequest(300, TimeUnit.MILLISECONDS);

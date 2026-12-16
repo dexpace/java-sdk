@@ -28,3 +28,4 @@ Picked up _JAVA_OPTIONS:
 exit=0 (lock yield p=1)
 Picked up JAVA_TOOL_OPTIONS: 
 Picked up _JAVA_OPTIONS: 
+exit=124 (lock yield p=4)
