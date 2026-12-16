@@ -92,9 +92,9 @@ it; "blocked" means the remainder waits on the open decision or issue named, so 
 
 ### 1.3 The 217 open issues neither #524 nor #552 lists
 
-The tracker sweep of 2026-12-16 (§12) found 184 open issues that match a redesign term and are mentioned by neither
-tracking issue nor the approved design; the terms §12 added later find 33 more (§12 counts them). They are treated in
-the classes below; the issue ledger holds the row for each (its section 13).
+The tracker sweep of 2026-12-16 (§12) found 184 open issues besides #552 itself that match a redesign term and are
+mentioned by neither tracking issue nor the approved design; the terms §12 added later find 33 more (§12 counts them).
+They are treated in the classes below; the issue ledger holds the row for each (its section 13).
 
 | Class | Treatment | Examples (full lists in the issue ledger) |
 |---|---|---|
@@ -103,7 +103,7 @@ the classes below; the issue ledger holds the row for each (its section 13).
 | Enhancement met in substance | Closed after merge by a comment recording the declined parts (SD-92) | #27: per-call options are `RequestOptions` (SD-16, SD-17); a per-call credential is declined (SD-57 keeps credentials out of options) and its "transport SPI unchanged" is superseded by SPI v2 |
 | Defects in mechanisms the PR rewrites | Constraints the new code must meet; each has a proving test in §10.5 or the issue ledger and closes with the PR | #107, #108, #230, #236, #237, #239, #243, #244, #245, #246, #248, #249, #254, #257, #258, #260, #262, #266, #268, #270, #271, #276, #282, #283, #284, #297, #302, #312, #313, #314, #397, #477 |
 | Fixed by the #552 work of §4.15 | Closed with the decision that fixes each, its test in that decision | #221 (SD-104), #264 (SD-102), #291 (SD-98), #376 (SD-102), #390 and #392 (SD-105), #418 (SD-100), #476 (SD-107) |
-| Unaffected or deliberately left | Untouched; the PR body names the ones a reader might expect closed, with the reason | #255 (`throwOnError` not rewritten), #274 (OkHttp's 503 follow-up: no client setting controls it, SD-31), #305, #322, #338 (only its rows in rewritten sections are settled), #505 (SD-87), the table below, and the remaining build, serde, I/O, codegen and Digest issues |
+| Unaffected or deliberately left | Left open; the PR body names, with the reason, the ones a reader might expect closed (the issue ledger's **Referenced**) and not the others (its **Untouched**) | #255 (`throwOnError` not rewritten), #274 (OkHttp's 503 follow-up: no client setting controls it, SD-31), #305, #322, #338 (only its rows in rewritten sections are settled), #505 (SD-87), the table below, and the remaining build, serde, I/O, codegen and Digest issues |
 
 Test-gap issues (#331–#335, #484, #514, #515) are classed by whether the new suites carry their scenarios; #514's
 carrier × re-aiming-path table is the security suite of §10.5 and closes with it, and #515's generated spellings are
@@ -829,7 +829,8 @@ table's lock; under the lock it only snapshots the regions and registrations and
 releasing it, it cancels the side calls and forks, runs the hooks and resumes the leaf, so no user code runs under the
 lock and no thread holds one call's table lock while it takes another's (a bound side call's cancel takes its own).
 `onAbort` hooks belong to the attempt that registered them: they fire when `Call.cancel` aborts the call (cancelled, or
-ended by its call deadline at a suspended point) or a leaf of that attempt loses to the attempt deadline (an attempt
+ended by its call deadline at a suspended point or SD-21's blocking await) or a leaf of that attempt loses to the
+attempt deadline (an attempt
 abort leaves the call running, so Retry can re-send); a deadline that passes while a transport blocks in `execute` is
 that transport's own bound (SD-29) and fires none. Each fires at most once, on the thread that aborts (the caller's,
 the scheduler's or a timer's: hooks must neither block nor interrupt a thread, and they are the one user-reachable
@@ -1292,7 +1293,8 @@ read from; a side request is never its own trust root. When the request a side c
 carries a registered secret header, query parameter or userinfo (found by the secret check's own comparisons and
 userinfo reading, SD-41, so what the check would strip is what this refuses) and its origin is untrusted, the call
 throws `IllegalStateException` before sending, naming the secret's name and the origin and saying `trustOrigin(…)`
-allows it; redirect hops of a side call are stripped as in the main pipeline. (2) Logging: the side call's effective
+allows it, or, for a URL with no origin (SD-40), that no setting does; redirect hops of a side call are stripped as in
+the main pipeline. (2) Logging: the side call's effective
 level is the lower of SD-64's level and HEADERS, so neither the parent's options nor the side call's own raise it to
 bodies (a token request's `client_secret`, a token response's access token). (3) Redirect: the side Redirect never
 re-sends a request body to an origin outside the side call's trusted set; such a 307 or 308, or a 301 or 302 under a
@@ -1857,8 +1859,9 @@ modules and requirement ids; the `-jvm-default` departure rule SD-74 adds to
 build starts (`java-sdk-curating-skills` "Upkeep"); they take scope `skills` and run the skills lint and its unit tests.
 Until then S10 cannot finish and the build does not start.
 
-**SD-92 — Closing.** Each issue §1.2 and §1.3 name takes one of four outcomes, by what the diff does to it
-(`.claude/skills/java-sdk-shipping-prs/references/closing-issues.md`):
+**SD-92 — Closing.** Each issue §1.2–§1.4 name by number takes one of four outcomes, by what the diff does to it
+(`.claude/skills/java-sdk-shipping-prs/references/closing-issues.md`), but #475, which the pull request leaves
+untouched, as it does the issues §1.3 calls unaffected without naming them:
 
 1. `Closes #N`, one line per issue: every ask is met at the head, a bug whose defective code the diff deletes or
    replaces included (the PR body names its proving test, §10.5, or the deleted symbol). Counted with
@@ -1873,8 +1876,11 @@ Until then S10 cannot finish and the build does not start.
    numbers; and an issue made moot because the diff deletes its code (§1.3, #343, #361, #371), or a bug whose asked
    behaviour a decision here declines while deleting its code (#317), closed as not planned with the deleted symbol
    named, as #552 §3 closed its moot issues.
-3. Referenced with another verb, never by a keyword or a sidebar link: an issue with a part blocked on an open decision
-   or another issue (#338, #453, #455, #464, #470, #547, #213, and §1.3's last table).
+3. Referenced with another verb, never by a keyword or a sidebar link: an issue the diff reaches without finishing it,
+   whether a part is blocked on an open decision or another issue (#338, #453, #455, #464, #470, #547, #213), left to
+   another issue (the test-gap issues #332–#335), or untouched on a symbol or mechanism the diff changes (§1.3's last
+   table, and #255, #274, #303, #305, #322 and #505); §1.4's out-of-scope issues; and the tracking issues #524 and
+   #552, whose bodies are updated in place. The issue ledger's **Referenced** rows are exactly these.
 4. An issue a "needs maintainer confirmation" decision governs takes outcome 1, 2 or 3 by the answer, which comes
    before the build of that part and so before the pull request opens.
 
@@ -1900,7 +1906,11 @@ member, which no dump records (`git diff origin/main...HEAD -- '*/src/main/*' | 
 and every behaviour break of §8.3 (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md`).
 
 **SD-94 — Tracker re-search** right before S1, with the terms of §12 and `created:>=2026-12-16`; each new issue joins
-this design with a decision or is named outside it with the reason.
+this design with a decision or is named outside it with the reason. The issues this design files before S1 are filed
+first, so the re-search finds them: the lookalike-host and backslash leaks (M13, M15; SD-40), the tunnel 407 (M17;
+SD-31), the JDK client's `authenticator()` (M18; §1.4), RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2
+(SD-55), the deferred-features issue (SD-92) and, where it comes as an issue, SD-91's precondition; the issue ledger
+names each one's outcome.
 
 **SD-95 — "Companion spec"** in the approved design §11 and #548 means `docs/product-spec.md` §15 (instrumentation) and
 §18 (async adapters); no other file exists.
@@ -3618,7 +3628,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | `sendAsync` without an executor | — | throws `IllegalStateException` |
 | Secrets on untrusted origins | only `Authorization`, `Cookie`, `Proxy-Authorization` stripped cross-origin | every registered secret header and query parameter, and userinfo, stripped |
 | Origin of a host spelled with non-ASCII letters (`ıbm.example`) | same origin as its ASCII lookalike (`equals(ignoreCase = true)`) | a distinct origin: credentials stripped (SD-40) |
-| A URL whose authority holds a character outside RFC 3986's (`https://evil.example\@api.example/`, which `URL` reads as host `api.example` on JDK 8 and 11) | judged by `URL.host`; OkHttp connects to `evil.example` | no origin: untrusted, credentials stripped (SD-40); userinfo with two `@` removed whole (SD-41) |
+| A URL whose authority holds a character outside RFC 3986's (`https://evil.example\@api.example/`, which `URL` reads as host `api.example` on JDK 8, 11 and 17) | judged by `URL.host`; OkHttp connects to `evil.example` | no origin: untrusted, credentials stripped (SD-40); userinfo with two `@` removed whole (SD-41) |
 | `trustOrigin` hosts on redirect | cookies stripped cross-origin | kept |
 | Paginator next page on another origin | the template's headers copied, Auth stamps it (#268) | `Authorization`, `Proxy-Authorization`, `Cookie` and userinfo dropped by the paginator; Auth skips it (SD-44) |
 | `Logging.LEVEL` set by an interceptor's chain attribute | — | lowers the level only (SD-64) |
@@ -3658,7 +3668,8 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 At `a204323` the index holds 664 rows (`grep -cE '^\| [A-Z]+-[0-9]+ \|' docs/product-spec.md`) across 19 prefixes; the
 prefixes `PLUG`, `CALL`, `TRUST` and `EVT` are free (`grep -cE "\b$p-[0-9]+\b"` → 0 each). The spec ledger gives a
 verdict on every row of SEAM, CTX, PIPE, RECOV, RETRY, REDIR, AUTH, TRANSPORT, ASYNC and XCUT, every other row of the
-sections rewritten whole below, and every row elsewhere that names a redesigned mechanism or that this design cites:
+sections its header's second selection names, and every row elsewhere that names a redesigned mechanism or that this
+design cites:
 457 rows, of which, after resolving the contradictions as §4 decides (Appendix A.3's 17 rows, which the ledger's §4
 groups by mechanism, and the 19 more it lists), 174 are kept, 164 amended, 117 deleted and 2 moved (RECOV-32 and
 RECOV-33, into §8.2), and it adds the 118 new ids below. The ledger is the source of these counts and states the
@@ -3676,13 +3687,10 @@ commands that derive them from it (its §5).
 | EVT-1…14 | new §15.11 "Events and Monitor" |
 | NFR-18…20 | §20 |
 
-Sections rewritten: front matter (prefix legend, scope line), §1–§2 prose, §3.2–§3.3 and §3.5–§3.7, §4.5, §6.2 and
-§6.5–§6.6, §7 (whole), §8 (whole; §8.2–§8.3 deleted), §9.1–§9.5, §10.2–§10.4, §11.1 and §11.4, §12.9, §13.3 and §13.7,
-§15.4–§15.10 and new §15.11, §16.3–§16.5 (CFG-13/14/28/37, SD-98; CFG-18, SD-107; CFG-20/21, §7.1), §17, §18,
-§19.1–§19.4 and §19.7, §20.1–§20.4, SEAM-29's package (§2, SD-100), Appendices A, B (new checklists for PLUG, CALL,
-TRUST, EVT), C (rows, and the derived count), and a new "Retired requirements" appendix. Rows in other sections are
-amended or deleted in place, as the ledger's §1.1 lists (§6.1, §6.7, §12.1, §12.7–§12.8, §13.1–§13.2, §15.3, §19.5).
-#338's rows in these sections are decided as SD-89 says; its other rows stay open.
+Each section's fate (rewritten, replaced, amended in place, or new) and the ids it gains and loses are the spec
+ledger's §1.1; its §1.2 and §1.3 give the prose and glossary replacements, and its "How the ledger is applied" the
+appendices: Appendix B gains checklists for CALL, PLUG, TRUST and EVT, Appendix C its rows and the derived count, and a
+new Appendix D lists the retired requirements. #338's rows are decided as SD-89 says; its other rows stay open.
 
 ### 9.2 Other documents
 
@@ -3704,7 +3712,7 @@ amended or deleted in place, as the ledger's §1.1 lists (§6.1, §6.7, §12.1, 
 |---|---|---|
 | `docs/pipelines.md` "Async Dispatch" | `cancel(false)` does not interrupt the worker | every external completion of the future aborts the call (SD-27) |
 | `docs/pipelines.md` "Step Ordering and Dependencies" | no automatic dependency resolution or topological sorting | `requires` and Kahn ordering in `build()` (SD-35, SD-38) |
-| `docs/pipelines.md` "Why ordered stages, not nested decorators" | stages over nesting; the cost is the `next.copy()` re-drive contract | interceptors nest and `proceed` is re-callable; "exactly one" survives as runtime-owned slots; inspection moves to `describe()` |
+| `docs/pipelines.md` "Why ordered stages, not nested decorators" (added by closed #77) | stages over nesting; the cost is the `next.copy()` re-drive contract | interceptors nest and `proceed` is re-callable; "exactly one" survives as runtime-owned slots; inspection moves to `describe()` |
 | `docs/pipelines.md` "Retry" eligibility | a body-less POST is never re-sent | re-sent when it carries the idempotency header (SD-55) |
 | `docs/refs-comparison.md` "Pipeline / Middleware" | "No `chain.proceed(...)` looping" | re-callable `Chain.proceed` (#443) |
 | `docs/refs-comparison.md` "Where We Already Lead" #6 | eager-buffer-then-peek response logging | record as read (#448) |
@@ -3934,7 +3942,9 @@ cells the issues found, kept as named tests so a reader finds each issue's repro
 Each issue the pull request closes as fixed or moot has a reproduction that fails at `a204323`, run in a throwaway
 worktree against the API that exists there, and a successor test with the same input that passes at the head; the
 Test plan quotes both results. A moot issue's code is deleted, so its successor shows the redesigned path handles the
-input, not that the old code was fixed. The rows marked "probed" were run at `a204323` for this design (§B.19); the
+input, not that the old code was fixed; a moot issue whose input the head cannot express, its whole API deleted with
+no successor (#292, #294 and #325, the issue ledger's rows with no proof), closes on the deletion, which the PR body
+names. The rows marked "probed" were run at `a204323` for this design (§B.19); the
 others restate their issue's scenario and are run in the build.
 
 | Issue | Input, and what `a204323` does | Successor test (both drivers unless noted) |
@@ -4141,8 +4151,10 @@ unless a guard rule keeps it).
 
 ### 10.8 Spec-ledger requirements the component tests do not name
 
-Every requirement the spec ledger adds or amends lands with a test that drives its conformance note. Most are rows of
-the component tests above; these are the rest, each a row of the named test, run on both drivers where a call is made.
+Every requirement the spec ledger adds or amends lands with a test that drives its conformance note, except those
+whose note asks only for documentation (PIPE-61, TRUST-6), which the review reads, and EVT-10, a MAY this pull request
+does not build. Most are rows of the component tests above; these are the rest, each a row of the named test, run on
+both drivers where a call is made.
 
 | Requirements | Test | Input → outcome |
 |---|---|---|
@@ -4154,8 +4166,8 @@ the component tests above; these are the rest, each a row of the named test, run
 | ASYNC-26 | `CoroutinesTest`, `ReactorTest` | a `serverSentEvents` `Flow` and `Flux` close the response (close-counting body) on completion, on a mid-stream error and on cancellation, cancellation also aborting the call at the wire |
 | ASYNC-21, SSE-39 | `ReactorTest` | `toFlux()` under `request(1)` reads the source once per request, completes at its end, signals the source's exception, and leaves the source open after each termination |
 | ASYNC-10 | `ReactorTest`, `CoroutinesTest` | a `Mono` and a `Flow` assembled under MDC `{ctx=A}` and subscribed or collected under `{ctx=B}`: the hooks see `B`; again under `{ctx=C}`: `C` |
-| PIPE-46, AUTH-27, REDIR-24 | `EngineTest` shape row | a CALL hook, an ATTEMPT hook, a recording authenticator, the transport, `SecretStripped` and Logging's captured request line record a 302-then-200 call in the fixed shape's order on each hop; with Redirect removed, the rest keep it |
-| PIPE-47 | `EngineTest` | a builder from a transport follows a 302 and retries a 503; after `remove(Redirect.ID)` and `remove(Retry.ID)` it does neither; `Sender.of(t).describe()` lists no plugin |
+| PIPE-46, AUTH-27, REDIR-24 | `EngineTest` shape row | a call carrying a caller-set `Cookie`, answered 302 to another origin and then 200: the CALL hook, the ATTEMPT hook, a recording authenticator (first hop), `SecretStripped` (second hop), Logging's captured request line and the transport record in the fixed shape's order on each hop; with Redirect removed, the rest keep it |
+| PIPE-47 | `EngineTest` | a builder from a transport follows a 302 and retries a 503; after `remove(Redirect.ID)` and `remove(Retry.ID)` it does neither; the empty pipeline's `describe()` lists no plugin |
 | PIPE-45, RETRY-45 | `EngineTest` | after calls ending normally, by deadline and by cancellation, the pipeline's executor and scheduler report `isShutdown()` false and the transport's `close()` ran zero times; `HttpPipeline` has no `close` (the dump) |
 | PIPE-44 | `EngineTest` | through `asTransport()`, the outer pipeline's CALL hook runs once, before the inner pipeline's, and its `onResponse` after the inner one's |
 | PIPE-56 | `EngineTest` | a `FixedClock` counting its reads sees none during a call with no deadline and no observed event |
@@ -4227,8 +4239,8 @@ done
 Where `gh issue list` is unavailable (the GraphQL endpoint refused), the REST form gives the same set: `gh api -X GET
 search/issues -f q='repo:dexpace/java-sdk is:issue <term> created:>=2026-12-16' --paginate --jq '.items[] |
 "\(.number)\t\(.state)\t\(.title)"'`. The 2026-12-16 run's union: 356 issues (263 open, 93 closed), of which 184 open
-issues are mentioned neither by #524, #552 nor the approved design (§1.3). That run used the terms up to `BYO`; the
-last six were added after `303` and `interrupt` found #246 and #297 (`gh api -X GET search/issues -f
+issues, #552 itself aside, are mentioned neither by #524, #552 nor the approved design (§1.3). That run used the terms
+up to `BYO`; the last six were added after `303` and `interrupt` found #246 and #297 (`gh api -X GET search/issues -f
 q='repo:dexpace/java-sdk is:issue 303'` and `… interrupt`, 2026-12-16), so the 184 is that earlier term set's count.
 The six added terms (same REST form, all states, 133 issues) find five issues outside the 356: #246 and #297 (§1.3),
 #240 (BODY-9's whole-upload buffering, a #338 remainder) and #367 (`LoggingEvent`, not rewritten), both left
@@ -4411,7 +4423,7 @@ offered, with the reason.
 | `FailureHook`s replacing a cancellation's `InterruptedIOException` | SD-22 |
 | SSE end of input in the push parser (SSE-14, a partial BOM) | SD-83 |
 | Host spellings that compare equal to a trusted host but resolve elsewhere (`ıbm`, IDNA's `ß`; live at `a204323`, M13) | SD-40 |
-| An authority `java.net.URL` and OkHttp split differently (`evil.example\@api.example`, a `Link` resolved by `URL(base, ref)` on JDK 8 and 11; live at `a204323`, M15); userinfo with two `@`, which `URL.userInfo`, `URI.userInfo` and `UrlRedactor` miss (#230) | SD-40, SD-41, SD-70 |
+| An authority `java.net.URL` and OkHttp split differently (`evil.example\@api.example`, a `Link` resolved by `URL(base, ref)` on JDK 8, 11 and 17; live at `a204323`, M15); userinfo with two `@`, which `URL.userInfo`, `URI.userInfo` and `UrlRedactor` miss (#230) | SD-40, SD-41, SD-70 |
 | A secret query parameter escaping by case or percent-encoding; URL userinfo; an authenticator re-aiming the URL | SD-41 |
 | A plugin keeping the builder and calling `trustOrigin` after `install()` | SD-35 |
 | Side requests trusted as their own root (a copied request or `response.request` carries the call's credentials anywhere); side Logging raised by options; a side body re-sent cross-origin | SD-52 |
@@ -4419,10 +4431,12 @@ offered, with the reason.
 | A delegating transport handing a nested pipeline `Call.NONE` | SD-45, SD-29 |
 | A BYO OkHttp client's origin `authenticator` answering an untrusted host's 401 | SD-31 |
 | OkHttp's `proxyAuthenticator`, managed and BYO, answering an origin's 407 from inside an HTTPS tunnel with the proxy credentials (M17, TRANSPORT-30) | SD-31 |
-| A JDK client's `authenticator()`: answering any host's 401, failing an unanswered one as `IOException`, and dropping `Authorization` on JDK 21 (M18) | SD-31, §1.4 |
+| A JDK client's `authenticator()`: answering any host's 401, failing an unanswered one as `IOException`, and dropping `Authorization` on JDK 17 and 21 (M18); the managed builder's Basic proxy credentials never sent on a `CONNECT` under the JDK's default, the proxy's 407 failing as a `NullPointerException` (M18) | SD-31, §1.4 |
+| A caller-set `Proxy-Authorization` that OkHttp sends inside a tunnel to the origin, where the JDK client never sends it (M17) | SD-31, §1.4 |
 | Native exception messages quoting the request URL, Auth's query key included (the JDK transport's `URISyntaxException` and "unsupported URI", M16) | SD-29 |
-| `UrlRedactor`'s open bypasses (#230, #313, a non-`http(s)` userinfo) reaching the new event and span routes (M19) | SD-70 |
-| Event payload headers deny-listed instead of default-deny (`Set-Cookie`), URL fields and messages unredacted | SD-70 |
+| `UrlRedactor`'s open bypasses (#230, #313, a non-`http(s)` userinfo, a scheme-relative value's userinfo) reaching the new event and span routes (M19) | SD-70 |
+| An `http` or `https` URL with no authority whose path OkHttp reads as userinfo and host (`https:/u:secret@h/p`), returned verbatim by `UrlRedactor` and quoted by the JDK transport's message (M19) | SD-41, SD-70 |
+| Event payload headers deny-listed instead of default-deny (`Set-Cookie`), URL fields and messages unredacted, and an allow-listed URL-valued header (`Location`) copied verbatim where Logging redacts it (OBS-17) | SD-70 |
 | A third-party interceptor raising `Logging.LEVEL` to bodies | SD-64 |
 | A challenge replacement sent over `http` | SD-56 |
 | Authenticator and context `toString`s printing credentials (#303's types reached through new ones) | SD-57, SD-75 |
@@ -4482,7 +4496,7 @@ its blocker:
 | #526 | SD-3, SD-9 | §6.2 | S4's own tests and the gate's S4 scenarios on the new engine (SD-5); the numbers posted on #526 |
 | #527 | SD-14–SD-23 | §6.1, §6.14 | `CallTest`, `RequestOptionsTest`, `ChainTest`, `SenderTest`, the Java caller test |
 | #528 | SD-24–SD-27 | §6.2 | `EngineTest`, the dispatch test, the cancellation matrix, §10.4 |
-| #529 | SD-29–SD-34, SD-103–SD-105 | §6.3, §6.18 | `HttpTransportContract` (§10.3) on both transports |
+| #529 | SD-29–SD-34, SD-103–SD-105 | §6.3, §6.18 | `HttpTransportContract` (§10.3) on both transports; `HttpTransportSpiTest` (the SPI's defaults, §6.3) |
 | #530 | SD-35–SD-39 | §6.4 | `OrderResolverTest`, `BuildValidationTest`, `InstallScopeTest`, `DescribeTest`, `FailureHookTest` |
 | #531 | SD-24, SD-28 | §6.5, §6.13 | the close-counting exit tests of §6.5; §6.13's cap rows |
 | #532 | SD-40–SD-46 | §6.6 | §10.5's security suite |
@@ -4498,7 +4512,7 @@ its blocker:
 | #542 | SD-10, SD-11 | §7 | §7.3's sweep commands; `apiCheck` after the final `apiDump` |
 | #543 | SD-70, SD-73 | §6.9 | `EventsTest`; `EmitTest` (the `isObserved` guard); the `monitorIdle` and `eventPathMonitorIdle` gate scenarios (an idle `Monitor` adds nothing) |
 | #544 | SD-71, SD-72 | §6.9 | `MonitorTest` |
-| #545 | SD-69 | §6.9 | the dump diff (no metrics types); `LoggingTest` emits no metric |
+| #545 | SD-69 | §6.9 | the dump diff (no metrics types); `LoggingTest` emits no metric; `MonitorRecipeTest` (the documented recipe records seconds) |
 | #546 | SD-74, SD-75 | §6.15 | §B.4's probe; the Java implementer tests of §6.4 and SD-102 |
 | #547 | SD-76–SD-78 | §6.15 | the kit's self-tests; the adapters subclassing the contract |
 | #548 | SD-89–SD-91, SD-95 | §9 | §7.3's sweep; the skills lint |
@@ -4779,11 +4793,20 @@ transport, under both settings of that property (M17).
 host and URL), one that answers only `RequestorType.PROXY`, and none; then `JdkHttpTransport.builder().proxy(…)` with
 proxy credentials and `localhost` as a non-proxy host. A `MockWebServer` answered 401 with
 `WWW-Authenticate: Basic realm="b"` (then 200), or 200 then 401; each request was sent with and without a caller-set
-`Authorization: Bearer …`, and the recorded `Authorization` of every server request printed (M18).
+`Authorization: Bearer …`, and the recorded `Authorization` of every server request printed (M18), on JDK 11.0.33,
+17.0.21 and 21.0.13. Then `JdkHttpTransport.builder().proxy(ProxyOptions(HTTP, <server>, [], "proxy-user",
+"proxy-password"))` against B.15's proxy answering the `CONNECT` with 407 `Proxy-Authenticate: Basic` (`inTunnel()`),
+then `inTunnel()`, then 200, requesting `https://localhost:4443/x`, with the JDK's default
+`jdk.http.auth.tunneling.disabledSchemes` and with it cleared, printing the failure's stack (M18).
 
 **B.17 `UrlRedactor`'s bypasses.** `UrlRedactor.redact(URL(…))` and `redactUrlValue(…)` from the `a204323` jar over
 URLs carrying `S3CR3T` as userinfo (one and two `@`), a bare query, a `;`-joined pair behind `api-version`, a bare
-fragment, a `\` authority and a `key=value` query, on JDK 8u514 and 21.0.13 (M19).
+fragment, a `\` authority and a `key=value` query, on JDK 8u514 and 21.0.13 (M19); then over `//u:S3CR3T@h.example/x`
+and `https:u:`, `https:/u:`, `https:\\u:` and `https:///u:S3CR3T@…` spellings with no authority, printing
+`URL.authority`, `URL.userInfo` and OkHttp's host, user and password beside each output (JDK 8u514, 11.0.33 and
+21.0.13); and `OkHttpTransport.builder()` and `JdkHttpTransport.builder()` executing `http:/u:S3CR3T@localhost:<port>/p`
+against a `MockWebServer`, printing the recorded request line and headers and the JDK transport's cause chain (JDK
+11.0.33 and 21.0.13).
 
 **B.18 Allocation counts the JIT cannot move, and the engine's per-call objects.** In a copy of B.11's module, the
 benchmarks run from its JMH jar (`java -jar … -f 1 -prof gc -jvmArgsAppend "<flags>"`) on JDK 21.0.13: today's
