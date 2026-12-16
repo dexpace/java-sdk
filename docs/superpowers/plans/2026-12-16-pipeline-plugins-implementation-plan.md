@@ -26,7 +26,7 @@ Nothing below S1 starts until every row of this table is done, except where a ro
 | P2 | Authorisation for the `CLAUDE.md`, `AGENTS.md` and `.claude/skills` edits (§1.2) | maintainer | S1 (SD-91: the build does not start without it), and every commit that edits `CLAUDE.md` or a skill (§2.2) | the maintainer's own message names the edits, or an issue listing them was filed by the maintainer or is named in such a message (§1.2) |
 | P3 | The credential leaks the design records on `main` are reported by the channel the maintainer chooses, and their fix route is chosen (§1.3) | maintainer (channel, route, advisories); builder (texts, probes, issues) | P5, whose merge puts every leak and its probe on `main` | each is a public issue or a draft advisory with its probe, an advisory published by P5's merge; under route A its fix is on `main`; the channel and route are recorded in the design and the issue ledger |
 | P4 | The other issues the design files before S1 are filed (§1.4) | builder | S1 (SD-94 searches after them); the KDoc lines that cite them | each has a number, written into the design and the issue ledger in place of its description |
-| P5 | The design and both ledgers reach `main` in one docs pull request (SD-96); this plan with them only if the maintainer accepts it, since SD-96 names only those three and `commits-and-prs.md#diff-contains-only-in-scope-files` keeps session plans off `main` (refused, it stays on its branch, kept until the build pull request merges) | builder opens; maintainer merges | S1 | the pull request comes from a `docs/` branch cut at the design branch's head (`CLAUDE.md`, "Repository rules": `type/short-desc`), its title measured by `subjects.py`, its review run until clean (`CLAUDE.md`, "Review a PR as soon as it opens"); `git ls-tree -r --name-only origin/main -- docs/superpowers` lists the three 2026-12-16 documents beside the approved design; #524's and #552's bodies name the design as their current plan, edited in place (large-changes.md#tracking-issue-state-in-its-body) |
+| P5 | The design and both ledgers reach `main` in one docs pull request (SD-96); this plan with them only if the maintainer accepts it, since SD-96 names only those three and `commits-and-prs.md#diff-contains-only-in-scope-files` keeps session plans off `main` (refused, it stays on its branch, kept until the build pull request merges); recommended: accept, since the decisions §8 lists are recorded nowhere else | builder opens; maintainer merges | S1 | the pull request comes from a `docs/` branch (`CLAUDE.md`, "Repository rules": `type/short-desc`) cut from `origin/main` with one commit holding those files as at the design branch's head, not that branch's history, which holds a subject over 72 characters that `subjects.py` refuses (`git log --format=%s origin/main..<design head> \| perl -CS -nle 'print if length > 72'`); that commit's subject and the title measured by `subjects.py`, its review run until clean (`CLAUDE.md`, "Review a PR as soon as it opens"); `git ls-tree -r --name-only origin/main -- docs/superpowers` lists the three 2026-12-16 documents beside the approved design; #524's and #552's bodies name the design as their current plan, edited in place (large-changes.md#tracking-issue-state-in-its-body) |
 | P6 | Toolchains, network and tools (§1.5) | builder | every slice; `r8Run` in S2, S8 and the finish | each check of §1.5 passes on the build machine |
 | P7 | Base drift is re-checked (§1.6) | builder | S1 | every finding resting on a file `main` changed since `a204323` is re-checked and recorded |
 | P8 | The tracker is searched again (§1.7) | builder | S1 | every result is placed in the issue ledger with a decision, or named outside it with the reason |
@@ -289,7 +289,9 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
     (`closing-issues.md#closing-keywords`, `#negated-keyword-still-closes`); its advisory line as §1.3's channel and
     route left it: each published advisory this pull request fixes by identifier alone (route B), none under route A,
     and a leak filed publicly instead and fixed here as an issue with its own `Closes` line (SD-92). A draft cannot
-    merge, so no keyword closes early, while the ledger's check runs before opening and
+    merge, so no keyword closes early, while the ledger's check runs before opening, the `diff`'s second input read from
+    the body file (the fetched body after opening, §2.4), since as written it reads the ledger twice and passes
+    whatever the body holds, and
     `scope-settled-by-the-second-round` holds each `Closes` line the opening body lacked to the mechanism it changes:
     an issue whose outcome waits on a confirmation (§1.1) is listed without a keyword until answered. Before the first
     push each closing issue is read whole, those whose `updated_at` is later than the ledger's reading first
@@ -405,10 +407,12 @@ newline (`commits-and-prs.md#edit-body-from-live-copy`) → `gh api repos/dexpac
 → `gh api --paginate repos/dexpace/java-sdk/labels --jq '.[] | [.name, .description] | @tsv'`; `gh issue create` →
 `gh api repos/dexpace/java-sdk/issues -f title="<title>" -F body=@<file> -f 'labels[]=<label>' …`; a closing comment
 and close → `gh api repos/dexpace/java-sdk/issues/<N>/comments -F body=@<file>`, then
-`gh api -X PATCH repos/dexpace/java-sdk/issues/<N> -f state=closed -f state_reason=completed` (`not_planned`). Two
-have no REST form: `gh pr ready` (§2.3) and `closingIssuesReferences`, the linked set
+`gh api -X PATCH repos/dexpace/java-sdk/issues/<N> -f state=closed -f state_reason=completed` (`not_planned`). Three
+have no REST form: `gh pr ready` (§2.3); `closingIssuesReferences`, the linked set
 `closing-issues.md#closing-sidebar-link` compares, for which the body's keyword lines are compared with the issue
-ledger and the maintainer confirms the Development sidebar links nothing more.
+ledger, the maintainer confirms the Development sidebar lists those issues and no other, and each is read `closed`
+after merge (§6); and the opening body `scope-settled-by-the-second-round` compares with, an edit history only
+GraphQL serves, for which the file the draft was opened with is kept beside the plant log.
 
 ---
 
@@ -1025,8 +1029,8 @@ Decided here, where the design is silent (each also stated at its place above):
 - The skills lint on every commit, and each skill's code span updated in the commit that moves or deletes its file
   (§2.2), since the push checklist runs the lint on every push; the retired-id grep §5 step 4 adds, which the lint
   cannot do; Appendix C's count read within Appendix C (S10).
-- P5's pull request from a `docs/` branch, this plan on `main` only if the maintainer accepts it, and the
-  one-pull-request scope recorded on #552 for the body to cite (§1).
+- P5's pull request from a `docs/` branch holding one commit, this plan on `main` only if the maintainer accepts it,
+  and the one-pull-request scope recorded on #552 for the body to cite (§1).
 - The baseline file's format, the `bare` limit of 1 B, and the `allocationHistogram` task (§3 S1).
 - The per-slice review report files and the part pre-join reviews (§3.2, §3.3).
 - The rule placing each spec-ledger row in a slice, and its result (§3.4); the commit delivering each issue the
