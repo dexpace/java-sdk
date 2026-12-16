@@ -61,7 +61,9 @@ done | sort -n -u
   `closeQuietly`, `ProxyOptions`, `ClientLogger`, `Digest`, `package`, `HttpTransport`): 248 issues, 40 of them outside
   the 356 and the six terms' results, 31 open and 9 closed. Two of the 31 are #552's section 4 folds #341 and #343, so
   29 are unlisted.
-- **With `created:>=2026-12-16`** added, every term returned no issue on 2026-12-16; SD-94 re-runs this before S1.
+- **With `created:>=2026-12-16`** added, no term can return an issue: `gh api -X GET search/issues -f
+  q='repo:dexpace/java-sdk is:issue created:>=2026-12-16' --jq .total_count` printed 0 at 13:12 UTC. SD-94 re-runs
+  the dated loop before S1.
 
 So section 13 holds 217 open issues, the 184 and the 33 the later terms add (`comm -13` of the sorted number lists).
 States and titles come from one read of every issue, 447 issues of which 333 open, on 2026-12-16 at 12:45 UTC:

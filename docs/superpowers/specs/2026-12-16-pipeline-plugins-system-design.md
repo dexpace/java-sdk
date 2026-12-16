@@ -400,7 +400,7 @@ is fixed here with M8's evidence). *Evidence:* M8; #552's one-PR mandate.
 | `ContextPropagator` capture and restore (approved design gives it to both #528 and #533) | S4 (engine calls it; the SPI and MDC propagator in the same slice) | — |
 | `sdk-core/api/sdk-core.api` | each slice for its own lines; a join re-runs `apiDump` and diffs the meeting lines | — |
 | `docs/product-spec.md` | per section: SEAM-29 S2, §3/§7/§8 S4, §17 S5, §9–§11/§15 S6, §12–§13/§18 S8, §16 (CFG, SD-98) S9, §19/§20 and appendices S10 | — |
-| `settings.gradle.kts`, root `build.gradle.kts` | S1, S2 (`nonPublicMarkers`), S5 (kit module), S7 (`sdk-instrumentation-otel`), S8 (virtual-threads removal), in that order | — |
+| `settings.gradle.kts`, root `build.gradle.kts` | S1, S2 (`nonPublicMarkers`), S5 (kit module), S7 (`sdk-instrumentation-otel`), S8 (virtual-threads removal), in that order; a module's `include`, its `apiValidation.ignoredProjects` entry and its `kover(project(…))` line (where it has each) land in, or leave with, one commit, since the validator fails configuration on an ignored project that does not exist ("Cannot find excluded project …", §B.1) | — |
 
 Each join runs `git diff --name-only <base>...<part>` for each part and greps each part's added lines for the other's
 new names. *Evidence:* `.claude/skills/java-sdk-planning-work/references/large-changes.md#parts-settle-what-they-share`.
@@ -421,7 +421,10 @@ pre-built `onAbort` hook, as both reference transports do per attempt, so the ga
 the engine allocate: a hook stored in a list rather than a field, or an abort handle attached by wrapping the body,
 puts `oneHook` 40 B and 392 B over its limit (M21). A transport that builds its `Response` per call puts its
 own JIT-dependent bytes into every scenario: one such build measured 200 B and 240 B in two benchmark classes on JDK
-11 (M7, M14). Scenario map:
+11 (M7, M14). With `slf4j-nop` on the run's classpath (SD-8) every logger is off, so `logHeaders` prices the Logging
+stage with the backend's level off (today's step redacts the URL and builds span attributes before it asks the level,
+`DefaultInstrumentationStep.kt:77-81` at `a204323`), not the lines an enabled backend receives, which no scenario
+reaches. Scenario map:
 
 | Id | Today (`a204323`) | New | Gated against |
 |---|---|---|---|
@@ -922,12 +925,13 @@ every 401 and 407 the client receives and cannot be split, so it is accepted, an
 what it does, which §10.3 pins (M18): one that answers `RequestorType.SERVER` sends its credentials to every host that
 challenges, untrusted redirect targets included, beneath the secret check, so it must answer only
 `RequestorType.PROXY`; a 401 with a Basic challenge it leaves unanswered fails the attempt with a retryable
-`NetworkException` ("No credentials provided"), which Retry re-sends, instead of reaching the Auth slot; and on JDK 21 a client with any authenticator drops the
-request's own `Authorization` header, Auth's included. The last two hold for the managed builder with proxy
-credentials too, which installs one; they are left open (§1.4). A BYO OkHttp client's interceptors run beneath the
-secret check on every request the pipeline sends; they are the caller's code, kept, and the KDoc says so (§1.4).
-OkHttp's 503 + `Retry-After: 0` re-send (#274) is not controlled by
-any client setting (M5) and is left open, documented in the transport's KDoc. Neither is the JDK client's own re-send
+`NetworkException` ("No credentials provided"), which Retry re-sends when the request is re-sendable (SD-55),
+instead of reaching the Auth slot; and on JDK
+21 a client with any authenticator drops the request's own `Authorization` header, Auth's included. The last two
+hold for the managed builder with proxy credentials too, which installs one; they are left open (§1.4). A BYO OkHttp
+client's interceptors run beneath the secret check on every request the pipeline sends; they are the caller's code,
+kept, and the KDoc says so (§1.4). OkHttp's 503 + `Retry-After: 0` re-send (#274) is not controlled by any client
+setting (M5) and is left open, documented in the transport's KDoc. Neither is the JDK client's own re-send
 of an idempotent request whose connection closes before any response byte (a GET reaches the server twice, a POST
 once, on JDK 11.0.33 and 21.0.13, §B.10): it goes to the same origin with the same request, so no secret leaves, but a
 GET can reach the server up to twice per Retry attempt; the JDK transport's KDoc says so, and §10.3 pins the counts.
@@ -1028,8 +1032,9 @@ gap.
 after folding ASCII `A`–`Z` to `a`–`z` in scheme and host and nothing else: no other case mapping, no IDNA conversion,
 no trailing-dot removal, no IPv6 or IPv4 canonicalisation. A URL with no authority or an empty host, or whose authority
 (`URL.authority`) holds a character outside RFC 3986 §3.2's authority characters (letters, digits,
-`-._~%!$&'()*+,;=:[]`) or more than one `@`, has no origin and no set trusts it, as a trust root included: `java.net.URL` and a transport's parser split such an authority
-differently, so the host the check would read is not the one the transport connects to (M15). Two spellings of one
+`-._~%!$&'()*+,;=:[]`) or more than one `@`, has no origin and no set trusts it, as a trust root included:
+`java.net.URL` and a transport's parser split such an authority differently, so the host the check would read is not
+the one the transport connects to (M15). Two spellings of one
 server are therefore distinct origins, so a mismatch can only strip a credential, never trust a host. Deciding inputs:
 trusted `https://ibm.example`, a hop to `https://ıbm.example` (U+0131) → untrusted. Folding with
 `equals(ignoreCase = true)`, as `CrossOriginRedirectMarker` does at `a204323`, judges that hop same-origin, and OkHttp
@@ -1642,8 +1647,9 @@ event system's word in this design (`http.pipeline.events`, `CoreEvents`, `call.
 the type whose calls raise those events reads as the call's own events, while the SSE vocabulary at `a204323` is
 `ServerSentEvent` and `readServerSentEvents`. The two adapters keep one name: a Kotlin file importing both aliases one
 import, as it would any two libraries' extensions. *Rejected:* `events` (above); per-adapter suffixes
-(`serverSentEventsFlow`, `…Flux`), which repeat the return type the signature already states. **SD-81 — Netty adapter.** `fun Sender.sendNetty(request, promiseExecutor,
-options = EMPTY, executor = null): Future<Response>`: the promise lives on the event loop; the engine runs on `executor
+(`serverSentEventsFlow`, `…Flux`), which repeat the return type the signature already states.
+**SD-81 — Netty adapter.** `fun Sender.sendNetty(request, promiseExecutor, options = EMPTY, executor = null):
+Future<Response>`: the promise lives on the event loop; the engine runs on `executor
 ?: sender.executor()` (never the event loop, SD-53); cancellation in either direction aborts the call; a response the
 promise cannot take is closed. **SD-82 — Reactor adapter.** `sendMono(request, options = EMPTY, executor = null)`: one
 `sendAsync` per subscription, dispose aborts the call, and a response the `Mono` discards because a dispose raced its
@@ -1747,7 +1753,8 @@ Until then S10 cannot finish and the build does not start.
    `grep -c '^Closes #'` against §1.2, §1.3 and the issue ledger's "closes" column. A redesign issue whose optional
    part this design defers (#540's Reactor `Context` mapping, SD-82; #543's transport connection events and #544's
    async delivery, SD-72) closes this way, its `Closes` line naming the deferral, and the deferred part goes, with
-   the approved design §13's list, to one open issue filed before the pull request opens and referenced by it
+   the approved design §13's list, to one open issue (the deferred-features issue) filed before the pull request
+   opens and referenced by it
    (`closing-issues.md#closing-issue-read-whole`: pending work an issue leaves goes to an open issue).
 2. Closed after merge by a comment: an issue whose only unmet part the approved design or a recorded decision
    declines (#448, #459, #463, and the enhancement #27), the comment stating the decline; the spike #526, with its
@@ -1851,19 +1858,19 @@ sdk-core/src/{main,test,testFixtures}` → 20, 10 and 1 files at `a204323`), bot
 compilers ignore opt-in markers, so a Java caller reaches the tier unwarned; the package name and each type's KDoc carry
 the warning there, and the `InternalDexpaceApi` KDoc says so. For the same reason nothing that sets trust or the secret
 registry enters the tier: the paginator anchor and slot configuration stay `@JvmSynthetic internal` (SD-36, SD-44),
-which javac cannot call, so the tier gives a plugin no route around TRUST-10. Moved into the tier: `Futures` (the
-Netty adapter and `TransportFailures` read it), `closeQuietly` behind the file facade `Closeables` (#396: the JDK
-transport's copies in `AsyncResponseBridge` and `BodyPublishers` are deleted), `checkRequired`, `RetryUtils`,
-`ValueEquality`, `DateTimeRfc1123`, `SdkInfo` and SD-105's transport helpers; the Kotlin-`internal` `Uuids` moves to
-the package unchanged. *Rejected:* plain public helpers (#396 as filed: each becomes a compatibility promise, #469's
-objection); Kotlin `internal` (does not cross modules); a separate opt-in `client.spi` package for transport helpers
-(#455's sketch: a second marker for the same promise). *Test:* after `apiDump`, `grep -c 'org/dexpace/sdk/core/internal/' */api/*.api`
+which javac cannot call, so the tier gives a plugin no route around TRUST-10. Moved into the tier: `Futures` (the Netty
+adapter and `TransportFailures` read it), `closeQuietly` behind the file facade `Closeables` (#396: the JDK transport's
+copies in `AsyncResponseBridge` and `BodyPublishers` are deleted), `checkRequired`, `RetryUtils`, `ValueEquality`,
+`DateTimeRfc1123`, `SdkInfo` and SD-105's transport helpers; the Kotlin-`internal` `Uuids` moves to the package
+unchanged. *Rejected:* plain public helpers (#396 as filed: each becomes a compatibility promise, #469's objection);
+Kotlin `internal` (does not cross modules); a separate opt-in `client.spi` package for transport helpers (#455's sketch:
+a second marker for the same promise). *Test:* after `apiDump`, `grep -c 'org/dexpace/sdk/core/internal/' */api/*.api`
 prints 0 for every file; a planted use of `Futures` in a module without the opt-in fails `compileKotlin` with the opt-in
 error; the JDK transport's suite passes on the shared `closeQuietly`, which catches `Throwable` where the copies caught
-`Exception` or `IOException` (the difference #396 records), and since no test reads that difference at `a204323`
-(`git grep -n closeQuietly -- 'sdk-transport-jdkhttp/src/test/**'` prints nothing), a `CloseablesTest` pins it: a
-`null`, and a close throwing `IOException`, `RuntimeException` and `Error`, each return normally. *Slice:* S2.
-*Evidence:* #469, #396; binary-compatibility-validator 0.16.3 (`gradle/libs.versions.toml`) reads `nonPublicMarkers`.
+`Exception` or `IOException` (the difference #396 records), and since no test reads that difference at `a204323` (`git
+grep -n closeQuietly -- 'sdk-transport-jdkhttp/src/test/**'` prints nothing), a `CloseablesTest` pins it: a `null`, and
+a close throwing `IOException`, `RuntimeException` and `Error`, each return normally. *Slice:* S2. *Evidence:* #469,
+#396; binary-compatibility-validator 0.16.3 (`gradle/libs.versions.toml`) reads `nonPublicMarkers`.
 
 **SD-100 — Packages without catch-alls (#470, #418).** `util` and `generics` are dissolved in S2, before new code is
 written against them (SD-11's rule): `Clock` → `org.dexpace.sdk.core.config`; `ProxyOptions` →
@@ -2896,20 +2903,20 @@ amended.
 **Resolves.** #545, #468 (metrics part), #365 (the family deleted by SD-58, or wired if SD-58 is refused), #366
 (metrics half moot, tracer half SD-75).
 
-**Tests.** `EventsTest`: each core event raised once per occurrence with redacted fields (a URL with userinfo, with
-one `@` and with two (#230), and a secret query value in every URL field of every event; a secret header, a `Set-Cookie` and an `X-Subject-Token` in
-`AttemptFinished.headers`, all `REDACTED` while an allow-listed `Content-Type` stays verbatim; an `IOException` whose
-message holds a URL leaves no message in `reason` or `errorType`); the order of one call's events (`CallStarted`
-first, each `AttemptStarted` before its `AttemptFinished`, `RetryScheduled` and `RedirectFollowed` between attempts,
-`CallFinished` last); a sink that observes nothing, beside one that observes every event, never receives `accept`
-(alone it would pass whether or not `emit` filters, since no event would be observed); a `Monitor` subscription made
-mid-call receives the events raised after it; a throwing sink does not fail the call. `EmitTest` holds the guard where
-SD-70 writes it once: `emitIfObserved` with a definition no sink observes never invokes its payload factory (a counting
-lambda), and with an observed one invokes it once; plant: build the payload before the check. That every core and
-transport emission goes through the helper is read in review: `git grep -n '\.emit(' -- 'sdk-*/src/main/**'` lists
-only the helper's body. The gate's pairs hold something else (SD-73): an unguarded payload is allocated on both sides
-of a pair alike. `MonitorTest`: order, concurrent subscribe/unsubscribe during delivery (a barrier-aligned race, 10
-runs), re-entrancy drop, throwing subscriber, shared across derived pipelines.
+**Tests.** `EventsTest`: each core event raised once per occurrence with redacted fields (a URL with userinfo, with one
+`@` and with two (#230), and a secret query value in every URL field of every event; a secret header, a `Set-Cookie` and
+an `X-Subject-Token` in `AttemptFinished.headers`, all `REDACTED` while an allow-listed `Content-Type` stays verbatim;
+an `IOException` whose message holds a URL leaves no message in `reason` or `errorType`); the order of one call's events
+(`CallStarted` first, each `AttemptStarted` before its `AttemptFinished`, `RetryScheduled` and `RedirectFollowed`
+between attempts, `CallFinished` last); a sink that observes nothing, beside one that observes every event, never
+receives `accept` (alone it would pass whether or not `emit` filters, since no event would be observed); a `Monitor`
+subscription made mid-call receives the events raised after it; a throwing sink does not fail the call. `EmitTest` holds
+the guard where SD-70 writes it once: `emitIfObserved` with a definition no sink observes never invokes its payload
+factory (a counting lambda), and with an observed one invokes it once; plant: build the payload before the check. That
+every core and transport emission goes through the helper is read in review: `git grep -n '\.emit(' --
+'sdk-*/src/main/**'` lists only the helper's body. The gate's pairs hold something else (SD-73): an unguarded payload is
+allocated on both sides of a pair alike. `MonitorTest`: order, concurrent subscribe/unsubscribe during delivery (a
+barrier-aligned race, 10 runs), re-entrancy drop, throwing subscriber, shared across derived pipelines.
 
 ### 6.10 Paginators on `Sender`
 
@@ -3248,7 +3255,7 @@ the trace value classes or `TraceIdType` amended (SD-102).
 | `core/instrumentation` | `HttpTracer`, `HttpTracerFactory`, `NoopHttpTracer`, `NoopHttpTracerFactory`, `InstrumentationContext.httpTracerFactory` and its `NoopInstrumentationContext` override (SD-58, needs confirmation); `Tracer`'s companion helper and `startSpan`'s default argument (SD-75) |
 | `core/auth` | the descriptor ladder's seven files (SD-60, needs confirmation); `KeyCredential`, `NamedKeyCredential`, `Credential`, `BearerTokenProvider` (SD-61) |
 | `core/http/response` | `LoggableResponseBody` (SD-63) |
-| `core/util/Futures.kt` | internal `interruptibleFuture` and its `InterruptibleFuture`, replaced by the task future of `Sender`'s default `sendAsync` (SD-14) on SD-27's handshake, which fixes #259 (no flag the thread had before is cleared); CFG-20 amended, not deleted: every external completion interrupts the running task, as SD-27 has it for calls; CFG-21 amended with it (that future closes a `Response` the task returns after an external completion, SD-14) |
+| `core/util/Futures.kt` | internal `interruptibleFuture` and its `InterruptibleFuture`, replaced by the task future of `Sender`'s default `sendAsync` (SD-14; `SdkTask`, §5.2) on SD-27's handshake, which fixes #259 (no flag the thread had before is cleared); CFG-20 amended, not deleted: every external completion interrupts the running task, as SD-27 has it for calls; CFG-21 amended with it (that future closes a `Response` the task returns after an external completion, SD-14) |
 | `core/operation/OperationParams.kt` | `toRequestContext` and its KDoc references |
 | `core/instrumentation` (SD-102) | `InstrumentationContext`, `NoopInstrumentationContext`, the value classes `TraceId`, `SpanId`, `TraceFlags`, `TraceState`, `TraceIdType` and its generators, `Span.context` |
 | `core/config/Configuration.kt` (SD-98) | `MAX_RETRY_ATTEMPTS`, `LOG_LEVEL`, `getGlobalConfiguration`, `setGlobalConfiguration` (the slot's deletion needs confirmation) |
@@ -4264,10 +4271,12 @@ warnings of their try-with-resources probes. Kotlin callers convert lambdas to b
 `Function<T, R>` instead of `Function<in T, out R>` fails "type parameter 'T' is declared as 'out' but occurs in
 'invariant' position"; Java's `ServerSentEvents.readServerSentEvents(source)` fails "cannot find symbol" while the
 dump keeps the line as `public static final synthetic fun`; a Kotlin file importing both adapters' `serverSentEvents`
-compiles with one import aliased; `call.context.restore().use { 42 }` yields `42`. A probe module on toolchain 8 with a
-`testImplementation` dependency on a module on toolchain 11 fails dependency resolution ("Dependency resolution is
+compiles with one import aliased; `val n: Int = call.context.restore().use { 42 }` compiles. A probe module on
+toolchain 8 with a `testImplementation` dependency on a module on toolchain 11 fails dependency resolution ("Dependency resolution is
 looking for a library compatible with JVM runtime version 8, but 'project :m11' is only compatible with JVM runtime
-version 11 or newer"), which places SD-76's and §10.2's subclasses. At `a204323`, `HttpRetryOptions` with
+version 11 or newer"), which places SD-76's and §10.2's subclasses; and binary-compatibility-validator 0.16.3 fails
+configuring the root project while `ignoredProjects` names a project not yet included ("Cannot find excluded project
+kit in all projects", SD-4). At `a204323`, `HttpRetryOptions` with
 `fixedDelay(-5 ms)` under `DefaultRetryStep` and a transport answering 503 then 200 returned the 200 after two sends,
 while `baseDelay(-5 ms)` and `maxDelay(-5 ms)` threw `IllegalArgumentException` ("initialDelay must be non-negative",
 "maxDelay must be non-negative") from `RetrySettings` (SD-54, §8.3).
@@ -4405,8 +4414,9 @@ the `@` reads `api.example` in `URL` and OkHttp, and `URI` and 21.0.13's `URL` r
 `HttpPipelineBuilder(t).append(KeyCredentialAuthStep(KeyCredential("secret-key", X-Api-Key)))` with `t` a BYO
 `OkHttpTransport` and then a BYO `JdkHttpTransport`, each trusting a `HeldCertificate` for `localhost` and `127.0.0.1`,
 against two HTTPS `MockWebServer`s; page 1's `Link` was `<https://127.0.0.1:<B>\@localhost:<A>/p2>; rel="next"`. Over
-plain `http` the step refuses to stamp (AUTH-28), which is why the servers use TLS. A third printed `URI.resolve`'s and `URL`'s reading of `https:evil.example/p` against `https://api.example/x`, and of
-`https:api.example/x`, with OkHttp's host for each; a fourth printed `URI.resolve`'s and
+plain `http` the step refuses to stamp (AUTH-28), which is why the servers use TLS. A third printed `URI.resolve`'s
+and `URL`'s reading of `https:evil.example/p` against `https://api.example/x`, and of `https:api.example/x`, with
+OkHttp's host for each; a fourth printed `URI.resolve`'s and
 `URL`'s reading of the two-`@` authority and OkHttp's.
 
 **B.14 Exception messages from the transports.** The B.13 classpath: `JdkHttpTransport.builder().build()` and
