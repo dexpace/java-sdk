@@ -2551,10 +2551,10 @@ SD-26. PIPE-58: plugin code never runs on a transport's or the scheduler's threa
 caller chose runs it and in the unwind after the executor rejects a resumption (both SD-26). PIPE-59: an
 interrupted sync caller aborts the call and gets `InterruptedIOException` with its flag restored, after the engine has
 closed what it held; the interrupt is seen when the caller's thread next reaches code that reads it (its park, a wait,
-the JDK transport's `get()`, OkHttp's connect), and inside a blocking call that ignores interrupts (OkHttp's
-`execute()` once connected, SD-30) only when that call returns, where the engine checks the flag for every transport
-(SD-33), or a bound ends it, the call deadline then failing the call with `DeadlineExceededException` instead (SD-29's
-order), which PIPE-59's text states.
+the JDK transport's `get()`, OkHttp's connect and HTTP/2 stream wait), and inside a blocking call that ignores
+interrupts (OkHttp's `execute()` over HTTP/1.1 once connected, SD-30) only when that call returns, where the engine
+checks the flag for every transport (SD-33), or a bound ends it, the call deadline then failing the call with
+`DeadlineExceededException` instead (SD-29's order), which PIPE-59's text states.
 
 #### 6.2.3 Fast paths and allocation budget
 
