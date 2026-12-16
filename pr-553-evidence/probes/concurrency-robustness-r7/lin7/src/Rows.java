@@ -76,6 +76,20 @@ public final class Rows {
                 }, () -> o.cancel(CallState.DEADLINE));
                 check(s.abortBits() == CallState.DEADLINE, "the bound call ended with abort bits " + s.abortBits() + ", not its parent's deadline");
             };
+            case "boundKind2": return () -> { // boundKind with the actors in the other order
+                CallState o = new CallState(DIRECT), s = new CallState(DIRECT);
+                o.registerBound(s);
+                run(() -> o.cancel(CallState.DEADLINE), () -> {
+                    boolean inO = true;
+                    try { o.enter(); } catch (java.io.InterruptedIOException refused) { inO = false; }
+                    if (inO) {
+                        try { s.enter(); s.regionEndCheck(); s.exit(); } catch (java.io.InterruptedIOException refused) { /* S refused */ }
+                        o.exit();
+                    }
+                    Thread.interrupted();
+                });
+                check(s.abortBits() == CallState.DEADLINE, "the bound call ended with abort bits " + s.abortBits() + ", not its parent's deadline");
+            };
             case "selfInterrupt": return () -> { // CALL-7: a cancel never interrupts the thread running it
                 CallState c = new CallState(DIRECT); boolean[] set = new boolean[1];
                 run(() -> {

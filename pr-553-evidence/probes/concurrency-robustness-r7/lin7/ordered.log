@@ -1,0 +1,8 @@
+1.8.0_514 crossCall ENTRY_LOCK=false OWN_FLAGS_ONLY=false: failed in 0/100
+1.8.0_514 crossCall ENTRY_LOCK=true OWN_FLAGS_ONLY=false: failed in 100/100
+1.8.0_514 boundKind ENTRY_LOCK=false OWN_FLAGS_ONLY=false: failed in 0/100
+1.8.0_514 boundKind ENTRY_LOCK=false OWN_FLAGS_ONLY=true: failed in 100/100
+21.0.13.1 crossCall ENTRY_LOCK=false OWN_FLAGS_ONLY=false: failed in 0/100
+21.0.13.1 crossCall ENTRY_LOCK=true OWN_FLAGS_ONLY=false: failed in 100/100
+21.0.13.1 boundKind ENTRY_LOCK=false OWN_FLAGS_ONLY=false: failed in 0/100
+21.0.13.1 boundKind ENTRY_LOCK=false OWN_FLAGS_ONLY=true: failed in 100/100
