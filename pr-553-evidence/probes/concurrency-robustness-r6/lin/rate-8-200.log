@@ -6,3 +6,6 @@ HOOK_LIST_AND_FLAG (hookRegister) budget=200 killed 10/10 at: 12 12 12 12 12 12 
 DROP_ON_FAILURE (dropOnFailure) budget=200 killed 10/10 at: 11 11 11 11 11 11 11 11 11 11
 EXIT_WITHOUT_LOCK (regionExit) budget=200 killed 10/10 at: 39 39 39 39 39 39 39 39 39 39
 EVERY_INTERRUPT_DELIVERED (priorFlag) budget=200 killed 10/10 at: 12 12 12 12 12 12 12 12 12 12
+LOCK_IN_REGION (priorFlag) budget=200 killed 10/10 at: 76 76 76 76 76 76 76 76 76 76
+REGISTER_NO_CANCEL_CHECK (forkCancel) budget=200 killed 10/10 at: 4 4 4 4 4 4 4 4 4 4
+NO_OWNER_CHECK (forkOwner) budget=200 killed 10/10 at: 2 2 2 2 2 2 2 2 2 2

@@ -4052,8 +4052,7 @@ against `mockwebserver3` servers A (the trust root) and B, asserting on each `Re
   no origin and loses its userinfo whole, so B receives nothing; where the check meets it as written the request
   reaches A carrying nothing registered, while Redirect and the paginator send no request for the `\` one (`URI`
   refuses it, SD-59) and remove the two-`@` userinfo first (REDIR-12, SD-44), so that hop reaches the check as A's own
-  URL, trusted; a chain A → B → A (credentials re-applied on the return to A,
-  never sent to B).
+  URL, trusted; a chain A → B → A (credentials re-applied on the return to A, never sent to B).
 
 The expected outcome of every cell follows from one rule, so the test computes it rather than listing it: a request to a
 trusted origin carries what the caller, Auth and the handlers put on it, on any scheme (TRUST-4); one to an untrusted
@@ -4414,7 +4413,7 @@ about 18 s on JDK 8u514, so the scenarios would take the CI step's 10 minutes an
 | No cancel's interrupt reaches a thread after it left its region | ASYNC-4 | leave without the table's lock when the exit compare-and-set fails |
 | A flag set before the cancel read it survives the region, unless the thread's own wait had consumed it and not yet restored it then (SD-27) | ASYNC-4 | count every `interrupt()` as delivered; separately, a nested driver clears the flag to park |
 | A cancel never interrupts the thread running it | CALL-7 | interrupt every snapshotted thread |
-| An interrupted sync caller ends with `InterruptedIOException` and its flag set, whatever a `FailureHook` returns, unless another cancel read the flag while the caller's own wait had consumed it (ASYNC-4's limit); another cancel leaves the flag clear | PIPE-59, ASYNC-4 | the driver does not restore the flag; separately, it restores the flag after any cancel; separately, a region's end on an interrupted thread does not cancel the call |
+| An interrupted sync caller ends with `InterruptedIOException` and its flag set, whatever a `FailureHook` returns, its flag clear only where another cancel read it while the caller's own wait had consumed it (ASYNC-4's limit), and `DeadlineExceededException` only where the call deadline ended an uninterruptible `execute` first (SD-29); another cancel leaves the flag clear | PIPE-59, ASYNC-4 | the driver does not restore the flag; separately, it restores the flag after any cancel; separately, a region's end on an interrupted thread does not cancel the call |
 | No hook runs under the region table's lock | CALL-7 | run the hooks before releasing it |
 | Every fork and bound call of a cancelled call or a returned owner is cancelled, refused or already committed when that cancel returns | CALL-7, CALL-12, TRUST-8 | register a fork without checking its owner; separately, without checking whether the call was cancelled; separately, register no nested pipeline's call |
 | Engine code runs on a transport's or the scheduler's thread only in an executor-rejection unwind | PIPE-58 | resume on the completing thread, not through the driver |
