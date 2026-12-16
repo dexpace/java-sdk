@@ -261,7 +261,7 @@ base: 94.96 % (`./gradlew koverXmlReport`, LINE counter of the root report).
 | M17 | OkHttp 5.0.0's `RetryAndFollowUpInterceptor.followUpRequest` hands every 407 on a route through an HTTP proxy to `proxyAuthenticator`, an origin's 407 inside an HTTPS tunnel included. At `a204323` on JDK 11.0.33 and 21.0.13, `OkHttpTransport.builder().proxy(ProxyOptions(HTTP, …, "proxy-user", "proxy-password"))` through a `mockwebserver3` proxy whose origin answers 407 inside the TLS tunnel: the origin's second request carried `Proxy-Authorization: Basic` with the proxy credentials. An authenticator answering only a 407 to a `CONNECT` or on a route with `requiresTunnel()` false sent them on the `CONNECT` alone and returned the origin's 407. The JDK transport's `ProxyAuthenticator` put none on the origin's re-sent request | §B.15 |
 | M18 | A JDK client's `authenticator()`, JDK 11.0.33 and 21.0.13: one answering every request, given a host's 401 with `WWW-Authenticate: Basic`, makes the client re-send to that host with `Authorization: Basic` and return the 200 (the SDK sees one exchange); one answering only `RequestorType.PROXY` makes the same 401 fail with `IOException: No credentials provided` (a `NetworkException` at `a204323`). On 21.0.13 a client with any authenticator, the managed `JdkHttpTransport.builder().proxy(…)` with proxy credentials included, sends no `Authorization` header although the request carries one (11.0.33 sends it) | §B.16 |
 | M19 | `UrlRedactor` at `a204323` (JDK 8u514 and 21.0.13) returns the planted secret for `redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` (#230), `…?api-version=1;sig=S3CR3T` (#313) and `redactUrlValue("wss://u:S3CR3T@h/x")` (#515); a bare `?S3CR3T` and `#S3CR3T` are kept, as OBS-12 and OBS-13 have it | §B.17 |
-| M20 | With escape analysis off, C2's string-concatenation optimisation still removes allocations, so the count moves with what C2 has compiled when measurement starts: at `a204323`, redirect + retry measured 624 B after 3 × 1 s of warm-up and 627 B and 652 B in two runs after 1 × 200 ms (JDK 21.0.13). With `-XX:-OptimizeStringConcat` added it measured 680 B (JDK 11.0.33: 672 B) after either warm-up, the other base scenarios as M14, and 15 benchmarks (§B.11's base scenarios and budgeted prototype, and §B.18's six prototypes) agreed within 0.01 B between 1 × 200 ms of warm-up with 2 × 200 ms of measurement and 3 × 1 s of each, which took 15.7 s and 96.7 s for the 15 on one launcher | §B.18 |
+| M20 | With escape analysis off, C2's string-concatenation optimisation still removes allocations, so the count moves with what C2 has compiled when measurement starts: at `a204323`, redirect + retry measured 624 B after 3 × 1 s of warm-up and 627 B and 652 B in two runs after 1 × 200 ms (JDK 21.0.13). With `-XX:-OptimizeStringConcat` added it measured 680 B (JDK 11.0.33: 672 B) after either warm-up, the other base scenarios as M14, a `Response` built per call 296 B (JDK 11.0.33: 272 B), and 15 benchmarks (§B.11's base scenarios and budgeted prototype, and §B.18's six prototypes) agreed within 0.01 B between 1 × 200 ms of warm-up with 2 × 200 ms of measurement and 3 × 1 s of each, which took 15.7 s and 96.7 s for the 15 on one launcher | §B.18 |
 | M21 | Under M20's flags (JDK 11.0.33 and 21.0.13 alike), §6.2.3's budgeted prototype with a `Call` holding every field §5.2 names and a transport stage that calls `checkBeforeSend`, reads `remaining()` and registers one `onAbort` hook, as both reference transports do per attempt: the hook held in one field, one hook 168 B (as with no hook registered) and redirect + retry 280 B; held in a list created at the first hook, 248 B and 360 B; the delivered response rebuilt around a wrapping body that carries the abort handle, 600 B (568 B on JDK 11) for one hook. An exact count by class (JDK 21.0.13, Epsilon GC, class histograms 1,000,000 calls apart) gave the one-hook call as `Call` 96 B, the shell's continuation 40 B, the sync driver 16 B and the coroutine start's wrapper 16 B, summing to JMH's 168 B; JMH's JFR profiler put 140 B of it on the continuation and 17 B on the `Call` | §B.18 |
 
 ### 2.5 Consumer × mechanism matrix
@@ -419,12 +419,12 @@ and `async` in S4; `redirectRetry`, `standard`, `apiKey`, `logHeaders`, `transpo
 and in the new API it calls `TransportFailures.checkBeforeSend(call)`, reads `call.remaining()` once and registers one
 pre-built `onAbort` hook, as both reference transports do per attempt, so the gate prices what a real transport makes
 the engine allocate: a hook stored in a list rather than a field, or an abort handle attached by wrapping the body,
-puts `oneHook` 40 B and 392 B over its limit (M21). A transport that builds its `Response` per call puts its
-own JIT-dependent bytes into every scenario: one such build measured 200 B and 240 B in two benchmark classes on JDK
-11 (M7, M14). With `slf4j-nop` on the run's classpath (SD-8) every logger is off, so `logHeaders` prices the Logging
-stage with the backend's level off (today's step redacts the URL and builds span attributes before it asks the level,
-`DefaultInstrumentationStep.kt:77-81` at `a204323`), not the lines an enabled backend receives, which no scenario
-reaches. Scenario map:
+puts `oneHook` 40 B and 392 B over its limit (M21). A transport that builds its `Response` per call adds its own
+bytes to every scenario: 296 B under SD-8's flags (M20), and with escape analysis on 200 B and 240 B in two benchmark
+classes on JDK 11 (M7, M14). With `slf4j-nop` on the run's classpath (SD-8) every logger is off, so `logHeaders` prices
+the Logging stage with the backend's level off (today's step redacts the URL and builds span attributes before it asks
+the level, `DefaultInstrumentationStep.kt:77-81` at `a204323`), not the lines an enabled backend receives, which no
+scenario reaches. Scenario map:
 
 | Id | Today (`a204323`) | New | Gated against |
 |---|---|---|---|
@@ -955,7 +955,13 @@ caller on `Call.NONE`, as fast path 1 sends, has no `onAbort` to do it), and thr
 JDK 11 leaves an exchange whose response no code can reach or close, M3). `call.onAbort` cancels the native future
 only when `Runtime.version().feature() >= 16` (the release #243 names; measured on 11 and 21 only); on every JDK an
 abandoned stage gets a `whenComplete` that closes a response arriving later, which on JDK 11–15 is the only release
-(#243). The class KDoc's claim that `cancel(true)`
+(#243). Once headers have arrived, the native future is complete and cancelling it does nothing on any JDK, so for the
+delivered body the transport registers a second `onAbort` hook on the attempt, as it adapts the response, that closes
+the JDK body `InputStream` (beneath the SDK's single-threaded buffer, and closable from another thread): that hook is
+the delivered response's abort handle (SD-27, SD-83). Probed on JDK 11.0.33 and 21.0.13, a read blocked on a stalled
+body 300 ms after headers kept waiting for the server's next byte (4,989 and 4,990 ms) when another thread called
+`cancel(true)` on the completed `sendAsync` future (which returned `false`), and failed with `IOException: closed` at
+306 and 304 ms when that thread closed the body stream. The class KDoc's claim that `cancel(true)`
 aborts the exchange "in JDK 11+" is corrected, and so are #397's two other stale comments (`ProxyAuthenticator` called
 "process-scoped" where it is per client, and `ResponseAdapter`'s `sendAsync().thenApply` path, now the bridge), so
 #397 closes whole. The order matters on JDK 11–15: a native future cancelled first
@@ -1681,16 +1687,19 @@ chunk here; the stream's monitor is never held across a park, so nothing pins (�
 `SseStream`, `Flow` and `Flux` are built on the reader. Closing from another thread (#260): `SseStream.close()`, a
 `Flow` collection's cancellation and a `Flux` dispose can arrive while the reading thread is inside a read of the body's
 single-threaded buffer (IO-37), which a concurrent `close()` corrupts (#260's segment double-recycle). So a close from a
-thread that is not reading marks the stream closed and fires the delivered response's abort handle (SD-27: the
-transport's native abort, OkHttp's `okCall.cancel()`, the JDK's native cancel on 16+), which fails a read blocked on the
+thread that is not reading marks the stream closed and fires the delivered response's abort handle (SD-27: OkHttp's
+`okCall.cancel()`; the JDK transport's close of the JDK body stream beneath the buffer, on every JDK, since the native
+future is complete once headers arrive and cancelling it then frees no read, SD-32), which fails a read blocked on the
 socket; the body is released by the reading thread when its read returns, or at once by the closer when no read is in
 progress, one atomic state deciding which. #260 joins §1.3's constraint issues with a stress test (cancel during reads
 of an already-buffered fast stream, 20 runs: no exception but the cancellation's, no corrupted event), written as an
-`HttpTransportContract` case (§10.3) so it runs on both transports and, through the JDK subclass, in
-`sdk-transport-jdkhttp`'s `testOnJdk21`, the one task that runs that transport on a JDK whose close fires the native
-cancel; a test of its own in the transport module would run on JDK 11 only, since that task is filtered to the
-contract subclass. A line or an event has no size cap, as at base (SSE-19's MAY): a server that never ends a line grows
-the parser's line buffer without bound, which the parser's KDoc and the PR body state. *Evidence:* #549, SSE-39, #260.
+`HttpTransportContract` case (§10.3) so it runs on both transports, on JDK 11 and, through
+`sdk-transport-jdkhttp`'s `testOnJdk21`, on JDK 21; beside it, a case whose server stalls the body after the first
+event, the stream closed from another thread 300 ms into the blocked read: the read ends with the cancellation well
+before the server's next write, on both transports and both JDKs (the plant "the JDK abort handle cancels the native
+future" leaves the read blocked until the server writes). A line or an event has no size cap, as at base (SSE-19's
+MAY): a server that never ends a line grows the parser's line buffer without bound, which the parser's KDoc and the PR
+body state. *Evidence:* #549, SSE-39, #260; SD-32's probe of a delivered JDK body.
 
 **SD-84 — Paginators on `Sender`.** `Paginator(sender, initialRequest, strategy, maxPages, options)`;
 `AsyncPaginator(sender, initialRequest, strategy, maxPages, options, executor = null)`, whose walk uses `executor ?:
@@ -2488,7 +2497,7 @@ but through `UrlRedactor` (XCUT-19 amended, SD-29).
 |---|---|---|
 | Members | `execute` | `execute`, `executeAsync`, both over `sendAsync` |
 | Time to headers | `okio.AsyncTimeout` per attempt, exited at headers | `HttpRequest.timeout(min(remaining, responseTimeout))`, ≥ 1 ms |
-| Abort | `call.onAbort { okCall.cancel() }` | `call.onAbort { if (JDK ≥ 16) inFlight.cancel(true) }`; `execute`'s wait ends on the engine's interrupt; on every JDK an abandoned stage closes a late response on arrival |
+| Abort | `call.onAbort { okCall.cancel() }` | `call.onAbort { if (JDK ≥ 16) inFlight.cancel(true) }`; `execute`'s wait ends on the engine's interrupt; on every JDK an abandoned stage closes a late response on arrival; once headers arrive, a second hook closes the JDK body stream (the delivered response's abort handle, SD-32) |
 | Classification | `TransportFailures.classify`, watchdog fire on an un-expired call → retryable `NetworkException` | same; bridge takes `call` |
 | BYO client | derived with redirects, connection retries and the origin `authenticator` off; its `proxyAuthenticator` wrapped to answer only the proxy's 407 | rejected when it follows redirects; its `authenticator()` kept and documented (answer only `PROXY`; M18's behaviours) |
 | URL failures | OkHttp's own (they quote a host or a port at most) | `IllegalArgumentException` with the reason, index and redacted URL, no native cause (SD-29) |
@@ -3631,7 +3640,8 @@ shuts its server down before the transport is closed, and teardown's `close()` i
 | A body-less POST, PUT and PATCH (TRANSPORT-26, SD-105) | each recorded request carries an empty body and `Content-Length: 0` |
 | A request with an explicit `Content-Type` and a body of another media type (TRANSPORT-10, SD-105) | the recorded `Content-Type` is the explicit one |
 | `ProxyOptions` naming server P as the proxy and the test server's host as a non-proxy host (SD-105, #392) | a request to the test server reaches it directly and P records none; a request to an unresolvable `.example` host reaches P in absolute form. Neither transport's selector has a test of its own at `a204323` (`git grep -n NonProxyHostSelector -- '*/src/test/**'` prints nothing) |
-| An SSE response the server writes at once and in full; a second thread closes its `SseStream` while the reading thread is inside a read; 20 runs (#260, SD-83) | the reader ends with no exception but the close's, no event is corrupted, the response is closed exactly once. On the JDK transport this case also runs in `testOnJdk21`, the only task where its close fires the native cancel (JDK 16+) |
+| An SSE response the server writes at once and in full; a second thread closes its `SseStream` while the reading thread is inside a read; 20 runs (#260, SD-83) | the reader ends with no exception but the close's, no event is corrupted, the response is closed exactly once. On the JDK transport this case also runs in `testOnJdk21`; its close fires the same abort handle on every JDK (SD-32: the body stream's close) |
+| The body stalled after the first SSE event; a second thread closes the `SseStream` 300 ms into the blocked read (SD-83, SD-32) | the read ends with the cancellation well before the server's next write, the response closed once; the plant "the JDK abort handle cancels the native future" leaves it blocked until the server writes |
 
 ### 10.4 No thread held (NFR-19)
 
@@ -4455,10 +4465,11 @@ holding the fields §5.2 names (flags through an `AtomicIntegerFieldUpdater`) an
 flags and the deadline, reads `remaining()` and registers one pre-built `onAbort` hook per attempt, the hook stored in
 one field (one hook, and redirect + retry), in a list created at the first hook (the same two), or not registered (one
 hook); and the field variant with the delivered `Response` rebuilt around a wrapping body that holds the `Call`, over a
-transport returning a pre-built `Response` with a pre-built body (one hook): M21. Exact attribution: each prototype's call run 20,000 times, then 1,000,000 times between two
-`GC.class_histogram -all` taken through the `DiagnosticCommand` MBean, under `-XX:+UnlockExperimentalVMOptions
--XX:+UseEpsilonGC -Xmx6g` and M20's flags, the difference divided by the calls; and the one-hook prototype under JMH's
-`-prof jfr`, its `jdk.ObjectAllocationSample` weights summed by class: M21.
+transport returning a pre-built `Response` with a pre-built body (one hook): M21. Exact attribution: each prototype's
+call run 20,000 times, then 1,000,000 times between two `GC.class_histogram -all` taken through the `DiagnosticCommand`
+MBean, under `-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC -Xmx6g` and M20's flags, the difference divided by the
+calls; and the one-hook prototype under JMH's `-prof jfr`, its `jdk.ObjectAllocationSample` weights summed by class:
+M21.
 
 **B.19 Reproductions and test seams at `a204323`.** In a clone of `a204323`, scratch test classes in `sdk-core`'s and
 `sdk-transport-okhttp`'s test source sets, run with `./gradlew --offline :<module>:test --tests '<FQCN>' --rerun` on
