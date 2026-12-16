@@ -557,15 +557,19 @@ if it is refused, the row stays as at `a204323`.
 
 ### 2.9 §11 Authentication
 
+AUTH-1…7 are amended under either answer to SD-60: they govern the Auth slot's selection, which SD-56 decides
+and which reads `SecurityRequirement` either way; SD-60 decides only whether the descriptor ladder's types, unwired at
+`a204323`, are deleted.
+
 | ID | Verdict | Design | Text, reason or new location |
 |---|---|---|---|
-| AUTH-1 | amend | SD-56, SD-60 (waits on SD-60) | **AUTH-1** (**MUST**): A security scheme MUST be identified by name — the scheme name the API description declares, which an authenticator reports as its own — not drawn from a closed set; anonymous access is the empty alternative (AUTH-3), not a scheme. |
-| AUTH-2 | amend | SD-56, SD-60 (waits on SD-60) | **AUTH-2** (**MUST**): a security requirement MUST be an ordered list of alternatives (any one suffices), each mapping scheme names to the scopes that scheme needs (all of them required), and MUST be immutable — collections given to it are copied and the lists and maps it returns are unmodifiable — with value equality over its alternatives. |
-| AUTH-3 | amend | SD-56, SD-60 (waits on SD-60) | **AUTH-3** (**MUST**): an empty alternative MUST mean anonymous: it is always selectable and selects no authenticator; the canonical anonymous requirement holds only the empty alternative. |
-| AUTH-4 | amend | SD-16, SD-56 (waits on SD-60) | **AUTH-4** (**MUST**): The effective requirement of a call MUST be its merged `security` option (PIPE-48) when present, else the Auth plugin's default requirement, else anonymous; a present requirement that the registered authenticators cannot satisfy MUST fail and never fall through to a less specific one, because the caller asked for it explicitly. |
-| AUTH-5 | amend | SD-56 (waits on SD-60) | **AUTH-5** (**MUST**): within the effective requirement, selection MUST pick the first alternative, in list order, all of whose schemes have a registered authenticator, without inspecting any credential; the scopes it maps reach each authenticator it selects. |
-| AUTH-6 | amend | SD-22, SD-56 (waits on SD-60) | **AUTH-6** (**MUST**): when no alternative is selectable, the call MUST fail with an illegal-state error before anything is sent, naming the required alternatives in order and the registered schemes. |
-| AUTH-7 | amend | SD-56 (waits on SD-60) | **AUTH-7** (**MUST**): selection MUST be a deterministic, stateless function of the requirement and the registered schemes, safe to evaluate concurrently. |
+| AUTH-1 | amend | SD-56, SD-60 | **AUTH-1** (**MUST**): A security scheme MUST be identified by name — the scheme name the API description declares, which an authenticator reports as its own — not drawn from a closed set; anonymous access is the empty alternative (AUTH-3), not a scheme. |
+| AUTH-2 | amend | SD-56, SD-60 | **AUTH-2** (**MUST**): a security requirement MUST be an ordered list of alternatives (any one suffices), each mapping scheme names to the scopes that scheme needs (all of them required), and MUST be immutable — collections given to it are copied and the lists and maps it returns are unmodifiable — with value equality over its alternatives. |
+| AUTH-3 | amend | SD-56, SD-60 | **AUTH-3** (**MUST**): an empty alternative MUST mean anonymous: it is always selectable and selects no authenticator; the canonical anonymous requirement holds only the empty alternative. |
+| AUTH-4 | amend | SD-16, SD-56 | **AUTH-4** (**MUST**): The effective requirement of a call MUST be its merged `security` option (PIPE-48) when present, else the Auth plugin's default requirement, else anonymous; a present requirement that the registered authenticators cannot satisfy MUST fail and never fall through to a less specific one, because the caller asked for it explicitly. |
+| AUTH-5 | amend | SD-56 | **AUTH-5** (**MUST**): within the effective requirement, selection MUST pick the first alternative, in list order, all of whose schemes have a registered authenticator, without inspecting any credential; the scopes it maps reach each authenticator it selects. |
+| AUTH-6 | amend | SD-22, SD-56 | **AUTH-6** (**MUST**): when no alternative is selectable, the call MUST fail with an illegal-state error before anything is sent, naming the required alternatives in order and the registered schemes. |
+| AUTH-7 | amend | SD-56 | **AUTH-7** (**MUST**): selection MUST be a deterministic, stateless function of the requirement and the registered schemes, safe to evaluate concurrently. |
 | AUTH-8 | amend | SD-57, SD-61 | **AUTH-8** (**MUST**): Every credential type MUST redact its secret in any string or diagnostic representation without mutating or corrupting the real fields, and MAY leave non-secret fields visible; the bearer token MUST keep value-based equality over its real token and expiry (the redacted string form does not affect it). *Reference note: 401 eviction matches the stamped header value (AUTH-36), not credential equality.* |
 | AUTH-9 | amend | SD-57, SD-61 | **AUTH-9** (**MUST**): credential construction MUST validate secret and identity fields as non-blank and reject blanks: the bearer token's value, and the API-key authenticator's name and key. |
 | AUTH-10 | keep | SD-57 | `BearerToken` expiry is unchanged. |
@@ -962,8 +966,9 @@ Rows are in the order they land in the spec, under the section of §1.1.
 ### 4.1 Between the spec and the design, and inside the spec
 
 Each row is a place where a requirement at `a204323` and the design (or two requirements) cannot both hold, with the
-amendment that resolves it. Rows 1–7 are the design's Appendix A.3; rows 11, 12, 22, 23 and 24 are #338's rows in the
-sections this redesign rewrites, which the PR decides (#338 keeps its other rows); row 26 is the design's own finding
+amendment that resolves it. Rows 1–7 are the design's Appendix A.3; rows 11, 12, 23 and 24 are #338's rows the PR
+decides, with OBS-32's unit (§2.12), and row 22 the #338 row it amends while keeping the divergence that row records, so
+#338 keeps it and its other rows (design SD-89); row 26 is the design's own finding
 (SD-55), and the rest were found while writing this ledger.
 
 | # | Requirements | At `a204323` | The design | Resolved by |
