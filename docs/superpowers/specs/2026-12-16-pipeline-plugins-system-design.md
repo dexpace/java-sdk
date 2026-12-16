@@ -4767,7 +4767,12 @@ was `OkHttpTransport.builder().proxy(ProxyOptions(HTTP, <server>, [], "proxy-use
 `javax.net.ssl.trustStore`; the request `GET https://localhost:4443/after-redirect`. Recorded: the `CONNECT` and both
 in-tunnel requests with their `Proxy-Authorization` (M17). Then a BYO `OkHttpClient` whose `proxyAuthenticator` returns
 `null` unless `response.request.method` is `CONNECT` or `route.requiresTunnel()` is false, otherwise the managed
-lambda's logic: two recorded requests, the 407 returned.
+lambda's logic: two recorded requests, the 407 returned. Re-run on JDK 17.0.21 alike. The JVMs ran with
+`jdk.http.auth.tunneling.disabledSchemes` cleared; the JDK's handling was re-run with its default (`Basic`) over a BYO
+`java.net.http.HttpClient` with `ProxySelector.of(<server>)` and an `Authenticator` recording each request's requestor
+type, host and port, on JDK 11.0.33, 17.0.21 and 21.0.13 alike. Then, with no proxy credentials configured, a request
+carrying `Proxy-Authorization: Basic …` of its own through the same proxy, over the managed and a BYO client of each
+transport, under both settings of that property (M17).
 
 **B.16 A JDK client's `authenticator()`.** `JdkHttpTransport.create` over `java.net.http.HttpClient`s with
 `followRedirects(NEVER)` and `NO_PROXY`: one whose `Authenticator` answers every request (recording its requestor type,
