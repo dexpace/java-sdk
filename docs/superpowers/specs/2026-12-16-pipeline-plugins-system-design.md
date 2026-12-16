@@ -505,7 +505,8 @@ M8, M14, M20.
 runs 1,000,000 times under the gate's flags and Epsilon GC (`-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC`,
 nothing collected), and two class histograms (`GC.class_histogram -all`) taken before and after give each class's
 objects and bytes per call, which sum to the gate's value. JMH's JFR profiler is not the tool: its allocation samples
-are weighted by TLAB, and on a 168 B call they put 140 B on a 40 B continuation and 17 B on the 96 B `Call` (M21). When
+are throttled, each weighted with all the thread allocated since the previous one, and on a 168 B call they put 140 B
+on a 40 B continuation and 17 B on the 96 B `Call` (M21). When
 the continuation classes' bytes per call exceed the scenario's excess by at least the shell frame's bytes (a state
 machine keeps one object), the engine's hot path (`runCall` and the stages, §6.2) is rewritten as one explicitly
 allocated state object per call, a `when`-dispatched loop over the plan's stage array, still one implementation for
@@ -4272,11 +4273,11 @@ warnings of their try-with-resources probes. Kotlin callers convert lambdas to b
 'invariant' position"; Java's `ServerSentEvents.readServerSentEvents(source)` fails "cannot find symbol" while the
 dump keeps the line as `public static final synthetic fun`; a Kotlin file importing both adapters' `serverSentEvents`
 compiles with one import aliased; `val n: Int = call.context.restore().use { 42 }` compiles. A probe module on
-toolchain 8 with a `testImplementation` dependency on a module on toolchain 11 fails dependency resolution ("Dependency resolution is
-looking for a library compatible with JVM runtime version 8, but 'project :m11' is only compatible with JVM runtime
-version 11 or newer"), which places SD-76's and §10.2's subclasses; and binary-compatibility-validator 0.16.3 fails
-configuring the root project while `ignoredProjects` names a project not yet included ("Cannot find excluded project
-kit in all projects", SD-4). At `a204323`, `HttpRetryOptions` with
+toolchain 8 with a `testImplementation` dependency on a module on toolchain 11 fails dependency resolution
+("Dependency resolution is looking for a library compatible with JVM runtime version 8, but 'project :m11' is only
+compatible with JVM runtime version 11 or newer"), which places SD-76's and §10.2's subclasses; and
+binary-compatibility-validator 0.16.3 fails configuring the root project while `ignoredProjects` names a project not
+yet included ("Cannot find excluded project kit in all projects", SD-4). At `a204323`, `HttpRetryOptions` with
 `fixedDelay(-5 ms)` under `DefaultRetryStep` and a transport answering 503 then 200 returned the 200 after two sends,
 while `baseDelay(-5 ms)` and `maxDelay(-5 ms)` threw `IllegalArgumentException` ("initialDelay must be non-negative",
 "maxDelay must be non-negative") from `RetrySettings` (SD-54, §8.3).
