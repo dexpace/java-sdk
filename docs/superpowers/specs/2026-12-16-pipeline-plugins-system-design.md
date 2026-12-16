@@ -664,7 +664,8 @@ headers by `remaining()` (SD-29); before every transport send the engine checks 
 deadlines as `long` nanoseconds rather than through `remaining()`'s `Duration` (§6.2.3), so no request reaches the wire
 after one has passed; a suspended point is woken at the earliest deadline in force by the sync driver's timed park, or
 in async mode by the scheduler, and without a scheduler an awaited non-transport stage with a deadline is awaited
-blocking on the engine thread; waits are bounded as SD-50 says; Retry gives up per SD-55, judged against the call
+blocking on the engine thread, inside a blocking region, so a cancel's interrupt ends that wait too (SD-27); waits are
+bounded as SD-50 says; Retry gives up per SD-55, judged against the call
 deadline alone. Whichever bound fires, the exception names the deadline that passed: the call deadline →
 `DeadlineExceededException`; the attempt deadline with call time left → a retryable `NetworkException` (SD-22). A
 call bound to another (a nested pipeline under `asTransport()`, SD-45; a side call through `call.send`, SD-52; a token
@@ -785,30 +786,30 @@ call deadline) runs, in order: set the flags (an abort by the call deadline reco
 `isCancelled` false, so SD-29's classification yields `DeadlineExceededException`, not `InterruptedIOException`); fire
 `onAbort` hooks; interrupt each thread currently inside a registered
 blocking region of this call; resume the call's suspended leaf, if any (SD-25 (6)), with cancellation. Blocking regions
-(transport `execute`, blocking interceptors and authenticators, waits, forks) take a lock only once one is needed: the
-call keeps the one thread in its regions in one field, which that thread sets from empty when it enters its first
-region and clears when it leaves its outermost one, each by compare-and-set, its nesting depth its own, as `FutureTask`
+(transport `execute`, blocking interceptors and authenticators, waits, forks, SD-21's blocking await of a stage) take
+a lock only once one is needed: the call keeps the one thread in its regions in one field, which that thread sets from
+empty when it enters its first region and clears when it leaves its outermost one, each by compare-and-set, its nesting depth its own, as `FutureTask`
 keeps its runner. The first cancel, fork or bound side call, or the first region a second thread enters, replaces that
 field by compare-and-set with a region table (the threads with their depths, and a `ReentrantLock`), and from then on
-every entry and exit takes that lock: a thread whose exit compare-and-set fails leaves under the lock, so it leaves either before the cancel's
-snapshot (and is not interrupted) or after the cancel's interrupt (and clears it), and a thread entering a region of a
-cancelled call finds the flags set under the lock and throws `InterruptedIOException` without blocking. A call that is
-never cancelled and keeps to one thread allocates no table (§6.2.3: a lock and a region list per call were part of the
-per-call objects that put the engine as first described over budget, M14). In 100,000 barrier-aligned races of an exit
-against a cancel per JDK, no interrupt reached a thread after it left its region, whether the cancel took the table's
-lock before or after publishing it (§B.12). The sync park is not a region (SD-26), and a nested driver's park
-inside `Chain.proceed` lies within its interceptor's region. Regions on one thread nest (an interceptor's region holds
-the transport's region of its `proceed`): the cancel interrupts a thread once, and the thread clears its flag when it
-leaves its outermost region of the call, and only if this call's cancel delivered that interrupt, so no stale
-interrupt reaches the next task of a pooled thread (ASYNC-4) while the interceptor still sees it. Delivered means that
-the cancel, under the table's lock, found the thread's flag clear and set it: counting every `interrupt()` call as
-delivered clears, at the region's exit, a flag the thread already had (the caller's own on a direct executor, #259's
-defect), which §B.12's probe lost in 1,000 of 1,000 races. A cancel that a
-thread's own interrupt triggered (a sync caller's, seen by its driver or a transport) delivers no interrupt to that
-thread, so leaving its regions does not clear the caller's flag (PIPE-59); otherwise a sync caller interrupted inside
-an interceptor's `proceed` would end with its flag cleared by the interceptor's region. The cancel sets the flags
-before it takes the table's lock; under the lock it only snapshots the regions and calls `Thread.interrupt()`; it runs
-the hooks and resumes the leaf after releasing it, so no user code runs under the lock.
+every entry and exit takes that lock: a thread whose exit compare-and-set fails leaves under the lock, so it leaves
+either before the cancel's snapshot (and is not interrupted) or after the cancel's interrupt (and clears it), and a
+thread entering a region of a cancelled call finds the flags set under the lock and throws `InterruptedIOException`
+without blocking. A call that is never cancelled and keeps to one thread allocates no table (§6.2.3: a lock and a region
+list per call were part of the per-call objects that put the engine as first described over budget, M14). In 100,000
+barrier-aligned races of an exit against a cancel per JDK, no interrupt reached a thread after it left its region,
+whether the cancel took the table's lock before or after publishing it (§B.12). The sync park is not a region (SD-26),
+and a nested driver's park inside `Chain.proceed` lies within its interceptor's region. Regions on one thread nest (an
+interceptor's region holds the transport's region of its `proceed`): the cancel interrupts a thread once, and the thread
+clears its flag when it leaves its outermost region of the call, and only if this call's cancel delivered that
+interrupt, so no stale interrupt reaches the next task of a pooled thread (ASYNC-4) while the interceptor still sees it.
+Delivered means that the cancel, under the table's lock, found the thread's flag clear and set it: counting every
+`interrupt()` call as delivered clears, at the region's exit, a flag the thread already had (the caller's own on a
+direct executor, #259's defect), which §B.12's probe lost in 1,000 of 1,000 races. A cancel that a thread's own
+interrupt triggered (a sync caller's, seen by its driver or a transport) delivers no interrupt to that thread, so
+leaving its regions does not clear the caller's flag (PIPE-59); otherwise a sync caller interrupted inside an
+interceptor's `proceed` would end with its flag cleared by the interceptor's region. The cancel sets the flags before it
+takes the table's lock; under the lock it only snapshots the regions and calls `Thread.interrupt()`; it runs the hooks
+and resumes the leaf after releasing it, so no user code runs under the lock.
 `onAbort` hooks belong to the attempt that registered them: they fire when the call is cancelled or a leaf of that
 attempt loses to its deadline (an attempt abort leaves the call running, so Retry can re-send), each at most once, on
 the thread that aborts (the caller's, the scheduler's or a timer's: hooks must not block, and they are the one
@@ -832,8 +833,9 @@ added only while the call is neither cancelled nor ended, checked under that loc
 cancelled before it sends (`fork` throws, SD-51), so a side call or fork started as its parent is cancelled, or as its
 owner returns, is never missed by the cascade. An external completion of the returned future aborts the call when it
 takes effect before the engine has completed the future: `cancel(true)`, `cancel(false)`, `complete`,
-`completeExceptionally`, `obtrude*`, `orTimeout`. The engine delivers its result with one `complete`; when that loses to an external completion, the engine
-closes the response it could not deliver (ASYNC-5 kept: whoever loses the race closes). Once the engine has delivered
+`completeExceptionally`, `obtrude*`, `orTimeout`. The engine delivers its result with one `complete`; when that loses
+to an external completion, the engine closes the response it could not deliver (ASYNC-5 kept: whoever loses the race
+closes). Once the engine has delivered
 its result or failed, `Call.cancel` does nothing: cancelling, completing or `obtrude*` on a delivered future, or a
 deadline timer that fires late, never fires `onAbort` on the native call whose body the caller may still be reading and
 never closes the delivered response (ASYNC-20). Delivery and abort are decided on the call's flags word: the engine sets
@@ -2026,10 +2028,10 @@ ends within the 1 s keep-alive (bounded by the failsafe) after the last read, on
 transport neither of which is closed, that a stalled body read after `close()` still ends in the timeout, not in
 `RejectedExecutionException`, and that a watchdog thread a read starts on a thread with a sentinel context class loader
 holds the transport's loader instead (#487); and an `IdleTimeoutInputStream` test over a stub stream, with the
-executor injected: `read` returning on a barrier the armed task also waits on (1,000 races per run, 10 runs) gives data with the stream
-open or the timeout, never `IOException: closed` on that read or the next, and read N's task, started and held until
-read N + 1 is armed, does not close the stream before read N + 1's own deadline (the plant "check an armed flag only"
-fails it). *Slice:* S5. *Evidence:* #221, #458; the probes.
+executor injected: `read` returning on a barrier the armed task also waits on (1,000 races per run, 10 runs) gives
+data with the stream open or the timeout, never `IOException: closed` on that read or the next, and read N's task,
+started and held until read N + 1 is armed, does not close the stream before read N + 1's own deadline (the plant
+"check an armed flag only" fails it). *Slice:* S5. *Evidence:* #221, #458; the probes.
 
 **SD-105 — Transport rules written once (#455's remainder, #390, #392).** The internal tier (SD-99) gains
 `OutboundHeaderPolicy` — the restricted names as a constructor parameter (the JDK client also rejects `Connection`,
@@ -4442,13 +4444,13 @@ call that ends without suspending; cancellation, events and deadlines add no obj
 **B.12 The per-call state under concurrent cancellation, and the body watchdog.** A Kotlin file compiled with the B.1
 compiler (`-jvm-target 1.8`) models §6.2.3's per-call state and races each transition against a cancel: two threads
 released by a `CyclicBarrier`, each spinning a random number of iterations below 400, 100,000 rounds per model, run on
-JDK 8u514, 11.0.33 and 21.0.13 (4 cores). (A) A thread enters a region by compare-and-set on the owner field and leaves it
-while a cancel publishes a region table with a `ReentrantLock` and, under it, snapshots the table's threads and
+JDK 8u514, 11.0.33 and 21.0.13 (4 cores). (A) A thread enters a region by compare-and-set on the owner field and leaves
+it while a cancel publishes a region table with a `ReentrantLock` and, under it, snapshots the table's threads and
 interrupts them; the leaving thread, its compare-and-set failed, leaves under the lock and clears only what the cancel
 recorded. Interrupts found on the thread after it left: 0 on each JDK, with the table published holding its lock and
-with the lock taken after publishing (a `Thread.yield()` between the two). (A2) The thread's flag set before it
-enters: counting every `interrupt()` call as delivered lost that flag in 1,000 of 1,000 rounds on each JDK; counting
-only a flag found clear and set, in none. (B) A leaf records itself in the call while a cancel sets the flags and
+with the lock taken after publishing (a `Thread.yield()` between the two). (A2) The thread's flag set before it enters:
+counting every `interrupt()` call as delivered lost that flag in 1,000 of 1,000 rounds on each JDK; counting only a flag
+found clear and set, in none. (B) A leaf records itself in the call while a cancel sets the flags and
 resumes the leaf it reads; the stage never completes: without a re-read of the flags after recording, 99,250, 97,997
 and 97,964 leaves stayed suspended; with it, none. (C) An `onAbort` registration against a cancel firing the hooks: a
 list allocated on the first hook beside an aborted flag left the hook unrun 42, 39 and 30 times; one field swapped by
