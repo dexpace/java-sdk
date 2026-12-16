@@ -788,9 +788,9 @@ blocking region of this call; resume the call's suspended leaf, if any (SD-25 (6
 (transport `execute`, blocking interceptors and authenticators, waits, forks) take a lock only once one is needed: the
 call keeps the one thread in its regions in one field, which that thread sets from empty when it enters its first
 region and clears when it leaves its outermost one, each by compare-and-set, its nesting depth its own, as `FutureTask`
-keeps its runner. The first cancel, or the first region a second thread enters, replaces that field by compare-and-set
-with a region table (the threads with their depths, and a `ReentrantLock`), and from then on every entry and exit takes
-that lock: a thread whose exit compare-and-set fails leaves under the lock, so it leaves either before the cancel's
+keeps its runner. The first cancel, fork or bound side call, or the first region a second thread enters, replaces that
+field by compare-and-set with a region table (the threads with their depths, and a `ReentrantLock`), and from then on
+every entry and exit takes that lock: a thread whose exit compare-and-set fails leaves under the lock, so it leaves either before the cancel's
 snapshot (and is not interrupted) or after the cancel's interrupt (and clears it), and a thread entering a region of a
 cancelled call finds the flags set under the lock and throws `InterruptedIOException` without blocking. A call that is
 never cancelled and keeps to one thread allocates no table (§6.2.3: a lock and a region list per call were part of the
@@ -831,8 +831,8 @@ first of them creates it), and are removed when those end, so a long call making
 added only while the call is neither cancelled nor ended, checked under that lock, and otherwise the side call is
 cancelled before it sends (`fork` throws, SD-51), so a side call or fork started as its parent is cancelled, or as its
 owner returns, is never missed by the cascade. An external completion of the returned future aborts the call when it
-takes effect before the engine has completed the future: `cancel(true)`, `cancel(false)`, `complete`, `completeExceptionally`, `obtrude*`,
-`orTimeout`. The engine delivers its result with one `complete`; when that loses to an external completion, the engine
+takes effect before the engine has completed the future: `cancel(true)`, `cancel(false)`, `complete`,
+`completeExceptionally`, `obtrude*`, `orTimeout`. The engine delivers its result with one `complete`; when that loses to an external completion, the engine
 closes the response it could not deliver (ASYNC-5 kept: whoever loses the race closes). Once the engine has delivered
 its result or failed, `Call.cancel` does nothing: cancelling, completing or `obtrude*` on a delivered future, or a
 deadline timer that fires late, never fires `onAbort` on the native call whose body the caller may still be reading and
