@@ -66,6 +66,13 @@ Not in the pull request: the design files themselves (SD-96), and anything §1.4
 | #552 §4 folds | #341, #343, #379, #394, #401, #405, #406, #412, #414, #424 | Closed inside the code that rewrites them |
 | Bugs the approved design resolves | #228 (critical), #324; moot #218, #220, #222, #223, #235, #247 | Closed, each with its proving test (§10.5); the six moot ones by keyword, since the diff deletes or replaces the defective code |
 
+Three settled issues close with a shape other than their Direction's, which the PR body says at each `Closes` line
+(`.claude/skills/java-sdk-shipping-prs/references/closing-issues.md#closing-issue-met-at-its-site`): #445's
+`callTimeout` is `timeout` (SD-16); #446's four positions and setter-style pillar options are the two positions `CALL`
+and `ATTEMPT` with runtime-owned slots configured by plugins, so its `PER_HOP` and `PER_ATTEMPT_AUTHENTICATED` have no
+equivalent (approved design §5.1, §6.2); #447's `asHttpClient()` and `from(pipeline)` are `asTransport()` and
+`newBuilder()` (SD-15, SD-35).
+
 Issues the pull request advances without finishing, what each keeps, and what happens to it after merge ("declined"
 means the approved design or a recorded decision rejects the remainder, so the issue is closed by a comment that records
 it; "blocked" means the remainder waits on the open decision or issue named, so the issue stays open):
@@ -104,10 +111,11 @@ the reason a reader of the diff would want (each is named in the PR body):
 | Issue | Why it stays open |
 |---|---|
 | #41 | SD-16 adds no per-phase timeout type: per-phase settings stay on the transport builders, as closed #150 decided |
+| #362 | SD-98 adds only #291's `ArithmeticException` catch to `Configuration.parseDuration`; its simplification is its own |
 | #214 | Takes #463's client-credentials; its adapter now implements `TokenCredential` (SD-57), not the deleted `BearerTokenProvider` |
 | #215 | A challenge-driven Basic/Digest flow is now an `Authenticator.onChallenge`; Digest waits on #464 |
 | #231, #428 | `ProxyOptions` moves to `client` and becomes builder-only (SD-100, SD-101); its credential logging and text are untouched |
-| #260, #304, #308, #309, #422, #423, #465 | The push parser (SD-83) replaces the reader's internals only; `SseStream`, `TypedSseStream` and `ServerSentEvent` keep their surface |
+| #304, #308, #309, #422, #423, #465 | The push parser (SD-83) replaces the reader's internals and `SseStream`'s cross-thread close (#260, a constraint of the second class); `SseStream`, `TypedSseStream` and `ServerSentEvent` keep their surface |
 | #275 | By design under SD-30 and SD-32: the call deadline is an upper bound, and a transport's own timeouts stay independent bounds below it; left for the maintainer to close as such |
 | #298 | SD-106 rewrites `FileRequestBody`'s KDoc and deletes `toByteBuffer`; its constructor's checks are untouched (#297, on its `writeTo`, is in the second class above) |
 | #319, #321, #417 | Pagination strategies and the walk's termination are the pagination engine (#461, #462), beyond taking a `Sender` |
@@ -141,7 +149,7 @@ the terms that find them.
 | Reactor `Context` → thread-local mapping | Needs a key mapping the SDK cannot know (SD-82) | `ReactorAdapters` KDoc |
 | Body-borne secrets added by third-party handlers, and a caller's body re-sent on a method-preserving redirect the caller allowed (REDIR-3/4) | The secret check covers headers, query parameters and userinfo (SD-41); the side pipeline re-sends no body to an untrusted origin (SD-52) | `HttpPipeline.Builder.secretHeader` and `Redirect.Builder.allowedMethods` KDoc |
 | Code a BYO client runs beneath the secret check: OkHttp interceptors, a JDK client's `authenticator()` | The caller's own code, kept; OkHttp's origin `authenticator` is turned off (SD-31) | `OkHttpTransport.create` and `JdkHttpTransport.create` KDoc |
-| `Request`, `Response` and `Headers` `toString` printing header values (#303) | Those classes are not rewritten here; the types this PR adds print no header or query value (SD-57, SD-75) | #303 stays open, PR body |
+| `Request`, `Response` and `Headers` `toString` printing header values (#303) | Those classes are not rewritten here; the types this PR adds print no header or query value (SD-57, SD-75), and `AuthorizationHeader`'s `toString`, which SD-101 writes by hand, redacts its value | #303 stays open, PR body |
 
 ---
 
@@ -171,7 +179,7 @@ The approved design's "roughly 4,400 raw lines" (§12) matches only the third ro
 | Fact | Value | Command |
 |---|---|---|
 | `sdk-core.api` class entries / member lines | 324 / 2,185 | `grep -cE '^(public\|protected)' sdk-core/api/sdk-core.api`; `grep -cE '^\s+(public\|protected)' …` |
-| Entries in the deleted set (types / members) | 57 / 335 | the deleted files' declarations matched to dump classes |
+| Entries in the deleted set (types / members) | 57 / 335 | each `sdk-core.api` class header (`^(public\|protected) [^{]*\bclass <fqn>`) whose outer class (the `<fqn>` before any `$`) a deleted file declares, or is that file's facade, with the member lines (`^\s+(public\|protected)`) under it |
 | Entries leaving `http.pipeline*` (deleted + ported) | 87 / 549 | same, deleted ∪ ported |
 | `$DefaultImpls` classes | 16, all in `sdk-core` | `grep -c '\$DefaultImpls {' */api/*.api` |
 | `HttpClient { … }` SAM literals the SPI flip breaks | 162 (124 in `sdk-core`) | `grep -rnE 'HttpClient \{' --include=*.kt . \| wc -l` |
@@ -281,6 +289,10 @@ Documents read for verdicts on the idea (rule `sweep-consumers-before-recommendi
 | 28 | §10.1 virtual threads | Covered by "the adapter contract" | Unchanged, plus: the contract runs on a virtual thread through a JDK 21 `Test` task (M11) | — |
 | 29 | §12 hedge | SSE parser "becomes push-based"; #549 implies a public parser | The push parser is `internal`; the blocking reader, `Flow` and `Flux` are built on it; making it public is additive when a non-blocking body lands (SD-83) | `no-declaration-without-a-production-caller` |
 | 30 | §6.2 `Call` waits, §6.1 `attemptTimeout` | A wait's timeout → `DeadlineExceededException`, never retried; the attempt deadline's lifetime unstated | The attempt deadline is in force only from an attempt's start to its headers; a bound it alone ends (a wait, the before-send check, a suspended leaf, a transport timeout) raises a retryable `NetworkException`, and only the call deadline raises `DeadlineExceededException`; Retry judges a wait against the call deadline (SD-21, SD-50) | otherwise an attempt timeout ends a call with time left, and a `Retry-After` shorter than the call's remaining time is refused (SD-21's deciding inputs); approved design §7.4 makes only a deadline-aborted *call* terminal |
+| 31 | §6.1, §6.2 (SPI and builder names), §14 step 1 | The transport SPI is `HttpClient`; the builder is the top-level `HttpPipelineBuilder`; transports implement the new SPI beside the old one | The SPI is `HttpTransport` and the builder `HttpPipeline.Builder` (SD-101, SD-103); the transports implement `HttpTransport` beside the old `HttpClient` until S9, as §14 step 1 says | `java.net.http.HttpClient` clash (#458); #469's `X.Builder` rule; approved §16 leaves names to the build |
+| 32 | §2 (scope), §12 | The redesign plus #552's folds; #467, #468, #469, #470 and others "partly adopted" | All of #552's open sub-issues, each part waiting on an open decision named (§1.1, §4.15) | the request for this work |
+| 33 | §6.2 propagators | `Restorer.restore(): AutoCloseable` | `Restorer.restore(): ContextScope`, a `fun interface ContextScope : AutoCloseable { override fun close() }` (SD-47) | a Java try-with-resources over `AutoCloseable` must catch `Exception` (§B.1); `TracingScope` and `Subscription` already take this shape |
+| 34 | §6.2 handlers | `FailureHandler.onFailure(error, call): IOException`, no `@Throws` | `FailureHook.onFailure` declares `@Throws(IOException::class)` (SD-75) | PLUG-16 lets a hook replace the error by throwing; without `@Throws` a Java lambda that throws `IOException` does not compile (§B.1) |
 
 ---
 
@@ -360,10 +372,10 @@ engine from its first slice (SD-3, SD-9) rather than the legacy runtime until S9
 and `async` in S4; `redirectRetry`, `standard`, `apiKey`, `logHeaders`, `transportDone` and `eventPath` in S6;
 `monitorIdle` and `eventPathMonitorIdle` in S7. The fake transport allocates nothing per call: it returns pre-built
 `Response`s (and, for `transportDone`, one pre-completed future), and in the new API it calls
-`TransportFailures.checkBeforeSend(call)` and reads `call.remaining()` once, as both reference transports do, so the gate
-prices what a real transport makes the engine allocate. A transport that builds its `Response` per call puts its own
-JIT-dependent bytes into every scenario: one such build measured 200 B and 240 B in two benchmark classes on JDK 11
-(M7, M14). Scenario map:
+`TransportFailures.checkBeforeSend(call)` and reads `call.remaining()` once, as both reference transports do, so the
+gate prices what a real transport makes the engine allocate. A transport that builds its `Response` per call puts its
+own JIT-dependent bytes into every scenario: one such build measured 200 B and 240 B in two benchmark classes on JDK
+11 (M7, M14). Scenario map:
 
 | Id | Today (`a204323`) | New | Gated against |
 |---|---|---|---|
@@ -456,10 +468,13 @@ state machine alone would not have fixed.
 | `org.dexpace.sdk.core.instrumentation` | `ContextPropagator`, `Restorer`, `ContextScope`, `CapturedContext` (plus surviving types) |
 
 `http.pipeline.events` depends on no other runtime package, so `client → http.pipeline.events` and `http.pipeline →
-client` form no package cycle. Deleted packages: `http.context`, `pipeline`, `pipeline.step`, `pipeline.step.retry`,
-`http.pipeline.steps`, `instrumentation.metrics`, `util` and `generics` (SD-100). *Rejected:* runtime in the freed
-`org.dexpace.sdk.core.pipeline`
-(moves `HttpPipeline`'s FQN for every user); `Call` in `http.pipeline` (the transport SPI would depend on the plugin
+client` form no cycle in the public signatures: no public declaration of `client` names an `http.pipeline` type. Their
+internals do depend on each other (`Sender.of` builds an `HttpPipeline`; `Call` holds its driver and reaches the side
+pipeline), which `client` does not at `a204323` (`grep -l 'import org.dexpace.sdk.core.http.pipeline' core/client/*.kt`
+prints nothing); the SPI layering the rejection below protects is the public one. Deleted packages: `http.context`,
+`pipeline`, `pipeline.step`, `pipeline.step.retry`, `http.pipeline.steps`, `instrumentation.metrics`, `util` and
+`generics` (SD-100). *Rejected:* runtime in the freed `org.dexpace.sdk.core.pipeline` (moves `HttpPipeline`'s FQN for
+every user); `Call` in `http.pipeline` (the transport SPI would depend on the plugin
 runtime). *Evidence:* #470 (the clash disappears by deletion).
 
 **SD-11 — Name collisions during the build.** S3 moves the old `http.pipeline` and `http.pipeline.steps` to
@@ -516,19 +531,28 @@ negative `timeout` or `attemptTimeout` and a negative `maxRetries` with `Illegal
 over RETRY-41's clamp). Merge: pipeline defaults (`defaults(…)`), then each derived pipeline's defaults in derivation
 order, then the call's options; for each scalar field the last non-null wins; attributes merge per key, last wins.
 Deciding input: defaults `timeout = 10 s, maxRetries = 5`, call `maxRetries = 0` → effective `timeout = 10 s, maxRetries
-= 0` (a whole-object override would give `timeout = null`). `equals`/`hashCode` use `Objects.hash`. With `EMPTY` options
-and no defaults the merge allocates nothing. *Evidence:* approved design §6.1; #467; HTTP-35; #347's note.
+= 0` (a whole-object override would give `timeout = null`). `equals`/`hashCode` use `Objects.hash`. The defaults of the
+pipeline and its derivations are merged once, at `build()`; a call whose options are `EMPTY` uses that result, so its
+merge allocates nothing with or without defaults (approved design §10.2 rule 3), and only a call carrying its own
+options on a pipeline with defaults allocates one merged `RequestOptions` (§6.2.3). *Evidence:* approved design §6.1;
+#467; HTTP-35; #347's note.
 
 **SD-17 — `AttributeKey<T>`.** `AttributeKey.of(name, type)`; identity equality (two keys with one name are distinct);
 values checked with `type.cast` on read. *Rejected:* name equality (two plugins choosing one name would collide).
 
-**SD-18 — Two fast paths, chosen at `build()`.** (1) No handlers, no slots, no event sink, no call span, and options
-(merged) with no `timeout` and no `attemptTimeout`: `send` calls `transport.execute(request, Call.NONE)`. (2) No
-handlers and no slots, but a timeout or a sink: `send` creates a real `Call`, checks the deadline before sending, raises
-the call and attempt events, and calls `transport.execute(request, call)` directly, without an engine coroutine. Both
-apply only when the call's trust root is the request's own origin (not under `asTransport()`, a paginator anchor or a
-side call, SD-44/45/52), which makes the skipped secret check a no-op. `sendAsync` never uses `Call.NONE` (its future
-must be able to abort the call). *Evidence:* approved design §10.2 rule 1; M8 (keeps `timeout` inside the margin).
+**SD-18 — Two fast paths for `send`.** `build()` decides whether a pipeline may take them (no handlers, no slots, no
+call span); each call then picks one by its merged options and the sinks. (1) No event sink and no `timeout` or
+`attemptTimeout`: `send` calls `transport.execute(request, Call.NONE)`. (2) A timeout or a sink: `send` creates a real
+`Call`, checks the deadline before sending, raises the call and attempt events, and calls
+`transport.execute(request, call)` directly, without an engine coroutine. Fast path 2 runs the call's start and finish
+through the same internal functions the engine's `runCall` and transport stage call (the before-send deadline check,
+the four call and attempt events with their payloads and outcome, the classification of a failure, closing on exit),
+so the two cannot differ (approved design anti-goal 5); `EventsTest` and the deadline rows of `EngineTest` run each
+case on a pipeline with and without a slot and expect the same events and exceptions. Both apply only when the call's
+trust root is the request's own origin (not under `asTransport()`, a paginator anchor or a side call, SD-44/45/52),
+which makes the skipped secret check a no-op. `sendAsync` takes neither: its future must be able to abort the call, so
+it always runs the engine. *Evidence:* approved design §10.2 rule 1; M8, M14 (`timeout` at base allocates nothing, so
+the engine's `Call`, driver and shell frame would spend the margin before the transport's `Duration`).
 
 **SD-19 — `Call`.** A final class with an internal constructor; members as compiled in §6.1. `id` is a process-unique
 `Long` from one `AtomicLong`, never derived from trace or span ids; `Call.NONE` has id 0. `Call.NONE`: not cancelled,
@@ -553,12 +577,14 @@ force) − now, `null` with none, and `Duration.ZERO` once one has passed, never
 `Thread.sleep`, which rejects a negative value). Saturating means the addition: when now + the timeout's nanos would
 overflow, that deadline is absent, so two deadlines are always compared as plain `Long`s without wrapping. The clock is
 read only when a timeout is set or an observed event carries a duration (SD-70). Enforcement: transports bound time to
-headers by `remaining()` (SD-29); before every transport send the engine checks `remaining() ≤ 0` (no request reaches
-the wire); a suspended point is woken at the earliest deadline in force by the sync driver's timed park, or in async
-mode by the scheduler, and without a scheduler an awaited non-transport stage with a deadline is awaited blocking on
-the engine thread; waits are bounded as SD-50 says; Retry gives up per SD-55, judged against the call deadline alone.
-Whichever bound fires, the exception names the deadline that passed: the call deadline → `DeadlineExceededException`;
-the attempt deadline with call time left → a retryable `NetworkException` (SD-22). Deciding inputs: `timeout` 60 s,
+headers by `remaining()` (SD-29); before every transport send the engine checks that time is left, reading the
+deadlines as `long` nanoseconds rather than through `remaining()`'s `Duration` (§6.2.3), so no request reaches the wire
+after one has passed; a suspended point is woken at the earliest deadline in force by the sync driver's timed park, or
+in async mode by the scheduler, and without a scheduler an awaited non-transport stage with a deadline is awaited
+blocking on the engine thread; waits are bounded as SD-50 says; Retry gives up per SD-55, judged against the call
+deadline alone. Whichever bound fires, the exception names the deadline that passed: the call deadline →
+`DeadlineExceededException`; the attempt deadline with call time left → a retryable `NetworkException` (SD-22).
+Deciding inputs: `timeout` 60 s,
 `attemptTimeout` 2 s, a 503 with `Retry-After: 5` at 0.5 s → Retry waits 5 s and re-sends (judged against
 `remaining()` with the attempt deadline still in force, it would return the 503 at once); an auth replay reaching the
 transport 2.1 s into its attempt → retryable `NetworkException`, so Retry re-sends (a `DeadlineExceededException`
@@ -598,9 +624,13 @@ futures with nothing rethrown).
 ### 4.5 Engine
 
 **SD-24 — Engine structure.** `build()` compiles a `CallPlan`: per position the interceptors and the three hook arrays
-in resolved order, then one stage descriptor per configured slot, the secret check, and the transport. One internal
-`suspend fun proceedFrom(stage, request): Response` executes stage `stage` and recurses into `stage + 1`; a slot loops
-inside its own stage; absent slots have no stage, so a call allocates one continuation per configured stage. A position
+in resolved order, then one stage descriptor per configured slot, the secret check, and the transport. An internal
+`suspend fun descend(stage, request): Response` runs the request-only stages and a blocking transport inline and
+tail-calls `proceedFrom(stage, request)` at the first stage with work after its downstream returns (a slot active for
+the call, a position with `onResponse`/`onFailure` hooks or interceptors), which runs that stage and calls `descend`
+for `stage + 1`; a slot loops inside its own stage; absent slots have no stage. So a call allocates one continuation
+for its shell and one per stage with work on the way back, none for the rest (§6.2.3; a continuation per stage put a
+one-hook call at 896 B against the budget's 160 B, M14). A position
 with interceptors calls them as plain blocking calls; `Chain.proceed` drives the rest of the position (its hooks and
 everything downstream) as a nested coroutine on the interceptor's thread through a `SyncDriver`, so an interceptor holds
 its thread for the downstream duration. *Evidence:* approved design §7.1 layout, §7.2.
@@ -655,15 +685,21 @@ call deadline) runs, in order: set the flags (an abort by the call deadline reco
 `isCancelled` false, so SD-29's classification yields `DeadlineExceededException`, not `InterruptedIOException`); fire
 `onAbort` hooks; interrupt each thread currently inside a registered
 blocking region of this call; resume each suspended leaf with cancellation. Blocking regions (transport `execute`,
-blocking interceptors and authenticators, waits, forks) are entered and left under a per-call `ReentrantLock`; the sync
-park is not one (SD-26), and a nested driver's park inside `Chain.proceed` lies within its interceptor's region. Regions
-on one thread nest (an interceptor's region holds the transport's region of its `proceed`): the cancel interrupts a
-thread once, and the thread clears its flag when it leaves its outermost region of the call, and only if this call's
-cancel delivered that interrupt, so no stale interrupt reaches the next task of a pooled thread (ASYNC-4) while the
-interceptor still sees it. A cancel that a thread's own interrupt triggered (a sync caller's, seen by its driver or a
-transport) delivers no interrupt to that thread, so leaving its regions does not clear the caller's flag (PIPE-59);
-otherwise a sync caller interrupted inside an interceptor's `proceed` would end with its flag cleared by the
-interceptor's region. Under the lock the cancel only sets the flags, snapshots the regions and calls
+blocking interceptors and authenticators, waits, forks) are entered and left under a per-call `ReentrantLock`, which
+exists only once needed: a call keeps the one thread in its regions, with their nesting depth, in its own fields,
+entered and left by compare-and-set, as `FutureTask` keeps its runner; the first cancel, or the first region a second
+thread enters, publishes the lock by compare-and-set and marks that state, so a thread whose exit compare-and-set then
+fails takes the lock and leaves after the cancel's interrupt, never before it. A call that is never cancelled and keeps
+to one thread allocates no lock (§6.2.3: a lock and a region list per call were part of the per-call objects that put
+the engine as first described over budget, M14). The sync park is not a region (SD-26), and a nested driver's park
+inside `Chain.proceed` lies within its interceptor's region. Regions on one thread nest (an interceptor's region holds
+the transport's region of its `proceed`): the cancel interrupts a thread once, and the thread clears its flag when it
+leaves its outermost region of the call, and only if this call's cancel delivered that interrupt, so no stale
+interrupt reaches the next task of a pooled thread (ASYNC-4) while the interceptor still sees it. A cancel that a
+thread's own interrupt triggered (a sync caller's, seen by its driver or a transport) delivers no interrupt to that
+thread, so leaving its regions does not clear the caller's flag (PIPE-59); otherwise a sync caller interrupted inside
+an interceptor's `proceed` would end with its flag cleared by the interceptor's region. Under the lock the cancel only
+sets the flags, snapshots the regions and calls
 `Thread.interrupt()`; it runs the hooks and resumes the leaves after releasing it, so no user code runs under the lock.
 `onAbort` hooks belong to the attempt that registered them: they fire when the call is cancelled or that attempt's
 deadline passes (an attempt abort leaves the call running, so Retry can re-send), each at most once, on the thread that
@@ -700,21 +736,20 @@ Logging's opt-in read-ahead uses `peek` (SD-63).
 ### 4.6 Transports
 
 **SD-29 — Transport SPI v2.** `HttpTransport` (named so by SD-103) is a `fun interface` whose abstract member is
-`execute(request, call)`; `execute(request)` = `execute(request, Call.NONE)`; `executeAsync(request, call): CompletionStage<Response>?` returns
-non-null only when the transport never blocks the caller on that path; `close()` defaults to a no-op. Both reference
-transports call `TransportFailures.checkBeforeSend(call)` first and classify every native failure with
-`TransportFailures.classify(error, call)`, which reads the call's flags first and takes the first matching row:
-cancelled → `InterruptedIOException` (cause kept); call deadline passed → `DeadlineExceededException`; the current
-thread's interrupt flag set → `InterruptedIOException` (the error itself when it is one, else wrapping it; flag kept),
-whatever the error's type, so a `ClosedByInterruptException` from a `FileRequestBody` upload is not retried (#297);
-`SocketTimeoutException`, `HttpTimeoutException`, an attempt deadline that passed (a watchdog's fire included) →
+`execute(request, call)`; `execute(request)` = `execute(request, Call.NONE)`; `executeAsync(request, call):
+CompletionStage<Response>?` returns non-null only when the transport never blocks the caller on that path; `close()`
+defaults to a no-op. Both reference transports call `TransportFailures.checkBeforeSend(call)` first and classify every
+native failure with `TransportFailures.classify(error, call)`, which reads the call's flags first and takes the first
+matching row: cancelled → `InterruptedIOException` (cause kept); call deadline passed → `DeadlineExceededException`; the
+current thread's interrupt flag set → `InterruptedIOException` (the error itself when it is one, else wrapping it; flag
+kept), whatever the error's type, so a `ClosedByInterruptException` from a `FileRequestBody` upload is not retried
+(#297); `SocketTimeoutException`, `HttpTimeoutException`, an attempt deadline that passed (a watchdog's fire included) →
 retryable `NetworkException`; any other `IOException` → `NetworkException`. `TransportFailures.interrupted(e, call)`
 handles `InterruptedException` (flag restored, `InterruptedIOException`). A message `TransportFailures` or the engine
 writes names no URL, or one passed through `UrlRedactor` (XCUT-19); a native cause is kept as the cause. A transport
-that delegates to another passes `call` unchanged (SD-45). Body reads are bounded by each transport's idle read
-timeout: OkHttp's own, and the JDK transport's new one (SD-104, #221). *Evidence:* #458 (abstract member
-is the two-argument one), #455 and
-`.claude/skills/java-sdk-designing-code/references/deciding-once.md#shared-transport-logic-in-core`; M4.
+that delegates to another passes `call` unchanged (SD-45). Body reads are bounded by each transport's idle read timeout:
+OkHttp's own, and the JDK transport's new one (SD-104, #221). *Evidence:* #458 (abstract member is the two-argument
+one), #455 and `.claude/skills/java-sdk-designing-code/references/deciding-once.md#shared-transport-logic-in-core`; M4.
 
 **SD-30 — OkHttp transport.** Implements `execute(request, call)` only (`executeAsync` stays `null`); the hand-written
 async path (147 lines) and its tests are deleted. Per attempt: `okCall = client.newCall(…)`; `call.onAbort {
@@ -774,8 +809,8 @@ it fail with "Broken pipe" (the response closed); on 21.0.13 the interrupted `se
 **SD-33 — Which transport member the engine calls.** The engine awaits `executeAsync` whenever it returns non-null, in
 sync and async mode alike (a sync caller parks); otherwise it calls `execute` inside a blocking region. `describe()`
 reports "transport non-blocking" when the transport class's `executeAsync(Request, Call)` is declared by a class other
-than `HttpTransport` (`getMethod(…).declaringClass`, computed once at `build()`; `sdk-core.pro` keeps `HttpTransport`'s member
-names). *Rejected:* a new SPI flag (could disagree with what `executeAsync` returns).
+than `HttpTransport` (`getMethod(…).declaringClass`, computed once at `build()`; `sdk-core.pro` keeps `HttpTransport`'s
+member names). *Rejected:* a new SPI flag (could disagree with what `executeAsync` returns).
 
 **SD-34 — Transport conformance.** `HttpTransportContract` (JUnit 5 abstract class, `mockwebserver3`) in
 `sdk-plugin-testing`; both transports' test suites extend it. Its cases are listed in §10.3.
@@ -1018,10 +1053,11 @@ marker interface (`javap` on netty-common 4.2.13: `FastThreadLocalThread extends
 
 ### 4.10 Built-in plugins
 
-**SD-54 — Retry options and defaults.** `Retry.builder()`: `maxRetries` 2, `baseDelay` 200 ms, multiplier 2.0, jitter
-0.2 (symmetric), `maxDelay` 8 s (cap on computed backoff), `maxWait` 60 s (cap on any single wait, server hints
-included), `fixedDelay` none, `retryAfterHeaders` [`Retry-After`, `retry-after-ms`, `x-ms-retry-after-ms`], `retryIf` =
-`Retry.defaultRetryIf()`, `delay` none, `idempotencyHeader` `Idempotency-Key`, `attemptHeader` none (closed #44's
+**SD-54 — Retry options and defaults.** `Retry.builder()`: `maxRetries` 2, `baseDelay` 200 ms (the backoff's
+multiplier 2.0 and symmetric jitter 0.2 stay fixed, not options, as in `HttpRetryOptions` at `a204323`), `maxDelay` 8 s
+(cap on computed backoff), `maxWait` 60 s (cap on any single wait, server hints included), `fixedDelay` none,
+`retryAfterHeaders` [`Retry-After`, `retry-after-ms`, `x-ms-retry-after-ms`], `retryIf` = `Retry.defaultRetryIf()`,
+`delay` none, `idempotencyHeader` `Idempotency-Key`, `attemptHeader` none (closed #44's
 per-attempt header, ported). `ServerOverrideRetryPredicate` (closed #42) moves to `plugins`. A call's retry budget is
 its merged `RequestOptions.maxRetries` when non-null, else the plugin's `maxRetries` (RETRY-41's present-override-wins,
 as `RequestOptions` documents at `a204323`; deciding input: plugin 2, call 0 → one attempt). `build()` rejects a
@@ -1052,7 +1088,15 @@ and the call's flags are checked before each re-send, zero delay included. Failu
 suppressed to the final one, skipping the final one itself (#222); the trail is dropped on success. One internal
 `RetryAfter` parser: first header in `retryAfterHeaders` that parses wins; one 365-day ceiling applied at its single
 exit (#412, #266); HTTP-date accepts IMF-fixdate, RFC 850 and asctime (#314); `X-RateLimit-Reset` is parsed only when
-the caller lists it (#322 left open). `RetryAfterParser` (public) is removed. *Evidence:* RETRY-5/7, XCUT-10, closed #17
+the caller lists it (#322 left open). `RetryAfterParser` (public) is removed. Each of these is decided in one place
+that every caller reaches
+(`.claude/skills/java-sdk-designing-code/references/deciding-once.md#decide-each-policy-once`): the method set is
+`IDEMPOTENT_METHODS`
+(`Method.kt`, which `RetryPolicySupport.isRetrySafe` reads at `a204323`); the body arm, `body == null ||
+body.isReplayable()`, is one internal predicate that Redirect's REDIR-6 check (SD-59) and the Auth replay (SD-56) call
+too; rules 1 and 2 are one internal function that `TransportFailures.classify`'s first three rows (SD-29) also call; and
+the 365-day clamp of the chosen delay and the parser's ceiling are the one `MAX_PACING_DELAY` constant #412 proposes.
+*Evidence:* RETRY-5/7, XCUT-10, closed #17
 (body-less POST without a key is not retried); approved design §7.4 (give up past the deadline or `maxWait`, resolving
 RETRY-20's contradiction); #249, #283, #284, #405.
 
@@ -1140,8 +1184,13 @@ default NONE), `allowedHeaderNames`, `allowedQueryParamNames` (`UrlRedactor.DEFA
 `redactedHeaderNamesLogged` true, `tracer` (none), `bodyPreviewMaxBytes` 8 KiB, `readAheadPreview` false. The tracer is
 a Logging option: when set, the runtime opens one call span (name `operationName ?: "HTTP <method>"`) around the whole
 call and Logging opens one child span per attempt with method, redacted URL, status, attempt and hop, ending it with the
-error when one escapes (#262, #312). Logging absent, or at NONE without a tracer, adds no stage, no body wrapping and no
-span. *Rejected:* a builder-level `tracer(…)` (spans without Logging would contradict "Logging absent: no work").
+error when one escapes (#262, #312). Logging absent adds no stage. Logging at NONE without a tracer keeps its stage in
+the plan, because the call's options can raise the level (SD-64), but the engine skips it without a frame for every call
+whose effective level is NONE: no body wrapping, no span and no allocation, held by the gate's `standard` ≤
+`redirectRetry` + 1 B (SD-6). Deciding input: plugin at NONE, a call with `Logging.LEVEL = HEADERS` in its options →
+its headers are logged (a stage dropped at `build()` would log nothing, and SD-64's per-call level would be dead).
+*Rejected:* a builder-level `tracer(…)` (spans without Logging would contradict "Logging absent: no work"); dropping the
+stage at `build()` when the plugin's level is NONE (the per-call level the approved design §8 keeps would do nothing).
 *Evidence:* approved design §8, §10.2 rule 4.
 
 **SD-63 — Logging body observation.** Responses: an internal observer wraps the body source and records bytes as the
@@ -1240,39 +1289,47 @@ not a claim the PR asserts. *Evidence:* approved design §9; the gate measures b
 (`jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)`), in S2, so every new interface is built and tested in its shipped
 shape. A deliberate departure from the styleguide's `all-compatibility` advice for published libraries (kotlin-jvm
 1.10): no release or tag exists, and the compatibility mode keeps the shims #469 removes. The departure is recorded
-where the next reviewer reaches it, as a rule in `.claude/skills/java-sdk-checking-style/references/departures.md`
+where the next reader reaches it, as a rule in `.claude/skills/java-sdk-checking-style/references/departures.md`
 (under SD-91's precondition), not only in the PR body: the skill says a departure listed there "is followed, not
 reported", and one listed nowhere is reported by every style review. *Evidence:* §B.4; `gh api
 repos/dexpace/java-sdk/tags --jq length` and `… releases --jq length` → 0 and 0 on 2026-12-16.
 
 **SD-75 — SPI evolution rules.** User-implemented types (`HttpPlugin`, the hooks, `Interceptor`, `Authenticator`,
 `TokenCredential`, `ContextPropagator`, `Restorer`, `ContextScope`, `HttpTransport`, `Sender`, `EventSink`,
-`RetryPredicate`, `RetryDelay`, `RedirectPredicate`, `IdempotencyKeyGenerator`, `EventHandler`, `TimedWait`, `Tracer`)
-only gain default methods. SDK-implemented types (`Call`, `Chain`, `Order`, `RequestOptions`, `AttributeKey`,
-`EventDefinition`, `RetryContext`, `RedirectContext`, `PeekedResponse`, `CapturedContext`, `SecurityRequirement`,
-`TokenRequest`, `HttpPipeline`, `HttpPipeline.Builder`, the plugins) are final with non-public (internal or private)
-constructors, built through their factories or builders; none of them, and no event payload, is a `data class`, and
-their `toString` prints no header value, no query value and no unredacted URL (a context's `response.request` holds what
-Auth stamped, and `Request.toString` prints it, #303). Java-first, for every signature this pull request adds or
-changes: `@Throws(IOException::class)` on every member that may throw one (a `FailureHook` included, so a Java hook can
-replace the error by throwing, as PLUG-16 allows), `fun interface`s, `@JvmStatic`, `@JvmField` for constants,
-`@JvmOverloads` on defaulted class members and constructors, no Kotlin function type (today's
-`IdempotencyKeyStep.keyStrategy` and `MdcSnapshot.withMdc` go), no value class, and each handle a caller closes
-(`Subscription`, `ContextScope`) declaring a `close()` without a checked exception. The signatures at `a204323` that
-break these rules are changed or deleted too: `Tristate.fold` and `JsonField.fold` (SD-101), `TraceIdType.generate` and
-the mangled trace members (SD-102). Collections: each `List`, `Set` or `Map` a
-published type returns (`SecurityRequirement.alternatives`, `TokenRequest.scopes`, event payload fields) is an
-unmodifiable view of a copy, and `build()` copies the collections user-implemented types return (`HttpPlugin.requires`,
-`Authenticator.secretHeaders`, `secretQueryParameters`), so a later mutation changes neither the plan nor the secret
-registry; each such accessor has a test that downcasts and mutates it (HTTP-5, XCUT-15;
+`RetryPredicate`, `RetryDelay`, `RedirectPredicate`, `IdempotencyKeyGenerator`, `EventHandler`, `TimedWait`, `Tracer`,
+`Span`) only gain default methods once this pull request has given them their shape (SD-102's abstract `Span.traceId`
+and `spanId` are this pull request's break, listed in §8.2). SDK-implemented types (`Call`, `Chain`, `Order`,
+`RequestOptions`, `AttributeKey`, `EventDefinition`, `RetryContext`, `RedirectContext`, `PeekedResponse`,
+`CapturedContext`, `SecurityRequirement`, `TokenRequest`, `HttpPipeline`, `HttpPipeline.Builder`, the plugins) are final
+with non-public (internal or private) constructors, built through their factories or builders; none of them, and no
+event payload, is a `data class`, and their `toString` prints no header value, no query value and no unredacted URL (a
+context's `response.request` holds what Auth stamped, and `Request.toString` prints it, #303). Java-first, for every
+signature this pull request adds or changes: `@Throws(IOException::class)` on every member that may throw one (a
+`FailureHook` included, so a Java hook can replace the error by throwing, as PLUG-16 allows), `fun interface`s,
+`@JvmStatic`, `@JvmField` for constants, `@JvmOverloads` on defaulted class members and constructors, no Kotlin function
+type (today's `IdempotencyKeyStep.keyStrategy` and `MdcSnapshot.withMdc` go), no value class, and each handle a caller
+closes (`Subscription`, `ContextScope`) declaring a `close()` without a checked exception. The signatures at `a204323`
+that break these rules are changed or deleted too: `Tristate.fold` and `JsonField.fold` (SD-101), `TraceIdType.generate`
+and the mangled trace members (SD-102). Collections: each `List`, `Set` or `Map` a published type returns
+(`SecurityRequirement.alternatives`, `TokenRequest.scopes`, event payload fields) is an unmodifiable view of a copy, and
+`build()` copies the collections user-implemented types return (`HttpPlugin.requires`, `Authenticator.secretHeaders`,
+`secretQueryParameters`), so a later mutation changes neither the plan nor the secret registry; each such accessor has a
+test that downcasts and mutates it (HTTP-5, XCUT-15;
 `.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#returned-collections-leave-the-owner-unchanged`).
 `Tracer`, which `Logging` takes, gets its short form as an interface default overload `startSpan(name)` in place of the
 companion helper `Tracer.startSpan(tracer, name)`, and `startSpan(name, attributes)` loses its default argument, so
 Kotlin and Java reach the short form one way and `Tracer.startSpan$default` leaves the dump (#366's tracer half, which
 proposes both). *Evidence:* approved design §10.3; §B.1 (a Java 8 class implements `HttpPlugin` and `Authenticator`
-overriding only abstract members; Java `new DeadlineExceededException("…")` needs `@JvmOverloads`; a Java
-`FailureHook` lambda throwing `IOException` needs `@Throws`; a try-with-resources over an `AutoCloseable` must catch
-`Exception`).
+overriding only abstract members; Java `new DeadlineExceededException("…")` needs `@JvmOverloads`; a Java `FailureHook`
+lambda throwing `IOException` needs `@Throws`; a try-with-resources over an `AutoCloseable` must catch `Exception`).
+The deferred features of approved design §13 stay additive under these shapes, each through a mechanism this design
+already has: hedging runs each concurrent attempt under a child `Call` bound to the call, as `call.send` binds a side
+call (SD-52), so `attempt`, `remaining()`, `onAbort` and `TransportFailures.classify` stay per attempt and a losing
+attempt aborts alone, which holds because a transport registers `onAbort` on, and classifies against, the `Call` it is
+handed (SD-29) and a hook reads `attempt` from the `Call` it receives; a `suspend` interceptor is a new handler type and
+builder method the engine runs as a frame beside `Interceptor`; version ranges are a new default member of
+`HttpPlugin`, `requires` staying a set of ids, checked with SD-39's SemVer precedence; transport connection events are
+`call.emit` from a transport.
 
 **SD-76 — Kit content.** `sdk-plugin-testing` holds `HttpPluginContract` (the plugin contract), `PluginHarness`
 (scripted transport, fake clock, built on `sdk-core`'s test fixtures) and `HttpTransportContract` (SD-34). It depends on
@@ -1315,7 +1372,12 @@ delivers each event when its blank line arrives instead of one event late (#258)
 their end, so a UTF-8 sequence split across chunks decodes whole. `endOfInput()` keeps SSE-14: an unterminated final
 line is content and a pending event with any field seen is dispatched (the WHATWG divergence #338 records as deliberate,
 #305); a held prefix of a BOM that never completed is released as content (SSE-12). The field rules SSE-3…11 (an `id`
-with NUL ignored, `retry` digits only) are unchanged. A growable byte array replaces `ByteArrayBuilder` (#424).
+with NUL ignored, `retry` digits only) are unchanged. The partial line is a `java.io.ByteArrayOutputStream`, as #424
+proposes, filled by bulk `write(bytes, offset, length)` calls (a chunk's unfinished tail, then the head that completes
+it) and decoded with `toString("UTF-8")` (the `Charset` overload is JDK 10+); a line that starts and ends inside one
+chunk is decoded from the chunk without a copy. It replaces the 32-line `ByteArrayBuilder`, whose KDoc's reason, "the
+synchronization overhead of `java.io.ByteArrayOutputStream`", was paid per byte by today's reader and is paid per chunk
+here; the stream's monitor is never held across a park, so nothing pins (§10.2).
 `ServerSentEventReader.next()` polls and reads one chunk from its source only when no complete event is queued.
 `SseStream`, `Flow` and `Flux` are built on the reader. Closing from another thread (#260): `SseStream.close()`, a
 `Flow` collection's cancellation and a `Flux` dispose can arrive while the reading thread is inside a read of the body's
@@ -1450,20 +1512,25 @@ that waits on an open maintainer decision or another issue is named with it and 
 **SD-99 — An internal API tier (#469, #396).** New annotation `org.dexpace.sdk.core.InternalDexpaceApi`:
 `@RequiresOptIn(level = RequiresOptIn.Level.ERROR)`, `@Retention(BINARY)`, on classes, functions, properties,
 constructors and type aliases. New package `org.dexpace.sdk.core.internal`, every public declaration of which carries
-it. The root `apiValidation` block adds `nonPublicMarkers += "org.dexpace.sdk.core.InternalDexpaceApi"`, so no dump
-lists them, and each module that uses one opts in in its own build script (`compilerOptions {
-optIn.add("org.dexpace.sdk.core.InternalDexpaceApi") }`): both transports and the Netty adapter. Moved into the tier:
-`Futures` (the Netty adapter and `TransportFailures` read it), `closeQuietly` behind the file facade `Closeables` (#396:
-the JDK transport's copies in `AsyncResponseBridge` and `BodyPublishers` are deleted), `checkRequired`, `RetryUtils`,
-`ValueEquality`, `DateTimeRfc1123`, `SdkInfo` and SD-105's transport helpers; the Kotlin-`internal` `Uuids` moves to the
-package unchanged. *Rejected:* plain public helpers (#396 as filed: each becomes a compatibility promise, #469's
-objection); Kotlin `internal` (does not cross modules); a separate opt-in `client.spi` package for transport helpers
-(#455's sketch: a second marker for the same promise). *Test:* after `apiDump`, `grep -c
-'org/dexpace/sdk/core/internal/' */api/*.api` prints 0 for every file; a planted use of `Futures` in a module without
-the opt-in fails `compileKotlin` with the opt-in error; the JDK transport's suite passes on the shared `closeQuietly`,
-which catches `Throwable` where the copies caught `Exception` or `IOException` (the difference #396 records). *Slice:*
-S2. *Evidence:* #469, #396; binary-compatibility-validator 0.16.3 (`gradle/libs.versions.toml`) reads
-`nonPublicMarkers`.
+it. The root `apiValidation` block adds `nonPublicMarkers += "org.dexpace.sdk.core.InternalDexpaceApi"` and
+`ignoredPackages += "org.dexpace.sdk.core.internal"` (#469's two lines), so no dump lists them, and each module that
+uses one opts in in its own build script (`compilerOptions { optIn.add("org.dexpace.sdk.core.InternalDexpaceApi") }`):
+`sdk-core` itself (Kotlin demands the opt-in in the declaring module too, probed; its main, test and test-fixture
+sources import the moved helpers: `grep -rlE
+'org\.dexpace\.sdk\.core\.(util\.(Futures|RetryUtils|SdkInfo|ValueEquality|DateTimeRfc1123)|generics\.checkRequired)'
+sdk-core/src/{main,test,testFixtures}` → 20, 10 and 1 files at `a204323`), both transports and the Netty adapter. Java
+compilers ignore opt-in markers, so a Java caller reaches the tier unwarned; the package name and each type's KDoc carry
+the warning there, and the `InternalDexpaceApi` KDoc says so. Moved into the tier: `Futures` (the Netty adapter and
+`TransportFailures` read it), `closeQuietly` behind the file facade `Closeables` (#396: the JDK transport's copies in
+`AsyncResponseBridge` and `BodyPublishers` are deleted), `checkRequired`, `RetryUtils`, `ValueEquality`,
+`DateTimeRfc1123`, `SdkInfo` and SD-105's transport helpers; the Kotlin-`internal` `Uuids` moves to the package
+unchanged. *Rejected:* plain public helpers (#396 as filed: each becomes a compatibility promise, #469's objection);
+Kotlin `internal` (does not cross modules); a separate opt-in `client.spi` package for transport helpers (#455's sketch:
+a second marker for the same promise). *Test:* after `apiDump`, `grep -c 'org/dexpace/sdk/core/internal/' */api/*.api`
+prints 0 for every file; a planted use of `Futures` in a module without the opt-in fails `compileKotlin` with the opt-in
+error; the JDK transport's suite passes on the shared `closeQuietly`, which catches `Throwable` where the copies caught
+`Exception` or `IOException` (the difference #396 records). *Slice:* S2. *Evidence:* #469, #396;
+binary-compatibility-validator 0.16.3 (`gradle/libs.versions.toml`) reads `nonPublicMarkers`.
 
 **SD-100 — Packages without catch-alls (#470, #418).** `util` and `generics` are dissolved in S2, before new code is
 written against them (SD-11's rule): `Clock` → `org.dexpace.sdk.core.config`; `ProxyOptions` →
@@ -1485,11 +1552,15 @@ deleting it is a SEAM-29 decision of its own. *Test:* §7.3's sweep also runs `g
 `ProxyOptions` gets a private constructor, `builder()` and `newBuilder()` in place of its positional constructors;
 `ClientLogger` loses its three `KClass` constructors (Kotlin callers pass `X::class.java`). Data classes that must be
 able to grow become final classes with `equals`, `hashCode` (`Objects.hash`) and `toString` written out: `BearerToken`
-(its `toString` keeps redacting, closed #47), `AuthenticateChallenge`, `AuthorizationHeader`, `CursorResult`; #469's
-other three, `HttpRetryCondition`, `HttpRedirectCondition` and `AuthResolution`, are deleted (§7). `Request`,
-`Response`, `Headers`, `MediaType` and the serde subclasses stay data classes: #469 does not ask for them, and #452
-holds the `Request`/`Response` question. Kotlin types leave the Java API: `Tristate.fold` and `JsonField.fold` take
-`java.util.function.Supplier` and `Function` (Kotlin lambdas still convert); the `Sequence` form of
+(its `toString` keeps redacting, closed #47), `AuthenticateChallenge`, `AuthorizationHeader` (its hand-written
+`toString` redacts the header value, #303's site for this type), `CursorResult`; #469's other three,
+`HttpRetryCondition`, `HttpRedirectCondition` and `AuthResolution`, are deleted (§7). `Request`, `Response`, `Headers`,
+`MediaType` and the serde subclasses stay data classes: #469 does not ask for them, and #452 holds the
+`Request`/`Response` question. Kotlin types leave the Java API: `Tristate.fold` and `JsonField.fold` take
+`java.util.function.Supplier` and `Function` and stop being `inline` (Kotlin lambdas still convert, but an `inline`
+function over Java functional interfaces fails `-Werror` with "expected performance impact from inlining is
+insignificant", and a caller's non-local `return` from a fold lambda no longer compiles, "'return' is prohibited here":
+a source break §8.2 lists; probed with Kotlin 2.4.0 under the build's flags); the `Sequence` form of
 `readServerSentEvents(source)` is `@JvmSynthetic`; `MdcSnapshot.withMdc`, `IdempotencyKeyStep.keyStrategy` and
 `TraceIdType.generate` go with their types (SD-49, SD-65, SD-102). *Rejected:* keeping `HttpPipelineBuilder` top-level
 (the one builder outside the rule, beside `Redirect.Builder` and the rest). *Test:* a Java test in
@@ -1530,20 +1601,26 @@ member becomes `execute(request, call)` (SD-29), so the rename adds no migration
 in S9 (renames reviewed code, SD-11). *Evidence:* #458; approved design §16 leaves class names to the build.
 
 **SD-104 — JDK response-body reads are bounded (#458's remainder, #221).**
-`JdkHttpTransport.Builder.readTimeout(Duration)` and `JdkHttpTransport.create(client, readTimeout)` (`@JvmOverloads`)
-set the longest gap allowed between response-body bytes: default 10 s, OkHttp's default read timeout, so swapping
-transports keeps the bound (#467); `Duration.ZERO` means none, as in OkHttp, for a quiet SSE stream. The JDK
-`ResponseAdapter` wraps the body `InputStream` in an internal `IdleTimeoutInputStream` that arms a one-shot task before
-each blocking `read` and cancels it when `read` returns, on one daemon `ScheduledThreadPoolExecutor`
-(`setRemoveOnCancelPolicy(true)`) that the transport creates on first use and shuts down in `close()`, BYO-client
-transports included, since the scheduler is the transport's own. A task that fires closes the JDK stream, which ends the
-blocked `read`, and the wrapper throws a retryable `NetworkException` whose cause is a `SocketTimeoutException`, leaving
-the interrupt flag alone (TRANSPORT-4); new TRANSPORT-37 states the bound. A behaviour break (§8.3). Probe, run for
-this design: closing an
-`ofInputStream()` body from another thread 500 ms into a stalled body ended the blocked `read` with `IOException:
-closed` at 508 ms on JDK 11.0.33 and 513 ms on 21.0.13. *Rejected:* bounding the body by the call `timeout`, as #221 was
-filed (the call timeout ends at headers, SD-16, so one field would carry two meanings); a wrapper in core (IO-40: the
-transport that owns the socket owns its deadlines); no default (keeps #221's hang). *Test:* `HttpTransportContract`
+`JdkHttpTransport.Builder.readTimeout(Duration)` and a `readTimeout: Duration` appended as the last defaulted parameter
+of `JdkHttpTransport.create(client, responseTimeout, droppedHeaderLogging, readTimeout)` (`@JvmOverloads`, as today)
+set the longest gap allowed between response-body bytes. Appended last, it leaves every Java arity of `create` meaning
+what it means at `a204323` — `create(client, d)` still sets `responseTimeout`, so a Java caller sets the read timeout
+through the four-argument form and Kotlin by name (`create(client, readTimeout = d)`) — and replaces only the
+`create$default` stub, which §8.2 lists; placed second, it would silently rebind Java's `create(client, d)` (probed:
+javac binds that call to the `(HttpClient, Duration)` arity whichever parameter it is). Default 10 s, OkHttp's
+default read timeout, so swapping transports keeps the bound (#467); `Duration.ZERO` means none, as in OkHttp, for a
+quiet SSE stream. The JDK `ResponseAdapter` wraps the body `InputStream` in an internal `IdleTimeoutInputStream` that
+arms a one-shot task before each blocking `read` and cancels it when `read` returns, on one daemon
+`ScheduledThreadPoolExecutor` (`setRemoveOnCancelPolicy(true)`) that the transport creates on first use and shuts down
+in `close()`, BYO-client transports included, since the scheduler is the transport's own. A task that fires closes the
+JDK stream, which ends the blocked `read`, and the wrapper throws a retryable `NetworkException` whose cause is a
+`SocketTimeoutException`, leaving the interrupt flag alone (TRANSPORT-4); new TRANSPORT-37 states the bound. A
+behaviour break (§8.3). Probe, run for this design: closing an `ofInputStream()` body from another thread 500 ms into a
+stalled body ended the blocked `read` with `IOException: closed` at 508 ms on JDK 11.0.33 and 513 ms on 21.0.13.
+*Rejected:* bounding the body by the call `timeout`, as #221 was filed (the call timeout ends at headers, SD-16, so one
+field would carry two meanings); a wrapper in core (IO-40: the transport that owns the socket owns its deadlines); no
+default (keeps #221's hang); `readTimeout` as `create`'s second parameter (rebinds Java's two-argument call, above).
+*Test:* `HttpTransportContract`
 cases "headers at once, body stalls 3 s, read timeout 1 s → retryable `NetworkException` within 1 s + 250 ms" and "read
 timeout zero → the read is still blocked at 2 s", both transports; a JDK test that `close()` ends the watchdog thread.
 *Slice:* S5. *Evidence:* #221, #458; the probe.
@@ -1552,8 +1629,8 @@ timeout zero → the read is still blocked at 2 s", both transports; a JDK test 
 `OutboundHeaderPolicy` — the restricted names as a constructor parameter (the JDK client also rejects `Connection`,
 `Expect` and `Upgrade`), the bounded dropped-header log dedup both `RequestAdapter`s carry as
 `shouldWarnForDroppedHeader` (#390), "an explicit `Content-Type` wins" (TRANSPORT-10, replacing OkHttp's
-`resolveOkHttpContentType` and the JDK's `attachDerivedContentType`) and the empty body for a body-less POST, PUT or PATCH
-(TRANSPORT-26) — and `ResponseAssembly`: the inbound-header copy both transports write as `addInboundHeader`, and
+`resolveOkHttpContentType` and the JDK's `attachDerivedContentType`) and the empty body for a body-less POST, PUT or
+PATCH (TRANSPORT-26) — and `ResponseAssembly`: the inbound-header copy both transports write as `addInboundHeader`, and
 closing the native response when adapting it fails. `ProxyOptions.toProxySelector()` replaces both transports'
 `NonProxyHostSelector` (#392). Classification is SD-29's `TransportFailures`. Left open, blocked on #457 as the kit is
 (SD-77): publishing the conformance suite as an artifact, for which #455 stays open; #391's OkHttp adapter fold also
@@ -1600,7 +1677,8 @@ gone:
   (§10.1).
 
 *Test:* `ResponseExtensionsTest`, `ResponseHandlerTest`, `RequestTest`, `ServerSentEventTest`,
-`DigestChallengeHandlerTest` and `FuturesTest` pass unchanged; #476's `ZeroReadBodyLoopTest`, extended with `buffered`
+`DigestChallengeHandlerTest` and `FuturesTest` pass unchanged, bar `FuturesTest`'s four `delay` tests, dropped with
+`delay` (their dispositions name SD-107); #476's `ZeroReadBodyLoopTest`, extended with `buffered`
 and `peek`, ends within its 2 s timeout on every site (all four timed out at `941cb74`, #476); #479's `git grep` prints
 only the codes it lists as defined. *Evidence:* the issues; `git grep -l 'MAX_BUFFERED_ERROR_BODY_BYTES' --
 'sdk-*/src/main/**'` → `ResponseExtensions.kt`, `RetryRecovery.kt`, `ThrowOnHttpErrorRecovery.kt` at `a204323`.
@@ -1623,7 +1701,7 @@ only the codes it lists as defined. *Evidence:* the issues; `git grep -l 'MAX_BU
 | `sdk-serde-jackson` | yes | 8 | none (KDoc only; it reads none of the symbols SD-100 and SD-101 move or rename) |
 | `sdk-plugin-testing` | **no** (SD-77) | 8 | new |
 | `sdk-instrumentation-otel` | **no** (SD-102) | 8 | new |
-| `sdk-benchmarks` | no | 8 bytecode, JDK 11 and 21 launchers | new (SD-7) |
+| `sdk-benchmarks` | no | 8 bytecode, a JDK 21 launcher with escape analysis off | new (SD-7, SD-8) |
 | `sdk-shrink-test`, `sdk-example` | no | 11, 8 | migrated (SD-86, SD-87) |
 | `sdk-async-virtualthreads` | — | — | **deleted** (SD-85) |
 
@@ -1637,11 +1715,11 @@ Public types are those of SD-10. Internal types, all in `org.dexpace.sdk.core.ht
 | Internal type | Role |
 |---|---|
 | `CallPlan` | Immutable compilation of a builder: per-position hook arrays and interceptors, stage descriptors, secret registry, trusted origins, merged defaults, fast-path flags, side-pipeline holder |
-| `Engine` (`proceedFrom`, `runCall`) | The one `suspend` implementation of a call |
+| `Engine` (`runCall`, `descend`, `proceedFrom`) | The one `suspend` implementation of a call; frames only for stages with work after their downstream (SD-24, §6.2.3) |
 | `Suspensions` (`awaitStage`, `delay`) | The only two leaf suspension points (SD-25) |
 | `SyncDriver`, `AsyncDriver`, `CallFuture` | Drivers (SD-26); `CallFuture` is the `CompletableFuture` subclass whose external completion aborts the call |
-| `BlockingRegions` | Per-call registry of threads in blocking regions, with the interrupt handshake (SD-27) |
-| `OrderResolver` | Kahn's algorithm over (position, event) with the SD-38 key |
+| `BlockingRegions` | The interrupt handshake over the `Call`'s region fields; its thread list and lock are created only for a second thread or a cancel (SD-27) |
+| `OrderResolver` | Kahn's algorithm with a smallest-key tie-break, written once: over (position, event) with the SD-38 key, and over `requires` for the `install()` order with the entry position as key (SD-35) |
 | `SecretCheck`, `Origin` | SD-40, SD-41 |
 | `SidePipeline` | SD-52 |
 | `Slots`: `RedirectStage`, `RetryStage`, `AuthStage`, `LoggingStage` | Slot loops, configured only through `@JvmSynthetic internal` builder methods |
@@ -1650,7 +1728,7 @@ Public types are those of SD-10. Internal types, all in `org.dexpace.sdk.core.ht
 | `http.sse.ServerSentEventParser` | Push parser (SD-83) |
 | `instrumentation.MdcSnapshot`, `instrumentation.MdcPropagator` | SD-48, SD-49 |
 | `internal.*` | The internal tier: public, `@InternalDexpaceApi`, outside every dump (SD-99) |
-| `client.Call` internals | Mutable per-call state held in internal fields of the final `Call` (flags, deadline nanos, trust set, attempt, hop, driver, abort hooks) |
+| `client.Call` internals | Mutable per-call state held in internal fields of the final `Call` (flags, deadline nanos, trust root, attempt, hop, region thread and depth, driver, abort hooks); no helper object per call (§6.2.3) |
 
 ### 5.3 Shape of a call
 
@@ -1738,9 +1816,9 @@ public class RequestOptions private constructor(/* … */) {
     public class Builder() : SdkBuilder<RequestOptions> {   // both public constructors kept from a204323
         public constructor(options: RequestOptions)
         // timeout, attemptTimeout, maxRetries, security, operationName, attribute(key, value); override fun build()
-        public fun timeoutFrom(source: Configuration, key: String): Builder          // SD-98; not compiled
-        public fun attemptTimeoutFrom(source: Configuration, key: String): Builder   // SD-98; not compiled
-        public fun maxRetriesFrom(source: Configuration, key: String): Builder       // SD-98; not compiled
+        public fun timeoutFrom(source: Configuration, key: String): Builder          // SD-98
+        public fun attemptTimeoutFrom(source: Configuration, key: String): Builder   // SD-98
+        public fun maxRetriesFrom(source: Configuration, key: String): Builder       // SD-98
     }
     public companion object { @JvmStatic public fun builder(): Builder; @JvmField public val EMPTY: RequestOptions }
 }
@@ -1794,10 +1872,11 @@ every overload (`src/test/java`).
 
 **Responsibility.** Run every call, for every kind of caller, with one implementation (approved design §7.2).
 
-**Internal structure.** SD-24 to SD-27. `HttpPipeline.send` → fast path or `SyncDriver.run(call) { runCall(request) }`;
-`sendAsync` → validate the executor (SD-14, SD-53), create `Call` and `CallFuture`, capture context (SD-47),
-`executor.execute { AsyncDriver.start(call) { runCall(request) } }`. `runCall` raises `CallStarted`, calls
-`proceedFrom(0, request)`, raises `CallFinished`, and on any exit closes the responses the call still holds.
+**Internal structure.** SD-24 to SD-27. `HttpPipeline.send` → fast path, or `SyncDriver.run(call)`, which starts
+`Call.runCall` with the `Call` as receiver (§6.2.3 rule 2); `sendAsync` → validate the executor (SD-14, SD-53), create
+`Call` and `CallFuture`, capture context (SD-47), `executor.execute(callFuture)`, whose `run` starts `runCall` the same
+way. `runCall` raises `CallStarted`, descends from stage 0, raises `CallFinished`, and on any exit closes the responses
+the call still holds.
 
 #### 6.2.1 Continuation discipline
 
@@ -1814,18 +1893,45 @@ SD-26. PIPE-58: plugin code never runs on a transport's or the scheduler's threa
 caller chose runs it (SD-26). PIPE-59: an interrupted sync caller
 aborts the call and gets `InterruptedIOException` with its flag restored, after the engine has closed what it held.
 
-#### 6.2.3 Fast paths and allocation plan
+#### 6.2.3 Fast paths and allocation budget
 
-SD-18. Allocation per call, by configuration (bytes measured by the gate; objects by construction):
+SD-18 gives the fast paths. Every other call spends the 160 B margin (SD-6) by these rules, fixed here so the build
+does not discover them through SD-9. A frame of the engine and the per-call objects cost the same order of bytes; built
+as §6.2 first described it (a frame per stage, a per-call lock and region list, origin strings per check), a call with
+one hook allocated 896 B against today's 48 B, 480 B of it in per-call objects; built by these rules, 160 B (M14).
+
+1. **Frames.** A stage takes a `suspend` frame only when it has work after its downstream returns: a slot that is
+   active for the call (SD-62), or a position with `onResponse` or `onFailure` hooks or interceptors. Request-only work
+   (a position whose handlers are all `onRequest` hooks, the secret check) and a blocking transport run inline in a
+   descent function whose only `suspend` calls are tail calls (the next frame stage, or `awaitStage` for a non-blocking
+   transport), so the compiler gives it no state machine and it allocates nothing. The call shell (`runCall`) is one
+   frame.
+2. **Per-call objects.** A sync call allocates its `Call` and the sync driver; an async call its `Call`, the
+   `CallFuture` (which is also the coroutine's completion, its driver and the first executor task) and the captured
+   context. Beyond rule 1's frames, nothing else is allocated per call. The `Call` keeps its flags in a `volatile int`
+   updated through an `AtomicIntegerFieldUpdater`, its deadlines as `long` nanoseconds, the trust root's `URL`, and the
+   thread in its blocking region in one field; it allocates a list only when a fork adds a second thread to a region
+   and when the first `onAbort` hook arrives. No per-call lock, registry, origin string or set exists (SD-27, SD-40).
+   The coroutine starts from a static function reference with the `Call` as its receiver, never from a capturing
+   lambda.
+3. **Context and time.** A propagator whose capture finds nothing to carry returns a shared no-op `Restorer`, and a
+   call whose restorers are all no-op shares one empty `CapturedContext`. The engine reads deadlines as `long`
+   nanoseconds; only the public `remaining()` allocates a `Duration`.
 
 | Configuration | Objects allocated beyond the transport's own |
 |---|---|
 | Empty pipeline, no timeout (fast path 1) | none |
 | No handlers or slots, timeout or sink (fast path 2) | `Call`; a `Duration` per `remaining()` read |
-| Default pipeline (Redirect, Retry), no redirect, no retry | `Call`; one continuation per stage (Redirect, Retry, transport) |
+| `onRequest` hooks only | `Call`, sync driver, the shell's frame |
+| Default pipeline (Redirect, Retry), no redirect, no retry | `Call`, sync driver, frames for the shell, Redirect and Retry |
+| `Logging` installed, effective level NONE, no tracer | nothing more (its stage is skipped without a frame, SD-62) |
+| A position with `onResponse` or `onFailure` hooks or interceptors | one frame for that position |
+| An interceptor | a `Chain` per invocation (and per `Chain.with`); per `proceed`, a nested driver and the downstream's frames |
+| Call options and pipeline defaults both non-empty | one merged `RequestOptions`, and one attribute map when both carry attributes (SD-16) |
 | A redirect happens | the visited set and URL strings, then the hop's request |
 | A retry happens | the backoff computation's `Duration`, the suppressed-trail list on failures |
-| Async call | `CallFuture`, the captured context (one `Restorer` per propagator), one task per resumption |
+| Async call | `CallFuture`, one task per resumption after the first, the captured context unless every propagator captured nothing |
+| A non-blocking transport's stage not yet complete | its `whenComplete` callback (an already-complete stage returns at once: gate `transportDone`) |
 | Event observed | its payload |
 
 #### 6.2.4 Cancellation
@@ -2458,10 +2564,22 @@ SD-5–SD-9. Build script sketch, not run as written (a `verifyAllocations` task
 ```kotlin
 plugins { kotlin("jvm"); alias(libs.plugins.jmh) }
 dependencies { jmhImplementation(project(":sdk-core")); jmhRuntimeOnly(libs.slf4j.nop) }
-jmh { jmhVersion.set("1.37"); failOnError.set(true); profilers.add("gc"); warmupIterations.set(3); iterations.set(3); fork.set(1) }
-// one JMHTask per launcher (JDK 21, JDK 11), each writing its own results file; verifyAllocations reads both
+jmh {
+    jmhVersion.set("1.37"); failOnError.set(true); profilers.add("gc"); resultFormat.set("JSON")
+    warmupIterations.set(3); iterations.set(3); fork.set(1); jvmArgsAppend.add("-XX:-DoEscapeAnalysis")
+}
+tasks.named<me.champeau.jmh.JMHTask>("jmh") {
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+}
+// verifyAllocations reads build/results/jmh/results.json (SD-7)
 tasks.named("check") { dependsOn(verifyAllocations) }
 ```
+
+The launcher and `jvmArgsAppend` lines are the ones §B.11's runs used. Cost: B.6's three benchmarks took 19 s on one
+launcher (a fork each), so each SD-5 scenario adds about 6.5 s to a build, under a minute and a half for the table as it
+stands; `JMHTask` is not cacheable (§B.6), so every CI run pays it, against a `Build` step of 71–280 s on four green
+runs of `main` up to `a204323` (`gh api 'repos/dexpace/java-sdk/actions/runs/<id>/jobs'`, step `Build`, runs
+49537009318, 49234884070, 49188437149, 49209091617) and its 10-minute limit (§11).
 
 `import java.util.Properties` is required in the script (inside a build script `java.` resolves to the `java {}`
 extension). The benchmark sources are linted by ktlint; detekt does not reach a JMH source set (it reports `NO-SOURCE`),
@@ -2469,9 +2587,11 @@ which the module's build script states.
 
 ### 6.18 The rest of #552 on surviving code
 
-SD-98–SD-107, whose entries name each change's symbols, test and slice. The shapes added there were not compiled:
-`HttpTransport`'s shape is §6.3's under a new name, the nested `HttpPipeline.Builder` is §6.4's builder moved, and the
-rest are renames, moves, deletions and three `RequestOptions.Builder` methods.
+SD-98–SD-107, whose entries name each change's symbols, test and slice. `HttpTransport` (§6.3's shape under a new
+name), the nested `HttpPipeline.Builder` (§6.4's builder moved), the three `RequestOptions.Builder` methods, the
+root-package `Builder<T>`, `config.Clock` and SD-99's internal tier were compiled and dumped as §B.1's second run says;
+the other renames, moves and deletions were not compiled, and §B.1 records two that compile differently from their
+first wording (`fold` loses `inline`; `create`'s `readTimeout` goes last).
 
 **Behaviour.** CFG-13 deleted and CFG-14/28/37 amended (SD-98); SEAM-29 keeps its shared builder contract in the root
 package (SD-100); TRANSPORT-10 and TRANSPORT-26 move into `OutboundHeaderPolicy` unchanged and gain contract cases
@@ -2574,7 +2694,7 @@ The Breaking section of the pull request is derived from the dump diff (SD-93); 
 |---|---|---|---|
 | `sdk-core` | Packages `http.context`, `pipeline*`, `http.pipeline.steps`, `instrumentation.metrics` gone; `http.pipeline` replaced; `client` gains `Sender`, `Call`, `TimedWait`, `TransportFailures`, `ProxyOptions`, loses `AsyncHttpClient*`; `HttpClient` is replaced by `HttpTransport`, whose abstract member is `execute(request, call)` (SD-103); `util` and `generics` dissolve into `internal`, `config`, `client` and the root package, and `Request`, `Response` and `Configuration` builders become nested `Builder`s (SD-99–SD-101); `InstrumentationContext` and the trace value classes go (SD-102); `Configuration`'s global slot and two keys go (SD-98); `RequestOptions` loses `tags`, gains fields; new `plugins`, `events` packages; 16 `$DefaultImpls` and 17 bridges gone; `MdcSnapshot`, `LoggableRequestBody` internal; `HttpPipeline` loses its `HttpClient` supertype and its builder becomes the nested `HttpPipeline.Builder` with no public constructor; `Paginator` and `AsyncPaginator` constructors take `Sender`; `Tracer` loses its companion and `startSpan$default`; the HTTP-tracer family goes (SD-58) | breaking | breaking (every `HttpClient { request -> … }` literal: 162 sites at base) |
 | `sdk-io-okio3` | `OkioIoProvider.getUnderlying()` bridge line | compatible (probed: a caller of the removed bridge resolves to the interface default) | none |
-| `sdk-transport-okhttp`, `sdk-transport-jdkhttp` | no longer `AsyncHttpClient`; `execute(Request, RequestOptions)`, `executeAsync(Request[, RequestOptions])` gone; `execute(Request, Call)` (both), `executeAsync(Request, Call)` (JDK); builders lose `followRedirects` | breaking | breaking |
+| `sdk-transport-okhttp`, `sdk-transport-jdkhttp` | implement `HttpTransport` instead of `HttpClient` and `AsyncHttpClient` (SD-103); `execute(Request, RequestOptions)`, `executeAsync(Request[, RequestOptions])` gone; `execute(Request, Call)` (both), `executeAsync(Request, Call)` (JDK); builders lose `followRedirects`; the JDK builder and `create` gain `readTimeout` (SD-104) | breaking | breaking |
 | `sdk-async-coroutines`, `-reactor`, `-netty` | every function replaced (§6.12) | breaking | breaking |
 | `sdk-async-virtualthreads` | module removed | breaking | breaking |
 | `sdk-serde-jackson` | none | — | — |
@@ -2619,8 +2739,10 @@ The Breaking section of the pull request is derived from the dump diff (SD-93); 
 | `Request.RequestBuilder`, `Response.ResponseBuilder`, `ConfigurationBuilder` (SD-101) | `Request.Builder`, `Response.Builder`, `Configuration.Builder` |
 | `ProxyOptions`' positional constructors, `ClientLogger(KClass…)` (SD-101) | `ProxyOptions.builder()…build()`; `ClientLogger(X::class.java)` |
 | `BearerToken`, `AuthenticateChallenge`, `AuthorizationHeader`, `CursorResult` as data classes (`copy`, `componentN`) (SD-101) | their constructors and properties |
-| `Tristate.fold` and `JsonField.fold` taking Kotlin function types (SD-101) | the same call with Java functional interfaces (Kotlin lambdas unchanged) |
-| `InstrumentationContext`, `TraceId`, `SpanId`, `TraceFlags`, `TraceState`, `TraceIdType`, `Span.context` (SD-102) | `Span.traceId`, `Span.spanId` (Strings) |
+| `Tristate.fold` and `JsonField.fold` taking Kotlin function types, `inline` (SD-101) | the same call with Java functional interfaces; Kotlin lambdas convert, but a non-local `return` inside one no longer compiles: return a value from the lambda instead |
+| `readServerSentEvents(BufferedSource): Sequence` from Java (now `@JvmSynthetic`, SD-101) | `readServerSentEventsAsIterable(source)` |
+| `JdkHttpTransport.Companion.create$default` (SD-104 appends `readTimeout`; every Java arity keeps its meaning) | recompile Kotlin callers that omit an argument |
+| `InstrumentationContext`, `TraceId`, `SpanId`, `TraceFlags`, `TraceState`, `TraceIdType`, `Span.context` (SD-102) | `Span.traceId`, `Span.spanId` (Strings); a `Span` implementer, Java included, adds both abstract members |
 | `Configuration.MAX_RETRY_ATTEMPTS`, `LOG_LEVEL`; `getGlobalConfiguration`, `setGlobalConfiguration` (if SD-98's slot deletion is confirmed); `HttpRetryOptions.fromConfiguration(source)` | the caller's own key names with `RequestOptions.Builder.timeoutFrom`, `attemptTimeoutFrom`, `maxRetriesFrom`; the `dexpace.leak.detection` system property |
 | `FileRequestBody.toByteBuffer()` (SD-106) | read the file directly (`FileChannel.map`) |
 | `Tracer.startSpan(tracer, name)` (companion helper); `startSpan(name, attributes)`'s default argument (`startSpan$default`, which compiled Kotlin calls omitting `attributes` invoke) | `tracer.startSpan(name)`, the interface's default overload (SD-75) |
@@ -2748,6 +2870,10 @@ behaviour's defect in its successor (§10.6).
 | `ManualScheduler`, `FixedClock` (test fixtures) | kept and changed: `ManualScheduler` is single-threaded at base ("Not thread-safe: tests run on a single thread", its KDoc), while the engine schedules from executor threads, so it takes a `ReentrantLock`, implements `ScheduledFuture.cancel` (removing the task, #247) and advances a coupled `FixedClock` to each task's due time when it runs it, so deadline and backoff rows run with no real wait |
 | Transport suites | native tests kept; the 19 async-path tests get dispositions (below); the JDK transport's `TransportFailuresTest` moves to core with `TransportFailures` |
 | Adapter suites, `VirtualThreadsTest` | rewritten; each runs the plugin contract on its route (§10.2); `VirtualThreadsTest` dropped with the module (SD-85) |
+| The two byte-identical `RequestAdapterDroppedHeaderLoggingTest` files; the transports' `NonProxyHostSelector` cases | one `OutboundHeaderPolicyTest` and one `ProxyOptions.toProxySelector()` test in `sdk-core` (SD-105), with dispositions |
+| `AnnotationsKtTest`, `TraceIdTypeTest`, `NoopInstrumentationContextTest`, `InstrumentationContextTracerTest`; `FileRequestBodyTest`'s `toByteBuffer` cases | deleted with their subjects (SD-100, SD-102, SD-106), dispositions as for the 22 |
+| `ConfigurationTest` rows on `MAX_RETRY_ATTEMPTS`, `LOG_LEVEL` and the global slot; `LeakDetectorTest`'s global-slot route | *changed* by SD-98: the keys' rows *dropped*, detection turned on through the system-property layer |
+| Tests in `util`, `generics` and every test naming a renamed builder or moved type | moved and updated with SD-99–SD-101, no behaviour change |
 
 Behaviours of deleted files that survive, and the successor that must fail when each breaks (the ported files' own
 scenarios are held by their dispositions):
@@ -2933,6 +3059,17 @@ server records no request after the cancel), #239 (401 with `Basic` and `Bearer`
 (`retry-after-ms: 9223372036855` → clamped, no `ArithmeticException`, no wait past `maxWait`), #314 (RFC 850 and asctime
 `Retry-After` dates honoured).
 
+The bugs closed by the #552 work of §4.15, each with the reproduction it fails on at `a204323` and its successor:
+
+| Issue | Input, and what `a204323` does | Successor test |
+|---|---|---|
+| #221 | JDK transport, headers at once, body stalled 3 s: the read blocks until the server writes | §10.3 read-timeout rows (SD-104) |
+| #264 | a Java class implementing `InstrumentationContext` cannot override `getTraceId-…`; `TraceId.NOOP` unreachable from Java | the Java `Tracer`/`Span` implementation of SD-102, checked with `javap` |
+| #291 | `Configuration.getDuration("k", d)` with `k=200000000000000d` throws `ArithmeticException` | `ConfigurationTest` row returning `d` (SD-98) |
+| #476 | #476's `ZeroReadBodyLoopTest`: all four tests time out after 2 s | the same test plus `buffered` and `peek`, each ending within 2 s (SD-107) |
+| #234 (moot, high) | `asAsyncCoroutines`: one transport failure cancels the caller's scope | `CoroutinesTest`: a failed `sendAwait`, caught by its caller, leaves the scope active, and the next `sendAwait` in it succeeds |
+| #238 (moot, high) | `RetryRecovery` retries skip the request chain: the retried attempt has no `Authorization` and no idempotency key | `RetryTest` on both drivers: the second attempt carries the authenticator's header and the first attempt's `Idempotency-Key` |
+
 ### 10.6 Mutations each critical test must catch
 
 Each plant is made in a throwaway worktree, one per verdict, read in the failing test's output
@@ -2963,6 +3100,9 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | Re-proceed closes previous | skip the close | `ChainTest` close count |
 | Abnormal exit closes | skip the `finally` close | slot exit tests |
 | Fast path 1 | always allocate a `Call` | gate `empty` |
+| Fast path 2 shares the engine's call lifecycle | raise `CallFinished` from a copy that omits `attempts` | `EventsTest`'s with-and-without-a-slot rows (SD-18) |
+| Logging at NONE is skipped without a frame | enter the stage and return at once | gate `standard` ≤ `redirectRetry` + 1 B |
+| A completed transport stage returns at once | register `whenComplete` before testing `isDone` | gate `transportDone` ≤ `redirectRetry` + 1 B |
 | Fast path 2 checks the deadline | skip the check | `EngineTest`: `Sender.of(t)` with a `FixedClock` past the deadline → `DeadlineExceededException`, transport never called |
 | Fast paths stand down under an anchor | take the fast path regardless of the trust root | §10.5 paginator-over-the-empty-pipeline row |
 | Unobserved event | build the payload before `isObserved` | the gate pairs `monitorIdle` and `eventPathMonitorIdle` (SD-5); a sink observing nothing receiving an `accept` fails `EventsTest` |
@@ -3020,13 +3160,17 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | The transport contract reaches both members | skip `checkBeforeSend` in `executeAsync` only | contract `requestCount == 0` row through `executeAsync` |
 | `apiCheck` reaches | change one public signature without `apiDump` | `apiCheck` fails before trusting the final dump |
 | A plugin-SPI keep rule | delete it | `r8Run` fails, else the rule is not added (#505) |
+| Internal tier stays opt-in (SD-99) | drop a module's `optIn` line, or the annotation from one `internal` declaration | that module's `compileKotlin` fails; `apiCheck` fails with the declaration in the dump |
+| JDK body read timeout (SD-104) | never arm the watchdog | §10.3 stalled-body row times out at its failsafe |
+| Zero read is a violation (SD-107, #476) | treat `0` as progress in one loop | `ZeroReadBodyLoopTest` times out for that loop |
+| Configuration never throws (SD-98) | let `parseDuration` propagate `ArithmeticException` | `ConfigurationTest` #291 row and `RequestOptionsConfigurationTest` overflow row |
 
 ### 10.7 Gates and the final build
 
 `./gradlew build` at the head runs every module's tests, ktlint, detekt (where it reaches), `apiCheck`, the root
-`:koverVerify` (≥ 80 % aggregate line coverage; 94.96 % at base), `:sdk-benchmarks:verifyAllocations`, `testOnJdk21` and
-`:sdk-shrink-test:r8Run` (JDK 11 and Google's Maven repository). The test plan of the pull request names any step that
-could not run where it was built.
+`:koverVerify` (≥ 80 % aggregate line coverage; 94.96 % at base), `:sdk-benchmarks:verifyAllocations`, the `testOnJdk21`
+tasks of `sdk-core` and `sdk-transport-jdkhttp`, and `:sdk-shrink-test:r8Run` (JDK 11 and Google's Maven repository).
+The test plan of the pull request names any step that could not run where it was built.
 
 The 80 % floor does not hold the new code to much. In the root Kover report of a `-jvm-default=no-compatibility`
 build of `a204323` (§B.4: 6,523 of 6,833 lines covered), the code this pull request deletes is 1,312 executable lines
@@ -3047,9 +3191,9 @@ unless a guard rule keeps it).
 
 | Risk | Mitigation | Measurable trigger and fallback |
 |---|---|---|
-| Engine allocations exceed the margin on JDK 11 (frames survive there, M8) | stages only for configured slots; fast paths 1 and 2 | `verifyAllocations` fails a synchronous scenario after S4, S6 or S9 → SD-9's state machine |
-| Gate disagrees between local JDKs and CI's | baselines per JDK major, recorded from CI if they differ | a CI measurement differs from the committed baseline by > 1 B on unmodified code → re-record from CI's printed values in S1 |
-| CI time grows past the step's 10-minute limit | 3 × 1 s iterations; allocations are deterministic | the `build` step exceeds 8 min on two consecutive runs → 2 × 1 s iterations |
+| Engine allocations exceed the margin (a one-hook call has 112 B of headroom in the budget's prototype, M14) | §6.2.3's budget: frames only for stages with work on the way back, no per-call helper objects; fast paths 1 and 2; the gate measures the engine from S4 (SD-5) | `verifyAllocations` fails a scenario after the slice that ports it → the excess attributed by class, then SD-9's state machine or a fix at the allocating site |
+| Gate disagrees between local JDKs and CI's | one launcher, escape analysis off, so JIT differences do not reach the count (M14); recorded from CI if it differs | a CI measurement differs from the committed baseline by > 1 B on unmodified code → re-record from CI's printed values in S1 |
+| CI time grows past the step's 10-minute limit | one launcher; 3 × 1 s iterations; about 6.5 s per scenario against a 71–280 s `Build` step at base (§6.17) | the `build` step exceeds 8 min on two consecutive runs → 2 × 1 s iterations |
 | Interrupt delivered to a pooled thread after the call (ASYNC-4) | the handshake of SD-27 | the poisoning test fails in any of its 10 runs, deterministic or race variant (§6.2) |
 | New code under-tested while the aggregate passes (the floor admits new code at 55–65 % coverage, §10.7) | new code is tested by its own suites; the per-class review of §10.7 | a new or rewritten class with an uncovered line no reason names → a test for it, or the line deleted |
 | JDK 11 cannot abort an exchange | documented; late response closed | the contract's JDK 11 case fails (connection not released) |
@@ -3059,6 +3203,8 @@ unless a guard rule keeps it).
 | Hooks adoption: most third-party plugins need interceptors (approved design §15) | `describe()` names thread-holding interceptors | none in this PR; recorded for #547's publication |
 | Review scale (whole-diff readers) | ten slices reviewed as built; the foundation before others | a slice review round finds an `issue:` in an earlier slice's mechanism → that slice is re-reviewed |
 | A decision marked "needs maintainer confirmation" is refused | each names its alternative | the part it governs is rebuilt from the alternative before S9 |
+| The JDK transport's 10 s default read timeout cuts a quiet stream (SD-104) | the default is OkHttp's, so both transports cut the same streams; the KDoc and `README.md` name `readTimeout(Duration.ZERO)` for SSE | an SSE test in the adapters' suites idling 15 s fails on the JDK transport only → that suite sets zero, and the docs say so where SSE is introduced |
+| Scope: #552's cleanups ride in one pull request (§1.1) and widen every slice's diff | each sits in the slice whose files it touches (SD-1) and is reviewed there | a slice review finds an `issue:` in a #552 cleanup → that cleanup's SD entry is re-reviewed before the next slice |
 
 ---
 
@@ -3070,7 +3216,9 @@ design or named outside it with a reason (SD-94).
 ```bash
 for t in pipeline plugin HttpPipeline AsyncHttpClient RetryRecovery ContextStore Stage interceptor redirect retry \
          auth Authenticator MDC Monitor event metrics paginator SSE virtual adapter transport RequestOptions \
-         timeout deadline secret followRedirects BYO 303 interrupt cancel challenge Retry-After replayable; do
+         timeout deadline secret followRedirects BYO 303 interrupt cancel challenge Retry-After replayable \
+         Configuration internal util generics Builder "data class" InstrumentationContext TraceId OpenTelemetry \
+         FileRequestBody readTimeout closeQuietly ProxyOptions ClientLogger Digest package HttpTransport; do
   gh issue list -R dexpace/java-sdk --state all --limit 1000 --search "$t created:>=2026-12-16"
 done
 ```
@@ -3087,6 +3235,12 @@ untouched, and closed #5.
 
 A run of the REST form with `created:>=2026-12-16` on 2026-12-16 returned no issue.
 
+The terms from `Configuration` on cover the #552 work of §4.15. Their dated run (REST form, `created:>=2026-12-16`,
+2026-12-16) returned no issue for any of them. Their open issues (REST form with `is:open` in place of the date) were
+read for the symbols §4.15 changes: #291 joins SD-98, #362 (simplifying `parseDuration`, where SD-98 adds only #291's
+catch) and the others on a changed symbol are in §1.3's last table, and the rest (#269, #344, #409, #490 among them)
+touch nothing §4.15 changes.
+
 Open pull requests at base: none (`gh api 'repos/dexpace/java-sdk/pulls?state=open&per_page=100'` → `[]`).
 
 ---
@@ -3102,9 +3256,9 @@ offered, with the reason.
 | # | Subject | Settled by | Note |
 |---|---|---|---|
 | 1 | Where today's allocation baseline comes from | SD-5 | |
-| 2 | Scenario map between today's pipeline and the new one | SD-5 | adds `standard`, `oneHook`, `timeout`, `monitorIdle` |
+| 2 | Scenario map between today's pipeline and the new one | SD-5 | adds `standard`, `oneHook`, `timeout`, `transportDone`, `monitorIdle`; each scenario ported in the slice that can build it, so the gate measures the engine from S4 |
 | 3 | CI wiring of the gate | SD-7 | overrules "a step kept out of `check`": a gate local builds do not reach is a check that does not reach |
-| 4 | JVM the gate measures on | SD-8 | overrules "CI's JDK only": JDK 21 hides the engine's frames (M8) |
+| 4 | JVM the gate measures on | SD-8 | CI's JDK 21 only, with escape analysis off: the count is then the code's, equal on JDK 11 and 21 but for JDK class layouts, where with it on a JIT moved it by up to 112 B (M14) |
 | 5 | Margin | SD-6 | |
 | 6 | Placement of the engine spike | SD-3 | overrules "throwaway branch first" (needs maintainer confirmation) |
 | 7 | Final package of the runtime | SD-10 | |
@@ -3213,7 +3367,7 @@ offered, with the reason.
 
 | Subject | Settled by |
 |---|---|
-| `Configuration`-sourced default timeouts (#467's comment, closed #150) | SD-98 |
+| `Configuration`-sourced default timeouts (#467's comment, closed #150), and `Configuration.getDuration` throwing on overflow under them (#291) | SD-98 |
 | Query-placed secrets not stripped by a header-only check | SD-41 |
 | Transport-native redirects bypassing the Redirect slot and the secret check | SD-31 |
 | Types the approved delete list omits (auth ladder, `KeyCredential`, `BearerTokenProvider`) | SD-60, SD-61 |
@@ -3227,9 +3381,9 @@ offered, with the reason.
 | #463's token credential holding a sender | SD-57 |
 | #406's `null` executor meaning "inline" | SD-84 |
 | #401's bridge classifying without the call | SD-32 |
-| #346's `bufferErrorBody` cap vs `buffered(maxBytes)` | SD-28 (#346 stays open) |
+| #346's `bufferErrorBody` cap vs `buffered(maxBytes)` | SD-28 (two functions), SD-107 (#346 done once the recovery layer is gone) |
 | #405's two default header lists | SD-55 |
-| #374 and #396 vs an internal API tier (#469) | SD-49 (#396 stays open) |
+| #374 and #396 vs an internal API tier (#469) | SD-49, SD-99 (`closeQuietly` public only inside the tier) |
 | Plugin access to trace identity (CTX-14) | SD-48 (the call span is current on every engine segment) |
 | `requiresSdk` with an unknown SDK version (PLUG-8) | SD-39 |
 | Secret check on the side pipeline (CALL-13) | SD-52 |
@@ -3275,6 +3429,61 @@ offered, with the reason.
 | SSE streams closed from another thread mid-read on a single-threaded buffer (#260); unbounded lines unstated | SD-83 |
 | `CallCancelled`/`DeadlineExceeded` raised on the cancelling or scheduler thread | SD-70 |
 
+### A.5 The rest of #552, brought into this pull request
+
+Every #552 sub-issue whose code the redesign does not otherwise rewrite, with the decision that does its work or names
+its blocker:
+
+| Subject | Settled by |
+|---|---|
+| All of #552 in one pull request vs `CLAUDE.md`'s one-logical-change rule | §1.1 (the request for this work overrides it) |
+| #346, #347, #353, #420's item 4, #479: simplifications on surviving code | SD-107 |
+| #353 waiting on #464's Digest decision | SD-107 (the Digest code is at the head either way, so the fix is not blocked) |
+| #396's public `closeQuietly` vs #469's internal tier | SD-99 |
+| #467's remainder: caller-keyed `Configuration` defaults, the two unprefixed keys, the process-wide slot | SD-98 (the slot's deletion needs confirmation) |
+| #469's remainder: internal tier, data classes, one construction style, `X.Builder` names, Kotlin types in the Java API | SD-99, SD-101 |
+| #470's remainder: `util`, `generics`, `internal`, `Clock`; the `errors` package; deleting `Builder<T>` | SD-100 (`errors` blocked on #449; `Builder<T>` kept for SEAM-29) |
+| #458's remainder: the `HttpClient` name clash; a body-read bound | SD-103, SD-104 |
+| #468's remainder: trace types Java cannot implement (#264), an OpenTelemetry backend (#213) | SD-102 (the module built unpublished; publication on #457) |
+| #455's remainder: shared outbound-header and response helpers (#390, #392), a published suite | SD-105 (publication on #457) |
+| #453's remainder: `toByteBuffer`, the zero-copy KDoc, `slice`, `underlying` | SD-106 (`slice` and `underlying` blocked on #474) |
+| #463's remainder: a public caching wrapper, client-credentials | §1.2 (the wrapper declined by SD-57's one cache; client-credentials to #214, closed #32) |
+| #464's remainder: deleting Digest and the `ChallengeHandler` family | §1.4 (the maintainer's open decision) |
+| #448's and #459's remainders | §1.2 (declined by the approved design §7.3 and §10.1) |
+| Moot bugs closed by keyword, moot non-bugs by comment, declines and blockers | SD-92 |
+| Body-read loops spinning on a zero read, in the code SD-28 and SD-107 write (#476) | SD-107 |
+| The JDK transport's `≥ 16` cancel branch reached only on a JDK 21 run | §10.3 (`testOnJdk21` for the contract subclass) |
+
+### A.6 Each redesign issue's decisions, section and tests
+
+| Issue | Decisions | Component | Tests |
+|---|---|---|---|
+| #525 | SD-5–SD-9 | §6.17 | `verifyAllocations` passing at base and failing on a planted allocation (SD-7, §10.6) |
+| #526 | SD-3, SD-9 | §6.2 | S4's own tests and the gate's S4 scenarios on the new engine (SD-5); the numbers posted on #526 |
+| #527 | SD-14–SD-23 | §6.1, §6.14 | `CallTest`, `RequestOptionsTest`, `ChainTest`, `SenderTest`, the Java caller test |
+| #528 | SD-24–SD-27 | §6.2 | `EngineTest`, the dispatch test, the cancellation matrix, §10.4 |
+| #529 | SD-29–SD-34, SD-103–SD-105 | §6.3, §6.18 | `HttpTransportContract` (§10.3) on both transports |
+| #530 | SD-35–SD-39 | §6.4 | `OrderResolverTest`, `BuildValidationTest`, `InstallScopeTest`, `DescribeTest`, `FailureHookTest` |
+| #531 | SD-24, SD-28 | §6.5, §6.13 | the close-counting exit tests of §6.5; §6.13's cap rows |
+| #532 | SD-40–SD-46 | §6.6 | §10.5's security suite |
+| #533 | SD-47–SD-53 | §6.7 | `PropagationTest`, `WaitsTest`, `ForkTest`, `SidePipelineTest` |
+| #534 | SD-42, SD-46, SD-59 | §6.8 | `RedirectTest` |
+| #535 | SD-54, SD-55 | §6.8 | `RetryTest`, `RetryAfterTest` |
+| #536 | SD-43, SD-56, SD-57, SD-60, SD-61 | §6.8 | `AuthTest` |
+| #537 | SD-62–SD-64 | §6.8 | `LoggingTest` |
+| #538 | SD-65–SD-68 | §6.8 | the ports of the four step tests |
+| #539 | SD-44, SD-84 | §6.10 | the paginator ports, §10.5's #268 and #237 rows |
+| #540 | SD-79–SD-82, SD-85 | §6.12 | each adapter's suite running `HttpPluginContract` (§10.2) |
+| #541 | SD-86, SD-87 | §6.16 | `ShrinkSurvivalApp`'s assertions under `r8Run`; the example's run |
+| #542 | SD-10, SD-11 | §7 | §7.3's sweep commands; `apiCheck` after the final `apiDump` |
+| #543 | SD-70, SD-73 | §6.9 | `EventsTest`; the `monitorIdle` gate scenario |
+| #544 | SD-71, SD-72 | §6.9 | `MonitorTest` |
+| #545 | SD-69 | §6.9 | the dump diff (no metrics types); `LoggingTest` emits no metric |
+| #546 | SD-74, SD-75 | §6.15 | §B.4's probe; the Java implementer tests of §6.4 and SD-102 |
+| #547 | SD-76–SD-78 | §6.15 | the kit's self-tests; the adapters subclassing the contract |
+| #548 | SD-89–SD-91, SD-95 | §9 | §7.3's sweep; the skills lint |
+| #549 | SD-83 | §6.11 | the parser's split-at-every-offset tests |
+
 ---
 
 ## Appendix B — Probes behind the measurements
@@ -3290,13 +3499,13 @@ kotlin-stdlib-2.4.0.jar:sdk-core-0.0.1-alpha.1.jar` (the jar built at `a204323`)
 package prefixed `probe.` and bodies stubbed. The adapters compiled additionally against kotlinx-coroutines-core-jvm
 1.11.0, reactor-core 3.8.5 with reactive-streams 1.0.4, and netty-common 4.2.13.Final (the catalog's versions). Then a
 Java class compiled with JDK 8 `javac -Xlint:all` against the output: it implements `HttpPlugin` and `Authenticator`
-overriding only their abstract members; passes lambdas for `HttpClient` (the transport SPI's name before SD-103), `Sender`, the hooks, `Interceptor`,
-`RetryPredicate`, `RetryDelay`, `RedirectPredicate`, `IdempotencyKeyGenerator`, `TimedWait` and `EventHandler`; calls
-`onRequest(Position, hook)` (the `@JvmOverloads` arity), `Order.before(…).andAfter(…)`,
-`HttpPipeline.builder(…).install(…)…build()`, the inherited `sendAsync(request)`, `new AsyncPaginator<>(pipeline, …)`,
-`ResponseExtensions.buffered`; and closes a `Subscription` in try-with-resources. Result: the compiler exits 0 with no
-diagnostic; `javac` exits 0 with one lint warning (the unused resource variable). `javap` shows every default member as
-a JVM `default` method and no `$DefaultImpls` class.
+overriding only their abstract members; passes lambdas for `HttpClient` (the transport SPI's name before SD-103),
+`Sender`, the hooks, `Interceptor`, `RetryPredicate`, `RetryDelay`, `RedirectPredicate`, `IdempotencyKeyGenerator`,
+`TimedWait` and `EventHandler`; calls `onRequest(Position, hook)` (the `@JvmOverloads` arity),
+`Order.before(…).andAfter(…)`, `HttpPipeline.builder(…).install(…)…build()`, the inherited `sendAsync(request)`, `new
+AsyncPaginator<>(pipeline, …)`, `ResponseExtensions.buffered`; and closes a `Subscription` in try-with-resources.
+Result: the compiler exits 0 with no diagnostic; `javac` exits 0 with one lint warning (the unused resource variable).
+`javap` shows every default member as a JVM `default` method and no `$DefaultImpls` class.
 
 A second run used a throwaway Gradle 9.5.0 project with the root build's compiler options (`jvmToolchain(8)`, explicit
 API strict, `allWarningsAsErrors`, `jvmDefault = NO_COMPATIBILITY`, JVM target 1.8) and binary-compatibility-validator
@@ -3316,6 +3525,20 @@ keeps its scopes when the caller's list is mutated afterwards, and throws `Unsup
 standard library's `run` ("Expression is unused", an error under `-Werror`), so a Kotlin caller expecting the block's
 value gets `Unit`; the name is the approved design's and is kept. The unresolved `java.util.Properties` §6.17 warns of
 reproduces (`Unresolved reference 'util'`); without that line the sketch configures under `me.champeau.jmh` 0.7.4.
+
+The same project, moved to SD-98–SD-103's names (`HttpTransport`, the nested `HttpPipeline.Builder` implementing
+`org.dexpace.sdk.core.Builder` through an import alias, `config.Clock`, the three `RequestOptions.Builder` methods over
+`config.Configuration`), compiles clean with the Java module, which implements `HttpPlugin.install(HttpPipeline.Builder)`.
+With SD-99's marker (`@RequiresOptIn(level = ERROR)`, `@Retention(BINARY)`) on an `object Futures` and on a top-level
+`closeQuietly` behind `@file:JvmName("Closeables")` in `org.dexpace.sdk.core.internal`, and `nonPublicMarkers` set,
+`apiDump` lists neither (no `Closeables` class line either) and a Kotlin call from another module without the opt-in
+fails `compileKotlin` with the marker's error; a Java caller is not checked, which SD-99 states. Two prose shapes were
+compiled apart: `inline fun <R> fold(onAbsent: Supplier<R>, …)` fails `-Werror` ("expected performance impact from
+inlining is insignificant"), and its non-`inline` form rejects a caller's `fold({ return null }) { … }` ("'return' is
+prohibited here"); a `readTimeout` appended to `JdkHttpTransport.create`'s `@JvmOverloads` parameters keeps the
+`(HttpClient)`, `(HttpClient, Duration)` and `(HttpClient, Duration, DroppedHeaderLogging)` arities, adds a four-argument
+one and changes `create$default`'s descriptor, and javac binds Java's `create(client, Duration.ofSeconds(1))` to the
+`responseTimeout` arity.
 
 **B.2 Three approved shapes that do not compile.** Same compiler and flags on three minimal files: `HttpPipeline :
 Sender` with `sendAsync(…, executor: Executor? = null)` → "accidental override: The following declarations have the same
@@ -3351,11 +3574,13 @@ torn down); on 21.0.13 both tore it down. OkHttp `call.cancel()` from another th
 `execute()` → `SocketException: Socket closed` at 301 ms, `isCanceled = true`, interrupt flag clear.
 
 **B.6 JMH and the gate.** In a clone of `a204323`: `me.champeau.jmh` 0.7.4 (latest on the plugin portal), jmh-core 1.37
-(also 1.36 for the JDK 8 row), benchmarks over a fake transport lambda returning a pre-built `Response`, 3 × 1 s
-warm-up, 3 × 1 s measurement, one fork, `-prof gc`, the launcher set through the task's `javaLauncher`. Results: M7.
-Without `slf4j-nop` at JMH run time every benchmark threw `NoClassDefFoundError: org/slf4j/LoggerFactory` and the build
-passed (`failOnError` false by default). A `verifyAllocations` task parsing `build/results/jmh/results.json`, wired into
-`check`: `./gradlew build --dry-run` schedules it; it passes at the measured baseline with 1 B tolerance and fails with
+(also 1.36 for the JDK 8 row), benchmarks over a fake transport lambda building a `Response` per call
+(`HttpClient { r -> Response.builder().request(r).protocol(HTTP_1_1).status(OK).build() }`; B.11 returns a pre-built
+one, as SD-5 specifies), escape analysis on, 3 × 1 s warm-up, 3 × 1 s measurement, one fork, `-prof gc`, the launcher
+set through the task's `javaLauncher`. Results: M7. Without `slf4j-nop` at JMH run time every benchmark threw
+`NoClassDefFoundError: org/slf4j/LoggerFactory` and the build passed (`failOnError` false by default). A
+`verifyAllocations` task parsing `build/results/jmh/results.json`, wired into `check`: `./gradlew build --dry-run`
+schedules it; it passes at the measured baseline with 1 B tolerance and fails with
 a planted baseline `standardPipeline=700` ("760.0009 B/op > 700.0 + 1.0"); with 0 B tolerance it failed on `264.00015 >
 264.0`. `JMHTask` is `@DisableCachingByDefault`, so it runs on every CI build.
 
