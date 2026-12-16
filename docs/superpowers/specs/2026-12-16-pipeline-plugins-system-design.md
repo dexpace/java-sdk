@@ -1009,8 +1009,8 @@ the call being cancelled, no `FailureHook` changes that outcome (SD-22, PIPE-59)
 stage fast path 2 shares (SD-18), and fast path 1, with no call to cancel and no hook, makes it after its bare call (a
 flag read, no allocation): a native call that ignores interrupts, as OkHttp's does (SD-30), returns normally after the
 caller's interrupt, so PIPE-59 holds for every blocking transport, a third-party one included, only where every
-transport's return passes. `describe()` reports "transport non-blocking" when the transport class's `executeAsync(Request, Call)`
-is declared by a class other than `HttpTransport` (`getMethod(…).declaringClass`, computed once at `build()`;
+transport's return passes. `describe()` reports "transport non-blocking" when the transport class's
+`executeAsync(Request, Call)` is declared by a class other than `HttpTransport` (`getMethod(…).declaringClass`, computed once at `build()`;
 `sdk-core.pro` keeps `HttpTransport`'s member names). *Rejected:* a new SPI flag (could disagree with what
 `executeAsync` returns); the interrupt check in each transport (a third-party transport that ignores interrupts would
 deliver the response to an interrupted caller).
