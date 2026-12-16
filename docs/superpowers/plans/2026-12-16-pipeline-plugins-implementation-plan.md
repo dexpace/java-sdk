@@ -726,9 +726,9 @@ module form, with `verifyAllocations` (they touch `sdk-core/src/main` or, commit
 and 14 `interleavingTest`'s XML and time. **Exit**, before S5 or any S6 part starts:
 
 - `verifyAllocations` passes on the five ported scenarios: each within its baseline plus the margin, `empty` within
-  `bare` + 1 B in the same run, `bare` within 1 B. The design's budget prototype measured `oneHook` at 176 B against
-  its 208 B limit (SD-6, M22); a value the gate passes is still read by class below, since a passing sum can hide an
-  unbudgeted object.
+  `bare` + 1 B in the same run, `bare` within 1 B. The design's budget prototype measured `oneHook` at 184 B against
+  its 208 B limit with a sync driver able to park (SD-6, M23); a value the gate passes is still read by class below,
+  since a passing sum can hide an unbudgeted object.
 - `./gradlew :sdk-benchmarks:allocationHistogram -Pscenario=<id>` for `oneHook` and `async` sums to within 1 B of
   the gate's value for that scenario (else it measured another call) and names no class outside §6.2.3's table, or
   the review names each one (§6.2.3's last paragraph). If the gate fails, SD-9 runs here, inside S4

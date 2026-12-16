@@ -14,7 +14,8 @@ the summaries and the decisions those ledgers derive from.
 
 Decisions are numbered `SD-1` onward (§4). A decision marked **needs maintainer confirmation** is still made, with the
 recommended answer; the build of the part it governs waits for the confirmation. These are so marked: SD-3 (the spike
-folded into the foundation slice), SD-6 (the 160 B margin), SD-31 (BYO clients' native redirects, retries and origin
+folded into the foundation slice), SD-6 (the 160 B margin, and the calls over a non-blocking transport that exceed
+it), SD-31 (BYO clients' native redirects, retries and origin
 authenticator), SD-47 (`CapturedContext.restore()` in place of the approved `run { }`), SD-52 (side requests never
 their own trust root), SD-58 (`HttpTracer` deleted), SD-60 (the auth descriptor ladder deleted), SD-69 (the metrics SPI
 deleted), SD-80 (the SSE adapter function named `serverSentEvents`, not the approved `events`), SD-82 (Reactor
@@ -223,6 +224,7 @@ base: 94.96 % (`./gradlew koverXmlReport`, LINE counter of the root report).
 | M19 | `UrlRedactor` at `a204323` (JDK 8u514 and 21.0.13) returns the planted secret for `redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` (#230), `…?api-version=1;sig=S3CR3T` (#313) and `redactUrlValue("wss://u:S3CR3T@h/x")` (#515), and so it does for `redactUrlValue("//u:S3CR3T@h.example/x")` (#230's second path) and for `redact(URL("https:/u:S3CR3T@h.example/x"))`, a URL with no authority (likewise `https:u:…` and `https:///u:…`) whose `toExternalForm()` OkHttp 5.0.0 reads as user `u`, password `S3CR3T`, host `h.example`; sent as `http:/u:S3CR3T@localhost:<port>/p`, OkHttp reached the server with no `S3CR3T` on the wire and the JDK transport threw `IllegalArgumentException: unsupported URI http:/u:S3CR3T@localhost:…` (11.0.33, 21.0.13); a bare `?S3CR3T` and `#S3CR3T` are kept, as OBS-12 and OBS-13 have it | §B.17 |
 | M20 | With escape analysis off, C2's string-concatenation optimisation still removes allocations, so the count moves with what C2 has compiled when measurement starts: at `a204323`, redirect + retry measured 624 B after 3 × 1 s of warm-up and 627 B and 652 B in two runs after 1 × 200 ms (JDK 21.0.13). With `-XX:-OptimizeStringConcat` added it measured 680 B (JDK 11.0.33: 672 B) after either warm-up, the other base scenarios as M14, a `Response` built per call 296 B (JDK 11.0.33: 272 B), and 15 benchmarks (§B.11's base scenarios and budgeted prototype, and §B.18's six prototypes) agreed within 0.01 B between 1 × 200 ms of warm-up with 2 × 200 ms of measurement and 3 × 1 s of each, which took 15.7 s and 96.7 s for the 15 on one launcher | §B.18 |
 | M22 | Under M20's flags (JDK 11.0.33 and 21.0.13 alike but where noted), §6.2.3's budgeted prototype with a `Call` holding every field §5.2 names, the suspended leaf and the fork owner (SD-51) included, its hook field swapped by compare-and-set (empty, one hook, a copy-on-write array, a shared marker) and its region field entered and left by compare-and-set, over a transport stage that calls `checkBeforeSend`, reads `remaining()` and registers one `onAbort` hook per attempt, as both reference transports do: one hook 176 B, redirect + retry 288 B, and the gate's `async` (the empty pipeline's `sendAsync` on a direct executor, the `CallFuture` also the coroutine's completion, driver and first task, and the MDC propagator capturing nothing) 200 B; a transport registering a second `onAbort` hook per attempt, 200 B and 312 B; the hooks in a list created at the first hook, 256 B; the delivered response rebuilt around a wrapping body that carries the abort handle, 608 B (576 B on JDK 11) for one hook; fast path 1 with SD-40's authority scan, 0 B, as the bare transport. An exact count by class (JDK 21.0.13, Epsilon GC, class histograms 1,000,000 calls apart): `Call` 104 B, the shell's continuation 40 B, the sync driver 16 B and the coroutine start's wrapper 16 B, summing to JMH's 176 B; with a second hook, a `Runnable[]` of 24 B more. JMH's JFR profiler, given the same call with a `Call` lacking the last two fields (168 B by both counts), put 140 B of it on the continuation and 17 B on the 96 B `Call` | §B.18 |
+| M23 | Under M20's flags (JDK 11.0.33 and 21.0.13 alike), M22's prototype with a sync driver able to park, holding the owner thread and a one-slot mailbox that also takes the result: 24 B where M22's held only the result (16 B), so 8 B more on each sync call (one hook 184 B, redirect + retry 296 B). Over a fake whose `executeAsync` stage is not complete when the engine registers its callback (the stage, 24 B, is the transport's own and left out below), a suspension adds 96 B: the leaf 32 B, which is the callback, the compare-and-set state and the task the driver hands its resumption to, and what `CompletableFuture.whenComplete` allocates, a 40 B completion node and the 24 B stage it returns; a deadline timer the stage beats (a task holding the leaf, scheduled 30 s out on a `ScheduledThreadPoolExecutor` with `setRemoveOnCancelPolicy(true)`, then cleared and cancelled) adds 113 B more. So one hook 280 B and redirect + retry 392 B (sync), and `sendAsync` on a direct executor 296 B over the empty pipeline or one hook (320 B with a separate 24 B task per resumption) and 408 B over redirect + retry. At `a204323`, over the same fake, `AsyncHttpPipeline.of` added nothing to the transport's future, one `AsyncHttpStep` 48 B and `DefaultAsyncRetryStep` 352 B; a `CompletableFuture.get` that blocks, which `JdkHttpTransport.execute` reaches through `HttpClient.send`, allocates a 48 B `Signaller`. The suspended calls counted exactly by class as M22's | §B.18 |
 
 ### 2.5 Consumer × mechanism matrix
 
@@ -279,7 +281,7 @@ Documents read for verdicts on the idea (rule `sweep-consumers-before-recommendi
 | 16 | §7.5, §8 Auth (gap) | Secrets are header names; Auth places API keys in "header, query or cookie" | The secret registry also holds query-parameter names (`secretQueryParameter`, `Authenticator.secretQueryParameters`); and Redirect builds each hop from the request it sent downstream, never from `response.request`, so nothing an ATTEMPT handler or Auth added is carried to the next hop (SD-41, SD-42) | #228 root cause: `DefaultRedirectStep.kt:200` builds the hop from `response.request` |
 | 17 | §10.2 (CI), #525 | "A CI job that fails …", "runs on PRs that touch `sdk-core` or the transports" | A Gradle task under `check` in the one `build` job, always on (SD-7) | `CLAUDE.md` "Repository rules": one job, checks as tasks `check` runs or steps |
 | 18 | §14.0 | A throwaway engine spike before the build | The spike's questions are answered by the foundation slice against the margin and fallback rule fixed here (SD-3) — **needs maintainer confirmation** | the one-PR mandate (#552); M8 fixes the margin's order of magnitude |
-| 19 | §10.2 | Allocation gate on "today's equivalent plus the small fixed margin" | Margin 160 B per call per scenario, gated on JDK 21 with escape analysis and C2's string-concatenation optimisation off; the empty pipeline ≤ bare transport + 1 B, and Logging at NONE, an idle `Monitor` and an already-complete transport stage each ≤ `redirectRetry` + 1 B, and the event path with an idle `Monitor` ≤ the event path + 1 B (SD-5, SD-6, SD-8); §6.2.3 budgets the engine's per-call objects to fit; latency is measured apart, with the JVM's defaults — margin value **needs maintainer confirmation** | M6, M7, M8, M14, M20, M22 |
+| 19 | §10.2 | Allocation gate on "today's equivalent plus the small fixed margin" | Margin 160 B per call per scenario, gated on JDK 21 with escape analysis and C2's string-concatenation optimisation off; the empty pipeline ≤ bare transport + 1 B, and Logging at NONE, an idle `Monitor` and an already-complete transport stage each ≤ `redirectRetry` + 1 B, and the event path with an idle `Monitor` ≤ the event path + 1 B (SD-5, SD-6, SD-8); §6.2.3 budgets the engine's per-call objects to fit, but a call suspended on a non-blocking transport's stage can exceed today's equivalent by more (SD-6); latency is measured apart, with the JVM's defaults — margin value and that excess **need maintainer confirmation** | M6, M7, M8, M14, M20, M22, M23 |
 | 20 | §10.1 | Reactor: "subscriber `Context` mapped through propagators" | Not mapped in this PR; the adapter captures thread-bound context on the subscribing thread (SD-82) — **needs maintainer confirmation** | no key → thread-local convention exists without a third-party library (NFR-2) |
 | 21 | §10.3 | Published `sdk-plugin-testing` | Built, unpublished; holds the plugin contract and the transport conformance contract; #547 stays open for publication (SD-77) | approved §10.3 makes #457 a prerequisite; #457 open |
 | 22 | §9 | `Monitor` per-thread drop flag vs §7.4 "No per-thread 'current call' state exists anywhere" | Both hold: the rule is about call state; `Monitor`'s re-entrancy flag is plugin-owned delivery state (SD-71) | — |
@@ -420,9 +422,21 @@ intervals, on #526. The 160 B margin is the "handful of extra small objects" the
 spent; under the gate's flags a prototype of that budget, with every `Call` field §5.2 names and the transport's
 `onAbort` hook, adds 128 B to `oneHook` (48 → 176 B) and 88 B to `async` (112 → 200 B) and saves 392 B on
 `redirectRetry` (680 → 288 B), where the engine as §6.2 first described it (a frame per stage, a per-call lock, registry
-and origin strings) adds 848 B and 272 B (M14, M20, M22). **Needs maintainer confirmation** of the value. *Rejected:* an
-object-count margin (JMH's GC profiler reports bytes); a percentage margin (scales with today's waste, not with the
-engine's cost). *Evidence:* M7, M8, M14, M20, M22.
+and origin strings) adds 848 B and 272 B (M14, M20, M22); a sync driver able to park adds 8 B to each sync scenario
+(M23). No scenario's transport stage suspends, while every engine call through the JDK transport awaits one (SD-33).
+There, in a prototype (M23), the suspension adds 96 B where `a204323`'s `execute` blocks in `CompletableFuture.get` for
+48 B; `sendAsync` adds 296 B to the transport's future, 408 B with Redirect and Retry, where `AsyncHttpPipeline` adds
+nothing on an empty pipeline, 48 B with one step and 352 B with its retry step; and a deadline timer adds 113 B to an
+async call with a scheduler. Against approved design §10.2's "no configuration may allocate more than today's
+equivalent pipeline plus the small fixed margin", such a call therefore exceeds the margin with no slot installed (a
+blocking one with one hook by 24 B, an async one by 136 B empty and 88 B with one hook) and, async with a deadline and
+a scheduler, also with the default Redirect and Retry (by 9 B, the timer measured apart). **Needs maintainer
+confirmation** of the value, and of that excess: recommended, accept it, since a future that aborts the call needs the
+`Call` and the `CallFuture` (the gate's `async`) and a stage's callback and timer cost what `CompletableFuture` and the
+scheduler allocate; refused, a sync call blocks in `execute` instead (SD-33), which brings the blocking excess back
+under the margin, and the async one gets a margin of its own. *Rejected:* an object-count margin (JMH's GC profiler
+reports bytes); a percentage margin (scales with today's waste, not with the engine's cost). *Evidence:* M7, M8, M14,
+M20, M22, M23.
 
 **SD-7 — The gate is a task under `check`, in the one CI job.** `sdk-benchmarks` is unpublished: in
 `apiValidation.ignoredProjects`, outside the root Kover aggregate, without `dexpace.published-module`; its JMH plugin is
@@ -693,32 +707,32 @@ completion, cancellation and the deadline race through one compare-and-set on th
 which is also the `whenComplete` callback, extends `AtomicInteger`, so the state is no further object); the loser of a
 race won by cancellation or the deadline closes a `Response` that arrives later. (4) A leaf never resumes on the thread
 that completed the stage or ran the scheduled task: it hands the resumption to the driver held in the coroutine's
-context. (5) Resumption with cancellation or deadline throws at the suspension point, so each stage's `try`/`finally`
-closes what it holds. (6) A leaf records itself in the call's leaf field (the one `Call.cancel` reads to resume it),
-arms its deadline timer (`delay`: schedules its task), registers its completion callback, then re-reads the call's
-flags: when one is set it tries the CAS of (3) itself and, winning, ends at once with the cancellation or the deadline.
-So every leaf past the fast check has a callback, and a `Response` its stage delivers after the leaf ended, or in the
-window between the fast check and `whenComplete`, meets the loser of (3) and is closed (re-reading before registering
-and ending at once left that `Response` unclosed, §B.20). After the registration the leaf reads only the call's flags
-and writes only its own state: a stage completed in that window runs the callback on the registering thread, so the
-engine may already have moved on, or finished the call, and the leaf's own CAS then fails. `Call.cancel` sets the
-flags before it reads the leaf field, so a cancel and a leaf that start
-together always meet: one finds the other, or both do and the CAS of (3) settles it. Without the re-read, a cancel that
-set the flags just before the leaf recorded itself was lost until the stage completed on its own, for a backoff `delay`
-up to `maxWait` and for an authenticator's stage without bound (a model leaf whose stage never completes stayed
-suspended in 97,964 to 99,250 of 100,000 races per JDK, and in none with the re-read, §B.12). (7) A timer reaches its
-leaf only through a field the CAS winner clears, and the winner cancels it: a `ScheduledThreadPoolExecutor` keeps a
-cancelled task queued until its delay elapses unless `setRemoveOnCancelPolicy(true)` was set, so without the cleared
-field every call would pin its leaf, continuation and responses for up to its whole timeout;
-`HttpPipeline.Builder.scheduler`'s KDoc recommends the policy. A cancel that wins between the leaf's record and its
-arming finds no timer, so a leaf that finds its state decided once its timer or task is armed clears and cancels it
-itself (else that timer held the leaf until it fired, §B.20). (8) `delay` suspends only in async mode with a scheduler;
-otherwise (sync, or no scheduler) it calls the pipeline clock's `sleep` inside a blocking region, which a cancel's
-interrupt ends. *Rejected* for (8): the sync driver's timed park, which waits in real time whatever the clock, so a
-`FixedClock` could not drive a backoff and every sync `RetryTest` row would wait out its delay (`Retry-After: 5` → 5 s).
-*Evidence:* PIPE-58; #235; a Kotlin 2.4.0 probe of a leaf completed in that window (the call completed before the leaf's
-next statement ran); `ScheduledThreadPoolExecutor` with the default policy held 10,000 cancelled 30 s timers in its
-queue (JDK 8u514).
+context, as itself, carrying the outcome, so the hand-off is no further object either (§6.2.3). (5) Resumption with
+cancellation or deadline throws at the suspension point, so each stage's `try`/`finally` closes what it holds. (6) A
+leaf records itself in the call's leaf field (the one `Call.cancel` reads to resume it), arms its deadline timer
+(`delay`: schedules its task), registers its completion callback, then re-reads the call's flags: when one is set it
+tries the CAS of (3) itself and, winning, ends at once with the cancellation or the deadline. So every leaf past the
+fast check has a callback, and a `Response` its stage delivers after the leaf ended, or in the window between the fast
+check and `whenComplete`, meets the loser of (3) and is closed (re-reading before registering and ending at once left
+that `Response` unclosed, §B.20). After the registration the leaf reads only the call's flags and writes only its own
+state: a stage completed in that window runs the callback on the registering thread, so the engine may already have
+moved on, or finished the call, and the leaf's own CAS then fails. `Call.cancel` sets the flags before it reads the leaf
+field, so a cancel and a leaf that start together always meet: one finds the other, or both do and the CAS of (3)
+settles it. Without the re-read, a cancel that set the flags just before the leaf recorded itself was lost until the
+stage completed on its own, for a backoff `delay` up to `maxWait` and for an authenticator's stage without bound (a
+model leaf whose stage never completes stayed suspended in 97,964 to 99,250 of 100,000 races per JDK, and in none with
+the re-read, §B.12). (7) A timer reaches its leaf only through a field the CAS winner clears, and the winner cancels it:
+a `ScheduledThreadPoolExecutor` keeps a cancelled task queued until its delay elapses unless
+`setRemoveOnCancelPolicy(true)` was set, so without the cleared field every call would pin its leaf, continuation and
+responses for up to its whole timeout; `HttpPipeline.Builder.scheduler`'s KDoc recommends the policy. A cancel that wins
+between the leaf's record and its arming finds no timer, so a leaf that finds its state decided once its timer or task
+is armed clears and cancels it itself (else that timer held the leaf until it fired, §B.20). (8) `delay` suspends only
+in async mode with a scheduler; otherwise (sync, or no scheduler) it calls the pipeline clock's `sleep` inside a
+blocking region, which a cancel's interrupt ends. *Rejected* for (8): the sync driver's timed park, which waits in real
+time whatever the clock, so a `FixedClock` could not drive a backoff and every sync `RetryTest` row would wait out its
+delay (`Retry-After: 5` → 5 s). *Evidence:* PIPE-58; #235; a Kotlin 2.4.0 probe of a leaf completed in that window (the
+call completed before the leaf's next statement ran); `ScheduledThreadPoolExecutor` with the default policy held 10,000
+cancelled 30 s timers in its queue (JDK 8u514).
 
 **SD-26 — Drivers and the dispatch rule.** `SyncDriver`: owned by the thread that started the coroutine, which runs it
 until it suspends, then parks on a one-slot mailbox (`LockSupport`, no monitors) with a timed park when the call has a
@@ -1662,7 +1676,7 @@ returns; an event whose delivery had begun may still reach the handler. Derived 
 events:** an idle `Monitor` adds no allocation on the call and attempt events (`monitorIdle`) nor on the redirect,
 secret-check and retry events (`eventPathMonitorIdle`). The pairs do not show a payload built before its `isObserved`
 guard: both scenarios of a pair reach the same emission sites, so such a payload is allocated on both sides alike, and
-`redirectRetry`'s own limit leaves room for it (552 B in the budget's prototype, §6.2.3). The guard is held where it is
+`redirectRetry`'s own limit leaves room for it (544 B in the budget's prototype, §6.2.3). The guard is held where it is
 written once, by `EmitTest` and a review grep (§6.9). "One field check" is an implementation note, not a claim the PR
 asserts. *Evidence:* approved design §9; the gate measures bytes, not instructions.
 
@@ -2499,10 +2513,11 @@ PIPE-59's text states.
 #### 6.2.3 Fast paths and allocation budget
 
 SD-18 gives the fast paths. Every other call spends the 160 B margin (SD-6) by these rules, fixed here so the build
-does not discover them through SD-9. A frame of the engine and the per-call objects cost the same order of bytes; built
-as §6.2 first described it (a frame per stage, a per-call lock and region list, origin strings per check), a call with
-one hook allocated 896 B against today's 48 B, 480 B of it in per-call objects; built by these rules, with every `Call`
-field §5.2 names and the transport's one `onAbort` hook, 176 B (M14, M22).
+does not discover them through SD-9; a call suspended on a stage spends more, as SD-6 states. A frame of the engine and
+the per-call objects cost the same order of bytes; built as §6.2 first described it (a frame per stage, a per-call
+lock and region list, origin strings per check), a call with one hook allocated 896 B against today's 48 B, 480 B of
+it in per-call objects; built by these rules, with every `Call` field §5.2 names, the transport's one `onAbort` hook
+and a sync driver able to park, 184 B (M14, M22, M23).
 
 1. **Frames.** A stage takes a `suspend` frame only when it has work after its downstream returns: a slot that is
    active for the call (SD-62), or a position with `onResponse` or `onFailure` hooks or interceptors. Request-only work
@@ -2545,16 +2560,17 @@ field §5.2 names and the transport's one `onAbort` hook, 176 B (M14, M22).
 | A redirect happens | the visited set and URL strings, then the hop's request |
 | A retry happens | its `RetryContext`, the backoff computation's `Duration`, the suppressed-trail list on failures |
 | `Retry` with a user `retryIf` or `delay` | one `RetryContext` per attempt (with the defaults, a final response or failure is judged from the call's flags, the status and the exception, building none: approved design §10.2 rule 5) |
-| Async call | `CallFuture`, one task per resumption after the first, the captured context unless every propagator captured nothing |
-| A non-blocking transport's stage not yet complete | one leaf object, which is both the `whenComplete` callback and the state of SD-25 (3)'s compare-and-set; with a deadline and a scheduler, a timer task holding the leaf in the field SD-25 (7) clears, and the scheduler's `ScheduledFuture` (an already-complete stage returns at once: gate `transportDone`) |
+| Async call | `CallFuture`, the captured context unless every propagator captured nothing |
+| A non-blocking transport's stage not yet complete | one leaf object, which is the `whenComplete` callback, the state of SD-25 (3)'s compare-and-set and the task the driver hands its resumption to (a task of its own per resumption would add 24 B), and what `whenComplete` allocates on a `CompletableFuture` stage, a completion node and the stage it returns: 96 B in all (M23); with a deadline and a scheduler, a timer task holding the leaf in the field SD-25 (7) clears, and the scheduler's `ScheduledFuture` (an already-complete stage returns at once: gate `transportDone`) |
 | Event observed | its payload |
 
 What holds this table: the gate holds a row exactly only where a same-run comparison isolates it (SD-6: fast path 1,
 Logging at NONE, an already-complete stage, an idle `Monitor`). Elsewhere it holds the sum against the baseline plus
 the margin, so one extra small object per call passes a scenario with room left (the budget's prototype leaves `oneHook`
-32 B, `async` 72 B and `redirectRetry` 552 B under their limits, M22). So the slice that ports a scenario (S4, S6) also
-counts its allocation by class once, by SD-9's count, for `oneHook`, `redirectRetry` and `async`, and names in the
-slice's review any class this table does not list; that count, not the gate, is what holds REDIR-29 and RETRY-50.
+24 B, `async` 72 B and `redirectRetry` 544 B under their limits, M22, M23). So the slice that ports a scenario (S4, S6)
+also counts its allocation by class once, by SD-9's count, for `oneHook`, `redirectRetry` and `async`, and names in the
+slice's review any class this table does not list; that count, not the gate, is what holds REDIR-29 and RETRY-50. No
+scenario's stage suspends, so neither holds the row of a stage not yet complete: M23's prototype alone measured it.
 
 #### 6.2.4 Cancellation
 
@@ -4337,7 +4353,9 @@ interceptor whose `proceed` parks a nested driver, against the scheduler's deadl
 cancel, a foreign interrupt and its caller's; a nested pipeline under `asTransport()` over an OkHttp-shaped and a
 JDK-shaped transport, against its outer call's cancel and both its deadlines. Each row holds in every explored
 execution, and each fails, on that task, under its plant, made and listed as §10.6's are (a row no plant fails is not
-counted as checked):
+counted as checked). Each scenario runs at the most invocations that keep the task under a minute while every plant
+still fails it, not at Lincheck's default 10,000: at the default a three-thread scenario over an engine prototype took
+about 18 s on JDK 8u514, so the scenarios would take the CI step's 10 minutes and more (§11, §B.20):
 
 | Row | Source | Plant that fails it |
 |---|---|---|
@@ -4363,9 +4381,9 @@ counted as checked):
 
 | Risk | Mitigation | Measurable trigger and fallback |
 |---|---|---|
-| Engine allocations exceed the margin (the budget's prototype leaves a one-hook call 32 B under it, M22) | §6.2.3's budget: frames only for stages with work on the way back, no per-call helper objects; fast paths 1 and 2; the gate measures the engine from S4 (SD-5) | `verifyAllocations` fails a scenario after the slice that ports it → the excess attributed by class with SD-9's exact count, then SD-9's state machine or a fix at the allocating site |
+| Engine allocations exceed the margin (the budget's prototype leaves a one-hook call 24 B under it, M23; a call suspended on a non-blocking transport's stage can exceed it, SD-6) | §6.2.3's budget: frames only for stages with work on the way back, no per-call helper objects; fast paths 1 and 2; the gate measures the engine from S4 (SD-5) | `verifyAllocations` fails a scenario after the slice that ports it → the excess attributed by class with SD-9's exact count, then SD-9's state machine or a fix at the allocating site |
 | Gate disagrees between local JDKs and CI's | one launcher, escape analysis and C2's string-concatenation optimisation off, so neither JIT differences nor warm-up reach the count (M14, M20); recorded from CI if it differs | a CI measurement differs from the committed baseline by > 1 B on unmodified code → re-record from CI's printed values in S1 |
-| CI time grows past the step's 10-minute limit | one launcher; 1 × 200 ms of warm-up and 2 × 200 ms of measurement, which SD-8's flags make enough (M20); about 1 s per scenario against a 71–280 s `Build` step at base (§6.17) | the `build` step exceeds 8 min on two consecutive runs → `./gradlew build --profile` names the tasks that grew; the slowest is trimmed first (a real-clock wait in a contract row, §10.3), else the step's `timeout-minutes` is raised in a `ci:` commit; the gate's own run (about 14 s) is not the lever |
+| CI time grows past the step's 10-minute limit | the gate's one launcher with 1 × 200 ms of warm-up and 2 × 200 ms of measurement, which SD-8's flags make enough (M20), about 1 s per scenario; each 100,000-race row of §6.2 run once per test task; §10.9's invocations capped so its task takes under a minute; their sum, Kover's agent and the contract's real-clock rows included, estimated in the implementation plan's §7 against a 71–280 s `Build` step at base (§6.17) | the `build` step exceeds 8 min on two consecutive runs → `./gradlew build --profile` names the tasks that grew; the slowest is trimmed first (§10.9's invocations as far as its plants still fail, a real-clock wait in a contract row, §10.3), else the step's `timeout-minutes` is raised in a `ci:` commit; the gate's own run (about 14 s) is not the lever |
 | Interrupt delivered to a pooled thread after the call (ASYNC-4) | the handshake of SD-27 | the poisoning test fails, in any of its deterministic variant's 10 runs or its race variant's 100,000 races (§6.2) |
 | New code under-tested while the aggregate passes (the floor admits new code at 55–65 % coverage, §10.7) | new code is tested by its own suites; the per-class review of §10.7 | a new or rewritten class with an uncovered line no reason names → a test for it, or the line deleted |
 | JDK 11 cannot abort an exchange | documented; late response closed | the contract's JDK 11 case fails (connection not released) |
@@ -4434,7 +4452,7 @@ offered, with the reason.
 | 2 | Scenario map between today's pipeline and the new one | SD-5 | adds `standard`, `oneHook`, `timeout`, `transportDone`, `monitorIdle`, `eventPath`, `eventPathMonitorIdle`; each scenario ported in the slice that can build it, so the gate measures the engine from S4 |
 | 3 | CI wiring of the gate | SD-7 | overrules "a step kept out of `check`": a gate local builds do not reach is a check that does not reach |
 | 4 | JVM the gate measures on | SD-8 | CI's JDK 21 only, with escape analysis and C2's string-concatenation optimisation off: the count is then the code's, equal on JDK 11 and 21 but for JDK class layouts and the same after 200 ms of warm-up as after 3 s, where with escape analysis on a JIT moved it by up to 112 B (M14) and with only it off warm-up moved it by up to 28 B (M20) |
-| 5 | Margin | SD-6 | the value needs maintainer confirmation |
+| 5 | Margin | SD-6 | the value, and the excess of a call suspended on a non-blocking transport's stage (M23), need maintainer confirmation |
 | 6 | Placement of the engine spike | SD-3 | overrules "throwaway branch first" (needs maintainer confirmation) |
 | 7 | Final package of the runtime | SD-10 | |
 | 8 | Name collisions while old and new coexist | SD-11 | |
@@ -5015,7 +5033,19 @@ nothing; `sendAsync(…).join()` on a direct executor over the empty pipeline), 
 each run 20,000 times, then 1,000,000 times between two `GC.class_histogram -all` taken through the
 `DiagnosticCommand` MBean, under `-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC -Xmx6g` and M20's flags, the
 difference divided by the calls; and the earlier one-hook prototype under JMH's `-prof jfr`, its
-`jdk.ObjectAllocationSample` weights summed by class: M22.
+`jdk.ObjectAllocationSample` weights summed by class: M22. Then, in one run with the short settings on each of JDK
+21.0.13 and 11.0.33, the full prototype with a sync driver of two fields (the owner thread and a slot holding a
+resumption or the result, parked on with `LockSupport`), over the blocking fake and, for one hook and redirect + retry,
+over a fake whose `executeAsync` returns a new `CompletableFuture` subclass that completes on the thread registering its
+first `whenComplete` callback, right after the registration, so the leaf takes its whole suspended path on one thread
+(recorded, registered, re-read, resumed through the driver); `sendAsync` over the empty pipeline, one hook and
+redirect + retry, the fake returning a new `CompletableFuture` that the benchmark completes after `sendAsync` returned,
+the leaf handed to the executor as the resumption task or wrapped in a task of its own; today's
+`AsyncHttpPipeline.of`, with one `AsyncHttpStep` and with `DefaultAsyncRetryStep`, over the same fake; and a
+`CompletableFuture` completed and joined alone, the fake's own 24 B; and, apart, a task holding a field, scheduled 30 s
+out on a one-thread `ScheduledThreadPoolExecutor` with `setRemoveOnCancelPolicy(true)`, then its field cleared and its
+future cancelled. The suspended calls were counted by class as above, and a `CompletableFuture.get` that blocks
+until a second thread completes it, 2,000 times between two histograms on each JDK: M23.
 
 **B.19 Reproductions and test seams at `a204323`.** In a clone of `a204323`, scratch test classes in `sdk-core`'s and
 `sdk-transport-okhttp`'s test source sets, run with `./gradlew --offline :<module>:test --tests '<FQCN>' --rerun` on
@@ -5105,3 +5135,9 @@ re-send after the outer attempt deadline had passed (8). With SD-26's nested dri
 SD-33's check at every region's end of a call not yet aborted, SD-55's give-up at a parent's attempt deadline and
 ASYNC-4's stated limit, no row fails (729,213 and 79,135 states), and each of 31 plants, these fixes, SD-33's check and
 §10.9's earlier fixes reverted, fails its row.
+
+Lincheck's time, on JDK 8u514 without Kover's agent, from one JVM, on a four-core machine shared with other work: the
+region probe above took 2.8 s for one invocation and 28 s for 10,000, its planted exit failing within 100; a
+three-thread scenario over §B.18's engine prototype (an async call on a direct executor awaiting a stage, a second
+thread completing the stage, a third cancelling as `Call.cancel` resumes a leaf) took about 5 s to start, then 6.7 s
+per run of 1,000 invocations and 18 s per run of Lincheck's default 10,000 (§10.9).
