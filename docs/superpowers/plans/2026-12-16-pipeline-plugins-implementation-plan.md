@@ -75,7 +75,7 @@ Upkeep checks (§2.4).
 
 ### 1.3 Credential leaks: the channel and the fix route
 
-The design records live credential leaks at `a204323` that no issue tracks, and plans to report each before S1:
+The design records live credential leaks at `a204323` that no issue tracks, and files each before S1:
 
 - the lookalike host that `DefaultRedirectStep` judges same-origin (M13, SD-40);
 - the backslash authority `LinkHeaderPaginationStrategy` resolves to the trusted host while OkHttp connects elsewhere
@@ -192,7 +192,7 @@ the new base it was checked against.
 
 ### 1.7 Tracker re-search
 
-Run the design's §12 loop in its REST form, with `created:>=2026-12-16`, after P4's issues exist (SD-94):
+Run the design's §12 loop in its REST form, with `created:>=2026-12-16`, after P3's and P4's issues exist (SD-94):
 
 ```bash
 for t in pipeline plugin HttpPipeline AsyncHttpClient RetryRecovery ContextStore Stage interceptor redirect retry \
@@ -207,8 +207,8 @@ done | sort -n -u
 
 Each result is placed by large-changes.md#re-search-the-tracker-before-the-build: it joins the design with a decision
 (a row in the issue ledger, its outcome by SD-92, the design edited where a decision changes) or is named outside it
-with the reason. P4's issues are expected among the results. The same loop runs again before each slice from S4 on,
-and before the pull request is marked ready; §4's fourth stop rule places what it finds.
+with the reason. P3's and P4's issues are expected among the results. The same loop runs again before each slice from
+S4 on, and before the pull request is marked ready; §4's fourth stop rule places what it finds.
 
 ---
 
@@ -281,8 +281,8 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
   (`commits-and-prs.md#pr-takes-no-labels`).
 - **Title:** `feat!: replace the step pipeline with plugins and one engine` (SD-93): 60 characters; with ` (#554)`
   appended, 67 (554 is one past `gh api 'repos/dexpace/java-sdk/issues?state=all&per_page=1' --jq '.[0].number'` →
-  553, the draft pull request carrying the design, on 2026-12-16). P4's issues and P5's pull request take numbers
-  first, so the title is measured again at opening with
+  553, the draft pull request carrying the design, on 2026-12-16). P3's and P4's issues and P5's pull request take
+  numbers first, so the title is measured again at opening with
   `python3.14 .claude/skills/java-sdk-shipping-prs/scripts/subjects.py --base origin/main <N> "<title>"`; it stays
   within 72 for any number up to five digits (60 + 9).
 - **Body**, rewritten in place as each slice lands (`commits-and-prs.md#body-states-the-head`,
@@ -309,11 +309,10 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
     one `Closes #N` line per issue, then the referenced and after-merge lists with no closing keyword
     (`closing-issues.md#closing-keywords`, `#negated-keyword-still-closes`); each leak issue of §1.3 with its own
     `Closes` line where this pull request fixes it (route B), none under route A, and under §1.3's alternative channel
-    a last line naming each published advisory it fixes by identifier alone (SD-92). A draft cannot
-    merge, so no keyword closes early, while the ledger's check runs before opening, the `diff`'s second input read from
-    the body file (the fetched body after opening, §2.4), since as written it reads the ledger twice and passes
-    whatever the body holds, and
-    `scope-settled-by-the-second-round` holds each `Closes` line the opening body lacked to the mechanism it changes:
+    a last line naming each published advisory it fixes by identifier alone (SD-92). A draft cannot merge, so no
+    keyword closes early, while the ledger's check runs before opening, its `B` the body file (the fetched body after
+    opening, §2.4), and `scope-settled-by-the-second-round` holds each `Closes` line the opening body lacked to the
+    mechanism it changes:
     an issue whose outcome waits on a confirmation (§1.1) is listed without a keyword until answered. Before the first
     push each closing issue is read whole, those whose `updated_at` is later than the ledger's reading first
     (`closing-issues.md#closing-issue-read-whole`), and each slice's review holds the `Closes` lines of the issues its
@@ -548,7 +547,7 @@ and the commit gate, before `git commit --no-edit`.
 
 SD-2 and SD-4 put each row in the slice, and among parallel parts the part, whose behaviour it states, with the test
 that drives its conformance note (design §10.8). The design does not give the row-by-row split, so this plan decides
-it by one rule, applied to every row of the spec ledger as of REDIR-14's query-only amendment (2026-12-16):
+it by one rule, applied to every row of the spec ledger as of RETRY-46's bound-call amendment (2026-12-16):
 
 1. A `delete` row lands in the commit that deletes the code it governs: the old runtime's rows in S9; OBS-28, OBS-29
    and OBS-33 in S7; SEAM-25, ASYNC-7, ASYNC-12, ASYNC-15 and ASYNC-16 in S8.
@@ -801,7 +800,7 @@ then:
 | # | Subject (chars) | What it touches | Tests first; plants | Spec rows | Dumps |
 |---|---|---|---|---|---|
 | J1 | `feat!: install Redirect and Retry in every new pipeline` (55; no scope: it edits the `oneHook` benchmark) | `HttpPipeline.builder` installs both (SD-13); `describe()` flags an `Idempotency` header that differs from Retry's (SD-54); the `oneHook` benchmark removes both defaults so it stays "empty + one hook", and so does each test written before J1 over `HttpPipeline.builder(t)` whose script answers a 3xx or a retryable outcome, unless the row is about the defaults: its input and asserted outcome are unchanged, `remove(Redirect.ID)`/`remove(Retry.ID)` its only edit (decided here; the tests the gate fails at J1 are the list) | `DescribeTest`'s golden texts; `EngineTest`'s shape row (design §10.8: PIPE-46, AUTH-27, REDIR-24); `verifyAllocations` | AUTH-27; REDIR-24; new PIPE-46, 47, 50 | `sdk-core` |
-| J2 | `feat(core): compose the side pipeline from the built-in plugins` (63) | SD-52 (2) and (3); SD-55's give-up at a bound call's parent's attempt deadline, whose row needs the side pipeline's Retry | `SidePipelineTest`'s Logging cap, 307, retry (RETRY-13) and SD-21 bound-call rows; `RetryTest`'s bound-call row; plants "Side Logging cap", "The side Redirect re-sends no body to an untrusted origin", "Retry judges waits by the call deadline" (its second plant) | RETRY-13; new CALL-13; RETRY-46 | none |
+| J2 | `feat(core): compose the side pipeline from the built-in plugins` (63) | SD-52 (2) and (3); SD-55's give-up at a bound call's parent's attempt deadline, whose row needs the side pipeline's Retry | `SidePipelineTest`'s Logging cap, 307, retry (RETRY-13) and SD-21 bound-call rows; `RetryTest`'s bound-call row; plants "Side Logging cap", "The side Redirect re-sends no body to an untrusted origin", "Retry judges waits by the call deadline" (its second plant) | RETRY-13; new CALL-13, RETRY-46 | none |
 | J3 | `test: run the engine and security suites across the slots` (57; no scope: it adds a contract row) | `EngineTest`'s slot columns (§6.2), §10.5's suite whole but the paginator cells (S8), in `sdk-core`'s tests against `mockwebserver3` A and B through OkHttp's `HttpTransport` (S5 commit 2), so `sdk-core/build.gradle.kts` gains `testImplementation(project(":sdk-transport-okhttp"))` and `libs.okhttp.mockwebserver.junit5` (at `a204323` a `sdk-core` test so built reached a `MockWebServer` through `OkHttpTransport`; S8's paginator cells and `\` row reuse them), §10.5's named rows for #228, #244, #246, the #222/#223/#238/#265 rows; `EventsTest`'s slot rows; the parts' rows that need another part's plugin (the Idempotency, ThrowOnHttpError and Logging rows over a retried call, Auth's downgrade hop, Redirect's re-stamp) and REDIR-14's row on both reference transports, as a row of `HttpTransportContract` over a default pipeline, which each transport's subclass runs (`sdk-core`'s tests cannot reach the Java 11 transport, J4) | plants "Secret check strips untrusted", "Trust before HTTPS", "Rejected resumption cancels the call first", "`attempt` restarts per hop", "Deadline named by the bound that fired" (SD-21's replay input), "ThrowOnHttpError sees the final response", "Idempotency key once per call"; reproductions at base for every issue S6 closes (§3.5) | BODY-4; PIPE-37; REDIR-14; XCUT-2, 16, 17, 19; moved RECOV-32; new BODY-38; CALL-5, 17; EVT-4, 5; OBS-44; PIPE-52, 54; PLUG-2, 16; TRUST-3, 8 (its side-call sentence waits on SD-52) | none |
 | J4 | `test(transport-jdkhttp): show an async call holds no thread` (59) | §10.4's test (it needs S5's JDK transport and S6's Retry), in `sdk-transport-jdkhttp`'s tests: `sdk-core`'s cannot depend on that Java 11 module (with `testImplementation(project(":sdk-transport-jdkhttp"))` in `sdk-core` at `a204323`, `:sdk-core:compileTestKotlin` fails: "only compatible with JVM runtime version 11 or newer") | its two plants | new CALL-9; NFR-19 | none |
 | J5 | `test(benchmarks): measure the plugin scenarios on the new engine` (64) | `redirectRetry`, `standard` (gaining `sameRun:redirectRetry`), `apiKey`, `logHeaders` ported, `transportDone` (`sameRun:redirectRetry`) and `eventPath` (`reference`) added (SD-5); the legacy fake deleted, its last scenario gone | the gate; `allocationHistogram` for `redirectRetry`, read by class (REDIR-29, RETRY-50); plants "Logging at NONE is skipped without a frame", "A completed transport stage returns at once" | new OBS-45; REDIR-29; RETRY-50 | none |
@@ -992,7 +991,7 @@ In order, on the final head, after S10's review:
    later rounds over what moved, `main` merged in before each, until a round finds no `issue:` or `nit:` and leaves
    no cell unreached (rounds.md#review-ends-with-nothing-left).
 7. **The body's numbers, each re-derived on the final head**: the closing block against the issue ledger and GitHub's
-   linked set (issue ledger §16's `diff`, its second input the fetched body (§2.3), and `gh pr view …
+   linked set (issue ledger §16's `diff`, its `B` the fetched body (§2.3), and `gh pr view …
    closingIssuesReferences`, which has no REST form: §2.4); the gate's values from CI's `verifyAllocations` output
    on the head's run; the Kover aggregate and per-class list; `git diff --stat origin/main...HEAD -- '*/api/*.api'`;
    Appendix C's count line (S10 commit 1) against spec ledger §5; each reproduction's two results; the CI run's id
@@ -1082,8 +1081,8 @@ Decided here, where the design is silent (each also stated at its place above):
 - The skills lint on every commit, and each skill's code span updated in the commit that moves or deletes its file or
   name (§2.2), since the push checklist runs the lint on every push; the retired-id grep §5 step 4 adds, which the lint
   cannot do; Appendix C's count read within Appendix C (S10).
-- P5's pull request from a `docs/` branch holding one commit, this plan on `main` only if the maintainer accepts it,
-  and the one-pull-request scope recorded on #552 for the body to cite (§1).
+- P5's pull request from a `docs/` branch holding one commit, replacing the draft #553, this plan on `main` only if
+  the maintainer accepts it, and the one-pull-request scope recorded on #552 for the body to cite (§1).
 - The baseline file's format, the `bare` limit of 1 B, and the `allocationHistogram` task (§3 S1).
 - The per-slice review report files and the part pre-join reviews (§3.2, §3.3).
 - The rule placing each spec-ledger row in a slice, and its result (§3.4); the commit delivering each issue the

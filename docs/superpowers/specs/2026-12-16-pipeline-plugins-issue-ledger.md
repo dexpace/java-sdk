@@ -303,7 +303,7 @@ with the reproduction it fails on at `a204323`.
 | #219 | Strip the internal cross-origin redirect marker at the terminal dispatch boundary so it never reaches the wire | moot | **Closes** | SD-40, §6.6 | §10.5's suite; `git grep -n CrossOriginRedirectMarker` prints nothing at the head. At `a204323`, probed (design §B.19): through `HttpPipeline.standard`, a 302 from `https://a.example` to `https://b.example` sent the hop with `X-Dexpace-Internal-Cross-Origin-Redirect: 1` | The marker header is deleted |
 | #234 | asAsyncCoroutines: one transport failure cancels the caller's scope and permanently breaks the client | moot | **Closes** | SD-80 | `CoroutinesTest`: a failed `sendAwait`, caught, leaves the scope active and the next call succeeds. At `a204323`, probed (design §B.19; `asAsyncCoroutines(CoroutineScope(Dispatchers.IO))`): one `IOException` cancelled the scope, and the next call failed with `JobCancellationException` without reaching the transport | — |
 | #238 | RetryRecovery retries skip the request chain (no auth header, no idempotency key on retried attempts) | moot | **Closes** | SD-55, §7.1 | `RetryTest`: the second attempt carries the authenticator's header and the first attempt's `Idempotency-Key`. At `a204323`, probed (design §B.19; a `RecoveryChain` whose request chain adds `Authorization` and runs `IdempotencyKeyStep`, `RetryRecovery` re-sending a PUT after a `NetworkException`): the re-sent request carried neither | — |
-| #252 | AsyncHttpClient.asBlocking() leaks a Response when an interrupt races completion | moot | **Closes** | §7.1 | `EngineTest`'s sync-interrupt rows: every response closed. At `a204323`: an interrupt racing the transport's completion makes `asBlocking()` throw while the completed `Response` stays open | `asBlocking` is deleted |
+| #252 | AsyncHttpClient.asBlocking() leaks a Response when an interrupt races completion | moot | **Closes** | §7.1 | `EngineTest`'s sync-interrupt rows: every response closed. At `a204323`, probed (design §B.19; the caller interrupted as the transport completes the future, 2,000 races): in 123 on JDK 8u514 `asBlocking()` threw `InterruptedIOException` while the completed `Response` stayed open, a rate, not a count to match | `asBlocking` is deleted |
 | #259 | interruptibleFuture / toAsync clear the caller's interrupt flag when the task runs inline | moot | **Closes** | SD-14, SD-27 | `SenderTest`: on a direct executor an interrupted caller keeps its flag. At `a204323`, probed (design §B.19): `interruptibleFuture` clears it | — |
 | #265 | RetryRecovery: retried responses skip responseSteps | moot | **Closes** | SD-55, §7.1 | `RetryTest`: an ATTEMPT `onResponse` hook sees every attempt's response and a CALL one the final response. At `a204323`, probed (design §B.19; `ThrowOnHttpErrorRecovery` as a response step, `RetryRecovery` as a recovery step, a 503 then a 404): two sends, the 404 returned as a success | — |
 | #279 | OkHttp onFailure reports body-write RuntimeExceptions as cancellation and post-close rejection as retryable | moot | **Closes** | SD-30 | §10.3's classification table through OkHttp's `execute`. At `a204323`: OkHttp's async path reports a body-write `RuntimeException` as an interrupt-typed failure and a call on a closed transport as retryable | OkHttp's async path (`onFailure`) is deleted |
@@ -802,11 +802,12 @@ If a confirmation is refused, the block changes as section 15 says: the `Closes`
 #360 leave the not-planned list. If SD-94 is refused, the five credential-leak lines go, and a last line lists each
 published advisory this pull request fixes, by identifier alone; one fixed on `main` first is not listed (SD-92).
 
-Check, before opening and after each body edit: the numbers after `Closes` equal the **Closes** rows, and GitHub's
-linked set equals them (`closing-issues.md#closing-sidebar-link`):
+Check, before opening and after each body edit, with `B` the body's file (`B="$F"` checks the block above): the
+numbers after `Closes` equal the **Closes** rows, and GitHub's linked set equals them
+(`closing-issues.md#closing-sidebar-link`):
 
 ```bash
 diff <(grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /^\*\*Closes/ {print substr($1, 4)}' | sort -n) \
-     <(grep -oE '^Closes #[0-9]+' "$F" | grep -oE '[0-9]+' | sort -n)
+     <(grep -oE '^Closes #[0-9]+' "$B" | grep -oE '[0-9]+' | sort -n)
 gh pr view <N> -R dexpace/java-sdk --json closingIssuesReferences --jq '.closingIssuesReferences[].number' | sort -n
 ```
