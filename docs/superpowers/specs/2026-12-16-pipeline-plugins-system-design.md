@@ -267,7 +267,7 @@ Documents read for verdicts on the idea (rule `sweep-consumers-before-recommendi
 | 16 | §7.5, §8 Auth (gap) | Secrets are header names; Auth places API keys in "header, query or cookie" | The secret registry also holds query-parameter names (`secretQueryParameter`, `Authenticator.secretQueryParameters`); and Redirect builds each hop from the request it sent downstream, never from `response.request`, so nothing an ATTEMPT handler or Auth added is carried to the next hop (SD-41, SD-42) | #228 root cause: `DefaultRedirectStep.kt:200` builds the hop from `response.request` |
 | 17 | §10.2 (CI), #525 | "A CI job that fails …", "runs on PRs that touch `sdk-core` or the transports" | A Gradle task under `check` in the one `build` job, always on (SD-7) | `CLAUDE.md` "Repository rules": one job, checks as tasks `check` runs or steps |
 | 18 | §14.0 | A throwaway engine spike before the build | The spike's questions are answered by the foundation slice against the margin and fallback rule fixed here (SD-3) — **needs maintainer confirmation** | the one-PR mandate (#552); M8 fixes the margin's order of magnitude |
-| 19 | §10.2 | Allocation gate on "today's equivalent plus the small fixed margin" | Margin 160 B per call per scenario, gated on JDK 11 and JDK 21 separately; the empty pipeline ≤ bare transport + 1 B (SD-5, SD-6) — margin value **needs maintainer confirmation** | M6, M7, M8 |
+| 19 | §10.2 | Allocation gate on "today's equivalent plus the small fixed margin" | Margin 160 B per call per scenario, gated on JDK 21 with escape analysis off; the empty pipeline ≤ bare transport + 1 B, and Logging at NONE, an idle `Monitor` and an already-complete transport stage each ≤ `redirectRetry` + 1 B (SD-5, SD-6, SD-8); §6.2.3 budgets the engine's per-call objects to fit — margin value **needs maintainer confirmation** | M6, M7, M8, M14 |
 | 20 | §10.1 | Reactor: "subscriber `Context` mapped through propagators" | Not mapped in this PR; the adapter captures thread-bound context on the subscribing thread (SD-82) — **needs maintainer confirmation** | no key → thread-local convention exists without a third-party library (NFR-2) |
 | 21 | §10.3 | Published `sdk-plugin-testing` | Built, unpublished; holds the plugin contract and the transport conformance contract; #547 stays open for publication (SD-77) | approved §10.3 makes #457 a prerequisite; #457 open |
 | 22 | §9 | `Monitor` per-thread drop flag vs §7.4 "No per-thread 'current call' state exists anywhere" | Both hold: the rule is about call state; `Monitor`'s re-entrancy flag is plugin-owned delivery state (SD-71) | — |
@@ -348,21 +348,30 @@ new names. *Evidence:* `.claude/skills/java-sdk-planning-work/references/large-c
 
 **SD-5 — Baseline from `a204323`'s code, scenarios mapped once.** S1 adds `sdk-benchmarks` with benchmarks written
 against `a204323`'s API, measures them, and commits `sdk-benchmarks/allocation-baseline.properties` with the revision,
-the JMH version, each launcher's `java.vendor` and `java.version`, the command, and one value per scenario and JDK. S9
-ports the benchmark sources to the new API under the same scenario ids; the baseline values never change in this pull
-request. Scenario map (fake in-memory transport returning a pre-built `Response`):
+the JMH version, the launcher's `java.vendor` and `java.version`, the JVM flags (SD-8), the command, and one value per
+scenario. The baseline values never change in this pull request. Each scenario is ported to the new API under its id in
+the slice that makes its new form buildable, its legacy form deleted in the same commit, so the gate measures the new
+engine from its first slice (SD-3, SD-9) rather than the legacy runtime until S9: `bare`, `empty`, `oneHook`, `timeout`
+and `async` in S4; `redirectRetry`, `standard`, `apiKey`, `logHeaders`, `transportDone` and `eventPath` in S6;
+`monitorIdle` and `eventPathMonitorIdle` in S7. The fake transport allocates nothing per call: it returns pre-built
+`Response`s (and, for `transportDone`, one pre-completed future), and in the new API it calls
+`TransportFailures.checkBeforeSend(call)` and reads `call.remaining()` once, as both reference transports do, so the gate
+prices what a real transport makes the engine allocate. A transport that builds its `Response` per call puts its own
+JIT-dependent bytes into every scenario: one such build measured 200 B and 240 B in two benchmark classes on JDK 11
+(M7, M14). Scenario map:
 
 | Id | Today (`a204323`) | New | Gated against |
 |---|---|---|---|
 | `bare` | `transport.execute(request)` | `transport.execute(request)` | reference only |
 | `empty` | `HttpPipeline.of(transport).execute(request)` | `Sender.of(transport).send(request)` | `bare` + 1 B, same run |
 | `redirectRetry` | builder + `DefaultRedirectStep` + `DefaultRetryStep` | `HttpPipeline.builder(t).build()` | baseline + margin |
-| `standard` | `HttpPipeline.standard(t)` (adds instrumentation at NONE) | builder + `Logging` at NONE without tracer | baseline + margin |
+| `standard` | `HttpPipeline.standard(t)` (adds instrumentation at NONE) | builder + `Logging` at NONE without tracer | baseline + margin; new `redirectRetry` + 1 B, same run |
 | `apiKey` | `redirectRetry` + `KeyCredentialAuthStep` | + `Auth` with a header `ApiKeyAuthenticator` | baseline + margin |
 | `logHeaders` | `redirectRetry` + `DefaultInstrumentationStep(HEADERS)` | + `Logging` at HEADERS | baseline + margin |
-| `oneHook` | `HttpPipeline.of(t)` + one `HttpStep` at `PRE_RETRY` returning the request | `empty` + one ATTEMPT `onRequest` hook | baseline + margin |
+| `oneHook` | `HttpPipeline.of(t)` + one `HttpStep` at `POST_RETRY` (per attempt; `Stage` has no `PRE_RETRY`) passing the request on | `empty` + one ATTEMPT `onRequest` hook | baseline + margin |
 | `timeout` | `HttpPipeline.of(t).execute(request, options(timeout = 30 s))` | `Sender.of(t).send(request, options(timeout = 30 s))` | baseline + margin |
-| `async` | `HttpPipeline.of(t).toAsync(Runnable::run).execute(request).join()` | `Sender.of(t).sendAsync(request, EMPTY, Runnable::run).join()` | baseline + margin |
+| `async` | `HttpPipeline.of(t).toAsync(Runnable::run).sendAsync(request).join()` (`AsyncHttpPipeline` has no `execute`) | `Sender.of(t).sendAsync(request, EMPTY, Runnable::run).join()` | baseline + margin |
+| `transportDone` | — | `redirectRetry` over a transport whose `executeAsync` returns a pre-completed future (SD-25's fast return) | new `redirectRetry` + 1 B, same run |
 | `monitorIdle` | — | `redirectRetry` + `Monitor` with no subscriber | new `redirectRetry` + 1 B, same run |
 | `eventPath` | — | `redirectRetry`; a request carrying `Authorization`; the scripted transport answers 302 to another origin, then 503 with `Retry-After: 0`, then 200 (reaches `RedirectFollowed`, `SecretStripped`, `RetryScheduled`) | reference only |
 | `eventPathMonitorIdle` | — | `eventPath` + `Monitor` with no subscriber | `eventPath` + 1 B, same run |
@@ -371,39 +380,56 @@ request. Scenario map (fake in-memory transport returning a pre-built `Response`
 separate pull request for the baseline (the mandate is one). *Evidence:* #525; approved design §10.2; the reddening and
 reproducibility probes of SD-7.
 
-**SD-6 — Gate criteria.** Per gated JDK: every mapped scenario ≤ its baseline + 160 B per call; `empty` ≤ `bare` + 1 B
-and `monitorIdle` ≤ `redirectRetry` + 1 B and `eventPathMonitorIdle` ≤ `eventPath` + 1 B in the same run; 1 B absorbs
-JMH's non-integer scores. Latency is reported,
-not gated. The 160 B margin is the "handful of extra small objects" the maintainer accepted (approved design §15): four
-continuation frames measured 152–168 B on JDK 11 (M8). **Needs maintainer confirmation** of the value. *Rejected:* an
-object-count margin (JMH's GC profiler reports bytes); a percentage margin (scales with today's waste, not with the
-engine's cost). *Evidence:* M7, M8.
+**SD-6 — Gate criteria.** On the gate's launcher (SD-8): every mapped scenario ≤ its baseline + 160 B per call; in the
+same run, `empty` ≤ `bare` + 1 B, each of `standard`, `transportDone` and `monitorIdle` ≤ `redirectRetry` + 1 B, and
+`eventPathMonitorIdle` ≤ `eventPath` + 1 B; 1 B absorbs JMH's non-integer scores. The same-run rows hold the "costs
+nothing" rules of approved design §10.2 (rules 1, 4 and 7) and SD-25's fast return exactly. Latency is reported, not
+gated. The 160 B margin is the "handful of extra small objects" the maintainer accepted (approved design §15): four
+continuation frames cost 152–168 B where escape analysis does not remove them (M8). §6.2.3 budgets how it is spent; a
+prototype of that budget adds 112 B to `oneHook` (48 → 160 B) and saves 352 B on `redirectRetry` (624 → 272 B), where
+the engine as §6.2 first described it (a frame per stage, a per-call lock, registry and origin strings) adds 848 B and
+328 B (M14). **Needs maintainer confirmation** of the value. *Rejected:* an object-count margin (JMH's GC profiler
+reports bytes); a percentage margin (scales with today's waste, not with the engine's cost). *Evidence:* M7, M8, M14.
 
 **SD-7 — The gate is a task under `check`, in the one CI job.** `sdk-benchmarks` is unpublished: in
 `apiValidation.ignoredProjects`, outside the root Kover aggregate, without `dexpace.published-module`; its JMH plugin is
-in `gradle/libs.versions.toml`. Task `:sdk-benchmarks:verifyAllocations` depends on the JMH runs, parses
+in `gradle/libs.versions.toml`. Task `:sdk-benchmarks:verifyAllocations` depends on the JMH run, parses
 `build/results/jmh/results.json` (`secondaryMetrics["gc.alloc.rate.norm"].score`), prints every scenario's measured
-value, baseline and limit, and fails listing every breach; root `check` depends on it, so `./gradlew build` runs it
+value, baseline and limit, and fails listing every breach; it also fails when the results and the baseline file do not
+hold the same scenario ids (a deleted, renamed or filtered benchmark would otherwise leave its scenario ungated), and
+when a benchmark's `jdkVersion` major is not SD-8's launcher or its `jvmArgs` lack `-XX:-DoEscapeAnalysis` (JMH writes
+both per benchmark; `jvmArgs` also carries the environment's own options, so it is searched, not compared). Root
+`check` depends on it, so `./gradlew build` runs it
 locally and in CI. Local skip, documented in `CLAUDE.md` "Build & Run" beside `r8Run`'s: `-x
 :sdk-benchmarks:verifyAllocations`. Acceptance in S1: the gate passes on the unmodified runtime, and fails on a planted
 per-call `ByteArray(512)` in `HttpPipeline.execute`. *Rejected:* a separate job or a path-filtered step (`CLAUDE.md`
 "Repository rules"); a step outside `check` (local builds would not reach it). *Evidence:* the gate-under-`check`
 prototype passed at baseline and failed on a planted baseline value ("760.0009 B/op > 700.0 + 1.0", §B.6).
 
-**SD-8 — Launchers and JMH.** JMH 1.37 (`me.champeau.jmh` 0.7.4), `jmh { failOnError.set(true) }`,
-`jmhRuntimeOnly(libs.slf4j.nop)`, 3 × 1 s warm-up and 3 × 1 s measurement, one fork, `-prof gc`. Two runs, each on a
-pinned toolchain launcher: JDK 21 (CI's JDK) and JDK 11 (already provisioned for `sdk-transport-jdkhttp`). JDK 8 is not
-gated. The baseline file keys values by launcher major (`jdk21.redirectRetry=…`). The S1 values are recorded on a
-HotSpot JDK of each major; if CI's run differs by more than 1 B, the values CI prints are committed in S1 with the
-difference noted in the file's header. *Rejected:* JDK 21 only (escape analysis hides the engine's frames there: +0 B vs
-+152 B on JDK 11, M8); JDK 8 with JMH 1.36 (a second JMH version in one build; a gate on 1.37 there would pass
-vacuously, M6). *Evidence:* M6–M8.
+**SD-8 — Launcher and JMH.** JMH 1.37 (`me.champeau.jmh` 0.7.4), `jmh { failOnError.set(true) }`,
+`jmhRuntimeOnly(libs.slf4j.nop)`, 3 × 1 s warm-up and 3 × 1 s measurement, one fork per benchmark, `-prof gc`, and
+`jvmArgsAppend` `-XX:-DoEscapeAnalysis`, in one run on a pinned JDK 21 toolchain launcher (CI's JDK, already provisioned
+for `testOnJdk21`). With escape analysis off the gate counts every object the code allocates, whatever a JIT would
+remove, and escape analysis on any JDK can only lower that count. The count is then the same on JDK 11 and JDK 21 for
+every scenario measured but one that differs by a JDK class's layout (`redirectRetry` at base: 616 B and 624 B), while
+with escape analysis on the same code moved by up to 112 B between the two JDKs and between benchmark methods (a
+prototype's `oneHook`: 48 B on JDK 11, 160 B on JDK 21; at base the empty pipeline measured 56 B below the bare
+transport on JDK 21), enough to fail or pass the 1 B same-run rows on an inlining change (M7, M14). JDK 8 is not
+measured. The S1 values are recorded on a HotSpot JDK 21; if CI's run differs by more than 1 B, the values CI prints are
+committed in S1 with the difference noted in the file's header. *Rejected:* JDK 11 and JDK 21 with escape analysis on
+(each measures what its JIT removes, which shifts with code shape, and a second launcher adds no information once it is
+off); JDK 8 with JMH 1.36 (a second JMH version in one build; a gate on 1.37 there would pass vacuously, M6).
+*Evidence:* M6, M7, M8, M14.
 
-**SD-9 — Fallback trigger for the engine.** If `verifyAllocations` fails on any synchronous scenario on either JDK after
-S4 (and again after S6 and S9), the engine's hot path (`runCall` and the slot stages, §6.2) is rewritten as one
-explicitly allocated state object per call, a `when`-dispatched loop over the plan's stage array, still one
-implementation for every caller. kotlinx-coroutines and a sync-first engine are not fallbacks (approved design §15).
-*Evidence:* M8.
+**SD-9 — Fallback trigger for the engine.** If `verifyAllocations` fails on a scenario after the slice that ports it
+(S4, S6, S7, SD-5) or after S9, the excess is first attributed by allocating class: the failing benchmark is re-run with
+JMH's JFR profiler (`-prof jfr`, its `jdk.ObjectAllocationSample` events). When the engine's continuation classes
+account for it, the engine's hot path (`runCall` and the stages, §6.2) is rewritten as one explicitly allocated state
+object per call, a `when`-dispatched loop over the plan's stage array, still one implementation for every caller, sync
+and async alike; any other class is brought back to §6.2.3's budget where it is allocated. kotlinx-coroutines and a
+sync-first engine are not fallbacks (approved design §15). *Evidence:* M8; M14, where the engine as §6.2 first described
+it exceeded the margin more through its per-call objects (480 B of `oneHook`'s 896 B) than through its frames, which a
+state machine alone would not have fixed.
 
 ### 4.3 Modules, packages and names
 
@@ -733,7 +759,12 @@ sync half: `client.send` is not used, since an interrupted `send` on JDK 11 leav
 can reach or close, M3). `call.onAbort` cancels the native future only when `Runtime.version().feature() >= 16` (the
 release #243 names; measured on 11 and 21 only); on every JDK an abandoned stage gets a `whenComplete` that closes a
 response arriving later, which on JDK 11–15 is the only release (#243). The class KDoc's claim that `cancel(true)`
-aborts the exchange "in JDK 11+" is corrected (#397). *Evidence:* M2, M3; #243.
+aborts the exchange "in JDK 11+" is corrected (#397). The order matters on JDK 11–15: a native future cancelled first
+completes with `CancellationException`, so its `whenComplete` never sees the late response, and the transport must not
+cancel it there. *Evidence:* M2, M3; #243; a probe whose server held headers 1.5 s, then wrote a 16 MiB body, the
+caller interrupted at 300 ms: on 11.0.33 the server's write was still blocked 6.5 s later after an interrupted `send`,
+and after `sendAsync` + `get()` + a cancel-then-`whenComplete`, while `get()` + `whenComplete` without the cancel made
+it fail with "Broken pipe" (the response closed); on 21.0.13 the interrupted `send` and the cancel each released it.
 
 **SD-33 — Which transport member the engine calls.** The engine awaits `executeAsync` whenever it returns non-null, in
 sync and async mode alike (a sync caller parks); otherwise it calls `execute` inside a blocking region. `describe()`
@@ -1498,7 +1529,8 @@ each blocking `read` and cancels it when `read` returns, on one daemon `Schedule
 (`setRemoveOnCancelPolicy(true)`) that the transport creates on first use and shuts down in `close()`, BYO-client
 transports included, since the scheduler is the transport's own. A task that fires closes the JDK stream, which ends the
 blocked `read`, and the wrapper throws a retryable `NetworkException` whose cause is a `SocketTimeoutException`, leaving
-the interrupt flag alone (TRANSPORT-4). A behaviour break (§8.3). Probe, run for this design: closing an
+the interrupt flag alone (TRANSPORT-4); new TRANSPORT-37 states the bound. A behaviour break (§8.3). Probe, run for
+this design: closing an
 `ofInputStream()` body from another thread 500 ms into a stalled body ended the blocked `read` with `IOException:
 closed` at 508 ms on JDK 11.0.33 and 513 ms on 21.0.13. *Rejected:* bounding the body by the call `timeout`, as #221 was
 filed (the call timeout ends at headers, SD-16, so one field would carry two meanings); a wrapper in core (IO-40: the
@@ -1511,7 +1543,7 @@ timeout zero → the read is still blocked at 2 s", both transports; a JDK test 
 `OutboundHeaderPolicy` — the restricted names as a constructor parameter (the JDK client also rejects `Connection`,
 `Expect` and `Upgrade`), the bounded dropped-header log dedup both `RequestAdapter`s carry as
 `shouldWarnForDroppedHeader` (#390), "an explicit `Content-Type` wins" (TRANSPORT-10, replacing OkHttp's
-`ContentTypeResolver` and the JDK's `attachDerivedContentType`) and the empty body for a body-less POST, PUT or PATCH
+`resolveOkHttpContentType` and the JDK's `attachDerivedContentType`) and the empty body for a body-less POST, PUT or PATCH
 (TRANSPORT-26) — and `ResponseAssembly`: the inbound-header copy both transports write as `addInboundHeader`, and
 closing the native response when adapting it fails. `ProxyOptions.toProxySelector()` replaces both transports'
 `NonProxyHostSelector` (#392). Classification is SD-29's `TransportFailures`. Left open, blocked on #457 as the kit is
@@ -2462,8 +2494,14 @@ at every loop SD-107 names; OBS rows naming `InstrumentationContext`, the trace 
 | `core/http/response` | `LoggableResponseBody` (SD-63) |
 | `core/util/Futures.kt` | internal `interruptibleFuture` and its `InterruptibleFuture`, replaced by the task future of `Sender`'s default `sendAsync` (SD-14) on SD-27's handshake, which fixes #259 (no flag the thread had before is cleared); CFG-20 amended, not deleted: every external completion interrupts the running task, as SD-27 has it for calls |
 | `core/operation/OperationParams.kt` | `toRequestContext` and its KDoc references |
-| `sdk-transport-okhttp` | the async path (SD-30), the builder's `followRedirects` |
-| `sdk-transport-jdkhttp` | `internal/TransportFailures.kt` (moved to core), the options overloads, the builder's `followRedirects` |
+| `core/instrumentation` (SD-102) | `InstrumentationContext`, `NoopInstrumentationContext`, the value classes `TraceId`, `SpanId`, `TraceFlags`, `TraceState`, `TraceIdType` and its generators, `Span.context` |
+| `core/config/Configuration.kt` (SD-98) | `MAX_RETRY_ATTEMPTS`, `LOG_LEVEL`, `getGlobalConfiguration`, `setGlobalConfiguration` (the slot's deletion needs confirmation) |
+| `core/util` (SD-99, SD-100) | `Annotations.kt` and its test, with `kotlin-reflect` from `sdk-core`'s runtime classpath (#418); `Futures.delay` (SD-107); the package itself, its other files moved |
+| `core/generics` (SD-100) | the package; `Builder<T>` and `checkRequired` moved |
+| `core/http/request/FileRequestBody.kt` (SD-106) | `toByteBuffer()` |
+| `core/instrumentation/ClientLogger.kt`, `core/util/ProxyOptions.kt` (SD-101) | `ClientLogger`'s three `KClass` constructors; `ProxyOptions`' positional constructors |
+| `sdk-transport-okhttp` | the async path (SD-30), the builder's `followRedirects`; `shouldWarnForDroppedHeader`, `addInboundHeader`, `resolveOkHttpContentType` (`ContentTypeResolver.kt`) and `NonProxyHostSelector` (SD-105) |
+| `sdk-transport-jdkhttp` | `internal/TransportFailures.kt` (moved to core), the options overloads, the builder's `followRedirects`; the private `closeQuietly` copies (SD-99), `shouldWarnForDroppedHeader`, `addInboundHeader`, `attachDerivedContentType` and `NonProxyHostSelector` (SD-105) |
 | `sdk-async-coroutines` | `execute`, `send`, `completableFutureOf`, `asAsyncCoroutines`, the internal late-response handoff (replaced) |
 | `sdk-async-reactor`, `sdk-async-netty` | `executeMono`, `sendMono(AsyncHttpPipeline, …)`, `readServerSentEventsAsFlux`; `executeNetty`, `sendNetty(AsyncHttpPipeline, …)` |
 | `sdk-async-virtualthreads` | the whole module, its `api/` dump, its `include`, its Kover entry |
@@ -2482,6 +2520,10 @@ at every loop SD-107 names; OBS rows naming `InstrumentationContext`, the trace 
 | `SetDateStep`, `ThrowOnHttpErrorStep` | `SetDate`, `ThrowOnHttpError` |
 | `pipeline.step.IdempotencyKeyStep`, `pipeline.step.ClientIdentityStep` | `Idempotency`, `UserAgent` |
 | `instrumentation.MdcSnapshot`, `http.request.LoggableRequestBody` | internal |
+| `client.HttpClient` (transport SPI) | `client.HttpTransport` (SD-103) |
+| `util.Clock`, `util.ProxyOptions`, `generics.Builder` | `config.Clock`, `client.ProxyOptions`, `org.dexpace.sdk.core.Builder` (SD-100) |
+| `util.Futures`, `util.Closeables`, `generics.checkRequired`, `util.RetryUtils`, `util.ValueEquality`, `util.DateTimeRfc1123`, `util.SdkInfo`, `util.Uuids` | `internal.*`, the internal tier (SD-99) |
+| `Request.RequestBuilder`, `Response.ResponseBuilder`, `ConfigurationBuilder` | `Request.Builder`, `Response.Builder`, `Configuration.Builder` (SD-101) |
 
 ### 7.3 Dangling-reference sweep
 
@@ -2612,13 +2654,14 @@ and 86 deleted. The spec ledger is the source of these counts and states the com
 | TRUST-1…10 | §10.2 "Trusted origins and the secret check" |
 | AUTH-39…45, RETRY-46…50, REDIR-29…31 | §11, §9, §10 |
 | OBS-44…46, BODY-38…41, SSE-42, PAGE-37 | §15, §6.5–6.6, §13, §12 |
-| TRANSPORT-31…36, ASYNC-23…26 | §17, §18 |
+| TRANSPORT-31…37, ASYNC-23…26 | §17 (TRANSPORT-37: the JDK transport's body read timeout, SD-104), §18 |
 | EVT-1…14 | new §15.11 "Events and Monitor" |
 | NFR-18…20 | §20 |
 
 Sections rewritten: front matter (prefix legend, scope line), §1–§2 prose, §3.2–§3.3 and §3.5–§3.7, §4.5, §6.2 and
 §6.5–§6.6, §7 (whole), §8 (whole; §8.2–§8.3 deleted), §9.1–§9.5, §10.2–§10.4, §11.1 and §11.4, §12.9, §13.3 and §13.7,
-§15.4–§15.10 and new §15.11, §16.4, §17, §18, §19.1–§19.4 and §19.7, §20.1–§20.4, Appendices A, B (new checklists for
+§15.4–§15.10 and new §15.11, §16.3–§16.5 (CFG-13/14/28/37, SD-98), §17, §18, §19.1–§19.4 and §19.7, §20.1–§20.4,
+SEAM-29's package (§2, SD-100), Appendices A, B (new checklists for
 PLUG, CALL, TRUST, EVT), C (rows, and the derived count), and a new "Retired requirements" appendix. #338's rows in
 these sections are decided as SD-89 says; its other rows stay open.
 
@@ -2630,8 +2673,9 @@ these sections are decided as SD-89 says; its other rows stay open.
 | `docs/architecture.md` | Module Structure, Context System, Pipeline Architecture, Client Interface, Pagination, Instrumentation, Data Flow, Zero Dependencies wording, Toolchain module list, Cancellation, Lifecycle, Leak Detection, File Inventory |
 | `docs/http.md` | Context System deleted; the `HttpClient` interface section rewritten for `HttpTransport`; `HttpExceptionFactory` wiring; Operation Input Projection |
 | `docs/http-body-logging-and-concurrency.md` | response logging (record as read), request logging (unwrapped replayable bodies), per-concurrency-model guidance, virtual-threads mention |
-| `README.md` | quick start, modules, transports, sync and async pipelines, adapters, virtual threads, body logging, auth, errors, timeout override, pagination, leak caveat, package map |
+| `README.md` | quick start, modules, transports, sync and async pipelines, adapters, virtual threads, body logging, auth (Digest no longer advertised, #464), errors, timeout override, pagination, leak caveat and how to turn leak detection on without the global slot (SD-98), package map |
 | `docs/codegen/*` | services hold a `Sender`; `operationName` into `RequestOptions` |
+| `docs/io.md` | the zero-copy paragraph (SD-106) |
 | `CLAUDE.md`, `.claude/skills/*` | SD-91 |
 | Historical documents | one revision line each (SD-90) |
 
@@ -2761,6 +2805,7 @@ shuts its server down before the transport is closed, and teardown's `close()` i
 | Headers at once, then 6 body bytes one per 600 ms; `timeout` 1 s | the body reads fully, no exception: the bound ends at headers (M1, M2); the plant "watchdog exited after the body" fails at about 1 s |
 | `attemptTimeout` 300 ms, `timeout` 30 s, headers held 10 s | `NetworkException` with `isRetryable`, not `DeadlineExceededException` |
 | `remaining() ≤ 0` before send (a `FixedClock` past the deadline) | `DeadlineExceededException`, server `requestCount == 0` |
+| `remaining()` positive at `checkBeforeSend` and zero when the watchdog is armed (a clock that reaches the deadline on its first read after `checkBeforeSend`); headers held 10 s | the call ends with `DeadlineExceededException` well before 10 s; the plant "arm the `AsyncTimeout` with `remaining()` unrounded" waits the full 10 s (Okio reads 0 as no timeout, SD-30) |
 | Cancel while awaiting headers (each member: `execute` by interrupt, `executeAsync` by `onAbort`); the server then streams a body larger than the socket buffers | `InterruptedIOException`, never `NetworkException`; the abort is seen at the wire as the server's write failing with an `IOException` within the failsafe (OkHttp on any JDK; the JDK transport in `testOnJdk21`). On JDK 11 the exchange runs on, the late response arrives and the transport closes it, seen the same way; without that close the server's write blocks once the buffers fill and never fails, so the row fails at the failsafe |
 | Interrupt during a `FileRequestBody` upload | `InterruptedIOException`, flag kept, one attempt (#297) |
 | 302 from the server | returned as is, `requestCount == 1` (managed and BYO) |
@@ -2940,7 +2985,8 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | The gate | baseline value lowered below the measurement | `verifyAllocations` fails (S1) |
 | The gate fails on a benchmark that throws | remove `slf4j-nop` from `jmhRuntimeOnly` (M6's failure) | the JMH run fails the build (`failOnError`), not a pass with no results |
 | The gate reads every scenario | delete one benchmark method | `verifyAllocations` fails naming the scenario the baseline has and the results lack (and one the results have and the baseline lacks) |
-| The gate measures each launcher | run both JMH tasks on JDK 21 | `verifyAllocations` fails: each results file's `jdkVersion` major (JMH writes it per benchmark) must match its baseline key |
+| The gate measures its launcher, escape analysis off | run the JMH task on JDK 11; then drop `-XX:-DoEscapeAnalysis` | `verifyAllocations` fails each time, naming the benchmark's `jdkVersion` major, then the missing flag (JMH writes both per benchmark) |
+| The fake transport allocates nothing | build the `Response` per call in the fake | `bare` exceeds 1 B and `verifyAllocations` fails |
 | The plugin contract can fail | each known-bad sample plugin of §10.2 | the contract case written for it, and only that case |
 | The transport contract reaches both members | skip `checkBeforeSend` in `executeAsync` only | contract `requestCount == 0` row through `executeAsync` |
 | `apiCheck` reaches | change one public signature without `apiDump` | `apiCheck` fails before trusting the final dump |
