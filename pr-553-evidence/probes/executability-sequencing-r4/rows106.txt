@@ -1,0 +1,138 @@
+Rule
+Secret check strips untrusted
+Redirect hop from its own input
+A relative `Location` resolves against Redirect's own input (SD-42, REDIR-14)
+A relative `Location` resolves by RFC 3986 where `URL(base, ref)` follows RFC 2396 (SD-59)
+A target `java.net.URI` rejects is unresolvable (SD-59)
+Paginator anchor
+Paginator drops the built-in secret headers itself
+The paginator strips userinfo and judges origins through SD-40's and SD-41's functions
+Lookalike hosts have no origin (SD-40)
+No origin for an authority outside RFC 3986
+Userinfo is the authority up to its last `@`
+`UrlRedactor` returns OBS-15's sentinel for an `http(s)` URL with no authority, and only for one
+`redactUrlValue` reads a scheme-relative value as the `https` URL it denotes (OBS-16)
+An event's URL-valued header passes `redactUrlValue`
+`UrlRedactor` redacts an allow-listed value holding `;`
+`UrlRedactor` keeps the path (OBS-14)
+Secret query names matched decoded and case-insensitively
+Logs and events compare secret query names as the check does (SD-41's one function)
+The check judges its own input's origin
+Install scope
+Side calls inherit the parent's trust
+Side Logging cap
+The side Redirect re-sends no body to an untrusted origin (SD-52 (3))
+Chain attribute only lowers the level
+Event headers default-deny
+OkHttp BYO origin authenticator off
+OkHttp proxy credentials answer only the proxy
+A proxy forwarding without a tunnel is still answered (SD-31's second arm)
+`Proxy-Authorization` crosses no tunnel to an origin (SD-31)
+A null JDK response body is an empty one (SD-31)
+A transport failure quotes no URL
+Nested trust
+Trust before HTTPS
+Auth judges trust through SD-40's one function (SD-43)
+Retry-safety, method arm / replayable arm / header arm
+Flags before classification
+Leaf resumes once
+Dispatch rule
+Close before backoff
+Re-proceed closes previous
+Abnormal exit closes
+Fast path 1
+Fast path 2 shares the engine's call lifecycle
+Logging at NONE is skipped without a frame
+Logging at NONE keeps its stage for a per-call level (SD-62)
+A completed transport stage returns at once
+Fast path 2 checks the deadline
+Fast paths stand down under an anchor
+Unobserved event allocates no payload
+A sink receives only what it observes
+An idle `Monitor` costs nothing
+Context save and restore
+An empty capture installs an empty context (§6.2.3 rule 3)
+Propagator restore order (SD-47)
+MDC only when SLF4J loads
+Interrupt handshake
+Interrupt handshake, the other side
+Per-field options merge
+`attempt` restarts per hop
+`sendAsync` without an executor throws at the call site
+Unchecked user exceptions skip `onFailure` and retry
+`onFailure` scope (PLUG-16)
+`install()` order
+`requiresSdk` by SemVer precedence
+Origin normalisation
+Auth order is registration order
+Single-flight token fetch
+The bearer cache reads the call's pipeline clock (SD-57)
+An inline fetch is bound to the caller running it (SD-57)
+A detached fetch outlives its starter while a caller waits (SD-57)
+Only `http`/`https` redirect targets (#245)
+Responses logged as read
+A secret is never logged verbatim
+Idempotency key once per call
+ThrowOnHttpError sees the final response
+Push parser dispatches on CR
+`collectAllAsync` cancel reaches the walk (#237)
+Event-loop executors rejected
+Coroutine cancel aborts the call
+A response the coroutine will not receive is closed (#271)
+A response the `Mono` discards is closed (#271)
+One call per Reactor subscription
+JDK ≥ 16 cancels natively
+A delivered JDK body's abort handle closes the body stream (SD-32)
+The JDK `execute` classifies its `get()`'s `CancellationException` (SD-32)
+OkHttp BYO retries off
+Deadline before send, through both transport members
+OkHttp watchdog exits at headers
+A watchdog that fired after `execute()` returned fails the attempt (SD-30)
+On JDK 11 the late response is reached and closed (SD-32)
+An interrupt seen when a blocking `execute` returns aborts the call (SD-33)
+Deadline named by the bound that fired
+A bound call takes its parent's deadlines as they are (SD-21)
+Retry judges waits by the call deadline
+Interrupt flag before retryability
+Kahn with the smallest key
+`maxWait` gives up
+`Retry-After` single exit clamp
+`Monitor` re-entrancy
+External completion aborts
+Nothing aborts after delivery
+Late `onAbort` runs at once
+`onAbort` hooks in one compare-and-set field
+A wait registers, then re-reads the flags (SD-25 (6))
+Delivery and abort on one flags word
+Delivered means "found clear and set"
+A cancel never interrupts the thread running it (SD-27)
+A thread whose region-exit compare-and-set fails leaves under the table's lock (SD-27)
+Rejected resumption unwinds
+Rejected resumption cancels the call first
+Fork and bound side-call registrations checked under the table lock (SD-27)
+SD-21's blocking await is a region
+Claim before parking
+Timer releases its leaf
+Foreign cancellation is a failure
+The gate
+The gate fails on a benchmark that throws
+The gate reads every scenario
+The gate measures its launcher, with SD-8's flags
+The fake transport allocates nothing
+`onAbort` storage and the abort handle cost no object
+The plugin contract can fail
+`apiCheck` reaches
+A plugin-SPI keep rule
+Internal tier stays opt-in (SD-99)
+JDK body read timeout (SD-104)
+The watchdog's task claims its read's deadline (SD-104)
+The watchdog's thread ends when idle (SD-104)
+The watchdog's thread holds the transport's class loader (SD-104, #487)
+A read its buffer can serve arms nothing (SD-104)
+The read watchdog re-arms (SD-104)
+Zero read is a violation (SD-107, #476)
+SSE close from another thread leaves the buffer to its reader (#260, SD-83)
+The body line is logged once (SD-63)
+`closeQuietly` swallows what it promises (SD-99)
+`ProxyOptions.toProxySelector()` bypass reaches both transports (SD-105)
+Configuration never throws (SD-98)

@@ -37,11 +37,9 @@ is marked ready for review (SD-92 item 4).
 
 **Proof** names the test that must pass at the head. For a defect it also says what `a204323` does on the same input,
 the issue's own reproduction; each is run at `a204323` in a throwaway worktree and at the head, and the Test plan quotes
-both results (§10.5); under SD-94's alternative channel, not the `a204323` result of an advisory's input before the
-advisory is published, also where a row names one beside its own (SD-92). Before the pull request is marked ready,
-and again before a report says it closes an issue, each closing issue is re-read whole, comments included, and its
-`updatedAt` recorded (`closing-issues.md#closing-issue-read-whole`); the states and titles here are those of
-2026-12-16.
+both results (§10.5). Before the pull request is marked ready, and again before a report says it closes an issue, each
+closing issue is re-read whole, comments included, and its `updatedAt` recorded
+(`closing-issues.md#closing-issue-read-whole`); the states and titles here are those of 2026-12-16.
 
 ## Tracker searches this ledger rests on
 
@@ -87,7 +85,8 @@ no row.
 Not in the tracker on 2026-12-16, so without a row; each issue gets one when SD-94's re-search finds it, with the
 outcome named here. The credential leaks (M13, M15, M17's two, M19) are public issues like the others (SD-94, which
 **needs maintainer confirmation**; the implementation plan, §1.3); under SD-94's alternative each is a draft security
-advisory instead, with no row and no `Closes` line, resolved as SD-92's paragraph on the leaks says:
+advisory instead, with no row and no `Closes` line, which can coordinate the fix and a CVE identifier but not keep the
+leak private, the design describing each publicly, resolved as SD-92's paragraph on the leaks says:
 
 - The credential leaks, one issue each: SD-40's two trusted-origin leaks live at `a204323`, the lookalike host (M13)
   and the backslash spelling a paginator follows (M15); SD-31's OkHttp `proxyAuthenticator` answering an origin's 407
@@ -103,8 +102,10 @@ advisory instead, with no row and no `Closes` line, resolved as SD-92's paragrap
   authenticator, M18, SD-31): filed with its probe; **Closes**.
 - Redirect and the paginator resolving links by RFC 2396, not RFC 3986: a query-only `Location` (`?page=2` on
   `/v1/items?page=1` sent as `/v1/?page=2` through both transports), dot segments a `Location` or next link keeps
-  (`/v1/../v2`, `../../../x`) sent as written by the JDK transport, and PAGE-19's `<not a url>` next link sent by
-  OkHttp and failing on the JDK transport (REDIR-14, PAGE-19, SD-59): filed with its probe; **Closes**.
+  (`/v1/../v2`, `../../../x`) sent as written by the JDK transport, PAGE-19's `<not a url>` next link sent by OkHttp
+  and failing on the JDK transport, and a link to an empty host (`///h/p`) followed, by Redirect to `/h/p` on its
+  base's origin and by the paginator through OkHttp to host `h` (REDIR-14, REDIR-18, PAGE-19, SD-59): filed with its
+  probe; **Closes**.
 - SD-55's contradiction between RETRY-5 and RETRY-12 and RFC 9110 §9.2.2, filed against `docs/product-spec.md`:
   **Referenced**.
 - The deferred features: the approved design §13's list, `Monitor` async delivery (SD-72), the Reactor `Context` mapping
@@ -802,7 +803,7 @@ Closes #<SD-91's precondition, only where it comes as an issue>
 If a confirmation is refused, the block changes as section 15 says: the `Closes` lines of #292 (SD-60), #460 (SD-60),
 #467 (SD-98) and #468 (SD-58, SD-69) go, #460 joins the partly-done list, #467 and #468 the comment list, and #356 and
 #360 leave the not-planned list. If SD-94 is refused, the five credential-leak lines go, and a last line lists each
-published advisory this pull request fixes, by identifier alone; one fixed on `main` first is not listed (SD-92).
+advisory this pull request fixes, by identifier; one fixed on `main` first is not listed (SD-92).
 
 Check, before opening and after each body edit, with `B` the body's file (`B="$F"` checks the block above): the
 numbers after `Closes` equal the **Closes** rows, and GitHub's linked set equals them

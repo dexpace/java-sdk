@@ -1,0 +1,47 @@
+ws-as-http=false
+java 21.0.13.1
+plant=noScan                       sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2911 multiAtHost=0  a=0 b=0 c=0 d=0 value=0
+plant=noScan+ignoreCase            sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2991 multiAtHost=0  a=64 b=0 c=0 d=0 value=0
+     ... 64 more
+plant=noScan+idn                   sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2935 multiAtHost=0  a=8 b=0 c=0 d=0 value=0
+     ... 8 more
+plant=userInfoField                sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2043 multiAtHost=0  a=0 b=190 c=0 d=0 value=0
+     ... 142 more
+plant=redactorUserInfoField        sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2043 multiAtHost=0  a=0 b=0 c=156 d=0 value=105
+     ... 165 more
+plant=redactorNoAuthorityVerbatim  sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2043 multiAtHost=0  a=0 b=0 c=64 d=0 value=42
+     ... 72 more
+plant=redactorEmptyHostSentinel    sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2043 multiAtHost=0  a=0 b=0 c=0 d=190 value=0
+     ... 158 more
+plant=valueAbsoluteOnly            sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2043 multiAtHost=0  a=0 b=0 c=0 d=0 value=1000
+     ... 178 more
+plant=valueAsWritten               sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2043 multiAtHost=0  a=0 b=0 c=0 d=0 value=24
+     ... 4 more
+plant=semicolon                    sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2043 multiAtHost=0  a=0 b=0 c=5484 d=0 value=3405
+     ... 4926 more
+a204323 UrlRedactor: redact rows=1593 leaking=1544; redactUrlValue leaking=1883
+     redact 
+     redact .
+     redact ..
+     redact ..//evil.example/p
+     redact ./..//evil.example/p
+     redact /
+     redact /%2e%2e//evil.example/p
+     redact /..//evil.example/p
+     redact /..\evil.example/p
+     redact /.//evil.example/p
+     redact //
+     redact ////evil.example/p
+     redact ///evil.example/p
+     redact ///p
+     redact ///u:S3CR3TU@[::1]/p
+     redact ///u:S3CR3TU@[fe80::1%25eth0]:8443/p
+     redact ///u:S3CR3TU@api.example/p
+     redact ///u:S3CR3TU@api.example:8443/p
+     redact ///u:S3CR3TU@strasse.kiosk.example/p
+     redact //127.0.0.1/p
+     redact //:443/p
+     redact //:80/p
+     redact //API.EXAMPLE/p
+     redact //API.EXAMPLE:8443/p
+     redact //STRASSE.KIOSK.EXAMPLE/p

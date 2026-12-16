@@ -1,0 +1,8 @@
+1.8.0_514 nio k=1 waiter=spin runs=1000 | hold us p50 11.4 p99 27.0 max 112.6 | waiter wall us p50 12.3 p99 31.8 max 113.7 | waiter cpu us p50 12.9 p99 30.5 max 114.4 | tryLock attempts p50 69 p99 136 max 625
+1.8.0_514 nio k=1 waiter=lock runs=1000 | hold us p50 14.6 p99 63.8 max 829.0 | waiter wall us p50 36.8 p99 2198.6 max 6065.6 | waiter cpu us p50 8.8 p99 46.2 max 309.9 | tryLock attempts p50 0 p99 0 max 0
+1.8.0_514 nio k=4 waiter=spin runs=1000 | hold us p50 28.5 p99 82.2 max 1227.0 | waiter wall us p50 32.0 p99 149.4 max 4063.2 | waiter cpu us p50 29.7 p99 87.3 max 3976.8 | tryLock attempts p50 157 p99 470 max 23828
+1.8.0_514 nio k=4 waiter=lock runs=1000 | hold us p50 34.7 p99 234.7 max 1810.0 | waiter wall us p50 99.0 p99 965.6 max 3787.6 | waiter cpu us p50 9.2 p99 41.0 max 86.5 | tryLock attempts p50 0 p99 0 max 0
+21.0.13.1 nio k=1 waiter=spin runs=1000 | hold us p50 11.6 p99 33.4 max 66.4 | waiter wall us p50 12.2 p99 39.8 max 129.5 | waiter cpu us p50 12.8 p99 36.1 max 108.4 | tryLock attempts p50 67 p99 150 max 632
+21.0.13.1 nio k=1 waiter=lock runs=1000 | hold us p50 12.3 p99 33.9 max 80.3 | waiter wall us p50 33.6 p99 106.3 max 1074.0 | waiter cpu us p50 7.7 p99 37.7 max 71.1 | tryLock attempts p50 0 p99 0 max 0
+21.0.13.1 nio k=4 waiter=spin runs=1000 | hold us p50 27.6 p99 58.0 max 228.5 | waiter wall us p50 31.1 p99 159.2 max 3982.1 | waiter cpu us p50 28.3 p99 62.9 max 224.0 | tryLock attempts p50 146 p99 294 max 1230
+21.0.13.1 nio k=4 waiter=lock runs=1000 | hold us p50 35.1 p99 63.4 max 190.8 | waiter wall us p50 88.9 p99 764.2 max 2371.7 | waiter cpu us p50 9.1 p99 36.8 max 70.3 | tryLock attempts p50 0 p99 0 max 0

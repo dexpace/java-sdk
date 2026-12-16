@@ -926,13 +926,18 @@ reach zero between `checkBeforeSend` and arming), whose `timedOut()` marks the
 attempt timed out and cancels `okCall`, is entered before `okCall.execute()` and exited when `execute()` returns
 headers, so body reads keep OkHttp's read timeout. When `exit()` reports that `timedOut()` fired although `execute()`
 returned, the response is closed and the attempt fails as a timeout (SD-29), since the cancelled `okCall` would fail
-the caller's body read. OkHttp's sockets ignore a thread interrupt, so a sync caller's interrupt reaches nothing while
-`execute()` waits (probed on OkHttp 5.0.0 with JDK 11.0.33 and 21.0.13: a thread interrupted 300 ms into an
-`execute()` whose server held its headers 3 s got the 200 at about 3.1 s, its flag still set). So the interrupt
-aborts the exchange only when `execute()` returns, where the pipeline's check (SD-33) closes the response and fails
-the attempt (a direct `execute(request)` returns the response), or when a bound ends it first (the watchdog, OkHttp's
-read timeout), while a cancel from another thread (`onAbort`) aborts it at once (M4). The `OkHttpTransport` KDoc says
-so. The managed builder keeps its native connect, read, write and call
+the caller's body read. OkHttp's sockets ignore a thread interrupt, so over HTTP/1.1 a sync caller's interrupt reaches
+nothing while `execute()` waits for headers (probed on OkHttp 5.0.0 with JDK 11.0.33 and 21.0.13: a thread interrupted
+300 ms into an `execute()` whose server held its headers 3 s got the 200 at about 3.1 s, its flag still set; over
+HTTP/2 the stream's wait reads it and throws `InterruptedIOException` at once, the flag set, 301 ms into a 1.5 s hold
+on JDK 8u514). So over HTTP/1.1 the interrupt aborts the exchange only when `execute()` returns, where the pipeline's
+check (SD-33) closes the response and fails the attempt (a direct `execute(request)` returns the response), or when a
+bound ends it first (the watchdog, OkHttp's read timeout), while a cancel from another thread (`onAbort`) aborts it at
+once (M4). Its connect is the exception: OkHttp 5's fast-fallback connect waits interruptibly and ends `execute()` with
+a raw `InterruptedException`, the flag cleared, which `OkHttpTransport.execute` at `a204323` lets escape its
+`@Throws(IOException)` (a thread interrupted before `execute()` on a new connection, OkHttp 5.0.0 on JDK 8u514 and
+21.0.13, probed); the transport catches it and throws `TransportFailures.interrupted(e, call)`, which restores the flag
+(SD-29). The `OkHttpTransport` KDoc says so. The managed builder keeps its native connect, read, write and call
 timeouts (user settings; the call timeout spans the body by OkHttp's contract). Import aliases resolve `okhttp3.Call`
 and `okhttp3.Authenticator`. *Rejected:* `okCall.timeout()` (cuts the body, M1); an SDK timer thread (SEAM-18);
 `okCall.enqueue` awaited interruptibly so a sync interrupt aborts at once (a second thread per sync call, and the
@@ -1060,9 +1065,10 @@ a caller interrupted in a backoff or in an interceptor's own wait also gets PIPE
 already aborted, whose own cancel sent that interrupt (cancelling a call its deadline aborted ended it with
 `InterruptedIOException`, CALL-6, §B.20). The check sits in the transport
 stage fast path 2 shares (SD-18), and fast path 1, with no call to cancel and no hook, makes it after its bare call (a
-flag read, no allocation): a native call that ignores interrupts, as OkHttp's does (SD-30), returns normally after the
-caller's interrupt, so PIPE-59 holds for every blocking transport, a third-party one included, only where every
-transport's return passes. `describe()` reports "transport non-blocking" when the transport class's
+flag read, no allocation): a native call that ignores interrupts, as OkHttp's does over HTTP/1.1 once connected
+(SD-30), returns normally after the caller's interrupt, so PIPE-59 holds for every blocking transport, a third-party
+one included, only where every transport's return passes. `describe()` reports "transport non-blocking" when the
+transport class's
 `executeAsync(Request, Call)` is declared by a class other than `HttpTransport` (`getMethod(…).declaringClass`,
 computed once at `build()`; `sdk-core.pro` keeps `HttpTransport`'s member names). *Rejected:* a new SPI flag (could
 disagree with what `executeAsync` returns); the interrupt check in each transport (a third-party transport that
@@ -1523,9 +1529,11 @@ re-sent on a 303 (#246; REDIR-5 amended to say so); raises `RedirectFollowed` (f
 trusted set, names of headers Redirect removed). Deciding input: `shouldRedirect = { true }`, `follow303` false, a
 POST answered 303 → the next hop is a body-less GET (`main` re-sends the POST and its body: a scratch test at
 `a204323` printed `second=POST body=true`). A relative `Location` is resolved by one internal function, which the
-paginator's PAGE-19 resolution also calls: `URL(base, ref)`, but by RFC 3986 §5.2.2 where that follows RFC 2396, so a
+paginator's PAGE-19 resolution also calls: `URL(base, ref)`, but by RFC 3986 §5.2.2 where the two differ, so a
 reference with no authority and an empty path keeps the base's path (a query-only one, the paginator's own special case
-at `a204323`) and any other has the dot segments of its resolved path removed (§5.2.4), which `URL(base, ref)` keeps
+at `a204323`), one starting with `////` keeps the empty authority RFC 3986 §3.2 reads in it, where `URL(base, ref)`
+reads a path on the base's host (`////h/p` → `https://<base host>////h/p`, JDK 8u514, 11.0.33, 17.0.21 and 21.0.13,
+probed), and any other has the dot segments of its resolved path removed (§5.2.4), which `URL(base, ref)` keeps
 in an absolute or network path and as a `..` above the root: of RFC 3986 §5.4's relative examples, `URL(base, ref)`
 misses `?y`, `/./g`, `/../g`, `../../../g` and `../../../../g`, and that rule none (JDK 8u514, 11.0.33, 17.0.21 and
 21.0.13, probed). `URI.resolve`, which the step calls at `a204323`, follows RFC 2396 there too: `Location: ?page=2` on
@@ -1539,8 +1547,8 @@ spellings identify one resource. REDIR-12 strips userinfo and follows, where RFC
 (SD-40) and sent credential-free when untrusted, so it gets what the same `Location` without userinfo gets; the
 `Redirect` KDoc states the departure. A target is unresolvable when `java.net.URI` rejects its text as resolved,
 userinfo still in it (a space, `|`, `^`, `\`; `::not a url::`), which `URL(base, ref)` takes, or when its `URL.host` is
-empty once its userinfo is removed (REDIR-12; SD-44 for a next link), such as `//` or `///h/p` resolved by `URL(base,
-ref)`: Redirect returns the 3xx (REDIR-18) and the paginator ends the stream (PAGE-19), as RFC 3986's grammar refuses
+empty once its userinfo is removed (REDIR-12; SD-44 for a next link), such as `//`, `///h/p` and `////h/p` as
+resolved: Redirect returns the 3xx (REDIR-18) and the paginator ends the stream (PAGE-19), as RFC 3986's grammar refuses
 the first and RFC 9110 §4.2.1 has a recipient reject the second. `a204323`'s Redirect returns the first unfollowed on
 both transports (`URI.resolve` refuses it), while its paginator, resolving PAGE-19's own `<not a url>` by `URL(base,
 ref)`, sent `/v1/not%20a%20url` through OkHttp and failed with `URISyntaxException` through the JDK transport (JDK
@@ -1548,7 +1556,9 @@ ref)`, sent `/v1/not%20a%20url` through OkHttp and failed with `URISyntaxExcepti
 outcome on every JDK. Sent as resolved, `///localhost:<port>/p` reached that port through OkHttp, a host its base
 did not name, and failed with `IllegalArgumentException` through the JDK transport; `//` on `/v1/items`, which
 `a204323`'s Redirect returns unfollowed (`URI.resolve` refuses it), went to host `v1` through OkHttp (JDK 11.0.33 and
-21.0.13, probed).
+21.0.13, probed). Redirect logs an unresolvable `Location` through `redactUrlValue` (OBS-16; REDIR-28 amended), where
+`a204323` logs it raw (`location.raw="/a b?api_key=<key>"`, JDK 11.0.33, probed), so a key a server echoes into an
+empty-host `Location`, which `a204323` followed and logged redacted, reaches no log.
 *Evidence:* #534; REDIR-29; RFC 9110 §15.4.4 (a 303 is followed by a retrieval request), §4.2.1, §4.2.4, §10.2.2; RFC
 3986 §5.2.2, §5.2.4, §5.4.
 
@@ -1966,13 +1976,12 @@ The credential leaks (M13, M15, M17's two, M19) are public issues (SD-94) and ta
 by the route the implementation plan's §1.3 records: fixed here, outcome 1; fixed on `main` first, none, as the pull
 request that fixed it closes it and this one carries its tests as regression tests
 (`closing-issues.md#closing-issue-fixed-upstream`). Under SD-94's alternative, a leak reported as a draft security
-advisory is no issue and takes none of these outcomes: a keyword cannot close an advisory, and a public text naming
-one before it is published discloses it. So no commit, title, body line or Test plan row then names one or quotes its
-input's `a204323` result before it is published, also where a public issue's proof names that input beside its own
-(#514's M13 and M15 targets, #515's URL with no authority); fixed on `main` first, it is published before this design
-reaches `main`, and this pull request resolves nothing of it; fixed here, it is published no later than this design
-reaches `main` (SD-96), which describes it, the closing block then lists it by identifier alone, and after merge the
-maintainer records the merge commit in it as the fix.
+advisory is no issue and takes none of these outcomes, as a keyword cannot close an advisory. The advisory can
+coordinate the fix in a temporary private fork and request a CVE identifier; it cannot keep the leak private, since
+this design describes each leak with its probe on its public branch, and on `main` from SD-96's merge, so the leak's
+reproduction is quoted as any closing issue's is. Fixed on `main` first, it is resolved by that fix and this pull
+request resolves nothing of it; fixed here, the closing block lists it by identifier, and after merge the maintainer
+records the merge commit in it as the fix and publishes it.
 
 Before the body lists an issue under outcome 1 or 2, the issue is read whole and each question it leaves open is
 carried to an open issue or the PR text (`closing-issues.md#closing-issue-read-whole`,
@@ -1990,10 +1999,11 @@ loops, #258's reader and #448's drain still behave as filed.
 **SD-93 — Title, body, Breaking.** Title `feat!: replace the step pipeline with plugins and one engine` (60 characters,
 67 with a three-digit ` (#N)` appended; re-measured at opening with the number it will get, which must stay ≤ 72).
 The body's Breaking section is derived mechanically from
-`git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^-[^-]'`, grouped by class and read by class, name and descriptor (a removed `synthetic` `$default` or `DefaultConstructorMarker` line is
-a lost stub too), each entry with what a caller writes instead; plus each `@Throws` added or dropped on a surviving
-member, which no dump records (`git diff origin/main...HEAD -- '*/src/main/*' | grep -E '^[-+][[:space:]]*@Throws'`),
-and every behaviour break of §8.3 (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md`).
+`git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^-[^-]'`, grouped by class and read by class, name and
+descriptor (a removed `synthetic` `$default` or `DefaultConstructorMarker` line is a lost stub too), each entry with
+what a caller writes instead; plus each `@Throws` added or dropped on a surviving member, which no dump records
+(`git diff origin/main...HEAD -- '*/src/main/*' | grep -E '^[-+][[:space:]]*@Throws'`), and every behaviour break of
+§8.3 (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md`).
 
 **SD-94 — Tracker re-search** right before S1, with the terms of §12 and `created:>=2026-12-16`; each new issue joins
 this design with a decision or is named outside it with the reason. The issues this design files before S1 are filed
@@ -2009,8 +2019,9 @@ the severity the probe shows), each with an issue-ledger row and SD-92's outcome
 private, since the repository and the branch carrying this design's probes are public, this design reaches `main`
 before S1 (SD-96), nothing is released, and private vulnerability reporting is off (the implementation plan, §1.3,
 gives each fact's command). **Needs maintainer confirmation**, as the channel for a security defect is the
-maintainer's to choose: the alternative is a draft security advisory per leak, which the re-search does not find and
-the issue ledger gives no row, resolved as SD-92 says.
+maintainer's to choose: the alternative is a draft security advisory per leak, which can coordinate the fix and a CVE
+identifier but cannot keep a leak's description or probe private, this design publishing both; the re-search does not
+find an advisory and the issue ledger gives it no row, resolved as SD-92 says.
 
 **SD-95 — "Companion spec"** in the approved design §11 and #548 means `docs/product-spec.md` §15 (instrumentation) and
 §18 (async adapters); no other file exists.
@@ -2540,9 +2551,10 @@ SD-26. PIPE-58: plugin code never runs on a transport's or the scheduler's threa
 caller chose runs it and in the unwind after the executor rejects a resumption (both SD-26). PIPE-59: an
 interrupted sync caller aborts the call and gets `InterruptedIOException` with its flag restored, after the engine has
 closed what it held; the interrupt is seen when the caller's thread next reaches code that reads it (its park, a wait,
-the JDK transport's `get()`), and inside a blocking call that ignores interrupts (OkHttp's `execute()`, SD-30) only
-when that call returns, where the engine checks the flag for every transport (SD-33), or a bound ends it, the call
-deadline then failing the call with `DeadlineExceededException` instead (SD-29's order), which PIPE-59's text states.
+the JDK transport's `get()`, OkHttp's connect), and inside a blocking call that ignores interrupts (OkHttp's
+`execute()` once connected, SD-30) only when that call returns, where the engine checks the flag for every transport
+(SD-33), or a bound ends it, the call deadline then failing the call with `DeadlineExceededException` instead (SD-29's
+order), which PIPE-59's text states.
 
 #### 6.2.3 Fast paths and allocation budget
 
@@ -3142,7 +3154,7 @@ public class HttpBearerAuthenticator @JvmOverloads constructor(
 
 | Plugin | Kind | Rules | Folded issues | Tests (replacing) |
 |---|---|---|---|---|
-| Redirect | slot, default on | SD-59, SD-42, SD-46; REDIR-1…28 kept, amended or deleted (REDIR-11, REDIR-25); REDIR-29/30/31 | #218 (async redirects), #245, #246, #282; moots #219 | `RedirectTest` table-driven, every row on both drivers: 301/302/303/307/308 × body absent/replayable/one-shot × method × same/cross origin × host name/IPv4/[IPv6] ± userinfo/port × target scheme (`http`, `https`, `file`, `ftp`, `jar`, `mailto`); `shouldRedirect = { true }`; `Location` missing, empty, relative, malformed, with characters `URI` rejects (`::not a url::`, `/a b`, `https://B\@A/`), and `//` and `///h/p` (an empty host; each of these returned unfollowed, SD-59); on `/v1/items?page=1`, `?page=2` → `/v1/items?page=2`, and `/v1/../v2`, `../../../x` and `//<host>/a/./b/../c` → `/v2`, `/x` and `/a/c`, handed to the transport (at the server on both transports: §10.3's REDIR-14 row), and an absolute one with a dot segment handed to the transport as written (SD-59; `a204323` sends `/v1/?page=2`); 300, 304 and 404 not followed; `maxHops` 0 and at N − 1, N and N + 1 hops; a loop A → B → A returned with its body open; a predicate that throws (the 3xx closed, #282); the `RedirectContext` a predicate receives; a counting predicate not called for a 404 or for a 302 without a usable `Location` (REDIR-21); SD-42's deciding input, an ATTEMPT hook prefixing `/v2`, `/x` answered `Location: y`, the second request recorded as `/v2/y` (TRUST-7, REDIR-14) (replaces `RedirectStepTest`, 1,346 lines) |
+| Redirect | slot, default on | SD-59, SD-42, SD-46; REDIR-1…28 kept, amended or deleted (REDIR-11, REDIR-25); REDIR-29/30/31 | #218 (async redirects), #245, #246, #282; moots #219 | `RedirectTest` table-driven, every row on both drivers: 301/302/303/307/308 × body absent/replayable/one-shot × method × same/cross origin × host name/IPv4/[IPv6] ± userinfo/port × target scheme (`http`, `https`, `file`, `ftp`, `jar`, `mailto`); `shouldRedirect = { true }`; `Location` missing, empty, relative, malformed, with characters `URI` rejects (`::not a url::`, `/a b`, `https://B\@A/`), and `//`, `///h/p` and `////h/p` (an empty host; each of these, `?api_key=SECRET` appended, returned unfollowed, its WARN record holding no `SECRET`, SD-59); on `/v1/items?page=1`, `?page=2` → `/v1/items?page=2`, and `/v1/../v2`, `../../../x` and `//<host>/a/./b/../c` → `/v2`, `/x` and `/a/c`, handed to the transport (at the server on both transports: §10.3's REDIR-14 row), and an absolute one with a dot segment handed to the transport as written (SD-59; `a204323` sends `/v1/?page=2`); 300, 304 and 404 not followed; `maxHops` 0 and at N − 1, N and N + 1 hops; a loop A → B → A returned with its body open; a predicate that throws (the 3xx closed, #282); the `RedirectContext` a predicate receives; a counting predicate not called for a 404 or for a 302 without a usable `Location` (REDIR-21); SD-42's deciding input, an ATTEMPT hook prefixing `/v2`, `/x` answered `Location: y`, the second request recorded as `/v2/y` (TRUST-7, REDIR-14) (replaces `RedirectStepTest`, 1,346 lines) |
 | Retry | slot, default on | SD-54, SD-55; RETRY-1…45 kept, amended or deleted (the recovery stack's and the async trampoline's); RETRY-46…50; XCUT-7 amended (the predicate, by default the status classifier, replaces the configured status set) | #405, #412, #266, #314, #283, #284, #249, #236, #248; moots #222, #223, #247, #238, #265, #316–#318, #487 | `RetryTest` table-driven, every row on both drivers with a `FixedClock` coupled to a `ManualScheduler`, over status × exception (each `Retryable` and `IOException` kind, a `SocketTimeoutException` on a thread that is and is not interrupted, the same instance every attempt) × body × method × header × hints × `maxWait` × deadline × scheduler presence; per-call `maxRetries` 0, null and above the plugin's; `maxRetries` at N − 1, N, N + 1 attempts; jitter bounds over 1,000 draws (`ThreadLocalRandom`, unseeded as at `a204323`: the bounds hold for every draw, and a plant widening the jitter to 0.3 stays inside ±0.2 for all 1,000 with probability (2/3)^1000); backoff at the `maxDelay` cap and past the shift limit; a `retryIf` and a `RetryDelay` that throw (SD-23); `ServerOverrideRetryPredicate`'s tokens; a retryable response whose `close()` throws; the scheduler rejecting the backoff; cancel during backoff (#247); `RetryAfterTest` (every form; 365-day ceiling incl. `X-RateLimit-Reset` with `Long.MAX_VALUE / 2` and `retry-after-ms: 9223372036855` (#266); negative, zero, empty, non-numeric and past-date values; RFC 850 and asctime dates, and RFC 850's `Sunday, 06-Nov-94 08:49:37 GMT` read as 1994, so past, and, under a `FixedClock` at 2026-12-16, a `-75` year read as 2075 and a `-77` one as 1977, either side of the 50-year limit) (replaces `RetryStepTest` 2,232, `DefaultAsyncRetryStepTest` 753, `RetryRecoveryTest` 827, `BackoffCalculatorTest`, `RetryAfterParserTest`, `RetrySettingsTest`, `RetryDefaultsReconciliationTest`) |
 | Auth | slot | SD-56, SD-57, SD-43; AUTH-1…38 kept, amended or deleted (AUTH-38); AUTH-39…45 | #228, #239, #244; moots #220, #294, #361 | `AuthTest`, every row on both drivers: selection deciding inputs, authenticator order, HTTPS × trust table (scheme in either case), challenge replay × body × origin (the 401 returned open when declined; a second 401 after the replay returned without another replay; `onChallenge` throwing closes the 401), challenges by `WWW-Authenticate` shape (none, only non-Bearer, Basic and Bearer on separate lines (#239), both in one line), a token credential returning an expired token or (from Java) `null`, the token windows (expiry, `refreshAhead`, the `refreshAhead / 10` pause) driven by the pipeline's `FixedClock` (SD-57), bearer cache concurrency (single flight under 32 threads released by a barrier, 10 runs; refresh-ahead; per-waiter deadline; failure not cached; the 65th key evicts the least recently used; two calls with equal scope lists share one fetch; a waiter cancelling its copy leaves the fetch running for the others; a detached fetch outliving its starter's deadline while another caller waits on it (one request at the endpoint), and cancelled once its last waiter leaves, the next caller starting a new one; SD-57's claim deciding input (the claiming waiter ends at 1 s, not 5 s, and the starter fetches anew); with no executor, a refresh ahead of expiry that fails leaves its caller the still-valid token; `WWW-Authenticate: Basic realm="Bearer"` evicting nothing and `bearer` in lower case evicting; a failing endpoint under 1,000 calls inside `refreshAhead` sees one ahead-refresh per `refreshAhead / 10`; a sync caller on the only thread of the pipeline's one-thread executor completes a cold fetch, SD-26's claim); each authenticator's `toString` and a `describe()` naming it free of a planted key, password and token; a `RequestHook` and a `ResponseHook` at both positions recording `call.options`, its `toString`, every attribute an SDK key defines and `call.toString()` find none of the planted values (SD-57: no SDK code stores a credential in a `Call` or its options) (replaces `AuthStepTest`, `BearerTokenAuthStepTest`, `AsyncBearerTokenAuthStepTest`) |
 | Logging | slot | SD-62–SD-64; OBS-17/18/20/34/36/37/42 amended; OBS-44/45/46; BODY-24…27 and BODY-29 amended, BODY-22, BODY-23 and BODY-28 deleted; BODY-38/41 | #448, #453, #341, #107, #108, #254, #257, #262, #312; moots #343 | `LoggingTest`, every row on both drivers: level × body kind (replayable, one-shot, file, unknown length, SSE, empty, binary, ISO-8859-1 and undeclared charsets) × read pattern (full, partial, none, error); an SSE response whose server withholds event 2, with `readAheadPreview` off and on: the caller receives event 1 first; with it on, an unknown-length body and one declared longer than the preview are not read before they are returned (OBS-37); a 503 Retry supersedes has its body line logged before its close (BODY-38); body length at `bodyPreviewMaxBytes` − 1, at it and + 1; redaction of an allow-listed secret header, a secret query value, a URL with userinfo (one `@` and two, #230) and the `Location` header's query, the exact redacted `url.full` asserted on both events and a non-default `allowedQueryParamNames` reaching the `Location` header (#484's acceptance); an allow-listed secret query parameter still redacted, also when registered as `api_key` and sent as `API_KEY` and `api%5Fkey` (SD-41's one comparison); SD-64's level deciding inputs (a chain attribute raising the level is ignored); SD-62's deciding input, the plugin at NONE and a call whose options set `Logging.LEVEL = HEADERS`: its headers are logged (OBS-45); at NONE with a recording tracer, no request or response line while the call and attempt spans start and end (OBS-34); a tracer that throws; spans with a recording fake tracer (each attempt span's SD-62 attributes; a 404 and a 503 ended as errors with the status as `error.type`, a 200 as a success, #262; a span ended on every exit, #312); `ObservedResponseBodyTest`: close once on every path, a zero read failing fast, and end of stream raced against a close from another thread by a `CyclicBarrier` (1,000 races per run, 10 runs), exactly one `http.response.body` line each (SD-63's once-guard), and a close returning while the reader is blocked in the delegate's read (#257: no lock held across it); the observer reporting the original's content length (BODY-29); with leak detection on, a body released by a read to its end, by a failed read and by a close mid-read leaving the detector's live set (OBS-42) (replaces `InstrumentationStepTest`, `AsyncInstrumentationStepTest`, `BodyPreviewTest`) |
@@ -3469,9 +3481,10 @@ The launcher, iterations and JVM flags are the settings §B.18's runs used. Cost
 on one launcher (a fork each), against 96.7 s with 3 × 1 s of warm-up and measurement (M20), so each SD-5 scenario adds
 about 1 s to a build, about 14 s for the table as it stands; a latency run (SD-6) costs about 6.5 s per scenario and
 runs only when asked for. `JMHTask` is not cacheable (§B.6), so every CI run pays the gate's run, against a `Build`
-step of 55–280 s, median 163 s, on the 73 green runs of `main` up to `a204323`
+step of 55–280 s, median 163 s, on the 73 of the 74 green runs of `main` up to `a204323` that list one
 (`gh api 'repos/dexpace/java-sdk/actions/runs?branch=main&status=success&per_page=100'` on 2026-12-16, then
-`gh api 'repos/dexpace/java-sdk/actions/runs/<id>/jobs'`, step `Build`) and its 10-minute limit (§11).
+`gh api 'repos/dexpace/java-sdk/actions/runs/<id>/jobs'`, step `Build`; `941cb74`'s run lists no steps) and its
+10-minute limit (§11).
 
 `import java.util.Properties` is required in the script (inside a build script `java.` resolves to the `java {}`
 extension). The benchmark sources are linted by ktlint; detekt does not reach a JMH source set (it reports `NO-SOURCE`),
@@ -3791,11 +3804,12 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | Async auth challenge replay | replayed a one-shot body (#220) | declined; 401 returned |
 | A 303 followed by a custom `shouldRedirect` with `follow303` false | re-sent with the original method and body (#246) | re-issued as a body-less GET |
 | A query-only relative `Location` (`?page=2` on `/v1/items`), and a relative `Location` or `rel="next"` link whose resolved path keeps a dot segment (`/v1/../v2`, `../../../x`, `//<host>/a/../b`) | the `Location`'s last path segment dropped (`/v1/?page=2`); the dot segments sent as written on the JDK transport | resolved by RFC 3986 §5.2.2: `/v1/items?page=2`, and `/v2`, `/x` and `/b` on both transports (SD-59) |
-| A `Location` resolving to an empty host (`///h/p`) | followed to the same origin as `/h/p` | the 3xx returned unfollowed (SD-59, REDIR-18) |
+| A `Location` or `rel="next"` link resolving to an empty host (`///h/p`; `//` as a next link) | Redirect followed it to the same origin as `/h/p`; the paginator sent it through OkHttp to the host its path names (`h`; `v1` for `//` on `/v1/items`), and failed with `IllegalArgumentException` through the JDK transport | the 3xx returned unfollowed (REDIR-18); the stream ends (PAGE-19) (SD-59) |
 | A `rel="next"` link `java.net.URI` rejects (`<not a url>`, PAGE-19's own input) | sent percent-encoded through OkHttp; `URISyntaxException` through the JDK transport | the stream ends (SD-59, PAGE-19) |
+| Redirect's WARN record of an unresolvable `Location` (`/a b?api_key=<key>`) | the value raw, the key included | the value through `redactUrlValue` (SD-59, REDIR-28) |
 | A 401 from an untrusted redirect target | the challenge hook ran (#244) | returned unchanged; no authenticator sees it |
-| A transport failure on an interrupted thread that is not an `InterruptedIOException` (`ClosedByInterruptException`) | retryable `IOException` (#297) | `InterruptedIOException`, never retried |
-| A pipeline's sync caller interrupted while a transport that ignores interrupts (OkHttp) waits for headers | the response returned once the headers arrived, the flag still set (OkHttp probed, SD-30; `OkHttpTransport.execute` reads the flag only on a failure) | the response closed and `InterruptedIOException` thrown when they arrive, the flag kept (SD-33); a direct `transport.execute(request)` still returns it, since the pipeline makes the check |
+| A transport failure on an interrupted thread: one that is not an `InterruptedIOException` (`ClosedByInterruptException`), OkHttp's `SocketTimeoutException`, and the `InterruptedException` OkHttp's connect throws | retryable `IOException` (#297) for the first two; the third escaped `execute`'s `@Throws(IOException)` as itself, the flag cleared | `InterruptedIOException` (the `SocketTimeoutException` itself), the flag set, never retried (SD-29, SD-30) |
+| A pipeline's sync caller interrupted while a transport that ignores interrupts (OkHttp over HTTP/1.1) waits for headers | the response returned once the headers arrived, the flag still set (OkHttp probed, SD-30; `OkHttpTransport.execute` reads the flag only on a failure) | the response closed and `InterruptedIOException` thrown when they arrive, the flag kept (SD-33); a direct `transport.execute(request)` still returns it, since the pipeline makes the check |
 | A retry predicate or delay provider that throws | sync: the predicate's exception wrapped in `IllegalStateException`; a throwing delay provider replaced by the default delay | propagates unchanged; the retryable response closed (SD-23) |
 | A runtime exception declaring `Retryable` with `isRetryable` true, thrown by a step, the transport or a nested pipeline (an `HttpException` from its `ThrowOnHttpError`) | retried by `RetryRecovery`, which reads `Retryable` on any throwable; never by the stage stack (#249) | propagates after one attempt (SD-23, XCUT-6); an `IOException` declaring `Retryable` is judged by its flag (SD-55) |
 | Negative `maxRetries` on the retry options | clamped to the default count | `Retry.Builder.build()` throws `IllegalArgumentException` (SD-54) |
@@ -3990,10 +4004,11 @@ shuts its server down before the transport is closed, and teardown's `close()` i
 | Headers at once, then 6 body bytes one per 600 ms; `timeout` 1 s | the body reads fully, no exception: the bound ends at headers (M1, M2) |
 | `attemptTimeout` 300 ms, `timeout` 30 s, headers held 10 s | `NetworkException` with `isRetryable`, not `DeadlineExceededException` |
 | `remaining() ≤ 0` before send (a `FixedClock` past the deadline) | `DeadlineExceededException`, server `requestCount == 0` |
-| A pipeline with Redirect; the server answers `/v1/items?page=1` with 302 `Location: ?page=2`, that with 302 `Location: /v1/../v2`, and that with 302 `Location: ../../x` | the server records `/v1/items?page=2`, then `/v2`, then `/x` (REDIR-14, SD-59; at `a204323` it recorded `/v1/?page=2`, and `/v1/../v2` and `/../../x` on the JDK transport) |
+| A pipeline with Redirect; the server answers `/v1/items?page=1` with 302 `Location: ?page=2`, that with 302 `Location: /v1/../v2`, and that with 302 `Location: ../../x` | the server records as the request target (`RecordedRequest.target`; its `url` removes dot segments itself) `/v1/items?page=2`, then `/v2`, then `/x` (REDIR-14, SD-59; at `a204323` it recorded `/v1/?page=2`, and `/v1/../v2` and `/../../x` on the JDK transport) |
 | `remaining()` positive at `checkBeforeSend` and zero when the watchdog is armed (a clock that reaches the deadline on its first read after `checkBeforeSend`); headers held 10 s | the call ends with `DeadlineExceededException` well before 10 s; the plant "arm the `AsyncTimeout` with `remaining()` unrounded" waits the full 10 s (Okio reads 0 as no timeout, SD-30) |
 | Cancel while awaiting headers (`execute` by `onAbort` from another thread, on OkHttp and on the JDK transport in `testOnJdk21`, where its `get()` then throws `CancellationException`, which SD-32 classifies; on JDK 11–15 the JDK hook cannot cancel an incomplete exchange, and `execute` ends on the interrupt the engine's cancel delivers with it, SD-27; and, separately, by interrupting its thread; `executeAsync` by `onAbort`); the server holds its headers 1 s, then streams a body larger than the socket buffers | `InterruptedIOException`, never `NetworkException`, the interrupt flag still set in the interrupt case; the abort is seen at the wire as the server's write failing with an `IOException` within the failsafe (OkHttp on any JDK; the JDK transport in `testOnJdk21`). On OkHttp an interrupt takes effect only when the held headers arrive, where the engine closes the response (SD-30, SD-33). On JDK 11 the exchange runs on, the late response arrives and the transport closes it, seen the same way; without that close the server's write blocks once the buffers fill and never fails, so the row fails at the failsafe |
 | Interrupt during a `FileRequestBody` upload | `InterruptedIOException`, flag kept, one attempt (#297) |
+| A thread interrupted before `execute`, with no pooled connection (OkHttp's connect throws `InterruptedException`, SD-30) | `InterruptedIOException`, the flag set |
 | 302 from the server | returned as is, `requestCount == 1` (managed and BYO) |
 | Connection closed by the server after reading the request, before any response byte, on a connection a first request (answered 200) left pooled | OkHttp: a GET and a POST each reach the server once (the derived client's `retryOnConnectionFailure(false)`; with it on, `RetryAndFollowUpInterceptor.recover` re-sends a request whose body is not one-shot after a failure that is not an `InterruptedIOException`, so the plant "leave it on" makes two). The pooled connection is what makes the plant show: OkHttp 5.0.0 re-sends only over a reused connection, so on a fresh one each request reached the server once with the setting on or off, and on a pooled one twice with it on (answered 200) and once with it off (probed at `a204323`, §B.19). JDK: a POST reaches the server once and a GET twice, because `java.net.http` re-sends an idempotent request once in this case and no client setting turns it off (§B.10); the row pins both counts, so a change in the JDK shows |
 | JDK BYO client with redirects | `create()` throws `IllegalArgumentException` |
@@ -4174,6 +4189,7 @@ scheduled detectors run ≥ 10 times.
 | A relative `Location` resolves against Redirect's own input (SD-42, REDIR-14) | resolve it against the URL the transport was sent | `RedirectTest` SD-42 deciding-input row: the second request reaches the server as `/v2/v2/y` |
 | A relative `Location` resolves by RFC 3986 where `URL(base, ref)` follows RFC 2396 (SD-59) | resolve it with `URL(base, ref)` alone; separately, resolve the paginator's link as `a204323` does (its query-only case, else `URL(base, ref)`); separately, remove dot segments from an absolute path only | `RedirectTest`'s `?page=2` row: `/v1/?page=2`; its `/v1/../v2` row: `/v1/../v2` handed to the transport (first plant); the paginator's dot-segment row (§6.10): `/v1/../v2?page=2` (second); `RedirectTest`'s `../../../x` and `//<host>/a/./b/../c` rows: `/../../x` and `/a/./b/../c` (third) |
 | A target `java.net.URI` rejects is unresolvable (SD-59) | accept every target `URL(base, ref)` takes, in Redirect and the paginator in turn | `RedirectTest`'s `::not a url::` row: followed (first plant); the paginator's `<not a url>` row (§6.10): a page sent (second) |
+| Redirect logs an unresolvable `Location` redacted (SD-59, REDIR-28) | log the value raw, as `a204323` does | `RedirectTest`'s `/a b` and `///h/p` rows: the WARN record holds `SECRET` |
 | Paginator anchor | anchor = each page's own origin | §10.5 #268 row |
 | Paginator drops the built-in secret headers itself | rely on the anchor alone | §10.5 paginator-over-a-lambda-`Sender` row |
 | The paginator strips userinfo and judges origins through SD-40's and SD-41's functions | read the next page's userinfo from `URL.userInfo`; separately, compare its origin by `URL.host` | §10.5 paginator-over-a-lambda-`Sender` row: the two-`@` link's password reaches B (first plant); the `é@` link's request carries `Authorization` (second) |
@@ -4205,6 +4221,7 @@ scheduled detectors run ≥ 10 times.
 | Auth judges trust through SD-40's one function (SD-43) | in Auth alone, compare hosts with `equals(ignoreCase = true)` (the secret check, left correct, still strips what a built-in authenticator stamps, so only the authenticator's call shows the plant) | §10.5 lookalike targets: an authenticator member is called |
 | Retry-safety, method arm / replayable arm / header arm | drop each arm in turn | `RetryTest` deciding inputs of SD-55 |
 | Flags before classification | classify by type only | contract "cancel while awaiting headers" on OkHttp (M4 shape) |
+| OkHttp's connect `InterruptedException` is classified (SD-30) | catch only `IOException` around `okCall.execute()` | contract interrupted-before-`execute` row on OkHttp: the raw `InterruptedException`, the flag clear |
 | Leaf resumes once | remove the CAS | completion vs cancel race test: each run is 1,000 races aligned by a `CyclicBarrier`, asserting every `Response` closed exactly once or delivered unclosed; killed in each of 10 runs |
 | Dispatch rule | resume inline on the completing thread | dispatch thread-name test, pool and virtual-thread rows (a direct executor runs a resumption where it is handed over, SD-26) |
 | Close before backoff | close after the wait | `RetryTest` async row: when `ManualScheduler` receives the backoff task, the 503's close-counting body is already closed |
@@ -4651,7 +4668,7 @@ offered, with the reason.
 | A 303 followed by a custom predicate re-sends a POST body (#246, REDIR-5) | SD-59 |
 | A non-replayable body on a method-preserving redirect: return the 3xx (PIPE-40) or fail (REDIR-6) | SD-59, PIPE-54 |
 | The base a relative `Location` resolves against once hops are built from Redirect's input (REDIR-14) | SD-42 |
-| A query-only `Location` resolved by RFC 2396 to another resource, and dot segments kept in an absolute or network path or above the root, by `URI.resolve` (REDIR-14); a next link RFC 3986 refuses (`<not a url>`) sent by OkHttp and failing on the JDK transport, by `URL(base, ref)` (PAGE-19); a `Location`'s userinfo stripped and followed, against RFC 9110 §4.2.4's SHOULD (REDIR-12) | SD-59 (the userinfo departure kept, stated in the `Redirect` KDoc) |
+| A query-only `Location` resolved by RFC 2396 to another resource, and dot segments kept in an absolute or network path or above the root, by `URI.resolve` (REDIR-14); a next link RFC 3986 refuses (`<not a url>`) sent by OkHttp and failing on the JDK transport, by `URL(base, ref)` (PAGE-19); a link to an empty host (`///h/p`) followed (REDIR-18, PAGE-19); a `Location`'s userinfo stripped and followed, against RFC 9110 §4.2.4's SHOULD (REDIR-12) | SD-59 (the userinfo departure kept, stated in the `Redirect` KDoc) |
 | JDK `execute` over `client.send` cannot reach a late response on JDK 11–15 (#243's sync half) | SD-32, M3 |
 | A response the engine produced after an external completion of the future (ASYNC-5) | SD-27 |
 | `FailureHook`s replacing a cancellation's `InterruptedIOException` | SD-22 |
@@ -4678,7 +4695,7 @@ offered, with the reason.
 | A leaf's timer armed after its completion callback; cancelled timers pinning calls in a default-policy scheduler | SD-25 |
 | An executor rejecting a resumption: the delivered response and held ones leaked, the coroutine never unwound | SD-26 |
 | A sync park interrupted by another source's cancel, leaving or losing the caller's interrupt flag | SD-26, SD-27 |
-| A sync caller's interrupt reaching nothing inside OkHttp's `execute()`, or any transport's that ignores interrupts, whose response came back with the flag set | SD-30, SD-33, §6.2.2 (PIPE-59) |
+| A sync caller's interrupt reaching nothing inside OkHttp's `execute()`, or any transport's that ignores interrupts, whose response came back with the flag set; OkHttp's connect ending `execute()` with a raw `InterruptedException`, the flag cleared | SD-30, SD-33, §6.2.2 (PIPE-59) |
 | `sendAwait` and `sendMono` dropping, unclosed, a response whose delivery a cancellation raced (#271) | SD-80, SD-82 |
 | A sync caller or token waiter parked on a fork or fetch queued behind its own thread on a bounded executor | SD-26, SD-51, SD-57 |
 | `onAbort` registered after the abort, run under the call lock, never dropped, or fired on a delivered response | SD-27 |

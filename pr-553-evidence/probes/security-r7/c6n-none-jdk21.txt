@@ -1,0 +1,29 @@
+ws-as-http=false
+java 21.0.13.1
+plant=none                         sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2043 multiAtHost=0  a=0 b=0 c=0 d=0 value=0
+a204323 UrlRedactor: redact rows=1593 leaking=1544; redactUrlValue leaking=1883
+     redact 
+     redact .
+     redact ..
+     redact ..//evil.example/p
+     redact ./..//evil.example/p
+     redact /
+     redact /%2e%2e//evil.example/p
+     redact /..//evil.example/p
+     redact /..\evil.example/p
+     redact /.//evil.example/p
+     redact //
+     redact ////evil.example/p
+     redact ///evil.example/p
+     redact ///p
+     redact ///u:S3CR3TU@[::1]/p
+     redact ///u:S3CR3TU@[fe80::1%25eth0]:8443/p
+     redact ///u:S3CR3TU@api.example/p
+     redact ///u:S3CR3TU@api.example:8443/p
+     redact ///u:S3CR3TU@strasse.kiosk.example/p
+     redact //127.0.0.1/p
+     redact //:443/p
+     redact //:80/p
+     redact //API.EXAMPLE/p
+     redact //API.EXAMPLE:8443/p
+     redact //STRASSE.KIOSK.EXAMPLE/p
