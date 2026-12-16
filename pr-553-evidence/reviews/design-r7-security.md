@@ -21,8 +21,8 @@ XCUT-19, OBS-16/17, CALL-4/6/7/14, TRUST-8, AUTH-42, contradictions §4.1; plan 
   `///h/p` + 40 extras, against 8 roots, with and without a secret-bearing suffix: 27,408 rows per JDK. Each followed hop
   judged by SD-40's origin and compared with OkHttp (`Request.Builder().url(toExternalForm())`) and the JDK transport
   (`URI`, host required). Result on every JDK: **(a) trusted but a transport connects elsewhere = 0; userinfo either
-  transport reads on the wire = 0**. Verdicts (JDK 8): 8,292 trusted, 5,104 untrusted, 1,224 empty-host, 8,060 `URI`,
-  4,688 `URL` refused; JDK 21 moves 2,720 rows from `URI`- to `URL`-refused (`https://B\@A/` gets one outcome, as SD-59
+  transport reads on the wire = 0**. Verdicts (JDK 8, before F1's fix): 8,292 trusted, 5,104 untrusted, 1,264 empty-host, 8,060
+  `URI`, 4,688 `URL` refused; JDK 21 moves 2,720 rows from `URI`- to `URL`-refused (`https://B\@A/` gets one outcome, as SD-59
   says). §5.4: the function misses only `g:h` (unknown scheme, `URL` throws, not followed); `URL(base, ref)` misses
   exactly the five relative examples SD-59 names (plus the absolute `g:h`, `http:g`) — the design's claim holds on all
   four JDKs. Every malformed spelling is refused by both callers; unrefused, OkHttp would have sent `::not a url::`,
@@ -73,8 +73,8 @@ function and refusal, `ebe17d1`, `f6f8aa0`). SD-40, SD-41, SD-44, SD-45, SD-46, 
   host>////h/p` with the call's credentials (a consumer whose server answers such a `Location` gets a followed redirect
   the requirement refuses; no credential leaves the origin). Added (narrowly): the function gives such a reference RFC
   3986's empty authority; the refusal's examples and `RedirectTest`'s inputs gain `////h/p`; "where that follows RFC
-  2396" became "where the two differ" (Java's UNC rule is neither RFC). Fix probed (`-Dfix4=true`): `////h/p`,
-  `/////h/p` refused, every other count unchanged.
+  2396" became "where the two differ" (Java's UNC rule is neither RFC). Fix probed (`-Dfix4=true`, JDK 8): 256 trusted
+  rows, all four-slash, become empty-host refusals; a, userinfo-on-wire and §5.4 unchanged.
 - **issue F2 — spec ledger REDIR-28 (`0b54a2c`), widened by SD-59's refusals (`f6f8aa0`, `ebe17d1`).** REDIR-28 as
   amended kept "the malformed-Location record logs the raw Location string", which XCUT-19 (b) and OBS-16 (MUST) forbid
   for a query value, and its reason ("cannot be redacted") is false: `redactUrlValue` redacts unparseable values (probed).
