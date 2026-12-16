@@ -1376,9 +1376,9 @@ line is content and a pending event with any field seen is dispatched (the WHATW
 with NUL ignored, `retry` digits only) are unchanged. The partial line is a `java.io.ByteArrayOutputStream`, as #424
 proposes, filled by bulk `write(bytes, offset, length)` calls (a chunk's unfinished tail, then the head that completes
 it) and decoded with `toString("UTF-8")` (the `Charset` overload is JDK 10+); a line that starts and ends inside one
-chunk is decoded from the chunk without a copy. It replaces the 32-line `ByteArrayBuilder`, whose KDoc's reason, "the
-synchronization overhead of `java.io.ByteArrayOutputStream`", was paid per byte by today's reader and is paid per chunk
-here; the stream's monitor is never held across a park, so nothing pins (§10.2).
+chunk is decoded from the chunk without a copy. It replaces the hand-written `ByteArrayBuilder`, whose KDoc's reason,
+"the synchronization overhead of `java.io.ByteArrayOutputStream`", was paid per byte by today's reader and is paid per
+chunk here; the stream's monitor is never held across a park, so nothing pins (§10.2).
 `ServerSentEventReader.next()` polls and reads one chunk from its source only when no complete event is queued.
 `SseStream`, `Flow` and `Flux` are built on the reader. Closing from another thread (#260): `SseStream.close()`, a
 `Flow` collection's cancellation and a `Flux` dispose can arrive while the reading thread is inside a read of the body's
