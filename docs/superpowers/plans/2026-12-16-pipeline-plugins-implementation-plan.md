@@ -226,9 +226,11 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
   `python3 -c 'import sys; print(len(sys.argv[1]))' "<subject>"` (characters, not bytes); the longest is 69. A
   subject the squash replaces is measured without ` (#N)` (`subjects.py`), and the branch's first push carries more
   than one commit, so no commit lands under its own subject.
-- A commit that moves or deletes a file a skill names in a code span updates that span in the same commit (P2 covers
-  it), and so spans the skills and a module and takes no scope: a span naming the file as it is now takes the new path,
-  or once the file is gone its successor; one naming it at a pinned revision ("At `941cb74`, in …") becomes
+- A commit that moves or deletes a file a skill names in a code span, or removes or renames a name a skill pins in a
+  file (`` `classifyExecuteFailure` in `…/OkHttpTransport.kt` ``, which the lint holds to that file: renamed at
+  `a204323`, it exits 1 on `` `classifyExecuteFailure` is not in … ``), updates that span in the same commit (P2 covers
+  it), and so spans the skills and a module and takes no scope: a span naming the file or name as it is now takes the
+  new path or name, or once it is gone its successor; one naming it at a pinned revision ("At `941cb74`, in …") becomes
   a command span, which the lint does not hold to the tree (`git show 941cb74:<path>`), so the rule's evidence stays.
   Without it the skills lint, which the push checklist runs on every push, fails from S2 on: at `a204323`,
   `git mv` of `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Futures.kt` (S2) or of `http/pipeline/steps` (S3)
@@ -897,12 +899,12 @@ removal (§5); the gate passes on every scenario (SD-9 runs "after S9" too); S9'
    with `./gradlew build` on the merge and the plants the merge can affect re-run; record the new base in the pull
    request body.
 4. **A new issue in the family.** The §1.7 loop runs before each slice from S4 on. A new issue joins the design with a
-   decision (stop rule 1's route) when its fix changes this pull request's mechanism; otherwise it is named outside
-   with the reason (large-changes.md#found-issue-goes-to-its-mechanism). A defect the build finds outside its task
-   is filed by `CLAUDE.md`'s "Filing issues", or, when it is a credential leak, reported by §1.3's chosen channel,
-   and named in the slice's review report with its number. Once the whole-pull-request review of §5 has run its second
-   round, an issue joins only if its fix changes the pull request's own mechanism
-   (commits-and-prs.md#scope-settled-by-the-second-round).
+   decision (stop rule 1's route) only when its fix changes this pull request's mechanism, which
+   commits-and-prs.md#scope-settled-by-the-second-round holds from S1's second round, the pull request's second;
+   otherwise it is named outside with the reason (large-changes.md#found-issue-goes-to-its-mechanism). A defect the
+   build finds outside its task, a skill's flaw included (`skills: <statement>`, `CLAUDE.md`'s "Skills"), is filed by
+   `CLAUDE.md`'s "Filing issues", or, when it is a credential leak, reported by §1.3's chosen channel, and named in
+   the slice's review report with its number.
 
 ---
 
@@ -968,15 +970,17 @@ In order, on the final head, after S10's review:
    symbol, #225, #317 (recording SD-26's rule it asks to reverse),
    #343, #356 and #360 (if SD-60 was confirmed), #361, #371 and #488. A refused confirmation adds the comments issue
    ledger §15 names (#467, #468). Each closes with `state_reason` `completed` for a **Comment** row and `not_planned`
-   for a **Not planned** one (§2.4's REST forms). Under §1.3's route B, the maintainer records the merge commit in
-   each advisory the pull request fixed as its fix (SD-92).
+   for a **Not planned** one (§2.4's REST forms). Each issue a `Closes` line names then reads `closed`
+   (`gh api repos/dexpace/java-sdk/issues/<N> --jq .state`); one still open, which only GitHub's linked set could have
+   shown before merge (§2.4), is closed by a comment naming the merge commit. Under §1.3's route B, the maintainer
+   records the merge commit in each advisory the pull request fixed as its fix (SD-92).
 2. **Tracking issues**, bodies edited in place from their live copies
    (large-changes.md#tracking-issue-state-in-its-body, commits-and-prs.md#edit-body-from-live-copy):
    #524 records the redesign as landed and stays open for #547's publication (after #457); #552 records what closed
    and stays open for #453, #455, #464 and #470 (and #460 if SD-60 was refused). Each lesson the build taught goes to
    the skills first (`java-sdk-curating-skills`, recorded-lessons.md#recorded-lesson-goes-to-the-skills).
-3. **Remainders** the build found and did not file are filed, each with its probe; each flaw a skill showed during the
-   build is filed as `skills: <statement>` (`CLAUDE.md`, "Skills"). A lesson's skill edit needs its own authorisation
+3. **Remainders** the build found and did not file are filed, each with its probe (§4's fourth rule files them as
+   found). A lesson's skill edit needs its own authorisation
    (§1.2's rule), as an issue or the maintainer's message.
 
 ---
