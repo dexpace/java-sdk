@@ -826,9 +826,12 @@ registration that finds a marker runs its hook at once. So each hook runs at mos
 registration racing the abort, where a list allocated on the first hook beside an aborted flag left the hook unrun in 30
 to 42 of 100,000 such races per JDK (§B.12). A leaf that loses to the attempt deadline fires that attempt's hooks before
 it hands its resumption to the driver, so an attempt abort never reaches the next attempt's hooks. The internal
-registrations that carry a cancellation to bound side calls and forks are removed when those end, so a long call making
-many side requests keeps none. An external completion of the returned future aborts the call when it takes effect before
-the engine has completed the future: `cancel(true)`, `cancel(false)`, `complete`, `completeExceptionally`, `obtrude*`,
+registrations that carry a cancellation to bound side calls and forks live in the region table, under its lock (the
+first of them creates it), and are removed when those end, so a long call making many side requests keeps none; one is
+added only while the call is neither cancelled nor ended, checked under that lock, and otherwise the side call is
+cancelled before it sends (`fork` throws, SD-51), so a side call or fork started as its parent is cancelled, or as its
+owner returns, is never missed by the cascade. An external completion of the returned future aborts the call when it
+takes effect before the engine has completed the future: `cancel(true)`, `cancel(false)`, `complete`, `completeExceptionally`, `obtrude*`,
 `orTimeout`. The engine delivers its result with one `complete`; when that loses to an external completion, the engine
 closes the response it could not deliver (ASYNC-5 kept: whoever loses the race closes). Once the engine has delivered
 its result or failed, `Call.cancel` does nothing: cancelling, completing or `obtrude*` on a delivered future, or a
@@ -2336,7 +2339,8 @@ and 168 B once the `Call` holds every field §5.2 names and the transport regist
    updated through an `AtomicIntegerFieldUpdater`, its deadlines as `long` nanoseconds, the trust root's `URL`, the
    thread in its blocking region in one field, its suspended leaf in another, and the current attempt's `onAbort` hooks
    in a third, which holds a first hook itself (SD-25 (6), SD-27); it allocates a region table, with its lock, only on
-   a cancel or when a second thread enters a region, and an array only for an attempt's second hook. No other per-call
+   a cancel, a fork, a bound side call (`call.send`) or a second thread entering a region, and an array only for an
+   attempt's second hook. No other per-call
    lock, registry, origin string or set exists (SD-27, SD-40).
    The coroutine starts from a static function reference with the `Call` as its receiver, never from a capturing
    lambda.
@@ -2943,7 +2947,10 @@ public fun interface EventHandler<T : Any> { public fun handle(payload: T, callI
 public fun interface Subscription : AutoCloseable { override fun close() }
 ```
 
-Only `RetryScheduled` among the payload classes was compiled; the others follow its shape with SD-70's fields.
+Every payload class was compiled and each getter read from a Java 8 `EventHandler` (§B.1's third run). `CallPhase`:
+`QUEUED` before the engine first runs an async call; `HANDLER` in a hook, interceptor, authenticator or slot's own
+code; `TRANSPORT` awaiting a transport's headers; `WAIT` in a backoff, `call.sleep`, `call.await`, `call.awaitUntil` or
+an awaited fork. `status` is an `Int?` (Java `Integer`), absent when no response arrived.
 
 **Behaviour.** SD-69–SD-73. EVT-1…14 (EVT-10, async delivery, stays MAY and unimplemented; EVT-14: a throwing raw sink
 is caught and logged), OBS-28/29/30/31/32/33 amended (metrics and the HTTP-tracer vocabulary leave core), XCUT-20
@@ -4311,24 +4318,24 @@ caller's `fold({ return null }) { … }` ("'return' is prohibited here"); a `rea
 `(HttpClient, Duration, DroppedHeaderLogging)` arities, adds a four-argument one and changes `create$default`'s
 descriptor, and javac binds Java's `create(client, Duration.ofSeconds(1))` to the `responseTimeout` arity.
 
-A third run, in the same project against the `a204323` jar with the classes SD-101 and SD-102 replace removed, added
-the shapes §6.18 lists, the kit's surface of §6.15 (against stand-ins for `sdk-core`'s test fixtures, with
-junit-jupiter 5.10.2 and mockwebserver3 5.0.0), `sdk-instrumentation-otel` against opentelemetry-api 1.69.0, the names
-SD-47 and SD-80 decide (`CapturedContext.restore()`, `serverSentEvents`), typed `RetryContext`/`RedirectContext`
-properties, `HttpLogLevel.fromConfiguration` in `plugins`, and a second JDK 8 Java class (`javac -Xlint:all`) calling
-every member of every §6 block the first one did not, subclassing both contracts and implementing `Span` and `Tracer`
-with only their abstract members. Every module compiles clean, every class file is major version 52 (the
-opentelemetry-api and mockwebserver3 jars' too), and the Java classes compile with only the unused-resource lint
-warnings of their try-with-resources probes. Kotlin callers convert lambdas to both `fold`s; `fold` written with
-`Function<T, R>` instead of `Function<in T, out R>` fails "type parameter 'T' is declared as 'out' but occurs in
-'invariant' position"; Java's `ServerSentEvents.readServerSentEvents(source)` fails "cannot find symbol" while the
-dump keeps the line as `public static final synthetic fun`; a Kotlin file importing both adapters' `serverSentEvents`
-compiles with one import aliased; `val n: Int = call.context.restore().use { 42 }` compiles. A probe module on
-toolchain 8 with a `testImplementation` dependency on a module on toolchain 11 fails dependency resolution
+A third run, in the same project against the `a204323` jar with the classes SD-101 and SD-102 replace removed, added the
+shapes §6.18 lists, the kit's surface of §6.15 (against stand-ins for `sdk-core`'s test fixtures, with junit-jupiter
+5.10.2 and mockwebserver3 5.0.0), `sdk-instrumentation-otel` against opentelemetry-api 1.69.0, the names SD-47 and SD-80
+decide (`CapturedContext.restore()`, `serverSentEvents`), typed `RetryContext`/`RedirectContext` properties, every SD-70
+payload class with `CallPhase`, `HttpLogLevel.fromConfiguration` in `plugins`, and a second JDK 8 Java class
+(`javac -Xlint:all`) calling every member of every §6 block the first one did not, subclassing both contracts and
+implementing `Span` and `Tracer` with only their abstract members. Every module compiles clean, every class file is
+major version 52 (the opentelemetry-api and mockwebserver3 jars' too), and the Java classes compile with only the
+unused-resource lint warnings of their try-with-resources probes. Kotlin callers convert lambdas to both `fold`s; `fold`
+written with `Function<T, R>` instead of `Function<in T, out R>` fails "type parameter 'T' is declared as 'out' but
+occurs in 'invariant' position"; Java's `ServerSentEvents.readServerSentEvents(source)` fails "cannot find symbol" while
+the dump keeps the line as `public static final synthetic fun`; a Kotlin file importing both adapters'
+`serverSentEvents` compiles with one import aliased; `val n: Int = call.context.restore().use { 42 }` compiles. A probe
+module on toolchain 8 with a `testImplementation` dependency on a module on toolchain 11 fails dependency resolution
 ("Dependency resolution is looking for a library compatible with JVM runtime version 8, but 'project :m11' is only
 compatible with JVM runtime version 11 or newer"), which places SD-76's and §10.2's subclasses; and
-binary-compatibility-validator 0.16.3 fails configuring the root project while `ignoredProjects` names a project not
-yet included ("Cannot find excluded project kit in all projects", SD-4). At `a204323`, `HttpRetryOptions` with
+binary-compatibility-validator 0.16.3 fails configuring the root project while `ignoredProjects` names a project not yet
+included ("Cannot find excluded project kit in all projects", SD-4). At `a204323`, `HttpRetryOptions` with
 `fixedDelay(-5 ms)` under `DefaultRetryStep` and a transport answering 503 then 200 returned the 200 after two sends,
 while `baseDelay(-5 ms)` and `maxDelay(-5 ms)` threw `IllegalArgumentException` ("initialDelay must be non-negative",
 "maxDelay must be non-negative") from `RetrySettings` (SD-54, §8.3).
