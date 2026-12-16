@@ -630,9 +630,9 @@ in resolved order, then one stage descriptor per configured slot, the secret che
 tail-calls `proceedFrom(stage, request)` at the first stage with work after its downstream returns (a slot active for
 the call, a position with `onResponse`/`onFailure` hooks or interceptors), which runs that stage and calls `descend`
 for `stage + 1`; a slot loops inside its own stage; absent slots have no stage. So a call allocates one continuation
-for its shell and one per stage with work on the way back, none for the rest (§6.2.3; a continuation per stage put a
-one-hook call at 896 B against the budget's 160 B, M14). A position
-with interceptors calls them as plain blocking calls; `Chain.proceed` drives the rest of the position (its hooks and
+for its shell and one per stage with work on the way back, none for the rest (§6.2.3; a continuation per stage and a
+capturing start lambda added 256 B to a one-hook call over the budget's 160 B, M14). A position with interceptors calls
+them as plain blocking calls; `Chain.proceed` drives the rest of the position (its hooks and
 everything downstream) as a nested coroutine on the interceptor's thread through a `SyncDriver`, so an interceptor holds
 its thread for the downstream duration. *Evidence:* approved design §7.1 layout, §7.2.
 
@@ -1930,7 +1930,8 @@ one hook allocated 896 B against today's 48 B, 480 B of it in per-call objects; 
 | An interceptor | a `Chain` per invocation (and per `Chain.with`); per `proceed`, a nested driver and the downstream's frames |
 | Call options and pipeline defaults both non-empty | one merged `RequestOptions`, and one attribute map when both carry attributes (SD-16) |
 | A redirect happens | the visited set and URL strings, then the hop's request |
-| A retry happens | the backoff computation's `Duration`, the suppressed-trail list on failures |
+| A retry happens | its `RetryContext`, the backoff computation's `Duration`, the suppressed-trail list on failures |
+| `Retry` with a user `retryIf` or `delay` | one `RetryContext` per attempt (with the defaults, a final response or failure is judged from the call's flags, the status and the exception, building none: approved design §10.2 rule 5) |
 | Async call | `CallFuture`, one task per resumption after the first, the captured context unless every propagator captured nothing |
 | A non-blocking transport's stage not yet complete | its `whenComplete` callback (an already-complete stage returns at once: gate `transportDone`) |
 | Event observed | its payload |
@@ -3192,7 +3193,7 @@ unless a guard rule keeps it).
 
 | Risk | Mitigation | Measurable trigger and fallback |
 |---|---|---|
-| Engine allocations exceed the margin (a one-hook call has 112 B of headroom in the budget's prototype, M14) | §6.2.3's budget: frames only for stages with work on the way back, no per-call helper objects; fast paths 1 and 2; the gate measures the engine from S4 (SD-5) | `verifyAllocations` fails a scenario after the slice that ports it → the excess attributed by class, then SD-9's state machine or a fix at the allocating site |
+| Engine allocations exceed the margin (the budget's prototype leaves a one-hook call 48 B under it, M14) | §6.2.3's budget: frames only for stages with work on the way back, no per-call helper objects; fast paths 1 and 2; the gate measures the engine from S4 (SD-5) | `verifyAllocations` fails a scenario after the slice that ports it → the excess attributed by class, then SD-9's state machine or a fix at the allocating site |
 | Gate disagrees between local JDKs and CI's | one launcher, escape analysis off, so JIT differences do not reach the count (M14); recorded from CI if it differs | a CI measurement differs from the committed baseline by > 1 B on unmodified code → re-record from CI's printed values in S1 |
 | CI time grows past the step's 10-minute limit | one launcher; 3 × 1 s iterations; about 6.5 s per scenario against a 71–280 s `Build` step at base (§6.17) | the `build` step exceeds 8 min on two consecutive runs → 2 × 1 s iterations |
 | Interrupt delivered to a pooled thread after the call (ASYNC-4) | the handshake of SD-27 | the poisoning test fails in any of its 10 runs, deterministic or race variant (§6.2) |
