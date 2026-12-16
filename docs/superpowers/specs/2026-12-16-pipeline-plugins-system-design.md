@@ -686,11 +686,15 @@ deadline never leaves the caller's flag set. Before parking or blocking on a sta
 thread of a saturated or one-thread executor never waits for a task queued behind itself.
 `AsyncDriver`: hands each resumption to the call's executor with the call's context restored for the segment. If the
 executor rejects a resumption, the coroutine still unwinds: the driver closes the `Response` the resumption carried, if
-any, and runs the resumption as a cancellation (cause: the `RejectedExecutionException`) on the rejecting thread, so
-the responses the call holds are closed and its `FailureHook`s and `CallFinished` run; the future completes
-exceptionally with the `RejectedExecutionException`. Abandoning the suspended coroutine instead would leak the delivered
-response and every response the call holds. A scheduler rejecting a backoff task is handled the same way; these
-rejection unwinds run engine and plugin code on a transport's or the scheduler's thread. Outside them, plugin code runs
+any, cancels the call (`Call.cancel`, so `isCancelled` is true), and runs the resumption as that cancellation (cause:
+the `RejectedExecutionException`) on the rejecting thread, so the responses the call holds are closed, no slot re-sends
+or waits, and its `FailureHook`s and `CallFinished` run; the future completes exceptionally with the
+`RejectedExecutionException`. Abandoning the suspended coroutine instead would leak the delivered response and every
+response the call holds; resuming with the exception on a call not marked cancelled would let Retry re-send on the
+rejecting thread, since SD-55 reads an `InterruptedIOException` on a thread that is not interrupted as a timeout. A
+scheduler rejecting a backoff task is handled the same way; these rejection unwinds run engine and plugin code on a
+transport's or the scheduler's thread, or inside the `cancel` call whose resumption the executor rejected. Outside them,
+plugin code runs
 only on the caller's thread (sync), the executor's threads (async), or an interceptor's thread (nested), never on a
 transport's or the scheduler's thread. One executor narrows that too: a direct
 executor (`Runnable::run`) runs each task on the thread that hands it over, so with it a resumption runs on the
@@ -1186,20 +1190,33 @@ refresh and uses the still-valid token; after a refresh ahead of expiry fails, n
 call, while a caller with no valid token always joins or starts a fetch; fetches never cache a failure. The fetch is a
 claimable SDK task (SD-26, SD-51): submitted to the starting caller's executor when it has one, else run inline on that
 caller, and run inline by the first waiter that blocks or parks on it before it starts, so a caller on a thread of a
-saturated or one-thread executor never waits for a fetch queued behind itself. It is bounded by the starting caller's
-`remaining()` (none when that caller has no deadline). Each waiter gets its own dependent copy of the in-flight future,
-never the shared one, so no waiter's cancellation or deadline ends the fetch for the others; an async waiter suspends on
-its copy (no thread held), a blocking one uses `call.await`. A waiter whose fetch ended because of the starting caller's
-bound or cancellation (a `DeadlineExceededException`, an attempt timeout's `NetworkException` (SD-21) or an
-`InterruptedIOException` from it, not a failure the token endpoint returned) starts a new fetch if it is itself neither
-cancelled nor out of time. `authenticateAsync` is non-null and returns a completed stage when a valid token is cached.
+saturated or one-thread executor never waits for a fetch queued behind itself. The credential's token requests go
+through a sender bound to the fetch, so cancelling the fetch cancels them (SD-27). A fetch running on an executor is
+detached, as approved design §7.4 has it: no caller's deadline bounds it, only its sender's own options (the pipeline's
+`defaults`; `call.sideSender` is unbound, SD-52), and it is cancelled when the last caller waiting on it stops waiting
+(served, cancelled or out of time); a refresh ahead of expiry, which no caller waits on, is not cancelled for want of
+one. A fetch running inline is bound to the caller whose thread runs it (that caller's deadlines and cancellation, as
+`call.send` is, SD-21, SD-52), since that caller could not otherwise leave at its own deadline. Deciding input: a
+caller with no deadline starts a fetch on a saturated executor, a waiter with 1 s left claims it, and the token
+endpoint answers after 5 s → the waiter ends at 1 s with `DeadlineExceededException` and the starter fetches anew (were
+the fetch bound to its starter's deadline, the waiter would block 5 s). Each waiter gets its own dependent copy of the
+in-flight future, never the shared one, so no waiter's cancellation or deadline ends a detached fetch for the others;
+an async waiter suspends on its copy (no thread held), a blocking one uses `call.await`. A waiter whose fetch ended
+without the token endpoint's answer (cancelled for want of waiters, or ended by the deadlines or cancellation of the
+caller that ran it inline: a `DeadlineExceededException`, an attempt timeout's `NetworkException` (SD-21) or an
+`InterruptedIOException`) starts a new fetch if it is itself neither cancelled nor out of time, as does a caller that
+joins a fetch already so cancelled. With no executor, a refresh ahead of expiry runs inline on the caller that starts
+it, there being no other thread, and when it fails for any reason but that caller's own deadline or cancellation the
+caller goes on with the still-valid token (AUTH-37: a failed refresh does not fail the request). `authenticateAsync` is
+non-null and returns a completed stage when a valid token is cached.
 The cache reads the time (expiry, the `refreshAhead` window, the `refreshAhead / 10` pause) from the pipeline clock of
 the `Call` it is handed, through an internal accessor (`Call.NONE` reads `Clock.SYSTEM`): the
 authenticator's constructor takes no clock, unlike the `clock` parameter of today's `BearerTokenAuthStep` and
 `AsyncBearerTokenAuthStep`, so without it a test of those windows could only wait them out in real time; with it,
 `AuthTest` drives them with a `FixedClock`, as `SetDate` and Retry read theirs (SD-67, SD-21).
-`onChallenge` evicts exactly the rejected token and refetches when any `WWW-Authenticate` value offers Bearer (#239).
-Every credential type's and every authenticator's `toString` names its scheme and placement, never a key, password or
+`onChallenge` evicts exactly the rejected token and refetches when any `WWW-Authenticate` value offers Bearer (#239),
+each value parsed by `AuthChallengeParser` (AUTH-12) as at `a204323`, so the scheme matches in any case and a
+`Basic realm="Bearer"` offers none. Every credential type's and every authenticator's `toString` names its scheme and placement, never a key, password or
 token (closed #47), and `describe()` prints authenticators through it. No SDK code stores a credential in a `Call`, its
 options or an attribute, so the options every handler reads carry none. The `HttpBearerAuthenticator` KDoc says a token
 endpoint outside the call's trusted set that takes header credentials needs `trustOrigin` (SD-52). *Evidence:* #463,
@@ -3133,8 +3150,10 @@ the test waits (bounded by the failsafe) for the running-task count to reach 0 a
 runs the backoff task. The server's dispatcher holds the second response's headers on a latch; once the server has
 recorded the second request, the test again waits for 0 and asserts it holds, then releases the latch, and the call
 completes with 200. Each phase has a plant that must fail it: "await the stage with `join()` on the engine thread"
-holds a task through the header phase, and "sleep the backoff on the engine thread though a scheduler is set" holds one
-through the backoff phase; with either, the count never reaches 0 and the bounded wait fails. Because every assertion
+holds a task through the header phase, and "schedule the backoff, then block the engine thread on its
+`ScheduledFuture.get()`" holds one through the backoff phase while the scheduler holds the task; with either, the count
+never reaches 0 and the bounded wait fails. A plant that sleeps the backoff on the engine thread instead never hands
+the scheduler a task, so the wait for that task fails first, at the failsafe. Because every assertion
 is taken while the test holds a phase open, a thread held only during a phase cannot slip between samples.
 
 ### 10.5 Security and folded-issue tests
