@@ -103,55 +103,14 @@ They are treated in the classes below; the issue ledger holds the row for each (
 | Enhancement met in substance | Closed after merge by a comment recording the declined parts (SD-92) | #27: per-call options are `RequestOptions` (SD-16, SD-17); a per-call credential is declined (SD-57 keeps credentials out of options) and its "transport SPI unchanged" is superseded by SPI v2 |
 | Defects in mechanisms the PR rewrites | Constraints the new code must meet; each has a proving test in §10.5 or the issue ledger and closes with the PR | #107, #108, #230, #236, #237, #239, #243, #244, #245, #246, #248, #249, #254, #257, #258, #260, #262, #266, #268, #270, #271, #276, #282, #283, #284, #297, #302, #312, #313, #314, #397, #477 |
 | Fixed by the #552 work of §4.15 | Closed with the decision that fixes each, its test in that decision | #221 (SD-104), #264 (SD-102), #291 (SD-98), #376 (SD-102), #390 and #392 (SD-105), #418 (SD-100), #476 (SD-107) |
-| Unaffected or deliberately left | Left open; the PR body names, with the reason, the ones a reader might expect closed (the issue ledger's **Referenced**) and not the others (its **Untouched**) | #255 (`throwOnError` not rewritten), #274 (OkHttp's 503 follow-up: no client setting controls it, SD-31), #305, #322, #338 (only its rows in rewritten sections are settled), #505 (SD-87), the table below, and the remaining build, serde, I/O, codegen and Digest issues |
+| Unaffected or deliberately left | Left open; the PR body names, with the reason, the ones a reader might expect closed (the issue ledger's **Referenced**) and not the others (its **Untouched**) | #255 (`throwOnError` not rewritten), #274 (OkHttp's 503 follow-up: no client setting controls it, SD-31), #305, #322, #338 (only its rows in rewritten sections are settled), #505 (SD-87), the rest of the issue ledger's section 13.7, and the remaining build, serde, I/O, codegen and Digest issues |
 
 Test-gap issues (#331–#335, #484, #514, #515) are classed by whether the new suites carry their scenarios; #514's
 carrier × re-aiming-path table is the security suite of §10.5 and closes with it, and #515's generated spellings are
 `UrlRedactorTest`'s (SD-70) and close with it.
 
-Unlisted open issues on a symbol or mechanism this pull request rewrites, moves or adds to, that stay open, each with
-the reason a reader of the diff would want (each is named in the PR body):
-
-| Issue | Why it stays open |
-|---|---|
-| #41 | SD-16 adds no per-phase timeout type: per-phase settings stay on the transport builders, as the maintainer's comment closing pull request #150 decided |
-| #362 | SD-98 adds only #291's `ArithmeticException` catch to `Configuration.parseDuration`; its simplification is its own |
-| #214 | Takes #463's client-credentials; its adapter now implements `TokenCredential` (SD-57), not the deleted `BearerTokenProvider` |
-| #215 | A challenge-driven Basic/Digest flow is now an `Authenticator.onChallenge`; Digest waits on #464 |
-| #231, #428 | `ProxyOptions` moves to `client` and becomes builder-only (SD-100, SD-101); its credential logging and text are untouched |
-| #256 | SD-29's JDK transport fails a URL `java.net.URI` rejects with an `IllegalArgumentException` that quotes no secret, where it threw the checked `URISyntaxException`; OkHttp still encodes and sends the same URL, and validating at `Request.url` is #256's own |
-| #304, #308, #309, #422, #423, #465 | The push parser (SD-83) replaces the reader's internals and `SseStream`'s cross-thread close (#260, a constraint of the second class); `SseStream`, `TypedSseStream` and `ServerSentEvent` keep their surface |
-| #275 | By design under SD-30 and SD-32: the call deadline is an upper bound, and a transport's own timeouts stay independent bounds below it; left for the maintainer to close as such |
-| #298 | SD-106 rewrites `FileRequestBody`'s KDoc and deletes `toByteBuffer`; its constructor's checks are untouched (#297, on its `writeTo`, is in the second class above) |
-| #319, #321, #417 | Pagination strategies and the walk's termination are the pagination engine (#461, #462), beyond taking a `Sender` |
-| #326, #400 | The virtual-threads module, one of the three detekt skips, is deleted; the `sdk-transport-jdkhttp` skip stays (SD-97) |
-| #372 | SD-101 removes `ClientLogger`'s `KClass` constructors; its other cleanups are untouched |
-| #408, #495, #496, #499 | The documents they correct are partly rewritten (SD-89, SD-90, SD-91); each keeps the items outside the rewritten sections |
-| #421, #454 | Wait on #474, as #453's I/O part does (SD-106) |
-| #450, #451, #452 | Body ownership types, request-side buffering and the `Request`/`Response` data classes are their own designs; SD-101 converts only the classes #469 names |
-| #466 | Per-operation metadata beyond `RequestOptions.operationName` and attributes (SD-88) |
-| #482 | `HttpTransportContract` settles the divergences its cases cover (§10.3); the issue lists more |
-| #494 | SD-107 gives the two `deserialize` overloads one helper, where the zero-length-body fix then lands once; the fix itself is a SERDE-27 behaviour change |
-| #503 | §10.3 runs only the JDK transport's contract subclass on JDK 21; the rest of the module's suite is #503's |
-| #507, #508 | Build rules; SD-101's grep and SD-55's suppressed-trail rule hold this pull request to them without the rule |
-| #512, #478 | #512's rule holds this pull request: it adds no `synchronized` and no default-mode `lazy` (SD-52, SD-104); #478's `RetryRecovery` site is deleted and its `BodyPublishers` executor is untouched |
-| #159 | SD-31 drops `followRedirects` from both builders and derives a BYO OkHttp client with redirects, connection retries and its origin `authenticator` off (its item 2; needs confirmation, reversing its "keeping every option for now"); the rest of the transport-config surface is its own |
-| #212, #216, #217 | Proposals written against the step pipeline (decompression, a rate limiter, progress); after this pull request each is a plugin (`Call.awaitUntil`, SD-50; body observers, SD-63), its Direction to be restated |
-| #232 | The MDC propagator registers only when SLF4J loads (SD-48), so no new call path needs SLF4J; the packaging question is #473's |
-| #242, #393, #398, #399 | JDK transport: SD-104 adds a read-timeout default and a per-transport watchdog executor that `close()` leaves alone; `close()` blocking on JDK 21 with an open body (§10.3's rows close bodies first), the dead `ownedExecutor` branch, the response adapters' `Content-Type` parse (beside SD-105's `ResponseAssembly`) and the default-timeout constants are untouched |
-| #253, #506 | SD-16 removes `RequestOptions.tags`, one of #253's sites, and SD-75 tests each collection a new type returns by downcasting; the HTTP models' accessors stay theirs |
-| #278 | SD-105's `ProxyOptions.toProxySelector()` replaces both `NonProxyHostSelector`s with today's behaviour; SOCKS handling is its own |
-| #286, #287 | SD-57's Bearer-challenge detection (#239) reads `AuthChallengeParser`, which is not rewritten |
-| #289 | SD-107's #353 change keeps the nonce eviction's behaviour and calls the evicted nonce arbitrary; the replay risk and AUTH-19's claim wait with Digest on #464 |
-| #323 | #476's fourth test spins inside the Okio adapter's `peek`, which #476's Out of scope leaves here (SD-107) |
-| #329 | SD-104's `readTimeout` takes `Duration.ZERO` as no bound, as OkHttp does; the builders' other timeouts keep its gap |
-| #336, #485, #497, #502 | Documents the PR edits elsewhere: `docs/io.md` (SD-106's paragraph, not its `ServiceLoader` text), README's leak caveats (SD-98; `readServerSentEventsAsFlux` is deleted), Appendix C (of #497's 30 index-only rows, RECOV-17…31 and RECOV-34 retire and RECOV-32 and RECOV-33 move into §8.2's body; which text is normative stays its decision), the JDK transport's class KDoc (SD-31, SD-32; not its length-mismatch sentence) |
-| #348, #350 | SD-63 deletes `LoggableResponseBody`, one of #348's four sites; SD-107 rewrites the `deserialize` bodies, not the `@throws` #350 corrects |
-| #373 | SD-102 replaces `Span.context` with `traceId` and `spanId`; `Span.NOOP` and `NoopSpan` both stay |
-| #391 | SD-105 deletes `ContentTypeResolver.kt`; folding `FileRequestBodyAdapter` into `SdkRequestBodyAdapter` stays its own |
-| #419, #425, #427, #429 | `util` is dissolved, so SD-99 moves `Uuids`, `DateTimeRfc1123`, `SdkInfo` and `ValueEquality` into the internal tier unchanged; deleting the dead ones, the parser's simplification and #429's keep-or-delete call stay theirs (the tier takes `ValueEquality` out of the dump without deciding it) |
-| #432 | The new modules' build scripts repeat the per-module test wiring it moves to the root |
-| #523 | `testOnJdk21` runs only the engine, propagation, kit and JDK contract tests (SD-78, §10.3); the rest of the suites on newer JDKs stay its own |
+Unlisted open issues on a symbol or mechanism this pull request rewrites, moves or adds to, that stay open are the
+issue ledger's section 13.7, each with the reason a reader of the diff would want, which the PR body gives beside it.
 
 Two open defects in rewritten mechanisms match none of §12's first terms and so are outside the 184: #246 (a 303 that
 a custom `shouldRedirect` follows re-sends a POST body; SD-59) and #297 (an interrupt surfacing as a plain
@@ -173,7 +132,7 @@ and #428 among them).
 | Reactor `Context` → thread-local mapping | Needs a key mapping the SDK cannot know (SD-82) | `ReactorAdapters` KDoc; the deferred-features issue (SD-92) |
 | Body-borne secrets added by third-party handlers, and a caller's body re-sent on a method-preserving redirect the caller allowed (REDIR-3/4) | The secret check covers headers, query parameters and userinfo (SD-41); the side pipeline re-sends no body to an untrusted origin (SD-52) | `HttpPipeline.Builder.secretHeader` and `Redirect.Builder.allowedMethods` KDoc |
 | Code a BYO client runs beneath the secret check: OkHttp interceptors, a JDK client's `authenticator()` | The caller's own code, kept; OkHttp's origin `authenticator` is turned off, and its `proxyAuthenticator` answers only the proxy (SD-31) | `OkHttpTransport.create` and `JdkHttpTransport.create` KDoc |
-| What the JDK client does when it has an `authenticator()`, the managed builder's proxy-credential one included (M18): a 401 with a Basic challenge it leaves unanswered fails as a `NetworkException` instead of reaching the Auth slot, and on JDK 17 and 21 (17.0.21 and 21.0.13; 11.0.33 sends it) it drops the request's own `Authorization`, so Auth's header credentials never reach the server; and, under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`, the managed builder sends no Basic credentials on a `CONNECT`, and the proxy's 407 fails the call with a `NullPointerException` from `ResponseAdapter.adapt` (a null body) | No client setting turns the first two off; the fix (proxy credentials without a `java.net.Authenticator`) is its own design, and the third is a defect of the response adapter, not on a route this design changes. Each pre-existing at `a204323` and unfiled; filed with M18's probe before S1 (SD-94), and §10.3 pins the first two on JDK 11 and 21 so a JDK change shows (no task runs JDK 17) | `JdkHttpTransport.create` and `Builder.proxy` KDoc, PR body |
+| What the JDK client does when it has an `authenticator()`, the managed builder's proxy-credential one included (M18): a 401 with a Basic challenge it leaves unanswered fails as a `NetworkException` instead of reaching the Auth slot, and on JDK 17 and 21 (17.0.21 and 21.0.13; 11.0.33 sends it) it drops the request's own `Authorization`, so Auth's header credentials never reach the server; and, under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`, the managed builder sends no Basic credentials on a `CONNECT`, and the proxy's 407 fails the call with a `NullPointerException` from `ResponseAdapter.adapt` (a null body) | No client setting turns the first two off; the fix (proxy credentials without a `java.net.Authenticator`) is its own design, and the third is the response adapter's (it reads that null body as non-null), an adjacent defect that SD-104's rewrite of the same read leaves as it is. Each pre-existing at `a204323` and unfiled; filed with M18's probe before S1 (SD-94), and §10.3 pins the first two on JDK 11 and 21 so a JDK change shows (no task runs JDK 17) | `JdkHttpTransport.create` and `Builder.proxy` KDoc, PR body |
 | A `Proxy-Authorization` header the caller sets on an `https` request through an HTTP proxy (M17) | The caller's header, not the proxy configuration TRANSPORT-30 governs: OkHttp sends it inside the tunnel to the origin, a trusted one keeping it (TRUST-4), while the JDK client never sends it to the origin; moving it to the `CONNECT` is not something an OkHttp request can ask for. Pre-existing at `a204323`; filed with M17's probe before S1 (SD-94), and §10.3 pins it on both transports | `OkHttpTransport` KDoc (proxy credentials go in `ProxyOptions` or the client's `proxyAuthenticator`), PR body |
 | `Request`, `Response` and `Headers` `toString` printing header values (#303) | Those classes are not rewritten here; the types this PR adds print no header or query value (SD-57, SD-75), and `AuthorizationHeader`'s `toString`, which SD-101 writes by hand, redacts its value | #303 stays open, PR body |
 
@@ -263,8 +222,7 @@ base: 94.96 % (`./gradlew koverXmlReport`, LINE counter of the root report).
 | M18 | A JDK client's `authenticator()`, JDK 11.0.33, 17.0.21 and 21.0.13: one answering every request, given a host's 401 with `WWW-Authenticate: Basic`, makes the client re-send to that host with `Authorization: Basic` and return the 200 (the SDK sees one exchange); one answering only `RequestorType.PROXY` makes the same 401 fail with `IOException: No credentials provided` (a `NetworkException` at `a204323`). On 17.0.21 and 21.0.13 a client with any authenticator, the managed `JdkHttpTransport.builder().proxy(…)` with proxy credentials included, sends no `Authorization` header although the request carries one (11.0.33 sends it). That managed builder, under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`, against an HTTPS-tunnelling proxy answering the `CONNECT` with 407 `Proxy-Authenticate: Basic`: no credentials sent, and the call failed with `NullPointerException: body(...) must not be null` at `ResponseAdapter.adapt(ResponseAdapter.kt:65)` (11.0.33, 17.0.21, 21.0.13; with the property cleared the `CONNECT` is re-sent with the credentials and the call succeeds) | §B.16 |
 | M19 | `UrlRedactor` at `a204323` (JDK 8u514 and 21.0.13) returns the planted secret for `redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` (#230), `…?api-version=1;sig=S3CR3T` (#313) and `redactUrlValue("wss://u:S3CR3T@h/x")` (#515), and so it does for `redactUrlValue("//u:S3CR3T@h.example/x")` (#230's second path) and for `redact(URL("https:/u:S3CR3T@h.example/x"))`, a URL with no authority (likewise `https:u:…` and `https:///u:…`) whose `toExternalForm()` OkHttp 5.0.0 reads as user `u`, password `S3CR3T`, host `h.example`; sent as `http:/u:S3CR3T@localhost:<port>/p`, OkHttp reached the server with no `S3CR3T` on the wire and the JDK transport threw `IllegalArgumentException: unsupported URI http:/u:S3CR3T@localhost:…` (11.0.33, 21.0.13); a bare `?S3CR3T` and `#S3CR3T` are kept, as OBS-12 and OBS-13 have it | §B.17 |
 | M20 | With escape analysis off, C2's string-concatenation optimisation still removes allocations, so the count moves with what C2 has compiled when measurement starts: at `a204323`, redirect + retry measured 624 B after 3 × 1 s of warm-up and 627 B and 652 B in two runs after 1 × 200 ms (JDK 21.0.13). With `-XX:-OptimizeStringConcat` added it measured 680 B (JDK 11.0.33: 672 B) after either warm-up, the other base scenarios as M14, a `Response` built per call 296 B (JDK 11.0.33: 272 B), and 15 benchmarks (§B.11's base scenarios and budgeted prototype, and §B.18's six prototypes) agreed within 0.01 B between 1 × 200 ms of warm-up with 2 × 200 ms of measurement and 3 × 1 s of each, which took 15.7 s and 96.7 s for the 15 on one launcher | §B.18 |
-| M21 | Under M20's flags (JDK 11.0.33 and 21.0.13 alike), §6.2.3's budgeted prototype with a 96 B `Call` holding every field §5.2 names but the suspended leaf and the fork owner (M22 adds both) and a transport stage that calls `checkBeforeSend`, reads `remaining()` and registers one `onAbort` hook, as both reference transports do per attempt: the hook held in one field, one hook 168 B (as with no hook registered) and redirect + retry 280 B; held in a list created at the first hook, 248 B and 360 B; the delivered response rebuilt around a wrapping body that carries the abort handle, 600 B (568 B on JDK 11) for one hook. An exact count by class (JDK 21.0.13, Epsilon GC, class histograms 1,000,000 calls apart) gave the one-hook call as `Call` 96 B, the shell's continuation 40 B, the sync driver 16 B and the coroutine start's wrapper 16 B, summing to JMH's 168 B; JMH's JFR profiler put 140 B of it on the continuation and 17 B on the `Call` | §B.18 |
-| M22 | Under M20's flags (JDK 11.0.33 and 21.0.13 alike but where noted), M21's prototype with a `Call` holding every field §5.2 names, the suspended leaf and the fork owner (SD-51) included, its hook field swapped by compare-and-set (empty, one hook, a copy-on-write array, a shared marker) and its region field entered and left by compare-and-set: one hook 176 B and redirect + retry 288 B; a transport registering a second `onAbort` hook per attempt, 200 B and 312 B; the hooks in a list created at the first hook, 256 B; the delivered response rebuilt around a wrapping body that carries the abort handle, 608 B (576 B on JDK 11) for one hook; fast path 1 with SD-40's authority scan, 0 B, as the bare transport. An exact count by class (JDK 21.0.13, as M21's): `Call` 104 B, the shell's continuation 40 B, the sync driver 16 B and the coroutine start's wrapper 16 B, summing to 176 B; with a second hook, a `Runnable[]` of 24 B more | §B.18 |
+| M22 | Under M20's flags (JDK 11.0.33 and 21.0.13 alike but where noted), §6.2.3's budgeted prototype with a `Call` holding every field §5.2 names, the suspended leaf and the fork owner (SD-51) included, its hook field swapped by compare-and-set (empty, one hook, a copy-on-write array, a shared marker) and its region field entered and left by compare-and-set, over a transport stage that calls `checkBeforeSend`, reads `remaining()` and registers one `onAbort` hook per attempt, as both reference transports do: one hook 176 B, redirect + retry 288 B, and the gate's `async` (the empty pipeline's `sendAsync` on a direct executor, the `CallFuture` also the coroutine's completion, driver and first task, and the MDC propagator capturing nothing) 200 B; a transport registering a second `onAbort` hook per attempt, 200 B and 312 B; the hooks in a list created at the first hook, 256 B; the delivered response rebuilt around a wrapping body that carries the abort handle, 608 B (576 B on JDK 11) for one hook; fast path 1 with SD-40's authority scan, 0 B, as the bare transport. An exact count by class (JDK 21.0.13, Epsilon GC, class histograms 1,000,000 calls apart): `Call` 104 B, the shell's continuation 40 B, the sync driver 16 B and the coroutine start's wrapper 16 B, summing to JMH's 176 B; with a second hook, a `Runnable[]` of 24 B more. JMH's JFR profiler, given the same call with a `Call` lacking the last two fields (168 B by both counts), put 140 B of it on the continuation and 17 B on the 96 B `Call` | §B.18 |
 
 ### 2.5 Consumer × mechanism matrix
 
@@ -321,7 +279,7 @@ Documents read for verdicts on the idea (rule `sweep-consumers-before-recommendi
 | 16 | §7.5, §8 Auth (gap) | Secrets are header names; Auth places API keys in "header, query or cookie" | The secret registry also holds query-parameter names (`secretQueryParameter`, `Authenticator.secretQueryParameters`); and Redirect builds each hop from the request it sent downstream, never from `response.request`, so nothing an ATTEMPT handler or Auth added is carried to the next hop (SD-41, SD-42) | #228 root cause: `DefaultRedirectStep.kt:200` builds the hop from `response.request` |
 | 17 | §10.2 (CI), #525 | "A CI job that fails …", "runs on PRs that touch `sdk-core` or the transports" | A Gradle task under `check` in the one `build` job, always on (SD-7) | `CLAUDE.md` "Repository rules": one job, checks as tasks `check` runs or steps |
 | 18 | §14.0 | A throwaway engine spike before the build | The spike's questions are answered by the foundation slice against the margin and fallback rule fixed here (SD-3) — **needs maintainer confirmation** | the one-PR mandate (#552); M8 fixes the margin's order of magnitude |
-| 19 | §10.2 | Allocation gate on "today's equivalent plus the small fixed margin" | Margin 160 B per call per scenario, gated on JDK 21 with escape analysis and C2's string-concatenation optimisation off; the empty pipeline ≤ bare transport + 1 B, and Logging at NONE, an idle `Monitor` and an already-complete transport stage each ≤ `redirectRetry` + 1 B, and the event path with an idle `Monitor` ≤ the event path + 1 B (SD-5, SD-6, SD-8); §6.2.3 budgets the engine's per-call objects to fit; latency is measured apart, with the JVM's defaults — margin value **needs maintainer confirmation** | M6, M7, M8, M14, M20, M21, M22 |
+| 19 | §10.2 | Allocation gate on "today's equivalent plus the small fixed margin" | Margin 160 B per call per scenario, gated on JDK 21 with escape analysis and C2's string-concatenation optimisation off; the empty pipeline ≤ bare transport + 1 B, and Logging at NONE, an idle `Monitor` and an already-complete transport stage each ≤ `redirectRetry` + 1 B, and the event path with an idle `Monitor` ≤ the event path + 1 B (SD-5, SD-6, SD-8); §6.2.3 budgets the engine's per-call objects to fit; latency is measured apart, with the JVM's defaults — margin value **needs maintainer confirmation** | M6, M7, M8, M14, M20, M22 |
 | 20 | §10.1 | Reactor: "subscriber `Context` mapped through propagators" | Not mapped in this PR; the adapter captures thread-bound context on the subscribing thread (SD-82) — **needs maintainer confirmation** | no key → thread-local convention exists without a third-party library (NFR-2) |
 | 21 | §10.3 | Published `sdk-plugin-testing` | Built, unpublished; holds the plugin contract and the transport conformance contract; #547 stays open for publication (SD-77) | approved §10.3 makes #457 a prerequisite; #457 open |
 | 22 | §9 | `Monitor` per-thread drop flag vs §7.4 "No per-thread 'current call' state exists anywhere" | Both hold: the rule is about call state; `Monitor`'s re-entrancy flag is plugin-owned delivery state (SD-71) | — |
@@ -453,16 +411,18 @@ same run, `empty` ≤ `bare` + 1 B, each of `standard`, `transportDone` and `mon
 `eventPathMonitorIdle` ≤ `eventPath` + 1 B; 1 B absorbs JMH's non-integer scores. The same-run rows hold the "costs
 nothing" rules of approved design §10.2 (rules 1, 4 and 7) and SD-25's fast return exactly. Latency is not gated, and
 the gate's scores are not latencies: its flags (SD-8) slow the code. Approved design §15 accepts the margin with
-"latency within measurement noise against a fake transport", so the same benchmarks also run with the JVM's default
-flags and 3 × 1 s of warm-up and measurement (`./gradlew :sdk-benchmarks:jmh -PjmhLatency`, outside `check`) at
-`a204323` and at S4's head, and SD-3 posts both runs' scores, with JMH's error intervals, on #526. The 160 B margin is
+"latency within measurement noise against a fake transport", so the same benchmarks also run, outside `check`, from
+the module's JMH jar, which carries none of the gate's flags (`java -jar sdk-benchmarks-<version>-jmh.jar -wi 3 -w 1s
+-i 3 -r 1s -f 1` on JDK 21, after `./gradlew :sdk-benchmarks:jmhJar`), at `a204323` and at S4's head, and SD-3 posts
+both runs' scores, with JMH's error intervals, on #526. The 160 B margin is
 the "handful of extra small objects" the maintainer accepted (approved design §15): four continuation frames cost
 152–168 B where escape analysis does not remove them (M8). §6.2.3 budgets how it is spent; under the gate's flags a
 prototype of that budget, with every `Call` field §5.2 names and the transport's `onAbort` hook, adds 128 B to
-`oneHook` (48 → 176 B) and saves 392 B on `redirectRetry` (680 → 288 B), where the engine as §6.2 first described it
-(a frame per stage, a per-call lock, registry and origin strings) adds 848 B and 272 B (M14, M20, M22). **Needs
-maintainer confirmation** of the value. *Rejected:* an object-count margin (JMH's GC profiler reports bytes); a
-percentage margin (scales with today's waste, not with the engine's cost). *Evidence:* M7, M8, M14, M20, M21, M22.
+`oneHook` (48 → 176 B) and 88 B to `async` (112 → 200 B) and saves 392 B on `redirectRetry` (680 → 288 B), where the
+engine as §6.2 first described it (a frame per stage, a per-call lock, registry and origin strings) adds 848 B and
+272 B (M14, M20, M22). **Needs maintainer confirmation** of the value. *Rejected:* an object-count margin (JMH's GC
+profiler reports bytes); a percentage margin (scales with today's waste, not with the engine's cost). *Evidence:* M7,
+M8, M14, M20, M22.
 
 **SD-7 — The gate is a task under `check`, in the one CI job.** `sdk-benchmarks` is unpublished: in
 `apiValidation.ignoredProjects`, outside the root Kover aggregate, without `dexpace.published-module`; its JMH plugin is
@@ -487,20 +447,18 @@ baseline value ("760.0009 B/op > 700.0 + 1.0", §B.6).
 and `jvmArgsAppend` `-XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat`, in one run on a pinned JDK 21 toolchain launcher
 (CI's JDK, already provisioned for `testOnJdk21`). Both flags turn off a C2 optimisation that removes allocations, so
 the count is what the code allocates whatever C2 has compiled when measurement starts; turned on, either optimisation
-can only lower it. With escape analysis off alone, C2's string-concatenation optimisation
-still moved today's `redirectRetry` between 624 B after 3 s of warm-up and 627 B and 652 B after 200 ms; with both off
-it measured 680 B after either, and 15 benchmarks of §B.11 and §B.18 agreed within 0.01 B between this short run and
-3 × 1 s of each (M20), so the warm-up buys nothing and the short run is the gate's. The count is then the same on JDK
-11 and JDK 21 for every SD-5 scenario measured at base but one, which differs by a JDK class's layout (`redirectRetry`:
-672 B and 680 B), while with escape analysis on the same code moved by up to 112 B between the two JDKs and between
-benchmark methods (a prototype's `oneHook`: 48 B on JDK 11, 160 B on JDK 21; at base the empty pipeline measured 56 B
-below the bare transport on JDK 21), enough to fail or pass the 1 B same-run rows on an inlining change (M7, M14). JDK
-8 is not measured. The S1 values are recorded on a HotSpot JDK 21; if CI's run differs by more than 1 B, the values CI
-prints are committed in S1 with the difference noted in the file's header. *Rejected:* JDK 11 and JDK 21 with escape
-analysis on (each measures what its JIT removes, which shifts with code shape, and a second launcher adds no
-information once it is off); escape analysis off alone (the count still moves with warm-up and inlining, M20); JDK 8
-with JMH 1.36 (a second JMH version in one build; a gate on 1.37 there would pass vacuously, M6). *Evidence:* M6, M7,
-M8, M14, M20.
+can only lower it. With escape analysis off alone, warm-up still moved today's `redirectRetry` by up to 28 B; with
+both off, 15 benchmarks gave the same count within 0.01 B after this short run as after 3 × 1 s of each (M20), so the
+short run is the gate's. The count is then the same on JDK 11 and JDK 21 for every SD-5 scenario measured at base but
+one, which differs by a JDK class's layout (`redirectRetry`: 672 B and 680 B), while with escape analysis on the same
+code moved by up to 112 B between the two JDKs and between benchmark methods (a prototype's `oneHook`: 48 B on JDK 11,
+160 B on JDK 21; at base the empty pipeline measured 56 B below the bare transport on JDK 21), enough to fail or pass
+the 1 B same-run rows on an inlining change (M7, M14). JDK 8 is not measured. The S1 values are recorded on a HotSpot
+JDK 21; if CI's run differs by more than 1 B, the values CI prints are committed in S1 with the difference noted in the
+file's header. *Rejected:* JDK 11 and JDK 21 with escape analysis on (each measures what its JIT removes, which shifts
+with code shape, and a second launcher adds no information once it is off); escape analysis off alone (the count still
+moves with warm-up and inlining, M20); JDK 8 with JMH 1.36 (a second JMH version in one build; a gate on 1.37 there
+would pass vacuously, M6). *Evidence:* M6, M7, M8, M14, M20.
 
 **SD-9 — Fallback trigger for the engine.** If `verifyAllocations` fails on a scenario after the slice that ports it
 (S4, S6, S7, SD-5) or after S9, the excess is first attributed by allocating class, exactly: the failing scenario's call
@@ -508,14 +466,14 @@ runs 1,000,000 times under the gate's flags and Epsilon GC (`-XX:+UnlockExperime
 nothing collected), and two class histograms (`GC.class_histogram -all`) taken before and after give each class's
 objects and bytes per call, which sum to the gate's value. JMH's JFR profiler is not the tool: its allocation samples
 are throttled, each weighted with all the thread allocated since the previous one, and on a 168 B call they put 140 B
-on a 40 B continuation and 17 B on the 96 B `Call` (M21). When
+on a 40 B continuation and 17 B on the 96 B `Call` (M22). When
 the continuation classes' bytes per call exceed the scenario's excess by at least the shell frame's bytes (a state
 machine keeps one object), the engine's hot path (`runCall` and the stages, §6.2) is rewritten as one explicitly
 allocated state object per call, a `when`-dispatched loop over the plan's stage array, still one implementation for
 every caller, sync and async alike; otherwise each class over §6.2.3's budget is brought back to it where it is
 allocated. kotlinx-coroutines and a sync-first engine are not fallbacks (approved design §15). *Evidence:* M8; M14,
 where the engine as §6.2 first described it exceeded the margin more through its per-call objects (480 B of
-`oneHook`'s 896 B) than through its frames, which a state machine alone would not have fixed; M21.
+`oneHook`'s 896 B) than through its frames, which a state machine alone would not have fixed; M22.
 
 ### 4.3 Modules, packages and names
 
@@ -544,11 +502,9 @@ prints nothing); the SPI layering the rejection below protects is the public one
 `pipeline`, `pipeline.step`, `pipeline.step.retry`, `http.pipeline.steps`, `instrumentation.metrics`, `util` and
 `generics` (SD-100). `RequestOptions.security` makes `http.request` name `auth`, which names `http.request` (`Request`
 in `Authenticator`): a package cycle, kept. No rule here forbids one inside a module (styleguide rule 12.5 is about
-modules), and `sdk-core` has them at `a204323`: mapping each `import org.dexpace.sdk.core.…` under
-`sdk-core/src/main/kotlin` to its package directory gives four strongly connected components of more than one package,
-the largest seven packages wide, with `http.request → http.common → util → auth → http.request` among its paths
-(`MultipartBody.kt`, `RequestConditions.kt`'s `DateTimeRfc1123`, `ProxyOptions.kt`'s `ChallengeHandler`,
-`CompositeChallengeHandler.kt`'s `Method`). SD-99 and SD-100 remove that path; the `security` field adds the direct one.
+modules), and `sdk-core` has them at `a204323`, `http.request → http.common → util → auth → http.request` among them
+(`MultipartBody.kt`, `RequestConditions.kt`, `ProxyOptions.kt`, `CompositeChallengeHandler.kt`), which SD-99 and SD-100
+remove while the `security` field adds the direct one.
 *Rejected:* runtime in the freed `org.dexpace.sdk.core.pipeline` (moves `HttpPipeline`'s FQN for every user); `Call` in
 `http.pipeline` (the transport SPI would depend on the plugin runtime); `SecurityRequirement` in `http.request` to break
 the cycle (an auth concept away from the authenticators that read it). *Evidence:* #470 (the clash disappears by
@@ -1093,7 +1049,7 @@ gap.
 (the scheme's default, 80 or 443, filled in when absent; userinfo, path and query ignored), compared as exact strings
 after folding ASCII `A`–`Z` to `a`–`z` in scheme and host and nothing else: no other case mapping, no IDNA conversion,
 no trailing-dot removal, no IPv6 or IPv4 canonicalisation. A URL with no authority or an empty host, or whose authority
-(`URL.authority`) holds a character outside RFC 3986 §3.2's authority characters (letters, digits,
+(`URL.authority`) holds a character outside RFC 3986 §3.2's authority characters (ASCII letters, digits,
 `-._~%!$&'()*+,;=:[]@`) or more than one `@`, has no origin and no set trusts it, as a trust root included:
 `java.net.URL` and a transport's parser split such an authority differently, so the host the check would read is not
 the one the transport connects to (M15). Two spellings of one
@@ -1307,7 +1263,7 @@ widened `allowedMethods`, is returned unfollowed. Deciding input: a token creden
 the form body instead → sent (bodies are out of scope, §1.4). `call.send(request)` is bound (the side call's deadlines
 are the parent's, by SD-21's rule for bound calls, so the parent's attempt deadline ends it as an attempt timeout;
 cancelling the parent cancels it; it is not a re-send). `call.sideSender` is unbound (its own options). Side calls
-raise events with `side = true`. Rule (1) **needs maintainer confirmation** (a token endpoint on another host that
+raise events with `isSideCall` true. Rule (1) **needs maintainer confirmation** (a token endpoint on another host that
 takes header credentials now needs `trustOrigin`). *Rejected:* trusting the side request's own origin
 (a handler that copies the call's request, or `response.request`, which holds what Auth stamped, into a side request
 sends the call's credentials to any host, so `call.send` would be the route anti-goal 1 forbids, and a handler would
@@ -1635,11 +1591,9 @@ returns; an event whose delivery had begun may still reach the handler. Derived 
 events:** an idle `Monitor` adds no allocation on the call and attempt events (`monitorIdle`) nor on the redirect,
 secret-check and retry events (`eventPathMonitorIdle`). The pairs do not show a payload built before its `isObserved`
 guard: both scenarios of a pair reach the same emission sites, so such a payload is allocated on both sides alike, and
-`redirectRetry`'s own limit leaves room for it (under the gate's flags the budget's prototype measured 288 B against a
-limit of 840 B: 680 B at base on JDK 21 plus the 160 B margin, M20, M22).
-The guard is held where it is written once, by `EmitTest` and a review grep (§6.9). "One field check" is an
-implementation note, not a claim the PR asserts. *Evidence:* approved design §9; the gate measures bytes, not
-instructions.
+`redirectRetry`'s own limit leaves room for it (552 B in the budget's prototype, §6.2.3). The guard is held where it is
+written once, by `EmitTest` and a review grep (§6.9). "One field check" is an implementation note, not a claim the PR
+asserts. *Evidence:* approved design §9; the gate measures bytes, not instructions.
 
 ### 4.12 SPI stabilisation and the kit
 
@@ -1840,7 +1794,7 @@ The transports' `.pro` comments name `HttpTransport` where they name the SDK's `
 **SD-89 — Spec structure.** Section numbering §1–§20 is kept. New prefixes `PLUG` (plugins and ordering), `CALL` (the
 call), `TRUST` (trusted origins and secrets), `EVT` (events); `PIPE` continues from PIPE-41 so the skills lint keeps
 catching stale citations of retired `PIPE` ids (§9). Retired ids are never reused; a "Retired requirements" appendix
-maps each to its successor. The 17 contradiction rows of Appendix A.3 are resolved as SD-22, SD-27, SD-40, SD-46, SD-55,
+maps each to its successor. The contradiction rows of Appendix A.3 are resolved as SD-22, SD-27, SD-40, SD-46, SD-55,
 SD-63 and SD-78 decide: each is amended but BODY-22 and BODY-23, deleted, and NFR-2, kept (the spec ledger's §4.1 rows
 1–7). #338's rows that this pull request decides: RETRY-27/RETRY-20 by SD-55; RETRY-2/XCUT-6 by SD-55's
 capability-first rule; PIPE-40/REDIR-6/22 in REDIR's favour by SD-59 and PIPE-52; OBS-32's unit by SD-69's recipe;
@@ -1882,8 +1836,8 @@ untouched, as it does the issues §1.3 calls unaffected without naming them:
    named, as #552 §3 closed its moot issues.
 3. Referenced with another verb, never by a keyword or a sidebar link: an issue the diff reaches without finishing it,
    whether a part is blocked on an open decision or another issue (#338, #453, #455, #464, #470, #547, #213), left to
-   another issue (the test-gap issues #332–#335), or untouched on a symbol or mechanism the diff changes (§1.3's last
-   table, and #255, #274, #303, #305, #322 and #505); §1.4's out-of-scope issues; and the tracking issues #524 and
+   another issue (the test-gap issues #332–#335), or untouched on a symbol or mechanism the diff changes (the issue
+   ledger's section 13.7); §1.4's out-of-scope issues; and the tracking issues #524 and
    #552, whose bodies are updated in place. The issue ledger's **Referenced** rows are exactly these.
 4. An issue a "needs maintainer confirmation" decision governs takes outcome 1, 2 or 3 by the answer, which comes
    before the build of that part and so before the pull request is marked ready for review (it opens as a draft
@@ -2455,9 +2409,8 @@ call returns or a deadline ends it (SD-30), which PIPE-59's text states.
 SD-18 gives the fast paths. Every other call spends the 160 B margin (SD-6) by these rules, fixed here so the build
 does not discover them through SD-9. A frame of the engine and the per-call objects cost the same order of bytes; built
 as §6.2 first described it (a frame per stage, a per-call lock and region list, origin strings per check), a call with
-one hook allocated 896 B against today's 48 B, 480 B of it in per-call objects; built by these rules, 160 B (M14),
-and 176 B once the `Call` holds every field §5.2 names (104 B) and the transport registers its one `onAbort` hook
-(M22).
+one hook allocated 896 B against today's 48 B, 480 B of it in per-call objects; built by these rules, with every `Call`
+field §5.2 names and the transport's one `onAbort` hook, 176 B (M14, M22).
 
 1. **Frames.** A stage takes a `suspend` frame only when it has work after its downstream returns: a slot that is
    active for the call (SD-62), or a position with `onResponse` or `onFailure` hooks or interceptors. Request-only work
@@ -2506,9 +2459,9 @@ and 176 B once the `Call` holds every field §5.2 names (104 B) and the transpor
 What holds this table: the gate holds a row exactly only where a same-run comparison isolates it (SD-6: fast path 1,
 Logging at NONE, an already-complete stage, an idle `Monitor`). Elsewhere it holds the sum against the baseline plus
 the margin, so one extra small object per call passes a scenario with room left (the budget's prototype leaves `oneHook`
-32 B and `redirectRetry` 552 B under their limits, M22). So the slice that ports a scenario (S4, S6) also reads its
-allocation by class once, by SD-9's exact class-histogram count (not JFR's samples, which misattribute, M21), for
-`oneHook`, `redirectRetry` and `async`, and names in the slice's review any class this table does not list.
+32 B, `async` 72 B and `redirectRetry` 552 B under their limits, M22). So the slice that ports a scenario (S4, S6) also
+counts its allocation by class once, by SD-9's count, for `oneHook`, `redirectRetry` and `async`, and names in the
+slice's review any class this table does not list; that count, not the gate, is what holds REDIR-29 and RETRY-50.
 
 #### 6.2.4 Cancellation
 
@@ -2575,8 +2528,8 @@ converse (an executor's `shutdownNow` interrupt the call did not deliver is stil
 `sendAsync`'s executor-rejection and scheduler-rejection rows (SD-26; the scheduler rejecting a backoff task, and,
 shut down, rejecting the deadline timer of an awaited stage that completes afterwards with a `Response`, which is
 closed), the resumption row asserting that the rejected
-resumption's `Response` and every held response are closed and the `FailureHook`s and `CallFinished` ran once, and,
-with Retry installed and the rejected resumption carrying a 503, that no second attempt and no backoff task follow
+resumption's `Response` and every held response are closed and the `FailureHook`s and `CallFinished` ran once, each
+seeing the caller's MDC value on the rejecting thread (SD-26's restored context), and, with Retry installed and the rejected resumption carrying a 503, that no second attempt and no backoff task follow
 (SD-26: the call is cancelled before it unwinds); NFR-19's
 no-thread-held test (§10.4). Interleavings each SD-25–SD-27 invariant is held by, each run 10 times: an `onAbort` hook
 registered after its attempt was aborted runs at once; a cancel racing a leaf's entry (1,000 barrier-aligned races per
@@ -3035,7 +2988,7 @@ public class HttpBearerAuthenticator @JvmOverloads constructor(
 | Plugin | Kind | Rules | Folded issues | Tests (replacing) |
 |---|---|---|---|---|
 | Redirect | slot, default on | SD-59, SD-42, SD-46; REDIR-1…28 kept, amended or deleted (REDIR-11, REDIR-25); REDIR-29/30/31 | #218 (async redirects), #245, #246, #282; moots #219 | `RedirectTest` table-driven, every row on both drivers: 301/302/303/307/308 × body absent/replayable/one-shot × method × same/cross origin × host name/IPv4/[IPv6] ± userinfo/port × target scheme (`http`, `https`, `file`, `ftp`, `jar`, `mailto`); `shouldRedirect = { true }`; `Location` missing, empty, relative, with a dot segment, malformed and with characters `URI` rejects; 300, 304 and 404 not followed; `maxHops` 0 and at N − 1, N and N + 1 hops; a loop A → B → A returned with its body open; a predicate that throws (the 3xx closed, #282); the `RedirectContext` a predicate receives; a counting predicate not called for a 404 or for a 302 without a usable `Location` (REDIR-21); SD-42's deciding input, an ATTEMPT hook prefixing `/v2`, `/x` answered `Location: y`, the second request recorded as `/v2/y` (TRUST-7, REDIR-14) (replaces `RedirectStepTest`, 1,346 lines) |
-| Retry | slot, default on | SD-54, SD-55; RETRY-1…45 kept, amended or deleted (the recovery stack's and the async trampoline's); RETRY-46…50; XCUT-7 amended (the predicate, by default the status classifier, replaces the configured status set) | #405, #412, #266, #314, #283, #284, #249, #236, #248; moots #222, #223, #247, #238, #265, #316–#318, #487 | `RetryTest` table-driven, every row on both drivers with a `FixedClock` coupled to a `ManualScheduler`, over status × exception (each `Retryable` and `IOException` kind, a `SocketTimeoutException` on a thread that is and is not interrupted, the same instance every attempt) × body × method × header × hints × `maxWait` × deadline × scheduler presence; per-call `maxRetries` 0, null and above the plugin's; `maxRetries` at N − 1, N, N + 1 attempts; jitter bounds over 1,000 draws (`ThreadLocalRandom`, unseeded as at `a204323`: the bounds hold for every draw, and a plant widening the jitter to 0.3 stays inside ±0.2 for all 1,000 with probability (2/3)^1000); backoff at the `maxDelay` cap and past the shift limit; a `retryIf` and a `RetryDelay` that throw (SD-23); `ServerOverrideRetryPredicate`'s tokens; a retryable response whose `close()` throws; the scheduler rejecting the backoff; cancel during backoff (#247); `RetryAfterTest` (every form; 365-day ceiling incl. `X-RateLimit-Reset` with `Long.MAX_VALUE / 2` and `retry-after-ms: 9223372036855` (#266); negative, zero, empty, non-numeric and past-date values; RFC 850 and asctime dates, and RFC 850's `Sunday, 06-Nov-94 08:49:37 GMT` read as 1994, so past) (replaces `RetryStepTest` 2,232, `DefaultAsyncRetryStepTest` 753, `RetryRecoveryTest` 827, `BackoffCalculatorTest`, `RetryAfterParserTest`, `RetrySettingsTest`, `RetryDefaultsReconciliationTest`) |
+| Retry | slot, default on | SD-54, SD-55; RETRY-1…45 kept, amended or deleted (the recovery stack's and the async trampoline's); RETRY-46…50; XCUT-7 amended (the predicate, by default the status classifier, replaces the configured status set) | #405, #412, #266, #314, #283, #284, #249, #236, #248; moots #222, #223, #247, #238, #265, #316–#318, #487 | `RetryTest` table-driven, every row on both drivers with a `FixedClock` coupled to a `ManualScheduler`, over status × exception (each `Retryable` and `IOException` kind, a `SocketTimeoutException` on a thread that is and is not interrupted, the same instance every attempt) × body × method × header × hints × `maxWait` × deadline × scheduler presence; per-call `maxRetries` 0, null and above the plugin's; `maxRetries` at N − 1, N, N + 1 attempts; jitter bounds over 1,000 draws (`ThreadLocalRandom`, unseeded as at `a204323`: the bounds hold for every draw, and a plant widening the jitter to 0.3 stays inside ±0.2 for all 1,000 with probability (2/3)^1000); backoff at the `maxDelay` cap and past the shift limit; a `retryIf` and a `RetryDelay` that throw (SD-23); `ServerOverrideRetryPredicate`'s tokens; a retryable response whose `close()` throws; the scheduler rejecting the backoff; cancel during backoff (#247); `RetryAfterTest` (every form; 365-day ceiling incl. `X-RateLimit-Reset` with `Long.MAX_VALUE / 2` and `retry-after-ms: 9223372036855` (#266); negative, zero, empty, non-numeric and past-date values; RFC 850 and asctime dates, and RFC 850's `Sunday, 06-Nov-94 08:49:37 GMT` read as 1994, so past, and, under a `FixedClock` at 2026-12-16, a `-75` year read as 2075 and a `-77` one as 1977, either side of the 50-year limit) (replaces `RetryStepTest` 2,232, `DefaultAsyncRetryStepTest` 753, `RetryRecoveryTest` 827, `BackoffCalculatorTest`, `RetryAfterParserTest`, `RetrySettingsTest`, `RetryDefaultsReconciliationTest`) |
 | Auth | slot | SD-56, SD-57, SD-43; AUTH-1…38 kept, amended or deleted (AUTH-38); AUTH-39…45 | #228, #239, #244; moots #220, #294, #361 | `AuthTest`, every row on both drivers: selection deciding inputs, authenticator order, HTTPS × trust table (scheme in either case), challenge replay × body × origin (the 401 returned open when declined; a second 401 after the replay returned without another replay; `onChallenge` throwing closes the 401), challenges by `WWW-Authenticate` shape (none, only non-Bearer, Basic and Bearer on separate lines (#239), both in one line), a token credential returning an expired token or (from Java) `null`, the token windows (expiry, `refreshAhead`, the `refreshAhead / 10` pause) driven by the pipeline's `FixedClock` (SD-57), bearer cache concurrency (single flight under 32 threads released by a barrier, 10 runs; refresh-ahead; per-waiter deadline; failure not cached; the 65th key evicts the least recently used; two calls with equal scope lists share one fetch; a waiter cancelling its copy leaves the fetch running for the others; a detached fetch outliving its starter's deadline while another caller waits on it (one request at the endpoint), and cancelled once its last waiter leaves, the next caller starting a new one; SD-57's claim deciding input (the claiming waiter ends at 1 s, not 5 s, and the starter fetches anew); with no executor, a refresh ahead of expiry that fails leaves its caller the still-valid token; `WWW-Authenticate: Basic realm="Bearer"` evicting nothing and `bearer` in lower case evicting; a failing endpoint under 1,000 calls inside `refreshAhead` sees one ahead-refresh per `refreshAhead / 10`; a sync caller on the only thread of the pipeline's one-thread executor completes a cold fetch, SD-26's claim); each authenticator's `toString` and a `describe()` naming it free of a planted key, password and token; a `RequestHook` and a `ResponseHook` at both positions recording `call.options`, its `toString`, every attribute an SDK key defines and `call.toString()` find none of the planted values (SD-57: no SDK code stores a credential in a `Call` or its options) (replaces `AuthStepTest`, `BearerTokenAuthStepTest`, `AsyncBearerTokenAuthStepTest`) |
 | Logging | slot | SD-62–SD-64; OBS-17/18/20/34/36/37/42 amended; OBS-44/45/46; BODY-24…27 and BODY-29 amended, BODY-22, BODY-23 and BODY-28 deleted; BODY-38/41 | #448, #453, #341, #107, #108, #254, #257, #262, #312; moots #343 | `LoggingTest`, every row on both drivers: level × body kind (replayable, one-shot, file, unknown length, SSE, empty, binary, ISO-8859-1 and undeclared charsets) × read pattern (full, partial, none, error); an SSE response whose server withholds event 2, with `readAheadPreview` off and on: the caller receives event 1 first; with it on, an unknown-length body and one declared longer than the preview are not read before they are returned (OBS-37); a 503 Retry supersedes has its body line logged before its close (BODY-38); body length at `bodyPreviewMaxBytes` − 1, at it and + 1; redaction of an allow-listed secret header, a secret query value, a URL with userinfo (one `@` and two, #230) and the `Location` header's query, the exact redacted `url.full` asserted on both events and a non-default `allowedQueryParamNames` reaching the `Location` header (#484's acceptance); an allow-listed secret query parameter still redacted, also when registered as `api_key` and sent as `API_KEY` and `api%5Fkey` (SD-41's one comparison); SD-64's level deciding inputs (a chain attribute raising the level is ignored); SD-62's deciding input, the plugin at NONE and a call whose options set `Logging.LEVEL = HEADERS`: its headers are logged (OBS-45); at NONE with a recording tracer, no request or response line while the call and attempt spans start and end (OBS-34); a tracer that throws; spans with a recording fake tracer (each attempt span's SD-62 attributes; a 404 and a 503 ended as errors with the status as `error.type`, a 200 as a success, #262; a span ended on every exit, #312); `ObservedResponseBodyTest`: close once on every path, a zero read failing fast, and end of stream raced against a close from another thread by a `CyclicBarrier` (1,000 races per run, 10 runs), exactly one `http.response.body` line each (SD-63's once-guard), and a close returning while the reader is blocked in the delegate's read (#257: no lock held across it); the observer reporting the original's content length (BODY-29); with leak detection on, a body released by a read to its end, by a failed read and by a close mid-read leaving the detector's live set (OBS-42) (replaces `InstrumentationStepTest`, `AsyncInstrumentationStepTest`, `BodyPreviewTest`) |
 | Idempotency | CALL `onRequest` | SD-65; RECOV-32 moved to §8.2, reworded for the plugin | #472 (usable) | port of `IdempotencyKeyStepTest`, plus a retried POST carrying one key on both attempts |
@@ -3341,12 +3294,8 @@ plugins { kotlin("jvm"); alias(libs.plugins.jmh) }
 dependencies { jmhImplementation(project(":sdk-core")); jmhRuntimeOnly(libs.slf4j.nop) }
 jmh {
     jmhVersion.set("1.37"); failOnError.set(true); profilers.add("gc"); resultFormat.set("JSON"); fork.set(1)
-    if (providers.gradleProperty("jmhLatency").isPresent) {           // SD-6's latency run, outside check
-        warmupIterations.set(3); warmup.set("1s"); iterations.set(3); timeOnIteration.set("1s")
-    } else {                                                          // the gate's run (SD-8)
-        warmupIterations.set(1); warmup.set("200ms"); iterations.set(2); timeOnIteration.set("200ms")
-        jvmArgsAppend.addAll(listOf("-XX:-DoEscapeAnalysis", "-XX:-OptimizeStringConcat"))
-    }
+    warmupIterations.set(1); warmup.set("200ms"); iterations.set(2); timeOnIteration.set("200ms")   // SD-8
+    jvmArgsAppend.addAll(listOf("-XX:-DoEscapeAnalysis", "-XX:-OptimizeStringConcat"))
 }
 tasks.named<me.champeau.jmh.JMHTask>("jmh") {
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
@@ -3604,7 +3553,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | `http.context` types, `OperationParams.toRequestContext` | `Call`; `RequestOptions.operationName` |
 | Each type §7.2 moves or renames (the `Default*Step`s, `*Options`, `*Condition`s and `*Predicate`s, and `HttpLogLevel`, `ServerOverrideRetryPredicate`, `SetDateStep`, `ThrowOnHttpErrorStep`, `BearerTokenAuthStep`, `KeyCredentialAuthStep`, `IdempotencyKeyStep`, `ClientIdentityStep`, which change package or name) | its successor in §7.2 |
 | `RequestOptions.tags`, `Builder.tag(…)` | `attribute(AttributeKey, value)` |
-| `KeyCredential`, `NamedKeyCredential`, `Credential`, `BearerTokenProvider` | `ApiKeyAuthenticator`, `TokenCredential`; a `KeyCredential.prefix` goes into the key, which is placed verbatim (`ApiKeyAuthenticator.header(scheme, "Authorization", "SharedAccessKey $key")`, AUTH-26) |
+| `KeyCredential`, `NamedKeyCredential`, `Credential`, `BearerTokenProvider` | `ApiKeyAuthenticator`, `TokenCredential`; a `KeyCredential.prefix` goes into the key, which is placed verbatim (`ApiKeyAuthenticator.header(scheme, HttpHeaderName.AUTHORIZATION, "SharedAccessKey $key")`, AUTH-26) |
 | Descriptor ladder (if SD-60 is confirmed) | `SecurityRequirement` |
 | `Meter`, `LongCounter`, `DoubleHistogram`, `NoopMeter`, `HttpInstrumentationOptions.meter` (if SD-69 is confirmed) | a `Monitor` subscriber |
 | `HttpTracer`, `HttpTracerFactory`, `NoopHttpTracer`, `NoopHttpTracerFactory`, `InstrumentationContext.httpTracerFactory` and its `NoopInstrumentationContext` override (if SD-58 is confirmed) | `CoreEvents` through `Monitor` |
@@ -3684,7 +3633,7 @@ At `a204323` the index holds 664 rows (`grep -cE '^\| [A-Z]+-[0-9]+ \|' docs/pro
 prefixes `PLUG`, `CALL`, `TRUST` and `EVT` are free (`grep -cE "\b$p-[0-9]+\b"` → 0 each). The spec ledger gives a
 verdict on every row of SEAM, CTX, PIPE, RECOV, RETRY, REDIR, AUTH, TRANSPORT, ASYNC and XCUT, every other row of the
 sections its header's second selection names, and every row elsewhere that names a redesigned mechanism or that this
-design cites. After resolving the contradictions as §4 decides (Appendix A.3's 17 rows, which the ledger's §4.1 groups
+design cites. After resolving the contradictions as §4 decides (Appendix A.3's rows, which the ledger's §4.1 groups
 by mechanism, and the others it lists), it keeps, amends, deletes or moves each row (RECOV-32 and RECOV-33 move into
 §8.2) and adds the new ids below. The ledger's §5 derives the number of rows, of each verdict and of new ids by the
 commands it states; this document keeps none of those counts, so an edit to the ledger cannot leave one stale here.
@@ -3854,7 +3803,7 @@ shuts its server down before the transport is closed, and teardown's `close()` i
 | Case | Assertion |
 |---|---|
 | Headers held 10 s, call `timeout` 500 ms | `DeadlineExceededException`; elapsed ≥ 500 ms and < 10 s (without the bound the 200 arrives at 10 s and the row fails) |
-| Headers at once, then 6 body bytes one per 600 ms; `timeout` 1 s | the body reads fully, no exception: the bound ends at headers (M1, M2); the plant "watchdog exited after the body" fails at about 1 s |
+| Headers at once, then 6 body bytes one per 600 ms; `timeout` 1 s | the body reads fully, no exception: the bound ends at headers (M1, M2) |
 | `attemptTimeout` 300 ms, `timeout` 30 s, headers held 10 s | `NetworkException` with `isRetryable`, not `DeadlineExceededException` |
 | `remaining() ≤ 0` before send (a `FixedClock` past the deadline) | `DeadlineExceededException`, server `requestCount == 0` |
 | `remaining()` positive at `checkBeforeSend` and zero when the watchdog is armed (a clock that reaches the deadline on its first read after `checkBeforeSend`); headers held 10 s | the call ends with `DeadlineExceededException` well before 10 s; the plant "arm the `AsyncTimeout` with `remaining()` unrounded" waits the full 10 s (Okio reads 0 as no timeout, SD-30) |
@@ -3926,8 +3875,10 @@ against `mockwebserver3` servers A (the trust root) and B, asserting on each `Re
 The expected outcome of every cell follows from one rule, so the test computes it rather than listing it: a request to a
 trusted origin carries what Auth and the handlers put on it; one to an untrusted origin carries none of the registered
 secrets (headers or query parameters) and no userinfo, keeps its non-secret headers, raises `SecretStripped` when
-something was removed, and is never challenged-and-replayed; `http` to a trusted origin with credentials throws before
-any send (SD-43); a side request whose own origin is untrusted and that carries a secret throws before any send (SD-52);
+something was removed, and is never challenged-and-replayed, no authenticator member being called for it (SD-43, the
+one guard for what an authenticator writes without registering it); `http` to a trusted origin with credentials
+throws before any send (SD-43); a side request whose own origin is untrusted and that carries a secret throws before
+any send (SD-52);
 and no exception a cell ends with holds a planted secret value or userinfo in its message or any cause's (SD-29), nor
 does any captured log line, event payload or recorded span attribute (SD-64, SD-70). The named rows below are the
 cells the issues found, kept as named tests so a reader finds each issue's reproduction.
@@ -3936,20 +3887,18 @@ cells the issues found, kept as named tests so a reader finds each issue's repro
 |---|---|
 | #228 custom-header key on redirect | A answers 301/302/303/307/308 to B; Auth with `ApiKeyAuthenticator.header("k", X-Api-Key, …)`: B sees no `X-Api-Key`; same with an ATTEMPT hook adding `X-Api-Key` and `secretHeader(X-Api-Key)`; `trustOrigin(B)` keeps it |
 | Query-placed key | `ApiKeyAuthenticator.query`: B's request URL has no key; a hook adding a `secretQueryParameter` to every attempt: stripped for B |
-| Hop built from `response.request` | a planted hop builder fails the two rows above |
 | Paginator next page (#268) | page 1 on A links `rel="next"` to B: B gets no `Authorization` and keeps the template's `Accept`, the walk continues (PAGE-23, PAGE-37); a `file:` link ends the stream |
 | Nested `asTransport()` | outer Redirect follows A → B; the inner pipeline's Auth does not stamp B |
 | Side pipeline | a token request redirected cross-origin loses its `Authorization`; a hook copying the call's request (or `response.request`) into `call.send` to B throws, B sees no request (SD-52) |
 | Native redirect bypass | an OkHttp BYO client built with defaults: a 302 is returned to the SDK, not followed; one whose `authenticator` answers Basic: B's 401 after a hop is returned, B sees no `Authorization` (SD-31) |
-| Lookalike host (M13) | A is `https://ibm.example`; a 302 to `https://ıbm.example` (a `FakeHttpTransport` records it): no credential, `SecretStripped` raised; the plant `equals(ignoreCase = true)` stamps it |
-| Authority split by `\` (M15) | page 1 on A links `rel="next"` to `https://<B>\@<A>/p2`, through a `Paginator` over a pipeline with `ApiKeyAuthenticator.header` and the OkHttp transport, on the JDK 8 `test` task: neither server receives `X-Api-Key` for page 2; the plant "compare `URL.host` without the authority scan" delivers the key to B, as `a204323` does |
+| Lookalike host (M13) | A is `https://ibm.example`; a 302 to `https://ıbm.example` (a `FakeHttpTransport` records it): no credential, `SecretStripped` raised |
+| Authority split by `\` (M15) | page 1 on A links `rel="next"` to `https://<B>\@<A>/p2`, through a `Paginator` over a pipeline with `ApiKeyAuthenticator.header` and the OkHttp transport, on the JDK 8 `test` task: neither server receives `X-Api-Key` for page 2, where `a204323` delivers it to B |
 | Paginator over a lambda `Sender` | template with `Authorization`, next link to B: B's request has none (SD-44); a next link to B with a two-`@` userinfo (`https://u@x:S3CR3T@<B>/p2`): no recorded request holds `S3CR3T`; on the JDK 8 `test` task, a next link `https://<B>\@<A>/p2` (no origin, SD-40): the request the lambda receives carries no `Authorization` (the paginator's own strip, which nothing behind a lambda backs) |
 | Plaintext (closed #9, AUTH-28, REDIR-15) | with `allowSchemeDowngrade(true)`, the `https://a` → `http://b` hop is forwarded credential-free; with the default, the hop fails with `IllegalStateException` and B sees no request; a call to `http://a` with Auth throws before any send |
 | Challenge replay to another origin (#244) | `onChallenge` returning a request to B is not replayed; one returning it over `http` to an origin `trustOrigin` names → `IllegalStateException`, the 401 closed, no second request (SD-56) |
 | 303 after a POST (#246) | `shouldRedirect = { true }`, `follow303` false: the next hop is a body-less GET; a 307 after a POST with a one-shot body and POST allowed: `IllegalStateException`, the 307 closed, one request (REDIR-6) |
 | Plugin widening trust | a plugin calling `trustOrigin` in `install()` fails `build()`; one keeping its install scope and calling `trustOrigin` after `install()` returns, from a thread it started, gets `IllegalStateException` and the application's next `build()` does not trust the host (SD-35) |
 | Challenge on an untrusted hop (#244's scenario) | A redirects to `http://B` (downgrade allowed), B answers 401 with `WWW-Authenticate`: no authenticator's `onChallenge` is called, the 401 is returned, B saw one request with no credential |
-| Return to the trust root | A → B → A: B sees no credential; the second request to A carries the credential again |
 | `trustOrigin` keeps cookies (SD-46) | `trustOrigin(B)`; A redirects to B: B receives the caller-set `Cookie` and `Proxy-Authorization`; a caller-set `Authorization` is still removed by Redirect on every hop (REDIR-7) |
 | Paginator over the empty pipeline | `Paginator(Sender.of(transport), …)` with a template carrying `Authorization`, next link to B: B gets none (the fast paths stand down under an anchor, SD-18) |
 
@@ -3977,18 +3926,8 @@ others restate their issue's scenario and are run in the build.
 | #230 | `UrlRedactor.redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` returns its input, `S3CR3T` included, and so does `redactUrlValue("//u:S3CR3T@h.example/x")`, the issue's second path (M19) | `UrlRedactorTest`'s generated spellings (#515), scheme-relative values and `http(s)` URLs with no authority among them: no output holds the sentinel, and a two-`@` URL with a query keeps its host (OBS-14); `EventsTest` and `LoggingTest` rows with a two-`@` userinfo in every URL field and log line (SD-70) |
 | #313 | `UrlRedactor.redact(URL("https://h/p?api-version=1;sig=S3CR3T"))` keeps `S3CR3T` (M19) | the same generated test's `;`-joined pairs behind an allow-listed name |
 
-The other constraint issues of §1.3 each have a named test in the issue ledger; the costliest: #236 (503
-`Retry-After: 3600`, `maxWait` 10 s → returned at once, `requestCount == 1`), #237 (`collectAllAsync` cancelled → the
-server records no request after the cancel), #239 (401 with `Basic` and `Bearer` challenges on separate
-`WWW-Authenticate` lines → the token is evicted and refetched), #243 (§10.3's JDK 11 late-response row), #245
-(`Location: file:///etc/passwd` → the 3xx returned, no second request), #258 (§6.11's blocking-source row), #266
-(`retry-after-ms: 9223372036855` → clamped, no `ArithmeticException`, no wait past `maxWait`), #314 (RFC 850 and asctime
-`Retry-After` dates honoured, a two-digit year read per RFC 9110 §5.6.7). Five of the issue ledger's reproductions were
-run at `a204323` (§B.19), each failing as its row says: #237 (the walk's page-1 future was not cancelled, and page 2 was
-requested after the cancel), #239 (the 401 returned, one request, one token fetch), #245 (the transport received
-`file:/etc/passwd` and its `IllegalArgumentException` surfaced, the 302 closed), #259 (on a direct executor
-`interruptibleFuture` cleared the caller's interrupt flag) and #276 (five of six concurrent `executeAsync` calls reached
-the server within 2 s; the sixth only after the first five's 3 s holds ended).
+The other constraint issues of §1.3 each have a named test and reproduction in the issue ledger; the Proof cells it
+marks probed were run at `a204323` (§B.19), each failing as its cell says, and the rest restate their issue's scenario.
 
 The bugs closed by the #552 work of §4.15, each with the reproduction it fails on at `a204323` and its successor:
 
@@ -4024,7 +3963,7 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | Secret query names matched decoded and case-insensitively | match names exactly | `SecretCheckTest` SD-41 deciding input |
 | Logs and events compare secret query names as the check does (SD-41's one function) | in `UrlRedactor`, match registered names exactly while the allow-list keeps the shared comparison (a plant in the shared function changes both sides and proves nothing) | `LoggingTest` and `EventsTest` variant-spelling rows, which allow-list `api_key`: `API_KEY`'s and `api%5Fkey`'s values appear verbatim |
 | The check judges its own input's origin | judge Auth's input | §10.5 authenticator-rewrites-the-URL cells |
-| Install scope | guard by an "inside `install()`" flag | §10.5 plugin-widening row (the call after `install()` returns) |
+| Install scope | guard by an "inside `install()`" flag; separately, remove the guard | §10.5 plugin-widening row (the call after `install()` returns) |
 | Side calls inherit the parent's trust | trust the side request's own origin | `SidePipelineTest` copied-request rows |
 | Side Logging cap | apply the cap to the plugin's level only | `SidePipelineTest` `Logging.LEVEL` row |
 | The side Redirect re-sends no body to an untrusted origin (SD-52 (3)) | give side calls the main pipeline's Redirect policy | `SidePipelineTest` token-POST 307 row: the untrusted host records the POST and its body |
@@ -4036,6 +3975,7 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | A transport failure quotes no URL | let the JDK transport throw its native `URISyntaxException` | §10.3 `?q=a b` row: the message holds `planted` |
 | Nested trust | inner trusts the received request | §10.5 nested row |
 | Trust before HTTPS | swap the two checks | closed #9 row |
+| Auth judges trust through SD-40's one function (SD-43) | in Auth alone, compare hosts with `equals(ignoreCase = true)` (the secret check, left correct, still strips what a built-in authenticator stamps, so only the authenticator's call shows the plant) | §10.5 lookalike targets: an authenticator member is called |
 | Retry-safety, method arm / replayable arm / header arm | drop each arm in turn | `RetryTest` deciding inputs of SD-55 |
 | Flags before classification | classify by type only | contract "cancel while awaiting headers" on OkHttp (M4 shape) |
 | Leaf resumes once | remove the CAS | completion vs cancel race test: each run is 1,000 races aligned by a `CyclicBarrier`, asserting every `Response` closed exactly once or delivered unclosed; killed in each of 10 runs |
@@ -4086,20 +4026,18 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | One call per Reactor subscription | share one future across subscriptions | `ReactorTest`: two subscriptions, two requests |
 | JDK ≥ 16 cancels natively | never cancel | `testOnJdk21` contract cancel row |
 | A delivered JDK body's abort handle closes the body stream (SD-32) | cancel the native future instead | contract stalled-SSE close row: the JDK read stays blocked until the server writes |
-| The JDK `execute` classifies its `get()`'s `CancellationException` (SD-32) | let it propagate | contract cancel-while-awaiting-headers row, `execute` by `onAbort`, in `testOnJdk21`: `CancellationException` instead of `InterruptedIOException` |
+| The JDK `execute` classifies its `get()`'s `CancellationException` (SD-32) | let it propagate | contract cancel-while-awaiting-headers row, `execute` by `onAbort`, in `testOnJdk21`: `CancellationException` instead of `InterruptedIOException`, in most runs but not all (a waiting `get()` interrupted and then cancelled threw it in 1,675 of 2,000 rounds on JDK 21.0.13, §B.12), so its kill rate over 10 runs is the reported result |
 | OkHttp BYO retries off | keep `retryOnConnectionFailure` | contract connection-closed row (OkHttp), whose pooled connection is the only input the setting changes: two requests reach the server |
-| Deadline before send | skip `checkBeforeSend` | contract `requestCount == 0` |
-| OkHttp watchdog exits at headers | exit after the body | contract body-trickle case |
+| Deadline before send, through both transport members | skip `checkBeforeSend`; separately, skip it in `executeAsync` only | contract `requestCount == 0` row, through each member the transport implements |
+| OkHttp watchdog exits at headers | exit after the body | contract body-trickle case: the call fails at about 1 s |
 | A watchdog that fired after `execute()` returned fails the attempt (SD-30) | return the response when `exit()` reports the fire | OkHttp's direct test of the step after `exit()` (§6.3): nothing is thrown and the response's close count stays 0 |
-| JDK < 16 no native cancel | always cancel | contract JDK 11 late-response case |
-| JDK `execute` reaches its late response | implement `execute` with `client.send` | contract JDK 11 late-response case through `execute` |
+| On JDK 11 the late response is reached and closed (SD-32) | always cancel the native future; separately, implement `execute` with `client.send` | contract JDK 11 late-response case (through `execute` for the second) |
 | OkHttp turns an interrupt seen at return into the caller's cancel (SD-30) | return the response whatever the interrupt flag | contract cancel row, interrupt case on OkHttp: a 200 delivered |
 | Deadline named by the bound that fired | throw `DeadlineExceededException` when only the attempt deadline passed | contract "attempt timeout with call time left"; SD-21's replay deciding input in `RetryTest` |
 | A bound call takes its parent's deadlines as they are (SD-21) | give a side call the parent's `remaining()` as its call deadline | `SidePipelineTest` bound-call row: `DeadlineExceededException`, one attempt |
 | Retry judges waits by the call deadline | compare the delay with `remaining()` | SD-21's `Retry-After: 5` deciding input in `RetryTest` |
 | Interrupt flag before retryability | evaluate the `Retryable`/`IOException` rule first | contract `FileRequestBody` interrupt case; `RetryTest` interrupted-thread row |
 | Kahn with the smallest key | depth-first order | `OrderResolverTest` deciding inputs |
-| `install()` scope | remove the guard | §10.5 plugin-widening row |
 | `maxWait` gives up | clamp and wait | #236 test |
 | `Retry-After` single exit clamp | move the clamp before the jitter | `RetryAfterTest` `X-RateLimit-Reset` row |
 | `Monitor` re-entrancy | drop the flag | `MonitorTest` re-entrancy |
@@ -4126,7 +4064,6 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | The fake transport allocates nothing | build the `Response` per call in the fake | `bare` exceeds 1 B and `verifyAllocations` fails |
 | `onAbort` storage and the abort handle cost no object | keep an attempt's hooks in a list from the first; separately, attach the abort handle by rebuilding the delivered `Response` around a wrapping body | gate `oneHook` fails each time (256 B and 608 B against its 208 B limit, M22), which it reaches only because the fake registers a hook and returns a body (SD-5) |
 | The plugin contract can fail | each known-bad sample plugin of §10.2 | the contract case written for it, and only that case |
-| The transport contract reaches both members | skip `checkBeforeSend` in `executeAsync` only | contract `requestCount == 0` row through `executeAsync` |
 | `apiCheck` reaches | change one public signature without `apiDump` | `apiCheck` fails before trusting the final dump |
 | A plugin-SPI keep rule | delete it | `r8Run` fails, else the rule is not added (#505) |
 | Internal tier stays opt-in (SD-99) | drop a module's `optIn` line, or the annotation from one `internal` declaration | that module's `compileKotlin` fails; `apiCheck` fails with the declaration in the dump |
@@ -4169,9 +4106,9 @@ unless a guard rule keeps it).
 ### 10.8 Spec-ledger requirements the component tests do not name
 
 Every requirement the spec ledger adds or amends lands with a test that drives its conformance note, except those
-whose note asks only for documentation (PIPE-61, TRUST-6), which the review reads, and EVT-10, a MAY this pull request
-does not build. Most are rows of the component tests above; these are the rest, each a row of the named test, run on
-both drivers where a call is made.
+whose note asks only for documentation (PIPE-61, TRUST-6), which the review reads, REDIR-29 and RETRY-50, which the
+slice's count by class reads (§6.2.3), and EVT-10, a MAY this pull request does not build. Most are rows of the
+component tests above; these are the rest, each a row of the named test, run on both drivers where a call is made.
 
 | Requirements | Test | Input → outcome |
 |---|---|---|
@@ -4192,12 +4129,11 @@ both drivers where a call is made.
 | CALL-1 | dispatch test | every hook, interceptor and authenticator of one call records the same `Call` instance, on each thread it runs on |
 | CALL-7 | `EngineTest` | an attempt with two `onAbort` hooks, the first throwing: the second still runs and one WARN line names the first |
 | CALL-11, ASYNC-9 | `PropagationTest` | `call.context.restore()` on a thread with MDC `{own=1}`: the caller's value inside the scope, `{own=1}` after `close()`; a fork's task sees the caller's value |
-| CALL-13 | `SidePipelineTest` | a side call's events carry `side = true` |
+| CALL-13 | `SidePipelineTest` | a side call's `CallStarted` and `CallFinished` carry `isSideCall` true |
 | CALL-14 | `SidePipelineTest` | cancelling the parent while its `call.send` awaits headers runs the side attempt's `onAbort` and closes a late response |
 | CALL-17, AUTH-30 | `AuthTest` | a 401 replayed once: the ATTEMPT hook ran once, and the replay's `AttemptStarted` and `AttemptFinished` carry the rejected attempt's number and are marked replays |
 | CALL-18 | `EngineTest` | the async × async-transport deadline rows without a scheduler, which await the stage blocking (SD-21), on the system clock with a 200 ms `timeout`, asserting the outcome and a lower bound only |
-| OBS-23 | `OpenTelemetryTracingTest` | a span from a tracer whose sampler drops it, with valid ids, puts `trace.id` and `span.id` in the MDC inside `makeCurrentWithLoggingContext`; `NoopSpan` puts none |
-| OBS-26 | `OpenTelemetryTracingTest` | `NoopSpan` reports 32 and 16 zeros |
+| OBS-23, OBS-26 | `OpenTelemetryTracingTest` | a span from a tracer whose sampler drops it, with valid ids, puts `trace.id` and `span.id` in the MDC inside `makeCurrentWithLoggingContext`; `NoopSpan` reports 32 and 16 zeros; it puts no key, nor does a test `Span` with a valid trace id and a zero span id, or one the other way round (each arm of SD-102's check) |
 | RETRY-1, XCUT-5, XCUT-7 | `RetryTest` | for every status 100–599, `Retry.defaultRetryIf()` and the internal classifier agree, and for every 4xx and 5xx so does the baked `isRetryable` of the `HttpException` `HttpExceptionFactory` builds for it, 507 retried and 501 not; a `retryIf` retrying 501 retries it; one excluding 500 leaves a 500 unretried |
 | RETRY-13 | `SidePipelineTest` | a side call answered 503 `Retry-After: 2`, then 200, waits 2 s on the pipeline's `FixedClock`, as a main call does |
 | RETRY-39 | `RetryTest` | a `delay` returning a value beats a `Retry-After` hint, the hint beats `fixedDelay`, and a failure (no response) skips the hint |
@@ -4213,7 +4149,7 @@ both drivers where a call is made.
 | TRUST-4 | `SecretCheckTest` | a caller-set `Cookie` on a request to a trusted `http://` origin reaches the transport |
 | PLUG-4 | `ChainTest` | an interceptor returning a response without `proceed` reaches no transport |
 | PLUG-12 | `ChainTest` | an attribute an interceptor sets with `Chain.with` is read by the next interceptor and by the slots, and not by the interceptor above it |
-| PLUG-13 | review, after `apiDump` | the dump lists no public `<init>`, `copy` or `componentN` for the SDK-implemented types SD-75 lists |
+| PLUG-13 | review, after `apiDump` | the dump lists no `copy`, no `componentN` and no public `<init>` but a private constructor's `synthetic` accessor for the SDK-implemented types SD-75 lists or the event payloads |
 
 ---
 
@@ -4270,9 +4206,9 @@ The terms from `Configuration` on cover the #552 work of §4.15. Their dated run
 return 248 issues, 40 of them outside the 356 and the six terms' results: 9 closed and 31 open, two of which are
 #552's §4 folds #341 and #343, so 29 are unlisted; with #240, #246, #297 and #367 that makes the 33 §1.3 adds to the
 184 (`comm -13` of the sorted number lists). They were read for the symbols the pull request changes: #291 joins
-SD-98; #371 is moot (SD-102); #362, #419, #425, #427, #429, #432 and the others on a changed symbol are in §1.3's last
-table; and the rest (#269, #344, #409, #490 among them) touch nothing the pull request changes. The issue ledger holds
-a row for each.
+SD-98; #371 is moot (SD-102); #362, #419, #425, #427, #429, #432 and the others on a changed symbol are in the issue
+ledger's section 13.7; and the rest (#269, #344, #409, #490 among them) touch nothing the pull request changes. The
+issue ledger holds a row for each.
 
 Open pull requests at base: none (`gh api 'repos/dexpace/java-sdk/pulls?state=open&per_page=100'` → `[]`).
 
@@ -4380,6 +4316,7 @@ offered, with the reason.
 |---|---|---|
 | BODY-5 | body-less re-send only for idempotent methods | SD-55 |
 | RETRY-5 | re-sendable iff (no body ∧ idempotent) ∨ (body ∧ replayable) | SD-55 |
+| RETRY-6 | POST and PATCH re-sendable only through a replayable body | SD-55 |
 | RETRY-7 | a bare POST gets exactly one attempt | SD-55 |
 | XCUT-10 | retry-safety; bare POST never retried | SD-55 |
 | RETRY-4 | no-response failures, read timeouts included, always retryable | SD-22 |
@@ -4836,18 +4773,22 @@ settings (both on JDK 21.0.13, the short one on JDK 11.0.33 too): M20. The six: 
 flags and the deadline, reads `remaining()` and registers one pre-built `onAbort` hook per attempt, the hook stored in
 one field (one hook, and redirect + retry), in a list created at the first hook (the same two), or not registered (one
 hook); and the field variant with the delivered `Response` rebuilt around a wrapping body that holds the `Call`, over a
-transport returning a pre-built `Response` with a pre-built body (one hook): M21. Exact attribution: each prototype's
-call run 20,000 times, then 1,000,000 times between two `GC.class_histogram -all` taken through the `DiagnosticCommand`
-MBean, under `-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC -Xmx6g` and M20's flags, the difference divided by the
-calls; and the one-hook prototype under JMH's `-prof jfr`, its `jdk.ObjectAllocationSample` weights summed by class:
-M21. Then the same prototype with the `Call` §5.2 describes in full (the suspended-leaf and fork-owner fields added; the
-hook field swapped by compare-and-set through an `AtomicReferenceFieldUpdater`, holding nothing, one hook, a
-copy-on-write `Runnable[]` or a shared marker, and swapped back to empty at a superseded attempt's end; the region field
-entered and left by compare-and-set; delivery by compare-and-set on the flags word; the secret check as SD-40's
-allocation-free comparison), its transport stage registering one or two pre-built hooks per attempt, the list and
-wrapping-body variants as above, and fast path 1 taken after SD-40's authority scan, all in one run with the short
-settings on JDK 21.0.13 and 11.0.33, with M21's one-hook prototype in the same run (168 B on both), and the one- and
-two-hook calls counted exactly by class as above: M22.
+transport returning a pre-built `Response` with a pre-built body (one hook). Then the same prototype with the `Call`
+§5.2 describes in full (the suspended-leaf and fork-owner fields added; the hook field swapped by compare-and-set
+through an `AtomicReferenceFieldUpdater`, holding nothing, one hook, a copy-on-write `Runnable[]` or a shared marker,
+and swapped back to empty at a superseded attempt's end; the region field entered and left by compare-and-set;
+delivery by compare-and-set on the flags word; the secret check as SD-40's allocation-free comparison), its transport
+stage registering one or two pre-built hooks per attempt, the list and wrapping-body variants as above, and fast path 1
+taken after SD-40's authority scan, all in one run with the short settings on JDK 21.0.13 and 11.0.33, with the earlier
+one-hook prototype in the same run (168 B on both); then, with the same settings and JDKs, the gate's `async` over it
+(a `CallFuture` extending `CompletableFuture` that is the coroutine's completion, the driver in its context and the
+executor's first task, and an MDC capture and restore that each return a shared object when `slf4j-nop`'s MDC holds
+nothing; `sendAsync(…).join()` on a direct executor over the empty pipeline), beside today's `toAsync(Runnable::run)`
+(112 B in the same run): M22. Exact attribution: the one-hook call of both prototypes and the full one's two-hook call,
+each run 20,000 times, then 1,000,000 times between two `GC.class_histogram -all` taken through the
+`DiagnosticCommand` MBean, under `-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC -Xmx6g` and M20's flags, the
+difference divided by the calls; and the earlier one-hook prototype under JMH's `-prof jfr`, its
+`jdk.ObjectAllocationSample` weights summed by class: M22.
 
 **B.19 Reproductions and test seams at `a204323`.** In a clone of `a204323`, scratch test classes in `sdk-core`'s and
 `sdk-transport-okhttp`'s test source sets, run with `./gradlew --offline :<module>:test --tests '<FQCN>' --rerun` on
@@ -4885,4 +4826,8 @@ answering 407 then 200 (the second request carried `Proxy-Authorization: Basic �
 second arm), and OkHttp 5.0.0 clients with `retryOnConnectionFailure` on and off sending a GET and a POST with a byte
 body to a `mockwebserver3` response with `onResponseStart(SocketEffect.CloseSocket())`: on a fresh connection each
 reached the server once and failed with an `IOException` either way; on a connection a first 200 left pooled, twice
-(the re-send answered 200) with the setting on and once with it off (§10.3's dropped-connection row).
+(the re-send answered 200) with the setting on and once with it off (§10.3's dropped-connection row). A third clone,
+the same way, ran the other reproductions the issue ledger marks probed, each failing as its Proof cell says: #218,
+#219, #222, #223, #238, #266 (async half), #281, #282, #283, #291, #320 and #477 (its own test) in `sdk-core`, #324 in
+`sdk-async-reactor` and #234 in `sdk-async-coroutines`; #264 is JDK 8 `javac` compiling a Java
+`InstrumentationContext` and a `TraceId.getNOOP()` call against `sdk-core`'s classes.
