@@ -1613,7 +1613,14 @@ default read timeout, so swapping transports keeps the bound (#467); `Duration.Z
 quiet SSE stream. The JDK `ResponseAdapter` wraps the body `InputStream` in an internal `IdleTimeoutInputStream` that
 arms a one-shot task before each blocking `read` and cancels it when `read` returns, on one daemon
 `ScheduledThreadPoolExecutor` (`setRemoveOnCancelPolicy(true)`) that the transport creates on first use and shuts down
-in `close()`, BYO-client transports included, since the scheduler is the transport's own. A task that fires closes the
+in `close()`, BYO-client transports included, since the scheduler is the transport's own. A `read` that the JDK
+body stream's `available()` says its current buffer can serve arms nothing (that stream serves a read from its current
+buffer without waiting; where `available()` reports 0 the task is armed), and each stream reuses one `Runnable`, so on
+JDK 21 a body pays one scheduled task and one cancel per read that waits on the network, not per read; this matters
+because the default is on for every JDK-transport caller and the queue's lock is shared by every stream of the
+transport. Probe: against a server sending 10 body bytes, then 10 more 1.5 s later, an 8 KiB `read` returned the 10
+buffered bytes at once on JDK 11.0.33 and 21.0.13; `available()` reported 1 before it on 21.0.13 and 0 on 11.0.33, so
+on JDK 11 every read is armed, as without this rule. A task that fires closes the
 JDK stream, which ends the blocked `read`, and the wrapper throws a retryable `NetworkException` whose cause is a
 `SocketTimeoutException`, leaving the interrupt flag alone (TRANSPORT-4); new TRANSPORT-37 states the bound. A
 behaviour break (§8.3). Probe, run for this design: closing an `ofInputStream()` body from another thread 500 ms into a
