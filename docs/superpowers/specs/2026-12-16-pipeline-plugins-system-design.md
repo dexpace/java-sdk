@@ -1258,9 +1258,9 @@ changes: `@Throws(IOException::class)` on every member that may throw one (a `Fa
 replace the error by throwing, as PLUG-16 allows), `fun interface`s, `@JvmStatic`, `@JvmField` for constants,
 `@JvmOverloads` on defaulted class members and constructors, no Kotlin function type (today's
 `IdempotencyKeyStep.keyStrategy` and `MdcSnapshot.withMdc` go), no value class, and each handle a caller closes
-(`Subscription`, `ContextScope`) declaring a `close()` without a checked exception. Signatures this pull request does
-not touch keep theirs: `Tristate.fold`, `JsonField.fold` and `TraceIdType.generate` still take Kotlin function types
-(#469) and `InstrumentationContext`'s trace members stay mangled (#264). Collections: each `List`, `Set` or `Map` a
+(`Subscription`, `ContextScope`) declaring a `close()` without a checked exception. The signatures at `a204323` that
+break these rules are changed or deleted too: `Tristate.fold` and `JsonField.fold` (SD-101), `TraceIdType.generate` and
+the mangled trace members (SD-102). Collections: each `List`, `Set` or `Map` a
 published type returns (`SecurityRequirement.alternatives`, `TokenRequest.scopes`, event payload fields) is an
 unmodifiable view of a copy, and `build()` copies the collections user-implemented types return (`HttpPlugin.requires`,
 `Authenticator.secretHeaders`, `secretQueryParameters`), so a later mutation changes neither the plan nor the secret
@@ -2480,7 +2480,7 @@ at every loop SD-107 names; OBS rows naming `InstrumentationContext`, the trace 
 (SD-102).
 
 **Resolves.** #467, #469, #458, #468, #264, #376, #346, #347, #353, #396, #420, #479, #476, #221, #291, #390, #392,
-#418, #503; advances #453, #455, #470 (§1.2).
+#418; advances #453, #455, #470 (§1.2).
 
 **Tests.** As each SD-98–SD-107 entry lists; the new contract cases are §10.3's, the folded issues' are §10.5's.
 
@@ -3389,3 +3389,19 @@ request and closes the socket without writing a byte, and `HttpClient` (HTTP/1.1
 body, on a fresh connection and on a pooled one (after a keep-alive 200), each request counted by the server. JDK
 11.0.33 and 21.0.13 alike: the GET reached the server twice and failed with `IOException: HTTP/1.1 header parser
 received no bytes` (on the pooled connection the re-sent GET was answered 200), the POST once. Linux 6.18, 4 cores.
+
+**B.11 The engine's per-call allocation.** In a clone of `a204323`, B.6's module with its fake transport returning one
+pre-built `Response`, benchmarks of today's `bare`, `HttpPipeline.of`, the same with a 30 s `timeout`, one
+`HttpStep(POST_RETRY)` passing the request on, `DefaultRedirectStep` + `DefaultRetryStep`, and
+`toAsync(Runnable::run).sendAsync(request).join()` (`execute` there does not compile: `AsyncHttpPipeline` has none).
+Beside them, three Kotlin prototypes of the new synchronous path over the same transport, each with a 200 response that
+neither redirects nor retries. As §6.2 first described it: one `suspend fun proceedFrom(stage, request)` dispatching by
+`when` over [ATTEMPT hook, secret check, transport] and [Redirect, Retry, secret check, transport], started through a
+`suspend` lambda; the `Call` holding a `ReentrantLock` and a region list the transport stage enters; the secret check
+building lower-cased origin strings for the trust root and the target. The same frames over the budgeted `Call` (no
+lock, list or string). As §6.2.3 budgets it: a descent function whose only `suspend` call is a tail call runs the hook,
+the field-by-field origin comparison and the blocking transport inline, Redirect and Retry each take a frame, the call
+starts from a static function reference with the `Call` as receiver, and the transport stage records its thread in one
+`Call` field. `./gradlew :sdk-benchmarks:jmh -PjmhJdk=<11|21>` with and without `jvmArgsAppend
+-XX:-DoEscapeAnalysis`, B.6's iterations, on JDK 11.0.33 and 21.0.13: M14. The prototypes model the allocations of a
+call that ends without suspending; cancellation, events and deadlines add no object there (§6.2.3).
