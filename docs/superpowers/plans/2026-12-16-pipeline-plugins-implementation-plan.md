@@ -1054,15 +1054,15 @@ commitments; the commit gate, not these, decides when a commit is done.
 `sdk-core`'s, whose added work runs in series: in `test`, the three 100,000-race rows of design §6.2, 1.8–5.1 s each
 over the engine prototype aligned by a `CyclicBarrier`, Kover's agent attached as Gradle attaches it or not (0.2–0.6 s
 spinning; design §B.18), the ten runs of the 1,000-race rows, the sync rows awaiting a stage against a 200 ms
-system-clock deadline, and the URL corpus (under 1 s over its prototype at this round's design, JVM start included,
-JDK 8u514 and 21.0.13); `testOnJdk21`, a JVM of its own repeating the engine rows, §6.7's classes and the corpus; the
+system-clock deadline, and the URL corpus (under 1 s over design §B.13's prototype, JVM start included, JDK 8u514
+and 21.0.13); `testOnJdk21`, a JVM of its own repeating the engine rows, §6.7's classes and the corpus; the
 no-SLF4J task's JVM; and `interleavingTest`, design §10.9's ten scenarios at 200 invocations, which took 40–42 s over a
 prototype of the per-call state, one scenario over the engine prototype 4.5–4.8 s (design §B.20), and 40–60 s in a
 Gradle task under load (§2.4). That is some 20–45 s before `interleavingTest` and 40–60 s in it, so about 1 to 2
 minutes: some 225–270 s at the base median and 340–385 s at its slowest, under §4's 480 s trigger and the step's
-10-minute limit. Beside that path run the gate's JMH run, about
-14 s (§6.17), which no cache skips; the transport contract's real-clock rows (§10.3, §10.8), whose holds and timeouts
-sum to about 16 s a run, on OkHttp (JDK 8) and twice in series on the JDK transport (11 and 21); and
+10-minute limit. Beside that path run the gate's JMH run, about 14 s (§6.17), which no cache skips; the transport
+contract's real-clock rows (§10.3, §10.8), whose holds and timeouts sum to about 16 s a run, on OkHttp (JDK 8) and
+twice in series on the JDK transport (11 and 21); and
 `sdk-plugin-testing`'s two test tasks. These are summed from the design's delays and from prototypes, not measured on
 the engine. Each slice's gate cell records the measured seconds (§3.2), and §4's second stop rule holds its 480 s
 trigger against those, not this estimate.
