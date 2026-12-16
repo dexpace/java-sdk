@@ -913,13 +913,16 @@ is filed with M17's probe before S1 (SD-94). The JDK client asks its authenticat
 and answers, but the client re-sends once inside the tunnel without `Proxy-Authorization` and the SDK sees the re-sent
 request's response: the origin reads nothing (M17). That re-send is native and not idempotence-gated (a POST is sent
 twice, its body from the transport's copy), another the JDK transport's KDoc names beside the one below. A
-`Proxy-Authorization` header a caller sets on an `https` request
-through an HTTP proxy is the caller's, not the proxy configuration's that TRANSPORT-30 governs, and the transports
-differ: OkHttp sends it inside the tunnel, so a trusted origin reads the proxy credential and the proxy never sees it,
-while the JDK client never sends it to the origin (a Basic one goes on the `CONNECT` when Basic tunnelling is enabled,
-and nowhere under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`), M17. That is left open (§1.4),
-stated in `OkHttpTransport`'s KDoc, which names `ProxyOptions` and the client's `proxyAuthenticator` as the ways to
-give a proxy credentials, and filed with M17's probe before S1. JDK `create(client)` throws `IllegalArgumentException`
+`Proxy-Authorization` header, a caller-set one included, is meant for a proxy (RFC 9110 §11.7.2): the JDK client never
+sends it to an origin, directly or inside a tunnel (it goes on the `CONNECT`, a Basic one only when Basic tunnelling is
+enabled), while OkHttp at `a204323` sends it to the origin on every route but a plain HTTP proxy, direct `http` and
+`https` and inside a tunnel alike (M17). So both OkHttp clients, managed and derived, end their network interceptors
+with one that removes `Proxy-Authorization` from a request whose connection's route does not go to an HTTP proxy
+without a tunnel (`route.proxy.type()` other than `HTTP`, or `route.requiresTunnel()`), which gives OkHttp the JDK
+client's behaviour (TRANSPORT-30; probed, M17). OkHttp builds the `CONNECT` from the route alone, so a caller's header
+authenticates no OkHttp tunnel; `OkHttpTransport`'s KDoc names `ProxyOptions` and the client's `proxyAuthenticator` as
+the ways to give a proxy credentials (§1.4). Live and unfiled at `a204323`, it is filed with M17's probe before S1 and
+closes with this PR. JDK `create(client)` throws `IllegalArgumentException`
 when `client.followRedirects() != NEVER` (a JDK client cannot be derived). A JDK client's `authenticator()` is asked for
 every 401 and 407 the client receives and cannot be split, so it is accepted, and the KDoc of `create(client)` states
 what it does, which §10.3 pins (M18): one that answers `RequestorType.SERVER` sends its credentials to every host that
