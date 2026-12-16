@@ -1,0 +1,60 @@
+== Picked up JAVA_TOOL_OPTIONS: 
+NO_RECHECK (leafNoStage) budget=400: leafNoStage inv=400 ran=4 4.49s FAILED: the call never ended
+REREAD_BEFORE_REGISTER (leafLate) budget=400: leafLate inv=400 ran=12 4.59s FAILED: response delivered=false closed 0 times
+NO_SELF_CHECK (timer) budget=400: timer inv=400 ran=31 4.87s FAILED: a live timer holds the leaf after the call ended
+CHECK_THEN_WRITE (flags) budget=400: flags inv=400 ran=10 3.87s FAILED: a hook ran on a delivered response
+HOOK_LIST_AND_FLAG (hookRegister) budget=400: hookRegister inv=400 ran=12 4.34s FAILED: the hook ran 0 times
+DROP_ON_FAILURE (dropOnFailure) budget=400: dropOnFailure inv=400 ran=11 4.31s FAILED: the aborted attempt's hook ran 0 times
+EXIT_WITHOUT_LOCK (regionExit) budget=400: regionExit inv=400 ran=40 4.09s FAILED: the worker's next task sees the cancel's interrupt
+EVERY_INTERRUPT_DELIVERED (priorFlag) budget=400: priorFlag inv=400 ran=12 4.35s FAILED: the thread's own interrupt was cleared at the region's exit
+LOCK_IN_REGION (priorFlag) budget=400: priorFlag inv=400 ran=77 5.30s FAILED: the thread's own interrupt was cleared at the region's exit
+REGISTER_NO_CANCEL_CHECK (forkCancel) budget=400: forkCancel inv=400 ran=4 3.92s FAILED: a fork registered as its call was cancelled ran on
+NO_OWNER_CHECK (forkOwner) budget=400: forkOwner inv=400 ran=2 3.81s FAILED: a fork created as its owner returned ran on
+ENTRY_LOCK (crossCall) budget=400: crossCall inv=400 ran=17 5.00s FAILED: the thread's own interrupt was cleared at P's region exit
+OWN_FLAGS_ONLY (boundKind) budget=400: boundKind inv=400 ran=100 5.69s FAILED: the bound call ended with abort bits 1, not its parent's deadline
+BOUND_AS_CANCELLED (boundKind) budget=400: boundKind inv=400 ran=2 3.85s FAILED: the bound call ended with abort bits 1, not its parent's deadline
+== Picked up JAVA_TOOL_OPTIONS: 
+NO_RECHECK (leafNoStage) budget=400: leafNoStage inv=400 ran=4 5.42s FAILED: the call never ended
+REREAD_BEFORE_REGISTER (leafLate) budget=400: leafLate inv=400 ran=8 7.19s FAILED: response delivered=false closed 0 times
+NO_SELF_CHECK (timer) budget=400: timer inv=400 ran=23 8.22s FAILED: a live timer holds the leaf after the call ended
+CHECK_THEN_WRITE (flags) budget=400: flags inv=400 ran=10 6.43s FAILED: a hook ran on a delivered response
+HOOK_LIST_AND_FLAG (hookRegister) budget=400: hookRegister inv=400 ran=12 5.51s FAILED: the hook ran 0 times
+DROP_ON_FAILURE (dropOnFailure) budget=400: dropOnFailure inv=400 ran=11 5.87s FAILED: the aborted attempt's hook ran 0 times
+EXIT_WITHOUT_LOCK (regionExit) budget=400: regionExit inv=400 ran=40 5.82s FAILED: the worker's next task sees the cancel's interrupt
+EVERY_INTERRUPT_DELIVERED (priorFlag) budget=400: priorFlag inv=400 ran=12 4.73s FAILED: the thread's own interrupt was cleared at the region's exit
+LOCK_IN_REGION (priorFlag) budget=400: priorFlag inv=400 ran=77 6.64s FAILED: the thread's own interrupt was cleared at the region's exit
+REGISTER_NO_CANCEL_CHECK (forkCancel) budget=400: forkCancel inv=400 ran=4 4.89s FAILED: a fork registered as its call was cancelled ran on
+NO_OWNER_CHECK (forkOwner) budget=400: forkOwner inv=400 ran=2 4.10s FAILED: a fork created as its owner returned ran on
+ENTRY_LOCK (crossCall) budget=400: crossCall inv=400 ran=17 6.05s FAILED: the thread's own interrupt was cleared at P's region exit
+OWN_FLAGS_ONLY (boundKind) budget=400: boundKind inv=400 ran=230 11.08s FAILED: the bound call ended with abort bits 1, not its parent's deadline
+BOUND_AS_CANCELLED (boundKind) budget=400: boundKind inv=400 ran=2 5.94s FAILED: the bound call ended with abort bits 1, not its parent's deadline
+== Picked up JAVA_TOOL_OPTIONS: 
+NO_RECHECK (leafNoStage) budget=400: leafNoStage inv=400 ran=4 4.90s FAILED: the call never ended
+REREAD_BEFORE_REGISTER (leafLate) budget=400: leafLate inv=400 ran=8 4.79s FAILED: response delivered=false closed 0 times
+NO_SELF_CHECK (timer) budget=400: timer inv=400 ran=23 5.55s FAILED: a live timer holds the leaf after the call ended
+CHECK_THEN_WRITE (flags) budget=400: flags inv=400 ran=10 4.95s FAILED: a hook ran on a delivered response
+HOOK_LIST_AND_FLAG (hookRegister) budget=400: hookRegister inv=400 ran=12 5.34s FAILED: the hook ran 0 times
+DROP_ON_FAILURE (dropOnFailure) budget=400: dropOnFailure inv=400 ran=11 6.68s FAILED: the aborted attempt's hook ran 0 times
+EXIT_WITHOUT_LOCK (regionExit) budget=400: regionExit inv=400 ran=40 6.07s FAILED: the worker's next task sees the cancel's interrupt
+EVERY_INTERRUPT_DELIVERED (priorFlag) budget=400: priorFlag inv=400 ran=12 2.81s FAILED: the thread's own interrupt was cleared at the region's exit
+LOCK_IN_REGION (priorFlag) budget=400: priorFlag inv=400 ran=77 4.66s FAILED: the thread's own interrupt was cleared at the region's exit
+REGISTER_NO_CANCEL_CHECK (forkCancel) budget=400: forkCancel inv=400 ran=4 2.61s FAILED: a fork registered as its call was cancelled ran on
+NO_OWNER_CHECK (forkOwner) budget=400: forkOwner inv=400 ran=2 3.85s FAILED: a fork created as its owner returned ran on
+ENTRY_LOCK (crossCall) budget=400: crossCall inv=400 ran=17 3.96s FAILED: the thread's own interrupt was cleared at P's region exit
+OWN_FLAGS_ONLY (boundKind) budget=400: boundKind inv=400 ran=192 5.03s FAILED: the bound call ended with abort bits 1, not its parent's deadline
+BOUND_AS_CANCELLED (boundKind) budget=400: boundKind inv=400 ran=2 3.82s FAILED: the bound call ended with abort bits 1, not its parent's deadline
+== Picked up JAVA_TOOL_OPTIONS: 
+NO_RECHECK (leafNoStage) budget=400: leafNoStage inv=400 ran=4 2.60s FAILED: the call never ended
+REREAD_BEFORE_REGISTER (leafLate) budget=400: leafLate inv=400 ran=15 3.48s FAILED: IndexOutOfBoundsException Index 3 out of bounds for length 1
+NO_SELF_CHECK (timer) budget=400: timer inv=400 ran=400 5.70s no failure
+CHECK_THEN_WRITE (flags) budget=400: flags inv=400 ran=9 4.30s FAILED: a hook ran on a delivered response
+HOOK_LIST_AND_FLAG (hookRegister) budget=400: hookRegister inv=400 ran=87 4.56s no failure
+DROP_ON_FAILURE (dropOnFailure) budget=400: dropOnFailure inv=400 ran=9 3.04s FAILED: the aborted attempt's hook ran 0 times
+EXIT_WITHOUT_LOCK (regionExit) budget=400: regionExit inv=400 ran=400 6.71s no failure
+EVERY_INTERRUPT_DELIVERED (priorFlag) budget=400: priorFlag inv=400 ran=12 3.53s FAILED: the thread's own interrupt was cleared at the region's exit
+LOCK_IN_REGION (priorFlag) budget=400: priorFlag inv=400 ran=37 3.75s FAILED: the thread's own interrupt was cleared at the region's exit
+REGISTER_NO_CANCEL_CHECK (forkCancel) budget=400: forkCancel inv=400 ran=4 2.85s FAILED: a fork registered as its call was cancelled ran on
+NO_OWNER_CHECK (forkOwner) budget=400: forkOwner inv=400 ran=2 3.11s FAILED: a fork created as its owner returned ran on
+ENTRY_LOCK (crossCall) budget=400: crossCall inv=400 ran=400 5.94s no failure
+OWN_FLAGS_ONLY (boundKind) budget=400: boundKind inv=400 ran=51 3.58s FAILED: the bound call ended with abort bits 1, not its parent's deadline
+BOUND_AS_CANCELLED (boundKind) budget=400: boundKind inv=400 ran=2 4.55s FAILED: the bound call ended with abort bits 1, not its parent's deadline

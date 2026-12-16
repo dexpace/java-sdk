@@ -1,0 +1,87 @@
+616	64	ok	build(benchmarks): add a JMH module measuring today's call paths
+617	56	ok	build(benchmarks): gate allocations per call under check
+618	62	ok	docs(skills): document the allocation gate's skip and baseline
+619	57	ok	build(benchmarks): record the baseline values CI measures
+658	54	ok	build!: compile interfaces to JVM default methods only
+659	66	ok	docs(skills): record the jvm-default departure from the styleguide
+660	42	ok	refactor!: add an opt-in internal API tier
+661	50	ok	refactor!: dissolve the util and generics packages
+662	66	ok	refactor!: name builders X.Builder and keep one construction style
+663	62	ok	refactor(core)!: turn growable data classes into final classes
+664	56	ok	refactor(core)!: take Java functional interfaces in fold
+678	57	ok	refactor!: move the step pipeline to http.pipeline.legacy
+716	58	ok	fix(core): redact two-@ userinfo and ;-joined query values
+717	64	ok	fix(core): keep the default when a configured duration overflows
+718	57	ok	feat(core): add the header names the built-in plugins use
+719	62	ok	feat(core): give RequestOptions per-call fields and attributes
+720	62	ok	feat(core): read RequestOptions fields from Configuration keys
+721	65	ok	feat(core): add the Call, its deadlines and the HttpTransport SPI
+722	51	ok	feat(core): add Response.buffered and Response.peek
+723	61	ok	feat(core): run send through one suspend engine and its hooks
+724	63	ok	feat(core): run sendAsync on the engine without holding threads
+725	60	ok	feat(core): carry context across threads through propagators
+726	55	ok	feat(core): add the event API and raise the call events
+727	62	ok	feat(core): install plugins with requires, ordering and checks
+728	64	ok	feat(core): strip registered secrets bound for untrusted origins
+729	58	ok	feat(core): add forks, side requests and the side pipeline
+730	62	ok	test(benchmarks): measure the base scenarios on the new engine
+763	57	ok	refactor: write the transport header and proxy rules once
+764	58	ok	feat!: implement HttpTransport on OkHttp with its contract
+765	63	ok	feat!: implement HttpTransport on the JDK client over sendAsync
+766	55	ok	feat!: stop BYO clients following redirects or retrying
+767	56	ok	feat!: bound the JDK transport's body reads by a timeout
+784	35	ok	feat(core): add the Redirect plugin
+785	59	ok	feat(core): add the Retry plugin and one Retry-After parser
+786	65	ok	feat(core): add the Auth plugin with key and Basic authenticators
+786	60	ok	feat(core): add the bearer authenticator and its token cache
+787	65	ok	feat(core): add the Logging plugin with per-call levels and spans
+787	57	ok	feat: record response bodies for logging as they are read
+788	53	ok	feat(core): add the Idempotency and UserAgent plugins
+788	56	ok	feat(core): add the SetDate and ThrowOnHttpError plugins
+806	55	ok	feat!: install Redirect and Retry in every new pipeline
+807	63	ok	feat(core): compose the side pipeline from the built-in plugins
+808	57	ok	test: run the engine and security suites across the slots
+809	59	ok	test(transport-jdkhttp): show an async call holds no thread
+810	64	ok	test(benchmarks): measure the plugin scenarios on the new engine
+824	34	ok	feat(core): add the Monitor plugin
+825	53	ok	refactor(core)!: remove the metrics SPI from the core
+826	53	ok	refactor(core)!: delete the unused HTTP tracer family
+827	58	ok	feat(core)!: expose span ids as strings Java can implement
+828	63	ok	build(instrumentation-otel): add an OpenTelemetry tracer bridge
+829	61	ok	test(benchmarks): gate an idle Monitor on the event scenarios
+843	61	ok	feat(plugin-testing): add the plugin contract and its harness
+844	63	ok	test(plugin-testing): run the contract on every built-in plugin
+850	50	ok	feat(core)!: send paginator pages through a Sender
+851	49	ok	feat: parse server-sent events from pushed chunks
+852	64	ok	feat(async-coroutines)!: rebuild the adapter on Sender.sendAsync
+852	61	ok	feat(async-reactor)!: rebuild the adapter on Sender.sendAsync
+852	59	ok	feat(async-netty)!: rebuild the adapter on Sender.sendAsync
+852	52	ok	refactor!: delete the virtual-threads adapter module
+853	63	ok	feat(example): show plugins, derived pipelines and call options
+853	57	ok	test(shrink-test): exercise a third-party plugin under R8
+853	41	ok	fix(core): keep the plugin SPI through R8
+876	42	ok	refactor!: delete the legacy step pipeline
+877	42	ok	refactor(core)!: delete the recovery layer
+878	54	ok	refactor(core)!: decide error status with Status alone
+879	67	ok	refactor(core)!: delete the context chain and the trace value types
+880	59	ok	refactor!: delete AsyncHttpClient and the old transport SPI
+881	67	ok	refactor(core)!: delete the credential types authenticators replace
+882	50	ok	refactor(core)!: delete the auth descriptor ladder
+883	43	ok	refactor(core)!: remove RequestOptions.tags
+884	57	ok	refactor(core)!: delete the unprefixed configuration keys
+885	53	ok	refactor!: delete the process-wide configuration slot
+886	64	ok	refactor(core)!: make MdcSnapshot internal with save and restore
+887	52	ok	refactor(core)!: delete FileRequestBody.toByteBuffer
+888	69	ok	refactor(core)!: share one decode path and bound error buffering once
+889	56	ok	fix(core): fail every body-read loop on a zero-byte read
+890	66	ok	refactor(core): hash Request and ServerSentEvent with Objects.hash
+891	63	ok	refactor(core): name the Digest nonce eviction for what it does
+892	63	ok	refactor(core): use the shared helpers and delete Futures.delay
+893	49	ok	test(core): drop the remaining short-code markers
+909	60	ok	docs: rewrite the product spec's front matter and appendices
+910	50	ok	docs: rewrite the pipeline and architecture guides
+911	57	ok	docs: update the HTTP, body-logging, I/O and codegen docs
+912	56	ok	docs: rewrite the README for plugins and the new modules
+913	58	ok	docs: date the historical documents to their base revision
+914	64	ok	docs(skills): sweep CLAUDE.md and the skills for the new runtime
+931	58	ok	perf(core): run the engine's hot path as one state machine

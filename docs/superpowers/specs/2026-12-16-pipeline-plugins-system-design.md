@@ -1564,8 +1564,8 @@ number, on JDK 8u514, 11.0.33, 17.0.21 and 21.0.13; `https://B\@A/` on 21.0.13),
 resolved (an empty host) or `http://my_host/` (an `_`, percent-encoded or non-ASCII host, which it reads as a
 registry-based authority), or a port outside 1–65535: Redirect returns the 3xx (REDIR-18) and the paginator ends the
 stream (PAGE-19), as RFC 3986's grammar refuses the first two, RFC 9110 §4.2.1 has a recipient reject an empty host, and
-the rest would end the call with `IllegalArgumentException`, the JDK client addressing no host `java.net.URI` does not
-read and neither transport such a port. `a204323`'s Redirect returns the first unfollowed on both transports
+the rest would end the call with an exception, the JDK client addressing no host `java.net.URI` does not read and
+neither transport reaching such a port. `a204323`'s Redirect returns the first unfollowed on both transports
 (`URI.resolve` refuses it), and the second (`toURL()` refuses it, JDK 8u514, probed), while its paginator, resolving
 PAGE-19's own `<not a url>` by `URL(base, ref)`, sent `/v1/not%20a%20url` through OkHttp and failed with
 `URISyntaxException` through the JDK transport (JDK 11.0.33, probed); and `https://B\@A/`, which `URL` reads as host A
@@ -1575,8 +1575,9 @@ transport; `//` on `/v1/items`, which `a204323`'s Redirect returns unfollowed (`
 `v1` through OkHttp (JDK 11.0.33 and 21.0.13, probed). At `a204323`, a `Location` or next link to
 `http://my_host:<port>/p2`, `http://ıbm.example:<port>/p2` or `http://ex%61mple.com:<port>/p2`, which OkHttp followed,
 ended the call with the JDK transport's `IllegalArgumentException: unsupported URI`, and one to port 65536 with each
-transport's `IllegalArgumentException` (JDK 11.0.33 and 21.0.13, probed): refused, each gets one outcome on every
-transport, and an OkHttp caller no longer follows a link to such a host (§8.3). A host both parsers read and OkHttp
+transport's `IllegalArgumentException`, and one to port 0 with OkHttp's and a refused connection through the JDK
+transport (JDK 11.0.33 and 21.0.13, probed): refused, each gets one outcome on every transport, and an OkHttp caller
+no longer follows a link to such a host (§8.3). A host both parsers read and OkHttp
 refuses (an IPv6 zone identifier, a label over 63 characters) still fails the hop through OkHttp with
 `IllegalArgumentException`, as that URL sent directly does, since core does not parse a URL as OkHttp does (SD-40).
 `java.net.URI` takes some text RFC 3986's grammar refuses, which is followed: `[` and `]` in a query (`?page[number]=2`)
@@ -3837,8 +3838,8 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | Async auth challenge replay | replayed a one-shot body (#220) | declined; 401 returned |
 | A 303 followed by a custom `shouldRedirect` with `follow303` false | re-sent with the original method and body (#246) | re-issued as a body-less GET |
 | A query-only relative `Location` (`?page=2` on `/v1/items`), and a relative `Location` or `rel="next"` link whose resolved path keeps a dot segment (`/v1/../v2`, `../../../x`, `//<host>/a/../b`) | the `Location`'s last path segment dropped (`/v1/?page=2`); the dot segments sent as written on the JDK transport | resolved by RFC 3986 §5.2.2: `/v1/items?page=2`, and `/v2`, `/x` and `/b` on both transports (SD-59) |
-| A `Location` or `rel="next"` link resolving to an empty host (`///h/p`; `//` as a next link) | Redirect followed it to the same origin as `/h/p`; the paginator sent it through OkHttp to the host its path names (`h`; `v1` for `//` on `/v1/items`), and failed with `IllegalArgumentException` through the JDK transport | the 3xx returned unfollowed (REDIR-18); the stream ends (PAGE-19) (SD-59) |
-| A `Location` or `rel="next"` link to a host `java.net.URI` reads none of (`my_host`, `ıbm.example`, `ex%61mple.com`) or to a port outside 1–65535 | followed through OkHttp and `IllegalArgumentException` through the JDK transport; for port 65536, `IllegalArgumentException` through both | the 3xx returned unfollowed (REDIR-18); the stream ends (PAGE-19) (SD-59) |
+| A `Location` or `rel="next"` link resolving to an empty host (`///h/p`, `////h/p`; `//` as a next link) | Redirect followed it to its base's origin, path `/h/p` or `//h/p`; the paginator sent `////h/p` there as written, and the others through OkHttp to the host their path names (`h`; `v1` for `//` on `/v1/items`), failing with `IllegalArgumentException` through the JDK transport | the 3xx returned unfollowed (REDIR-18); the stream ends (PAGE-19) (SD-59) |
+| A `Location` or `rel="next"` link to a host `java.net.URI` reads none of (`my_host`, `ıbm.example`, `ex%61mple.com`) or to a port outside 1–65535 | followed through OkHttp and `IllegalArgumentException` through the JDK transport; for port 65536, `IllegalArgumentException` through both; for port 0, `IllegalArgumentException` through OkHttp and a `NetworkException` (connection refused) through the JDK transport | the 3xx returned unfollowed (REDIR-18); the stream ends (PAGE-19) (SD-59) |
 | A `rel="next"` link `java.net.URI` rejects (`<not a url>`, PAGE-19's own input) | sent percent-encoded through OkHttp; `URISyntaxException` through the JDK transport | the stream ends (SD-59, PAGE-19) |
 | Redirect's WARN record of an unresolvable `Location` (`/a b?api_key=<key>`) | the value raw, the key included | the value through `redactUrlValue` (SD-59, REDIR-28) |
 | A 401 from an untrusted redirect target | the challenge hook ran (#244) | returned unchanged; no authenticator sees it |
