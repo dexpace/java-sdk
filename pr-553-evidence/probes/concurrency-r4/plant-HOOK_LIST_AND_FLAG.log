@@ -1,0 +1,46 @@
+leaf completes=true jdk16=false deadline+scheduler=false            3628 states  ok
+leaf completes=true jdk16=false deadline+scheduler=true            76825 states  ok
+leaf completes=true jdk16=true deadline+scheduler=false             2980 states  ok
+leaf completes=true jdk16=true deadline+scheduler=true             56984 states  ok
+leaf completes=false jdk16=false deadline+scheduler=false            545 states  ABORT_FIRES_HOOKS
+    ABORT_FIRES_HOOKS: the call was aborted but attempt 1's onAbort hook never ran and its exchange was never released
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@7 > canceller:Cancel@11 > canceller:Cancel@8 > canceller:Cancel@9 > canceller:Cancel@12 > canceller:Canceller@2 > engine:Register@1 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@9 > engine:LeafEngine@110 > engine:LeafEngine@111 > engine:LeafEngine@113 > engine:LeafEngine@114
+leaf completes=false jdk16=false deadline+scheduler=true            8607 states  ABORT_FIRES_HOOKS
+    ABORT_FIRES_HOOKS: the call was aborted but attempt 1's onAbort hook never ran and its exchange was never released
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@7 > canceller:Cancel@11 > canceller:Cancel@8 > canceller:Cancel@9 > canceller:Cancel@12 > canceller:Canceller@2 > engine:Register@1 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@9 > engine:LeafEngine@110 > engine:LeafEngine@111 > engine:LeafEngine@113 > engine:LeafEngine@114
+leaf completes=false jdk16=true deadline+scheduler=false             671 states  ABORT_FIRES_HOOKS
+    ABORT_FIRES_HOOKS: the call was aborted but attempt 1's onAbort hook never ran and its exchange was never released
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@7 > canceller:Cancel@11 > canceller:Cancel@8 > canceller:Cancel@9 > canceller:Cancel@12 > canceller:Canceller@2 > engine:Register@1 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@9 > engine:LeafEngine@110 > engine:LeafEngine@111 > engine:LeafEngine@113 > engine:LeafEngine@114
+leaf completes=false jdk16=true deadline+scheduler=true            12228 states  ABORT_FIRES_HOOKS
+    ABORT_FIRES_HOOKS: the call was aborted but attempt 1's onAbort hook never ran and its exchange was never released
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@7 > canceller:Cancel@11 > canceller:Cancel@8 > canceller:Cancel@9 > canceller:Cancel@12 > canceller:Canceller@2 > engine:Register@1 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@9 > engine:LeafEngine@110 > engine:LeafEngine@111 > engine:LeafEngine@113 > engine:LeafEngine@114
+leaf deadline, no canceller                                         2272 states  ok
+leaf obtrude                                                        3658 states  ok
+leaf scheduler rejects the timer                                     156 states  ok
+leaf scheduler rejects, canceller                                   4799 states  ok
+leaf executor rejects resumptions                                   5354 states  ok
+leaf executor rejects, no canceller                                  174 states  ok
+leaf executor rejects, deadline                                   112607 states  ok
+sync caller interrupt                                                491 states  ok
+sync caller interrupt + deadline                                    1467 states  ok
+sync parent cancel + deadline                                      12140 states  ok
+sync parent cancel, stage never completes                            643 states  ABORT_FIRES_HOOKS
+    ABORT_FIRES_HOOKS: the call was aborted but attempt 1's onAbort hook never ran and its exchange was never released
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:SyncDriver@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@7 > canceller:Cancel@11 > canceller:Cancel@8 > canceller:Cancel@9 > canceller:Cancel@12 > canceller:Canceller@2 > engine:Register@1 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@9 > engine:LeafEngine@110 > engine:LeafEngine@111 > engine:LeafEngine@113 > engine:LeafEngine@114 > engine:SyncDriver@1 > engine:SyncDriver@9
+region OkHttp execute                                                684 states  ok
+region OkHttp execute + foreign interrupt                           1893 states  ok
+region JDK get()                                                     978 states  ok
+region JDK get() + foreign interrupt                                2867 states  ok
+region OkHttp, self-detected call deadline                            74 states  ok
+region OkHttp, self-detected call deadline + cancel                 2117 states  ok
+hooks two attempts                                                  4346 states  ABORT_FIRES_HOOKS
+    ABORT_FIRES_HOOKS: the call was aborted but attempt 1's onAbort hook never ran and its exchange was never released
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:HookEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > engine:HookEngine@1 > engine:Register@0 > canceller:Cancel@7 > canceller:Cancel@11 > canceller:Cancel@8 > canceller:Cancel@9 > canceller:Cancel@12 > canceller:Canceller@2 > engine:Register@1 > engine:HookEngine@2 > engine:HookEngine@3 > engine:HookEngine@4 > engine:HookEngine@5 > engine:HookEngine@6 > engine:HookEngine@8 > engine:HookEngine@9 > engine:HookEngine@110 > engine:HookEngine@111 > engine:HookEngine@113 > engine:HookEngine@114
+hooks two attempts, late attempt-1 response                        23433 states  ok
+region OkHttp + a second thread in a region                         5954 states  ok
+region JDK get() + a second thread + foreign interrupt             24807 states  ok
+delay backoff                                                       1872 states  ok
+delay backoff, scheduler rejects                                      30 states  ok
+delay backoff, scheduler rejects, canceller                          452 states  ok
+forks and side calls                                                3796 states  ok
+variant FIXED plants [HOOK_LIST_AND_FLAG]: 379532 states; rows failing: {ABORT_FIRES_HOOKS=6}

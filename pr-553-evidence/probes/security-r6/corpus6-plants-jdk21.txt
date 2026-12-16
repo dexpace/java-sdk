@@ -1,0 +1,571 @@
+ws-as-http=false
+java 21.0.13.1
+plant=noScan                       sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2925 multiAtHost=0  a=0 b=0 c=0 d=0 value=0
+plant=ignoreCase                   sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2057 multiAtHost=0  a=0 b=0 c=0 d=0 value=0
+plant=userInfoField                sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2057 multiAtHost=0  a=0 b=190 c=0 d=0 value=0
+     b //[::1]@@evil.example/p ok=[::1]@ uri=null
+     b //[fe80::1%25eth0]:8443@@evil.example/p ok=[fe80::1%eth0]:8443@ uri=null
+     b //a@b:S3CR3TU@[::1]/p ok=a@b:S3CR3TU uri=null
+     b //a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b //a@b:S3CR3TU@api.example:8443/p ok=a@b:S3CR3TU uri=null
+     b //a@b:S3CR3TU@strasse.kiosk.example/p ok=a@b:S3CR3TU uri=null
+     b //api.example:8443@@evil.example/p ok=api.example:8443@ uri=null
+     b //api.example@@evil.example/p ok=api.example@: uri=null
+     b //bob@evil.example:S3CR3TU@[::1]/p ok=bob@evil.example:S3CR3TU uri=null
+     b //bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b //bob@evil.example:S3CR3TU@api.example:8443/p ok=bob@evil.example:S3CR3TU uri=null
+     b //bob@evil.example:S3CR3TU@strasse.kiosk.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b //strasse.kiosk.example@@evil.example/p ok=strasse.kiosk.example@: uri=null
+     b //u@v:S3CR3TU@[::1]/p ok=u@v:S3CR3TU uri=null
+     b //u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b //u@v:S3CR3TU@api.example:8443/p ok=u@v:S3CR3TU uri=null
+     b //u@v:S3CR3TU@strasse.kiosk.example/p ok=u@v:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //[::1]@@evil.example/p ok=[::1]@ uri=null
+     b [SD59 URL(base,ref)] //[fe80::1%25eth0]:8443@@evil.example/p ok=[fe80::1%eth0]:8443@ uri=null
+     b [SD59 URL(base,ref)] //a@b:S3CR3TU@[::1]/p ok=a@b:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //a@b:S3CR3TU@api.example:8443/p ok=a@b:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //a@b:S3CR3TU@strasse.kiosk.example/p ok=a@b:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //api.example:8443@@evil.example/p ok=api.example:8443@ uri=null
+     b [SD59 URL(base,ref)] //api.example@@evil.example/p ok=api.example@: uri=null
+     b [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@[::1]/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@api.example:8443/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@strasse.kiosk.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //strasse.kiosk.example@@evil.example/p ok=strasse.kiosk.example@: uri=null
+     b [SD59 URL(base,ref)] //u@v:S3CR3TU@[::1]/p ok=u@v:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //u@v:S3CR3TU@api.example:8443/p ok=u@v:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] //u@v:S3CR3TU@strasse.kiosk.example/p ok=u@v:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] http://a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] http://api.example@@evil.example/p ok=api.example@: uri=null
+     b [SD59 URL(base,ref)] http://bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] http://u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://[::1]@@evil.example/p ok=[::1]@ uri=null
+     b [SD59 URL(base,ref)] https://[fe80::1%25eth0]:8443@@evil.example/p ok=[fe80::1%eth0]:8443@ uri=null
+     b [SD59 URL(base,ref)] https://a@b:S3CR3TU@[::1]/p ok=a@b:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://a@b:S3CR3TU@api.example:8443/p ok=a@b:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://a@b:S3CR3TU@strasse.kiosk.example/p ok=a@b:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://api.example:8443@@evil.example/p ok=api.example:8443@ uri=null
+     b [SD59 URL(base,ref)] https://api.example@@evil.example/p ok=api.example@: uri=null
+     b [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@[::1]/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@api.example:8443/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://strasse.kiosk.example@@evil.example/p ok=strasse.kiosk.example@: uri=null
+     b [SD59 URL(base,ref)] https://u@v:S3CR3TU@[::1]/p ok=u@v:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://u@v:S3CR3TU@api.example:8443/p ok=u@v:S3CR3TU uri=null
+     b [SD59 URL(base,ref)] https://u@v:S3CR3TU@strasse.kiosk.example/p ok=u@v:S3CR3TU uri=null
+     b [SD59 abs-as-written] //[::1]@@evil.example/p ok=[::1]@ uri=null
+     b [SD59 abs-as-written] //[fe80::1%25eth0]:8443@@evil.example/p ok=[fe80::1%eth0]:8443@ uri=null
+     b [SD59 abs-as-written] //a@b:S3CR3TU@[::1]/p ok=a@b:S3CR3TU uri=null
+     b [SD59 abs-as-written] //a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b [SD59 abs-as-written] //a@b:S3CR3TU@api.example:8443/p ok=a@b:S3CR3TU uri=null
+     b [SD59 abs-as-written] //a@b:S3CR3TU@strasse.kiosk.example/p ok=a@b:S3CR3TU uri=null
+     b [SD59 abs-as-written] //api.example:8443@@evil.example/p ok=api.example:8443@ uri=null
+     b [SD59 abs-as-written] //api.example@@evil.example/p ok=api.example@: uri=null
+     b [SD59 abs-as-written] //bob@evil.example:S3CR3TU@[::1]/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 abs-as-written] //bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 abs-as-written] //bob@evil.example:S3CR3TU@api.example:8443/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 abs-as-written] //bob@evil.example:S3CR3TU@strasse.kiosk.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 abs-as-written] //strasse.kiosk.example@@evil.example/p ok=strasse.kiosk.example@: uri=null
+     b [SD59 abs-as-written] //u@v:S3CR3TU@[::1]/p ok=u@v:S3CR3TU uri=null
+     b [SD59 abs-as-written] //u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b [SD59 abs-as-written] //u@v:S3CR3TU@api.example:8443/p ok=u@v:S3CR3TU uri=null
+     b [SD59 abs-as-written] //u@v:S3CR3TU@strasse.kiosk.example/p ok=u@v:S3CR3TU uri=null
+     b [SD59 abs-as-written] http://a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b [SD59 abs-as-written] http://api.example@@evil.example/p ok=api.example@: uri=null
+     b [SD59 abs-as-written] http://bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 abs-as-written] http://u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://[::1]@@evil.example/p ok=[::1]@ uri=null
+     b [SD59 abs-as-written] https://[fe80::1%25eth0]:8443@@evil.example/p ok=[fe80::1%eth0]:8443@ uri=null
+     b [SD59 abs-as-written] https://a@b:S3CR3TU@[::1]/p ok=a@b:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://a@b:S3CR3TU@api.example:8443/p ok=a@b:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://a@b:S3CR3TU@strasse.kiosk.example/p ok=a@b:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://api.example:8443@@evil.example/p ok=api.example:8443@ uri=null
+     b [SD59 abs-as-written] https://api.example@@evil.example/p ok=api.example@: uri=null
+     b [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@[::1]/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@api.example:8443/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://strasse.kiosk.example@@evil.example/p ok=strasse.kiosk.example@: uri=null
+     b [SD59 abs-as-written] https://u@v:S3CR3TU@[::1]/p ok=u@v:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://u@v:S3CR3TU@api.example:8443/p ok=u@v:S3CR3TU uri=null
+     b [SD59 abs-as-written] https://u@v:S3CR3TU@strasse.kiosk.example/p ok=u@v:S3CR3TU uri=null
+     b [URI.resolve] //a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b [URI.resolve] //a@b:S3CR3TU@api.example:8443/p ok=a@b:S3CR3TU uri=null
+     b [URI.resolve] //a@b:S3CR3TU@strasse.kiosk.example/p ok=a@b:S3CR3TU uri=null
+     b [URI.resolve] //api.example:8443@@evil.example/p ok=api.example:8443@ uri=null
+     b [URI.resolve] //api.example@@evil.example/p ok=api.example@: uri=null
+     b [URI.resolve] //bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [URI.resolve] //bob@evil.example:S3CR3TU@api.example:8443/p ok=bob@evil.example:S3CR3TU uri=null
+     b [URI.resolve] //bob@evil.example:S3CR3TU@strasse.kiosk.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [URI.resolve] //strasse.kiosk.example@@evil.example/p ok=strasse.kiosk.example@: uri=null
+     b [URI.resolve] //u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b [URI.resolve] //u@v:S3CR3TU@api.example:8443/p ok=u@v:S3CR3TU uri=null
+     b [URI.resolve] //u@v:S3CR3TU@strasse.kiosk.example/p ok=u@v:S3CR3TU uri=null
+     b [URI.resolve] http://a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b [URI.resolve] http://api.example@@evil.example/p ok=api.example@: uri=null
+     b [URI.resolve] http://bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [URI.resolve] http://u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b [URI.resolve] https://a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b [URI.resolve] https://a@b:S3CR3TU@api.example:8443/p ok=a@b:S3CR3TU uri=null
+     b [URI.resolve] https://a@b:S3CR3TU@strasse.kiosk.example/p ok=a@b:S3CR3TU uri=null
+     b [URI.resolve] https://api.example:8443@@evil.example/p ok=api.example:8443@ uri=null
+     b [URI.resolve] https://api.example@@evil.example/p ok=api.example@: uri=null
+     b [URI.resolve] https://bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [URI.resolve] https://bob@evil.example:S3CR3TU@api.example:8443/p ok=bob@evil.example:S3CR3TU uri=null
+     b [URI.resolve] https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b [URI.resolve] https://strasse.kiosk.example@@evil.example/p ok=strasse.kiosk.example@: uri=null
+     b [URI.resolve] https://u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b [URI.resolve] https://u@v:S3CR3TU@api.example:8443/p ok=u@v:S3CR3TU uri=null
+     b [URI.resolve] https://u@v:S3CR3TU@strasse.kiosk.example/p ok=u@v:S3CR3TU uri=null
+     b http://a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b http://api.example@@evil.example/p ok=api.example@: uri=null
+     b http://bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b http://u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b https://[::1]@@evil.example/p ok=[::1]@ uri=null
+     b https://[fe80::1%25eth0]:8443@@evil.example/p ok=[fe80::1%eth0]:8443@ uri=null
+     b https://a@b:S3CR3TU@[::1]/p ok=a@b:S3CR3TU uri=null
+     b https://a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b https://a@b:S3CR3TU@api.example:8443/p ok=a@b:S3CR3TU uri=null
+     b https://a@b:S3CR3TU@strasse.kiosk.example/p ok=a@b:S3CR3TU uri=null
+     b https://api.example:8443@@evil.example/p ok=api.example:8443@ uri=null
+     b https://api.example@@evil.example/p ok=api.example@: uri=null
+     b https://bob@evil.example:S3CR3TU@[::1]/p ok=bob@evil.example:S3CR3TU uri=null
+     b https://bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b https://bob@evil.example:S3CR3TU@api.example:8443/p ok=bob@evil.example:S3CR3TU uri=null
+     b https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b https://strasse.kiosk.example@@evil.example/p ok=strasse.kiosk.example@: uri=null
+     b https://u@v:S3CR3TU@[::1]/p ok=u@v:S3CR3TU uri=null
+     b https://u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b https://u@v:S3CR3TU@api.example:8443/p ok=u@v:S3CR3TU uri=null
+     b https://u@v:S3CR3TU@strasse.kiosk.example/p ok=u@v:S3CR3TU uri=null
+plant=redactorUserInfoField        sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2057 multiAtHost=0  a=0 b=0 c=156 d=0 value=105
+     c //a@b:S3CR3TU@[::1]/p -> https://a@b:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c //a@b:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c //a@b:S3CR3TU@api.example/p -> http://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c //a@b:S3CR3TU@api.example/p -> https://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c //a@b:S3CR3TU@api.example:8443/p -> https://a@b:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c //a@b:S3CR3TU@strasse.kiosk.example/p -> https://a@b:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c //bob@evil.example:S3CR3TU@[::1]/p -> https://bob@evil.example:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c //bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c //bob@evil.example:S3CR3TU@api.example/p -> http://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c //bob@evil.example:S3CR3TU@api.example/p -> https://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c //bob@evil.example:S3CR3TU@api.example:8443/p -> https://bob@evil.example:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c //bob@evil.example:S3CR3TU@strasse.kiosk.example/p -> https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c //u@v:S3CR3TU@[::1]/p -> https://u@v:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c //u@v:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://u@v:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c //u@v:S3CR3TU@api.example/p -> http://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c //u@v:S3CR3TU@api.example/p -> https://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c //u@v:S3CR3TU@api.example:8443/p -> https://u@v:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c //u@v:S3CR3TU@strasse.kiosk.example/p -> https://u@v:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //a@b:S3CR3TU@[::1]/p -> https://a@b:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //a@b:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //a@b:S3CR3TU@api.example/p -> http://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //a@b:S3CR3TU@api.example/p -> https://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //a@b:S3CR3TU@api.example:8443/p -> https://a@b:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //a@b:S3CR3TU@strasse.kiosk.example/p -> https://a@b:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@[::1]/p -> https://bob@evil.example:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@api.example/p -> http://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@api.example/p -> https://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@api.example:8443/p -> https://bob@evil.example:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@strasse.kiosk.example/p -> https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //u@v:S3CR3TU@[::1]/p -> https://u@v:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //u@v:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://u@v:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //u@v:S3CR3TU@api.example/p -> http://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //u@v:S3CR3TU@api.example/p -> https://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //u@v:S3CR3TU@api.example:8443/p -> https://u@v:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] //u@v:S3CR3TU@strasse.kiosk.example/p -> https://u@v:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] http://a@b:S3CR3TU@api.example/p -> http://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] http://bob@evil.example:S3CR3TU@api.example/p -> http://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] http://u@v:S3CR3TU@api.example/p -> http://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://a@b:S3CR3TU@[::1]/p -> https://a@b:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://a@b:S3CR3TU@api.example/p -> https://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://a@b:S3CR3TU@api.example:8443/p -> https://a@b:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://a@b:S3CR3TU@strasse.kiosk.example/p -> https://a@b:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@[::1]/p -> https://bob@evil.example:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@api.example/p -> https://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@api.example:8443/p -> https://bob@evil.example:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p -> https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://u@v:S3CR3TU@[::1]/p -> https://u@v:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://u@v:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://u@v:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://u@v:S3CR3TU@api.example/p -> https://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://u@v:S3CR3TU@api.example:8443/p -> https://u@v:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https://u@v:S3CR3TU@strasse.kiosk.example/p -> https://u@v:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //a@b:S3CR3TU@[::1]/p -> https://a@b:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //a@b:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //a@b:S3CR3TU@api.example/p -> http://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //a@b:S3CR3TU@api.example/p -> https://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //a@b:S3CR3TU@api.example:8443/p -> https://a@b:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //a@b:S3CR3TU@strasse.kiosk.example/p -> https://a@b:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //bob@evil.example:S3CR3TU@[::1]/p -> https://bob@evil.example:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //bob@evil.example:S3CR3TU@api.example/p -> http://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //bob@evil.example:S3CR3TU@api.example/p -> https://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //bob@evil.example:S3CR3TU@api.example:8443/p -> https://bob@evil.example:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //bob@evil.example:S3CR3TU@strasse.kiosk.example/p -> https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //u@v:S3CR3TU@[::1]/p -> https://u@v:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //u@v:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://u@v:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //u@v:S3CR3TU@api.example/p -> http://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //u@v:S3CR3TU@api.example/p -> https://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //u@v:S3CR3TU@api.example:8443/p -> https://u@v:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] //u@v:S3CR3TU@strasse.kiosk.example/p -> https://u@v:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] http://a@b:S3CR3TU@api.example/p -> http://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] http://bob@evil.example:S3CR3TU@api.example/p -> http://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] http://u@v:S3CR3TU@api.example/p -> http://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://a@b:S3CR3TU@[::1]/p -> https://a@b:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://a@b:S3CR3TU@api.example/p -> https://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://a@b:S3CR3TU@api.example:8443/p -> https://a@b:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://a@b:S3CR3TU@strasse.kiosk.example/p -> https://a@b:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@[::1]/p -> https://bob@evil.example:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@api.example/p -> https://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@api.example:8443/p -> https://bob@evil.example:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p -> https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://u@v:S3CR3TU@[::1]/p -> https://u@v:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://u@v:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://u@v:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://u@v:S3CR3TU@api.example/p -> https://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://u@v:S3CR3TU@api.example:8443/p -> https://u@v:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https://u@v:S3CR3TU@strasse.kiosk.example/p -> https://u@v:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //a@b:S3CR3TU@api.example/p -> http://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //a@b:S3CR3TU@api.example/p -> https://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //a@b:S3CR3TU@api.example:8443/p -> https://a@b:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //a@b:S3CR3TU@strasse.kiosk.example/p -> https://a@b:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //bob@evil.example:S3CR3TU@api.example/p -> http://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //bob@evil.example:S3CR3TU@api.example/p -> https://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //bob@evil.example:S3CR3TU@api.example:8443/p -> https://bob@evil.example:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //bob@evil.example:S3CR3TU@strasse.kiosk.example/p -> https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //u@v:S3CR3TU@api.example/p -> http://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //u@v:S3CR3TU@api.example/p -> https://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //u@v:S3CR3TU@api.example:8443/p -> https://u@v:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] //u@v:S3CR3TU@strasse.kiosk.example/p -> https://u@v:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] http://a@b:S3CR3TU@api.example/p -> http://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] http://bob@evil.example:S3CR3TU@api.example/p -> http://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] http://u@v:S3CR3TU@api.example/p -> http://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https://a@b:S3CR3TU@api.example/p -> https://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https://a@b:S3CR3TU@api.example:8443/p -> https://a@b:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https://a@b:S3CR3TU@strasse.kiosk.example/p -> https://a@b:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https://bob@evil.example:S3CR3TU@api.example/p -> https://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https://bob@evil.example:S3CR3TU@api.example:8443/p -> https://bob@evil.example:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p -> https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https://u@v:S3CR3TU@api.example/p -> https://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https://u@v:S3CR3TU@api.example:8443/p -> https://u@v:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https://u@v:S3CR3TU@strasse.kiosk.example/p -> https://u@v:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c http://a@b:S3CR3TU@api.example/p -> http://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c http://bob@evil.example:S3CR3TU@api.example/p -> http://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c http://u@v:S3CR3TU@api.example/p -> http://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://a@b:S3CR3TU@[::1]/p -> https://a@b:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://a@b:S3CR3TU@api.example/p -> https://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://a@b:S3CR3TU@api.example:8443/p -> https://a@b:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://a@b:S3CR3TU@strasse.kiosk.example/p -> https://a@b:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://bob@evil.example:S3CR3TU@[::1]/p -> https://bob@evil.example:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://bob@evil.example:S3CR3TU@api.example/p -> https://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://bob@evil.example:S3CR3TU@api.example:8443/p -> https://bob@evil.example:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p -> https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://u@v:S3CR3TU@[::1]/p -> https://u@v:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://u@v:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://u@v:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://u@v:S3CR3TU@api.example/p -> https://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://u@v:S3CR3TU@api.example:8443/p -> https://u@v:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://u@v:S3CR3TU@strasse.kiosk.example/p -> https://u@v:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     value //a@b:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //a@b:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //a@b:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //a@b:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //a@b:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //bob@evil.example:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //bob@evil.example:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //bob@evil.example:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //bob@evil.example:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //u@v:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //u@v:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //u@v:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //u@v:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //u@v:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value http://a@b:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value http://bob@evil.example:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value http://u@v:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://a@b:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://a@b:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://a@b:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://a@b:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://bob@evil.example:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://bob@evil.example:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://bob@evil.example:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://bob@evil.example:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://u@v:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://u@v:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://u@v:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://u@v:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https://u@v:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+plant=redactorEmptyHostSentinel    sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2057 multiAtHost=0  a=0 b=0 c=0 d=190 value=0
+     e //[::1]@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e //[fe80::1%25eth0]:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e //a@b:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e //a@b:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e //a@b:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e //a@b:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e //a@b:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e //api.example:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e //api.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e //api.example@@evil.example/p want=http|evil.example|80 got=SENTINEL red=[malformed url]
+     e //bob@evil.example:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e //bob@evil.example:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e //bob@evil.example:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e //bob@evil.example:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e //bob@evil.example:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e //strasse.kiosk.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e //u@v:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e //u@v:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e //u@v:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e //u@v:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e //u@v:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //[::1]@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //[fe80::1%25eth0]:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //a@b:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //a@b:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //a@b:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //a@b:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //a@b:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //api.example:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //api.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //api.example@@evil.example/p want=http|evil.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //bob@evil.example:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //strasse.kiosk.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //u@v:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //u@v:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //u@v:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //u@v:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] //u@v:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] http://a@b:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] http://api.example@@evil.example/p want=http|evil.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] http://bob@evil.example:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] http://u@v:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://[::1]@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://[fe80::1%25eth0]:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://a@b:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://a@b:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://a@b:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://a@b:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://api.example:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://api.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://strasse.kiosk.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://u@v:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://u@v:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://u@v:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 URL(base,ref)] https://u@v:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //[::1]@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //[fe80::1%25eth0]:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //a@b:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //a@b:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //a@b:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //a@b:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //a@b:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //api.example:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //api.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //api.example@@evil.example/p want=http|evil.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //bob@evil.example:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //bob@evil.example:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //bob@evil.example:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //bob@evil.example:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //bob@evil.example:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //strasse.kiosk.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //u@v:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //u@v:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //u@v:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //u@v:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] //u@v:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] http://a@b:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] http://api.example@@evil.example/p want=http|evil.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] http://bob@evil.example:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] http://u@v:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://[::1]@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://[fe80::1%25eth0]:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://a@b:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://a@b:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://a@b:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://a@b:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://api.example:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://api.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://strasse.kiosk.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://u@v:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://u@v:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://u@v:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [SD59 abs-as-written] https://u@v:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //a@b:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //a@b:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //a@b:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //a@b:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //api.example:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //api.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //api.example@@evil.example/p want=http|evil.example|80 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //bob@evil.example:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //bob@evil.example:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //bob@evil.example:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //bob@evil.example:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //strasse.kiosk.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //u@v:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //u@v:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //u@v:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] //u@v:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] http://a@b:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [URI.resolve] http://api.example@@evil.example/p want=http|evil.example|80 got=SENTINEL red=[malformed url]
+     e [URI.resolve] http://bob@evil.example:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [URI.resolve] http://u@v:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://a@b:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://a@b:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://a@b:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://api.example:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://api.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://bob@evil.example:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://bob@evil.example:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://strasse.kiosk.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://u@v:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://u@v:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e [URI.resolve] https://u@v:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e http://a@b:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e http://api.example@@evil.example/p want=http|evil.example|80 got=SENTINEL red=[malformed url]
+     e http://bob@evil.example:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e http://u@v:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e https://[::1]@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e https://[fe80::1%25eth0]:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e https://a@b:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e https://a@b:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e https://a@b:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e https://a@b:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e https://api.example:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e https://api.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e https://bob@evil.example:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e https://bob@evil.example:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e https://bob@evil.example:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e https://bob@evil.example:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+     e https://strasse.kiosk.example@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e https://u@v:S3CR3TU@[::1]/p want=https|::1|443 got=SENTINEL red=[malformed url]
+     e https://u@v:S3CR3TU@api.example/p want=https|api.example|443 got=SENTINEL red=[malformed url]
+     e https://u@v:S3CR3TU@api.example:8443/p want=https|api.example|8443 got=SENTINEL red=[malformed url]
+     e https://u@v:S3CR3TU@strasse.kiosk.example/p want=https|strasse.kiosk.example|443 got=SENTINEL red=[malformed url]
+plant=redactorNoAuthorityVerbatim  sd59Rows=1593/1593 rows=2410 uriRouteRows=1079 urlRefused=817 trustedRows=2057 multiAtHost=0  a=0 b=0 c=64 d=0 value=42
+     c ///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c ///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c ///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c ///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c ///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] ///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] ///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] ///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] ///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] ///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] http:///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https:///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https:///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https:///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https:///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] ///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] ///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] ///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] ///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] ///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] http:///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] http:/u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] http:u:S3CR3TU@api.example/p -> http:u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:/u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:/u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:/u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:/u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:u:S3CR3TU@[::1]/p -> https:u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:u:S3CR3TU@api.example/p -> https:u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:u:S3CR3TU@api.example:8443/p -> https:u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:u:S3CR3TU@strasse.kiosk.example/p -> https:u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] http:///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] http:/u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] http:u:S3CR3TU@api.example/p -> http:u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:/u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:/u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:/u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:u:S3CR3TU@[::1]/p -> https:u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:u:S3CR3TU@api.example/p -> https:u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:u:S3CR3TU@api.example:8443/p -> https:u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:u:S3CR3TU@strasse.kiosk.example/p -> https:u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c http:///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     value ///u:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value http:///u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value http:/u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value http:u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:///u:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:///u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:///u:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:///u:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:/u:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:/u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:/u:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:u:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:u:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:u:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+a204323 UrlRedactor: redact rows=1593 leaking=1544; redactUrlValue leaking=1883
+     redact 
+     redact .
+     redact ..
+     redact ..//evil.example/p
+     redact ./..//evil.example/p
+     redact /
+     redact /%2e%2e//evil.example/p
+     redact /..//evil.example/p
+     redact /..\evil.example/p
+     redact /.//evil.example/p
+     redact //
+     redact ////evil.example/p
+     redact ///evil.example/p
+     redact ///p
+     redact ///u:S3CR3TU@[::1]/p
+     redact ///u:S3CR3TU@[fe80::1%25eth0]:8443/p
+     redact ///u:S3CR3TU@api.example/p
+     redact ///u:S3CR3TU@api.example:8443/p
+     redact ///u:S3CR3TU@strasse.kiosk.example/p
+     redact //127.0.0.1/p
+     redact //:443/p
+     redact //:80/p
+     redact //API.EXAMPLE/p
+     redact //API.EXAMPLE:8443/p
+     redact //STRASSE.KIOSK.EXAMPLE/p

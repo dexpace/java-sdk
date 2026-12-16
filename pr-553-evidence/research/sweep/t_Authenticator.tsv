@@ -1,0 +1,10 @@
+536	open	Pipeline redesign P2: built-in Auth plugin (Authenticator SPI and SecurityRequirement)	enhancement,sdk-core,security,pipeline-redesign
+460	open	Auth: named Authenticators and a per-call SecurityRequirement instead of the descriptor ladder and AuthStep subclasses	enhancement,sdk-core,design,sweep-2026-12
+546	open	Pipeline redesign P6: stabilise the plugin SPI for third-party libraries	enhancement,build,design,pipeline-redesign
+397	open	Fix stale and wrong KDoc in the JDK transport (cancel propagation, ProxyAuthenticator scope)	documentation,sweep-2026-12
+548	open	Pipeline redesign: rewrite the product spec and docs for the plugin model	documentation,design,pipeline-redesign
+532	open	Pipeline redesign P1: trusted origins and the pre-send secret check	enhancement,sdk-core,security,design,pipeline-redesign
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+464	open	Delete the unwired ChallengeHandler/Digest family and add up-front Basic auth	enhancement,sdk-core,design,sweep-2026-12
+387	closed	Bearer token steps: share one token cache and clean up the async helpers	sdk-core,tech-debt,sweep-2026-12
+109	closed	Proxy-auth documentation is internally inconsistent and overstates JDK transport capabilities	documentation,sdk-core

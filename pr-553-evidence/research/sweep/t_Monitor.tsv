@@ -1,0 +1,8 @@
+544	open	Pipeline redesign P5: Monitor plugin	enhancement,sdk-core,pipeline-redesign
+478	open	JDK transport: default-mode by lazy initializes the body-writer executor under a monitor	bug,sdk-core,severity: low
+512	open	detekt: forbid synchronized, @Synchronized and default-mode lazy in main sources	build
+481	open	JDK transport: replace the PipedInputStream body pipe with a lock-based bounded pipe	
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+365	open	HttpTracer and HttpTracerFactory are never called: delete or wire them (owner call)	sdk-core,tech-debt,sweep-2026-12
+108	open	Emit the true body size (and a truncation flag) in instrumentation, not just the preview-capped size	enhancement,sdk-core
+26	closed	Extract a shared instrumentation emitter from the sync and async steps	sdk-core,tech-debt

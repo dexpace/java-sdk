@@ -1,0 +1,45 @@
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:33: * Suspend-friendly facade over [AsyncHttpClient]. Returns the [Response] directly; the underlying
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:41: * `cancel(false)` release it eagerly. See [AsyncHttpClient.executeAsync]'s cancellation contract.
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:46: * Suspend-friendly facade over [AsyncHttpClient] with per-call [options]. Threads [options] into
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:56: * Suspend-friendly facade over [AsyncHttpPipeline.sendAsync]. Mirrors [execute] above but for
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:62: * Suspend-friendly facade over [AsyncHttpPipeline.sendAsync] with per-call [options]. Threads
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:96: * Adapts a synchronous [HttpClient] into an [AsyncHttpClient] backed by a coroutine [scope].
+a204323:sdk-async-netty/src/main/kotlin/org/dexpace/sdk/async/netty/Netty.kt:27: * Wraps [AsyncHttpClient.executeAsync] in a Netty [Future]. The returned future fires its
+a204323:sdk-async-netty/src/main/kotlin/org/dexpace/sdk/async/netty/Netty.kt:34: *   honors interruption is the [AsyncHttpClient]'s contract — see its KDoc.
+a204323:sdk-async-reactor/src/main/kotlin/org/dexpace/sdk/async/reactor/Reactor.kt:29: * Wraps [AsyncHttpClient.executeAsync] in a [Mono]. Each subscription invokes the supplier so
+a204323:sdk-async-reactor/src/main/kotlin/org/dexpace/sdk/async/reactor/Reactor.kt:35: * to the [AsyncHttpClient] implementation.
+a204323:sdk-async-reactor/src/main/kotlin/org/dexpace/sdk/async/reactor/Reactor.kt:41: * the *subscriber's* `trace.id` / `span.id` — both in the [AsyncHttpClient.executeAsync]
+a204323:sdk-async-reactor/src/main/kotlin/org/dexpace/sdk/async/reactor/Reactor.kt:64: * `trace.id` / `span.id` for the [AsyncHttpPipeline.sendAsync] supplier and the
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BearerTokenProvider.kt:13: * Source of fresh [BearerToken]s for [org.dexpace.sdk.core.http.pipeline.steps.BearerTokenAuthStep].
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/Credential.kt:20: *    driven by [BearerTokenProvider] inside [org.dexpace.sdk.core.http.pipeline.steps.BearerTokenAuthStep].
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/KeyCredential.kt:14: * request by [org.dexpace.sdk.core.http.pipeline.steps.KeyCredentialAuthStep]; an optional
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/common/HttpHeaderName.kt:202:        // Microsoft retry headers — consumed by RetryRecovery (Phase B).
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Method.kt:54: * `RetrySettings.DEFAULT_RETRYABLE_METHODS` (the configurable retry allow-list) and the inherent
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/RequestOptions.kt:27: *    (via `PipelineNext.options`); the SDK itself attaches no behaviour to them.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/Retryable.kt:14: * [org.dexpace.sdk.core.pipeline.step.retry.RetryRecovery] asks `error is Retryable` and reads
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/NoopTracer.kt:13: * [org.dexpace.sdk.core.http.pipeline.steps.HttpInstrumentationOptions] when no concrete tracer
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/Tracer.kt:13: * tracer can be plugged in via [org.dexpace.sdk.core.http.pipeline.steps.HttpInstrumentationOptions].
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/operation/OperationParams.kt:23: * ([toRequest] / [toRequestContext]) assembles the [Request] and feeds it into the context
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/operation/OperationParams.kt:59:     * [toRequestContext] carries it onto the [RequestContext] (and through to the
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/operation/OperationParams.kt:60:     * [org.dexpace.sdk.core.http.context.ExchangeContext]) so the tracing seam can label the
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/operation/OperationParams.kt:94:     * Assembles the [Request] ([toRequest]) and promotes [dispatch] into a [RequestContext]
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/AsyncPaginator.kt:21: * Asynchronous, strategy-driven paginator over an [AsyncHttpClient] — the non-blocking
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/AsyncPaginator.kt:86: * client per the [AsyncHttpClient] cancellation contract). A page request already dispatched
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/AsyncPaginator.kt:89: * [AsyncHttpClient] SPI and the paginator cannot close around it: if the cancel settles the
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/AsyncPaginator.kt:127: *   `AsyncHttpClient.executeAsync(request, options)`). Defaults to [RequestOptions.EMPTY], i.e. no
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/AsyncPaginator.kt:484:                        // AsyncHttpClient forbids a null success completion; fail cleanly
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Futures.kt:190:    // throw — so callers that assume async-only failure delivery (the AsyncHttpClient contract) do
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/SdkInfo.kt:13: * [org.dexpace.sdk.core.pipeline.step.ClientIdentityStep] (e.g. `dexpace-sdk/<ver>`,
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/SdkInfo.kt:61:     * [org.dexpace.sdk.core.pipeline.step.ClientIdentityStep]'s builder when no tokens are
+a204323:sdk-example/src/main/kotlin/org/dexpace/sdk/example/ExampleApp.kt:146:        // write should pair this with an idempotency key (see `IdempotencyKeyStep`) so a retried
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt:42: * `java.net.http.HttpClient` implementation of [HttpClient] and [AsyncHttpClient].
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt:64: * `DefaultRedirectStep`; letting the JDK follow redirects underneath would double-handle
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt:402:     *  - `followRedirects`: `false` (SDK has `DefaultRedirectStep`).
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt:471:         * pipeline owns redirect handling via `DefaultRedirectStep`.
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt:477:         * `DefaultRedirectStep` (see the class documentation).
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/BodyPublishers.kt:116: * keyed on `Retryable` (`RetryRecovery`) therefore re-attempts a replayable streamed body whose
+a204323:sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt:41: * OkHttp 5.x implementation of [HttpClient] and [AsyncHttpClient].
+a204323:sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt:59: * `DefaultRedirectStep`; letting OkHttp follow redirects underneath would double-handle
+a204323:sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt:397:     * Note: `followRedirects` defaults to `false` because the SDK has `DefaultRedirectStep`
+a204323:sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt:473:         * because the SDK pipeline owns redirect handling via `DefaultRedirectStep`.
+a204323:sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt:505:            // The SDK pipeline is the single retry authority (DefaultRetryStep / RetryStep).

@@ -1,0 +1,46 @@
+leaf completes=true jdk16=false deadline+scheduler=false            2594 states  ok
+leaf completes=true jdk16=false deadline+scheduler=true            64448 states  TIMER_RELEASED
+    TIMER_RELEASED: the call ended with timer T1 still scheduled and holding its leaf (CALL-9: it pins the call until its delay elapses)
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > canceller:Cancel@7 > canceller:Cancel@8 > engine:LeafEngine@1 > engine:Register@0 > engine:Register@2 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > canceller:Cancel@9 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > canceller:Handoff@0 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@11 > engine:ExecLoop@1 > engine:LeafEngine@12 > engine:LeafEngine@110 > engine:LeafEngine@111 > engine:LeafEngine@113 > engine:LeafEngine@114
+leaf completes=true jdk16=true deadline+scheduler=false             2039 states  ok
+leaf completes=true jdk16=true deadline+scheduler=true             45036 states  TIMER_RELEASED
+    TIMER_RELEASED: the call ended with timer T1 still scheduled and holding its leaf (CALL-9: it pins the call until its delay elapses)
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@7 > engine:LeafEngine@2 > engine:LeafEngine@3 > canceller:Cancel@8 > canceller:Cancel@8 > engine:LeafEngine@4 > canceller:Cancel@9 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > canceller:Handoff@0 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > engine:Win@0 > engine:LeafEngine@10 > engine:LeafEngine@11 > engine:ExecLoop@1 > engine:LeafEngine@12 > engine:LeafEngine@110 > engine:LeafEngine@111 > engine:LeafEngine@113 > engine:LeafEngine@114
+leaf completes=false jdk16=false deadline+scheduler=false            369 states  ok
+leaf completes=false jdk16=false deadline+scheduler=true            6943 states  TIMER_RELEASED
+    TIMER_RELEASED: the call ended with timer T1 still scheduled and holding its leaf (CALL-9: it pins the call until its delay elapses)
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > canceller:Cancel@7 > canceller:Cancel@8 > engine:LeafEngine@1 > engine:Register@0 > engine:Register@2 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > canceller:Cancel@9 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > canceller:Handoff@0 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@11 > engine:ExecLoop@1 > engine:LeafEngine@12 > engine:LeafEngine@110 > engine:LeafEngine@111 > engine:LeafEngine@113 > engine:LeafEngine@114
+leaf completes=false jdk16=true deadline+scheduler=false             500 states  ok
+leaf completes=false jdk16=true deadline+scheduler=true            10476 states  TIMER_RELEASED
+    TIMER_RELEASED: the call ended with timer T1 still scheduled and holding its leaf (CALL-9: it pins the call until its delay elapses)
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@7 > engine:LeafEngine@2 > engine:LeafEngine@3 > canceller:Cancel@8 > canceller:Cancel@8 > engine:LeafEngine@4 > canceller:Cancel@9 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > canceller:Handoff@0 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > engine:Win@0 > engine:LeafEngine@10 > engine:LeafEngine@11 > engine:ExecLoop@1 > engine:LeafEngine@12 > engine:LeafEngine@110 > engine:LeafEngine@111 > engine:LeafEngine@113 > engine:LeafEngine@114
+leaf deadline, no canceller                                         2159 states  ok
+leaf obtrude                                                        2624 states  ok
+leaf scheduler rejects the timer                                     152 states  ok
+leaf scheduler rejects, canceller                                   3430 states  ok
+leaf executor rejects resumptions                                   3875 states  ok
+leaf executor rejects, no canceller                                  168 states  ok
+leaf executor rejects, deadline                                    95897 states  TIMER_RELEASED
+    TIMER_RELEASED: the call ended with timer T1 still scheduled and holding its leaf (CALL-9: it pins the call until its delay elapses)
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > canceller:Cancel@7 > canceller:Cancel@8 > engine:LeafEngine@1 > engine:Register@0 > engine:Register@2 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > canceller:Cancel@9 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > canceller:Handoff@0 > canceller:Handoff@1 > canceller:Handoff@2 > canceller:Cancel@0 > canceller:Handoff@3 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@11 > engine:LeafEngine@12 > engine:LeafEngine@110 > engine:LeafEngine@111 > engine:LeafEngine@113 > engine:LeafEngine@114
+sync caller interrupt                                                481 states  ok
+sync caller interrupt + deadline                                    1417 states  ok
+sync parent cancel + deadline                                       9733 states  ok
+sync parent cancel, stage never completes                            439 states  ok
+region OkHttp execute                                                531 states  ok
+region OkHttp execute + foreign interrupt                           1451 states  ok
+region JDK get()                                                     715 states  ok
+region JDK get() + foreign interrupt                                2095 states  ok
+region OkHttp, self-detected call deadline                            70 states  ok
+region OkHttp, self-detected call deadline + cancel                 1737 states  ok
+hooks two attempts                                                  2882 states  ok
+hooks two attempts, late attempt-1 response                        15464 states  ok
+region OkHttp + a second thread in a region                         4637 states  ok
+region JDK get() + a second thread + foreign interrupt             18255 states  ok
+delay backoff                                                       1954 states  TIMER_RELEASED
+    TIMER_RELEASED: the call ended with timer T2 still scheduled and holding its leaf (CALL-9: it pins the call until its delay elapses)
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:DelayEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > canceller:Cancel@7 > canceller:Cancel@8 > engine:DelayEngine@1 > canceller:Cancel@9 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > canceller:Handoff@0 > engine:DelayEngine@3 > engine:DelayEngine@4 > engine:DelayEngine@5 > engine:DelayEngine@6 > engine:ExecLoop@1 > engine:DelayEngine@7 > engine:DelayEngine@110 > engine:DelayEngine@111 > engine:DelayEngine@113 > engine:DelayEngine@114
+delay backoff, scheduler rejects                                      29 states  ok
+delay backoff, scheduler rejects, canceller                          430 states  ok
+forks and side calls                                                3547 states  ok
+variant FIXED plants [NO_SELF_CHECK]: 306577 states; rows failing: {TIMER_RELEASED=6}

@@ -1,0 +1,752 @@
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# JMH version: 1.37
+# VM version: JDK 21.0.13.1, OpenJDK 64-Bit Server VM, 21.0.13.1+2-1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.AsyncBenchmark.asyncToday
+
+# Run progress: 0.00% complete, ETA 00:01:06
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 33541133.115 ops/s
+# Warmup Iteration   2: 37191868.238 ops/s
+# Warmup Iteration   3: 38741716.135 ops/s
+Iteration   1: 37621391.951 ops/s
+                 gc.alloc.rate:      4017.108 MB/sec
+                 gc.alloc.rate.norm: 112.000 B/op
+                 gc.count:           17.000 counts
+                 gc.time:            15.000 ms
+
+Iteration   2: 38729478.370 ops/s
+                 gc.alloc.rate:      4135.516 MB/sec
+                 gc.alloc.rate.norm: 112.000 B/op
+                 gc.count:           18.000 counts
+                 gc.time:            14.000 ms
+
+Iteration   3: 37764573.724 ops/s
+                 gc.alloc.rate:      4032.594 MB/sec
+                 gc.alloc.rate.norm: 112.000 B/op
+                 gc.count:           18.000 counts
+                 gc.time:            14.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.AsyncBenchmark.asyncToday":
+  38038481.348 ±(99.9%) 10995274.127 ops/s [Average]
+  (min, avg, max) = (37621391.951, 38038481.348, 38729478.370), stdev = 602688.077
+  CI (99.9%): [27043207.221, 49033755.475] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.AsyncBenchmark.asyncToday:gc.alloc.rate":
+  4061.740 ±(99.9%) 1174.164 MB/sec [Average]
+  (min, avg, max) = (4017.108, 4061.740, 4135.516), stdev = 64.360
+  CI (99.9%): [2887.575, 5235.904] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.AsyncBenchmark.asyncToday:gc.alloc.rate.norm":
+  112.000 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (112.000, 112.000, 112.000), stdev = 0.001
+  CI (99.9%): [112.000, 112.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.AsyncBenchmark.asyncToday:gc.count":
+  53.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (17.000, 17.667, 18.000), stdev = 0.577
+  CI (99.9%): [53.000, 53.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.AsyncBenchmark.asyncToday:gc.time":
+  43.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (14.000, 14.333, 15.000), stdev = 0.577
+  CI (99.9%): [43.000, 43.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13.1, OpenJDK 64-Bit Server VM, 21.0.13.1+2-1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.EngineBenchmark.designOneHook
+
+# Run progress: 9.09% complete, ETA 00:01:03
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 5042575.569 ops/s
+# Warmup Iteration   2: 5711662.240 ops/s
+# Warmup Iteration   3: 5877753.203 ops/s
+Iteration   1: 6192665.088 ops/s
+                 gc.alloc.rate:      5289.825 MB/sec
+                 gc.alloc.rate.norm: 896.001 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            20.000 ms
+
+Iteration   2: 5588798.274 ops/s
+                 gc.alloc.rate:      4773.941 MB/sec
+                 gc.alloc.rate.norm: 896.001 B/op
+                 gc.count:           12.000 counts
+                 gc.time:            24.000 ms
+
+Iteration   3: 5967635.729 ops/s
+                 gc.alloc.rate:      5097.365 MB/sec
+                 gc.alloc.rate.norm: 896.001 B/op
+                 gc.count:           12.000 counts
+                 gc.time:            25.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.EngineBenchmark.designOneHook":
+  5916366.364 ±(99.9%) 5567630.064 ops/s [Average]
+  (min, avg, max) = (5588798.274, 5916366.364, 6192665.088), stdev = 305180.591
+  CI (99.9%): [348736.300, 11483996.428] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.designOneHook:gc.alloc.rate":
+  5053.711 ±(99.9%) 4756.097 MB/sec [Average]
+  (min, avg, max) = (4773.941, 5053.711, 5289.825), stdev = 260.698
+  CI (99.9%): [297.614, 9809.807] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.designOneHook:gc.alloc.rate.norm":
+  896.001 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (896.001, 896.001, 896.001), stdev = 0.001
+  CI (99.9%): [896.000, 896.002] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.designOneHook:gc.count":
+  39.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (12.000, 13.000, 15.000), stdev = 1.732
+  CI (99.9%): [39.000, 39.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.designOneHook:gc.time":
+  69.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (20.000, 23.000, 25.000), stdev = 2.646
+  CI (99.9%): [69.000, 69.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13.1, OpenJDK 64-Bit Server VM, 21.0.13.1+2-1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.EngineBenchmark.designRedirectRetry
+
+# Run progress: 18.18% complete, ETA 00:00:56
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 4200858.823 ops/s
+# Warmup Iteration   2: 4841157.229 ops/s
+# Warmup Iteration   3: 5787775.975 ops/s
+Iteration   1: 5271695.079 ops/s
+                 gc.alloc.rate:      4780.884 MB/sec
+                 gc.alloc.rate.norm: 952.001 B/op
+                 gc.count:           13.000 counts
+                 gc.time:            26.000 ms
+
+Iteration   2: 5496504.049 ops/s
+                 gc.alloc.rate:      4955.865 MB/sec
+                 gc.alloc.rate.norm: 952.001 B/op
+                 gc.count:           12.000 counts
+                 gc.time:            23.000 ms
+
+Iteration   3: 5808626.105 ops/s
+                 gc.alloc.rate:      5271.829 MB/sec
+                 gc.alloc.rate.norm: 952.001 B/op
+                 gc.count:           12.000 counts
+                 gc.time:            12.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.EngineBenchmark.designRedirectRetry":
+  5525608.411 ±(99.9%) 4919349.025 ops/s [Average]
+  (min, avg, max) = (5271695.079, 5525608.411, 5808626.105), stdev = 269646.120
+  CI (99.9%): [606259.386, 10444957.436] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.designRedirectRetry:gc.alloc.rate":
+  5002.859 ±(99.9%) 4539.473 MB/sec [Average]
+  (min, avg, max) = (4780.884, 5002.859, 5271.829), stdev = 248.824
+  CI (99.9%): [463.386, 9542.333] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.designRedirectRetry:gc.alloc.rate.norm":
+  952.001 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (952.001, 952.001, 952.001), stdev = 0.001
+  CI (99.9%): [952.000, 952.002] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.designRedirectRetry:gc.count":
+  37.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (12.000, 12.333, 13.000), stdev = 0.577
+  CI (99.9%): [37.000, 37.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.designRedirectRetry:gc.time":
+  61.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (12.000, 20.333, 26.000), stdev = 7.371
+  CI (99.9%): [61.000, 61.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13.1, OpenJDK 64-Bit Server VM, 21.0.13.1+2-1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.EngineBenchmark.leanOneHook
+
+# Run progress: 27.27% complete, ETA 00:00:50
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 20639536.251 ops/s
+# Warmup Iteration   2: 22867923.567 ops/s
+# Warmup Iteration   3: 25334746.664 ops/s
+Iteration   1: 25091314.144 ops/s
+                 gc.alloc.rate:      3827.505 MB/sec
+                 gc.alloc.rate.norm: 160.000 B/op
+                 gc.count:           16.000 counts
+                 gc.time:            14.000 ms
+
+Iteration   2: 25226202.776 ops/s
+                 gc.alloc.rate:      3847.915 MB/sec
+                 gc.alloc.rate.norm: 160.000 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            12.000 ms
+
+Iteration   3: 25236095.230 ops/s
+                 gc.alloc.rate:      3849.589 MB/sec
+                 gc.alloc.rate.norm: 160.000 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            13.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.EngineBenchmark.leanOneHook":
+  25184537.383 ±(99.9%) 1475644.773 ops/s [Average]
+  (min, avg, max) = (25091314.144, 25184537.383, 25236095.230), stdev = 80885.069
+  CI (99.9%): [23708892.610, 26660182.156] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.leanOneHook:gc.alloc.rate":
+  3841.670 ±(99.9%) 224.313 MB/sec [Average]
+  (min, avg, max) = (3827.505, 3841.670, 3849.589), stdev = 12.295
+  CI (99.9%): [3617.357, 4065.982] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.leanOneHook:gc.alloc.rate.norm":
+  160.000 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (160.000, 160.000, 160.000), stdev = 0.001
+  CI (99.9%): [160.000, 160.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.leanOneHook:gc.count":
+  46.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (15.000, 15.333, 16.000), stdev = 0.577
+  CI (99.9%): [46.000, 46.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.leanOneHook:gc.time":
+  39.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (12.000, 13.000, 14.000), stdev = 1.000
+  CI (99.9%): [39.000, 39.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13.1, OpenJDK 64-Bit Server VM, 21.0.13.1+2-1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.EngineBenchmark.leanRedirectRetry
+
+# Run progress: 36.36% complete, ETA 00:00:44
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 15121137.244 ops/s
+# Warmup Iteration   2: 16537194.394 ops/s
+# Warmup Iteration   3: 17528745.217 ops/s
+Iteration   1: 18476536.191 ops/s
+                 gc.alloc.rate:      4791.110 MB/sec
+                 gc.alloc.rate.norm: 272.000 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            14.000 ms
+
+Iteration   2: 18744332.666 ops/s
+                 gc.alloc.rate:      4860.714 MB/sec
+                 gc.alloc.rate.norm: 272.000 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            13.000 ms
+
+Iteration   3: 19064880.821 ops/s
+                 gc.alloc.rate:      4943.495 MB/sec
+                 gc.alloc.rate.norm: 272.000 B/op
+                 gc.count:           16.000 counts
+                 gc.time:            13.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.EngineBenchmark.leanRedirectRetry":
+  18761916.559 ±(99.9%) 5373984.049 ops/s [Average]
+  (min, avg, max) = (18476536.191, 18761916.559, 19064880.821), stdev = 294566.199
+  CI (99.9%): [13387932.510, 24135900.608] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.leanRedirectRetry:gc.alloc.rate":
+  4865.106 ±(99.9%) 1391.761 MB/sec [Average]
+  (min, avg, max) = (4791.110, 4865.106, 4943.495), stdev = 76.287
+  CI (99.9%): [3473.346, 6256.867] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.leanRedirectRetry:gc.alloc.rate.norm":
+  272.000 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (272.000, 272.000, 272.000), stdev = 0.001
+  CI (99.9%): [272.000, 272.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.leanRedirectRetry:gc.count":
+  46.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (15.000, 15.333, 16.000), stdev = 0.577
+  CI (99.9%): [46.000, 46.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.EngineBenchmark.leanRedirectRetry:gc.time":
+  40.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (13.000, 13.333, 14.000), stdev = 0.577
+  CI (99.9%): [40.000, 40.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13.1, OpenJDK 64-Bit Server VM, 21.0.13.1+2-1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.PipelineBenchmark.bare
+
+# Run progress: 45.45% complete, ETA 00:00:37
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 1329307449.121 ops/s
+# Warmup Iteration   2: 1349366783.228 ops/s
+# Warmup Iteration   3: 1325766130.767 ops/s
+Iteration   1: 1335227925.575 ops/s
+                 gc.alloc.rate:      0.007 MB/sec
+                 gc.alloc.rate.norm: ≈ 10⁻⁵ B/op
+                 gc.count:           ≈ 0 counts
+
+Iteration   2: 1343450512.430 ops/s
+                 gc.alloc.rate:      0.007 MB/sec
+                 gc.alloc.rate.norm: ≈ 10⁻⁵ B/op
+                 gc.count:           ≈ 0 counts
+
+Iteration   3: 1340893242.957 ops/s
+                 gc.alloc.rate:      0.007 MB/sec
+                 gc.alloc.rate.norm: ≈ 10⁻⁵ B/op
+                 gc.count:           ≈ 0 counts
+
+
+
+Result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bare":
+  1339857226.988 ±(99.9%) 76770596.146 ops/s [Average]
+  (min, avg, max) = (1335227925.575, 1339857226.988, 1343450512.430), stdev = 4208055.426
+  CI (99.9%): [1263086630.842, 1416627823.133] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bare:gc.alloc.rate":
+  0.007 ±(99.9%) 0.001 MB/sec [Average]
+  (min, avg, max) = (0.007, 0.007, 0.007), stdev = 0.001
+  CI (99.9%): [0.006, 0.007] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bare:gc.alloc.rate.norm":
+  ≈ 10⁻⁵ B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bare:gc.count":
+  ≈ 0 counts
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13.1, OpenJDK 64-Bit Server VM, 21.0.13.1+2-1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.PipelineBenchmark.bareBuilding
+
+# Run progress: 54.55% complete, ETA 00:00:31
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 25048789.636 ops/s
+# Warmup Iteration   2: 29600279.015 ops/s
+# Warmup Iteration   3: 33068524.142 ops/s
+Iteration   1: 33249146.913 ops/s
+                 gc.alloc.rate:      9382.652 MB/sec
+                 gc.alloc.rate.norm: 296.000 B/op
+                 gc.count:           24.000 counts
+                 gc.time:            23.000 ms
+
+Iteration   2: 30692823.817 ops/s
+                 gc.alloc.rate:      8660.792 MB/sec
+                 gc.alloc.rate.norm: 296.000 B/op
+                 gc.count:           23.000 counts
+                 gc.time:            25.000 ms
+
+Iteration   3: 31575546.749 ops/s
+                 gc.alloc.rate:      8910.195 MB/sec
+                 gc.alloc.rate.norm: 296.000 B/op
+                 gc.count:           23.000 counts
+                 gc.time:            24.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bareBuilding":
+  31839172.493 ±(99.9%) 23687496.930 ops/s [Average]
+  (min, avg, max) = (30692823.817, 31839172.493, 33249146.913), stdev = 1298391.637
+  CI (99.9%): [8151675.564, 55526669.423] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bareBuilding:gc.alloc.rate":
+  8984.546 ±(99.9%) 6688.668 MB/sec [Average]
+  (min, avg, max) = (8660.792, 8984.546, 9382.652), stdev = 366.628
+  CI (99.9%): [2295.878, 15673.214] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bareBuilding:gc.alloc.rate.norm":
+  296.000 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (296.000, 296.000, 296.000), stdev = 0.001
+  CI (99.9%): [296.000, 296.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bareBuilding:gc.count":
+  70.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (23.000, 23.333, 24.000), stdev = 0.577
+  CI (99.9%): [70.000, 70.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bareBuilding:gc.time":
+  72.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (23.000, 24.000, 25.000), stdev = 1.000
+  CI (99.9%): [72.000, 72.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13.1, OpenJDK 64-Bit Server VM, 21.0.13.1+2-1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.PipelineBenchmark.empty
+
+# Run progress: 63.64% complete, ETA 00:00:25
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 888742114.160 ops/s
+# Warmup Iteration   2: 891541366.137 ops/s
+# Warmup Iteration   3: 863520680.029 ops/s
+Iteration   1: 862097003.490 ops/s
+                 gc.alloc.rate:      0.007 MB/sec
+                 gc.alloc.rate.norm: ≈ 10⁻⁵ B/op
+                 gc.count:           ≈ 0 counts
+
+Iteration   2: 865569635.994 ops/s
+                 gc.alloc.rate:      0.007 MB/sec
+                 gc.alloc.rate.norm: ≈ 10⁻⁵ B/op
+                 gc.count:           ≈ 0 counts
+
+Iteration   3: 854856311.736 ops/s
+                 gc.alloc.rate:      0.007 MB/sec
+                 gc.alloc.rate.norm: ≈ 10⁻⁵ B/op
+                 gc.count:           ≈ 0 counts
+
+
+
+Result "org.dexpace.sdk.benchmarks.PipelineBenchmark.empty":
+  860840983.740 ±(99.9%) 99719958.419 ops/s [Average]
+  (min, avg, max) = (854856311.736, 860840983.740, 865569635.994), stdev = 5465987.411
+  CI (99.9%): [761121025.321, 960560942.159] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.empty:gc.alloc.rate":
+  0.007 ±(99.9%) 0.001 MB/sec [Average]
+  (min, avg, max) = (0.007, 0.007, 0.007), stdev = 0.001
+  CI (99.9%): [0.007, 0.007] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.empty:gc.alloc.rate.norm":
+  ≈ 10⁻⁵ B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.empty:gc.count":
+  ≈ 0 counts
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13.1, OpenJDK 64-Bit Server VM, 21.0.13.1+2-1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.PipelineBenchmark.oneHook
+
+# Run progress: 72.73% complete, ETA 00:00:18
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 134531336.899 ops/s
+# Warmup Iteration   2: 166582059.487 ops/s
+# Warmup Iteration   3: 189921232.373 ops/s
+Iteration   1: 190716881.619 ops/s
+                 gc.alloc.rate:      8727.858 MB/sec
+                 gc.alloc.rate.norm: 48.000 B/op
+                 gc.count:           25.000 counts
+                 gc.time:            21.000 ms
+
+Iteration   2: 183257748.422 ops/s
+                 gc.alloc.rate:      8386.331 MB/sec
+                 gc.alloc.rate.norm: 48.000 B/op
+                 gc.count:           24.000 counts
+                 gc.time:            21.000 ms
+
+Iteration   3: 176485056.328 ops/s
+                 gc.alloc.rate:      8076.377 MB/sec
+                 gc.alloc.rate.norm: 48.000 B/op
+                 gc.count:           23.000 counts
+                 gc.time:            21.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.PipelineBenchmark.oneHook":
+  183486562.123 ±(99.9%) 129871062.997 ops/s [Average]
+  (min, avg, max) = (176485056.328, 183486562.123, 190716881.619), stdev = 7118671.193
+  CI (99.9%): [53615499.126, 313357625.120] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.oneHook:gc.alloc.rate":
+  8396.855 ±(99.9%) 5945.047 MB/sec [Average]
+  (min, avg, max) = (8076.377, 8396.855, 8727.858), stdev = 325.868
+  CI (99.9%): [2451.809, 14341.902] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.oneHook:gc.alloc.rate.norm":
+  48.000 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (48.000, 48.000, 48.000), stdev = 0.001
+  CI (99.9%): [48.000, 48.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.oneHook:gc.count":
+  72.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (23.000, 24.000, 25.000), stdev = 1.000
+  CI (99.9%): [72.000, 72.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.oneHook:gc.time":
+  63.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (21.000, 21.000, 21.000), stdev = 0.001
+  CI (99.9%): [63.000, 63.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13.1, OpenJDK 64-Bit Server VM, 21.0.13.1+2-1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.PipelineBenchmark.redirectRetry
+
+# Run progress: 81.82% complete, ETA 00:00:12
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 6147683.774 ops/s
+# Warmup Iteration   2: 7447149.017 ops/s
+# Warmup Iteration   3: 7824705.538 ops/s
+Iteration   1: 7859210.477 ops/s
+                 gc.alloc.rate:      4675.307 MB/sec
+                 gc.alloc.rate.norm: 624.001 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            12.000 ms
+
+Iteration   2: 7511742.542 ops/s
+                 gc.alloc.rate:      4468.727 MB/sec
+                 gc.alloc.rate.norm: 624.001 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            15.000 ms
+
+Iteration   3: 8019597.793 ops/s
+                 gc.alloc.rate:      4770.998 MB/sec
+                 gc.alloc.rate.norm: 624.001 B/op
+                 gc.count:           16.000 counts
+                 gc.time:            13.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.PipelineBenchmark.redirectRetry":
+  7796850.271 ±(99.9%) 4736199.546 ops/s [Average]
+  (min, avg, max) = (7511742.542, 7796850.271, 8019597.793), stdev = 259607.079
+  CI (99.9%): [3060650.725, 12533049.817] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.redirectRetry:gc.alloc.rate":
+  4638.344 ±(99.9%) 2818.435 MB/sec [Average]
+  (min, avg, max) = (4468.727, 4638.344, 4770.998), stdev = 154.488
+  CI (99.9%): [1819.909, 7456.779] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.redirectRetry:gc.alloc.rate.norm":
+  624.001 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (624.001, 624.001, 624.001), stdev = 0.001
+  CI (99.9%): [624.000, 624.001] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.redirectRetry:gc.count":
+  46.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (15.000, 15.333, 16.000), stdev = 0.577
+  CI (99.9%): [46.000, 46.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.redirectRetry:gc.time":
+  40.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (12.000, 13.333, 15.000), stdev = 1.528
+  CI (99.9%): [40.000, 40.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13.1, OpenJDK 64-Bit Server VM, 21.0.13.1+2-1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.PipelineBenchmark.timeout
+
+# Run progress: 90.91% complete, ETA 00:00:06
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 877563901.415 ops/s
+# Warmup Iteration   2: 869129659.857 ops/s
+# Warmup Iteration   3: 866150986.443 ops/s
+Iteration   1: 859474513.395 ops/s
+                 gc.alloc.rate:      0.007 MB/sec
+                 gc.alloc.rate.norm: ≈ 10⁻⁵ B/op
+                 gc.count:           ≈ 0 counts
+
+Iteration   2: 852894268.813 ops/s
+                 gc.alloc.rate:      0.007 MB/sec
+                 gc.alloc.rate.norm: ≈ 10⁻⁵ B/op
+                 gc.count:           ≈ 0 counts
+
+Iteration   3: 854995768.065 ops/s
+                 gc.alloc.rate:      0.007 MB/sec
+                 gc.alloc.rate.norm: ≈ 10⁻⁵ B/op
+                 gc.count:           ≈ 0 counts
+
+
+
+Result "org.dexpace.sdk.benchmarks.PipelineBenchmark.timeout":
+  855788183.424 ±(99.9%) 61315863.419 ops/s [Average]
+  (min, avg, max) = (852894268.813, 855788183.424, 859474513.395), stdev = 3360929.375
+  CI (99.9%): [794472320.005, 917104046.844] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.timeout:gc.alloc.rate":
+  0.007 ±(99.9%) 0.001 MB/sec [Average]
+  (min, avg, max) = (0.007, 0.007, 0.007), stdev = 0.001
+  CI (99.9%): [0.007, 0.007] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.timeout:gc.alloc.rate.norm":
+  ≈ 10⁻⁵ B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.timeout:gc.count":
+  ≈ 0 counts
+
+
+# Run complete. Total time: 00:01:09
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+NOTE: Current JVM experimentally supports Compiler Blackholes, and they are in use. Please exercise
+extra caution when trusting the results, look into the generated code to check the benchmark still
+works, and factor in a small probability of new VM bugs. Additionally, while comparisons between
+different JVMs are already problematic, the performance difference caused by different Blackhole
+modes can be very significant. Please make sure you use the consistent Blackhole mode for comparisons.
+
+Benchmark                                                Mode  Cnt           Score           Error   Units
+AsyncBenchmark.asyncToday                               thrpt    3    38038481.348 ±  10995274.127   ops/s
+AsyncBenchmark.asyncToday:gc.alloc.rate                 thrpt    3        4061.740 ±      1174.164  MB/sec
+AsyncBenchmark.asyncToday:gc.alloc.rate.norm            thrpt    3         112.000 ±         0.001    B/op
+AsyncBenchmark.asyncToday:gc.count                      thrpt    3          53.000                  counts
+AsyncBenchmark.asyncToday:gc.time                       thrpt    3          43.000                      ms
+EngineBenchmark.designOneHook                           thrpt    3     5916366.364 ±   5567630.064   ops/s
+EngineBenchmark.designOneHook:gc.alloc.rate             thrpt    3        5053.711 ±      4756.097  MB/sec
+EngineBenchmark.designOneHook:gc.alloc.rate.norm        thrpt    3         896.001 ±         0.001    B/op
+EngineBenchmark.designOneHook:gc.count                  thrpt    3          39.000                  counts
+EngineBenchmark.designOneHook:gc.time                   thrpt    3          69.000                      ms
+EngineBenchmark.designRedirectRetry                     thrpt    3     5525608.411 ±   4919349.025   ops/s
+EngineBenchmark.designRedirectRetry:gc.alloc.rate       thrpt    3        5002.859 ±      4539.473  MB/sec
+EngineBenchmark.designRedirectRetry:gc.alloc.rate.norm  thrpt    3         952.001 ±         0.001    B/op
+EngineBenchmark.designRedirectRetry:gc.count            thrpt    3          37.000                  counts
+EngineBenchmark.designRedirectRetry:gc.time             thrpt    3          61.000                      ms
+EngineBenchmark.leanOneHook                             thrpt    3    25184537.383 ±   1475644.773   ops/s
+EngineBenchmark.leanOneHook:gc.alloc.rate               thrpt    3        3841.670 ±       224.313  MB/sec
+EngineBenchmark.leanOneHook:gc.alloc.rate.norm          thrpt    3         160.000 ±         0.001    B/op
+EngineBenchmark.leanOneHook:gc.count                    thrpt    3          46.000                  counts
+EngineBenchmark.leanOneHook:gc.time                     thrpt    3          39.000                      ms
+EngineBenchmark.leanRedirectRetry                       thrpt    3    18761916.559 ±   5373984.049   ops/s
+EngineBenchmark.leanRedirectRetry:gc.alloc.rate         thrpt    3        4865.106 ±      1391.761  MB/sec
+EngineBenchmark.leanRedirectRetry:gc.alloc.rate.norm    thrpt    3         272.000 ±         0.001    B/op
+EngineBenchmark.leanRedirectRetry:gc.count              thrpt    3          46.000                  counts
+EngineBenchmark.leanRedirectRetry:gc.time               thrpt    3          40.000                      ms
+PipelineBenchmark.bare                                  thrpt    3  1339857226.988 ±  76770596.146   ops/s
+PipelineBenchmark.bare:gc.alloc.rate                    thrpt    3           0.007 ±         0.001  MB/sec
+PipelineBenchmark.bare:gc.alloc.rate.norm               thrpt    3          ≈ 10⁻⁵                    B/op
+PipelineBenchmark.bare:gc.count                         thrpt    3             ≈ 0                  counts
+PipelineBenchmark.bareBuilding                          thrpt    3    31839172.493 ±  23687496.930   ops/s
+PipelineBenchmark.bareBuilding:gc.alloc.rate            thrpt    3        8984.546 ±      6688.668  MB/sec
+PipelineBenchmark.bareBuilding:gc.alloc.rate.norm       thrpt    3         296.000 ±         0.001    B/op
+PipelineBenchmark.bareBuilding:gc.count                 thrpt    3          70.000                  counts
+PipelineBenchmark.bareBuilding:gc.time                  thrpt    3          72.000                      ms
+PipelineBenchmark.empty                                 thrpt    3   860840983.740 ±  99719958.419   ops/s
+PipelineBenchmark.empty:gc.alloc.rate                   thrpt    3           0.007 ±         0.001  MB/sec
+PipelineBenchmark.empty:gc.alloc.rate.norm              thrpt    3          ≈ 10⁻⁵                    B/op
+PipelineBenchmark.empty:gc.count                        thrpt    3             ≈ 0                  counts
+PipelineBenchmark.oneHook                               thrpt    3   183486562.123 ± 129871062.997   ops/s
+PipelineBenchmark.oneHook:gc.alloc.rate                 thrpt    3        8396.855 ±      5945.047  MB/sec
+PipelineBenchmark.oneHook:gc.alloc.rate.norm            thrpt    3          48.000 ±         0.001    B/op
+PipelineBenchmark.oneHook:gc.count                      thrpt    3          72.000                  counts
+PipelineBenchmark.oneHook:gc.time                       thrpt    3          63.000                      ms
+PipelineBenchmark.redirectRetry                         thrpt    3     7796850.271 ±   4736199.546   ops/s
+PipelineBenchmark.redirectRetry:gc.alloc.rate           thrpt    3        4638.344 ±      2818.435  MB/sec
+PipelineBenchmark.redirectRetry:gc.alloc.rate.norm      thrpt    3         624.001 ±         0.001    B/op
+PipelineBenchmark.redirectRetry:gc.count                thrpt    3          46.000                  counts
+PipelineBenchmark.redirectRetry:gc.time                 thrpt    3          40.000                      ms
+PipelineBenchmark.timeout                               thrpt    3   855788183.424 ±  61315863.419   ops/s
+PipelineBenchmark.timeout:gc.alloc.rate                 thrpt    3           0.007 ±         0.001  MB/sec
+PipelineBenchmark.timeout:gc.alloc.rate.norm            thrpt    3          ≈ 10⁻⁵                    B/op
+PipelineBenchmark.timeout:gc.count                      thrpt    3             ≈ 0                  counts
+
+Benchmark result is saved to /tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r1/repo/sdk-benchmarks/build/results/jmh/results.json

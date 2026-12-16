@@ -1,0 +1,45 @@
+5	closed	completed	feat: io modular solution
+14	closed	completed	Bounded response-body capture can loop forever on a Source that returns 0 bytes
+28	closed	completed	Build a first-class QueryParams multimap and remove the QueryParam stub
+45	closed	completed	Opt-in resource leak detector (log-only, no auto-close)
+46	closed	completed	HttpLogLevel.fromEnv with a caller-supplied key and source
+48	closed	completed	Add a checkRequired(name, value) builder helper
+60	closed	completed	Generate withOptions(Consumer<Builder>) returning a new immutable client
+61	closed	completed	Add multipart request body support
+173	closed	completed	http/common: streamline Headers.addAll, MediaType guards/toString/unescape, and ETag predicate
+181	closed	completed	sdk-serde-jackson: simplify TristateModule type-resolution and serializer wiring
+231	open		ProxyOptions writes proxy credentials from HTTPS_PROXY to WARN logs
+240	open		RequestBody.create(BufferedInputStream, len) calls mark(len) and buffers the whole upload in memory
+246	open		A custom shouldRedirect predicate with follow303=false re-sends a POST body on 303
+269	open		Tristate: a missing key decodes as Null instead of Absent (a PATCH round-trip clears fields)
+291	open		Configuration.getDuration can throw ArithmeticException, violating CFG-5's never-throw rule
+297	open		An interrupt during FileRequestBody.writeTo surfaces as a retryable IOException
+298	open		FileRequestBody position+count can overflow, and its constructor throws an undeclared checked exception
+341	open		Deduplicate the bounded(...) factories and snapshot(maxBytes) in LoggableRequestBody/LoggableResponseBody
+342	open		MediaType.parse re-implements of(); remove the empty isHeaderUnsafe wrapper
+343	open		LoggableResponseBody: use existing helpers instead of hand-rolled closeQuietly/asIOException
+344	open		MultipartBody.Part.file/serialized repeat RequestBody.create
+345	open		Headers.entries()/QueryParams.entries() copy maps by hand; QueryParams.parse has redundant checks
+348	open		Declare the 8 KiB I/O chunk size once instead of four times
+362	open		Simplify Configuration.parseDuration
+367	open		LoggingEvent: route six field(...) overloads through one private put()
+371	open		TraceIdType: inline single-use generator functions
+373	open		Span.NOOP and NoopSpan are two public names for one singleton
+375	open		HeaderValueRedactor: tighten visibility and nullability
+404	open		Write the quote-aware header splitter once instead of three times
+409	open		Simplify the pagination strategies' parse bodies and inline RequestRebuilder.withUrl
+419	open		Delete the dead util/Uuids.kt (and spec CFG-32)
+425	open		Simplify the DateTimeRfc1123 parser
+427	open		SdkInfo.javaVendor and SdkInfo.osName are unused
+428	open		Fix stale and wrong text in ProxyOptions
+429	open		ValueEquality is public with no callers: delete or keep (owner call)
+432	open		Move the test wiring repeated in ten module scripts into the root build
+433	open		SlicedOkioBufferedSource re-implements what Okio already does
+435	open		serde-jackson Extensions.kt re-implements Jackson built-ins
+438	open		JacksonObjectMappers.defaultObjectMapper as one builder chain; fix a broken KDoc link
+439	open		TristateModule: remove the empty public Companion and an unreachable branch
+440	open		OkioBufferedSource: replace the secondary constructor with default arguments
+490	open		sdk-serde-jackson: nested JsonField levels each re-buffer their subtree, so decode cost grows with depth × size (undocumented)
+507	open		build: fail when a published API dump holds a name Java cannot call
+519	open		detekt: turn on the UndocumentedPublic rules
+521	open		detekt: turn the WildcardImport backstop back on

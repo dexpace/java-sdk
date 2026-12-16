@@ -1,0 +1,90 @@
+NFR-17	S1/2	gate(text)>S4/15
+NFR-18	S1/2	engine(text)>S4/8 gate(text)>S4/15 monitor(text)>S7/1
+OBS-11	S4/1	trust(note)>S4/13
+OBS-12	S4/1	auth(note)>S6/A1 trust(text)>S4/13
+OBS-16	S4/1	trust(text)>S4/13
+HTTP-34	S4/4	engine(text)>S4/8 events(text)>S4/11 redirect(text)>S6/R1 retry(text)>S6/T1
+HTTP-35	S4/5	engine(text)>S4/8 retry(note)>S6/T1
+CALL-2	S4/6	engine(text)>S4/8 events(text)>S4/11
+CALL-3	S4/6	engine(note)>S4/8 engine(text)>S4/8 events(text)>S4/11 fork/side(text)>S4/14 redirect(text)>S6/R1
+CALL-8	S4/6	async(note)>S4/9 engine(text)>S4/8
+XCUT-1	S4/6	async(text)>S4/9 engine(note)>S4/8 retry(note)>S6/T1
+XCUT-3	S4/6	retry(note)>S6/T1
+XCUT-4	S4/6	engine(note)>S4/8
+BODY-39	S4/7	engine(text)>S4/8 trust(note)>S4/13
+BODY-40	S4/7	propagation(text)>S4/10 trust(note)>S4/13
+CALL-1	S4/8	async(text)>S4/9 auth(text)>S6/A1 events(text)>S4/11 fork/side(text)>S4/14 propagation(text)>S4/10 redirect(text)>S6/R1
+CALL-4	S4/8	fork/side(text)>S4/14 redirect(text)>S6/R1 retry(note)>S6/T1
+CALL-5	S4/8	auth(note)>S6/A1 retry(note)>S6/T1
+CALL-6	S4/8	retry(note)>S6/T1
+CALL-7	S4/8	async(text)>S4/9 auth(text)>S6/A1 fork/side(text)>S4/14 logging(text)>S6/L1
+CFG-20	S4/8	async(note)>S4/9
+CFG-21	S4/8	async(note)>S4/9
+PIPE-41	S4/8	async(note)>S4/9 events(note)>S4/11
+PIPE-43	S4/8	async(note)>S4/9
+PIPE-45	S4/8	async(note)>S4/9
+PIPE-55	S4/8	async(text)>S4/9 events(note)>S4/11 gate(note)>S4/15 install(note)>S4/12 trust(text)>S4/13
+PIPE-56	S4/8	events(note)>S4/11 gate(note)>S4/15 propagation(text)>S4/10
+PLUG-16	S4/8	auth(text)>S6/A1 propagation(text)>S4/10 retry(note)>S6/T1
+PLUG-2	S4/8	redirect(note)>S6/R1 retry(note)>S6/T1
+PLUG-3	S4/8	async(note)>S4/9
+PLUG-5	S4/8	events(note)>S4/11 install(note)>S4/12
+PLUG-6	S4/8	events(text)>S4/11 logging(text)>S6/L1
+TRANSPORT-17	S4/8	redirect(text)>S6/R1 retry(text)>S6/T1
+ASYNC-2	S4/9	auth(text)>S6/A1 events(text)>S4/11
+ASYNC-3	S4/9	adapters(text)>S8/D1
+CALL-16	S4/9	adapters(note)>S8/D1 events(note)>S4/11
+CALL-18	S4/9	auth(note)>S6/A1
+CALL-9	S4/9	retry(text)>S6/T1
+PIPE-42	S4/9	events(text)>S4/11
+PIPE-58	S4/9	auth(note)>S6/A1 events(note)>S4/11
+ASYNC-8	S4/10	events(text)>S4/11 logging(note)>S6/L1 redirect(text)>S6/R1
+OBS-24	S4/10	install(text)>S4/12 trust(note)>S4/13
+EVT-14	S4/11	logging(note)>S6/L1
+EVT-2	S4/11	gate(note)>S4/15 monitor(note)>S7/1
+EVT-4	S4/11	fork/side(text)>S4/14 redirect(text)>S6/R1
+EVT-5	S4/11	redirect(note)>S6/R1 retry(note)>S6/T1
+EVT-6	S4/11	logging(text)>S6/L1 trust(note)>S4/13
+PIPE-49	S4/12	trust(note)>S4/13
+PLUG-10	S4/12	gate(note)>S4/15
+PLUG-11	S4/12	retry(note)>S6/T1 transport(note)>S5/2
+PLUG-13	S4/12	auth(text)>S6/A1
+PLUG-17	S4/12	trust(text)>S4/13
+XCUT-11	S4/12	auth(text)>S6/A1 redirect(text)>S6/R1
+TRUST-1	S4/13	fork/side(text)>S4/14 paginator(note)>S8/P1
+TRUST-2	S4/13	auth(text)>S6/A1
+TRUST-3	S4/13	auth(note)>S6/A1 redirect(note)>S6/R1
+CALL-14	S4/14	auth(text)>S6/A1
+TRUST-8	S4/14	auth(note)>S6/A1 redirect(note)>S6/R1
+SEAM-11	S5/3	retry(text)>S6/T1
+TRANSPORT-12	S5/3	auth(note)>S6/A1
+XCUT-2	S5/3	retry(note)>S6/T1
+TRANSPORT-1	S5/4	redirect(note)>S6/R1
+TRANSPORT-30	S5/4	auth(note)>S6/A1 logging(note)>S6/L1
+TRANSPORT-35	S5/4	auth(note)>S6/A1 redirect(note)>S6/R1 retry(text)>S6/T1
+AUTH-29	S6/A1	redirect(text)>S6/R1
+XCUT-16	S6/A1	redirect(note)>S6/R1
+AUTH-37	S6/A2	logging(text)>S6/L1
+RECOV-32	S6/F1	retry(note)>S6/T1
+RECOV-33	S6/F1	auth(note)>S6/A1
+BODY-31	S6/F2	redirect(text)>S6/R1
+PIPE-37	S6/F2	redirect(text)>S6/R1 retry(note)>S6/T1
+OBS-17	S6/L1	redirect(note)>S6/R1
+OBS-37	S6/L1	sse(note)>S8/E1
+OBS-44	S6/L1	otel(text)>S7/5 redirect(text)>S6/R1 retry(note)>S6/T1
+OBS-45	S6/L1	redirect(note)>S6/R1
+TRUST-5	S6/L1	auth(note)>S6/A1 redirect(note)>S6/R1
+BODY-38	S6/L2	redirect(text)>S6/R1 retry(note)>S6/T1 sse(note)>S8/E1
+OBS-42	S6/L2	sse(text)>S8/E1
+REDIR-18	S6/R1	logging(text)>S6/L1
+REDIR-28	S6/R1	logging(text)>S6/L1
+BODY-5	S6/T1	redirect(text)>S6/R1
+HTTP-9	S6/T1	auth(note)>S6/A1
+RETRY-25	S6/T1	logging(text)>S6/L1
+RETRY-5	S6/T1	redirect(text)>S6/R1
+RETRY-50	S6/T1	redirect(note)>S6/R1
+OBS-32	S7/2	otel(text)>S7/5
+OBS-26	S7/4	otel(note)>S7/5
+ASYNC-21	S8/D2	sse(text)>S8/E1
+ASYNC-26	S8/D2	sse(text)>S8/E1
+SSE-39	S8/D2	sse(text)>S8/E1

@@ -1,0 +1,468 @@
+====================================================================================================
+SEAM-25 [delete] design: SD-79, SD-85
+LEDGER: Its only subject, the virtual-threads adapter's owned executor, is deleted with `sdk-async-virtualthreads`; no adapter owns an executor and the pipeline owns none. Successor: SEAM-14, PIPE-45.
+BODY: - **SEAM-25** (**MUST**): An async-runtime adapter that OWNS an executor MUST implement close as an idempotent, ownership-aware release: only the first close shuts the owned executor and emits the lifecycle event. Closing MUST NOT be required to cancel in-flight requests (a graceful drain is acceptable), and an adapter built over a caller-supplied executor MUST NOT shut it down. *Conformance:* close twice → executor shut once, one event; in-flight tasks complete rather than force-interrupted; a BYO executor is untouched.
+====================================================================================================
+BODY-36 [delete] design: SD-106
+LEDGER: Its only realisation, `FileRequestBody.toByteBuffer()`, called only by tests, is deleted; a MAY that nothing realises adds nothing a port needs. Successor: none.
+INDEX: | BODY-36 | MAY | Request/response body and body-logging lifecycle | A file-backed request body MAY expose a read-only memory-mapped view of its byte range for local computation (e.g. hashing/signing) without copying bytes onto the heap, but MUST reject mapping a range larger than a single addressable buffer and MUST document that the mapping's lifetime and any OS-level file locking are tied to the mapped view, not to a channel. |
+====================================================================================================
+BODY-22 [delete] design: SD-63; contradiction 5
+LEDGER: Response logging no longer drains ahead of the caller. Successor: BODY-38.
+BODY: - **BODY-22** (**MUST**): The response-logging wrapper MUST drain the delegate at most once, lazily, on first access (read/snapshot/exception query), buffering up to a configurable byte cap, with concurrent first accesses serialized so the upstream is read exactly once (via a once-latch/mutex that does not pin the carrier thread).
+====================================================================================================
+BODY-23 [delete] design: SD-63; contradiction 5
+LEDGER: No captured, repeatable logging view exists; a repeatable copy is `buffered`'s. Successor: BODY-38, BODY-39.
+BODY: - **BODY-23** (**MUST**): When the whole body fits within the cap (EOF reached before the cap), the wrapper MUST capture it entirely, close the delegate, and thereafter serve every read as a fresh non-consuming view — fully repeatable, with each read succeeding independently.
+====================================================================================================
+BODY-28 [delete] design: SD-63
+LEDGER: No captured fits-cap regime exists; the observer logs a copy of its preview once, at end-of-stream or close, whichever comes first. Successor: BODY-38.
+INDEX: | BODY-28 | MUST | Request/response body and body-logging lifecycle | On the fits-cap path, closing the delegate as part of a successful capture is best-effort: a close failure after a successful full capture MUST NOT be reported as a drain error and MUST NOT prevent the captured body from being served. The captured in-memory buffer MUST survive the wrapper's close (it holds only memory, no transport resource) so post-mortem snapshot logging still works after close. |
+====================================================================================================
+CTX-1 [delete] design: SD-19, SD-24
+LEDGER: The promotion chain is deleted with `http.context`; one call object carries the call's state. Successor: CALL-1.
+BODY: - **CTX-1** (**MUST**): The model MUST provide three context flavors forming a one-way promotion chain mirroring the call lifecycle — a dispatch stage (before any request), a request stage (an outgoing request assembled), and an exchange stage (a response arrived). Promotion advances dispatch → request → exchange only; there is no reverse promotion and the exchange stage is terminal. *Conformance:* each stage exposes exactly its expected artifacts; the exchange type exposes no method promoting back.
+====================================================================================================
+CTX-2 [delete] design: SD-19
+LEDGER: Chain gone. Successor: CALL-1.
+BODY: - **CTX-2** (**MUST**): Each promotion MUST be additive and non-mutating — producing a NEW instance, never modifying the source — carrying forward the same instrumentation bundle reference and the same call key (and, for request→exchange, the request and operation name), and adding exactly one artifact: the request when promoting dispatch→request, the response when promoting request→exchange. The operation name is introduced at the request stage as an argument to the dispatch→request promotion. *Conformance:* promote and assert the carried-forward fields are identical instances and each source is unchanged.
+====================================================================================================
+CTX-3 [delete] design: SD-19
+LEDGER: Chain gone; one call has one id. Successor: CALL-2.
+BODY: - **CTX-3** (**MUST**): The whole chain MUST share ONE call key: a promotion carries the source's call key forward verbatim, so all three flavors register under the identical store slot and successive promotions overwrite one entry.
+====================================================================================================
+CTX-4 [delete] design: SD-19
+LEDGER: The uniqueness rule carries to the call id. Successor: CALL-2.
+BODY: - **CTX-4** (**MUST**): Each call's store key MUST be unique per call and MUST NOT be derived from the trace identifier — or the trace+span pair — alone, so two concurrent calls sharing a trace id (and even a span id) receive distinct keys and never evict each other. *Rationale:* trace ids are not call-unique — a disabled-tracing context shares one constant trace id across every untraced call, an inbound distributed trace shares one across many spans, and a tracer may reuse a span id. *Conformance:* two contexts with identical trace AND span id have differing keys and both register. *Reference implementation: the default key appends a process-wide monotonic counter to a `traceId:spanId` rendering.*
+====================================================================================================
+CTX-5 [delete] design: SD-19
+LEDGER: No off-chain contexts. Successor: CALL-2.
+BODY: - **CTX-5 / CTX-6** (**MUST**): A directly-constructed (off-chain) context without an explicit key MUST receive a fresh call-unique key using the same uniqueness guarantee, and default construction MUST mint globally distinct keys across the whole process and all three flavors. A consequence — because the key participates in value-equality — is that two default-constructed contexts with otherwise identical fields are NOT equal; callers needing value-equality MUST be able to pin an explicit shared key.
+====================================================================================================
+CTX-6 [delete] design: SD-19
+LEDGER: No default-constructed contexts. Successor: CALL-2.
+INDEX: | CTX-6 | MUST | Execution context model (context promotion chain + ContextStore backstop) | Default (unspecified-key) construction MUST mint globally distinct keys across the whole process and across all three context flavors, so that two off-chain constructions — even of different flavors that share identical trace/span ids — never collide on the same key. The reference implementation achieves this with a single process-wide monotone counter shared by all three flavors' default-key generation; a port MUST guarantee equivalent global distinctness however it generates keys. |
+====================================================================================================
+CTX-7 [delete] design: SD-19
+LEDGER: No context store; no per-thread or global call state exists. Successor: CALL-1.
+BODY: - **CTX-7** (**MUST**): Contexts MUST be immutable and shareable without external synchronization, and the store MUST be thread-safe such that contexts with distinct call keys can be registered, overwritten, and removed concurrently without external locking.
+====================================================================================================
+CTX-8 [delete] design: SD-19
+LEDGER: No store. Successor: none.
+BODY: - **CTX-8** (**MUST**): The store MUST support unconditional overwrite (install-or-replace, never throwing) used by promotion, and a reject-on-duplicate insert (install only if absent) that admits exactly one winner under concurrency and fails all others with an error naming the key.
+====================================================================================================
+CTX-9 [delete] design: SD-19
+LEDGER: No store. Successor: none.
+BODY: - **CTX-9** (**MUST**): Closing a context MUST evict the store entry CONDITIONALLY ON REFERENCE IDENTITY — removing the slot only when the current occupant IS the closing context, never by value equality — and removing a non-existent or already-replaced slot MUST be a well-defined no-op. *Rationale:* contexts are value-equal, so a value-equality remove could let a stale context evict a structurally-identical live sibling. **CTX-10** (**MUST**): only the context currently occupying the shared slot (the furthest-reached link) evicts on close; closing an intermediate link that was promoted is a no-op.
+====================================================================================================
+CTX-10 [delete] design: SD-19
+LEDGER: No store. Successor: none.
+INDEX: | CTX-10 | MUST | Execution context model (context promotion chain + ContextStore backstop) | Only the context that currently occupies the shared slot (the terminal / furthest-reached link) evicts the chain's entry on close. Closing an intermediate link (a dispatch that was promoted, or a request that was promoted) MUST be a no-op with respect to the store, because the slot now points at its successor. |
+====================================================================================================
+CTX-11 [delete] design: SD-19
+LEDGER: No store to bound; the general bound on caller- and server-keyed maps survives. Successor: XCUT-14.
+BODY: - **CTX-11** (**MUST**): The store MUST be bounded — enforcing a maximum number of tracked entries and, after each insert, draining back to at or below that cap — as a backstop so a caller who fails to close a context on an exception path leaks at most the cap's worth of entries. *Rationale:* a registered context strongly pins the full request+response graph (possibly an unread body holding a connection). **CTX-19** (**MUST**): the store MUST keep that graph reachable while the context stays in the store; reimplementations MUST NOT hold contexts by weak/soft references (that would let an in-flight context be collected mid-call) and MUST treat the bounded cap, not garbage collection, as the leak backstop.
+====================================================================================================
+CTX-12 [delete] design: SD-19
+LEDGER: As CTX-11. Successor: XCUT-14.
+BODY: - **CTX-12** (**SHOULD**): The cap-draining strategy SHOULD be a post-insert drain LOOP (drain until at or under the cap) rather than a single check-then-evict, so concurrent insert bursts converge to the bound instead of overshooting. **CTX-13** (**MAY**): eviction victim selection is arbitrary — the store provides NO ordering and NO guarantee that any particular entry survives an insert that trips the cap, including the just-inserted entry; the only retention guarantee is that after inserts quiesce the live set is at or below the cap. A port MUST NOT rely on any specific entry surviving.
+====================================================================================================
+CTX-13 [delete] design: SD-19
+LEDGER: As CTX-11. Successor: XCUT-14.
+INDEX: | CTX-13 | MAY | Execution context model (context promotion chain + ContextStore backstop) | Eviction victim selection under cap pressure is arbitrary: the store provides NO ordering (no insertion-order / FIFO / LRU) and NO guarantee that any particular entry survives an insert that trips the cap — INCLUDING the entry that was just inserted, which can itself be the drain's victim. The only retention guarantee is that after inserts quiesce the live set is at or below the cap (and, in isolation, that up to the cap of recently-inserted entries remain). A port MAY choose a smarter (e.g. oldest-first) victim policy, but a port MUST NOT rely on any specific entry — the most-recently inserted included — surviving. |
+====================================================================================================
+CTX-14 [delete] design: SD-48, SD-62, SD-102
+LEDGER: Trace identity reaches plugins through the call span made current on every engine segment and through the span's own ids. Successor: CALL-10, OBS-26.
+BODY: - **CTX-14** (**MUST**): Each context MUST carry a correlation/instrumentation bundle exposing at minimum a trace id, a span id, trace flags, trace state, a trace-id encoding flavor, validity and remoteness flags, an active span, and a per-operation tracer factory, W3C Trace Context compatible for cross-service propagation. **CTX-15** (**MUST**): a disabled-tracing / no-op bundle MUST be available as the default with reserved invalid sentinels (all-zero trace id, all-zero span id, zero flags, empty state), isValid false, isRemote false, a no-op span and no-op tracer factory; because it shares constant identifiers across every untraced call, the call-key derivation (CTX-4) MUST remain call-unique even when every bundle field is identical.
+====================================================================================================
+CTX-15 [delete] design: SD-102
+LEDGER: The no-op instrumentation context is deleted; no-op tracing defaults remain. Successor: OBS-25, OBS-26.
+INDEX: | CTX-15 | MUST | Execution context model (context promotion chain + ContextStore backstop) | A disabled-tracing / no-op instrumentation context MUST be available as the default and MUST expose reserved 'invalid' sentinel identifiers (an all-zero trace id, all-zero span id, zero trace flags, empty trace state) with isValid=false and isRemote=false, and a no-op span and no-op tracer factory. Because such a context shares constant identifiers across every untraced call, the call-key derivation (CTX-4) MUST remain correct (call-unique) even when every field of this bundle is identical across calls. |
+====================================================================================================
+CTX-16 [delete] design: SD-88
+LEDGER: The operation name is the call's `operationName` option. Successor: HTTP-34, SEAM-28.
+BODY: - **CTX-16** (**SHOULD**): A context SHOULD carry an optional operation name (a schema-defined operation id, or absent), MUST carry it forward unchanged across every promotion, and MUST keep it advisory only — exposed to the tracing seam to label the operation, never influencing the request, dispatch decision, or store key. **CTX-20** (**SHOULD**): the per-operation tracer factory SHOULD default to a no-op emitting nothing so untraced call sites pay zero tracing cost, and its factory method MUST be safe to invoke concurrently.
+====================================================================================================
+CTX-17 [delete] design: SD-19
+LEDGER: No registration. Successor: none.
+BODY: - **CTX-17** (**MUST**): Registration MUST happen at promotion time, not head-context construction: constructing the initial dispatch context MUST NOT auto-register it. The first store entry is installed by the first promotion, so a dispatch context never promoted leaves no store entry and its close is a harmless no-op.
+====================================================================================================
+CTX-18 [delete] design: SD-19
+LEDGER: No store. Successor: none.
+BODY: - **CTX-18** (**MUST**): Looking up an unknown key MUST return an explicit absent result, never throw, and removing an unknown or already-removed key MUST be a no-op, so double-close and cleanup-path closes are well-defined.
+====================================================================================================
+CTX-19 [delete] design: SD-19
+LEDGER: No store holds a call's graph; its citations are swept (design §7.3). Successor: none.
+INDEX: | CTX-19 | MUST | Execution context model (context promotion chain + ContextStore backstop) | A registered context MUST keep its full Request+Response object graph reachable for as long as it stays in the store. Under this store's design the registry is treated as the sole strong reference on the live path, so reimplementations MUST NOT hold contexts by weak/soft references (that would let an in-flight context be collected mid-call) and MUST treat the bounded cap (CTX-11) — not garbage collection — as the leak backstop. |
+====================================================================================================
+CTX-20 [delete] design: SD-58, SD-102
+LEDGER: The per-operation tracer factory is deleted. Successor: OBS-25.
+INDEX: | CTX-20 | SHOULD | Execution context model (context promotion chain + ContextStore backstop) | The per-operation tracer factory carried on the instrumentation bundle SHOULD default to a no-op that emits nothing, so untraced call sites pay zero tracing cost. Its factory method MUST be safe to invoke concurrently from multiple threads, because operation starts are not serialized. |
+====================================================================================================
+PIPE-1 [delete] design: SD-38
+LEDGER: Stages are gone; order is resolved per position and event. Successor: PLUG-5.
+BODY: - **PIPE-1** (**MUST**): Steps MUST execute in a single fixed total order derived from stage assignment: a step in a lower-ordered stage runs before (wraps) a step in a higher-ordered stage on the inbound path and observes the response later on the outbound path. This CROSS-stage order is deterministic and independent of insertion order; the order of steps WITHIN one non-pillar stage follows insertion (**PIPE-7**). *Conformance:* one probe step per stage records entry/exit; entry matches the stage list and exit is its exact reverse, regardless of insertion order.
+====================================================================================================
+PIPE-2 [delete] design: SD-24; design §5.3
+LEDGER: The pillar chain becomes the fixed call shape; the reserved SERDE slot had no behaviour. Successor: PIPE-46.
+BODY: - **PIPE-2** (**MUST**): The runtime MUST preserve the pillar precedence chain REDIRECT → RETRY → AUTH → LOGGING → SERDE (outer to inner), plus an outermost pre-redirect slot outside both loops and a terminal SEND hop innermost. A step's placement relative to these boundaries determines whether it sees per-hop/per-attempt responses or only the single terminal response. (SERDE is a reserved slot with no shipped behavior.) *Conformance:* with a redirecting+retrying transport, a pre-redirect step is invoked once with the final response, and an auth step re-runs per redirect hop.
+====================================================================================================
+PIPE-3 [delete] design: SD-38
+LEDGER: No user slots around pillars; positions and `Order` replace them. Successor: PLUG-2, PLUG-5.
+BODY: - **PIPE-3** (**SHOULD**): The stage list SHOULD interleave user-extensible slots around each pillar (a "pre" and "post" slot) and SHOULD use sparse numeric order keys so new stages can be inserted without renumbering.
+====================================================================================================
+PIPE-4 [delete] design: SD-24, SD-36
+LEDGER: Slots are runtime-owned, one of each kind. Successor: PIPE-46, PLUG-15.
+BODY: - **PIPE-4** (**MUST**): A pillar stage MUST admit at most one step; the configurable pillars are REDIRECT, RETRY, AUTH, LOGGING, and SERDE. **PIPE-5** (**MUST**): installing a DISTINCT second step onto an occupied pillar — via any add or a bulk reload — MUST fail fast naming both step types and pointing at the replace path, rather than silently overwriting. **PIPE-6** (**MUST**): re-installing the SAME step onto its pillar MUST be idempotent, distinguished by reference identity, not value equality. **PIPE-8** (**MUST**): the terminal SEND stage MUST be reserved for the transport hop, MUST NOT hold a user step, and flattening MUST skip it.
+====================================================================================================
+PIPE-5 [delete] design: SD-35, SD-36
+LEDGER: Installing an id again replaces it in place; slot configuration is unreachable. Successor: PLUG-1, PLUG-15.
+BODY: - **PIPE-4** (**MUST**): A pillar stage MUST admit at most one step; the configurable pillars are REDIRECT, RETRY, AUTH, LOGGING, and SERDE. **PIPE-5** (**MUST**): installing a DISTINCT second step onto an occupied pillar — via any add or a bulk reload — MUST fail fast naming both step types and pointing at the replace path, rather than silently overwriting. **PIPE-6** (**MUST**): re-installing the SAME step onto its pillar MUST be idempotent, distinguished by reference identity, not value equality. **PIPE-8** (**MUST**): the terminal SEND stage MUST be reserved for the transport hop, MUST NOT hold a user step, and flattening MUST skip it.
+====================================================================================================
+PIPE-6 [delete] design: SD-35
+LEDGER: As PIPE-5. Successor: PLUG-1.
+INDEX: | PIPE-6 | MUST | Stage-based execution pipeline runtime (http.pipeline) | Re-installing the SAME step onto its pillar MUST be idempotent (no error, no duplication). Reference identity, not value equality, distinguishes 'same' from 'distinct'. |
+====================================================================================================
+PIPE-7 [delete] design: SD-38
+LEDGER: No append/prepend ordering. Successor: PLUG-5.
+BODY: - **PIPE-7** (**MUST**): Non-pillar stages MUST hold an ordered sequence — append adds to the tail, prepend to the head — preserving relative order through build and any re-bucketing edit. **PIPE-18** / **PIPE-19** (**MUST**): the surgical insert-after/insert-before and replace edits MUST act relative to the FIRST existing instance of an anchor type, and the inserted/replacing step MUST declare the same stage as the anchor; a cross-stage insert/replace MUST be rejected. **PIPE-20** (**MUST**): remove MUST delete EVERY instance of a type, preserving relative order, and be a no-op when absent. **PIPE-21** (**MUST**): an insert-relative or replace whose anchor type is absent MUST fail identifying the missing type.
+====================================================================================================
+PIPE-8 [delete] design: SD-24
+LEDGER: No SEND stage; the transport is innermost in the fixed shape. Successor: PIPE-46.
+INDEX: | PIPE-8 | MUST | Stage-based execution pipeline runtime (http.pipeline) | The terminal SEND stage MUST be reserved for the transport hop and MUST NOT hold a user step; flattening the pipeline MUST skip it, and any attempt to install a step at SEND MUST be rejected. |
+====================================================================================================
+PIPE-9 [delete] design: SD-18
+LEDGER: Successor: PIPE-55.
+BODY: - **PIPE-9** (**MUST**): An empty pipeline MUST dispatch directly to the terminal transport, threading the caller's per-call options, and SHOULD do so without allocating per-call cursor state. **PIPE-10** (**MUST**): the built runtime MUST be immutable after construction, and each send MUST allocate its own per-call cursor so concurrent calls share no mutable pipeline state. **PIPE-11** (**MUST**): steps MUST be safe for concurrent invocation, with per-request mutable state living in the per-call cursor, never on the step.
+====================================================================================================
+PIPE-11 [delete] design: SD-35
+LEDGER: Successor: PLUG-11.
+INDEX: | PIPE-11 | MUST | Stage-based execution pipeline runtime (http.pipeline) | Steps MUST be safe to invoke from multiple threads concurrently, because a single step is shared across all calls. Per-request mutable state MUST live in the per-call cursor (carried and forked by next), never on the step. |
+====================================================================================================
+PIPE-12 [delete] design: SD-12, SD-24
+LEDGER: Hooks are one-directional; an interceptor wraps and may short-circuit. Successor: PLUG-3, PLUG-4.
+BODY: - **PIPE-12** (**MUST**): Each step MUST be bidirectional — receiving the inbound request, MAY invoke the rest of the chain, and MAY inspect or substitute the outbound response — and MAY short-circuit by returning a synthetic response without invoking the chain. **PIPE-13** (**MUST**): invoking the next step MUST advance a monotonic cursor and invoke it; when exhausted it MUST dispatch the current in-flight request to the terminal transport, threading the caller's per-call options. The cursor MUST only move forward within a single un-forked drive. **PIPE-14** (**MUST**): a substituted request MUST propagate to every downstream step and the terminal dispatch (it "sticks").
+====================================================================================================
+PIPE-13 [delete] design: SD-24
+LEDGER: No cursor; `proceed` drives the rest of the position. Successor: PLUG-12.
+INDEX: | PIPE-13 | MUST | Stage-based execution pipeline runtime (http.pipeline) | Invoking next MUST advance a monotonic cursor to the next step and invoke it; when the cursor is exhausted, next MUST dispatch the current in-flight request to the terminal transport, threading the caller's per-call options into the transport's per-call execute overload. The cursor MUST only move forward within a single (un-forked) drive. |
+====================================================================================================
+PIPE-15 [delete] design: SD-24; #443
+LEDGER: `proceed` is re-callable; no fork primitive. Successor: PLUG-12.
+BODY: - **PIPE-15** (**MUST**): A step that drives the downstream chain MORE THAN ONCE (retry re-attempting, redirect following a hop, auth retrying after a challenge) MUST fork a fresh cursor for each re-drive rather than reusing the same next handle; reusing the handle resumes past already-visited steps and MUST be treated as a defect. A port MUST provide an equivalent fork primitive and its wrapping pillar steps MUST use it. **PIPE-16** (**MUST**): a forked cursor MUST resume from the SAME position as its parent, carry the current in-flight request, and share the immutable options, with forks advancing independently. *Conformance:* a retry step re-driving twice via the fork visits every downstream step on both attempts; reusing the handle skips downstream steps on the second attempt.
+====================================================================================================
+PIPE-16 [delete] design: SD-24
+LEDGER: As PIPE-15. Successor: PLUG-12.
+INDEX: | PIPE-16 | MUST | Stage-based execution pipeline runtime (http.pipeline) | A forked cursor MUST resume from the SAME position as its parent (re-running the entire downstream tail from that point), carry the current in-flight request, and share the immutable per-call options; forks MUST advance independently of one another. |
+====================================================================================================
+PIPE-17 [delete] design: SD-16
+LEDGER: Options are merged once and immutable for the call. Successor: PIPE-48.
+BODY: - **PIPE-17** (**MUST**): The caller's per-call options MUST be carried unchanged for the entire call, including across every re-drive fork, readable by any step, and threaded into the terminal dispatch; options MUST be immutable/shared, not copied-and-diverged per fork.
+====================================================================================================
+PIPE-18 [delete] design: SD-37, SD-38
+LEDGER: No type-anchored inserts. Successor: PLUG-5.
+INDEX: | PIPE-18 | MUST | Stage-based execution pipeline runtime (http.pipeline) | The surgical insert-after / insert-before edit MUST place a step immediately after/before the FIRST existing step that is an instance of a given anchor type. The inserted step MUST declare the same stage as the matched anchor; a cross-stage insert MUST be rejected with an error rather than silently relocating the step to wherever its own stage falls. |
+====================================================================================================
+PIPE-19 [delete] design: SD-35
+LEDGER: Replace is install by id. Successor: PLUG-1.
+INDEX: | PIPE-19 | MUST | Stage-based execution pipeline runtime (http.pipeline) | The surgical replace edit MUST swap the FIRST existing instance of the anchor type with the supplied step, which MUST declare the same stage as the replaced step; a cross-stage replacement MUST be rejected. |
+====================================================================================================
+PIPE-20 [delete] design: SD-35
+LEDGER: Remove is by id. Successor: PLUG-1.
+INDEX: | PIPE-20 | MUST | Stage-based execution pipeline runtime (http.pipeline) | The surgical remove edit MUST delete EVERY step that is an instance of the given type while preserving the relative order of the remaining steps, and MUST be a no-op when no instance exists. |
+====================================================================================================
+PIPE-21 [delete] design: SD-38
+LEDGER: A missing target is an unmatched constraint, not an error. Successor: PLUG-6.
+INDEX: | PIPE-21 | MUST | Stage-based execution pipeline runtime (http.pipeline) | An insert-relative or replace edit whose anchor type has no instance in the pipeline MUST fail with an error identifying the missing type, rather than silently no-op'ing. |
+====================================================================================================
+PIPE-22 [delete] design: SD-38
+LEDGER: Order is resolved once in `build()`. Successor: PLUG-10.
+BODY: - **PIPE-22** (**MUST**): Every mutation that re-buckets by stage MUST re-derive the flattened order deterministically, so the observable ordering after an edit equals building the same set from scratch. **PIPE-23** (**MUST**): a bulk reload MUST be all-or-nothing — a pillar collision leaves the existing collection completely unchanged rather than a partial rebuild. **PIPE-24** (**MUST**): the standard-resilience preset MUST install into EMPTY slots only, validating up front that no target pillar is occupied and rejecting the whole call (installing nothing) if any is.
+====================================================================================================
+PIPE-23 [delete] design: SD-35
+LEDGER: No bulk reload. Successor: none.
+INDEX: | PIPE-23 | MUST | Stage-based execution pipeline runtime (http.pipeline) | A bulk reload/rebuild of the step collection MUST be all-or-nothing: if it encounters a pillar collision (a distinct second step for an occupied pillar), it MUST leave the existing collection completely unchanged rather than committing a partially-rebuilt state. |
+====================================================================================================
+PIPE-24 [delete] design: SD-13
+LEDGER: The standard preset is the builder's default plugins. Successor: PIPE-47.
+INDEX: | PIPE-24 | MUST | Stage-based execution pipeline runtime (http.pipeline) | The standard-resilience preset MUST install its pillar steps into EMPTY slots only, validating up front that none of the target pillars is already occupied and rejecting the whole call (installing nothing) if any is. It MUST NOT overlay onto or overwrite already-configured pillars. |
+====================================================================================================
+PIPE-25 [delete] design: SD-13, SD-39
+LEDGER: No step list; `describe()` reports the plan. Successor: PIPE-50, PLUG-10.
+BODY: - **PIPE-25** (**MUST**): `build()` MUST produce the ordered sequence by flattening stages in declaration order (skipping SEND) into an immutable runtime that exposes a read-only, ordered view of its steps. **PIPE-38** (**MUST**): append-all MUST preserve the batch's iteration order within a stage, while prepend-all (each element prepended individually) results in the REVERSED batch order; a port MUST document this asymmetry. **PIPE-36** (**SHOULD**): the shipped pillar families SHOULD lock their stage assignment so a subclass cannot relocate out of its pillar. **PIPE-37** (**MUST**): a step whose correctness depends on the SINGLE terminal response (e.g. status→typed-error mapping) MUST occupy the outermost pre-redirect slot so it runs outside both loops, and on a non-error status MUST return the response untouched.
+====================================================================================================
+PIPE-26 [delete] design: SD-15; #447
+LEDGER: Reversed: a pipeline is a `Sender`, nested only through `asTransport()`. Successor: PIPE-44.
+BODY: - **PIPE-26** (**MUST**): The runtime MUST itself implement the transport SPI, delegating execute/execute-async to its own send/send-async (with and without options), so a configured pipeline can stand in wherever a transport is expected and options survive the indirection. **PIPE-27** (**MUST**): closing the pipeline MUST be a no-op with respect to the underlying transport — the pipeline never owns its transport and MUST NOT close it.
+====================================================================================================
+PIPE-27 [delete] design: SD-13
+LEDGER: The pipeline owns nothing and has no close. Successor: PIPE-45.
+INDEX: | PIPE-27 | MUST | Stage-based execution pipeline runtime (http.pipeline) | Closing the pipeline MUST be a no-op with respect to the underlying transport: the pipeline never owns its transport and MUST NOT close it. A port MUST NOT let wrapping a pipeline in a resource-management scope create the impression that transport resources were released. |
+====================================================================================================
+PIPE-28 [delete] design: SD-24
+LEDGER: One engine serves every caller. Successor: PIPE-41, PIPE-42.
+BODY: - **PIPE-28** (**MUST**): The async runtime MUST reuse the identical stage identities and staging policy as the sync runtime; the two MUST NOT each re-derive ordering independently. **PIPE-29** (**MUST**): an async step MUST NOT throw synchronously to signal a transport/async failure — it MUST return a future completing exceptionally — and MAY throw synchronously only for caller-bug argument validation. **PIPE-30** (**MUST**): the async runtime MUST defensively normalize ANY synchronous exception from a step's async entry point (or the empty-pipeline dispatch) into an exceptionally-completed future, while fatal/unrecoverable errors propagate synchronously and MUST NOT be swallowed.
+====================================================================================================
+PIPE-29 [delete] design: SD-29, SD-56
+LEDGER: No async steps; the SPI members that return a stage fail through it. Successor: TRANSPORT-21, AUTH-39, PIPE-57.
+INDEX: | PIPE-29 | MUST | Stage-based execution pipeline runtime (http.pipeline) | An async step MUST NOT throw synchronously to signal a transport or async failure — it MUST return a future that completes exceptionally. It MAY throw synchronously only for caller-bug argument-validation errors. The runtime MUST present a uniform async error model regardless. |
+====================================================================================================
+PIPE-30 [delete] design: SD-14, SD-26
+LEDGER: Successor: PIPE-57.
+INDEX: | PIPE-30 | MUST | Stage-based execution pipeline runtime (http.pipeline) | The async runtime MUST defensively normalize ANY synchronous exception thrown by a step's async entry point (or by the empty-pipeline transport dispatch) into an exceptionally-completed future, so one step's mistake cannot break the pipeline's async contract. Fatal/unrecoverable errors (e.g. out-of-memory / stack overflow) MUST propagate synchronously and MUST NOT be swallowed. |
+====================================================================================================
+PIPE-31 [delete] design: SD-14
+LEDGER: Successor: PIPE-43.
+BODY: - **PIPE-31** (**MUST**): The async terminal response-mapping operator MUST, on success, apply the handler then close the response (tolerating idempotent double-close); on failure it MUST unwrap async-wrapper exceptions to the original cause and MUST close any response accompanying a failure to avoid leaking the body. **PIPE-32** (**MUST**): the async standard pipeline MUST NOT follow HTTP redirects at the pipeline layer (there is no async redirect pillar) — a 3xx surfaces verbatim unless redirect following is enabled on the transport — and a port MUST document this asymmetry with the sync standard pipeline.
+====================================================================================================
+PIPE-32 [delete] design: SD-59
+LEDGER: Every caller follows redirects. Successor: PIPE-46, PIPE-47.
+INDEX: | PIPE-32 | MUST | Stage-based execution pipeline runtime (http.pipeline) | The async standard pipeline MUST NOT follow HTTP redirects at the pipeline layer (there is no async redirect pillar step); a 3xx MUST surface to the caller verbatim unless redirect following is enabled on the transport itself. A port MUST document this asymmetry with the sync standard pipeline (which does install a redirect step). |
+====================================================================================================
+PIPE-33 [delete] design: SD-14, SD-27
+LEDGER: No sync-to-async bridge; every external completion of the future aborts the call. Successor: PIPE-42, PIPE-57.
+BODY: - **PIPE-33** (**MUST**): The sync-to-async bridge MUST require a caller-supplied executor (no default), run the wrapped synchronous pipeline as a single opaque unit on that executor (so its steps stay synchronous on the worker and do NOT gain per-step concurrency), and thread per-call options into the wrapped send; cancelling the future with interruption MUST interrupt the worker running the in-flight send, and cancelling without interruption MUST complete as cancelled without interrupting. **PIPE-34** (**MUST**): the async-to-sync bridge MUST block on the async result per call while preserving options and MUST honor thread interruption — on interrupt restoring the flag, cancelling the in-flight future, and surfacing an interrupted-I/O error.
+====================================================================================================
+PIPE-34 [delete] design: SD-26
+LEDGER: No async-to-sync bridge. Successor: PIPE-59.
+INDEX: | PIPE-34 | MUST | Stage-based execution pipeline runtime (http.pipeline) | The async-to-sync bridge MUST block the calling thread on the async result for each call while preserving per-call options, and MUST honour thread interruption: on interrupt it restores the interrupt flag, cancels the in-flight future, and surfaces an interrupted-I/O error. |
+====================================================================================================
+PIPE-35 [delete] design: SD-15, SD-35
+LEDGER: Derivation and nesting are two named operations. Successor: PIPE-44, PIPE-49.
+BODY: - **PIPE-35** (**SHOULD**): The builder SHOULD provide two unambiguous ways to seed from an existing pipeline — FLATTEN (copy its steps and transport so they run in the same loops) versus NEST (treat it as an opaque transport so the new steps run once, OUTSIDE the nested loops) — and a port MUST make the flatten-vs-nest choice explicit rather than accidental.
+====================================================================================================
+PIPE-36 [delete] design: SD-36
+LEDGER: Slots are internal. Successor: PLUG-15.
+INDEX: | PIPE-36 | SHOULD | Stage-based execution pipeline runtime (http.pipeline) | The shipped pillar step families (redirect, retry, auth, instrumentation) SHOULD lock their stage assignment so a subclass/extension cannot relocate itself out of its pillar. Custom steps at a pillar stage that re-drive the chain MUST still honour the fork-per-re-drive contract (PIPE-15). |
+====================================================================================================
+PIPE-38 [delete] design: SD-35
+LEDGER: No append-all/prepend-all. Successor: none.
+INDEX: | PIPE-38 | MUST | Stage-based execution pipeline runtime (http.pipeline) | When adding a batch of steps, append-all MUST preserve the batch's iteration order within each stage, while prepend-all (each element prepended individually) MUST result in the REVERSED batch order within each stage. A port MUST document this asymmetry so callers get predictable ordering. |
+====================================================================================================
+PIPE-39 [delete] design: SD-13
+LEDGER: Successor: PIPE-47.
+BODY: - **PIPE-39** (**SHOULD**): The runtime SHOULD offer convenience constructors for a step-less pipeline forwarding directly to a transport and a standard pipeline installing the default resilience pillars (sync: redirect+retry+instrumentation; async: retry+instrumentation with a caller-supplied scheduler for non-blocking backoff).
+====================================================================================================
+PIPE-40 [delete] design: SD-59; design §6.5
+LEDGER: The ownership rules are restated for the runtime, and #338's PIPE-40/REDIR-6/REDIR-22 row is decided in REDIR's favour (contradiction 11). Successor: PIPE-51, PIPE-52, PIPE-53.
+BODY: - **PIPE-40** (**MUST**): A wrapping step that re-drives the chain MUST release each superseded intermediate response — closing its body before the next drive — and MUST NOT close the response it ultimately hands back to the caller (close-responsibility passes outward); on paths that abandon a re-drive (redirect cycle, non-replayable body, budget exhausted) the in-flight response MUST be returned unclosed. *Rationale:* the response-lifecycle corollary of PIPE-15 and a frequent porter trap. *Conformance:* a 2-hop redirect closes each intermediate body exactly once while the final response reaches the caller open.
+====================================================================================================
+RECOV-1 [delete] design: design §7.1
+LEDGER: The recovery chain is deleted. Successor: none.
+BODY: - **RECOV-1** (**MUST**): The response-side outcome MUST be a closed sum type with exactly two variants — a success carrying a response and a failure carrying a throwable — mutually exclusive and jointly exhaustive, with derivable accessors and a fold that applies exactly one of two branches at most once per call. *Rationale:* a closed two-variant outcome is what lets one code path handle a throwable and a response identically.
+====================================================================================================
+RECOV-2 [delete] design: SD-23
+LEDGER: A position's `FailureHook`s see every `IOException` raised after it was entered, a pre-transport one included; a non-`IOException` skips them by design. Successor: PLUG-16.
+BODY: - **RECOV-2** (**MUST**): The unified orchestrator MUST catch EVERY throwable from any request-chain step and from the transport invocation, convert it into a Failure, and thread it through the response recovery chain; no throwable from the pre-request phase or the transport may bypass the recovery hooks. This is the defining invariant: a before-request throw MUST NOT skip after-error handling. *Conformance:* a throwing request step and a throwing transport each surface as a Failure to a recovery hook.
+====================================================================================================
+RECOV-3 [delete] design: design §7.1
+LEDGER: Successor: none.
+BODY: - **RECOV-3** (**MUST**): The request recovery chain MUST apply its ordered steps as a sequential left-to-right fold (output of step N is input of step N+1); an empty chain returns the input unchanged; a throwing step aborts the remainder and propagates (the orchestrator converts it per RECOV-2).
+====================================================================================================
+RECOV-4 [delete] design: design §7.1
+LEDGER: Successor: none.
+BODY: - **RECOV-4** (**MUST**): Response steps (response→response) MUST run ONLY when the current outcome is a Success; on a Failure the entire response-step phase is skipped. **RECOV-5** (**MUST**): recovery steps MUST be applied to EVERY outcome — successes and failures — sequentially, always, observing the terminal outcome including a failure a response step just produced by throwing. **RECOV-6** (**MUST**): the fold order MUST be all response steps first (on the success path), then all recovery steps, in declared order within each group.
+====================================================================================================
+RECOV-5 [delete] design: design §7.1
+LEDGER: Successor: PLUG-16.
+INDEX: | RECOV-5 | MUST | Recovery-chain pipeline primitives | Recovery steps MUST be applied to EVERY outcome — both successes and failures — sequentially, and MUST always run regardless of how many response steps executed. Recovery steps MUST observe the terminal outcome, including a failure that a response step just produced by throwing. |
+====================================================================================================
+RECOV-6 [delete] design: design §7.1
+LEDGER: Successor: none.
+INDEX: | RECOV-6 | MUST | Recovery-chain pipeline primitives | The fold order MUST be: all response steps first (on the success path), then all recovery steps, in declared order within each group. A recovery step MUST NOT run before the response-step phase has produced the outcome it will observe. |
+====================================================================================================
+RECOV-7 [delete] design: SD-23
+LEDGER: Successor: PLUG-16.
+BODY: - **RECOV-7** (**MUST**): If a response step throws, its throwable MUST be converted into a Failure fed to the subsequent recovery steps — never propagated out of the response chain — so error-mapping steps (status→typed exception) flow through recovery exactly like a transport error. **RECOV-8** (**MUST**): if a recovery step throws, its throwable MUST be wrapped into a Failure fed to the NEXT recovery step, never aborting the remaining recovery steps, and the chain's apply operation MUST NOT throw under any input. **RECOV-9** (**SHOULD**): recovery steps SHOULD surface errors by returning a Failure rather than throwing.
+====================================================================================================
+RECOV-8 [delete] design: SD-23
+LEDGER: Successor: PLUG-16.
+INDEX: | RECOV-8 | MUST | Recovery-chain pipeline primitives | If a recovery step itself throws, its throwable MUST be wrapped into a Failure and fed to the NEXT recovery step. A throwing recovery step MUST NOT bypass or abort the remaining recovery steps, and the response recovery chain's apply operation MUST NOT throw under any input. |
+====================================================================================================
+RECOV-9 [delete] design: design §7.1
+LEDGER: Successor: none.
+INDEX: | RECOV-9 | SHOULD | Recovery-chain pipeline primitives | Recovery steps SHOULD NOT throw; they SHOULD surface errors explicitly by returning a Failure outcome. Throwing is a supported-but-discouraged fallback (see RECOV-8) that cedes control of the wrapped error to the chain's defensive catch. |
+====================================================================================================
+RECOV-10 [delete] design: SD-23
+LEDGER: Successor: PLUG-16.
+BODY: - **RECOV-10** (**MUST**): The orchestrator's dispatch MUST unwrap the final outcome as: on Success return the contained response; on Failure rethrow the contained throwable UNCHANGED (no wrapping, no substitution). Any typed-exception surfacing must be done by a recovery step constructing the error and returning a Failure. **RECOV-11** (**MUST**): when wrapping a cancellation/interruption throwable into a Failure, the wrapping helper MUST re-assert the cancellation signal on the current context before returning, so code later blocked on the outcome still observes the cancellation.
+====================================================================================================
+RECOV-11 [delete] design: SD-22, SD-27
+LEDGER: Cancellation lives in the call's flags. Successor: XCUT-1, CALL-7.
+INDEX: | RECOV-11 | MUST | Recovery-chain pipeline primitives | When a throwable that represents thread interruption/cancellation is wrapped into a Failure, the wrapping helper MUST first re-assert the interrupt/cancellation signal on the current execution context before returning the Failure, so that code later blocked on the surfaced outcome still observes the cancellation. Portable intent: converting a cancellation exception into a data value must not swallow the cancellation signal. In the reference implementation the shared wrapper restores the JVM interrupt flag specifically for InterruptedException; a port preserves whatever its cancellation primitive is. |
+====================================================================================================
+RECOV-12 [delete] design: design §6.5
+LEDGER: Successor: PIPE-52.
+BODY: - **RECOV-12** (**MUST**): When a response or recovery step THROWS while holding a Success response, the pipeline MUST close/release that in-hand response before wrapping the throwable, attaching any close error as suppressed so it never masks the primary, releasing the response exactly once. **RECOV-13** (**MUST**): when a step handed a Success deliberately RETURNS a different outcome (a Success→Failure transform, or a substitute Success), the pipeline MUST NOT auto-close the discarded original — the transforming step OWNS releasing the response it drops.
+====================================================================================================
+RECOV-13 [delete] design: design §6.5
+LEDGER: Successor: PIPE-53.
+INDEX: | RECOV-13 | MUST | Recovery-chain pipeline primitives | When a step is handed a Success and deliberately RETURNS a different outcome (a Success→Failure transform such as status→typed-exception mapping, or a substitute Success), the pipeline MUST NOT auto-close the discarded original response. The step that performs that transform OWNS releasing the response it drops and MUST release it before returning the replacement. (The failure→failure 'Replace' path carries no response, so nothing needs releasing there.) |
+====================================================================================================
+RECOV-14 [delete] design: SD-35
+LEDGER: Successor: PLUG-11.
+BODY: - **RECOV-14** (**MUST**): A chain's step lists MUST behave as immutable after construction; the response recovery chain MUST defensively copy BOTH its lists at construction. (Reference-implementation asymmetry a porter must not assume away: the request recovery chain does NOT copy — it retains the caller's read-only list reference directly — so a port SHOULD copy there too.) Steps MUST be safe for concurrent invocation, with per-request state in the passed context or the value being transformed, never on the step.
+====================================================================================================
+RECOV-15 [delete] design: SD-68
+LEDGER: Duplicate of BODY-31 once the mapping step is the `ThrowOnHttpError` plugin. Successor: BODY-31, PIPE-37.
+BODY: - **RECOV-15 / RECOV-16** (**MUST**): The status→typed-exception mapping step MUST treat only 400..599 as errors (mapping to the matching typed exception, which becomes a Failure per RECOV-7) and return all other statuses unchanged, and before mapping an error-status response (both here and on a re-sent error response) the error body MUST be buffered into a bounded (1 MiB), replayable in-memory copy so the connection is released promptly and the body remains readable on the Failure, with the same bound shared across all buffering paths and the cap a hard truncation with no marker. *Conformance:* 400..599 produce a Failure with a typed exception; a sub-cap error body survives whole while an over-cap body is truncated to the cap with the connection released.
+====================================================================================================
+RECOV-16 [delete] design: SD-68
+LEDGER: Duplicate of HTTP-52. Successor: HTTP-52, BODY-30.
+INDEX: | RECOV-16 | MUST | Recovery-chain pipeline primitives | Before mapping an error-status response to a typed exception (both in the error-mapping response step and when a retry re-classifies a re-sent error response), the error body MUST be buffered into a bounded, replayable in-memory copy capped at a fixed maximum (1 MiB / MAX_BUFFERED_ERROR_BODY_BYTES) so that (a) the live transport connection is released promptly and (b) the error body remains readable on the resulting Failure. The cap MUST be a hard truncation: bytes beyond the cap are simply not read and are discarded with no marker, so a downstream consumer deserializing the buffered body must tolerate a structurally incomplete payload. The same bound MUST be shared across all error-body-buffering paths. |
+====================================================================================================
+RECOV-17 [delete] design: SD-55
+LEDGER: The configured status set goes; the predicate decides. Successor: XCUT-7, RETRY-47.
+INDEX: | RECOV-17 | MUST | Recovery-chain pipeline primitives | Retry eligibility MUST be classified off a retryability CAPABILITY, not concrete exception types. Specifically: for an HTTP-response-bearing failure, the configured retryable-status allow-list is authoritative (it is consulted alone — the exception's own retryable flag is not AND-ed in — so it both widens and narrows), retry iff the failure's status is in that set; for a non-HTTP failure, retry iff it advertises retryability via the capability flag; a network-level failure (no response ever received) is always retryable via that flag; a Success is always a pass-through. |
+====================================================================================================
+RECOV-18 [delete] design: SD-55
+LEDGER: Successor: RETRY-5, XCUT-10.
+INDEX: | RECOV-18 | MUST | Recovery-chain pipeline primitives | Independently of classification, a request MUST pass a re-sendability gate before being retried: a body-less request is retry-safe only when its method is in the configured idempotent-method set; a body-bearing request is retry-safe only when its body is replayable. A body-less request whose method is non-idempotent (e.g. a bare POST) MUST NOT be retried even though there is no payload to resend; a non-replayable body MUST NOT be resent (resending would trip its consume-once guard and mask the original failure). |
+====================================================================================================
+RECOV-19 [delete] design: SD-55
+LEDGER: Successor: RETRY-36.
+INDEX: | RECOV-19 | MUST | Recovery-chain pipeline primitives | Because a transport returns an error-status response rather than throwing, each RE-SENT attempt's response MUST be re-classified: if its status is an error status present in the retryable-status set, it MUST be re-mapped into a Failure (with its body buffered per RECOV-16) so the loop keeps evaluating the budget and can reach an eventual success (e.g. a 503,503,200 sequence must terminate on the 200). All other re-sent responses — including a non-retryable error status — pass through as Success. |
+====================================================================================================
+RECOV-20 [delete] design: SD-16, SD-21, SD-55
+LEDGER: The total budget is the call's `timeout`. Successor: CALL-4, RETRY-41, RETRY-46.
+INDEX: | RECOV-20 | MUST | Recovery-chain pipeline primitives | Retrying MUST be bounded by BOTH a maximum-attempts cap (counting the initial send as attempt 1) AND a total-timeout budget spanning the retry involvement (attempts and inter-attempt delays). A scheduled delay that would push cumulative elapsed time past the total-timeout MUST be suppressed and the last failure surfaced unchanged. A total-timeout of zero MUST mean 'unbounded' (deadline disabled). When retries are exhausted or disallowed, the terminal failure's throwable MUST be surfaced. (The total-timeout deadline is the recovery layer's addition; the stage-based retry step intentionally omits it.) |
+====================================================================================================
+RECOV-21 [delete] design: SD-55
+LEDGER: Successor: RETRY-9, RETRY-10, RETRY-11, RETRY-46.
+INDEX: | RECOV-21 | MUST | Recovery-chain pipeline primitives | The backoff delay for retry n MUST be computed as initialDelay * multiplier^(n-1), capped at maxDelay, then perturbed by symmetric jitter drawn uniformly from [delay*(1-jitter/2), delay*(1+jitter/2)] (jitter=0 → no perturbation; midpoint stays at delay), then clamped so that elapsed+delay does not exceed the total-timeout. The attempt index passed to backoff is 1-based where 1 is the delay before the first retry (i.e. after the initial send failed) and MUST be rejected if < 1. |
+====================================================================================================
+RECOV-22 [delete] design: SD-55
+LEDGER: Successor: RETRY-20.
+INDEX: | RECOV-22 | MUST | Recovery-chain pipeline primitives | A parsed server pacing hint (Retry-After / X-RateLimit-Reset family) MUST take precedence over the computed exponential schedule for that single retry decision — it REPLACES, not augments, the exponential value — while STILL being clamped by the remaining total-timeout budget. The hint MUST NOT have additional symmetric jitter applied on top (Retry-After is respected as given; the X-RateLimit-Reset positive jitter is already applied inside the parser per RECOV-25). |
+====================================================================================================
+RECOV-23 [delete] design: SD-55
+LEDGER: Successor: RETRY-16, RETRY-17.
+INDEX: | RECOV-23 | MUST | Recovery-chain pipeline primitives | The pacing-header parser MUST be TOTAL — it MUST never throw for any header value. Malformed, negative, or out-of-range values MUST map to 'no hint' (null / absent), NOT to a zero delay, so the orchestrator falls back to its exponential schedule rather than retrying instantaneously against a server that asked it to slow down. A validly-parsed but past/elapsed absolute time (HTTP-date or epoch) MUST map to a zero delay (retry immediately). |
+====================================================================================================
+RECOV-24 [delete] design: SD-55
+LEDGER: Successor: RETRY-15, RETRY-19, RETRY-21.
+INDEX: | RECOV-24 | MUST | Recovery-chain pipeline primitives | The pacing-header parser MUST recognize these forms and, when parsing a full header set, apply this precedence (first usable wins): Retry-After as numeric delta-seconds (integer and fractional, honored to sub-second resolution) tried before Retry-After as an HTTP-date; then a millisecond-delta variant (retry-after-ms); then the Microsoft/Azure millisecond-delta variant (x-ms-retry-after-ms); then X-RateLimit-Reset as a Unix-epoch-seconds absolute time. The numeric delta-seconds form MUST be screened by a strict decimal grammar BEFORE any float parse, so values like '30d' or hex-float forms are rejected (fall through to backoff) rather than mis-parsed. |
+====================================================================================================
+RECOV-25 [delete] design: SD-55
+LEDGER: Successor: RETRY-15.
+INDEX: | RECOV-25 | SHOULD | Recovery-chain pipeline primitives | When honoring an X-RateLimit-Reset absolute reset time, the parser SHOULD add positive jitter (bounded to roughly 100%..120% of the computed delta) so that many clients released at the same reset instant do not stampede the server simultaneously. |
+====================================================================================================
+RECOV-26 [delete] design: SD-55
+LEDGER: Successor: RETRY-11, RETRY-18.
+INDEX: | RECOV-26 | MUST | Recovery-chain pipeline primitives | All duration arithmetic in backoff and pacing computation MUST be overflow-safe: server-supplied hints and computed deltas MUST be clamped to a sane ceiling (365 days) before any nanosecond conversion, and nanosecond conversion MUST saturate rather than throw on out-of-range durations, so a hostile or buggy server value can never surface an arithmetic overflow mid-retry. |
+====================================================================================================
+RECOV-27 [delete] design: SD-25, SD-50
+LEDGER: Successor: RETRY-23, RETRY-26, CALL-8.
+INDEX: | RECOV-27 | MUST | Recovery-chain pipeline primitives | The inter-attempt wait MUST be cancellable and MUST NOT permanently block/pin a scheduling worker while idle. On cancellation/interruption during the wait, the implementation MUST (a) re-assert the cancellation signal, (b) cancel the pending scheduled timer, and (c) surface an interrupted-I/O failure through the outcome that ABORTS the retry loop rather than continuing. Portable intent: retries must honor cooperative cancellation and must not busy-wait or hold a thread hostage during the delay (the reference implementation uses a scheduler + interruptible wait, not a plain sleep; a port uses its runtime's cancellable timer/sleep with the same abort semantics). |
+====================================================================================================
+RECOV-28 [delete] design: SD-35
+LEDGER: Successor: RETRY-42, PLUG-11.
+INDEX: | RECOV-28 | MUST | Recovery-chain pipeline primitives | A retry engine instance MUST be stateless across calls with respect to attempt bookkeeping: the per-call attempt count and start instant MUST be allocated fresh for each top-level invocation and threaded as local state, so concurrent invocations cannot clobber each other's budget and a reused/re-invoked instance always starts from a clean attempt budget. |
+====================================================================================================
+RECOV-29 [delete] design: SD-55
+LEDGER: Successor: RETRY-22.
+INDEX: | RECOV-29 | MUST | Recovery-chain pipeline primitives | A malformed or unparsable server pacing header MUST NEVER mask or replace the real upstream failure: if extracting a pacing hint fails, the engine MUST fall back to its exponential schedule while preserving the original upstream throwable as the error to surface if retries are ultimately exhausted. |
+====================================================================================================
+RECOV-30 [delete] design: SD-55
+LEDGER: One retry stack. Successor: RETRY-13.
+INDEX: | RECOV-30 | SHOULD | Recovery-chain pipeline primitives | The recovery-aware retry stack and the separate stage-based dispatch retry step SHOULD share ONE backoff calculator and ONE pacing-header parser and the SAME default schedule (same base/max delay, multiplier, jitter, retryable-status policy, and total send budget) so the two stacks cannot drift apart. A port that offers more than one retry entry point SHOULD single-source the retry math likewise. The recovery-aware stack MAY additionally enforce a total-timeout deadline that the stage-based step omits. |
+====================================================================================================
+RECOV-31 [delete] design: SD-54
+LEDGER: Successor: RETRY-38.
+INDEX: | RECOV-31 | MAY | Recovery-chain pipeline primitives | The retry engine MAY stamp a per-attempt request header carrying the 1-based attempt ordinal on each dispatch it performs. When enabled, the header MUST be written on a fresh per-attempt COPY of the request (never mutating the captured template) and MUST preserve any idempotency key or other headers unchanged. Ordinal 1 (the original send) is stamped only when the engine itself performs the initial send via its direct-dispatch entry point; when the engine runs as a recovery hook in a chain the initial send was performed upstream and carries no attempt header, so only the retries the engine dispatches (ordinal 2, 3, ...) are stamped. When disabled (the default), the engine MUST take a zero-allocation no-op path that returns the original request unchanged. |
+====================================================================================================
+RECOV-34 [delete] design: SD-16, SD-54
+LEDGER: Retry option validation is the plugin's. Successor: RETRY-49.
+INDEX: | RECOV-34 | MUST | Recovery-chain pipeline primitives | Retry configuration MUST validate its inputs at construction and reject invalid values: durations must be non-negative and representable in nanoseconds (~292-year ceiling); the delay multiplier must be >= 1.0; maximum attempts must be >= 1 (1 disables retries); and the jitter fraction must lie in [0.0, 1.0]. Collection-valued settings (retryable statuses, retryable methods) MUST be defensively copied at build time so later caller mutation cannot alter behavior. |
+====================================================================================================
+RETRY-14 [delete] design: SD-55
+LEDGER: One retry stack. Successor: none.
+BODY: - **RETRY-13** / **RETRY-14** (**MUST**): Both stacks MUST compute backoff via the one shared calculator and constants, and their attempt budgets MUST denote the same number of total wire sends under equivalent defaults (the recovery stack's max-attempts, default 3, equals the stage stack's max-retries, default 2, plus one initial send).
+====================================================================================================
+RETRY-27 [delete] design: SD-21, SD-55
+LEDGER: The recovery stack's budget is the call's `timeout` and Retry's give-up. Successor: CALL-4, RETRY-46.
+BODY: - **RETRY-27** (**MUST**): The recovery stack MUST enforce an optional total-timeout budget with per-attempt deadline shrinking — before each attempt aborting if the attempt cap is reached, if elapsed ≥ budget, or if elapsed + next-delay would exceed the budget — clamping the delay so it cannot overshoot, with a zero budget disabling the deadline. **RETRY-28** (**MUST**): the stage-based stack MUST NOT impose a total-timeout budget; a port that unifies the stacks MUST make the total-timeout an explicitly opt-in feature rather than always-on.
+====================================================================================================
+RETRY-28 [delete] design: SD-16
+LEDGER: The whole-call `timeout` is opt-in: absent unless set. Successor: CALL-4.
+INDEX: | RETRY-28 | MUST | Retry and resilience | The stage-based stack MUST NOT impose a total-timeout budget (its backoff view sets the budget to zero); a port that unifies the stacks MUST make the total-timeout budget an explicitly opt-in feature rather than an always-on one. |
+====================================================================================================
+RETRY-31 [delete] design: SD-25
+LEDGER: Successor: CALL-9.
+INDEX: | RETRY-31 | MUST | Retry and resilience | Async backoff delays MUST be scheduled non-blockingly (no blocking sleep on the dispatching thread). A zero-length delay MUST complete inline and re-arm the active pump without adding a stack frame; a positive delay fires later on a scheduler and starts a fresh shallow pump. |
+====================================================================================================
+RETRY-32 [delete] design: SD-27
+LEDGER: The call, not the retry loop, stops on an external completion and closes a late response. Successor: PIPE-57, CALL-6, SEAM-30.
+INDEX: | RETRY-32 | MUST | Retry and resilience | If the caller has already completed or cancelled the returned async result, the driver MUST launch no further network attempts, and any response that arrives from an already-in-flight attempt MUST be closed rather than leaked. |
+====================================================================================================
+RETRY-33 [delete] design: SD-26
+LEDGER: Successor: PIPE-57.
+INDEX: | RETRY-33 | MUST | Retry and resilience | Every terminal path of the async loop MUST complete the returned future (never leave it hanging). A throwing should-retry predicate, a throwing delay computation, a throwing log call, or a synchronous scheduler rejection MUST each complete the future exceptionally; any open retryable response MUST be closed before surfacing. |
+====================================================================================================
+RETRY-37 [delete] design: SD-55
+LEDGER: The recovery stack's configured status set goes. Successor: XCUT-7, RETRY-47.
+BODY: - **RETRY-37** (**MUST**): In the recovery stack, for a failure carrying a received response the configured retryable-status set MUST be authoritative — it can both widen and narrow relative to the built-in classifier — while a no-response transport failure falls back to its always-retryable flag. (The code is authoritative-contains, not an intersection with the baked flag; a port should follow that.) **RETRY-36** (**MUST**): a re-sent response whose error status is in the configured set MUST be re-mapped into a typed failure (with its body buffered per RETRY-35/RECOV-16) so the loop keeps evaluating the budget (a 503,503,200 sequence reaches the 200); all other re-sent responses pass through as Success.
+====================================================================================================
+REDIR-11 [delete] design: SD-40, SD-41
+LEDGER: The cross-origin marker is replaced by trusted origins and the secret check, which strips secrets whoever added them. Successor: TRUST-1, TRUST-3, AUTH-29.
+BODY: - **REDIR-11** (**MUST**): Because the auth layer runs INSIDE the redirect loop, a cross-origin re-issue MUST carry an out-of-band signal instructing the auth layer to skip credential stamping. This signal MUST (a) be impossible for a server-supplied Location to forge into a leak — the redirect layer clears any inbound copy on EVERY re-issue before conditionally setting its own on a cross-origin hop; (b) only SUPPRESS stamping, never CAUSE a credential to be sent; (c) be removed by the credential-attaching layer before dispatch. A same-origin re-issue is not signaled and is re-stamped normally. *Reference/porter caveat: only the auth step strips the marker, so a pipeline with no auth step (including the sync standard-resilience preset) forwards the internal marker to the transport; a robust port should strip the signal independently of whether a credential layer runs.* **REDIR-24** (**MUST**): the redirect follower MUST wrap the auth layer (redirect outer, auth inside, per hop), which is what necessitates REDIR-7 plus REDIR-11.
+====================================================================================================
+REDIR-25 [delete] design: SD-59
+LEDGER: Every caller, blocking or asynchronous, follows redirects. Successor: PIPE-46, PIPE-47.
+INDEX: | REDIR-25 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | The asynchronous pipeline MUST NOT follow HTTP redirects: the SDK ships no async redirect step and the async standard-resilience preset installs none, so a 3xx surfaces to the async caller verbatim. A porter's async path MUST either (a) leave redirect following to the transport (both reference transports default to followRedirects=false), (b) delegate to the synchronous pipeline, or (c) let callers install their own async redirect step. This asymmetry with the synchronous pipeline (which does install a default redirect step in its resilience preset) MUST be preserved or explicitly documented if changed. |
+====================================================================================================
+AUTH-38 [delete] design: SD-14, SD-26
+LEDGER: Every failure after `sendAsync` returns, the HTTPS rule's and `onChallenge`'s included, goes through the future. Successor: PIPE-57.
+INDEX: | AUTH-38 | SHOULD | Authentication | In the asynchronous auth path, the HTTPS-only guard failure (AUTH-28) and any hook error SHOULD be delivered through the asynchronous result channel (a failed future/promise) rather than by synchronously throwing, so the whole flow remains non-blocking and presents a uniform error model. |
+====================================================================================================
+OBS-27 [delete] design: SD-102
+LEDGER: The SDK no longer generates trace ids; spans carry their tracing backend's. Successor: none.
+BODY: - **OBS-27 (MUST).** Trace-id generation MUST support at least a W3C flavour (128-bit as 32 lowercase hex), a Datadog flavour (64-bit unsigned decimal), and a no-op flavour yielding the invalid sentinel. Generation MUST NOT produce the reserved all-zero id — a zero draw MUST be coerced non-zero. *Conformance: generate many W3C ids and assert each is 32 lowercase hex and never all-zero; Datadog ids decimal, non-zero, within 64-bit unsigned range.*
+====================================================================================================
+OBS-28 [delete] design: SD-58 (waits on SD-58)
+LEDGER: The HTTP-tracer vocabulary, which no production code called at base, is replaced by the core events. Successor: EVT-1, EVT-4.
+BODY: - **OBS-28 (SHOULD).** The SDK SHOULD provide an HTTP-shaped tracer vocabulary richer than start/end: operation started/succeeded/failed; per-attempt started/failed (with next-delay)/retries-exhausted; and transport milestones (request URL resolved, connection acquired, request sent with byte count, response headers received, response received with byte count). Every method SHOULD default to a no-op so adding an event is non-breaking. *Conformance: implement a tracer overriding a subset; drive an operation with retries and assert the expected callbacks fire.*
+====================================================================================================
+OBS-29 [delete] design: SD-58 (waits on SD-58)
+LEDGER: Its lifecycle ordering is the call events' ordering. Successor: EVT-5.
+BODY: - **OBS-29 (MUST).** HTTP-tracer lifecycle ordering MUST hold: operationStarted once at the start; operationSucceeded and operationFailed mutually exclusive and each once at the end; attempt events may fire multiple times; retries-exhausted (when it fires) is immediately followed by operationFailed with the same throwable. One tracer instance corresponds 1:1 to a single logical operation. *Conformance: drive a succeeding and a failing (retry-exhausted) operation through a conformant emitter and assert the ordering and the exhausted→failed pairing.*
+====================================================================================================
+OBS-33 [delete] design: SD-69 (waits on SD-69)
+LEDGER: No counter or histogram instrument remains in the core to govern. Successor: OBS-31.
+BODY: - **OBS-33 (MUST).** A monotonic counter MUST document that only non-negative increments are valid (negative deltas undefined, caller's responsibility), and the core instrument MUST NOT validate on the hot path. A histogram MUST tolerate any input without throwing; handling of non-finite values is delegated to concrete adapters. *Conformance: record NaN/Infinity into the no-op histogram and assert no throw.*
+====================================================================================================
+CFG-13 [delete] design: SD-98 (waits on SD-98); contradiction 19
+LEDGER: The process-wide slot is deleted: one mutable global slot cannot serve several SDKs in one process (#467). Successor: none; a caller passes a `Configuration` where one is read.
+BODY: - **CFG-13 (SHOULD).** A process-wide global configuration slot SHOULD be provided with last-write-wins replacement and safe publication, defaulting to an empty configuration. *Conformance: default global lookup returns the default; after set, the getter returns the same instance.*
+====================================================================================================
+CFG-18 [delete] design: SD-107 (#420)
+LEDGER: The scheduled-delay helper is deleted with its only caller; the engine's wait schedules directly. Successor: CALL-9.
+BODY: - **CFG-18 (SHOULD).** The async layer SHOULD provide a scheduled non-blocking delay yielding a future that completes after a non-negative duration on a scheduler without blocking a thread. Zero completes immediately, negative is rejected, and cancelling the future MUST cancel the underlying scheduled task. *Conformance: `delay(zero)` completes immediately; cancelling the future cancels the scheduled task.*
+====================================================================================================
+TRANSPORT-8 [delete] design: SD-29, SD-30
+LEDGER: Its only implementer, OkHttp's hand-written async path, is deleted; a native cancellation is classified by the call's flags like any other failure. Successor: TRANSPORT-32.
+BODY: - **TRANSPORT-8 (MUST).** Where the native client can surface a cancellation originating inside it while the SDK future is still live, that cancellation MUST complete the future with a terminal, non-retryable cancellation-shaped exception, not the retryable type; a genuine timeout on the same path MUST still complete retryable. (Implemented by the OkHttp reference; a transport with no internal-cancel path need not.) *Conformance: trigger a native-internal cancel and assert the terminal type; a timeout on the same path still completes retryable.*
+====================================================================================================
+ASYNC-7 [delete] design: SD-27
+LEDGER: No adapter chooses a mode: every external completion of the future aborts the call. Successor: ASYNC-3, ASYNC-23.
+BODY: - **ASYNC-7 (SHOULD).** Each adapter chooses whether its native cancellation maps to interrupt-mode or non-interrupt-mode, and that choice determines whether an in-flight blocking call is aborted. A port SHOULD preserve and document, per adapter, whether cancelling through a runtime aborts a blocking transport or lets it run to completion. *Conformance: per adapter, wrap a blocking client that ignores vs honors interruption and assert the documented outcome.*
+====================================================================================================
+ASYNC-12 [delete] design: SD-85
+LEDGER: The virtual-threads adapter is deleted; the engine restores context on every executor's threads. Successor: CALL-10.
+BODY: - **ASYNC-12 (MUST).** On runtimes where a newly created worker does not inherit the spawning thread's logging context (lightweight threads or plain thread-local contexts), an adapter that propagates logging context MUST explicitly transfer it at the thread-creation boundary — distinct from any carrier-hop guarantee the runtime provides. *Conformance: on the lightweight-thread adapter, set a context entry on the caller thread and assert the transport call executing on the spawned worker sees it.*
+====================================================================================================
+ASYNC-14 [delete] design: SD-26
+LEDGER: No async-to-sync bridge. Successor: PIPE-59.
+BODY: - **ASYNC-14 (MUST).** An async→sync blocking bridge MUST honor thread interruption while awaiting: on interruption it MUST restore the interrupt flag, cancel the in-flight future, and throw an interrupted-I/O failure; and it MUST unwrap execution-wrapper exceptions so blocking callers see the original failure. A future cancelled independently MUST surface its cancellation as-is (not remapped to I/O). *Conformance: interrupt the calling thread mid-wait; assert an interrupted-I/O exception, the flag set, and the future cancelled; complete the future exceptionally with a wrapped I/O error and assert the unwrapped type is thrown.*
+====================================================================================================
+ASYNC-15 [delete] design: SD-79, SD-85
+LEDGER: No adapter owns an executor. Successor: SEAM-14.
+BODY: - **ASYNC-15 (MUST).** An adapter that owns an executor or background threads MUST expose a close/dispose operation that is (a) idempotent — repeated calls safe, only the first performs shutdown/side-effects; (b) ownership-aware — releases only SDK-owned resources, never a caller-supplied executor/client; and (c) interrupt-safe — honors thread interruption on any blocking shutdown step. *Conformance: close twice → shut once, one side-effect; a BYO executor passed to a bridge is never shut down; interrupt the closing thread during a blocking shutdown and assert it returns promptly.*
+====================================================================================================
+ASYNC-16 [delete] design: SD-79, SD-85
+LEDGER: As ASYNC-15. Successor: none.
+BODY: - **ASYNC-16 (SHOULD).** An adapter that owns an executor SHOULD shut it down gracefully on close — stop accepting new work and wait for in-flight tasks rather than interrupting them — escalating to forceful shutdown only if the closing thread is itself interrupted. Callers needing eager abort use the interrupt/structured-cancellation path. *Conformance: start an in-flight request, call close, and assert it completes rather than being interrupted.*
+====================================================================================================
+ASYNC-18 [delete] design: SD-25, SD-107 (#420)
+LEDGER: The scheduled-delay primitive is deleted; the engine's wait schedules directly. Successor: CALL-9.
+BODY: - **ASYNC-18 (MUST).** The non-blocking scheduled-delay primitive MUST complete after the requested delay without blocking a thread, MUST complete immediately for a zero delay, MUST reject a negative delay, and cancelling the returned future MUST cancel the underlying scheduled task so no scheduler thread is held. *Conformance: negative → rejected; zero → already-completed; positive → completes after the interval; cancelling the future cancels the scheduled task.*

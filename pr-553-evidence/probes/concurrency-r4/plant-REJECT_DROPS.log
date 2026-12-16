@@ -1,0 +1,40 @@
+leaf completes=true jdk16=false deadline+scheduler=false            2594 states  ok
+leaf completes=true jdk16=false deadline+scheduler=true            60510 states  ok
+leaf completes=true jdk16=true deadline+scheduler=false             2039 states  ok
+leaf completes=true jdk16=true deadline+scheduler=true             43012 states  ok
+leaf completes=false jdk16=false deadline+scheduler=false            369 states  ok
+leaf completes=false jdk16=false deadline+scheduler=true            6315 states  ok
+leaf completes=false jdk16=true deadline+scheduler=false             500 states  ok
+leaf completes=false jdk16=true deadline+scheduler=true             9790 states  ok
+leaf deadline, no canceller                                         2186 states  ok
+leaf obtrude                                                        2624 states  ok
+leaf scheduler rejects the timer                                     152 states  ok
+leaf scheduler rejects, canceller                                   3430 states  ok
+leaf executor rejects resumptions                                   2135 states  CALL_ENDS
+    CALL_ENDS: no step is enabled and the call never ends (its continuation stays suspended; engine at ExecLoop@1; )
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > transport:Completer@0 > transport:Completer@1 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > engine:Win@0 > engine:Win@1 > engine:Win@4 > engine:Handoff@0 > engine:Handoff@1 > canceller:Canceller@0 > engine:Win@5 > engine:LeafEngine@10 > engine:LeafEngine@11
+leaf executor rejects, no canceller                                   64 states  CALL_ENDS
+    CALL_ENDS: no step is enabled and the call never ends (its continuation stays suspended; engine at ExecLoop@1; )
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > transport:Completer@0 > transport:Completer@1 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > engine:Win@0 > engine:Win@1 > engine:Win@4 > engine:Handoff@0 > engine:Handoff@1 > engine:Win@5 > engine:LeafEngine@10 > engine:LeafEngine@11
+leaf executor rejects, deadline                                    46073 states  CALL_ENDS
+    CALL_ENDS: no step is enabled and the call never ends (its continuation stays suspended; engine at ExecLoop@1; scheduler at SchedLoop@0; )
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > transport:Completer@0 > transport:Completer@1 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > engine:Win@0 > engine:Win@1 > engine:Win@4 > engine:Handoff@0 > engine:Handoff@1 > canceller:Canceller@0 > engine:Win@5 > engine:LeafEngine@10 > engine:LeafEngine@11
+sync caller interrupt                                                481 states  ok
+sync caller interrupt + deadline                                    1417 states  ok
+sync parent cancel + deadline                                       9733 states  ok
+sync parent cancel, stage never completes                            439 states  ok
+region OkHttp execute                                                531 states  ok
+region OkHttp execute + foreign interrupt                           1451 states  ok
+region JDK get()                                                     715 states  ok
+region JDK get() + foreign interrupt                                2095 states  ok
+region OkHttp, self-detected call deadline                            70 states  ok
+region OkHttp, self-detected call deadline + cancel                 1737 states  ok
+hooks two attempts                                                  2882 states  ok
+hooks two attempts, late attempt-1 response                        15464 states  ok
+region OkHttp + a second thread in a region                         4637 states  ok
+region JDK get() + a second thread + foreign interrupt             18255 states  ok
+delay backoff                                                       1769 states  ok
+delay backoff, scheduler rejects                                      29 states  ok
+delay backoff, scheduler rejects, canceller                          430 states  ok
+forks and side calls                                                3547 states  ok
+variant FIXED plants [REJECT_DROPS]: 247475 states; rows failing: {CALL_ENDS=3}

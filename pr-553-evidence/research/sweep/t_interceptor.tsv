@@ -1,0 +1,12 @@
+471	open	Decision: async execution strategy (keep native async with shared policy, or go sync-first)	sdk-core,Spike,design,sweep-2026-12
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+546	open	Pipeline redesign P6: stabilise the plugin SPI for third-party libraries	enhancement,build,design,pipeline-redesign
+274	open	OkHttp silently re-sends a 503 with Retry-After: 0 once, including POSTs	bug,severity: medium,sweep-2026-12
+533	open	Pipeline redesign P1: context propagation, waits, fork and side requests	enhancement,sdk-core,design,pipeline-redesign
+526	open	Pipeline redesign P0: spike the stdlib-only suspend engine	sdk-core,Spike,design,pipeline-redesign
+449	open	Redesign the exception model: one root, request context in HttpException, honest transport-failure classification	enhancement,sdk-core,design,sweep-2026-12
+530	open	Pipeline redesign P1: plugin model, positions, hapi-style ordering, build() validation	enhancement,sdk-core,design,pipeline-redesign
+446	open	Turn the five pillar stages into typed builder settings and cut Stage down to positions that differ	enhancement,sdk-core,design,sweep-2026-12
+472	open	Decision: retire the recovery-chain layer (org.dexpace.sdk.core.pipeline) and the context chain	sdk-core,Spike,design,sweep-2026-12
+223	open	Attach the prior-attempt suppressed trail on terminal failure in the recovery-chain retry step (RETRY-34)	bug,sdk-core
+482	open	Cross-transport behavioral divergences between the OkHttp and JDK transports	bug,documentation,sdk-core

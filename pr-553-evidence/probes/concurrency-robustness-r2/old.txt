@@ -1,0 +1,13 @@
+executor down (SEAM-14's owned executor is released all the same: its thread is gone a second after the last read, the
+transport closed or not; SEAM-14's conformance row for this transport waits for that). Its thread factory names the thread and sets its context class loader to the transport's own, as
+`LeakDetector`'s reaper does, since each restart runs on the reading thread and would otherwise keep that caller's
+loader (#487's mechanism, closed with `RetryRecovery`'s scheduler). A transport is often never closed (a BYO
+client's, or one built per use), and a default-policy executor keeps its thread forever, one per such transport; an
+executor shut down in `close()` throws
+`RejectedExecutionException`, unchecked, out of the `read` of a body that outlives the transport (on JDK 11–20 a
+managed client's `close()` waits for no open body, and a BYO client's never does); and one created on first use races
+`close()` into a thread nothing ends (§B.12: a task due at 3 s under the 1 s keep-alive fired at 3,001–3,002 ms, the
+thread was gone 1.5 s later and a later task started a new one, on JDK 8u514, 11.0.33 and 21.0.13). This is the one
+thread the SDK starts for a deadline, and not what SD-21 and SD-30 reject: those bound a call, which the caller's
+scheduler, its parked thread or Okio's watchdog serves, while a body is read after the call has returned, where none of
+them exists, and the JDK client has no read timeout, so the transport that owns the socket owns this bound (IO-40). A

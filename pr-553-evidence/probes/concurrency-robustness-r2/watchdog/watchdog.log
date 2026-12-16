@@ -1,0 +1,33 @@
+java.version=1.8.0_514
+E1 default policy, never shut down: watchdog threads alive 3 s after the last task = 1
+E2 idle-exit: a task due at 3 s with a 1 s keep-alive fired at 3001 ms
+E2 idle-exit: watchdog threads alive 1.5 s after it = 0
+E2 idle-exit: a later task (due 100 ms) fired at 100 ms; threads now 1
+E2 idle-exit: threads 1.5 s after cancelling a 30 s task = 0, queue 0
+E3 schedule after shutdown: RejectedExecutionException (unchecked: escapes InputStream.read as no IOException)
+  read N's cancel() of its task returned true although the task was already running; read N's own claim lost: false
+E4 armed flag only:      stream closed under the next read = true
+  read N's cancel() of its task returned true although the task was already running; read N's own claim lost: false
+E4 deadline claimed:     stream closed under the next read = false
+java.version=11.0.33.1
+E1 default policy, never shut down: watchdog threads alive 3 s after the last task = 1
+E2 idle-exit: a task due at 3 s with a 1 s keep-alive fired at 3001 ms
+E2 idle-exit: watchdog threads alive 1.5 s after it = 0
+E2 idle-exit: a later task (due 100 ms) fired at 100 ms; threads now 1
+E2 idle-exit: threads 1.5 s after cancelling a 30 s task = 0, queue 0
+E3 schedule after shutdown: RejectedExecutionException (unchecked: escapes InputStream.read as no IOException)
+  read N's cancel() of its task returned true although the task was already running; read N's own claim lost: false
+E4 armed flag only:      stream closed under the next read = true
+  read N's cancel() of its task returned true although the task was already running; read N's own claim lost: false
+E4 deadline claimed:     stream closed under the next read = false
+java.version=21.0.13.1
+E1 default policy, never shut down: watchdog threads alive 3 s after the last task = 1
+E2 idle-exit: a task due at 3 s with a 1 s keep-alive fired at 3002 ms
+E2 idle-exit: watchdog threads alive 1.5 s after it = 0
+E2 idle-exit: a later task (due 100 ms) fired at 101 ms; threads now 1
+E2 idle-exit: threads 1.5 s after cancelling a 30 s task = 0, queue 0
+E3 schedule after shutdown: RejectedExecutionException (unchecked: escapes InputStream.read as no IOException)
+  read N's cancel() of its task returned true although the task was already running; read N's own claim lost: false
+E4 armed flag only:      stream closed under the next read = true
+  read N's cancel() of its task returned true although the task was already running; read N's own claim lost: false
+E4 deadline claimed:     stream closed under the next read = false

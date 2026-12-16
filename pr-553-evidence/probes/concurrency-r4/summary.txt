@@ -1,0 +1,20 @@
+variant TEXT plants []: 289907 states; rows failing: {ABORT_FIRES_HOOKS=16, ONE_RESUMPTION=4, RESPONSE_ONCE=10, TIMER_RELEASED=8}
+variant FIXED plants []: 292025 states; rows failing: none
+variant FIXED plants [CHECK_THEN_WRITE]: 353974 states; rows failing: {NO_ABORT_AFTER_DELIVERY=4}
+variant FIXED plants [DEADLINE_AS_CANCEL]: 161590 states; rows failing: {DEADLINE_NAMED=10}
+variant FIXED plants [DROP_ON_FAILURE]: 315733 states; rows failing: {ABORT_FIRES_HOOKS=6}
+variant FIXED plants [EVERY_INTERRUPT_DELIVERED]: 294905 states; rows failing: {PRIOR_FLAG_SURVIVES=3}
+variant FIXED plants [EXIT_WITHOUT_LOCK]: 305425 states; rows failing: {NO_STALE_INTERRUPT=7}
+variant FIXED plants [HOOKS_UNDER_LOCK]: 126434 states; rows failing: {NO_USER_CODE_UNDER_LOCK=29}
+variant FIXED plants [HOOK_LIST_AND_FLAG]: 379532 states; rows failing: {ABORT_FIRES_HOOKS=6}
+variant FIXED plants [NO_FLAG_RESTORE]: 291993 states; rows failing: {CALLER_FLAG=2}
+variant FIXED plants [NO_FUTURE_ON_REJECT]: 291588 states; rows failing: {FUTURE_ONCE=1}
+variant FIXED plants [NO_OWNER_CHECK]: 291489 states; rows failing: {CHILDREN_CANCELLED=1}
+variant FIXED plants [NO_RECHECK]: 238340 states; rows failing: {CALL_ENDS=3}
+variant FIXED plants [NO_SELF_CHECK]: 306577 states; rows failing: {TIMER_RELEASED=6}
+variant FIXED plants [REJECT_DROPS]: 247475 states; rows failing: {CALL_ENDS=3}
+variant FIXED plants [REJECT_ENDS_AT_ONCE]: 291585 states; rows failing: {ONE_RESUMPTION=2}
+variant FIXED plants [REREAD_BEFORE_REGISTER]: 337061 states; rows failing: {RESPONSE_ONCE=9}
+variant FIXED plants [RESUME_ON_COMPLETER]: 306954 states; rows failing: {ONE_RESUMPTION=2, PLUGIN_THREAD=22}
+variant FIXED plants [SELF_INTERRUPT]: 291320 states; rows failing: {NO_SELF_INTERRUPT=2}
+variant FIXED plants [TIMER_REJECT_NO_CALLBACK]: 290309 states; rows failing: {CALL_ENDS=1, RESPONSE_ONCE=2}

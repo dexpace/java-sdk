@@ -1,0 +1,130 @@
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:33: * Suspend-friendly facade over [AsyncHttpClient]. Returns the [Response] directly; the underlying
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:39: * the executor-bridged blocking clients built on sdk-core's `interruptibleFuture`) therefore keeps
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:41: * `cancel(false)` release it eagerly. See [AsyncHttpClient.executeAsync]'s cancellation contract.
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:46: * Suspend-friendly facade over [AsyncHttpClient] with per-call [options]. Threads [options] into
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:56: * Suspend-friendly facade over [AsyncHttpPipeline.sendAsync]. Mirrors [execute] above but for
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:62: * Suspend-friendly facade over [AsyncHttpPipeline.sendAsync] with per-call [options]. Threads
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:96: * Adapts a synchronous [HttpClient] into an [AsyncHttpClient] backed by a coroutine [scope].
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:126:            // being closed, leaking its connection — unlike sdk-core's `interruptibleFuture`, which
+a204323:sdk-async-coroutines/src/main/kotlin/org/dexpace/sdk/async/coroutines/Coroutines.kt:157: * Sentinel published to the [asAsyncCoroutines] handshake when the returned future terminates
+a204323:sdk-async-netty/src/main/kotlin/org/dexpace/sdk/async/netty/Netty.kt:27: * Wraps [AsyncHttpClient.executeAsync] in a Netty [Future]. The returned future fires its
+a204323:sdk-async-netty/src/main/kotlin/org/dexpace/sdk/async/netty/Netty.kt:34: *   honors interruption is the [AsyncHttpClient]'s contract — see its KDoc.
+a204323:sdk-async-netty/src/main/kotlin/org/dexpace/sdk/async/netty/Netty.kt:43: * caller's. SLF4J MDC entries from the caller are captured at [executeNetty] entry via
+a204323:sdk-async-netty/src/main/kotlin/org/dexpace/sdk/async/netty/Netty.kt:53: * Per-call-options Netty future facade — see [executeNetty]. Threads [options] into
+a204323:sdk-async-netty/src/main/kotlin/org/dexpace/sdk/async/netty/Netty.kt:56: * [executeNetty].
+a204323:sdk-async-netty/src/main/kotlin/org/dexpace/sdk/async/netty/Netty.kt:64:/** Pipeline-level Netty future facade — see [executeNetty]. */
+a204323:sdk-async-reactor/src/main/kotlin/org/dexpace/sdk/async/reactor/Reactor.kt:29: * Wraps [AsyncHttpClient.executeAsync] in a [Mono]. Each subscription invokes the supplier so
+a204323:sdk-async-reactor/src/main/kotlin/org/dexpace/sdk/async/reactor/Reactor.kt:35: * to the [AsyncHttpClient] implementation.
+a204323:sdk-async-reactor/src/main/kotlin/org/dexpace/sdk/async/reactor/Reactor.kt:41: * the *subscriber's* `trace.id` / `span.id` — both in the [AsyncHttpClient.executeAsync]
+a204323:sdk-async-reactor/src/main/kotlin/org/dexpace/sdk/async/reactor/Reactor.kt:51: * Per-call-options [Mono] facade — see [executeMono]. Threads [options] into
+a204323:sdk-async-reactor/src/main/kotlin/org/dexpace/sdk/async/reactor/Reactor.kt:54: * no-options [executeMono].
+a204323:sdk-async-reactor/src/main/kotlin/org/dexpace/sdk/async/reactor/Reactor.kt:62: * Pipeline-level [Mono] facade — see [executeMono]. Same cold-publisher and
+a204323:sdk-async-reactor/src/main/kotlin/org/dexpace/sdk/async/reactor/Reactor.kt:64: * `trace.id` / `span.id` for the [AsyncHttpPipeline.sendAsync] supplier and the
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptor.kt:13: * Per-operation auth descriptor: the ordered set of [AuthRequirement]s an operation accepts,
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptor.kt:15: * credentials wins (see [AuthDescriptorResolver]).
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptor.kt:27: * A descriptor that lists [AuthScheme.NO_AUTH] anywhere in [requirements] declares that the
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptor.kt:51:    /** True if any requirement is [AuthScheme.NO_AUTH] — the operation may run anonymously. */
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptor.kt:68:     * Mutable builder for [AuthDescriptor]. At least one requirement must be added before
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorResolver.kt:17: *     (see [AuthDescriptorTier]). A lower tier is consulted only when every higher tier is
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorResolver.kt:22: *  2. **Requirement precedence** — within the chosen descriptor, [AuthDescriptor.requirements]
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorResolver.kt:24: *     [AuthScheme.NO_AUTH] is always satisfiable (anonymous access); any other scheme is
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorResolver.kt:30: * the [AuthRequirement] to apply — mapping that requirement to a credential and an auth step
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorResolver.kt:45:     *   credentials). [AuthScheme.NO_AUTH] need not be present — it is always satisfiable.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorResolver.kt:49:     * @return the resolved [AuthResolution] — the requirement to apply and the tier it came from.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorResolver.kt:51:     * @throws AuthResolutionException if the selected descriptor lists no satisfiable scheme.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorTier.kt:11: * The precedence tier an [AuthDescriptor] occupies in the resolution ladder. Listed from
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorTier.kt:12: * highest precedence to lowest; [AuthDescriptorResolver] consults a present descriptor in
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthRequirement.kt:13: * A single auth alternative an operation accepts: one [AuthScheme] plus any OAuth-specific
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthRequirement.kt:15: * the token provider when the chosen scheme is [AuthScheme.OAUTH2].
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthRequirement.kt:20: * of an [AuthDescriptor].
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthRequirement.kt:22: * The OAuth collections are meaningful only for [AuthScheme.OAUTH2]; for any other scheme
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthRequirement.kt:67:     * Mutable builder for [AuthRequirement]. The [scheme] is mandatory; OAuth collections
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthRequirement.kt:111:         * (both default to empty and are meaningful only for [AuthScheme.OAUTH2]).
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthResolution.kt:12: * single [AuthRequirement] the auth step should apply, the [AuthDescriptorTier] the winning
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthResolution.kt:13: * descriptor came from, and whether the resolution chose the anonymous ([AuthScheme.NO_AUTH])
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthResolution.kt:19: * @param requirement the chosen auth alternative; its [AuthRequirement.scheme] is the scheme
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthResolution.kt:20: *   to apply, and its OAuth parameters are forwarded for [AuthScheme.OAUTH2].
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthResolution.kt:31:    /** True when the resolved alternative is the anonymous [AuthScheme.NO_AUTH] marker. */
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthResolutionException.kt:11: * Thrown when an [AuthDescriptor] ladder cannot be satisfied: the resolved descriptor lists
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthScheme.kt:15: * Used in [AuthRequirement] / [AuthDescriptor] to describe the schemes a per-operation request
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/AuthScheme.kt:33:     * Explicit "skip auth" marker — listed in an [AuthDescriptor] to bypass an
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BearerTokenProvider.kt:13: * Source of fresh [BearerToken]s for [org.dexpace.sdk.core.http.pipeline.steps.BearerTokenAuthStep].
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BearerTokenProvider.kt:52:     * [org.dexpace.sdk.core.http.pipeline.steps.AsyncBearerTokenAuthStep] so a token refresh
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/Credential.kt:15: *  - [KeyCredential] — static API key stamped into a configured header (default
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/Credential.kt:17: *  - [NamedKeyCredential] — name + key pair used by SAS-style auth where the name is part
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/Credential.kt:20: *    driven by [BearerTokenProvider] inside [org.dexpace.sdk.core.http.pipeline.steps.BearerTokenAuthStep].
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/KeyCredential.kt:14: * request by [org.dexpace.sdk.core.http.pipeline.steps.KeyCredentialAuthStep]; an optional
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/NamedKeyCredential.kt:15: * there is no shared `*AuthStep` for this credential; callers wire it into their own
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/config/Configuration.kt:32: * Environment variables are looked up by the given name (e.g. `MAX_RETRY_ATTEMPTS`). System properties are
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/config/Configuration.kt:47: * Configuration base = Configuration.builder().put("MAX_RETRY_ATTEMPTS", "3").build();
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/config/Configuration.kt:160:        // Well-known keys. `const val` so callers reference them as `Configuration.MAX_RETRY_ATTEMPTS`
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/config/Configuration.kt:215:        /** Convert `MAX_RETRY_ATTEMPTS` -> `max.retry.attempts` for the system-property lookup. */
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/common/HttpHeaderName.kt:202:        // Microsoft retry headers — consumed by RetryRecovery (Phase B).
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Method.kt:54: * `RetrySettings.DEFAULT_RETRYABLE_METHODS` (the configurable retry allow-list) and the inherent
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Method.kt:55: * replay-safety gate in `RetryPolicySupport`. `linkedSetOf` fixes a stable iteration order.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/RequestOptions.kt:25: *  - [maxRetries] `null` → the retry step's configured `HttpRetryOptions.maxRetries` applies.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/RequestOptions.kt:27: *    (via `PipelineNext.options`); the SDK itself attaches no behaviour to them.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/ResponseBody.kt:36: * [LoggableResponseBody], which buffers the content and provides thread-safe, repeatable reads.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/ResponseBody.kt:42: * [LoggableResponseBody] for repeatable access.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/ResponseBody.kt:44: * @see LoggableResponseBody for a buffered wrapper that
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/ResponseBody.kt:116:         * (single underlying [BufferedSource]); wrap with `LoggableResponseBody` for
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/Retryable.kt:14: * [org.dexpace.sdk.core.pipeline.step.retry.RetryRecovery] asks `error is Retryable` and reads
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/HttpTracer.kt:27: *  - One tracer per operation (created via [HttpTracerFactory.newTracer]).
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/HttpTracerFactory.kt:11: * Factory for [HttpTracer] instances. The SDK calls [newTracer] once per logical
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/HttpTracerFactory.kt:17: * implementation, [NoopHttpTracerFactory], returns the shared [NoopHttpTracer] singleton.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/HttpTracerFactory.kt:44: * Default [HttpTracerFactory] that returns the no-op tracer for every call. Shipped as
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/InstrumentationContext.kt:35:     * context. May be [TraceState.NOOP] when no extra metadata is present.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/InstrumentationContext.kt:49:     * Factory used to generate an [HttpTracer] for each operation that runs within this
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/InstrumentationContext.kt:50:     * context. Defaults to [NoopHttpTracerFactory] so existing implementations of
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/InstrumentationContext.kt:57:     * by [HttpTracer] before being discarded at operation end.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/InstrumentationContext.kt:76:         * `TraceId.getNOOP()`.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/InstrumentationContext.kt:97:         * `SpanId.getNOOP()`.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/InstrumentationContext.kt:116:         * `TraceFlags.getNOOP()`.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/InstrumentationContext.kt:136:         * `TraceState.getNOOP()`.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/NoopHttpTracer.kt:11: * Default [HttpTracer] implementation that records nothing and allocates nothing.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/NoopHttpTracer.kt:13: * Every callback inherits the no-op default body declared on [HttpTracer] itself, so this
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/NoopHttpTracer.kt:18: * tracer is installed; the default [HttpTracerFactory] returns this singleton.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/NoopInstrumentationContext.kt:44:     * Always [NoopHttpTracerFactory] — the no-op context cannot generate a recording tracer.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/NoopTracer.kt:13: * [org.dexpace.sdk.core.http.pipeline.steps.HttpInstrumentationOptions] when no concrete tracer
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/TraceIdType.kt:21: * - [NOOP] — placeholder used by no-op contexts; always returns [TraceId.NOOP].
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/TraceIdType.kt:49:/** Returns the shared [TraceId.NOOP] sentinel — used when tracing is disabled. */
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/Tracer.kt:13: * tracer can be plugged in via [org.dexpace.sdk.core.http.pipeline.steps.HttpInstrumentationOptions].
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram.kt:46:     * should use the companion-object helper [DoubleHistogram.record] for the no-attributes
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram.kt:58:         * Java callers write `DoubleHistogram.record(histogram, 1.5)` instead of
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/LongCounter.kt:45:     * should use the companion-object helper [LongCounter.add] for the no-attributes form.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/LongCounter.kt:56:         * Java callers write `LongCounter.add(counter, 1L)` instead of
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/Meter.kt:13: * A `Meter` is the entry point for metric emission. Consuming applications install a
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/Meter.kt:14: * concrete `Meter` (e.g. an OpenTelemetry-backed implementation from a separate adapter
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/Meter.kt:15: * module such as `sdk-instrumentation-otel`); `sdk-core` ships only [NoopMeter] and never
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/Meter.kt:40:     * Returns a [LongCounter] for emitting monotonically increasing integer measurements.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/Meter.kt:54:     * Returns a [DoubleHistogram] for recording distributions of floating-point measurements.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/NoopMeter.kt:11: * A no-operation [Meter] that discards every measurement.
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/NoopMeter.kt:13: * `NoopMeter` is the default meter for any pipeline step that accepts a meter but has
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/NoopMeter.kt:18: * Consuming applications wire up real metric emission by installing a concrete `Meter`
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/NoopMeter.kt:45: * Only [NoopMeter.counter] exposes this instance; it is not part of the public API so
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/metrics/NoopMeter.kt:61: * Only [NoopMeter.histogram] exposes this instance; it is not part of the public API so
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/operation/OperationParams.kt:23: * ([toRequest] / [toRequestContext]) assembles the [Request] and feeds it into the context
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/operation/OperationParams.kt:59:     * [toRequestContext] carries it onto the [RequestContext] (and through to the
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/operation/OperationParams.kt:60:     * [org.dexpace.sdk.core.http.context.ExchangeContext]) so the tracing seam can label the
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/operation/OperationParams.kt:94:     * Assembles the [Request] ([toRequest]) and promotes [dispatch] into a [RequestContext]
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/AsyncPaginator.kt:21: * Asynchronous, strategy-driven paginator over an [AsyncHttpClient] — the non-blocking
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/AsyncPaginator.kt:86: * client per the [AsyncHttpClient] cancellation contract). A page request already dispatched
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/AsyncPaginator.kt:89: * [AsyncHttpClient] SPI and the paginator cannot close around it: if the cancel settles the
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/AsyncPaginator.kt:127: *   `AsyncHttpClient.executeAsync(request, options)`). Defaults to [RequestOptions.EMPTY], i.e. no
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/AsyncPaginator.kt:484:                        // AsyncHttpClient forbids a null success completion; fail cleanly
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Futures.kt:190:    // throw — so callers that assume async-only failure delivery (the AsyncHttpClient contract) do
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/SdkInfo.kt:13: * [org.dexpace.sdk.core.pipeline.step.ClientIdentityStep] (e.g. `dexpace-sdk/<ver>`,
+a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/SdkInfo.kt:61:     * [org.dexpace.sdk.core.pipeline.step.ClientIdentityStep]'s builder when no tokens are
+a204323:sdk-example/src/main/kotlin/org/dexpace/sdk/example/ExampleApp.kt:146:        // write should pair this with an idempotency key (see `IdempotencyKeyStep`) so a retried
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt:42: * `java.net.http.HttpClient` implementation of [HttpClient] and [AsyncHttpClient].
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt:64: * `DefaultRedirectStep`; letting the JDK follow redirects underneath would double-handle
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt:402:     *  - `followRedirects`: `false` (SDK has `DefaultRedirectStep`).
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt:471:         * pipeline owns redirect handling via `DefaultRedirectStep`.
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt:477:         * `DefaultRedirectStep` (see the class documentation).
+a204323:sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/BodyPublishers.kt:116: * keyed on `Retryable` (`RetryRecovery`) therefore re-attempts a replayable streamed body whose
+a204323:sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt:41: * OkHttp 5.x implementation of [HttpClient] and [AsyncHttpClient].
+a204323:sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt:59: * `DefaultRedirectStep`; letting OkHttp follow redirects underneath would double-handle
+a204323:sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt:224:                    // retryable NetworkException would have DefaultAsyncRetryStep re-send a
+a204323:sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt:397:     * Note: `followRedirects` defaults to `false` because the SDK has `DefaultRedirectStep`
+a204323:sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt:473:         * because the SDK pipeline owns redirect handling via `DefaultRedirectStep`.
+a204323:sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt:505:            // The SDK pipeline is the single retry authority (DefaultRetryStep / RetryStep).

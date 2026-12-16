@@ -1,0 +1,19 @@
+The program was then checked against the text at `344b327` and extended to the cells it had not reached. Three of its
+steps differed from the text and were corrected first: SD-33's check now also applies to a JDK `get()` that returns a
+response on an interrupted thread, the JDK hook registers once its native future exists (both orders are explored), and
+a JDK wait clears the flag as it throws, a step before SD-29 restores it. New scenarios: the sync caller's thread in
+both shapes of region against its own interrupt and a parent's cancel, under a `FailureHook` mapping every
+`IOException`; an interceptor whose `proceed` parks a nested driver, or that waits itself; and, in a second program over
+two calls' state, a nested pipeline's call under `asTransport()` inside its outer call's region, with its sync driver, a
+JDK-shaped or an OkHttp-shaped transport (uninterruptible, with its watchdog), its own Retry (one re-send after a
+backoff), the outer call's cancel, and the outer call's attempt and call deadlines passing on a clock. At `344b327` (59
+and 18 scenarios, 928,852 and 59,904 states), rows failed in 26 scenarios: the hook's exception reached an interrupted
+sync caller while its transport (2; SD-33's cancel fixes it) or its interceptor (1) waited; the nested driver took the
+interrupt of the scheduler's deadline cancel as its caller's and ended the call with `InterruptedIOException` (4), and,
+clearing the flag to park, lost an interrupt the thread had before (4); a JDK wait's consumed flag read clear by a
+cancel was cleared at the region's exit (3); the outer call's cancel returned with its nested call not cancelled (8),
+whose OkHttp exchange, against a server that never answers, never ended (1); the nested call's Retry backed off for a
+re-send after the outer attempt deadline had passed (8). With SD-26's nested driver, SD-27's bound-call registrations,
+SD-33's check at every region's end of a call not yet aborted, SD-55's give-up at a parent's attempt deadline and
+ASYNC-4's stated limit, no row fails (729,213 and 79,135 states), and each of 31 plants, these fixes, SD-33's check and
+§10.9's earlier fixes reverted, fails its row.

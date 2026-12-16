@@ -1,0 +1,24 @@
+**SD-104 — JDK response-body reads are bounded (#458's remainder, #221).**
+`JdkHttpTransport.Builder.readTimeout(Duration)` and a `readTimeout: Duration` appended as the last defaulted parameter
+of `JdkHttpTransport.create(client, responseTimeout, droppedHeaderLogging, readTimeout)` (`@JvmOverloads`, as today)
+set the longest gap allowed between response-body bytes. Appended last, it leaves every Java arity of `create` meaning
+what it means at `a204323` — `create(client, d)` still sets `responseTimeout`, so a Java caller sets the read timeout
+through the four-argument form and Kotlin by name (`create(client, readTimeout = d)`) — and replaces only the
+`create$default` stub, which §8.2 lists; placed second, it would silently rebind Java's `create(client, d)` (probed:
+javac binds that call to the `(HttpClient, Duration)` arity whichever parameter it is). Default 10 s, OkHttp's
+default read timeout, so swapping transports keeps the bound (#467); `Duration.ZERO` means none, as in OkHttp, for a
+quiet SSE stream. The JDK `ResponseAdapter` wraps the body `InputStream` in an internal `IdleTimeoutInputStream` that
+arms a one-shot task before each blocking `read` and cancels it when `read` returns, on one daemon
+`ScheduledThreadPoolExecutor` (`setRemoveOnCancelPolicy(true)`) that the transport creates on first use and shuts down
+in `close()`, BYO-client transports included, since the scheduler is the transport's own. A task that fires closes the
+JDK stream, which ends the blocked `read`, and the wrapper throws a retryable `NetworkException` whose cause is a `SocketTimeoutException`, leaving
+the interrupt flag alone (TRANSPORT-4); new TRANSPORT-37 states the bound. A behaviour break (§8.3). Probe, run for
+this design: closing an
+`ofInputStream()` body from another thread 500 ms into a stalled body ended the blocked `read` with `IOException:
+closed` at 508 ms on JDK 11.0.33 and 513 ms on 21.0.13. *Rejected:* bounding the body by the call `timeout`, as #221 was
+filed (the call timeout ends at headers, SD-16, so one field would carry two meanings); a wrapper in core (IO-40: the
+transport that owns the socket owns its deadlines); no default (keeps #221's hang). *Test:* `HttpTransportContract`
+cases "headers at once, body stalls 3 s, read timeout 1 s → retryable `NetworkException` within 1 s + 250 ms" and "read
+timeout zero → the read is still blocked at 2 s", both transports; a JDK test that `close()` ends the watchdog thread.
+*Slice:* S5. *Evidence:* #221, #458; the probe.
+

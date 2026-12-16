@@ -1,0 +1,72 @@
+     c ///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c ///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c ///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c ///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c ///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] ///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] ///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] ///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] ///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] ///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] http:///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https:///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https:///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https:///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 URL(base,ref)] https:///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] ///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] ///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] ///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] ///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] ///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] http:///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] http:/u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] http:u:S3CR3TU@api.example/p -> http:u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:/u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:/u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:/u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:/u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:u:S3CR3TU@[::1]/p -> https:u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:u:S3CR3TU@api.example/p -> https:u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:u:S3CR3TU@api.example:8443/p -> https:u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [SD59 abs-as-written] https:u:S3CR3TU@strasse.kiosk.example/p -> https:u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] http:///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] http:/u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] http:u:S3CR3TU@api.example/p -> http:u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:/u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:/u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:/u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:u:S3CR3TU@[::1]/p -> https:u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:u:S3CR3TU@api.example/p -> https:u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:u:S3CR3TU@api.example:8443/p -> https:u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c [URI.resolve] https:u:S3CR3TU@strasse.kiosk.example/p -> https:u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c http:///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     value ///u:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value http:///u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value http:/u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value http:u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:///u:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:///u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:///u:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:///u:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:/u:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:/u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:/u:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:u:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:u:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value https:u:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF

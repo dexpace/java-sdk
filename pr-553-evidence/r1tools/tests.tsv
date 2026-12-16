@@ -1,0 +1,156 @@
+sdk-core/src/test/java/org/dexpace/sdk/core/http/pipeline/JavaCallsHttpPipelineBuilderFrom.java	23	-	-	P	http/pipeline/HttpPipeline.kt,http/pipeline/HttpPipelineBuilder.kt
+sdk-core/src/test/java/org/dexpace/sdk/core/http/pipeline/steps/NullReturningBearerTokenProvider.java	33	-	-	R	
+sdk-core/src/test/java/org/dexpace/sdk/core/http/request/RequestBodyJavaTest.java	96	http/request/RequestBody.kt	S		
+sdk-core/src/test/java/org/dexpace/sdk/core/http/request/RequestJavaTest.java	30	http/request/Request.kt	S		
+sdk-core/src/test/java/org/dexpace/sdk/core/http/response/ResponseBodyJavaTest.java	59	http/response/ResponseBody.kt	S		
+sdk-core/src/test/java/org/dexpace/sdk/core/serde/JsonFieldJavaTest.java	164	serde/JsonField.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/AuthChallengeParserTest.kt	466	auth/AuthChallengeParser.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorResolverTest.kt	186	auth/AuthDescriptorResolver.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorTest.kt	133	auth/AuthDescriptor.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/AuthDescriptorTierTest.kt	32	auth/AuthDescriptorTier.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/AuthRequirementTest.kt	111	auth/AuthRequirement.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/AuthResolutionExceptionTest.kt	57	auth/AuthResolutionException.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/AuthResolutionTest.kt	44	auth/AuthResolution.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/AuthSchemeTest.kt	56	auth/AuthScheme.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/BasicChallengeHandlerTest.kt	119	auth/BasicChallengeHandler.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/BearerTokenProviderTest.kt	69	auth/BearerTokenProvider.kt	R	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/BearerTokenTest.kt	114	auth/BearerToken.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/ChallengeHandlerTest.kt	83	auth/ChallengeHandler.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/CompositeChallengeHandlerTest.kt	126	auth/CompositeChallengeHandler.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/CredentialTest.kt	149	auth/Credential.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/DigestAlgorithmTest.kt	95	auth/DigestAlgorithm.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandlerTest.kt	915	auth/DigestChallengeHandler.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/client/AsyncHttpClientTest.kt	256	client/AsyncHttpClient.kt	D	DR	client/AsyncHttpClient.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/client/HttpClientCloseTest.kt	179	-	-	DR	client/AsyncHttpClient.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/config/ConfigurationTest.kt	869	config/Configuration.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/generics/BuilderChecksTest.kt	45	generics/BuilderChecks.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/common/ETagTest.kt	200	http/common/ETag.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/common/HeadersTest.kt	659	http/common/Headers.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/common/HttpHeaderNameTest.kt	152	http/common/HttpHeaderName.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/common/HttpRangeTest.kt	133	http/common/HttpRange.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/common/MediaTypeDxTest.kt	73	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/common/MediaTypeTest.kt	455	http/common/MediaType.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/common/PercentEncodingTest.kt	114	http/common/PercentEncoding.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/common/ProtocolTest.kt	80	http/common/Protocol.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/common/QueryParamsTest.kt	312	http/common/QueryParams.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/common/RequestConditionsTest.kt	359	http/common/RequestConditions.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/context/ContextStoreTest.kt	280	http/context/ContextStore.kt	D	D	http/context/ContextStore.kt,http/context/DispatchContext.kt,http/context/RequestContext.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/context/DispatchContextTest.kt	169	http/context/DispatchContext.kt	D	D	http/context/ContextStore.kt,http/context/DispatchContext.kt,http/context/RequestContext.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/context/ExchangeContextTest.kt	106	http/context/ExchangeContext.kt	D	D	http/context/ContextStore.kt,http/context/ExchangeContext.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/context/RequestContextTest.kt	116	http/context/RequestContext.kt	D	D	http/context/ContextStore.kt,http/context/RequestContext.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/AsyncHttpPipelineTest.kt	602	http/pipeline/AsyncHttpPipeline.kt	D	DPR	client/AsyncHttpClient.kt,http/pipeline/AsyncHttpPipeline.kt,http/pipeline/AsyncHttpPipelineBuilder.kt,http/pipeline/AsyncHttpStep.kt,http/pipeline/AsyncPipelineBridges.kt,http/pipeline/AsyncPipelineNext.kt,http/pipeline/HttpPipelineBuilder.kt,http/pipeline/Stage.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/AsyncResponseHandlersTest.kt	134	http/pipeline/AsyncResponseHandlers.kt	D	D	client/AsyncHttpClient.kt,http/pipeline/AsyncHttpPipelineBuilder.kt,http/pipeline/AsyncResponseHandlers.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipelineTest.kt	872	http/pipeline/HttpPipeline.kt	P	DPR	http/pipeline/HttpPipeline.kt,http/pipeline/HttpPipelineBuilder.kt,http/pipeline/HttpStep.kt,http/pipeline/PipelineNext.kt,http/pipeline/Stage.kt,http/pipeline/steps/DefaultRetryStep.kt,http/pipeline/steps/RetryStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/StagedStepsTest.kt	213	http/pipeline/StagedSteps.kt	D	D	http/pipeline/Stage.kt,http/pipeline/StagedSteps.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/StandardResilienceTest.kt	185	-	-	DP	client/AsyncHttpClient.kt,http/pipeline/AsyncHttpPipeline.kt,http/pipeline/AsyncHttpPipelineBuilder.kt,http/pipeline/HttpPipeline.kt,http/pipeline/HttpPipelineBuilder.kt,http/pipeline/steps/DefaultAsyncInstrumentationStep.kt,http/pipeline/steps/DefaultAsyncRetryStep.kt,http/pipeline/steps/DefaultInstrumentationStep.kt,http/pipeline/steps/DefaultRedirectStep.kt,http/pipeline/steps/DefaultRetryStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/AsyncBearerTokenAuthStepTest.kt	393	http/pipeline/steps/AsyncBearerTokenAuthStep.kt	D	DR	client/AsyncHttpClient.kt,http/pipeline/AsyncHttpPipelineBuilder.kt,http/pipeline/steps/AsyncBearerTokenAuthStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/AsyncInstrumentationStepTest.kt	771	-	-	DP	client/AsyncHttpClient.kt,http/pipeline/AsyncHttpPipelineBuilder.kt,http/pipeline/Stage.kt,http/pipeline/steps/DefaultAsyncInstrumentationStep.kt,http/pipeline/steps/HttpInstrumentationOptions.kt,http/pipeline/steps/HttpLogLevel.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/AsyncThrowOnHttpErrorStepTest.kt	97	http/pipeline/steps/AsyncThrowOnHttpErrorStep.kt	D	D	client/AsyncHttpClient.kt,http/pipeline/AsyncHttpPipelineBuilder.kt,http/pipeline/Stage.kt,http/pipeline/steps/AsyncThrowOnHttpErrorStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/AuthStepTest.kt	1035	http/pipeline/steps/AuthStep.kt	D	DPR	http/pipeline/HttpPipelineBuilder.kt,http/pipeline/HttpStep.kt,http/pipeline/PipelineNext.kt,http/pipeline/Stage.kt,http/pipeline/steps/AuthStep.kt,http/pipeline/steps/BearerTokenAuthStep.kt,http/pipeline/steps/CrossOriginRedirectMarker.kt,http/pipeline/steps/DefaultRedirectStep.kt,http/pipeline/steps/HttpRedirectOptions.kt,http/pipeline/steps/KeyCredentialAuthStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/BearerTokenAuthStepTest.kt	400	http/pipeline/steps/BearerTokenAuthStep.kt	P	DPR	http/pipeline/HttpPipelineBuilder.kt,http/pipeline/steps/BearerTokenAuthStep.kt,http/pipeline/steps/CrossOriginRedirectMarker.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/BodyPreviewTest.kt	101	http/pipeline/steps/BodyPreview.kt	P	P	http/pipeline/steps/BodyPreview.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/DefaultAsyncRetryStepTest.kt	753	http/pipeline/steps/DefaultAsyncRetryStep.kt	D	DPR	client/AsyncHttpClient.kt,http/pipeline/AsyncHttpPipelineBuilder.kt,http/pipeline/AsyncPipelineNext.kt,http/pipeline/Stage.kt,http/pipeline/steps/AsyncRetryStep.kt,http/pipeline/steps/DefaultAsyncRetryStep.kt,http/pipeline/steps/HttpRetryCondition.kt,http/pipeline/steps/HttpRetryOptions.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/HttpInstrumentationOptionsBuilderTest.kt	41	-	-	P	http/pipeline/steps/HttpInstrumentationOptions.kt,http/pipeline/steps/HttpLogLevel.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/HttpLogLevelTest.kt	141	http/pipeline/steps/HttpLogLevel.kt	P	P	http/pipeline/steps/HttpLogLevel.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/HttpRedirectOptionsBuilderTest.kt	47	-	-	P	http/pipeline/steps/HttpRedirectOptions.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/HttpRetryOptionsBuilderTest.kt	60	-	-	P	http/pipeline/steps/HttpRetryOptions.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/InstrumentationStepTest.kt	1117	http/pipeline/steps/InstrumentationStep.kt	D	DPR	http/pipeline/HttpPipelineBuilder.kt,http/pipeline/PipelineNext.kt,http/pipeline/Stage.kt,http/pipeline/steps/DefaultInstrumentationStep.kt,http/pipeline/steps/HttpInstrumentationOptions.kt,http/pipeline/steps/HttpLogLevel.kt,http/pipeline/steps/InstrumentationStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/RedirectStepTest.kt	1346	http/pipeline/steps/RedirectStep.kt	D	DPR	http/pipeline/HttpPipelineBuilder.kt,http/pipeline/PipelineNext.kt,http/pipeline/Stage.kt,http/pipeline/steps/DefaultRedirectStep.kt,http/pipeline/steps/HttpRedirectCondition.kt,http/pipeline/steps/HttpRedirectOptions.kt,http/pipeline/steps/RedirectStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/RetryPolicySupportTest.kt	63	http/pipeline/steps/RetryPolicySupport.kt	P	PR	http/pipeline/steps/DefaultRetryStep.kt,http/pipeline/steps/HttpRetryOptions.kt,http/pipeline/steps/RetryPolicySupport.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/RetryStepTest.kt	2232	http/pipeline/steps/RetryStep.kt	D	DPR	http/pipeline/HttpPipeline.kt,http/pipeline/HttpPipelineBuilder.kt,http/pipeline/HttpStep.kt,http/pipeline/PipelineNext.kt,http/pipeline/Stage.kt,http/pipeline/steps/DefaultRetryStep.kt,http/pipeline/steps/HttpRetryCondition.kt,http/pipeline/steps/HttpRetryOptions.kt,http/pipeline/steps/RetryStep.kt,http/pipeline/steps/ServerOverrideRetryPredicate.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/SetDateStepTest.kt	258	http/pipeline/steps/SetDateStep.kt	P	DP	http/pipeline/HttpPipelineBuilder.kt,http/pipeline/HttpStep.kt,http/pipeline/PipelineNext.kt,http/pipeline/Stage.kt,http/pipeline/steps/SetDateStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/pipeline/steps/ThrowOnHttpErrorStepTest.kt	198	http/pipeline/steps/ThrowOnHttpErrorStep.kt	P	DP	http/pipeline/HttpPipelineBuilder.kt,http/pipeline/Stage.kt,http/pipeline/steps/DefaultRedirectStep.kt,http/pipeline/steps/DefaultRetryStep.kt,http/pipeline/steps/ThrowOnHttpErrorStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/request/FileRequestBodyTest.kt	338	http/request/FileRequestBody.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/request/LoggableRequestBodyTest.kt	202	http/request/LoggableRequestBody.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/request/MethodTest.kt	66	http/request/Method.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/request/MultipartBodyTest.kt	418	http/request/MultipartBody.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/request/RequestBodyDxTest.kt	116	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/request/RequestBodyTest.kt	321	http/request/RequestBody.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/request/RequestDxTest.kt	245	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/request/RequestOptionsTest.kt	191	http/request/RequestOptions.kt	R	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/request/RequestTest.kt	415	http/request/Request.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/response/LoggableResponseBodyTest.kt	624	http/response/LoggableResponseBody.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/response/ResponseExtensionsTest.kt	372	http/response/ResponseExtensions.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/response/ResponseHandlerTest.kt	267	http/response/ResponseHandler.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/response/ResponseTest.kt	597	http/response/Response.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/response/StatusTest.kt	268	http/response/Status.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/response/exception/HttpExceptionFactoryTest.kt	447	http/response/exception/HttpExceptionFactory.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/sse/ServerSentEventExtensionsTest.kt	98	http/sse/ServerSentEventExtensions.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/sse/ServerSentEventReaderTest.kt	626	http/sse/ServerSentEventReader.kt	R	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/sse/ServerSentEventTest.kt	128	http/sse/ServerSentEvent.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/sse/SseStreamTest.kt	328	http/sse/SseStream.kt	S	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/http/sse/TypedSseStreamTest.kt	202	http/sse/TypedSseStream.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/ClientLoggerTest.kt	141	instrumentation/ClientLogger.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/FakeSlf4jLogger.kt	450	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/HttpTracerTest.kt	247	instrumentation/HttpTracer.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/InstrumentationContextTracerTest.kt	117	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/LeakDetectionEndToEndTest.kt	443	-	-	P	http/pipeline/HttpPipelineBuilder.kt,http/pipeline/steps/DefaultInstrumentationStep.kt,http/pipeline/steps/HttpInstrumentationOptions.kt,http/pipeline/steps/HttpLogLevel.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/LeakDetectorTest.kt	770	instrumentation/LeakDetector.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/LeakTesting.kt	202	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/LoggingEventTest.kt	807	instrumentation/LoggingEvent.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/MdcSnapshotTest.kt	88	instrumentation/MdcSnapshot.kt	R	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/NoopInstrumentationContextTest.kt	77	instrumentation/NoopInstrumentationContext.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/NoopSpanTest.kt	102	instrumentation/NoopSpan.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/SpanLoggingExtensionsTest.kt	147	instrumentation/SpanLoggingExtensions.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/TraceIdTypeTest.kt	119	instrumentation/TraceIdType.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/TracerTest.kt	126	instrumentation/Tracer.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/UrlRedactorTest.kt	217	instrumentation/UrlRedactor.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/metrics/CustomMeterImplTest.kt	131	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/metrics/NoopCounterTest.kt	52	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/metrics/NoopHistogramTest.kt	52	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/instrumentation/metrics/NoopMeterTest.kt	40	instrumentation/metrics/NoopMeter.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/io/IoTest.kt	392	io/Io.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/io/TeeSinkTest.kt	534	io/TeeSink.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/operation/OperationParamsTest.kt	220	operation/OperationParams.kt	R	DR	http/context/ContextStore.kt,http/context/DispatchContext.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/AsyncPaginatorTest.kt	1020	pagination/AsyncPaginator.kt	R	DR	client/AsyncHttpClient.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/CursorPaginationTest.kt	192	-	-	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/CursorSingleReadTest.kt	133	-	-	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/LazinessTest.kt	132	-	-	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/LinkHeaderPaginationTest.kt	306	-	-	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/PageNumberPaginationTest.kt	144	-	-	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/PageTest.kt	108	pagination/Page.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/PageWalkerTest.kt	100	pagination/PageWalker.kt	R	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/PagedIterableTest.kt	470	pagination/PagedIterable.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/PaginationTestSupport.kt	181	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/PaginatorByPageTest.kt	88	-	-	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/PaginatorCapTest.kt	105	-	-	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/PaginatorCloseTest.kt	178	-	-	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/PaginatorOptionsTest.kt	96	-	-	DR	client/AsyncHttpClient.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/RequestRebuilderTest.kt	104	pagination/RequestRebuilder.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/StubAsyncHttpClient.kt	71	-	-	D	client/AsyncHttpClient.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pagination/StubHttpClient.kt	47	-	-	R	
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pipeline/ResponseRecoveryChainTest.kt	434	pipeline/ResponseRecoveryChain.kt	D	DR	http/context/DispatchContext.kt,pipeline/RecoveryChain.kt,pipeline/RequestRecoveryChain.kt,pipeline/ResponseOutcome.kt,pipeline/ResponseRecoveryChain.kt,pipeline/step/RequestPipelineStep.kt,pipeline/step/ResponsePipelineStep.kt,pipeline/step/ResponseRecoveryStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pipeline/step/ClientIdentityStepTest.kt	287	pipeline/step/ClientIdentityStep.kt	D	D	http/context/DispatchContext.kt,pipeline/step/ClientIdentityStep.kt,pipeline/step/RequestPipelineStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pipeline/step/IdempotencyKeyStepTest.kt	237	pipeline/step/IdempotencyKeyStep.kt	D	D	http/context/DispatchContext.kt,pipeline/step/IdempotencyKeyStep.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pipeline/step/ThrowOnHttpErrorRecoveryTest.kt	207	pipeline/step/ThrowOnHttpErrorRecovery.kt	D	D	http/context/DispatchContext.kt,pipeline/ResponseOutcome.kt,pipeline/ResponseRecoveryChain.kt,pipeline/step/ThrowOnHttpErrorRecovery.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pipeline/step/retry/BackoffCalculatorTest.kt	231	pipeline/step/retry/BackoffCalculator.kt	D	D	pipeline/step/retry/BackoffCalculator.kt,pipeline/step/retry/RetrySettings.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pipeline/step/retry/RetryAfterParserTest.kt	460	pipeline/step/retry/RetryAfterParser.kt	D	D	pipeline/step/retry/RetryAfterParser.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pipeline/step/retry/RetryDefaultsReconciliationTest.kt	261	-	-	DPR	http/pipeline/HttpPipelineBuilder.kt,http/pipeline/steps/DefaultRetryStep.kt,http/pipeline/steps/HttpRetryOptions.kt,pipeline/step/retry/BackoffCalculator.kt,pipeline/step/retry/RetryRecovery.kt,pipeline/step/retry/RetrySettings.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pipeline/step/retry/RetryRecoveryTest.kt	827	pipeline/step/retry/RetryRecovery.kt	D	DR	pipeline/ResponseOutcome.kt,pipeline/step/retry/RetryRecovery.kt,pipeline/step/retry/RetrySettings.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/pipeline/step/retry/RetrySettingsTest.kt	90	pipeline/step/retry/RetrySettings.kt	D	D	pipeline/step/retry/RetrySettings.kt
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/serde/DeserializerTest.kt	114	serde/Deserializer.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/serde/JsonFieldTest.kt	112	serde/JsonField.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/serde/OpenEnumTest.kt	278	serde/OpenEnum.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/serde/RawJsonTest.kt	217	serde/RawJson.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/serde/SerdeExceptionTest.kt	59	serde/SerdeException.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/serde/SerializerTest.kt	75	serde/Serializer.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/serde/TristateTest.kt	85	serde/Tristate.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/serde/TypeRefTest.kt	100	serde/TypeRef.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/testing/FakeHttpClientTest.kt	108	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/testing/FixedClockTest.kt	78	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/testing/RequestRecorderTest.kt	94	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/util/AnnotationsKtTest.kt	69	-	-		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/util/ClockTest.kt	113	util/Clock.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/util/DateTimeRfc1123Test.kt	210	util/DateTimeRfc1123.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/util/FuturesTest.kt	170	util/Futures.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/util/ProxyOptionsTest.kt	1053	util/ProxyOptions.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/util/RetryUtilsTest.kt	169	util/RetryUtils.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/util/SdkInfoTest.kt	70	util/SdkInfo.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/util/UuidsTest.kt	78	util/Uuids.kt	S		
+sdk-core/src/test/kotlin/org/dexpace/sdk/core/util/ValueEqualityTest.kt	287	util/ValueEquality.kt	S		
+sdk-core/src/testFixtures/kotlin/org/dexpace/sdk/core/testing/FakeHttpClient.kt	85	-	-	R	
+sdk-core/src/testFixtures/kotlin/org/dexpace/sdk/core/testing/FixedClock.kt	58	-	-		
+sdk-core/src/testFixtures/kotlin/org/dexpace/sdk/core/testing/IoTesting.kt	28	-	-		
+sdk-core/src/testFixtures/kotlin/org/dexpace/sdk/core/testing/ManualScheduler.kt	196	-	-		
+sdk-core/src/testFixtures/kotlin/org/dexpace/sdk/core/testing/MockResponse.kt	142	-	-		
+sdk-core/src/testFixtures/kotlin/org/dexpace/sdk/core/testing/RequestRecorder.kt	36	-	-		

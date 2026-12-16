@@ -1,0 +1,120 @@
+41	Add a per-phase Timeout value type (connect/read/write/request)	enhancement,sdk-core
+55	Generate two-tier raw/cooked service methods	enhancement,codegen
+66	Capture strict structured-output JSON-schema encoding rules	enhancement,codegen
+69	Emit a Spring Boot starter per generated API	enhancement,codegen
+164	Spike: choose the reporting level when field("event") collides with the event-name tag	Spike
+165	Spike: revisit the throttle granularity of the dropped-event-field diagnostic	Spike
+166	Spike: add test coverage for event-key dedup edge cases	Spike
+212	Add transport-agnostic response decompression and Accept-Encoding negotiation	bug,enhancement,sdk-core
+214	Add an OAuth2 BearerTokenProvider adapter module (client-credentials and refresh-token grants)	enhancement
+215	Add a challenge-driving AUTH pillar step for end-to-end Basic and Digest authentication	enhancement,sdk-core
+216	Add a proactive client-side rate-limiter pipeline step (token bucket)	enhancement,sdk-core
+217	Add a byte-transfer progress primitive for uploads and downloads	enhancement,sdk-core
+224	docs: document response caching, cookie storage, and connection-pool sizing as deliberate non-goals	documentation,sdk-core
+230	UrlRedactor leaks credentials when the URL's userinfo contains more than one '@'	bug,sdk-core,security,severity: high,sweep-2026-12
+233	sdk-core plus a transport without sdk-io-okio3 fails every call with 'No IoProvider installed'	bug,severity: high,sweep-2026-12
+242	JDK transport close() can block indefinitely on JDK 21+ while a response body is open	bug,severity: high,sweep-2026-12
+251	Digest auth fails for non-ASCII usernames/realms and hashes non-Latin-1 passwords as '?'	bug,sdk-core,severity: medium,sweep-2026-12
+253	'Immutable' models expose their internal mutable collections (MediaType.parameters constants are mutable from Java)	bug,sdk-core,severity: medium,sweep-2026-12
+256	Request.url(String) accepts non-URI URLs; OkHttp encodes them while the JDK transport throws URISyntaxException	bug,sdk-core,severity: medium,sweep-2026-12
+260	Closing an SseStream from another thread races the non-thread-safe Okio buffer	bug,sdk-core,severity: medium,sweep-2026-12
+263	http.client.request.duration is recorded in ms, but the OpenTelemetry convention for that name is seconds	bug,sdk-core,severity: medium,sweep-2026-12
+267	Path parameters '.' and '..' allow dot-segment path injection in OperationRequestAssembler	bug,sdk-core,security,severity: medium,sweep-2026-12
+273	No module declares api(...) dependencies, so consumers get compile errors for types in public signatures	bug,build,severity: medium,sweep-2026-12
+275	OkHttp per-call timeout cannot exceed the client's read/connect/write timeouts	bug,severity: medium,sweep-2026-12
+277	OkHttp: a failed unknown-length body write ends the HTTP/2 stream cleanly (truncated body)	bug,severity: medium,sweep-2026-12
+278	SOCKS proxy settings are silently ignored (JDK goes direct; OkHttp drops SOCKS credentials)	bug,security,severity: medium,sweep-2026-12
+280	JDK protocol mapping throws NoWhenBranchMatchedException for HTTP/3 (JDK 26+)	bug,severity: medium,sweep-2026-12
+286	AuthChallengeParser drops every parameter after an empty list element	bug,sdk-core,severity: low,sweep-2026-12
+287	A token68 starting with '/' drops the whole auth challenge	bug,sdk-core,severity: low,sweep-2026-12
+288	Digest -sess without qop produces a response the server can never verify	bug,sdk-core,severity: low,sweep-2026-12
+289	Digest nonce-counter eviction is not harmless, contrary to its documentation	bug,sdk-core,severity: low,sweep-2026-12
+290	Digest uri is wrong for proxy authentication (absolute-form / CONNECT)	bug,sdk-core,severity: low,sweep-2026-12
+293	BasicChallengeHandler accepts a username containing ':' (RFC 7617)	bug,sdk-core,severity: low,sweep-2026-12
+295	Outbound non-ASCII header validation can be bypassed (addUnsafeNonAscii, Headers copy/addAll, Request.headers)	bug,sdk-core,severity: low,sweep-2026-12
+302	HttpHeaderName.fromString interns header names without bound when logging is on	bug,sdk-core,security,severity: low,sweep-2026-12
+303	toString() on Headers, Request, Response and AuthorizationHeader prints credentials	bug,sdk-core,security,severity: low,sweep-2026-12
+304	ServerSentEvent.data exposes a mutable list	bug,sdk-core,severity: low,sweep-2026-12
+306	One bad ServiceLoader entry aborts all IoProvider discovery	bug,sdk-core,severity: low,sweep-2026-12
+307	The same IoProvider loaded by two classloaders is reported as ambiguous	bug,sdk-core,severity: low,sweep-2026-12
+308	SseStream/TypedSseStream release can throw self-suppression and replace the real error	bug,sdk-core,severity: low,sweep-2026-12
+309	TypedSseStream mishandles a Java mapper that returns null	bug,sdk-core,severity: low,sweep-2026-12
+311	TeeSink.write(Buffer, n) throws IndexOutOfBoundsException instead of IOException when n exceeds the source	bug,sdk-core,severity: low,sweep-2026-12
+313	UrlRedactor: a ';' separator gets past an allow-listed query parameter	bug,sdk-core,security,severity: low,sweep-2026-12
+319	Pagination strategies reuse a one-shot request body for pages 2..N	bug,sdk-core,severity: low,sweep-2026-12
+321	Pagination spins forever on a repeated cursor with the default maxPages = Long.MAX_VALUE	bug,sdk-core,severity: low,sweep-2026-12
+323	Okio adapter deviates from the I/O contracts (write(n+1) AIOOBE, 0-byte read spin, skip(-1))	bug,severity: low,sweep-2026-12
+326	Detekt is disabled on three modules even in CI, where it would not crash	bug,build,severity: low,sweep-2026-12
+327	OkHttp file upload reopens the path on the default filesystem (zipfs/Jimfs paths upload the wrong file)	bug,severity: low,sweep-2026-12
+328	JDK streaming upload: the writer thread can be stranded when the JDK abandons the upload	bug,severity: low,sweep-2026-12
+329	Transport builders accept timeouts that break or disable every request (Duration.ZERO, sub-millisecond)	bug,severity: low,sweep-2026-12
+330	build-logic cannot auto-provision its JDK 21 toolchain (foojay resolver missing from its settings)	bug,build,severity: low,sweep-2026-12
+332	Add missing tests for pagination and the recovery chain (collectAllAsync cancel, huge retry-after-ms, dot segments)	sdk-core,tests,sweep-2026-12
+333	Add missing instrumentation tests (HeaderValueRedactor, multi-@ userinfo, throwing tracer/meter, async cancel)	sdk-core,tests,sweep-2026-12
+334	Add missing async-adapter and shrink tests (ServiceLoader under R8, coroutine orphan close, virtual-thread cancel, no-SLF4J)	tests,sweep-2026-12
+336	SSE/IO test gaps, and docs/io.md contradicts ServiceLoader auto-discovery	documentation,sdk-core,sweep-2026-12
+349	Remove Method.method, an alias of name	sdk-core,tech-debt,sweep-2026-12
+350	Fix wrong comments in the HTTP models (HttpExceptions, ResponseExtensions, RequestBody, QueryParams, HttpHeaderName)	documentation,sdk-core,sweep-2026-12
+351	DigestChallengeHandler: replace hand-rolled hex encoding with Kotlin's toHexString	sdk-core,tech-debt,sweep-2026-12
+352	DigestChallengeHandler: remove dead defensive helpers and verbose challenge selection	sdk-core,tech-debt,sweep-2026-12
+354	Fold CompositeChallengeHandler into ChallengeHandler.of and drop the unreachable isProxy default	sdk-core,tech-debt,sweep-2026-12
+355	Share the RFC 7230 token check and quoted-string formatting between auth and http/common	sdk-core,tech-debt,sweep-2026-12
+357	Tidy the AuthChallengeParser loop and cursor	sdk-core,tech-debt,sweep-2026-12
+358	Derive DigestAlgorithm.fromString from the enum entries	sdk-core,tech-debt,sweep-2026-12
+359	Make DigestChallengeHandler's companion object private	sdk-core,tech-debt,sweep-2026-12
+363	Remove the duplicated Authorization/Proxy-Authorization header choice in Basic and Digest	sdk-core,tech-debt,sweep-2026-12
+368	Remove the double DEBUG check in the dropped-event-field diagnostic	sdk-core,tech-debt,sweep-2026-12
+372	ClientLogger cleanups (duplicate MDC constants, single-use helpers, KClass constructor overloads, stale KDoc)	sdk-core,tech-debt,sweep-2026-12
+376	Tracer KDoc names an OpenTelemetry module that doesn't exist	documentation,sdk-core,sweep-2026-12
+391	OkHttp: fold FileRequestBodyAdapter and ContentTypeResolver into SdkRequestBodyAdapter	tech-debt,sweep-2026-12
+393	JDK transport: remove the dead ownedExecutor wiring	tech-debt,sweep-2026-12
+398	Add MediaType.parseOrNull to replace the duplicated Content-Type try/catch in both ResponseAdapters	tech-debt,sweep-2026-12
+399	JDK transport: inline default-timeout constants that only feed the Builder	tech-debt,sweep-2026-12
+400	Move the JDK-11/21 toolchain overrides and the detekt-disable block into a root convention	build,sweep-2026-12
+408	Fix retry docs that describe behaviour the code no longer has	documentation,sdk-core,sweep-2026-12
+417	Unused pagination surface: Page.previous/first/last links and PagingOptions offset/pageSize/pageIndex	sdk-core,tech-debt,sweep-2026-12
+418	Delete util/Annotations.kt and drop kotlin-reflect from sdk-core's runtime dependencies	sdk-core,build,sweep-2026-12
+421	Remove unused I/O contract members (slice, readUtf8Line, bufferedSink, buffer)	sdk-core,tech-debt,sweep-2026-12
+422	Remove dead public SSE surface (ServerSentEventListener, readServerSentEventsAsIterable, isEmpty)	sdk-core,tech-debt,sweep-2026-12
+423	SseStream: collapse three factories into one	sdk-core,tech-debt,sweep-2026-12
+426	TypeRef.rawClass is unused and partly unreachable	sdk-core,tech-debt,sweep-2026-12
+436	Okio adapter: remove duplicated read/write paths and a redundant require(1L)	tech-debt,sweep-2026-12
+437	Remove unused or duplicated build config (junit-jupiter, retired OSSRH snapshot repo, wrong per-module comments)	build,sweep-2026-12
+450	Encode request/response body ownership rules in the types	enhancement,sdk-core,design,sweep-2026-12
+451	Bound and expose every hidden full-body buffering path on the request side	enhancement,sdk-core,design,sweep-2026-12
+452	Model fixes: redact toString, drop data class on Request/Response, make Response.body non-null	enhancement,sdk-core,design,sweep-2026-12
+454	Spec: describe body behaviour instead of freezing I/O-library internals; fix the doc drift	documentation,sweep-2026-12
+465	SSE: one response-owning typed EventStream with map, and a mapper that sees the whole event	enhancement,sdk-core,design,sweep-2026-12
+466	Operations: Serde-encoded body at assembly, path params that keep /, and per-operation metadata	enhancement,sdk-core,design,sweep-2026-12
+476	http/response: body-read loops spin forever when a source returns 0 bytes	bug,sdk-core,severity: low
+477	Pagination: a null from a Java PaginationStrategy leaks the page response	bug,sdk-core,severity: low
+478	JDK transport: default-mode by lazy initializes the body-writer executor under a monitor	bug,sdk-core,severity: low
+480	OkHttp transport completes a known-length upload whose body swallowed the over-length rejection	
+481	JDK transport: replace the PipedInputStream body pipe with a lock-based bounded pipe	
+482	Cross-transport behavioral divergences between the OkHttp and JDK transports	bug,documentation,sdk-core
+485	Leak detection docs: say that closing only a body's source and dropping an SseStream are reported, and why the live set needs no XCUT-14 cap	documentation,sdk-core
+489	sdk-serde-jackson: JsonFieldModule KDoc corrections and a missing @JsonUnwrapped container test	documentation,sdk-core,tests
+491	sdk-serde-jackson: OpenEnum doc and SERDE-35 corrections, and two tests that do not pin what they claim	documentation,sdk-core,tests
+492	sdk-serde-jackson: decode OpenEnum map keys through of(String) instead of Jackson's constructor fallback	enhancement,sdk-core
+494	Response.deserialize and jsonHandler: a zero-length body (e.g. a 204) is not treated as missing (SERDE-27)	bug,sdk-core,severity: low
+495	docs/codegen: fix the SERDE-27, redirect, PIPE-citation and overload claims in the service-layer docs	documentation,codegen
+496	Spec: fix the §18 SEAM-17 pointer, the requirement-format legend, and Appendix B's stated scope	documentation
+497	Spec: 30 requirements are defined only in Appendix C; decide whether index rows are normative	documentation,design
+498	docs/release-automation.md: correct the ruleset, OSSRH, metadata and masking statements, and tighten the workflow outline	documentation,build
+499	CLAUDE.md: list the spec, codegen and release docs and the current serde types; add the docs to the README table	documentation
+500	JDK transport: eager body copy allocates a whole flushed chunk before the declared-length check	sdk-core,tech-debt,tests
+501	Spec: TRANSPORT-18 tests a SHOULD as required and ties the length-mismatch type to the copy bound	documentation,sdk-core,design
+502	JDK transport: document the body length-mismatch failure and fix two inaccurate KDoc comments	documentation,sdk-core
+503	JDK transport: run the module's tests on JDK 21 as well as JDK 11	sdk-core,build,tests
+504	JDK transport: test request-body streaming over HTTP/2 with TLS, the default protocol	sdk-core,tests
+506	HTTP models: test every public collection accessor by downcasting and mutating it	sdk-core,tests
+508	build: forbid ::addSuppressed callable references in main sources	sdk-core,tests
+510	build: hold each published module's dependency scopes to its API dump	build
+511	detekt: run the type-resolved rules in check	build
+512	detekt: forbid synchronized, @Synchronized and default-mode lazy in main sources	build
+513	build: give every test a default JUnit timeout	build,tests
+515	UrlRedactor: test with a secret in every URL component and spelling	sdk-core,security,tests
+516	AuthChallengeParser and MediaType: round-trip test over every spelling RFC 9110 and RFC 7235 allow	sdk-core,tests
+518	detekt: turn on TooGenericExceptionCaught and SwallowedException	build
+522	detekt: turn on the default-off rules the styleguide names	build
+523	CI: test the Java 8 modules on newer JDKs too	build,tests

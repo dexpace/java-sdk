@@ -1,0 +1,82 @@
+436	open	Okio adapter: remove duplicated read/write paths and a redundant require(1L)	tech-debt,sweep-2026-12
+540	open	Pipeline redesign P3: rewrite the async adapters over sendAsync; delete sdk-async-virtualthreads	enhancement,design,pipeline-redesign
+325	open	Virtual-thread adapter: cancellation KDoc is wrong and close() can hang after an interrupt	bug,severity: low,sweep-2026-12
+459	open	Fold the four async adapter modules into two and make cancellation behave the same everywhere	enhancement,design,sweep-2026-12
+323	open	Okio adapter deviates from the I/O contracts (write(n+1) AIOOBE, 0-byte read spin, skip(-1))	bug,severity: low,sweep-2026-12
+334	open	Add missing async-adapter and shrink tests (ServiceLoader under R8, coroutine orphan close, virtual-thread cancel, no-SLF4J)	tests,sweep-2026-12
+376	open	Tracer KDoc names an OpenTelemetry module that doesn't exist	documentation,sdk-core,sweep-2026-12
+447	open	Stop making HttpPipeline implement HttpClient (offer an asHttpClient() view)	enhancement,sdk-core,design,sweep-2026-12
+421	open	Remove unused I/O contract members (slice, readUtf8Line, bufferedSink, buffer)	sdk-core,tech-debt,sweep-2026-12
+482	open	Cross-transport behavioral divergences between the OkHttp and JDK transports	bug,documentation,sdk-core
+391	open	OkHttp: fold FileRequestBodyAdapter and ContentTypeResolver into SdkRequestBodyAdapter	tech-debt,sweep-2026-12
+504	open	JDK transport: test request-body streaming over HTTP/2 with TLS, the default protocol	sdk-core,tests
+552	open	Tracking: refactoring existing code on main for the pipeline plugins redesign	tech-debt,pipeline-redesign
+307	open	The same IoProvider loaded by two classloaders is reported as ambiguous	bug,sdk-core,severity: low,sweep-2026-12
+549	open	Pipeline redesign: make the SSE parser push-based (hedge for #474)	enhancement,sdk-core,pipeline-redesign
+214	open	Add an OAuth2 BearerTokenProvider adapter module (client-credentials and refresh-token grants)	enhancement
+311	open	TeeSink.write(Buffer, n) throws IndexOutOfBoundsException instead of IOException when n exceeds the source	bug,sdk-core,severity: low,sweep-2026-12
+468	open	Instrumentation: keep only what is emitted, make it implementable from Java, prove it with an OTel backend	enhancement,sdk-core,design,sweep-2026-12
+457	open	Packaging: publish a BOM and a version/support matrix (plus the dependency-scope fixes)	build,sweep-2026-12
+426	open	TypeRef.rawClass is unused and partly unreachable	sdk-core,tech-debt,sweep-2026-12
+324	open	Reactor SSE Flux has no single-subscriber guard and blocks the requesting thread	bug,severity: low,sweep-2026-12
+397	open	Fix stale and wrong KDoc in the JDK transport (cancel propagation, ProxyAuthenticator scope)	documentation,sweep-2026-12
+374	open	MdcSnapshot.withMdc duplicates the MDC install logic and leaks getSnapshot() into the public ABI	sdk-core,tech-debt,sweep-2026-12
+548	open	Pipeline redesign: rewrite the product spec and docs for the plugin model	documentation,design,pipeline-redesign
+306	open	One bad ServiceLoader entry aborts all IoProvider discovery	bug,sdk-core,severity: low,sweep-2026-12
+469	open	Add an internal-API tier and do the pre-1.0 API cleanups ($DefaultImpls, data classes, dual constructors, builder names)	enhancement,design,sweep-2026-12
+232	open	SLF4J 2.x is required at runtime but never declared (NoClassDefFoundError without it, NoSuchMethodError on 1.7)	bug,sdk-core,severity: high,sweep-2026-12
+454	open	Spec: describe body behaviour instead of freezing I/O-library internals; fix the doc drift	documentation,sweep-2026-12
+270	open	Netty bridge leaks a Response when the Netty future is cancelled before completion	bug,severity: medium,sweep-2026-12
+510	open	build: hold each published module's dependency scopes to its API dump	build
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+471	open	Decision: async execution strategy (keep native async with shared policy, or go sync-first)	sdk-core,Spike,design,sweep-2026-12
+533	open	Pipeline redesign P1: context propagation, waits, fork and side requests	enhancement,sdk-core,design,pipeline-redesign
+396	open	Replace the private closeQuietly copies in the JDK transport with one shared helper	tech-debt,sweep-2026-12
+271	open	Coroutine suspend facades and the Mono facade drop the Response on a cancel/complete race	bug,severity: medium,sweep-2026-12
+279	open	OkHttp onFailure reports body-write RuntimeExceptions as cancellation and post-close rejection as retryable	bug,severity: medium,sweep-2026-12
+234	open	asAsyncCoroutines: one transport failure cancels the caller's scope and permanently breaks the client	bug,severity: high,sweep-2026-12
+434	closed	Async adapters: merge the options/no-options overload pairs into one function	tech-debt,sweep-2026-12
+453	open	Delete unused I/O and file-body surface, and keep the file fast path working under logging	enhancement,sdk-core,design,sweep-2026-12
+233	open	sdk-core plus a transport without sdk-io-okio3 fails every call with 'No IoProvider installed'	bug,severity: high,sweep-2026-12
+473	open	Decision: how the SDK depends on SLF4J (declared dependency vs no-op fallback)	Spike,design,sweep-2026-12
+264	open	Java cannot implement InstrumentationContext or use the value-class NOOP constants (mangled names)	bug,sdk-core,severity: medium,sweep-2026-12
+213	open	Add sdk-instrumentation-otel: wire the observability seams to an OpenTelemetry backend	enhancement
+437	open	Remove unused or duplicated build config (junit-jupiter, retired OSSRH snapshot repo, wrong per-module comments)	build,sweep-2026-12
+476	open	http/response: body-read loops spin forever when a source returns 0 bytes	bug,sdk-core,severity: low
+489	open	sdk-serde-jackson: JsonFieldModule KDoc corrections and a missing @JsonUnwrapped container test	documentation,sdk-core,tests
+475	open	Tracking: December 2026 repository sweep (bugs, gaps, simplifications, design)	Spike,sweep-2026-12
+66	open	Capture strict structured-output JSON-schema encoding rules	enhancement,codegen
+418	open	Delete util/Annotations.kt and drop kotlin-reflect from sdk-core's runtime dependencies	sdk-core,build,sweep-2026-12
+41	open	Add a per-phase Timeout value type (connect/read/write/request)	enhancement,sdk-core
+492	open	sdk-serde-jackson: decode OpenEnum map keys through of(String) instead of Jackson's constructor fallback	enhancement,sdk-core
+465	open	SSE: one response-owning typed EventStream with map, and a mapper that sees the whole event	enhancement,sdk-core,design,sweep-2026-12
+400	open	Move the JDK-11/21 toolchain overrides and the detekt-disable block into a root convention	build,sweep-2026-12
+462	open	Pagination: one code-generation-friendly engine (nextPage + auto-pager); delete the second front-end	enhancement,sdk-core,design,sweep-2026-12
+478	open	JDK transport: default-mode by lazy initializes the body-writer executor under a monitor	bug,sdk-core,severity: low
+474	open	Decision: I/O layer (java.io at the body seam vs keep the SDK-owned I/O layer with a default provider)	sdk-core,Spike,design,sweep-2026-12
+472	open	Decision: retire the recovery-chain layer (org.dexpace.sdk.core.pipeline) and the context chain	sdk-core,Spike,design,sweep-2026-12
+491	open	sdk-serde-jackson: OpenEnum doc and SERDE-35 corrections, and two tests that do not pin what they claim	documentation,sdk-core,tests
+224	open	docs: document response caching, cookie storage, and connection-pool sizing as deliberate non-goals	documentation,sdk-core
+212	open	Add transport-agnostic response decompression and Accept-Encoding negotiation	bug,enhancement,sdk-core
+229	closed	JDK transport sends a truncated upload as complete when the body write fails, and reports success	bug,severity: high,sweep-2026-12
+217	open	Add a byte-transfer progress primitive for uploads and downloads	enhancement,sdk-core
+216	open	Add a proactive client-side rate-limiter pipeline step (token bucket)	enhancement,sdk-core
+50	closed	Design a dependency-free four-state JSON field model for generated types	enhancement,codegen
+218	open	Add an opt-in AsyncRedirectStep for sync/async redirect parity	enhancement,sdk-core
+215	open	Add a challenge-driving AUTH pillar step for end-to-end Basic and Digest authentication	enhancement,sdk-core
+225	open	Add a runnable recovery-chain dispatch example and selection guidance for the two pipeline layers	documentation,sdk-core
+182	closed	transport (okhttp + jdkhttp): simplify the transport adapters	tech-debt
+180	closed	sdk-io-okio3 + sdk-async-reactor: collapse duplicated adapter idioms	tech-debt
+204	closed	pagination: dedupe close-on-parse-failure, the iterator→Stream adapter, and maxPages validation	sdk-core,tech-debt
+62	closed	Generate a per-endpoint SSE adapter mapping events to typed models	enhancement,codegen
+22	closed	Wrap serde failures in a SerdeException instead of leaking Jackson types across the SPI	enhancement,sdk-core
+34	closed	Async pagination support	enhancement,sdk-core
+36	closed	Add a ResponseHandler<T> seam with lazy parse-once ParsedResponse<T>	enhancement,sdk-core
+122	closed	Decide whether executeAsync should catch Exception or RuntimeException for adaptation failures	sdk-core,tech-debt
+63	closed	Generate per-operation auth descriptors with a precedence ladder	enhancement,codegen
+35	closed	Make the SSE stream an AutoCloseable Iterable bound to response close	enhancement,sdk-core
+32	closed	Add an async bearer-auth step with background token refresh	enhancement,sdk-core
+168	closed	Transport header-drop logs at WARN per request may be noisy for repeated non-encodable headers	Spike
+24	closed	Lock down lenient scalar coercion in the default Jackson ObjectMapper	enhancement,sdk-core
+167	closed	Header model permits non-ASCII names/values that both reference transports silently drop	sdk-core,Spike
+114	closed	Header names bypass CR/LF validation while header values are validated	bug,sdk-core

@@ -1,0 +1,29 @@
+ws-as-http=false
+java 11.0.33.1
+plant=none                         rows=1149 uriRouteRows=493 urlRefused=257 trustedRows=397 multiAtHost=0  a=0 b=0 c=0 d=0 value=0
+a204323 UrlRedactor: redact rows=892 leaking=878; redactUrlValue leaking=1283
+     redact //evil.example\@[::1]/p
+     redact //evil.example\@[fe80::1%25eth0]:8443/p
+     redact //evil.example\@api.example/p
+     redact //evil.example\@api.example:8443/p
+     redact //evil.example\@strasse.kiosk.example/p
+     redact HTTP://API.EXAMPLE/p
+     redact HTTPS://API.EXAMPLE/p
+     redact HTTPS://API.EXAMPLE:8443/p
+     redact HTTPS://STRASSE.KIOSK.EXAMPLE/p
+     redact HTTPS://[::1]/p
+     redact HTTPS://[FE80::1%25ETH0]:8443/p
+     redact http:///p
+     redact http:///u:S3CR3TU@api.example/p
+     redact http://127.0.0.1/p
+     redact http://:80/p
+     redact http://[0:0:0:0:0:0:0:1]/p
+     redact http://[::1]/p
+     redact http://[FE80::1%25eth0]:8443/p
+     redact http://[fe80::1%25eth0]:8443/p
+     redact http://[fe80::1%25eth1]:8443/p
+     redact http://[fe80::1%eth0]:8443/p
+     redact http://a!pi.example/p
+     redact http://a$pi.example/p
+     redact http://a%41pi.example/p
+     redact http://a&pi.example/p

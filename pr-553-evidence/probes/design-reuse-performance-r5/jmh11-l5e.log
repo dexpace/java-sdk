@@ -1,0 +1,327 @@
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r5/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 1 iterations, 200 ms each
+# Measurement: 2 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStageDone
+
+# Run progress: 0.00% complete, ETA 00:00:03
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 10712256.304 ops/s
+Iteration   1: 15668652.504 ops/s
+                 gc.alloc.rate:      3336.853 MB/sec
+                 gc.alloc.rate.norm: 224.002 B/op
+                 gc.count:           4.000 counts
+                 gc.time:            10.000 ms
+
+Iteration   2: 18460202.059 ops/s
+                 gc.alloc.rate:      3935.685 MB/sec
+                 gc.alloc.rate.norm: 224.002 B/op
+                 gc.count:           4.000 counts
+                 gc.time:            13.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStageDone":
+  17064427.282 ops/s
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStageDone:gc.alloc.rate":
+  3636.269 MB/sec
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStageDone:gc.alloc.rate.norm":
+  224.002 B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStageDone:gc.count":
+  4.000 counts
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStageDone:gc.time":
+  11.500 ms
+
+
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r5/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 1 iterations, 200 ms each
+# Measurement: 2 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePending
+
+# Run progress: 16.67% complete, ETA 00:00:04
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 4710014.366 ops/s
+Iteration   1: 8005069.725 ops/s
+                 gc.alloc.rate:      2620.278 MB/sec
+                 gc.alloc.rate.norm: 344.004 B/op
+                 gc.count:           4.000 counts
+                 gc.time:            11.000 ms
+
+Iteration   2: 8189974.786 ops/s
+                 gc.alloc.rate:      2665.117 MB/sec
+                 gc.alloc.rate.norm: 344.004 B/op
+                 gc.count:           2.000 counts
+                 gc.time:            5.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePending":
+  8097522.255 ops/s
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePending:gc.alloc.rate":
+  2642.697 MB/sec
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePending:gc.alloc.rate.norm":
+  344.004 B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePending:gc.count":
+  3.000 counts
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePending:gc.time":
+  8.000 ms
+
+
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r5/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 1 iterations, 200 ms each
+# Measurement: 2 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePendingLeafTask
+
+# Run progress: 33.33% complete, ETA 00:00:03
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 4773548.247 ops/s
+Iteration   1: 8421031.600 ops/s
+                 gc.alloc.rate:      2564.459 MB/sec
+                 gc.alloc.rate.norm: 320.004 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            11.000 ms
+
+Iteration   2: 8146778.049 ops/s
+                 gc.alloc.rate:      2476.259 MB/sec
+                 gc.alloc.rate.norm: 320.004 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            8.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePendingLeafTask":
+  8283904.825 ops/s
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePendingLeafTask:gc.alloc.rate":
+  2520.359 MB/sec
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePendingLeafTask:gc.alloc.rate.norm":
+  320.004 B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePendingLeafTask:gc.count":
+  3.000 counts
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncEmptyStagePendingLeafTask:gc.time":
+  9.500 ms
+
+
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r5/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 1 iterations, 200 ms each
+# Measurement: 2 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePending
+
+# Run progress: 50.00% complete, ETA 00:00:02
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 2872989.822 ops/s
+Iteration   1: 7046733.165 ops/s
+                 gc.alloc.rate:      2300.684 MB/sec
+                 gc.alloc.rate.norm: 344.004 B/op
+                 gc.count:           4.000 counts
+                 gc.time:            3.000 ms
+
+Iteration   2: 7102020.603 ops/s
+                 gc.alloc.rate:      2325.994 MB/sec
+                 gc.alloc.rate.norm: 344.004 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            3.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePending":
+  7074376.884 ops/s
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePending:gc.alloc.rate":
+  2313.339 MB/sec
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePending:gc.alloc.rate.norm":
+  344.004 B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePending:gc.count":
+  3.500 counts
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePending:gc.time":
+  3.000 ms
+
+
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r5/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 1 iterations, 200 ms each
+# Measurement: 2 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePendingLeafTask
+
+# Run progress: 66.67% complete, ETA 00:00:01
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 3564105.026 ops/s
+Iteration   1: 6356032.483 ops/s
+                 gc.alloc.rate:      1935.838 MB/sec
+                 gc.alloc.rate.norm: 320.005 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            3.000 ms
+
+Iteration   2: 7703240.367 ops/s
+                 gc.alloc.rate:      2345.453 MB/sec
+                 gc.alloc.rate.norm: 320.004 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            3.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePendingLeafTask":
+  7029636.425 ops/s
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePendingLeafTask:gc.alloc.rate":
+  2140.645 MB/sec
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePendingLeafTask:gc.alloc.rate.norm":
+  320.004 B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePendingLeafTask:gc.count":
+  3.000 counts
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncOneHookStagePendingLeafTask:gc.time":
+  3.000 ms
+
+
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r5/repo/sdk-benchmarks/build/tmp/jmh -Duser.country=US -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock -XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 1 iterations, 200 ms each
+# Measurement: 2 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncRedirectRetryStagePendingLeafTask
+
+# Run progress: 83.33% complete, ETA 00:00:00
+# Fork: 1 of 1
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Warmup Iteration   1: 2720984.176 ops/s
+Iteration   1: 5407933.007 ops/s
+                 gc.alloc.rate:      2222.278 MB/sec
+                 gc.alloc.rate.norm: 432.006 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            3.000 ms
+
+Iteration   2: 6368929.281 ops/s
+                 gc.alloc.rate:      2618.392 MB/sec
+                 gc.alloc.rate.norm: 432.005 B/op
+                 gc.count:           4.000 counts
+                 gc.time:            4.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncRedirectRetryStagePendingLeafTask":
+  5888431.144 ops/s
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncRedirectRetryStagePendingLeafTask:gc.alloc.rate":
+  2420.335 MB/sec
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncRedirectRetryStagePendingLeafTask:gc.alloc.rate.norm":
+  432.005 B/op
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncRedirectRetryStagePendingLeafTask:gc.count":
+  3.500 counts
+
+Secondary result "org.dexpace.sdk.benchmarks.L5PendingBenchmark.asyncRedirectRetryStagePendingLeafTask:gc.time":
+  3.500 ms
+
+
+# Run complete. Total time: 00:00:05
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+Benchmark                                                                      Mode  Cnt         Score   Error   Units
+L5PendingBenchmark.asyncEmptyStageDone                                        thrpt    2  17064427.282           ops/s
+L5PendingBenchmark.asyncEmptyStageDone:gc.alloc.rate                          thrpt    2      3636.269          MB/sec
+L5PendingBenchmark.asyncEmptyStageDone:gc.alloc.rate.norm                     thrpt    2       224.002            B/op
+L5PendingBenchmark.asyncEmptyStageDone:gc.count                               thrpt    2         8.000          counts
+L5PendingBenchmark.asyncEmptyStageDone:gc.time                                thrpt    2        23.000              ms
+L5PendingBenchmark.asyncEmptyStagePending                                     thrpt    2   8097522.255           ops/s
+L5PendingBenchmark.asyncEmptyStagePending:gc.alloc.rate                       thrpt    2      2642.697          MB/sec
+L5PendingBenchmark.asyncEmptyStagePending:gc.alloc.rate.norm                  thrpt    2       344.004            B/op
+L5PendingBenchmark.asyncEmptyStagePending:gc.count                            thrpt    2         6.000          counts
+L5PendingBenchmark.asyncEmptyStagePending:gc.time                             thrpt    2        16.000              ms
+L5PendingBenchmark.asyncEmptyStagePendingLeafTask                             thrpt    2   8283904.825           ops/s
+L5PendingBenchmark.asyncEmptyStagePendingLeafTask:gc.alloc.rate               thrpt    2      2520.359          MB/sec
+L5PendingBenchmark.asyncEmptyStagePendingLeafTask:gc.alloc.rate.norm          thrpt    2       320.004            B/op
+L5PendingBenchmark.asyncEmptyStagePendingLeafTask:gc.count                    thrpt    2         6.000          counts
+L5PendingBenchmark.asyncEmptyStagePendingLeafTask:gc.time                     thrpt    2        19.000              ms
+L5PendingBenchmark.asyncOneHookStagePending                                   thrpt    2   7074376.884           ops/s
+L5PendingBenchmark.asyncOneHookStagePending:gc.alloc.rate                     thrpt    2      2313.339          MB/sec
+L5PendingBenchmark.asyncOneHookStagePending:gc.alloc.rate.norm                thrpt    2       344.004            B/op
+L5PendingBenchmark.asyncOneHookStagePending:gc.count                          thrpt    2         7.000          counts
+L5PendingBenchmark.asyncOneHookStagePending:gc.time                           thrpt    2         6.000              ms
+L5PendingBenchmark.asyncOneHookStagePendingLeafTask                           thrpt    2   7029636.425           ops/s
+L5PendingBenchmark.asyncOneHookStagePendingLeafTask:gc.alloc.rate             thrpt    2      2140.645          MB/sec
+L5PendingBenchmark.asyncOneHookStagePendingLeafTask:gc.alloc.rate.norm        thrpt    2       320.004            B/op
+L5PendingBenchmark.asyncOneHookStagePendingLeafTask:gc.count                  thrpt    2         6.000          counts
+L5PendingBenchmark.asyncOneHookStagePendingLeafTask:gc.time                   thrpt    2         6.000              ms
+L5PendingBenchmark.asyncRedirectRetryStagePendingLeafTask                     thrpt    2   5888431.144           ops/s
+L5PendingBenchmark.asyncRedirectRetryStagePendingLeafTask:gc.alloc.rate       thrpt    2      2420.335          MB/sec
+L5PendingBenchmark.asyncRedirectRetryStagePendingLeafTask:gc.alloc.rate.norm  thrpt    2       432.005            B/op
+L5PendingBenchmark.asyncRedirectRetryStagePendingLeafTask:gc.count            thrpt    2         7.000          counts
+L5PendingBenchmark.asyncRedirectRetryStagePendingLeafTask:gc.time             thrpt    2         7.000              ms
+
+Benchmark result is saved to /tmp/claude-0/s/270675820248/scratchpad/probes/design-reuse-performance-r5/repo/sdk-benchmarks/build/results/jmh/results.json

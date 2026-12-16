@@ -1,0 +1,82 @@
+leaf completes=true jdk16=false deadline+scheduler=false            3193 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+leaf completes=true jdk16=false deadline+scheduler=true            76559 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+leaf completes=true jdk16=true deadline+scheduler=false             2518 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+leaf completes=true jdk16=true deadline+scheduler=true             54911 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+leaf completes=false jdk16=false deadline+scheduler=false            376 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the canceller thread outside a rejection unwind
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > canceller:Cancel@7 > canceller:Cancel@8 > engine:LeafEngine@1 > engine:Register@0 > engine:Register@2 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > canceller:Cancel@9 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@11 > canceller:Handoff@0 > canceller:LeafEngine@12
+leaf completes=false jdk16=false deadline+scheduler=true            6596 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the canceller thread outside a rejection unwind
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > canceller:Cancel@7 > canceller:Cancel@8 > engine:LeafEngine@1 > engine:Register@0 > engine:Register@2 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > canceller:Cancel@9 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@11 > canceller:Handoff@0 > canceller:LeafEngine@12
+leaf completes=false jdk16=true deadline+scheduler=false             558 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the canceller thread outside a rejection unwind
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@7 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > canceller:Cancel@8 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > canceller:Handoff@0 > canceller:LeafEngine@12
+leaf completes=false jdk16=true deadline+scheduler=true            11565 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the canceller thread outside a rejection unwind
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@7 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > canceller:Cancel@8 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > canceller:Handoff@0 > canceller:LeafEngine@12
+leaf deadline, no canceller                                         2812 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+leaf obtrude                                                        3235 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+leaf scheduler rejects the timer                                     152 states  ok
+leaf scheduler rejects, canceller                                   4127 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@20 > engine:Cancel@0 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+leaf executor rejects resumptions                                   3485 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+leaf executor rejects, no canceller                                  127 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+leaf executor rejects, deadline                                    80759 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@6 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+sync caller interrupt                                                425 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:SyncDriver@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+sync caller interrupt + deadline                                    1023 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:SyncDriver@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+sync parent cancel + deadline                                       7773 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:SyncDriver@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:LeafEngine@10 > engine:LeafEngine@11 > transport:Handoff@0 > transport:LeafEngine@12
+sync parent cancel, stage never completes                            445 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the canceller thread outside a rejection unwind
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:SyncDriver@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > canceller:Cancel@7 > canceller:Cancel@8 > engine:LeafEngine@1 > engine:Register@0 > engine:Register@2 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > canceller:Cancel@9 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@11 > canceller:Handoff@0 > canceller:LeafEngine@12
+region OkHttp execute                                                531 states  ok
+region OkHttp execute + foreign interrupt                           1451 states  ok
+region JDK get()                                                     715 states  ok
+region JDK get() + foreign interrupt                                2095 states  ok
+region OkHttp, self-detected call deadline                            70 states  ok
+region OkHttp, self-detected call deadline + cancel                 1737 states  ok
+hooks two attempts                                                  1553 states  ONE_RESUMPTION, PLUGIN_THREAD
+    ONE_RESUMPTION: a resumption (attempt-deadline) on the scheduler thread found no suspended continuation: the continuation was already resumed or ended
+      trace: engine:ExecLoop@0 > engine:HookEngine@0 > engine:HookEngine@1 > engine:Register@0 > engine:HookEngine@2 > engine:HookEngine@3 > engine:HookEngine@4 > engine:HookEngine@5 > scheduler:SchedLoop@0 > scheduler:TimerRun@0 > scheduler:TimerRun@1 > scheduler:Win@0 > scheduler:Win@1 > scheduler:Win@2 > scheduler:Win@3 > scheduler:Win@3 > scheduler:Win@4 > scheduler:Handoff@0
+    PLUGIN_THREAD: engine code ran on the scheduler thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:HookEngine@0 > engine:HookEngine@1 > engine:Register@0 > engine:HookEngine@2 > engine:HookEngine@3 > engine:HookEngine@4 > engine:HookEngine@5 > scheduler:SchedLoop@0 > scheduler:TimerRun@0 > scheduler:TimerRun@1 > scheduler:Win@0 > scheduler:Win@1 > scheduler:Win@2 > scheduler:Win@3 > scheduler:Win@3 > scheduler:Win@4 > engine:HookEngine@6 > engine:HookEngine@8 > engine:HookEngine@9 > engine:HookEngine@10 > scheduler:Handoff@0 > scheduler:HookEngine@11
+hooks two attempts, late attempt-1 response                         9300 states  ONE_RESUMPTION, PLUGIN_THREAD
+    ONE_RESUMPTION: a resumption (value) on the transport thread found no suspended continuation: the continuation was already resumed or ended
+      trace: engine:ExecLoop@0 > engine:HookEngine@0 > engine:HookEngine@1 > engine:Register@0 > engine:HookEngine@2 > engine:HookEngine@3 > engine:HookEngine@4 > engine:HookEngine@5 > engine:HookEngine@6 > engine:HookEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > transport:Handoff@0
+    PLUGIN_THREAD: engine code ran on the transport thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:HookEngine@0 > engine:HookEngine@1 > engine:Register@0 > engine:HookEngine@2 > engine:HookEngine@3 > engine:HookEngine@4 > engine:HookEngine@5 > engine:HookEngine@6 > engine:HookEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > engine:HookEngine@9 > engine:HookEngine@10 > transport:Handoff@0 > transport:HookEngine@11
+region OkHttp + a second thread in a region                         4637 states  ok
+region JDK get() + a second thread + foreign interrupt             18255 states  ok
+delay backoff                                                       1934 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the scheduler thread outside a rejection unwind
+      trace: engine:ExecLoop@0 > engine:DelayEngine@0 > engine:DelayEngine@1 > engine:DelayEngine@3 > scheduler:SchedLoop@0 > scheduler:TimerRun@0 > scheduler:TimerRun@1 > scheduler:Win@0 > scheduler:Win@1 > scheduler:Win@4 > engine:DelayEngine@4 > engine:DelayEngine@5 > engine:DelayEngine@6 > scheduler:Handoff@0 > scheduler:DelayEngine@7
+delay backoff, scheduler rejects                                      29 states  ok
+delay backoff, scheduler rejects, canceller                          461 states  PLUGIN_THREAD
+    PLUGIN_THREAD: engine code ran on the canceller thread outside a rejection unwind
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:DelayEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > canceller:Cancel@7 > canceller:Cancel@8 > engine:DelayEngine@1 > canceller:Cancel@9 > canceller:Win@0 > canceller:Win@1 > canceller:Win@4 > engine:DelayEngine@3 > engine:DelayEngine@20 > engine:Cancel@0 > engine:DelayEngine@5 > engine:DelayEngine@6 > canceller:Handoff@0 > canceller:DelayEngine@7
+forks and side calls                                                3547 states  ok
+variant FIXED plants [RESUME_ON_COMPLETER]: 306954 states; rows failing: {ONE_RESUMPTION=2, PLUGIN_THREAD=22}

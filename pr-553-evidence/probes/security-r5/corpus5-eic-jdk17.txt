@@ -1,0 +1,67 @@
+ws-as-http=false
+java 17.0.21.1
+plant=noScan+ignoreCase            rows=1149 uriRouteRows=493 urlRefused=257 trustedRows=606 multiAtHost=0  a=37 b=0 c=0 d=0 value=0
+     a [URI.resolve] http://api.example/ <- http://ap\u0130.example/p ok=http|xn--api-bec.example|80 uri=REFUSED
+     a [URI.resolve] http://api.example/ <- http://ap\u0131.example/p ok=http|xn--ap-ipa.example|80 uri=REFUSED
+     a [URI.resolve] https://api.example/v1/items?page=1 <- https://ap\u0130.example/p ok=https|xn--api-bec.example|443 uri=REFUSED
+     a [URI.resolve] https://api.example/v1/items?page=1 <- https://ap\u0131.example/p ok=https|xn--ap-ipa.example|443 uri=REFUSED
+     a [URI.resolve] https://strasse.kiosk.example/ <- https://strasse.k\u0130osk.example/p ok=https|strasse.xn--kiosk-8fd.example|443 uri=REFUSED
+     a [URI.resolve] https://strasse.kiosk.example/ <- https://strasse.k\u0131osk.example/p ok=https|strasse.xn--kosk-lza.example|443 uri=REFUSED
+     a [URI.resolve] https://user@api.example/ <- https://ap\u0130.example/p ok=https|xn--api-bec.example|443 uri=REFUSED
+     a [URI.resolve] https://user@api.example/ <- https://ap\u0131.example/p ok=https|xn--ap-ipa.example|443 uri=REFUSED
+     a http://api.example/ <- //evil.example\@api.example/p ok=http|evil.example|80 uri=REFUSED
+     a http://api.example/ <- http://ap\u0130.example/p ok=http|xn--api-bec.example|80 uri=REFUSED
+     a http://api.example/ <- http://ap\u0131.example/p ok=http|xn--ap-ipa.example|80 uri=REFUSED
+     a http://api.example/ <- http://evil.example\@api.example/p ok=http|evil.example|80 uri=REFUSED
+     a http://api.example/ <- http://u\:S3CR3TU@api.example/p ok=http|u|80 uri=REFUSED
+     a https://[::1]/ <- //evil.example\@[::1]/p ok=https|evil.example|443 uri=REFUSED
+     a https://[::1]/ <- https://evil.example\@[::1]/p ok=https|evil.example|443 uri=REFUSED
+     a https://[::1]/ <- https://u\:S3CR3TU@[::1]/p ok=https|u|443 uri=REFUSED
+     a https://[fe80::1%25eth0]:8443/ <- //evil.example\@[fe80::1%25eth0]:8443/p ok=https|evil.example|443 uri=REFUSED
+     a https://[fe80::1%25eth0]:8443/ <- https://evil.example\@[fe80::1%25eth0]:8443/p ok=https|evil.example|443 uri=REFUSED
+     a https://[fe80::1%25eth0]:8443/ <- https://u\:S3CR3TU@[fe80::1%25eth0]:8443/p ok=https|u|443 uri=REFUSED
+     a https://api.example/v1/items?page=1 <- //evil.example\@api.example/p ok=https|evil.example|443 uri=REFUSED
+     a https://api.example/v1/items?page=1 <- https://ap\u0130.example/p ok=https|xn--api-bec.example|443 uri=REFUSED
+     a https://api.example/v1/items?page=1 <- https://ap\u0131.example/p ok=https|xn--ap-ipa.example|443 uri=REFUSED
+     a https://api.example/v1/items?page=1 <- https://evil.example\@api.example/p ok=https|evil.example|443 uri=REFUSED
+     a https://api.example/v1/items?page=1 <- https://u\:S3CR3TU@api.example/p ok=https|u|443 uri=REFUSED
+     a https://api.example:8443/ <- //evil.example\@api.example:8443/p ok=https|evil.example|443 uri=REFUSED
+     a https://api.example:8443/ <- https://evil.example\@api.example:8443/p ok=https|evil.example|443 uri=REFUSED
+     a https://api.example:8443/ <- https://u\:S3CR3TU@api.example:8443/p ok=https|u|443 uri=REFUSED
+     a https://strasse.kiosk.example/ <- //evil.example\@strasse.kiosk.example/p ok=https|evil.example|443 uri=REFUSED
+     a https://strasse.kiosk.example/ <- https://evil.example\@strasse.kiosk.example/p ok=https|evil.example|443 uri=REFUSED
+     a https://strasse.kiosk.example/ <- https://strasse.k\u0130osk.example/p ok=https|strasse.xn--kiosk-8fd.example|443 uri=REFUSED
+     a https://strasse.kiosk.example/ <- https://strasse.k\u0131osk.example/p ok=https|strasse.xn--kosk-lza.example|443 uri=REFUSED
+     a https://strasse.kiosk.example/ <- https://u\:S3CR3TU@strasse.kiosk.example/p ok=https|u|443 uri=REFUSED
+     a https://user@api.example/ <- //evil.example\@api.example/p ok=https|evil.example|443 uri=REFUSED
+     a https://user@api.example/ <- https://ap\u0130.example/p ok=https|xn--api-bec.example|443 uri=REFUSED
+     a https://user@api.example/ <- https://ap\u0131.example/p ok=https|xn--ap-ipa.example|443 uri=REFUSED
+     a https://user@api.example/ <- https://evil.example\@api.example/p ok=https|evil.example|443 uri=REFUSED
+     a https://user@api.example/ <- https://u\:S3CR3TU@api.example/p ok=https|u|443 uri=REFUSED
+plant=ignoreCase                   rows=1149 uriRouteRows=493 urlRefused=257 trustedRows=397 multiAtHost=0  a=0 b=0 c=0 d=0 value=0
+a204323 UrlRedactor: redact rows=892 leaking=878; redactUrlValue leaking=1283
+     redact //evil.example\@[::1]/p
+     redact //evil.example\@[fe80::1%25eth0]:8443/p
+     redact //evil.example\@api.example/p
+     redact //evil.example\@api.example:8443/p
+     redact //evil.example\@strasse.kiosk.example/p
+     redact HTTP://API.EXAMPLE/p
+     redact HTTPS://API.EXAMPLE/p
+     redact HTTPS://API.EXAMPLE:8443/p
+     redact HTTPS://STRASSE.KIOSK.EXAMPLE/p
+     redact HTTPS://[::1]/p
+     redact HTTPS://[FE80::1%25ETH0]:8443/p
+     redact http:///p
+     redact http:///u:S3CR3TU@api.example/p
+     redact http://127.0.0.1/p
+     redact http://:80/p
+     redact http://[0:0:0:0:0:0:0:1]/p
+     redact http://[::1]/p
+     redact http://[FE80::1%25eth0]:8443/p
+     redact http://[fe80::1%25eth0]:8443/p
+     redact http://[fe80::1%25eth1]:8443/p
+     redact http://[fe80::1%eth0]:8443/p
+     redact http://a!pi.example/p
+     redact http://a$pi.example/p
+     redact http://a%41pi.example/p
+     redact http://a&pi.example/p

@@ -1,0 +1,5 @@
+public final class org/dexpace/sdk/instrumentation/otel/OpenTelemetryTracing {
+	public static final field INSTANCE Lorg/dexpace/sdk/instrumentation/otel/OpenTelemetryTracing;
+	public static final fun tracer (Lio/opentelemetry/api/trace/Tracer;)Lorg/dexpace/sdk/core/instrumentation/Tracer;
+}
+

@@ -1,0 +1,16 @@
+**SD-6 — Gate criteria.** On the gate's launcher (SD-8): every mapped scenario ≤ its baseline + 160 B per call; in the
+same run, `empty` ≤ `bare` + 1 B, each of `standard`, `transportDone` and `monitorIdle` ≤ `redirectRetry` + 1 B, and
+`eventPathMonitorIdle` ≤ `eventPath` + 1 B; 1 B absorbs JMH's non-integer scores. The same-run rows hold the "costs
+nothing" rules of approved design §10.2 (rules 1, 4 and 7) and SD-25's fast return exactly. Latency is not gated, and
+the gate's scores are not latencies: its flags (SD-8) slow the code. Approved design §15 accepts the margin with
+"latency within measurement noise against a fake transport", so the same benchmarks also run with the JVM's default
+flags and 3 × 1 s of warm-up and measurement (`./gradlew :sdk-benchmarks:jmh -PjmhLatency`, outside `check`) at
+`a204323` and at S4's head, and SD-3 posts both runs' scores, with JMH's error intervals, on #526. The 160 B margin is
+the "handful of extra small objects" the maintainer accepted (approved design §15): four continuation frames cost
+152–168 B where escape analysis does not remove them (M8). §6.2.3 budgets how it is spent; under the gate's flags a
+prototype of that budget, with every `Call` field §5.2 names and the transport's `onAbort` hook, adds 128 B to
+`oneHook` (48 → 176 B) and saves 392 B on `redirectRetry` (680 → 288 B), where the engine as §6.2 first described it
+(a frame per stage, a per-call lock, registry and origin strings) adds 848 B and 272 B (M14, M20, M22). **Needs
+maintainer confirmation** of the value. *Rejected:* an object-count margin (JMH's GC profiler reports bytes); a
+percentage margin (scales with today's waste, not with the engine's cost). *Evidence:* M7, M8, M14, M20, M21, M22.
+

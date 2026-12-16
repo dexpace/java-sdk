@@ -1,0 +1,42 @@
+leaf completes=true jdk16=false deadline+scheduler=false            2940 states  ok
+leaf completes=true jdk16=false deadline+scheduler=true            68978 states  NO_ABORT_AFTER_DELIVERY
+    NO_ABORT_AFTER_DELIVERY: delivered R1 whose exchange an onAbort hook aborted
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > scheduler:SchedLoop@0 > scheduler:TimerRun@0 > scheduler:TimerRun@1 > scheduler:Cancel@0 > engine:LeafEngine@6 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > transport:Handoff@0 > engine:LeafEngine@10 > engine:LeafEngine@11 > engine:ExecLoop@1 > engine:LeafEngine@12 > engine:LeafEngine@100 > scheduler:Cancel@10 > scheduler:Cancel@1 > scheduler:Cancel@2 > scheduler:Cancel@3 > scheduler:Cancel@5 > scheduler:Cancel@6 > scheduler:Cancel@7 > scheduler:Cancel@8 > engine:LeafEngine@101 > engine:LeafEngine@102
+leaf completes=true jdk16=true deadline+scheduler=false             2385 states  ok
+leaf completes=true jdk16=true deadline+scheduler=true             50465 states  NO_ABORT_AFTER_DELIVERY
+    NO_ABORT_AFTER_DELIVERY: delivered R1 whose exchange an onAbort hook aborted
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > scheduler:SchedLoop@0 > scheduler:TimerRun@0 > scheduler:TimerRun@1 > scheduler:Cancel@0 > engine:LeafEngine@6 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > transport:Handoff@0 > engine:LeafEngine@10 > engine:LeafEngine@11 > engine:ExecLoop@1 > engine:LeafEngine@12 > engine:LeafEngine@100 > scheduler:Cancel@10 > scheduler:Cancel@1 > scheduler:Cancel@2 > scheduler:Cancel@3 > scheduler:Cancel@5 > scheduler:Cancel@6 > scheduler:Cancel@7 > scheduler:Cancel@8 > engine:LeafEngine@101 > engine:LeafEngine@102
+leaf completes=false jdk16=false deadline+scheduler=false            381 states  ok
+leaf completes=false jdk16=false deadline+scheduler=true            6754 states  ok
+leaf completes=false jdk16=true deadline+scheduler=false             512 states  ok
+leaf completes=false jdk16=true deadline+scheduler=true            10443 states  ok
+leaf deadline, no canceller                                         2381 states  NO_ABORT_AFTER_DELIVERY
+    NO_ABORT_AFTER_DELIVERY: delivered R1 whose exchange an onAbort hook aborted
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > scheduler:SchedLoop@0 > scheduler:TimerRun@0 > scheduler:TimerRun@1 > scheduler:Cancel@0 > engine:LeafEngine@6 > engine:LeafEngine@8 > transport:Completer@0 > transport:Win@0 > transport:Win@1 > transport:Win@4 > transport:Handoff@0 > engine:LeafEngine@10 > engine:LeafEngine@11 > engine:ExecLoop@1 > engine:LeafEngine@12 > engine:LeafEngine@100 > scheduler:Cancel@10 > scheduler:Cancel@1 > scheduler:Cancel@2 > scheduler:Cancel@3 > scheduler:Cancel@5 > scheduler:Cancel@6 > scheduler:Cancel@7 > scheduler:Cancel@8 > engine:LeafEngine@101 > engine:LeafEngine@102
+leaf obtrude                                                        2970 states  ok
+leaf scheduler rejects the timer                                     157 states  ok
+leaf scheduler rejects, canceller                                   5375 states  ok
+leaf executor rejects resumptions                                   5172 states  ok
+leaf executor rejects, no canceller                                  175 states  ok
+leaf executor rejects, deadline                                   120901 states  ok
+sync caller interrupt                                                499 states  ok
+sync caller interrupt + deadline                                    1475 states  ok
+sync parent cancel + deadline                                      10626 states  NO_ABORT_AFTER_DELIVERY
+    NO_ABORT_AFTER_DELIVERY: delivered R1 whose exchange an onAbort hook aborted
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > canceller:Cancel@0 > engine:SyncDriver@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > transport:Completer@0 > engine:LeafEngine@3 > engine:LeafEngine@100 > canceller:Cancel@10 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@5 > canceller:Cancel@6 > canceller:Cancel@7 > canceller:Cancel@8 > engine:LeafEngine@101 > engine:LeafEngine@102
+sync parent cancel, stage never completes                            452 states  ok
+region OkHttp execute                                                610 states  ok
+region OkHttp execute + foreign interrupt                           1653 states  ok
+region JDK get()                                                     794 states  ok
+region JDK get() + foreign interrupt                                2356 states  ok
+region OkHttp, self-detected call deadline                            73 states  ok
+region OkHttp, self-detected call deadline + cancel                 1912 states  ok
+hooks two attempts                                                  3160 states  ok
+hooks two attempts, late attempt-1 response                        17901 states  ok
+region OkHttp + a second thread in a region                         5361 states  ok
+region JDK get() + a second thread + foreign interrupt             20646 states  ok
+delay backoff                                                       1987 states  ok
+delay backoff, scheduler rejects                                      30 states  ok
+delay backoff, scheduler rejects, canceller                          751 states  ok
+forks and side calls                                                3699 states  ok
+variant FIXED plants [CHECK_THEN_WRITE]: 353974 states; rows failing: {NO_ABORT_AFTER_DELIVERY=4}

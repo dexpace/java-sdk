@@ -1,0 +1,542 @@
+=== block 1
+package org.dexpace.sdk.core.client
+
+public fun interface Sender {
+    @Throws(IOException::class) public fun send(request: Request, options: RequestOptions): Response
+    @Throws(IOException::class) public fun send(request: Request): Response
+    public fun sendAsync(request: Request, options: RequestOptions, executor: Executor): CompletableFuture<Response>
+    public fun sendAsync(request: Request, options: RequestOptions): CompletableFuture<Response>   // uses executor()
+    public fun sendAsync(request: Request): CompletableFuture<Response>
+    public fun <T> sendAsync(request: Request, handler: ResponseHandler<T>, options: RequestOptions, executor: Executor): CompletableFuture<T>
+    public fun <T> sendAsync(request: Request, handler: ResponseHandler<T>, options: RequestOptions): CompletableFuture<T>
+    public fun <T> sendAsync(request: Request, handler: ResponseHandler<T>): CompletableFuture<T>
+    public fun executor(): Executor?                                                               // default null
+    public companion object { @JvmStatic public fun of(transport: HttpTransport): Sender }            // the empty pipeline
+}
+
+public class Call internal constructor(/* … */) {
+    public val id: Long
+    public val options: RequestOptions
+    public val attempt: Int
+    public val hop: Int
+    public val isCancelled: Boolean
+    public val context: CapturedContext
+    public val sideSender: Sender
+    public fun remaining(): Duration?
+    @Throws(IOException::class) public fun sleep(duration: Duration)
+    @Throws(IOException::class) public fun <T> await(future: Future<T>): T
+    @Throws(IOException::class) public fun awaitUntil(wait: TimedWait)
+    public fun <T> fork(task: Callable<T>): CompletableFuture<T>
+    @Throws(IOException::class) public fun send(request: Request): Response
+    public fun isObserved(event: EventDefinition<*>): Boolean
+    public fun <T : Any> emit(event: EventDefinition<T>, payload: T)
+    public fun onAbort(hook: Runnable)
+    public companion object { @JvmField public val NONE: Call }
+}
+
+public fun interface TimedWait { @Throws(InterruptedException::class) public fun tryWait(remaining: Duration): Boolean }
+
+package org.dexpace.sdk.core.http.request
+
+public class AttributeKey<T : Any> private constructor(public val name: String, public val type: Class<T>) {
+    public companion object { @JvmStatic public fun <T : Any> of(name: String, type: Class<T>): AttributeKey<T> }
+}
+
+public class RequestOptions private constructor(/* … */) {
+    public val timeout: Duration?
+    public val attemptTimeout: Duration?
+    public val maxRetries: Int?
+    public val security: SecurityRequirement?
+    public val operationName: String?
+    public fun <T : Any> attribute(key: AttributeKey<T>): T?
+    public fun newBuilder(): Builder
+    public class Builder() : SdkBuilder<RequestOptions> {   // both public constructors kept from a204323
+        public constructor(options: RequestOptions)
+        // timeout, attemptTimeout, maxRetries, security, operationName, attribute(key, value); override fun build()
+        public fun timeoutFrom(source: Configuration, key: String): Builder          // SD-98
+        public fun attemptTimeoutFrom(source: Configuration, key: String): Builder   // SD-98
+        public fun maxRetriesFrom(source: Configuration, key: String): Builder       // SD-98
+    }
+    public companion object { @JvmStatic public fun builder(): Builder; @JvmField public val EMPTY: RequestOptions }
+}
+
+package org.dexpace.sdk.core.http.pipeline
+
+public class Chain internal constructor(/* … */) {
+    public val call: Call
+    @Throws(IOException::class) public fun proceed(request: Request): Response
+    public fun <T : Any> with(key: AttributeKey<T>, value: T): Chain
+    public fun <T : Any> attribute(key: AttributeKey<T>): T?
+}
+
+package org.dexpace.sdk.core.instrumentation
+
+public fun interface ContextPropagator { public fun capture(): Restorer }
+public fun interface Restorer { public fun restore(): ContextScope }
+public fun interface ContextScope : AutoCloseable { override fun close() }   // close() throws no checked exception
+public class CapturedContext internal constructor(/* … */) { public fun restore(): ContextScope }   // SD-47
+=== block 2
+package org.dexpace.sdk.core.client
+
+public fun interface HttpTransport : AutoCloseable {
+    @Throws(IOException::class) public fun execute(request: Request, call: Call): Response
+    @Throws(IOException::class) public fun execute(request: Request): Response                       // = execute(request, Call.NONE)
+    public fun executeAsync(request: Request, call: Call): CompletionStage<Response>?                 // default null
+    override fun close()                                                                             // default no-op
+}
+
+public object TransportFailures {
+    @JvmStatic @Throws(IOException::class) public fun checkBeforeSend(call: Call)
+    @JvmStatic public fun classify(error: IOException, call: Call): IOException
+    @JvmStatic public fun interrupted(error: InterruptedException, call: Call): InterruptedIOException
+}
+=== block 3
+package org.dexpace.sdk.core.http.pipeline
+
+public interface HttpPlugin {
+    public val id: String
+    public val version: String?          // default null
+    public val requires: Set<String>     // default empty
+    public val requiresSdk: String?      // default null
+    public fun install(builder: HttpPipeline.Builder)
+}
+public enum class Position { CALL, ATTEMPT }
+public class Order private constructor(/* … */) {
+    public fun andBefore(vararg pluginIds: String): Order
+    public fun andAfter(vararg pluginIds: String): Order
+    public companion object {
+        @JvmField public val NONE: Order
+        @JvmStatic public fun before(vararg pluginIds: String): Order
+        @JvmStatic public fun after(vararg pluginIds: String): Order
+    }
+}
+public fun interface RequestHook  { @Throws(IOException::class) public fun onRequest(request: Request, call: Call): Request }
+public fun interface ResponseHook { @Throws(IOException::class) public fun onResponse(response: Response, call: Call): Response }
+public fun interface FailureHook  { @Throws(IOException::class) public fun onFailure(error: IOException, call: Call): IOException }
+public fun interface Interceptor  { @Throws(IOException::class) public fun intercept(request: Request, chain: Chain): Response }
+
+public class HttpPipeline private constructor(/* … */) : Sender {
+    @Throws(IOException::class) override fun send(request: Request, options: RequestOptions): Response
+    override fun sendAsync(request: Request, options: RequestOptions, executor: Executor): CompletableFuture<Response>
+    override fun executor(): Executor?
+    public fun newBuilder(): Builder
+    public fun asTransport(): HttpTransport
+    public fun describe(): String
+    public class Builder internal constructor(/* … */) : SdkBuilder<HttpPipeline> {   // compiled nested in §B.1's last run
+        public fun install(plugin: HttpPlugin): Builder
+        public fun remove(pluginId: String): Builder
+        @JvmOverloads public fun onRequest(position: Position, order: Order = Order.NONE, hook: RequestHook): Builder
+        @JvmOverloads public fun onResponse(position: Position, order: Order = Order.NONE, hook: ResponseHook): Builder
+        @JvmOverloads public fun onFailure(position: Position, order: Order = Order.NONE, hook: FailureHook): Builder
+        @JvmOverloads public fun intercept(position: Position, order: Order = Order.NONE, interceptor: Interceptor): Builder
+        public fun defaults(options: RequestOptions): Builder
+        public fun executor(executor: Executor): Builder
+        public fun scheduler(scheduler: ScheduledExecutorService): Builder
+        public fun clock(clock: Clock): Builder
+        public fun propagate(propagator: ContextPropagator): Builder
+        public fun trustOrigin(origin: String): Builder
+        public fun secretHeader(name: HttpHeaderName): Builder
+        public fun secretQueryParameter(name: String): Builder
+        public fun eventSink(sink: EventSink): Builder
+        override fun build(): HttpPipeline
+    }
+    public companion object { @JvmStatic public fun builder(transport: HttpTransport): Builder }
+}
+=== block 4
+package org.dexpace.sdk.core.http.pipeline.plugins
+
+public class Redirect private constructor(/* … */) : HttpPlugin {     // ID = "dexpace.redirect"
+    public fun newBuilder(): Builder
+    public class Builder internal constructor() : SdkBuilder<Redirect> {
+        public fun maxHops(value: Int): Builder
+        public fun allowedMethods(value: Set<Method>): Builder
+        public fun locationHeader(value: HttpHeaderName): Builder
+        public fun follow303(value: Boolean): Builder
+        public fun allowSchemeDowngrade(value: Boolean): Builder
+        public fun shouldRedirect(value: RedirectPredicate?): Builder
+        override fun build(): Redirect
+    }
+    public companion object { public const val ID: String; @JvmStatic public fun builder(): Builder }
+}
+public class RedirectContext internal constructor(       // the hop is call.hop (SD-20): one public name for it
+    public val request: Request, public val response: Response, public val location: URL,
+    public val crossOrigin: Boolean, public val call: Call,
+)
+public fun interface RedirectPredicate { public fun shouldRedirect(context: RedirectContext): Boolean }
+
+public class Retry private constructor(/* … */) : HttpPlugin {        // ID = "dexpace.retry"
+    public fun newBuilder(): Builder
+    public class Builder internal constructor() : SdkBuilder<Retry> {
+        public fun maxRetries(value: Int): Builder
+        public fun baseDelay(value: Duration): Builder
+        public fun maxDelay(value: Duration): Builder
+        public fun maxWait(value: Duration): Builder
+        public fun fixedDelay(value: Duration?): Builder
+        public fun retryAfterHeaders(value: List<HttpHeaderName>): Builder
+        public fun retryIf(value: RetryPredicate): Builder
+        public fun delay(value: RetryDelay): Builder
+        public fun idempotencyHeader(value: HttpHeaderName): Builder
+        public fun attemptHeader(value: HttpHeaderName?): Builder
+        override fun build(): Retry
+    }
+    public companion object {
+        public const val ID: String
+        @JvmStatic public fun builder(): Builder
+        @JvmStatic public fun defaultRetryIf(): RetryPredicate
+    }
+}
+public class RetryContext internal constructor(          // the attempt is call.attempt (SD-20): one public name for it
+    public val request: Request, public val call: Call, public val response: Response?,
+    public val error: IOException?, public val retryAfter: Duration?,   // response xor error; retryAfter: the parsed hint
+)
+public fun interface RetryPredicate { public fun shouldRetry(context: RetryContext): Boolean }
+public fun interface RetryDelay { public fun delay(context: RetryContext): Duration? }
+
+public class Auth private constructor(/* … */) : HttpPlugin {         // ID = "dexpace.auth"
+    public fun newBuilder(): Builder
+    public class Builder internal constructor() : SdkBuilder<Auth> {
+        public fun authenticator(value: Authenticator): Builder
+        public fun defaultSecurity(value: SecurityRequirement): Builder
+        override fun build(): Auth
+    }
+    public companion object { public const val ID: String; @JvmStatic public fun builder(): Builder }
+}
+
+public enum class HttpLogLevel {
+    NONE, HEADERS, BODY_AND_HEADERS;
+    public companion object {   // moved from http.pipeline.steps unchanged (SD-98)
+        @JvmStatic @JvmOverloads public fun fromConfiguration(key: String, source: Configuration, default: HttpLogLevel = NONE): HttpLogLevel
+    }
+}
+public class Logging private constructor(/* … */) : HttpPlugin {      // ID = "dexpace.logging"
+    public fun newBuilder(): Builder
+    public class Builder internal constructor() : SdkBuilder<Logging> {
+        public fun level(value: HttpLogLevel): Builder
+        public fun allowedHeaderNames(value: Set<HttpHeaderName>): Builder
+        public fun allowedQueryParamNames(value: Set<String>): Builder
+        public fun redactedHeaderNamesLogged(value: Boolean): Builder
+        public fun tracer(value: Tracer): Builder
+        public fun bodyPreviewMaxBytes(value: Int): Builder
+        public fun readAheadPreview(value: Boolean): Builder
+        override fun build(): Logging
+    }
+    public companion object {
+        public const val ID: String
+        @JvmField public val LEVEL: AttributeKey<HttpLogLevel>
+        @JvmStatic public fun builder(): Builder
+    }
+}
+
+public class Idempotency private constructor(/* … */) : HttpPlugin {  // ID = "dexpace.idempotency"
+    public fun newBuilder(): Builder
+    public class Builder internal constructor() : SdkBuilder<Idempotency> {
+        public fun header(value: HttpHeaderName): Builder
+        public fun methods(value: Set<Method>): Builder
+        public fun keyGenerator(value: IdempotencyKeyGenerator): Builder
+        public fun respectExisting(value: Boolean): Builder
+        override fun build(): Idempotency
+    }
+    public companion object { public const val ID: String; @JvmStatic public fun builder(): Builder }
+}
+public fun interface IdempotencyKeyGenerator { public fun newKey(): String }
+
+public class UserAgent private constructor(/* … */) : HttpPlugin {    // ID = "dexpace.user-agent"
+    public enum class Mode { APPEND, REPLACE }
+    public fun newBuilder(): Builder
+    public class Builder internal constructor() : SdkBuilder<UserAgent> {
+        public fun addToken(token: String): Builder
+        public fun headerName(value: HttpHeaderName): Builder
+        public fun mode(value: Mode): Builder
+        override fun build(): UserAgent
+    }
+    public companion object { public const val ID: String; @JvmStatic public fun builder(): Builder }
+}
+public class SetDate private constructor() : HttpPlugin {             // ID = "dexpace.set-date"; create()
+}
+public class ThrowOnHttpError private constructor() : HttpPlugin {    // ID = "dexpace.throw-on-http-error"; create()
+}
+
+package org.dexpace.sdk.core.auth
+
+public interface Authenticator {
+    public val scheme: String
+    public val secretHeaders: Set<HttpHeaderName>           // default setOf(AUTHORIZATION)
+    public val secretQueryParameters: Set<String>           // default empty
+    @Throws(IOException::class) public fun authenticate(request: Request, call: Call, scopes: List<String>): Request
+    public fun authenticateAsync(request: Request, call: Call, scopes: List<String>): CompletionStage<Request>?   // default null
+    @Throws(IOException::class) public fun onChallenge(rejected: Request, response: Response, call: Call, scopes: List<String>): Request? // default null
+}
+public class SecurityRequirement private constructor(/* … */) {
+    public val alternatives: List<Map<String, List<String>>>
+    public fun or(other: SecurityRequirement): SecurityRequirement
+    public fun newBuilder(): Builder
+    public class Builder internal constructor() : SdkBuilder<SecurityRequirement> {   // builder() is the one route
+        public fun alternative(schemes: Map<String, List<String>>): Builder
+        override fun build(): SecurityRequirement
+    }
+    public companion object {
+        @JvmField public val ANONYMOUS: SecurityRequirement
+        @JvmStatic public fun of(scheme: String, vararg scopes: String): SecurityRequirement
+        @JvmStatic public fun builder(): Builder
+    }
+}
+public class TokenRequest private constructor(public val scopes: List<String>) {   // the token cache's key
+    override fun equals(other: Any?): Boolean                                          // by scopes
+    override fun hashCode(): Int
+    public companion object { @JvmStatic public fun of(scopes: List<String>): TokenRequest }   // unmodifiable copy
+}
+public fun interface TokenCredential {
+    @Throws(IOException::class) public fun getToken(request: TokenRequest, sender: Sender): BearerToken
+    public fun getTokenAsync(request: TokenRequest, sender: Sender): CompletionStage<BearerToken>?             // default null
+}
+public class ApiKeyAuthenticator private constructor(/* … */) : Authenticator {
+    public companion object {
+        @JvmStatic public fun header(scheme: String, name: HttpHeaderName, key: String): ApiKeyAuthenticator
+        @JvmStatic public fun query(scheme: String, name: String, key: String): ApiKeyAuthenticator
+        @JvmStatic public fun cookie(scheme: String, name: String, key: String): ApiKeyAuthenticator
+    }
+}
+public class HttpBasicAuthenticator(scheme: String, user: String, password: String) : Authenticator
+public class HttpBearerAuthenticator @JvmOverloads constructor(
+    scheme: String, credential: TokenCredential, refreshAhead: Duration = Duration.ofSeconds(30),
+) : Authenticator
+=== block 5
+package org.dexpace.sdk.core.http.pipeline.events
+
+public class EventDefinition<T : Any> private constructor(public val name: String, public val payloadType: Class<T>) {
+    public companion object { @JvmStatic public fun <T : Any> of(name: String, payloadType: Class<T>): EventDefinition<T> }
+}
+public interface EventSink {
+    public fun observes(definition: EventDefinition<*>): Boolean
+    public fun <T : Any> accept(definition: EventDefinition<T>, payload: T, callId: Long)
+}
+public object CoreEvents {                      // one @JvmField per payload class, named after it
+    @JvmField public val CALL_STARTED: EventDefinition<CallStarted>
+    @JvmField public val RETRY_SCHEDULED: EventDefinition<RetryScheduled>   // … CALL_FINISHED, ATTEMPT_STARTED, …
+}
+public enum class CallPhase { QUEUED, HANDLER, TRANSPORT, WAIT }   // where a cancel or deadline found the call
+// Each payload: a final class, internal constructor, the vals SD-70 lists, typed as below; sets are unmodifiable
+// copies, and every String URL or origin has passed UrlRedactor (SD-70).
+public class CallStarted internal constructor(
+    public val callId: Long, public val operationName: String?, public val method: Method, public val url: String,
+    public val side: Boolean,
+)
+public class CallFinished internal constructor(
+    public val callId: Long, public val operationName: String?, public val method: Method, public val url: String,
+    public val outcome: Outcome, public val status: Int?, public val errorType: String?, public val durationNanos: Long,
+    public val attempts: Int, public val hops: Int, public val side: Boolean,
+) { public enum class Outcome { SUCCESS, FAILURE, CANCELLED, DEADLINE_EXCEEDED } }
+public class AttemptStarted internal constructor(
+    public val callId: Long, public val attempt: Int, public val hop: Int, public val replay: Boolean, public val url: String,
+)
+public class AttemptFinished internal constructor(
+    public val callId: Long, public val attempt: Int, public val hop: Int, public val replay: Boolean,
+    public val status: Int?, public val headers: Headers, public val errorType: String?, public val timeToHeadersNanos: Long,
+)                                               // status null and headers empty when the attempt failed
+public class RetryScheduled internal constructor(
+    public val callId: Long, public val reason: String, public val delay: Duration, public val retryAfterUsed: Boolean,
+    public val nextAttempt: Int,
+)
+public class RedirectFollowed internal constructor(
+    public val callId: Long, public val from: String, public val to: String, public val status: Int,
+    public val crossOrigin: Boolean, public val removedHeaders: Set<String>,
+)
+public class AuthChallenged internal constructor(
+    public val callId: Long, public val scheme: String, public val replayed: Boolean, public val reason: String,
+)
+public class CredentialRefreshed internal constructor(public val callId: Long, public val scheme: String, public val ahead: Boolean)
+public class SecretStripped internal constructor(
+    public val callId: Long, public val headerNames: Set<String>, public val queryParameterNames: Set<String>,
+    public val targetOrigin: String,
+)
+public class DeadlineExceeded internal constructor(public val callId: Long, public val phase: CallPhase, public val elapsedNanos: Long)
+public class CallCancelled internal constructor(public val callId: Long, public val phase: CallPhase, public val elapsedNanos: Long)
+
+package org.dexpace.sdk.core.http.pipeline.plugins
+
+public class Monitor private constructor() : HttpPlugin {             // ID = "dexpace.monitor"
+    public fun <T : Any> subscribe(definition: EventDefinition<T>, handler: EventHandler<T>): Subscription
+    public companion object { public const val ID: String; @JvmStatic public fun create(): Monitor }
+}
+public fun interface EventHandler<T : Any> { public fun handle(payload: T, callId: Long) }
+public fun interface Subscription : AutoCloseable { override fun close() }
+=== block 6
+package org.dexpace.sdk.core.pagination
+
+public class Paginator<T> @JvmOverloads constructor(
+    sender: Sender, initialRequest: Request, strategy: PaginationStrategy<T>,
+    maxPages: Long = Long.MAX_VALUE, options: RequestOptions = RequestOptions.EMPTY,
+)
+public class AsyncPaginator<T> @JvmOverloads constructor(
+    sender: Sender, initialRequest: Request, strategy: PaginationStrategy<T>,
+    maxPages: Long = Long.MAX_VALUE, options: RequestOptions = RequestOptions.EMPTY, executor: Executor? = null,
+) {
+    public fun forEachAsync(consumer: Consumer<in T>): CompletableFuture<Void>
+    public fun collectAllAsync(): CompletableFuture<List<T>>
+    public fun forEachPageAsync(consumer: Consumer<in Page<T>>): CompletableFuture<Void>
+}
+=== block 7
+// sdk-async-coroutines, file facade Coroutines
+public suspend fun Sender.sendAwait(
+    request: Request, options: RequestOptions = RequestOptions.EMPTY,
+    executor: Executor = executor() ?: Dispatchers.IO.asExecutor(),
+): Response
+public fun Sender.serverSentEvents(request: Request, options: RequestOptions = RequestOptions.EMPTY): Flow<ServerSentEvent>
+
+// sdk-async-reactor, file facade ReactorAdapters
+@JvmOverloads public fun Sender.sendMono(request: Request, options: RequestOptions = RequestOptions.EMPTY, executor: Executor? = null): Mono<Response>
+@JvmOverloads public fun Sender.serverSentEvents(request: Request, options: RequestOptions = RequestOptions.EMPTY,
+    scheduler: Scheduler = Schedulers.boundedElastic()): Flux<ServerSentEvent>
+
+// sdk-async-netty, file facade NettyAdapters
+@JvmOverloads public fun Sender.sendNetty(request: Request, promiseExecutor: EventExecutor,
+    options: RequestOptions = RequestOptions.EMPTY, executor: Executor? = null): Future<Response>
+=== block 8
+@file:JvmName("ResponseExtensions")
+package org.dexpace.sdk.core.http.response
+
+@Throws(IOException::class) public fun Response.buffered(maxBytes: Long): Response
+@Throws(IOException::class) public fun Response.peek(maxBytes: Long): PeekedResponse
+public class PeekedResponse internal constructor(public val response: Response, /* … */) { public fun preview(): ByteArray }
+=== block 9
+package org.dexpace.sdk.core.http.response.exception
+
+public class DeadlineExceededException @JvmOverloads constructor(
+    message: String, cause: Throwable? = null,
+) : IOException(message, cause), Retryable {   // Java: (message) and (message, cause), as NetworkException
+    override val isRetryable: Boolean // false
+}
+=== block 10
+package org.dexpace.sdk.plugin.testing                // sdk-plugin-testing, unpublished (SD-77)
+
+public class PluginHarness : AutoCloseable {          // public no-argument constructor
+    public val transport: FakeHttpTransport           // sdk-core test fixtures (§10.1)
+    public val clock: FixedClock
+    public val scheduler: ManualScheduler             // coupled to clock (§10.1)
+    public fun pipeline(vararg plugins: HttpPlugin): HttpPipeline.Builder   // over transport, clock and scheduler
+    public fun assertEveryResponseClosedOnce()        // close-counting bodies (SD-76)
+    override fun close()
+}
+public fun interface Route {                          // one way a case starts a call; cancelling the future cancels it
+    public fun start(pipeline: HttpPipeline, request: Request, options: RequestOptions): CompletableFuture<Response>
+}
+public abstract class HttpPluginContract {
+    protected abstract fun plugin(): HttpPlugin
+    protected open fun request(): Request             // default: a GET to the scripted trust root
+    protected open fun script(harness: PluginHarness) // default: one 200 per request
+    protected open fun routes(): Map<String, Route>   // added to the kit's blocking, pool, direct, virtual-thread
+    @TestFactory public fun concurrentCallsLeaveNoCrossCallState(): List<DynamicTest>    // one DynamicTest per route
+}
+public abstract class HttpTransportContract {
+    protected val server: MockWebServer               // started before and closed after each case
+    protected abstract fun managedTransport(readTimeout: Duration?): HttpTransport       // null: the builder's default
+    protected abstract fun byoTransport(): HttpTransport                                 // over a default native client
+    protected abstract fun deliveriesOnDroppedConnection(method: Method): Int           // §10.3: OkHttp 1/1, JDK GET 2
+    @Test public fun headersHeldPastTheCallTimeoutEndInDeadlineExceeded()
+}
+=== block 11
+plugins { kotlin("jvm"); alias(libs.plugins.jmh) }
+dependencies { jmhImplementation(project(":sdk-core")); jmhRuntimeOnly(libs.slf4j.nop) }
+jmh {
+    jmhVersion.set("1.37"); failOnError.set(true); profilers.add("gc"); resultFormat.set("JSON"); fork.set(1)
+    if (providers.gradleProperty("jmhLatency").isPresent) {           // SD-6's latency run, outside check
+        warmupIterations.set(3); warmup.set("1s"); iterations.set(3); timeOnIteration.set("1s")
+    } else {                                                          // the gate's run (SD-8)
+        warmupIterations.set(1); warmup.set("200ms"); iterations.set(2); timeOnIteration.set("200ms")
+        jvmArgsAppend.addAll(listOf("-XX:-DoEscapeAnalysis", "-XX:-OptimizeStringConcat"))
+    }
+}
+tasks.named<me.champeau.jmh.JMHTask>("jmh") {
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+}
+// verifyAllocations reads build/results/jmh/results.json (SD-7)
+tasks.named("check") { dependsOn(verifyAllocations) }
+=== block 12
+package org.dexpace.sdk.core.serde                    // SD-101; the subclasses and factories are unchanged
+
+public sealed class Tristate<out T> {
+    public fun <R> fold(onAbsent: Supplier<out R>, onNull: Supplier<out R>, onPresent: Function<in T, out R>): R
+}
+public sealed class JsonField<out T> {
+    public fun <R> fold(onMissing: Supplier<out R>, onNull: Supplier<out R>, onKnown: Function<in T, out R>,
+        onRaw: Function<in RawJson, out R>): R
+}
+
+package org.dexpace.sdk.core.client                   // SD-100 (moved from util), SD-101, SD-105
+
+public class ProxyOptions private constructor(/* … */) {
+    public val type: Type
+    public val address: InetSocketAddress
+    public val nonProxyHosts: List<String>            // an unmodifiable copy
+    public val username: String?
+    public val password: String?
+    public val challengeHandler: ChallengeHandler?
+    public val bypassAllHosts: Boolean
+    public fun bypassesProxy(host: String): Boolean
+    public fun toProxySelector(): ProxySelector       // SD-105
+    public fun newBuilder(): Builder
+    public enum class Type { HTTP, SOCKS4, SOCKS5 }
+    public class Builder internal constructor() : SdkBuilder<ProxyOptions> {   // build() requires type and address
+        public fun type(value: Type): Builder
+        public fun address(value: InetSocketAddress): Builder
+        public fun nonProxyHosts(value: List<String>): Builder
+        public fun username(value: String?): Builder
+        public fun password(value: String?): Builder
+        public fun challengeHandler(value: ChallengeHandler?): Builder
+        public fun bypassAllHosts(value: Boolean): Builder
+        override fun build(): ProxyOptions
+    }
+    public companion object {
+        @JvmStatic public fun builder(): Builder
+        @JvmStatic public fun fromConfiguration(config: Configuration): ProxyOptions?
+        @JvmStatic public fun fromEnvironment(): ProxyOptions?   // reads Configuration.builder().build() (SD-98)
+    }
+}
+
+package org.dexpace.sdk.core.instrumentation          // SD-101: the three KClass constructors go
+
+public class ClientLogger private constructor(/* … */) {
+    @JvmOverloads public constructor(name: String, globalContext: Map<String, Any?> = emptyMap(),
+        mdcKeys: Set<String>? = DEFAULT_MDC_KEYS)
+    @JvmOverloads public constructor(klass: Class<*>, globalContext: Map<String, Any?> = emptyMap(),
+        mdcKeys: Set<String>? = DEFAULT_MDC_KEYS)
+}
+
+package org.dexpace.sdk.core.auth                     // SD-101: final classes, equals/hashCode (Objects.hash)/toString
+
+public class BearerToken(public val token: String, public val expiresAt: Instant?)        // toString: token=***
+public class AuthenticateChallenge(public val scheme: String, public val parameters: Map<String, String>)
+public class AuthorizationHeader(public val name: String, public val value: String)       // toString redacts value
+
+package org.dexpace.sdk.core.pagination
+
+public class CursorResult<out T>(public val items: List<T>, public val nextCursor: String?)
+
+package org.dexpace.sdk.core.http.sse                 // file facade ServerSentEvents
+
+@JvmSynthetic public fun BufferedSource.readServerSentEvents(): Sequence<ServerSentEvent>  // dump line kept, synthetic
+public fun BufferedSource.readServerSentEventsAsIterable(): Iterable<ServerSentEvent>
+
+package org.dexpace.sdk.core.instrumentation          // SD-102, SD-75
+
+public interface Span {
+    public val isRecording: Boolean
+    public val traceId: String                        // 32 lower-case hex digits; all zeros on NoopSpan
+    public val spanId: String                         // 16 lower-case hex digits; all zeros on NoopSpan
+    public fun setAttribute(key: String, value: Any): Span
+    public fun setError(errorType: String): Span
+    public fun makeCurrent(): TracingScope
+    public fun end()
+    public fun end(throwable: Throwable)
+    public companion object { @JvmField public val NOOP: Span }
+}
+public interface Tracer {
+    public fun startSpan(name: String, attributes: Map<String, Any>): Span
+    public fun startSpan(name: String): Span          // default: startSpan(name, emptyMap())
+}
+
+package org.dexpace.sdk.instrumentation.otel          // sdk-instrumentation-otel (SD-102)
+
+public object OpenTelemetryTracing {
+    @JvmStatic public fun tracer(tracer: io.opentelemetry.api.trace.Tracer): org.dexpace.sdk.core.instrumentation.Tracer
+}

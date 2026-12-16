@@ -1,0 +1,399 @@
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+> Task :build-logic:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :build-logic:generateExternalPluginSpecBuilders UP-TO-DATE
+> Task :build-logic:extractPrecompiledScriptPluginPlugins UP-TO-DATE
+> Task :build-logic:compilePluginsBlocks UP-TO-DATE
+> Task :build-logic:generatePrecompiledScriptPluginAccessors UP-TO-DATE
+> Task :build-logic:generateScriptPluginAdapters UP-TO-DATE
+> Task :build-logic:compileKotlin UP-TO-DATE
+> Task :build-logic:compileJava NO-SOURCE
+> Task :build-logic:pluginDescriptors UP-TO-DATE
+> Task :build-logic:processResources UP-TO-DATE
+> Task :build-logic:classes UP-TO-DATE
+> Task :build-logic:jar UP-TO-DATE
+> Task :sdk-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-async-coroutines:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :assemble UP-TO-DATE
+> Task :sdk-async-netty:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-async-netty:processResources NO-SOURCE
+> Task :sdk-async-coroutines:processResources NO-SOURCE
+> Task :detekt NO-SOURCE
+> Task :koverGenerateArtifact UP-TO-DATE
+> Task :sdk-async-reactor:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-async-reactor:processResources NO-SOURCE
+> Task :sdk-async-reactor:sourcesJar UP-TO-DATE
+> Task :sdk-io-okio3:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-async-netty:sourcesJar UP-TO-DATE
+> Task :sdk-io-okio3:processResources UP-TO-DATE
+> Task :sdk-async-coroutines:sourcesJar UP-TO-DATE
+> Task :sdk-async-netty:koverFindJar UP-TO-DATE
+> Task :sdk-async-coroutines:koverFindJar UP-TO-DATE
+> Task :sdk-async-coroutines:processTestResources NO-SOURCE
+> Task :sdk-async-netty:processTestResources NO-SOURCE
+> Task :sdk-async-virtualthreads:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-io-okio3:sourcesJar UP-TO-DATE
+> Task :sdk-io-okio3:koverFindJar UP-TO-DATE
+> Task :sdk-io-okio3:processTestResources NO-SOURCE
+> Task :sdk-serde-jackson:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-serde-jackson:processResources UP-TO-DATE
+> Task :sdk-serde-jackson:sourcesJar UP-TO-DATE
+> Task :sdk-serde-jackson:koverFindJar UP-TO-DATE
+> Task :sdk-serde-jackson:processTestResources NO-SOURCE
+> Task :sdk-transport-jdkhttp:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-transport-jdkhttp:processResources UP-TO-DATE
+> Task :sdk-transport-jdkhttp:sourcesJar UP-TO-DATE
+> Task :sdk-transport-jdkhttp:koverFindJar UP-TO-DATE
+> Task :sdk-transport-jdkhttp:processTestResources NO-SOURCE
+> Task :sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-transport-okhttp:processResources UP-TO-DATE
+> Task :sdk-transport-okhttp:sourcesJar UP-TO-DATE
+> Task :sdk-transport-okhttp:koverFindJar UP-TO-DATE
+> Task :sdk-transport-okhttp:processTestResources NO-SOURCE
+> Task :sdk-async-virtualthreads:processResources NO-SOURCE
+> Task :sdk-async-reactor:koverFindJar UP-TO-DATE
+> Task :sdk-async-reactor:processTestResources NO-SOURCE
+> Task :sdk-async-virtualthreads:sourcesJar UP-TO-DATE
+> Task :sdk-async-virtualthreads:koverFindJar UP-TO-DATE
+> Task :sdk-async-virtualthreads:processTestResources NO-SOURCE
+> Task :loadKtlintReporters UP-TO-DATE
+> Task :runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-async-coroutines:detekt UP-TO-DATE
+> Task :ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-async-netty:detekt UP-TO-DATE
+> Task :sdk-async-reactor:detekt UP-TO-DATE
+> Task :sdk-core:compileKotlin UP-TO-DATE
+> Task :sdk-async-coroutines:loadKtlintReporters UP-TO-DATE
+> Task :sdk-async-netty:loadKtlintReporters UP-TO-DATE
+> Task :sdk-core:compileJava NO-SOURCE
+> Task :sdk-async-reactor:loadKtlintReporters UP-TO-DATE
+> Task :sdk-async-coroutines:runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-core:processResources UP-TO-DATE
+> Task :sdk-core:classes UP-TO-DATE
+> Task :sdk-async-netty:runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-async-reactor:runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-core:jar UP-TO-DATE
+> Task :sdk-async-coroutines:ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-async-netty:ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-async-reactor:ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-async-reactor:compileKotlin UP-TO-DATE
+> Task :sdk-async-reactor:compileJava NO-SOURCE
+> Task :sdk-async-reactor:classes UP-TO-DATE
+> Task :sdk-async-reactor:jar UP-TO-DATE
+> Task :sdk-async-reactor:javadoc NO-SOURCE
+> Task :sdk-async-reactor:javadocJar UP-TO-DATE
+> Task :sdk-async-coroutines:compileKotlin UP-TO-DATE
+> Task :sdk-async-netty:compileKotlin UP-TO-DATE
+> Task :sdk-async-coroutines:compileJava NO-SOURCE
+> Task :sdk-async-netty:compileJava NO-SOURCE
+> Task :sdk-async-coroutines:classes UP-TO-DATE
+> Task :sdk-async-netty:classes UP-TO-DATE
+> Task :sdk-io-okio3:compileKotlin UP-TO-DATE
+> Task :sdk-io-okio3:compileJava NO-SOURCE
+> Task :sdk-io-okio3:classes UP-TO-DATE
+> Task :sdk-async-coroutines:jar UP-TO-DATE
+> Task :sdk-async-coroutines:javadoc NO-SOURCE
+> Task :sdk-async-netty:jar UP-TO-DATE
+> Task :sdk-io-okio3:jar UP-TO-DATE
+> Task :sdk-async-coroutines:javadocJar UP-TO-DATE
+> Task :sdk-async-netty:javadoc NO-SOURCE
+> Task :sdk-async-virtualthreads:compileKotlin UP-TO-DATE
+> Task :sdk-async-virtualthreads:compileJava NO-SOURCE
+> Task :sdk-async-virtualthreads:classes UP-TO-DATE
+> Task :sdk-async-netty:javadocJar UP-TO-DATE
+> Task :sdk-async-virtualthreads:jar UP-TO-DATE
+> Task :sdk-async-virtualthreads:javadoc NO-SOURCE
+> Task :sdk-async-virtualthreads:javadocJar UP-TO-DATE
+> Task :sdk-async-coroutines:compileTestKotlin UP-TO-DATE
+> Task :sdk-async-coroutines:compileTestJava NO-SOURCE
+> Task :sdk-async-coroutines:testClasses UP-TO-DATE
+> Task :sdk-async-reactor:compileTestKotlin UP-TO-DATE
+> Task :sdk-async-reactor:compileTestJava NO-SOURCE
+> Task :sdk-async-reactor:testClasses UP-TO-DATE
+> Task :sdk-async-netty:compileTestKotlin UP-TO-DATE
+> Task :sdk-async-netty:compileTestJava NO-SOURCE
+> Task :sdk-async-netty:testClasses UP-TO-DATE
+> Task :sdk-async-coroutines:test UP-TO-DATE
+> Task :sdk-async-reactor:test UP-TO-DATE
+> Task :sdk-async-netty:test UP-TO-DATE
+> Task :sdk-async-coroutines:koverGenerateArtifactJvm UP-TO-DATE
+> Task :sdk-async-netty:koverGenerateArtifactJvm UP-TO-DATE
+> Task :sdk-async-coroutines:koverGenerateArtifact UP-TO-DATE
+> Task :sdk-async-netty:koverGenerateArtifact UP-TO-DATE
+> Task :sdk-async-reactor:koverGenerateArtifactJvm UP-TO-DATE
+> Task :sdk-async-reactor:koverGenerateArtifact UP-TO-DATE
+> Task :sdk-io-okio3:javadoc NO-SOURCE
+> Task :sdk-io-okio3:javadocJar UP-TO-DATE
+> Task :sdk-core:compileTestFixturesKotlin UP-TO-DATE
+> Task :sdk-core:compileTestFixturesJava NO-SOURCE
+> Task :sdk-core:javadoc NO-SOURCE
+> Task :sdk-transport-jdkhttp:compileKotlin UP-TO-DATE
+> Task :sdk-core:javadocJar UP-TO-DATE
+> Task :sdk-core:sourcesJar UP-TO-DATE
+> Task :sdk-core:processTestFixturesResources NO-SOURCE
+> Task :sdk-core:testFixturesClasses UP-TO-DATE
+> Task :sdk-serde-jackson:compileKotlin UP-TO-DATE
+> Task :sdk-serde-jackson:compileJava NO-SOURCE
+> Task :sdk-serde-jackson:classes UP-TO-DATE
+> Task :sdk-serde-jackson:jar UP-TO-DATE
+> Task :sdk-core:testFixturesJar UP-TO-DATE
+> Task :sdk-serde-jackson:javadoc NO-SOURCE
+> Task :sdk-serde-jackson:javadocJar UP-TO-DATE
+> Task :sdk-io-okio3:compileTestKotlin UP-TO-DATE
+> Task :sdk-io-okio3:compileTestJava NO-SOURCE
+> Task :sdk-io-okio3:testClasses UP-TO-DATE
+> Task :sdk-io-okio3:test UP-TO-DATE
+> Task :sdk-io-okio3:koverGenerateArtifactJvm UP-TO-DATE
+> Task :sdk-io-okio3:koverGenerateArtifact UP-TO-DATE
+> Task :sdk-transport-jdkhttp:compileJava NO-SOURCE
+> Task :sdk-transport-jdkhttp:classes UP-TO-DATE
+> Task :sdk-transport-jdkhttp:jar UP-TO-DATE
+> Task :sdk-transport-jdkhttp:javadoc NO-SOURCE
+> Task :sdk-transport-jdkhttp:javadocJar UP-TO-DATE
+> Task :sdk-transport-jdkhttp:compileTestKotlin UP-TO-DATE
+> Task :sdk-transport-jdkhttp:compileTestJava NO-SOURCE
+> Task :sdk-transport-jdkhttp:testClasses UP-TO-DATE
+> Task :sdk-serde-jackson:compileTestKotlin UP-TO-DATE
+> Task :sdk-core:compileTestKotlin UP-TO-DATE
+> Task :sdk-serde-jackson:compileTestJava UP-TO-DATE
+> Task :sdk-serde-jackson:testClasses UP-TO-DATE
+> Task :sdk-core:compileTestJava UP-TO-DATE
+> Task :sdk-transport-jdkhttp:test UP-TO-DATE
+> Task :sdk-core:koverFindJar UP-TO-DATE
+> Task :sdk-transport-jdkhttp:koverGenerateArtifactJvm UP-TO-DATE
+> Task :sdk-transport-jdkhttp:koverGenerateArtifact UP-TO-DATE
+> Task :sdk-core:processTestResources NO-SOURCE
+> Task :sdk-core:testClasses UP-TO-DATE
+> Task :sdk-serde-jackson:test UP-TO-DATE
+> Task :sdk-serde-jackson:koverGenerateArtifactJvm UP-TO-DATE
+> Task :sdk-serde-jackson:koverGenerateArtifact UP-TO-DATE
+> Task :sdk-async-coroutines:assemble UP-TO-DATE
+> Task :sdk-async-coroutines:apiBuild UP-TO-DATE
+> Task :sdk-async-coroutines:apiCheck
+> Task :sdk-async-coroutines:koverXmlReport UP-TO-DATE
+> Task :sdk-transport-okhttp:compileKotlin UP-TO-DATE
+> Task :sdk-async-coroutines:koverCachedVerify UP-TO-DATE
+> Task :sdk-async-coroutines:koverVerify
+> Task :sdk-transport-okhttp:compileJava NO-SOURCE
+> Task :sdk-transport-okhttp:classes UP-TO-DATE
+> Task :sdk-async-coroutines:runKtlintCheckOverMainSourceSet UP-TO-DATE
+> Task :sdk-transport-okhttp:jar UP-TO-DATE
+> Task :sdk-async-coroutines:ktlintMainSourceSetCheck UP-TO-DATE
+> Task :sdk-async-coroutines:runKtlintCheckOverTestSourceSet UP-TO-DATE
+> Task :sdk-transport-okhttp:javadoc NO-SOURCE
+> Task :sdk-transport-okhttp:javadocJar UP-TO-DATE
+> Task :sdk-async-coroutines:ktlintTestSourceSetCheck UP-TO-DATE
+> Task :sdk-async-coroutines:check
+> Task :sdk-async-coroutines:build
+> Task :sdk-async-netty:assemble UP-TO-DATE
+> Task :sdk-core:test UP-TO-DATE
+> Task :sdk-core:koverGenerateArtifactJvm UP-TO-DATE
+> Task :sdk-async-netty:apiBuild UP-TO-DATE
+> Task :sdk-async-netty:apiCheck
+> Task :sdk-core:koverGenerateArtifact UP-TO-DATE
+> Task :sdk-async-reactor:assemble UP-TO-DATE
+> Task :sdk-async-reactor:apiBuild UP-TO-DATE
+> Task :sdk-async-reactor:apiCheck
+> Task :sdk-async-netty:koverXmlReport UP-TO-DATE
+> Task :sdk-async-reactor:koverXmlReport UP-TO-DATE
+> Task :sdk-async-netty:koverCachedVerify UP-TO-DATE
+> Task :sdk-async-reactor:koverCachedVerify UP-TO-DATE
+> Task :sdk-async-netty:koverVerify
+> Task :sdk-async-reactor:koverVerify
+> Task :sdk-async-reactor:runKtlintCheckOverMainSourceSet UP-TO-DATE
+> Task :sdk-async-netty:runKtlintCheckOverMainSourceSet UP-TO-DATE
+> Task :sdk-async-netty:ktlintMainSourceSetCheck UP-TO-DATE
+> Task :sdk-async-reactor:ktlintMainSourceSetCheck UP-TO-DATE
+> Task :sdk-transport-okhttp:compileTestKotlin UP-TO-DATE
+> Task :sdk-async-netty:runKtlintCheckOverTestSourceSet UP-TO-DATE
+> Task :sdk-transport-okhttp:compileTestJava NO-SOURCE
+> Task :sdk-transport-okhttp:testClasses UP-TO-DATE
+> Task :sdk-async-reactor:runKtlintCheckOverTestSourceSet UP-TO-DATE
+> Task :sdk-async-reactor:ktlintTestSourceSetCheck UP-TO-DATE
+> Task :sdk-async-reactor:check
+> Task :sdk-async-reactor:build
+> Task :sdk-async-virtualthreads:assemble UP-TO-DATE
+> Task :sdk-async-netty:ktlintTestSourceSetCheck UP-TO-DATE
+> Task :sdk-async-netty:check
+> Task :sdk-async-netty:build
+> Task :sdk-core:assemble UP-TO-DATE
+> Task :sdk-async-virtualthreads:apiBuild UP-TO-DATE
+> Task :sdk-async-virtualthreads:apiCheck
+> Task :sdk-async-virtualthreads:detekt SKIPPED
+> Task :sdk-core:apiBuild UP-TO-DATE
+> Task :sdk-transport-okhttp:test UP-TO-DATE
+> Task :sdk-transport-okhttp:koverGenerateArtifactJvm UP-TO-DATE
+> Task :sdk-core:apiCheck
+> Task :sdk-transport-okhttp:koverGenerateArtifact UP-TO-DATE
+> Task :sdk-example:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-core:detekt UP-TO-DATE
+> Task :sdk-async-virtualthreads:loadKtlintReporters UP-TO-DATE
+> Task :sdk-core:koverXmlReport UP-TO-DATE
+> Task :sdk-core:koverCachedVerify UP-TO-DATE
+> Task :sdk-async-virtualthreads:runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-core:koverVerify
+> Task :sdk-async-virtualthreads:ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-core:loadKtlintReporters UP-TO-DATE
+> Task :sdk-async-virtualthreads:runKtlintCheckOverMainSourceSet UP-TO-DATE
+> Task :sdk-async-virtualthreads:ktlintMainSourceSetCheck UP-TO-DATE
+> Task :sdk-core:runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-async-virtualthreads:runKtlintCheckOverTestSourceSet UP-TO-DATE
+> Task :sdk-core:ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-core:runKtlintCheckOverMainSourceSet UP-TO-DATE
+> Task :sdk-async-virtualthreads:ktlintTestSourceSetCheck UP-TO-DATE
+> Task :sdk-io-okio3:assemble UP-TO-DATE
+> Task :sdk-core:ktlintMainSourceSetCheck UP-TO-DATE
+> Task :sdk-io-okio3:apiBuild UP-TO-DATE
+> Task :sdk-io-okio3:apiCheck
+> Task :sdk-core:runKtlintCheckOverTestFixturesSourceSet UP-TO-DATE
+> Task :sdk-core:ktlintTestFixturesSourceSetCheck UP-TO-DATE
+> Task :sdk-example:compileKotlin UP-TO-DATE
+> Task :sdk-io-okio3:detekt UP-TO-DATE
+> Task :sdk-core:runKtlintCheckOverTestSourceSet UP-TO-DATE
+> Task :sdk-example:compileJava NO-SOURCE
+> Task :sdk-core:ktlintTestSourceSetCheck UP-TO-DATE
+> Task :sdk-example:processResources NO-SOURCE
+> Task :sdk-io-okio3:koverXmlReport UP-TO-DATE
+> Task :sdk-example:classes UP-TO-DATE
+> Task :sdk-core:check
+> Task :sdk-core:build
+> Task :sdk-serde-jackson:assemble UP-TO-DATE
+> Task :sdk-example:jar UP-TO-DATE
+> Task :sdk-io-okio3:koverCachedVerify UP-TO-DATE
+> Task :sdk-serde-jackson:apiBuild UP-TO-DATE
+> Task :sdk-serde-jackson:apiCheck
+> Task :sdk-io-okio3:koverVerify
+> Task :sdk-example:startScripts UP-TO-DATE
+> Task :sdk-example:distTar UP-TO-DATE
+> Task :sdk-io-okio3:loadKtlintReporters UP-TO-DATE
+> Task :sdk-serde-jackson:detekt UP-TO-DATE
+> Task :sdk-example:distZip UP-TO-DATE
+> Task :sdk-example:javadoc NO-SOURCE
+> Task :sdk-example:javadocJar UP-TO-DATE
+> Task :sdk-io-okio3:runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-serde-jackson:koverXmlReport UP-TO-DATE
+> Task :sdk-example:sourcesJar UP-TO-DATE
+> Task :sdk-example:assemble UP-TO-DATE
+> Task :sdk-io-okio3:ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-serde-jackson:koverCachedVerify UP-TO-DATE
+> Task :sdk-io-okio3:runKtlintCheckOverMainSourceSet UP-TO-DATE
+> Task :sdk-serde-jackson:koverVerify
+> Task :sdk-io-okio3:ktlintMainSourceSetCheck UP-TO-DATE
+> Task :sdk-example:detekt UP-TO-DATE
+> Task :sdk-io-okio3:runKtlintCheckOverTestSourceSet UP-TO-DATE
+> Task :sdk-io-okio3:ktlintTestSourceSetCheck UP-TO-DATE
+> Task :sdk-io-okio3:check
+> Task :sdk-io-okio3:build
+> Task :sdk-shrink-test:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-serde-jackson:loadKtlintReporters UP-TO-DATE
+> Task :sdk-example:loadKtlintReporters UP-TO-DATE
+> Task :sdk-example:runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-serde-jackson:runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-serde-jackson:ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-example:ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-serde-jackson:runKtlintCheckOverMainSourceSet UP-TO-DATE
+> Task :sdk-example:runKtlintCheckOverMainSourceSet UP-TO-DATE
+> Task :sdk-serde-jackson:ktlintMainSourceSetCheck UP-TO-DATE
+> Task :sdk-example:ktlintMainSourceSetCheck UP-TO-DATE
+> Task :sdk-serde-jackson:runKtlintCheckOverTestSourceSet UP-TO-DATE
+> Task :sdk-example:runKtlintCheckOverTestSourceSet UP-TO-DATE
+> Task :sdk-serde-jackson:ktlintTestSourceSetCheck UP-TO-DATE
+> Task :sdk-serde-jackson:check
+> Task :sdk-serde-jackson:build
+> Task :sdk-transport-jdkhttp:assemble UP-TO-DATE
+> Task :sdk-transport-jdkhttp:apiBuild UP-TO-DATE
+> Task :sdk-transport-jdkhttp:apiCheck
+> Task :sdk-transport-jdkhttp:detekt SKIPPED
+> Task :sdk-example:ktlintTestSourceSetCheck UP-TO-DATE
+> Task :sdk-transport-jdkhttp:koverXmlReport UP-TO-DATE
+> Task :sdk-transport-jdkhttp:koverCachedVerify UP-TO-DATE
+> Task :sdk-shrink-test:compileKotlin UP-TO-DATE
+> Task :sdk-transport-jdkhttp:koverVerify
+> Task :sdk-shrink-test:compileJava NO-SOURCE
+> Task :sdk-shrink-test:processResources NO-SOURCE
+> Task :sdk-shrink-test:classes UP-TO-DATE
+> Task :sdk-shrink-test:jar UP-TO-DATE
+> Task :sdk-transport-jdkhttp:loadKtlintReporters UP-TO-DATE
+> Task :sdk-shrink-test:javadoc NO-SOURCE
+> Task :sdk-transport-jdkhttp:runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-shrink-test:javadocJar UP-TO-DATE
+> Task :sdk-shrink-test:sourcesJar UP-TO-DATE
+> Task :sdk-shrink-test:assemble UP-TO-DATE
+> Task :sdk-shrink-test:detekt SKIPPED
+> Task :sdk-example:compileTestKotlin UP-TO-DATE
+> Task :sdk-transport-jdkhttp:ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-transport-jdkhttp:runKtlintCheckOverMainSourceSet UP-TO-DATE
+> Task :sdk-example:compileTestJava NO-SOURCE
+> Task :sdk-transport-jdkhttp:ktlintMainSourceSetCheck UP-TO-DATE
+> Task :sdk-example:processTestResources NO-SOURCE
+> Task :sdk-example:testClasses UP-TO-DATE
+> Task :sdk-shrink-test:loadKtlintReporters UP-TO-DATE
+> Task :sdk-transport-jdkhttp:runKtlintCheckOverTestSourceSet UP-TO-DATE
+> Task :sdk-shrink-test:runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-transport-jdkhttp:ktlintTestSourceSetCheck UP-TO-DATE
+> Task :sdk-transport-jdkhttp:check
+> Task :sdk-transport-jdkhttp:build
+> Task :sdk-transport-okhttp:assemble UP-TO-DATE
+> Task :sdk-shrink-test:ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-example:test UP-TO-DATE
+> Task :sdk-example:check UP-TO-DATE
+> Task :sdk-example:build UP-TO-DATE
+> Task :sdk-transport-okhttp:apiBuild UP-TO-DATE
+> Task :sdk-transport-okhttp:apiCheck
+> Task :sdk-shrink-test:runKtlintCheckOverMainSourceSet UP-TO-DATE
+> Task :sdk-shrink-test:ktlintMainSourceSetCheck UP-TO-DATE
+> Task :sdk-shrink-test:runKtlintCheckOverTestSourceSet NO-SOURCE
+> Task :sdk-shrink-test:ktlintTestSourceSetCheck SKIPPED
+> Task :sdk-shrink-test:compileTestKotlin NO-SOURCE
+> Task :sdk-shrink-test:compileTestJava NO-SOURCE
+> Task :sdk-transport-okhttp:detekt UP-TO-DATE
+> Task :sdk-shrink-test:processTestResources NO-SOURCE
+> Task :sdk-shrink-test:testClasses UP-TO-DATE
+> Task :sdk-shrink-test:test NO-SOURCE
+> Task :sdk-shrink-test:check
+> Task :sdk-shrink-test:build
+> Task :sdk-transport-okhttp:koverXmlReport UP-TO-DATE
+> Task :sdk-transport-okhttp:koverCachedVerify UP-TO-DATE
+> Task :sdk-transport-okhttp:koverVerify
+> Task :sdk-transport-okhttp:loadKtlintReporters UP-TO-DATE
+> Task :sdk-transport-okhttp:runKtlintCheckOverKotlinScripts UP-TO-DATE
+> Task :sdk-transport-okhttp:ktlintKotlinScriptCheck UP-TO-DATE
+> Task :sdk-transport-okhttp:runKtlintCheckOverMainSourceSet UP-TO-DATE
+> Task :sdk-transport-okhttp:ktlintMainSourceSetCheck UP-TO-DATE
+> Task :sdk-transport-okhttp:runKtlintCheckOverTestSourceSet UP-TO-DATE
+> Task :sdk-transport-okhttp:ktlintTestSourceSetCheck UP-TO-DATE
+> Task :sdk-transport-okhttp:check
+> Task :sdk-transport-okhttp:build
+> Task :sdk-async-virtualthreads:compileTestKotlin
+> Task :sdk-async-virtualthreads:compileTestJava NO-SOURCE
+> Task :sdk-async-virtualthreads:testClasses UP-TO-DATE
+
+> Task :sdk-async-virtualthreads:test
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+
+> Task :sdk-async-virtualthreads:koverGenerateArtifactJvm
+> Task :sdk-async-virtualthreads:koverGenerateArtifact
+> Task :sdk-async-virtualthreads:koverXmlReport
+> Task :sdk-async-virtualthreads:koverCachedVerify
+> Task :sdk-async-virtualthreads:koverVerify
+> Task :sdk-async-virtualthreads:check
+> Task :sdk-async-virtualthreads:build
+> Task :koverXmlReport
+> Task :koverCachedVerify
+> Task :koverVerify
+> Task :check
+> Task :build
+
+[Incubating] Problems report is available at: file:///tmp/claude-0/s/270675820248/scratchpad/probes/contract-api-r2/b4/nocompat/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.5.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 5s
+249 actionable tasks: 27 executed, 222 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html
+build exit 0

@@ -1,0 +1,3 @@
+toNanos: java.lang.ArithmeticException: long overflow
+106752 d: java.lang.ArithmeticException: long overflow
+106751 d: 9223286400000000000

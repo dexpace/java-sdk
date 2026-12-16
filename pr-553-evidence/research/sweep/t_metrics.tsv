@@ -1,0 +1,12 @@
+545	open	Pipeline redesign P5: move metrics out of the core into event subscribers	enhancement,sdk-core,pipeline-redesign
+537	open	Pipeline redesign P2: built-in Logging plugin (logs and spans, no metrics)	enhancement,sdk-core,pipeline-redesign
+312	open	Instrumentation post-processing failures leak the span and the live response; sync double-records metrics	bug,sdk-core,severity: low,sweep-2026-12
+366	open	Replace the Java static-helper companions on Tracer, LongCounter and DoubleHistogram with interface overloads	sdk-core,tech-debt,sweep-2026-12
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+499	open	CLAUDE.md: list the spec, codegen and release docs and the current serde types; add the docs to the README table	documentation
+333	open	Add missing instrumentation tests (HeaderValueRedactor, multi-@ userinfo, throwing tracer/meter, async cancel)	sdk-core,tests,sweep-2026-12
+263	open	http.client.request.duration is recorded in ms, but the OpenTelemetry convention for that name is seconds	bug,sdk-core,severity: medium,sweep-2026-12
+552	open	Tracking: refactoring existing code on main for the pipeline plugins redesign	tech-debt,pipeline-redesign
+213	open	Add sdk-instrumentation-otel: wire the observability seams to an OpenTelemetry backend	enhancement
+217	open	Add a byte-transfer progress primitive for uploads and downloads	enhancement,sdk-core
+26	closed	Extract a shared instrumentation emitter from the sync and async steps	sdk-core,tech-debt

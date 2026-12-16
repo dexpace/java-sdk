@@ -1,0 +1,61 @@
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+> Task :core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core:compileKotlin UP-TO-DATE
+> Task :core:compileJava NO-SOURCE
+> Task :core:apiBuild UP-TO-DATE
+> Task :core:apiDump
+> Task :core:processResources NO-SOURCE
+> Task :core:classes UP-TO-DATE
+> Task :core:jar UP-TO-DATE
+> Task :coroutines:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :coroutines:compileKotlin UP-TO-DATE
+> Task :coroutines:compileJava NO-SOURCE
+> Task :coroutines:processResources NO-SOURCE
+> Task :coroutines:classes UP-TO-DATE
+> Task :coroutines:jar UP-TO-DATE
+> Task :fixtures:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :fixtures:compileKotlin UP-TO-DATE
+> Task :fixtures:compileJava NO-SOURCE
+> Task :fixtures:processResources NO-SOURCE
+> Task :fixtures:classes UP-TO-DATE
+> Task :fixtures:jar UP-TO-DATE
+> Task :kit:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :kit:compileKotlin UP-TO-DATE
+> Task :kit:compileJava NO-SOURCE
+> Task :kit:processResources NO-SOURCE
+> Task :kit:classes UP-TO-DATE
+> Task :kit:jar UP-TO-DATE
+> Task :netty:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :netty:compileKotlin UP-TO-DATE
+> Task :netty:compileJava NO-SOURCE
+> Task :netty:processResources NO-SOURCE
+> Task :netty:classes UP-TO-DATE
+> Task :netty:jar UP-TO-DATE
+> Task :otel:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :otel:compileKotlin UP-TO-DATE
+> Task :otel:compileJava NO-SOURCE
+> Task :otel:processResources NO-SOURCE
+> Task :otel:classes UP-TO-DATE
+> Task :otel:jar UP-TO-DATE
+> Task :reactor:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :reactor:compileKotlin UP-TO-DATE
+> Task :reactor:compileJava NO-SOURCE
+> Task :reactor:processResources NO-SOURCE
+> Task :reactor:classes UP-TO-DATE
+> Task :reactor:jar UP-TO-DATE
+
+> Task :javause:compileJava
+/tmp/claude-0/s/270675820248/scratchpad/probes/contract-api-r2/javause/src/main/java/jprobe/JavaUse.java:87: warning: [try] auto-closeable resource s is never referenced in body of corresponding try statement
+        try (Subscription s = monitor.subscribe(CoreEvents.RETRY_SCHEDULED, (payload, callId) -> payload.getDelay())) { }
+                          ^
+/tmp/claude-0/s/270675820248/scratchpad/probes/contract-api-r2/javause/src/main/java/jprobe/JavaUse2.java:76: warning: [try] auto-closeable resource scope is never referenced in body of corresponding try statement
+        try (ContextScope scope = prop.capture().restore()) { }
+                          ^
+2 warnings
+
+[Incubating] Problems report is available at: file:///tmp/claude-0/s/270675820248/scratchpad/probes/contract-api-r2/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 1s
+17 actionable tasks: 2 executed, 15 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html

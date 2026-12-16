@@ -1,0 +1,18 @@
+**CI time (estimate).** The `Build` step took 55–192 s on the eight green `main` runs up to `a204323`
+(`gh api 'repos/dexpace/java-sdk/actions/runs?branch=main&status=success&per_page=8' --jq '.workflow_runs[].id'` on
+2026-12-16, each read by §3.2's command; design §6.17 quotes 71–280 s over another four). The build adds, on every
+CI run whose inputs changed: the gate's JMH run, about 14 s for SD-5's scenarios (§6.17), which no cache skips; the
+three 100,000-race rows of design §6.2, about 9 s each by §B.12's model on JDK 21, run once in `sdk-core`'s `test`
+and once in its `testOnJdk21`, one task after the other, so about 55 s on that module's path, uninstrumented.
+Kover's agent runs in both: 100,000 barrier-aligned races of two threads over a compare-and-set in `sdk-core`'s main
+code took 2.3–2.7 s in its `test` task and 0.63–0.66 s with Kover's instrumentation disabled for it (JDK 8u514, 4
+cores, load average 5–6, `a204323` with the probe added), so the three rows take about 190–235 s if they slow alike.
+Then, on the same path, `interleavingTest`, held under 60 s (§2.4); the transport contract's real-clock rows (§10.3,
+§10.8), whose holds and timeouts sum to about 16 s a run, run three times (OkHttp on JDK 8, the JDK transport on 11
+and on 21, the last two in series); three `testOnJdk21` JVMs, the no-SLF4J task and the URL corpus, which only
+parses. With `org.gradle.parallel=true` (`gradle.properties`) modules run side by side, but one module's tasks one
+after another, so the step grows by about the longest module path, `sdk-core`'s: about two minutes uninstrumented,
+four to five at the probe's Kover factor, which puts the slowest base run (192 s) near §4's 480 s trigger from S4 on.
+These are summed from the design's delays, §B.12's model and two-thread probes, not measured on the engine. Each
+slice's gate cell records the measured seconds (§3.2), and §4's second stop rule holds its 480 s trigger against
+those, not this estimate.

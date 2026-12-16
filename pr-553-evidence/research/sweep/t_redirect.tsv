@@ -1,0 +1,42 @@
+534	open	Pipeline redesign P2: built-in Redirect plugin	enhancement,sdk-core,pipeline-redesign
+282	open	A throwing redirect predicate leaks the 3xx response	bug,sdk-core,severity: low,sweep-2026-12
+245	open	Redirects to non-HTTP schemes (ftp:, file:, jar:) are followed	bug,sdk-core,security,severity: medium,sweep-2026-12
+495	open	docs/codegen: fix the SERDE-27, redirect, PIPE-citation and overload claims in the service-layer docs	documentation,codegen
+228	open	Cross-origin redirect forwards a custom-header KeyCredential (e.g. X-Api-Key) to the foreign host	bug,sdk-core,security,severity: critical,sweep-2026-12
+331	open	Add missing tests for the stage HTTP pipeline (key credential on cross-origin redirect, async cancel, 303, ftp:/file:)	sdk-core,tests,sweep-2026-12
+471	open	Decision: async execution strategy (keep native async with shared policy, or go sync-first)	sdk-core,Spike,design,sweep-2026-12
+531	open	Pipeline redesign P1: runtime-owned slots and response-ownership rules	enhancement,sdk-core,design,pipeline-redesign
+446	open	Turn the five pillar stages into typed builder settings and cut Stage down to positions that differ	enhancement,sdk-core,design,sweep-2026-12
+219	open	Strip the internal cross-origin redirect marker at the terminal dispatch boundary so it never reaches the wire	bug,sdk-core
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+218	open	Add an opt-in AsyncRedirectStep for sync/async redirect parity	enhancement,sdk-core
+547	open	Pipeline redesign P6: publish sdk-plugin-testing (HttpPluginContract, PluginHarness)	enhancement,build,tests,pipeline-redesign
+543	open	Pipeline redesign P5: core events (EventDefinition, emission points, event sink)	enhancement,sdk-core,design,pipeline-redesign
+537	open	Pipeline redesign P2: built-in Logging plugin (logs and spans, no metrics)	enhancement,sdk-core,pipeline-redesign
+444	open	Replace the four context types and the global ContextStore with one per-call Call and typed attributes	enhancement,sdk-core,design,sweep-2026-12
+532	open	Pipeline redesign P1: trusted origins and the pre-send secret check	enhancement,sdk-core,security,design,pipeline-redesign
+525	open	Pipeline redesign P0: JMH benchmarks and an allocations-per-call CI gate	build,tests,pipeline-redesign
+262	open	HTTP spans never record the status code or mark 4xx/5xx as errors	bug,sdk-core,severity: medium,sweep-2026-12
+268	open	Link-header pagination follows cross-origin and non-HTTP links with the template's Authorization header	bug,sdk-core,security,severity: medium,sweep-2026-12
+533	open	Pipeline redesign P1: context propagation, waits, fork and side requests	enhancement,sdk-core,design,pipeline-redesign
+472	open	Decision: retire the recovery-chain layer (org.dexpace.sdk.core.pipeline) and the context chain	sdk-core,Spike,design,sweep-2026-12
+338	open	product-spec.md: resolve internal contradictions (RETRY-27/20, RETRY-2/XCUT-6, PIPE-40/REDIR-6, OBS-32, BODY-9, §8.3)	documentation,sweep-2026-12
+514	open	auth: test every credential carrier through every path that re-aims a request	sdk-core,security,tests
+450	open	Encode request/response body ownership rules in the types	enhancement,sdk-core,design,sweep-2026-12
+383	closed	Use Status constants instead of local SC_* ints in the auth and redirect steps	sdk-core,tech-debt,sweep-2026-12
+244	open	AuthStep challenge hook can send Basic/Digest credentials cross-origin or over plain HTTP	bug,sdk-core,security,severity: medium,sweep-2026-12
+159	open	Reconsider transport-config surface: delegate pass-through settings to the underlying client	sdk-core,tech-debt
+467	open	One configuration model: pipeline-held defaults, a richer per-call RequestOptions, same timeout meaning on every transport	enhancement,sdk-core,design,sweep-2026-12
+224	open	docs: document response caching, cookie storage, and connection-pool sizing as deliberate non-goals	documentation,sdk-core
+460	open	Auth: named Authenticators and a per-call SecurityRequirement instead of the descriptor ladder and AuthStep subclasses	enhancement,sdk-core,design,sweep-2026-12
+552	open	Tracking: refactoring existing code on main for the pipeline plugins redesign	tech-debt,pipeline-redesign
+475	open	Tracking: December 2026 repository sweep (bugs, gaps, simplifications, design)	Spike,sweep-2026-12
+216	open	Add a proactive client-side rate-limiter pipeline step (token bucket)	enhancement,sdk-core
+482	open	Cross-transport behavioral divergences between the OkHttp and JDK transports	bug,documentation,sdk-core
+212	open	Add transport-agnostic response decompression and Accept-Encoding negotiation	bug,enhancement,sdk-core
+225	open	Add a runnable recovery-chain dispatch example and selection guidance for the two pipeline layers	documentation,sdk-core
+20	closed	Add a redirect userinfo-stripping test for an IPv6 literal host	enhancement
+9	closed	AuthStep rejects a non-HTTPS cross-host redirect instead of proceeding without a credential	
+171	closed	http/pipeline: drop redundant call-state httpClient and de-duplicate reload()/toBlocking()	sdk-core,tech-debt
+109	closed	Proxy-auth documentation is internally inconsistent and overstates JDK transport capabilities	documentation,sdk-core
+182	closed	transport (okhttp + jdkhttp): simplify the transport adapters	tech-debt

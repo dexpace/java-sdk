@@ -1,0 +1,16 @@
+java 11.0.33.1
+(1) hooks then interrupt: next task saw an interrupt = true
+(1) interrupt then hooks (hook after the exit): next task saw an interrupt = true
+(2) interrupt every thread inside: unwind interrupted = true, flag after region = false
+(2) skip the running thread: unwind interrupted = false, flag after region = false
+(3) interrupt, then cancel: InterruptedException 348, CancellationException 1652 (flag set on 1652), other 0 of 2000
+(3) cancel, then interrupt: InterruptedException 0, CancellationException 2000 (flag set on 1984), other 0 of 2000
+(4) schedule after shutdown: RejectedExecutionException
+java 21.0.13.1
+(1) hooks then interrupt: next task saw an interrupt = true
+(1) interrupt then hooks (hook after the exit): next task saw an interrupt = true
+(2) interrupt every thread inside: unwind interrupted = true, flag after region = false
+(2) skip the running thread: unwind interrupted = false, flag after region = false
+(3) interrupt, then cancel: InterruptedException 325, CancellationException 1675 (flag set on 1675), other 0 of 2000
+(3) cancel, then interrupt: InterruptedException 0, CancellationException 2000 (flag set on 1985), other 0 of 2000
+(4) schedule after shutdown: RejectedExecutionException

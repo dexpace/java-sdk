@@ -1,0 +1,18 @@
+**SD-4 — One owner per fact two parallel parts touch.**
+
+| Shared fact | Owner | Others |
+|---|---|---|
+| `Call`, `Chain`, `RequestOptions`, `AttributeKey`, `Sender`, `HttpTransport` | S4 | add no member; ask S4's owner |
+| `org.dexpace.sdk.core.internal` and the package moves of SD-100 | S2 | add to `internal` only through its owner's list (SD-99) |
+| `CoreEvents` (every core event definition and payload) | S4 | raise only |
+| `HttpHeaderName` additions (`IDEMPOTENCY_KEY`, `X_SHOULD_RETRY`, …) | S4 | — |
+| `ContextPropagator` capture and restore (approved design gives it to both #528 and #533) | S4 (engine calls it; the SPI and MDC propagator in the same slice) | — |
+| `sdk-core/api/sdk-core.api` | each slice for its own lines; a join re-runs `apiDump` and diffs the meeting lines | — |
+| `docs/product-spec.md` | per row: the slice, and among parallel parts the part, that builds the behaviour the row states, with the test that drives its conformance note (SD-2, §10.8), so one section can take rows from several slices and parts (§19's XCUT rows land from S4 to S7); a rewritten section's heading and prose: the first slice applying a row in it; Appendix C's count line and Appendix A: S10 | a part edits only its own rows; a join keeps both sides' rows in ID order, in the appendices and in a body section two parts amend |
+| `settings.gradle.kts`, root `build.gradle.kts` | S1, S2 (`nonPublicMarkers`), S5 (kit module), S7 (`sdk-instrumentation-otel`), S8 (virtual-threads removal), in that order; a module's `include`, its `apiValidation.ignoredProjects` entry and its `kover(project(…))` line (where it has each) land in, or leave with, one commit, since the validator fails configuration on an ignored project that does not exist ("Cannot find excluded project …", §B.1) | — |
+
+Each join runs `git diff --name-only <base>...<part>` for each part and greps each part's added lines for the other's
+new names. *Evidence:* `.claude/skills/java-sdk-planning-work/references/large-changes.md#parts-settle-what-they-share`.
+
+### 4.2 Allocation gate
+

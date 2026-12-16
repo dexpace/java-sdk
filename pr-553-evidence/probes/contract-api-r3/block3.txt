@@ -1,0 +1,141 @@
+Closes #107
+Closes #108
+Closes #218 — every caller follows redirects (§8.3)
+Closes #219 — deleted: `CrossOriginRedirectMarker`
+Closes #220 — the Auth slot replays only a replayable body (SD-56)
+Closes #221
+Closes #222 — the Retry slot skips the surfaced exception (SD-55)
+Closes #223 — deleted: `RetryRecovery`
+Closes #228
+Closes #230
+Closes #234 — deleted: `asAsyncCoroutines`
+Closes #235 — cancelling the future aborts the call (SD-27)
+Closes #236
+Closes #237
+Closes #238 — deleted: `RetryRecovery`
+Closes #239
+Closes #243
+Closes #244
+Closes #245
+Closes #246
+Closes #247 — deleted: `DefaultAsyncRetryStep`
+Closes #248
+Closes #249 — the `Retryable` capability decides an I/O failure (SD-55); a runtime exception is never retried (SD-23)
+Closes #252 — deleted: `AsyncHttpClient.asBlocking`
+Closes #254
+Closes #257
+Closes #258
+Closes #259 — deleted: `interruptibleFuture`
+Closes #260
+Closes #262
+Closes #263 — no SDK code records the metric (SD-69, #545)
+Closes #264
+Closes #265 — deleted: `RetryRecovery`
+Closes #266
+Closes #268
+Closes #270
+Closes #271
+Closes #276
+Closes #279 — deleted: OkHttp's async path
+Closes #281 — deleted: `HttpPipeline.steps`
+Closes #282
+Closes #283
+Closes #284
+Closes #285 — deleted: `DefaultAsyncInstrumentationStep`
+Closes #291
+Closes #292 — deleted: the descriptor ladder
+Closes #294 — deleted: `BearerTokenProvider`
+Closes #297
+Closes #302
+Closes #312
+Closes #313
+Closes #314
+Closes #316 — deleted: `RetryRecovery`
+Closes #318 — deleted: `RetryRecovery`
+Closes #320 — deleted: `RequestRecoveryChain`
+Closes #324
+Closes #325 — deleted: `sdk-async-virtualthreads`
+Closes #331
+Closes #339
+Closes #341
+Closes #346
+Closes #347
+Closes #353
+Closes #365
+Closes #366
+Closes #374
+Closes #376
+Closes #379
+Closes #390
+Closes #392
+Closes #394
+Closes #396 — public only inside the opt-in internal tier (SD-99)
+Closes #397
+Closes #401
+Closes #405
+Closes #406 — `null` means the sender's executor, not inline (SD-84)
+Closes #412
+Closes #414
+Closes #418
+Closes #420
+Closes #424 — a `ByteArrayOutputStream` in the push parser (SD-83)
+Closes #442
+Closes #443
+Closes #444
+Closes #445 — `callTimeout` is `timeout`; a hint past the deadline returns the response (SD-16, SD-55)
+Closes #446 — two positions and runtime-owned slots; no `PER_HOP` or `PER_ATTEMPT_AUTHENTICATED` (approved design §5.1)
+Closes #447 — `asTransport()` and `newBuilder()` (SD-15, SD-35)
+Closes #458
+Closes #460
+Closes #467
+Closes #468
+Closes #469
+Closes #471
+Closes #472
+Closes #476
+Closes #477
+Closes #479
+Closes #484
+Closes #487 — deleted: `RetryRecovery`'s scheduler
+Closes #514
+Closes #515
+Closes #525 — the gate is a task under `check`, run by every build (§3 row 17)
+Closes #527
+Closes #528
+Closes #529 — the transport SPI is `HttpTransport` (SD-103)
+Closes #530 — static `Order.before/after` with `andBefore/andAfter` (SD-37)
+Closes #531
+Closes #532 — secrets also include query parameters and userinfo (SD-41)
+Closes #533 — a bound only the attempt deadline ends raises a retryable `NetworkException` (SD-21)
+Closes #534
+Closes #535 — retry-safety as SD-55 states it
+Closes #536
+Closes #537
+Closes #538
+Closes #539 — `AsyncPaginator` needs an executor (SD-84)
+Closes #540 — `sendAwait` (SD-80); Reactor `Context` is not mapped (SD-82) and goes to the deferred-features issue
+Closes #541
+Closes #542
+Closes #543 — transport connection events go to the deferred-features issue
+Closes #544 — async delivery goes to the deferred-features issue (SD-72)
+Closes #545
+Closes #546
+Closes #548
+Closes #549 — the parser is internal (SD-83)
+Closes #<filed before S1: a lookalike host judged as the trusted origin (M13, SD-40)>
+Closes #<filed before S1: a backslash authority judged as the trusted origin (M15, SD-40)>
+Closes #<filed before S1: OkHttp's proxyAuthenticator answering an origin's 407 in a tunnel (M17, SD-31)>
+Closes #<SD-91's precondition, only where it comes as an issue>
+
+- Left open, partly done (the remainder named in the issue ledger): #332, #333, #334, #335, #453, #455, #464, #470, #547
+- Left open on a symbol or mechanism this pull request touches: #41, #159, #212, #213, #214, #215, #216, #217, #231,
+  #232, #242, #253, #255, #256, #274, #275, #278, #286, #287, #289, #298, #303, #304, #305, #308, #309, #319, #321,
+  #322, #323, #326, #329, #336, #338, #348, #350, #362, #372, #373, #391, #393, #398, #399, #400, #408, #417, #419,
+  #421, #422, #423, #425, #427, #428, #429, #432, #450, #451, #452, #454, #465, #466, #478, #482, #485, #494, #495,
+  #496, #497, #499, #502, #503, #505, #506, #507, #508, #512, #523
+- Out of scope, open decisions and prerequisites: #449, #456, #457, #461, #462, #473, #474
+- Tracking, bodies updated in place: #524, #552
+- After merge, by a comment recording the declined part: #27, #448, #459, #463; #526 by a comment with S4's numbers
+- After merge, as not planned: #225, #317, #343, #356, #360, #361, #371, #488
+- Deferred features (approved design §13, SD-72, SD-82): the issue filed for them before this pull request opens (SD-92)
+- Filed before S1 and left open: the JDK client's `authenticator()` behaviour (M18); RETRY-5 against RFC 9110 (SD-55)

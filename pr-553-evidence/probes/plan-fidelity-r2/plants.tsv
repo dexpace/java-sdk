@@ -1,0 +1,134 @@
+Secret check strips untrusted	S6/J3	§10.5 #228 rows
+Redirect hop from its own input	S6/R1	§10.5 query and ATTEMPT-hook rows
+A relative `Location` resolves against Redirect's own input (SD-42, REDIR-14)	S6/R1	`RedirectTest` SD-42 deciding-input row: the second request reaches the server as `/v2/v2/y`
+Paginator anchor	S8/P1	§10.5 #268 row
+Paginator drops the built-in secret headers itself	S8/P1	§10.5 paginator-over-a-lambda-`Sender` row
+The paginator strips userinfo and judges origins through SD-40's and SD-41's functions	S8/P1	§10.5 paginator-over-a-lambda-`Sender` row: the two-`@` link's password reaches B (first plant); the `\` link's request 
+Lookalike hosts have no origin (SD-40)	S4/13	`UrlCorpusTest` (a): the U+0130 and U+0131 rows and §10.5's lookalike row (first plant), the `ß` row (second)
+No origin for an authority outside RFC 3986	S4/13,S8/P1	`UrlCorpusTest` (a): the `\` rows on the JDK 8 `test` task (none in `testOnJdk21`, whose `URL` refuses them); §10.5 `\` 
+Userinfo is the authority up to its last `@`	S4/1	`SecretCheckTest` two-`@` row and `UrlCorpusTest` (b) two-`@` rows (first plant); `UrlCorpusTest` (c) two-`@` rows (seco
+`UrlRedactor` returns OBS-15's sentinel for an `http(s)` URL with no authority, and only for one	S4/1	`UrlCorpusTest` (c) no-authority rows and §10.3's no-authority URL row, the JDK transport's message (first plant); `UrlC
+`redactUrlValue` reads a scheme-relative value as the `https` URL it denotes (OBS-16)	S4/1	`UrlCorpusTest` (c) scheme-relative rows (first plant); its `///u:…` rows (second)
+An event's URL-valued header passes `redactUrlValue`	S4/11	`EventsTest` `Location` row
+`UrlRedactor` redacts an allow-listed value holding `;`	S4/1	`UrlCorpusTest` (c) `;` tokens
+Secret query names matched decoded and case-insensitively	S4/13	`SecretCheckTest` SD-41 deciding input
+Logs and events compare secret query names as the check does (SD-41's one function)	S6/L1+L2	`LoggingTest` and `EventsTest` variant-spelling rows, which allow-list `api_key`: `API_KEY`'s and `api%5Fkey`'s values a
+The check judges its own input's origin	S6/A1+A2	§10.5 authenticator-rewrites-the-URL cells
+Install scope	S4/12,S4/13	§10.5 plugin-widening row (the call after `install()` returns)
+Side calls inherit the parent's trust	S4/14	`SidePipelineTest` copied-request rows
+Side Logging cap	S6/J2	`SidePipelineTest` `Logging.LEVEL` row
+The side Redirect re-sends no body to an untrusted origin (SD-52 (3))	S6/J2	`SidePipelineTest` token-POST 307 row: the untrusted host records the POST and its body
+Chain attribute only lowers the level	S6/L1+L2	`LoggingTest` SD-64 deciding input
+Event headers default-deny	S4/11	`EventsTest` `Set-Cookie` row
+OkHttp BYO origin authenticator off	S5/4	§10.3 BYO-authenticator row: two requests, the second with the credential
+OkHttp proxy credentials answer only the proxy	S5/4	§10.3 in-tunnel 407 row: a second in-tunnel request carries the proxy credentials
+A proxy forwarding without a tunnel is still answered (SD-31's second arm)	S5/4	§10.3 plain-`http` proxy row: the 407 is returned and the proxy records one request
+`Proxy-Authorization` reaches only a proxy (SD-31)	S5/4	§10.3 caller-set `Proxy-Authorization` row: the direct and in-tunnel requests carry it (first plant); the plain proxy's 
+A null JDK response body is an empty one (SD-31)	S5/4	§10.3 `CONNECT` 407 row: `NullPointerException`
+A transport failure quotes no URL	S5/3	§10.3 `?q=a b` row: the message holds `planted`
+Nested trust	S4/13	§10.5 nested row
+Trust before HTTPS	S6/J3	closed #9 row
+Auth judges trust through SD-40's one function (SD-43)	S6/A1+A2	§10.5 lookalike targets: an authenticator member is called
+Retry-safety, method arm / replayable arm / header arm	MISSING	`RetryTest` deciding inputs of SD-55
+Flags before classification	S5/2	contract "cancel while awaiting headers" on OkHttp (M4 shape)
+Leaf resumes once	S4/9	completion vs cancel race test: each run is 1,000 races aligned by a `CyclicBarrier`, asserting every `Response` closed 
+Dispatch rule	S4/9	dispatch thread-name test, pool and virtual-thread rows (a direct executor runs a resumption where it is handed over, SD
+Close before backoff	S6/T1	`RetryTest` async row: when `ManualScheduler` receives the backoff task, the 503's close-counting body is already closed
+Re-proceed closes previous	S4/8	`ChainTest` close count
+Abnormal exit closes	S4/8	slot exit tests
+Fast path 1	S4/8,S4/15	gate `empty`
+Fast path 2 shares the engine's call lifecycle	S4/11	`EventsTest`'s with-and-without-a-slot rows (SD-18)
+Logging at NONE is skipped without a frame	S6/J5	gate `standard` ≤ `redirectRetry` + 1 B
+Logging at NONE keeps its stage for a per-call level (SD-62)	S6/L1+L2	`LoggingTest` SD-62 deciding-input row: no headers line is logged
+A completed transport stage returns at once	S6/J5	gate `transportDone` ≤ `redirectRetry` + 1 B
+Fast path 2 checks the deadline	S4/8	`EngineTest`: `Sender.of(t)` with a `FixedClock` past the deadline → `DeadlineExceededException`, transport never called
+Fast paths stand down under an anchor	S8/P1	§10.5 paginator-over-the-empty-pipeline row
+Unobserved event allocates no payload	S4/11	`EmitTest`: the counting factory runs for an unobserved definition (the gate pairs cannot see it: both sides allocate it
+A sink receives only what it observes	S4/11	`EventsTest`: the sink observing nothing, beside one observing everything, receives an `accept`
+An idle `Monitor` costs nothing	S7/6	the gate pairs `monitorIdle` and `eventPathMonitorIdle` (SD-5)
+Context save and restore	S4/10	`PropagationTest`
+An empty capture installs an empty context (§6.2.3 rule 3)	S4/10	`PropagationTest` stale-MDC row: a hook sees `{stale=1}`
+Propagator restore order (SD-47)	S4/10	`PropagationTest` restore-order row: `trace.id` missing in the hook
+MDC only when SLF4J loads	S4/10	the no-SLF4J test task (§6.7) fails with `NoClassDefFoundError`
+Interrupt handshake	S4/9	pooled-thread poisoning test (deterministic: the interceptor swallows the interrupt)
+Interrupt handshake, the other side	MISSING	`EngineTest`: an executor's `shutdownNow` interrupt during a call is still set on the worker after the region
+Per-field options merge	S4/4	`RequestOptionsTest` SD-16 deciding input
+`attempt` restarts per hop	S6/J3	`EngineTest` SD-20 deciding input (hop 1, attempt 1)
+`sendAsync` without an executor throws at the call site	S4/8	`SenderTest`: the throw happens on the caller's thread, no request reaches the transport
+Unchecked user exceptions skip `onFailure` and retry	MISSING	`EngineTest` SD-23 rows: `RuntimeException` and `Error` from each user-code site; zero `onFailure` calls, one attempt, e
+`onFailure` scope (PLUG-16)	S4/8	`FailureHookTest` deciding input
+`install()` order	S4/12	`InstallScopeTest` SD-35 deciding input (P3, P2, P1)
+`requiresSdk` by SemVer precedence	S4/12	the comparator's `0.0.1-alpha.1` < `0.0.1` row, and the kit's `build()` row while the running version is a pre-release (
+Origin normalisation	S4/13	§10.5 explicit-default-port target
+Auth order is registration order	S6/A1+A2	`AuthTest` signer deciding input of SD-56
+Single-flight token fetch	S6/A1+A2	`AuthTest` 32-thread row: one fetch; killed in each of 10 runs
+The bearer cache reads the call's pipeline clock (SD-57)	S6/A1+A2	`AuthTest` window rows, whose `FixedClock` must start far from the system time (its default, `Instant.EPOCH`, does): eve
+An inline fetch is bound to the caller running it (SD-57)	S6/A1+A2	`AuthTest` claim deciding input: the claiming waiter ends at 5 s, not 1 s
+A detached fetch outlives its starter while a caller waits (SD-57)	S6/A1+A2	`AuthTest` detached row: two requests reach the endpoint
+Only `http`/`https` redirect targets (#245)	S6/R1	`RedirectTest` `file:` and `ftp:` rows
+Responses logged as read	S6/L1+L2	`LoggingTest` SSE row: the caller gets event 1 while the server withholds event 2
+A secret is never logged verbatim	S6/L1+L2	`LoggingTest` allow-listed secret header row
+Idempotency key once per call	S6/F1+F2	the `Idempotency` port's retried-POST row: one key on both attempts
+ThrowOnHttpError sees the final response	S6/J3	the `ThrowOnHttpError` port's 503-then-200 row: the 200 is returned
+Push parser dispatches on CR	S8/E1	§6.11 blocking-source row (#258)
+`collectAllAsync` cancel reaches the walk (#237)	S8/P1	#237 row: no request after the cancel
+Event-loop executors rejected	S8/D1+D2+D3+D4	`NettyTest` and `ReactorTest` rejection rows
+Coroutine cancel aborts the call	S8/D1+D2+D3+D4	`CoroutinesTest`: the server's write fails after the coroutine is cancelled
+A response the coroutine will not receive is closed (#271)	S8/D1+D2+D3+D4	`CoroutinesTest` adapter-edge race: a `Response` neither delivered nor closed; a race, so its kill rate over the 10 runs
+A response the `Mono` discards is closed (#271)	S8/D1+D2+D3+D4	`ReactorTest` adapter-edge race, read the same way
+One call per Reactor subscription	S8/D1+D2+D3+D4	`ReactorTest`: two subscriptions, two requests
+JDK ≥ 16 cancels natively	S5/3	`testOnJdk21` contract cancel row
+A delivered JDK body's abort handle closes the body stream (SD-32)	S8/E1	contract stalled-SSE close row: the JDK read stays blocked until the server writes
+The JDK `execute` classifies its `get()`'s `CancellationException` (SD-32)	S5/3	contract cancel-while-awaiting-headers row, `execute` by `onAbort`, in `testOnJdk21`: `CancellationException` instead of
+OkHttp BYO retries off	S5/4	contract connection-closed row (OkHttp), whose pooled connection is the only input the setting changes: two requests rea
+Deadline before send, through both transport members	S5/3	contract `requestCount == 0` row, through each member the transport implements
+OkHttp watchdog exits at headers	S5/2	contract body-trickle case: the call fails at about 1 s
+A watchdog that fired after `execute()` returned fails the attempt (SD-30)	S5/2	OkHttp's direct test of the step after `exit()` (§6.3): nothing is thrown and the response's close count stays 0
+On JDK 11 the late response is reached and closed (SD-32)	S5/3	contract JDK 11 late-response case (through `execute` for the second)
+An interrupt seen when a blocking `execute` returns aborts the call (SD-33)	S4/8,S5/2	contract cancel row, interrupt case on OkHttp: a 200 delivered (first plant); `EngineTest`'s sync-interrupt × awaiting-h
+Deadline named by the bound that fired	S5/2,S6/J3	contract "attempt timeout with call time left"; SD-21's replay deciding input in `RetryTest`
+A bound call takes its parent's deadlines as they are (SD-21)	MISSING	`SidePipelineTest` bound-call row: `DeadlineExceededException`, one attempt
+Retry judges waits by the call deadline	S6/T1	SD-21's `Retry-After: 5` deciding input in `RetryTest`
+Interrupt flag before retryability	S5/2,S6/T1	contract `FileRequestBody` interrupt case; `RetryTest` interrupted-thread row
+Kahn with the smallest key	S4/8	`OrderResolverTest` deciding inputs
+`maxWait` gives up	S6/T1	#236 test
+`Retry-After` single exit clamp	S6/T1	`RetryAfterTest` `X-RateLimit-Reset` row
+`Monitor` re-entrancy	S7/1	`MonitorTest` re-entrancy
+External completion aborts	S4/9	`cancel(false)` and `orTimeout` rows
+Nothing aborts after delivery	S5/2	`obtrudeException` on a delivered OkHttp response: the body read fails
+Late `onAbort` runs at once	S4/6	`EngineTest` late-registration interleaving
+`onAbort` hooks in one compare-and-set field	S4/6	`EngineTest` registration-race interleaving (100,000 races per run): a hook runs zero times; killed in each of 10 runs
+A wait registers, then re-reads the flags (SD-25 (6))	S4/9	`EngineTest` leaf-entry race: a `delay` leaf is still scheduled after the cancel, held to the failsafe
+Delivery and abort on one flags word	S4/9	delivery-race interleaving over the fake transport (100,000 races per run): an `onAbort` runs on a delivered response; k
+Delivered means "found clear and set"	S4/9	the prior-flag interleaving: the worker's flag is gone after the task
+A cancel never interrupts the thread running it (SD-27)	S4/9	the nested-park deadline row: the interceptor's flag is set when `proceed` throws
+A thread whose region-exit compare-and-set fails leaves under the table's lock (SD-27)	S4/9	the race form of the poisoning test: the pooled thread's next task sees an interrupt; §B.12 (A) measured only the protoc
+Rejected resumption unwinds	S4/9	resumption-rejection row's close counts
+Rejected resumption cancels the call first	S6/J3	resumption-rejection row with Retry: a second attempt is sent
+Fork and bound side-call registrations checked under the table lock (SD-27)	S4/14	`ForkTest` owner-return race: a fork runs, or a side call sends, after the call ended; in the interceptor-owner row, aft
+SD-21's blocking await is a region	S4/9	`EngineTest` cancel × "awaiting an authenticator's stage" (async, no scheduler): the call ends only when the stage or th
+Claim before parking	S4/14	one-thread-executor claim test hits the module's failsafe
+Timer releases its leaf	S4/9	the recorded-timer row: a resolved call's timer still holds its leaf
+Foreign cancellation is a failure	S4/9	`isCancelled()` reads true
+The gate	§1.5,§2.3,§2.4,§3.2,S1/2,S1,S2,S4/15,S4,S6/J1,S6/J5,S6,S7/6,S7,S9,§5,§6,§7	`verifyAllocations` fails (S1)
+The gate fails on a benchmark that throws	S1/2	the JMH run fails the build (`failOnError`), not a pass with no results
+The gate reads every scenario	S1/2	`verifyAllocations` fails naming the scenario the baseline has and the results lack (and one the results have and the ba
+The gate measures its launcher, with SD-8's flags	S1/2	`verifyAllocations` fails each time, naming the benchmark's `jdkVersion` major, then the missing flag (JMH writes both p
+The fake transport allocates nothing	S1/2,S1,S4/15,§8	`bare` exceeds 1 B and `verifyAllocations` fails
+`onAbort` storage and the abort handle cost no object	S4/15	gate `oneHook` fails each time (256 B and 608 B against its 208 B limit, M22), which it reaches only because the fake re
+The plugin contract can fail	S8/K1	the contract case written for it, and only that case
+`apiCheck` reaches	S2/1,§5	`apiCheck` fails before trusting the final dump
+A plugin-SPI keep rule	S8/C1+C2	`r8Run` fails, else the rule is not added (#505)
+Internal tier stays opt-in (SD-99)	S2/3	that module's `compileKotlin` fails; `apiCheck` fails with the declaration in the dump
+JDK body read timeout (SD-104)	S5/5	§10.3 stalled-body row: the read returns the late bytes at 3 s with no exception
+The watchdog's task claims its read's deadline (SD-104)	S5/5	the `IdleTimeoutInputStream` forced-interleaving row: read N + 1's stream closed before its deadline
+The watchdog's thread ends when idle (SD-104)	S5/5	the never-closed transport row: the thread is still alive at the failsafe
+The watchdog's thread holds the transport's class loader (SD-104, #487)	S5/5	the sentinel-loader row: the watchdog thread holds the sentinel
+A read its buffer can serve arms nothing (SD-104)	S5/5	the `IdleTimeoutInputStream` row over a stub whose `available()` is positive: the injected executor receives a task
+The read watchdog re-arms (SD-104)	S5/5	§10.3 bursts-then-stall row: the stall after the last burst is never cut
+Zero read is a violation (SD-107, #476)	S4/7,S6/L1+L2,S9/14	`ZeroReadBodyLoopTest` times out at the module's failsafe for that loop
+SSE close from another thread leaves the buffer to its reader (#260, SD-83)	S8/E1	the contract's SSE close-mid-read case; a race, so its kill rate over its 20 runs is the reported result
+The body line is logged once (SD-63)	S6/L1+L2	`ObservedResponseBodyTest`'s race row (§6.8 Logging) sees a second `http.response.body` line; killed in each of 10 runs
+`closeQuietly` swallows what it promises (SD-99)	S2/3	`CloseablesTest`'s `Error` row
+`ProxyOptions.toProxySelector()` bypass reaches both transports (SD-105)	S5/1,S5/3	the contract's non-proxy-host case on the transport planted, each time
+Configuration never throws (SD-98)	S4/2	`ConfigurationTest` #291 row and `RequestOptionsConfigurationTest` overflow row

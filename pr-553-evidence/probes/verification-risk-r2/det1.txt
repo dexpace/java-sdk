@@ -1,0 +1,16 @@
+  <system-out><![CDATA[PLANT org.jetbrains.lincheck.LincheckAssertionError 
+= Concurrent test failed =
+
+java.lang.AssertionError: stale interrupt
+	at org.dexpace.sdk.core.probe.RegionLincheckTest.lambda$scenario$1(RegionLincheckTest.java:88)
+	at java.lang.Thread.run(Thread.java:750)
+
+The following interleaving leads to the error:
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|                        Main Thread                         |                    Thread 1                     |                                      Thread 2                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| RegionLincheckTest.Call.<init>(true): Call#1               |                                                 |                                                                                    |
+| Thread.<init>(Lambda#1): Thread#1                          |                                                 |                                                                                    |
+| call.getClass(): Call.class                                |                                                 |                                                                                    |
+| Thread.<init>(Lambda#2): Thread#2                    
+]]></system-out>

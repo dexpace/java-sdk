@@ -1,0 +1,38 @@
+422	open	Remove dead public SSE surface (ServerSentEventListener, readServerSentEventsAsIterable, isEmpty)	sdk-core,tech-debt,sweep-2026-12
+549	open	Pipeline redesign: make the SSE parser push-based (hedge for #474)	enhancement,sdk-core,pipeline-redesign
+336	open	SSE/IO test gaps, and docs/io.md contradicts ServiceLoader auto-discovery	documentation,sdk-core,sweep-2026-12
+324	open	Reactor SSE Flux has no single-subscriber guard and blocks the requesting thread	bug,severity: low,sweep-2026-12
+305	open	SSE end-of-stream dispatch and last-event-id handling diverge from WHATWG	bug,sdk-core,severity: low,sweep-2026-12
+258	open	SSE streams with CR-only line endings deliver each event one message late	bug,sdk-core,severity: medium,sweep-2026-12
+465	open	SSE: one response-owning typed EventStream with map, and a mapper that sees the whole event	enhancement,sdk-core,design,sweep-2026-12
+304	open	ServerSentEvent.data exposes a mutable list	bug,sdk-core,severity: low,sweep-2026-12
+260	open	Closing an SseStream from another thread races the non-thread-safe Okio buffer	bug,sdk-core,severity: medium,sweep-2026-12
+423	open	SseStream: collapse three factories into one	sdk-core,tech-debt,sweep-2026-12
+424	open	ServerSentEventReader: replace the hand-written ByteArrayBuilder	sdk-core,tech-debt,sweep-2026-12
+338	open	product-spec.md: resolve internal contradictions (RETRY-27/20, RETRY-2/XCUT-6, PIPE-40/REDIR-6, OBS-32, BODY-9, §8.3)	documentation,sweep-2026-12
+474	open	Decision: I/O layer (java.io at the body seam vs keep the SDK-owned I/O layer with a default provider)	sdk-core,Spike,design,sweep-2026-12
+308	open	SseStream/TypedSseStream release can throw self-suppression and replace the real error	bug,sdk-core,severity: low,sweep-2026-12
+309	open	TypedSseStream mishandles a Java mapper that returns null	bug,sdk-core,severity: low,sweep-2026-12
+537	open	Pipeline redesign P2: built-in Logging plugin (logs and spans, no metrics)	enhancement,sdk-core,pipeline-redesign
+470	open	Package structure: one pipeline package tree, no catch-all packages	enhancement,sdk-core,design,sweep-2026-12
+334	open	Add missing async-adapter and shrink tests (ServiceLoader under R8, coroutine orphan close, virtual-thread cancel, no-SLF4J)	tests,sweep-2026-12
+242	open	JDK transport close() can block indefinitely on JDK 21+ while a response body is open	bug,severity: high,sweep-2026-12
+347	open	Replace hand-written hashCode in Request and ServerSentEvent with Objects.hash	sdk-core,tech-debt,sweep-2026-12
+485	open	Leak detection docs: say that closing only a body's source and dropping an SseStream are reported, and why the live set needs no XCUT-14 cap	documentation,sdk-core
+379	open	SetDateStep's fallback date formatter can never succeed	sdk-core,tech-debt,sweep-2026-12
+405	open	Retry-After parsing: one dispatch table and one header list instead of three copies	sdk-core,tech-debt,sweep-2026-12
+392	open	Deduplicate NonProxyHostSelector across both transports (ProxyOptions.toProxySelector())	tech-debt,sweep-2026-12
+496	open	Spec: fix the §18 SEAM-17 pointer, the requirement-format legend, and Appendix B's stated scope	documentation
+107	open	Sync instrumentation step eagerly drains unknown-length response bodies, stalling time-to-first-byte under BODY_AND_HEADERS	bug,sdk-core
+479	open	sdk-core: remove the remaining internal short-code markers from comments	sdk-core,tech-debt
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+552	open	Tracking: refactoring existing code on main for the pipeline plugins redesign	tech-debt,pipeline-redesign
+475	open	Tracking: December 2026 repository sweep (bugs, gaps, simplifications, design)	Spike,sweep-2026-12
+441	closed	Reactor: Flux.using with an empty cleanup is just Flux.defer	tech-debt,sweep-2026-12
+212	open	Add transport-agnostic response decompression and Accept-Encoding negotiation	bug,enhancement,sdk-core
+471	open	Decision: async execution strategy (keep native async with shared policy, or go sync-first)	sdk-core,Spike,design,sweep-2026-12
+217	open	Add a byte-transfer progress primitive for uploads and downloads	enhancement,sdk-core
+176	closed	http/sse: shared optional-space strip, stdlib retry parsing, leaner ByteArrayBuilder.grow	sdk-core,tech-debt
+62	closed	Generate a per-endpoint SSE adapter mapping events to typed models	enhancement,codegen
+35	closed	Make the SSE stream an AutoCloseable Iterable bound to response close	enhancement,sdk-core
+36	closed	Add a ResponseHandler<T> seam with lazy parse-once ParsedResponse<T>	enhancement,sdk-core

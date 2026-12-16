@@ -1,0 +1,5 @@
+e94a6496f72e2fd6d2cfae73b5749b20  docs/superpowers/specs/2026-05-14-transport-layer-design.md
+420a0e10c3fee33834342d19eb1d7e56  docs/superpowers/specs/2026-12-14-pipeline-plugins-design.md
+c06d4fc58109d7212db268156714901f  docs/superpowers/specs/2026-12-16-pipeline-plugins-issue-ledger.md
+b55055d9b6e51b9df5bbb72eac5fe573  docs/superpowers/specs/2026-12-16-pipeline-plugins-spec-ledger.md
+283c4c13c9a92456ab8e0516e008e3ea  docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md

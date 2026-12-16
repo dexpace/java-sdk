@@ -1,0 +1,4 @@
+----- comment by OmarAlJarrah at 2026-12-13T22:19:13Z
+The December 2026 repository sweep found this independently (tracking: #475). The async retry step already has the identity guard, so only the sync step needs it. A related gap in the same loop: #284.
+
+

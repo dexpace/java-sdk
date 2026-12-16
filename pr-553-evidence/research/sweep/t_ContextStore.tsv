@@ -1,0 +1,11 @@
+488	open	ContextStoreTest: 16 threads append to an unsynchronized list, which can fail the test or its cleanup	sdk-core,tests
+353	open	DigestChallengeHandler: fix the misleading evictOldestNonce name and its stale eviction comment	sdk-core,tech-debt,sweep-2026-12
+444	open	Replace the four context types and the global ContextStore with one per-call Call and typed attributes	enhancement,sdk-core,design,sweep-2026-12
+542	open	Pipeline redesign P4: delete the old runtime; new classes take their final names	sdk-core,tech-debt,pipeline-redesign
+472	open	Decision: retire the recovery-chain layer (org.dexpace.sdk.core.pipeline) and the context chain	sdk-core,Spike,design,sweep-2026-12
+527	open	Pipeline redesign P1: Call, Chain, RequestOptions, AttributeKey and Sender	enhancement,sdk-core,design,pipeline-redesign
+552	open	Tracking: refactoring existing code on main for the pipeline plugins redesign	tech-debt,pipeline-redesign
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+124	closed	RequestContext and ExchangeContext default to a non-call-unique callKey	
+11	closed	DispatchContext default callKey (traceId:spanId) is not guaranteed unique per call	
+179	closed	config/util/serde: dedupe defaults, fold single-use helpers, drop a no-op @JvmName	sdk-core,tech-debt

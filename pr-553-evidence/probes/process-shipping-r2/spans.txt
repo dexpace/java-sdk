@@ -1,0 +1,159 @@
+.claude/skills/java-sdk-changing-the-public-api/SKILL.md:10	CLAUDE.md
+.claude/skills/java-sdk-changing-the-public-api/SKILL.md:15	CLAUDE.md
+.claude/skills/java-sdk-changing-the-public-api/SKILL.md:29	CLAUDE.md
+.claude/skills/java-sdk-changing-the-public-api/SKILL.md:38	CLAUDE.md
+.claude/skills/java-sdk-changing-the-public-api/SKILL.md:41	CLAUDE.md
+.claude/skills/java-sdk-changing-the-public-api/SKILL.md:46	sdk-io-okio3/src/main/resources/META-INF/services/org.dexpace.sdk.core.io.IoProvider
+.claude/skills/java-sdk-changing-the-public-api/SKILL.md:50	sdk-io-okio3/src/main/resources/META-INF/proguard/sdk-io-okio3.pro
+.claude/skills/java-sdk-changing-the-public-api/SKILL.md:51	CLAUDE.md
+.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md:50	sdk-example/src/main/kotlin/org/dexpace/sdk/example/ExampleApp.kt
+.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md:50	NAME_IN_FILE TlsServer in sdk-example/src/main/kotlin/org/dexpace/sdk/example/ExampleApp.kt
+.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md:114	CLAUDE.md
+.claude/skills/java-sdk-checking-style/SKILL.md:8	CLAUDE.md
+.claude/skills/java-sdk-checking-style/SKILL.md:20	CLAUDE.md
+.claude/skills/java-sdk-checking-style/SKILL.md:32	CLAUDE.md
+.claude/skills/java-sdk-checking-style/SKILL.md:53	CLAUDE.md
+.claude/skills/java-sdk-checking-style/references/departures.md:17	CLAUDE.md
+.claude/skills/java-sdk-checking-style/references/departures.md:19	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Request.kt
+.claude/skills/java-sdk-checking-style/references/departures.md:19	NAME_IN_FILE Request in sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Request.kt
+.claude/skills/java-sdk-checking-style/references/departures.md:21	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/common/ETag.kt
+.claude/skills/java-sdk-checking-style/references/departures.md:24	CLAUDE.md
+.claude/skills/java-sdk-checking-style/references/departures.md:33	CLAUDE.md
+.claude/skills/java-sdk-checking-style/references/departures.md:34	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/BearerTokenAuthStep.kt
+.claude/skills/java-sdk-checking-style/references/departures.md:52	sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/BodyPublishers.kt
+.claude/skills/java-sdk-checking-style/references/departures.md:56	BodyPublishers.kt
+.claude/skills/java-sdk-checking-style/references/departures.md:64	CLAUDE.md
+.claude/skills/java-sdk-checking-style/references/departures.md:81	CLAUDE.md
+.claude/skills/java-sdk-checking-style/references/departures.md:135	sdk-serde-jackson/src/main/kotlin/org/dexpace/sdk/serde/jackson/JacksonObjectMappers.kt
+.claude/skills/java-sdk-curating-skills/SKILL.md:38	CLAUDE.md
+.claude/skills/java-sdk-curating-skills/SKILL.md:43	SKILL.md
+.claude/skills/java-sdk-curating-skills/SKILL.md:60	CLAUDE.md
+.claude/skills/java-sdk-curating-skills/SKILL.md:60	AGENTS.md
+.claude/skills/java-sdk-curating-skills/references/rule-format.md:51	SKILL.md
+.claude/skills/java-sdk-designing-code/SKILL.md:8	CLAUDE.md
+.claude/skills/java-sdk-designing-code/SKILL.md:9	CLAUDE.md
+.claude/skills/java-sdk-designing-code/SKILL.md:16	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Request.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:16	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/common/ETag.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:16	NAME_IN_FILE Request in sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Request.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:16	NAME_IN_FILE ETag in sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/common/ETag.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:17	CLAUDE.md
+.claude/skills/java-sdk-designing-code/SKILL.md:17	sdk-io-okio3/src/main/kotlin/org/dexpace/sdk/io/OkioIoProvider.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:17	NAME_IN_FILE OkioIoProvider in sdk-io-okio3/src/main/kotlin/org/dexpace/sdk/io/OkioIoProvider.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:18	CLAUDE.md
+.claude/skills/java-sdk-designing-code/SKILL.md:18	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Request.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:18	NAME_IN_FILE builder in sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/request/Request.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:19	sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:19	NAME_IN_FILE MAX_TRACKED_NONCES in sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:20	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/BearerTokenAuthStep.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:20	NAME_IN_FILE lock in sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/BearerTokenAuthStep.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:21	sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:21	NAME_IN_FILE classifyExecuteFailure in sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:22	sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:22	NAME_IN_FILE executeAsync in sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:23	CLAUDE.md
+.claude/skills/java-sdk-designing-code/SKILL.md:23	sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:23	NAME_IN_FILE close in sdk-transport-okhttp/src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:24	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/SetDateStep.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:24	NAME_IN_FILE SetDateStep in sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/SetDateStep.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:25	CLAUDE.md
+.claude/skills/java-sdk-designing-code/SKILL.md:25	sdk-io-okio3/src/main/kotlin/org/dexpace/sdk/io/OkioIoProviderLoader.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:25	NAME_IN_FILE OkioIoProviderLoader in sdk-io-okio3/src/main/kotlin/org/dexpace/sdk/io/OkioIoProviderLoader.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:26	CLAUDE.md
+.claude/skills/java-sdk-designing-code/SKILL.md:26	sdk-core/src/main/kotlin/org/dexpace/sdk/core/io/BufferedSource.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:26	NAME_IN_FILE BufferedSource in sdk-core/src/main/kotlin/org/dexpace/sdk/core/io/BufferedSource.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:27	sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BearerToken.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:27	NAME_IN_FILE toString in sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BearerToken.kt
+.claude/skills/java-sdk-designing-code/SKILL.md:28	CLAUDE.md
+.claude/skills/java-sdk-designing-code/SKILL.md:28	sdk-transport-jdkhttp/build.gradle.kts
+.claude/skills/java-sdk-designing-code/references/deciding-once.md:37	sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/LoggingEvent.kt
+.claude/skills/java-sdk-designing-code/references/deciding-once.md:82	sdk-core/src/main/kotlin/org/dexpace/sdk/core/util
+.claude/skills/java-sdk-designing-code/references/deciding-once.md:87	sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Closeables.kt
+.claude/skills/java-sdk-designing-code/references/design-rules.md:81	sdk-core/src/main/kotlin/org/dexpace/sdk/core/config/Configuration.kt
+.claude/skills/java-sdk-designing-code/references/design-rules.md:142	sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/PaginationInternal.kt
+.claude/skills/java-sdk-designing-code/references/design-rules.md:157	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/LoggableResponseBody.kt
+.claude/skills/java-sdk-designing-code/references/design-rules.md:235	DefaultRetryStep.kt
+.claude/skills/java-sdk-designing-code/references/design-rules.md:262	CLAUDE.md
+.claude/skills/java-sdk-designing-code/references/design-rules.md:286	sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Futures.kt
+.claude/skills/java-sdk-designing-code/references/design-rules.md:295	sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt
+.claude/skills/java-sdk-designing-code/references/design-rules.md:350	sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/ProxyOptions.kt
+.claude/skills/java-sdk-designing-code/references/design-rules.md:357	sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/UrlRedactor.kt
+.claude/skills/java-sdk-designing-code/references/design-rules.md:384	Annotations.kt
+.claude/skills/java-sdk-planning-work/SKILL.md:9	CLAUDE.md
+.claude/skills/java-sdk-planning-work/SKILL.md:20	CLAUDE.md
+.claude/skills/java-sdk-planning-work/SKILL.md:29	CLAUDE.md
+.claude/skills/java-sdk-planning-work/references/large-changes.md:31	CLAUDE.md
+.claude/skills/java-sdk-planning-work/references/large-changes.md:145	CLAUDE.md
+.claude/skills/java-sdk-planning-work/references/large-changes.md:148	CLAUDE.md
+.claude/skills/java-sdk-planning-work/references/large-changes.md:153	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/claims-and-process.md:10	SKILL.md
+.claude/skills/java-sdk-reviewing-prs/references/claims-and-process.md:100	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/claims-and-process.md:114	SKILL.md
+.claude/skills/java-sdk-reviewing-prs/references/concurrency.md:5	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/concurrency.md:17	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/concurrency.md:23	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/conformance.md:4	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/conformance.md:30	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/conformance.md:83	sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt
+.claude/skills/java-sdk-reviewing-prs/references/conformance.md:84	sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BasicChallengeHandler.kt
+.claude/skills/java-sdk-reviewing-prs/references/consistency.md:6	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/consistency.md:22	SKILL.md
+.claude/skills/java-sdk-reviewing-prs/references/consistency.md:37	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/contract.md:6	sdk-core/src/main/kotlin/org/dexpace/sdk/core/client/HttpClient.kt
+.claude/skills/java-sdk-reviewing-prs/references/contract.md:14	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/contract.md:15	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/contract.md:28	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/contract.md:30	sdk-io-okio3/src/main/resources/META-INF/services/org.dexpace.sdk.core.io.IoProvider
+.claude/skills/java-sdk-reviewing-prs/references/contract.md:32	sdk-io-okio3/src/main/resources/META-INF/proguard/sdk-io-okio3.pro
+.claude/skills/java-sdk-reviewing-prs/references/correctness.md:5	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/correctness.md:15	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/design.md:14	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/design.md:15	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/developer-experience.md:10	README.md
+.claude/skills/java-sdk-reviewing-prs/references/developer-experience.md:10	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/developer-experience.md:34	README.md
+.claude/skills/java-sdk-reviewing-prs/references/developer-experience.md:83	SKILL.md
+.claude/skills/java-sdk-reviewing-prs/references/readers.md:163	SKILL.md
+.claude/skills/java-sdk-reviewing-prs/references/reuse.md:11	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/reuse.md:16	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/robustness.md:17	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/rounds.md:102	subjects.py
+.claude/skills/java-sdk-reviewing-prs/references/rounds.md:106	subjects.py
+.claude/skills/java-sdk-reviewing-prs/references/rounds.md:115	subjects.py
+.claude/skills/java-sdk-reviewing-prs/references/rounds.md:122	subjects.py
+.claude/skills/java-sdk-reviewing-prs/references/rounds.md:190	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/rounds.md:192	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/rounds.md:217	CLAUDE.md
+.claude/skills/java-sdk-reviewing-prs/references/rounds.md:286	CLAUDE.md
+.claude/skills/java-sdk-shipping-prs/SKILL.md:8	CLAUDE.md
+.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md:3	CLAUDE.md
+.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md:13	CLAUDE.md
+.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md:57	subjects.py
+.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md:63	subjects.py
+.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md:100	CLAUDE.md
+.claude/skills/java-sdk-shipping-prs/references/commits-and-prs.md:138	CLAUDE.md
+.claude/skills/java-sdk-shipping-prs/references/merging-main.md:59	subjects.py
+.claude/skills/java-sdk-shipping-prs/references/merging-main.md:67	subjects.py
+.claude/skills/java-sdk-shipping-prs/references/merging-main.md:384	SKILL.md
+.claude/skills/java-sdk-shipping-prs/references/merging-main.md:389	SKILL.md
+.claude/skills/java-sdk-verifying-changes/SKILL.md:9	CLAUDE.md
+.claude/skills/java-sdk-verifying-changes/SKILL.md:12	CLAUDE.md
+.claude/skills/java-sdk-verifying-changes/SKILL.md:27	CLAUDE.md
+.claude/skills/java-sdk-verifying-changes/references/claims.md:58	sdk-core/api/sdk-core.api
+.claude/skills/java-sdk-verifying-changes/references/derive-never-maintain.md:9	CLAUDE.md
+.claude/skills/java-sdk-verifying-changes/references/derive-never-maintain.md:39	settings.gradle.kts
+.claude/skills/java-sdk-verifying-changes/references/derive-never-maintain.md:45	settings.gradle.kts
+.claude/skills/java-sdk-verifying-changes/references/derive-never-maintain.md:55	README.md
+.claude/skills/java-sdk-verifying-changes/references/derive-never-maintain.md:55	CLAUDE.md
+.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md:111	CLAUDE.md
+.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md:116	README.md
+.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md:116	CLAUDE.md
+.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md:124	README.md
+.claude/skills/java-sdk-verifying-changes/references/sweep-every-site.md:124	CLAUDE.md
+.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md:19	sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/PaginationInternal.kt
+.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md:34	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/DefaultRedirectStep.kt
+.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md:37	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/RetryPolicySupport.kt
+.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md:53	sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/SetDateStep.kt
+.claude/skills/java-sdk-verifying-changes/references/toolchain.md:10	CLAUDE.md
+.claude/skills/java-sdk-verifying-changes/references/toolchain.md:16	sdk-serde-jackson/src/main/resources/META-INF/proguard/sdk-serde-jackson.pro
+.claude/skills/java-sdk-verifying-changes/references/toolchain.md:34	sdk-transport-jdkhttp/build.gradle.kts
+.claude/skills/java-sdk-verifying-changes/references/toolchain.md:53	sdk-transport-jdkhttp/build.gradle.kts

@@ -1,0 +1,12 @@
+372	open	ClientLogger cleanups (duplicate MDC constants, single-use helpers, KClass constructor overloads, stale KDoc)	sdk-core,tech-debt,sweep-2026-12
+374	open	MdcSnapshot.withMdc duplicates the MDC install logic and leaks getSnapshot() into the public ABI	sdk-core,tech-debt,sweep-2026-12
+533	open	Pipeline redesign P1: context propagation, waits, fork and side requests	enhancement,sdk-core,design,pipeline-redesign
+459	open	Fold the four async adapter modules into two and make cancellation behave the same everywhere	enhancement,design,sweep-2026-12
+430	closed	Virtual-thread MdcAwareExecutor overrides seven methods that nothing calls	tech-debt,sweep-2026-12
+166	open	Spike: add test coverage for event-key dedup edge cases	Spike
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+26	closed	Extract a shared instrumentation emitter from the sync and async steps	sdk-core,tech-debt
+180	closed	sdk-io-okio3 + sdk-async-reactor: collapse duplicated adapter idioms	tech-debt
+12	closed	Structured log emits a duplicate key when it appears in both the global context and a per-event field	
+116	closed	Structured log can emit a duplicate "event" key when the event-name tag collides with a user key	bug,sdk-core
+169	closed	http/pipeline/steps: dedupe retry/auth step helpers and small cleanups	sdk-core,tech-debt

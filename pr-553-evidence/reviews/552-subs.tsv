@@ -1,0 +1,65 @@
+339	open	null	Use Status in HttpExceptionFactory instead of private SC_* constants
+341	open	null	Deduplicate the bounded(...) factories and snapshot(maxBytes) in LoggableRequestBody/LoggableResponseBody
+343	open	null	LoggableResponseBody: use existing helpers instead of hand-rolled closeQuietly/asIOException
+346	open	null	Deduplicate the ResponseExtensions deserialize overloads and ResponseHandler.string()
+347	open	null	Replace hand-written hashCode in Request and ServerSentEvent with Objects.hash
+353	open	null	DigestChallengeHandler: fix the misleading evictOldestNonce name and its stale eviction comment
+361	open	null	Use Futures.failed in BearerTokenProvider.fetchAsync and fix its wrong KDoc
+364	closed	not_planned	Shorten the interrupt handling in AsyncHttpClient.asBlocking
+365	open	null	HttpTracer and HttpTracerFactory are never called: delete or wire them (owner call)
+366	open	null	Replace the Java static-helper companions on Tracer, LongCounter and DoubleHistogram with interface overloads
+374	open	null	MdcSnapshot.withMdc duplicates the MDC install logic and leaks getSnapshot() into the public ABI
+377	closed	not_planned	Move the duplicated retry hooks and logging into RetryPolicySupport
+378	closed	not_planned	HttpPipeline.toAsync re-implements HttpClient.asAsync
+379	open	null	SetDateStep's fallback date formatter can never succeed
+380	closed	not_planned	Async retry driver: remove an unreachable catch and single-use helpers
+381	closed	not_planned	Sync retry loop: replace runCatching/Result with try/catch and fix the wrong 'Errors are not caught' KDoc
+382	closed	not_planned	Options builders: define defaults once and drop withMaxRetries
+383	closed	not_planned	Use Status constants instead of local SC_* ints in the auth and redirect steps
+384	closed	not_planned	StagedSteps: remove internal repetition
+385	closed	not_planned	ThrowOnHttpErrorStep and its async twin re-check what throwOnError() already checks
+386	closed	not_planned	AuthStep and AsyncAuthStep duplicate the marker removal and the HTTPS message
+387	closed	not_planned	Bearer token steps: share one token cache and clean up the async helpers
+388	closed	not_planned	Merge PipelineCallState and AsyncPipelineCallState into one generic class
+389	closed	not_planned	Small http-pipeline cleanups (dead close, a Java 9 KDoc reference, one-line helpers, never-null simpleName fallbacks)
+394	open	null	JDK transport: the sync execute catch chain repeats mapTransportFailure
+395	closed	not_planned	OkHttp: drop private helpers that duplicate sdk-core or are used once
+396	open	null	Replace the private closeQuietly copies in the JDK transport with one shared helper
+401	open	null	JDK transport: remove bridgeAsyncResponse's test-only mapError parameter
+403	closed	not_planned	RetryRecovery: remove the dead fitsInDeadline check and single-use helper types
+405	open	null	Retry-After parsing: one dispatch table and one header list instead of three copies
+406	open	null	AsyncPaginator: collapse three method pairs that differ only by an optional Executor
+407	closed	not_planned	Delete PipelineStep<T, V>, a base type nobody uses directly
+410	closed	not_planned	RetryRecovery.awaitDelay rebuilds Futures.delay
+411	closed	not_planned	The recovery chains unwrap and re-wrap outcomes by hand
+412	open	null	Use Duration clamps and define the 365-day Retry-After ceiling once
+414	open	null	AsyncPaginator.Walk and PageWalker: small redundancies
+415	closed	not_planned	ClientIdentityStep: remove the extra layer and the KDoc that claims nonexistent @JvmOverloads
+416	closed	not_planned	Deduplicate the 'can this request be re-sent?' check across the two retry layers
+420	open	null	Use the existing util helpers at call sites that re-implement closeQuietly, Futures.failed and checkRequired
+424	open	null	ServerSentEventReader: replace the hand-written ByteArrayBuilder
+430	closed	not_planned	Virtual-thread MdcAwareExecutor overrides seven methods that nothing calls
+434	closed	not_planned	Async adapters: merge the options/no-options overload pairs into one function
+441	closed	not_planned	Reactor: Flux.using with an empty cleanup is just Flux.defer
+442	open	null	sdk-example: use Status.CREATED instead of its own 201 constant
+443	open	null	Make the pipeline chain immutable and re-callable; delete PipelineNext.copy()
+444	open	null	Replace the four context types and the global ContextStore with one per-call Call and typed attributes
+445	open	null	Add an overall call deadline (callTimeout and attemptTimeout)
+446	open	null	Turn the five pillar stages into typed builder settings and cut Stage down to positions that differ
+447	open	null	Stop making HttpPipeline implement HttpClient (offer an asHttpClient() view)
+448	open	null	Record response bodies for logging as the caller reads them, not by reading ahead
+453	open	null	Delete unused I/O and file-body surface, and keep the file fast path working under logging
+455	open	null	Write the transport rules once in core and publish a transport conformance suite (TCK)
+458	open	null	Make execute(request, options) the single abstract transport method
+459	open	null	Fold the four async adapter modules into two and make cancellation behave the same everywhere
+460	open	null	Auth: named Authenticators and a per-call SecurityRequirement instead of the descriptor ladder and AuthStep subclasses
+463	open	null	OAuth2: move token caching into a scope-keyed TokenCredential and ship client-credentials
+464	open	null	Delete the unwired ChallengeHandler/Digest family and add up-front Basic auth
+467	open	null	One configuration model: pipeline-held defaults, a richer per-call RequestOptions, same timeout meaning on every transport
+468	open	null	Instrumentation: keep only what is emitted, make it implementable from Java, prove it with an OTel backend
+469	open	null	Add an internal-API tier and do the pre-1.0 API cleanups ($DefaultImpls, data classes, dual constructors, builder names)
+470	open	null	Package structure: one pipeline package tree, no catch-all packages
+471	open	null	Decision: async execution strategy (keep native async with shared policy, or go sync-first)
+472	open	null	Decision: retire the recovery-chain layer (org.dexpace.sdk.core.pipeline) and the context chain
+479	open	null	sdk-core: remove the remaining internal short-code markers from comments
+483	closed	not_planned	Instrumentation: compute url.full, the span name and the start time once in InstrumentationEmitter, and correct its KDoc

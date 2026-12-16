@@ -1,0 +1,10 @@
+**SD-94 — Tracker re-search** right before S1, with the terms of §12 and `created:>=2026-12-16`; each new issue joins
+this design with a decision or is named outside it with the reason. The issues this design files before S1 are filed
+first, so the re-search finds them: the lookalike-host and backslash leaks (M13, M15; SD-40), the tunnel 407 (M17;
+SD-31), a caller-set `Proxy-Authorization` inside a tunnel (M17; §1.4), the JDK client's `authenticator()` and the
+managed builder's `CONNECT` 407 (M18; §1.4), the no-authority URL `UrlRedactor` returns verbatim (M19; SD-70),
+RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2 (SD-55), the deferred-features issue (SD-92) and, where it
+comes as an issue, SD-91's precondition; the issue ledger names each one's outcome. The credential leaks among them
+(M13, M15, M17's two, M19) are reported privately first, as draft security advisories, not public issues, unless the
+maintainer decides otherwise; "filed" in this design means reported that way for them (the implementation plan, §1.3).
+

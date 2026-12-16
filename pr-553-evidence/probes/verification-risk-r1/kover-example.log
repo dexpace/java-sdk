@@ -1,0 +1,160 @@
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+> Task :build-logic:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :build-logic:generateExternalPluginSpecBuilders UP-TO-DATE
+> Task :build-logic:extractPrecompiledScriptPluginPlugins UP-TO-DATE
+> Task :build-logic:compilePluginsBlocks UP-TO-DATE
+> Task :build-logic:generatePrecompiledScriptPluginAccessors UP-TO-DATE
+> Task :build-logic:generateScriptPluginAdapters UP-TO-DATE
+> Task :build-logic:compileKotlin UP-TO-DATE
+> Task :build-logic:compileJava NO-SOURCE
+> Task :build-logic:pluginDescriptors UP-TO-DATE
+> Task :build-logic:processResources UP-TO-DATE
+> Task :build-logic:classes UP-TO-DATE
+> Task :build-logic:jar UP-TO-DATE
+:koverGenerateArtifact SKIPPED
+:sdk-async-coroutines:checkKotlinGradlePluginConfigurationErrors SKIPPED
+:sdk-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+:sdk-core:compileKotlin SKIPPED
+:sdk-core:compileJava SKIPPED
+:sdk-core:processResources SKIPPED
+:sdk-core:classes SKIPPED
+:sdk-core:jar SKIPPED
+:sdk-async-coroutines:compileKotlin SKIPPED
+:sdk-async-coroutines:compileJava SKIPPED
+:sdk-async-coroutines:processResources SKIPPED
+:sdk-async-coroutines:classes SKIPPED
+:sdk-async-coroutines:jar SKIPPED
+:sdk-async-coroutines:compileTestKotlin SKIPPED
+:sdk-async-coroutines:compileTestJava SKIPPED
+:sdk-async-coroutines:koverFindJar SKIPPED
+:sdk-async-coroutines:processTestResources SKIPPED
+:sdk-async-coroutines:testClasses SKIPPED
+:sdk-async-coroutines:test SKIPPED
+:sdk-async-coroutines:koverGenerateArtifactJvm SKIPPED
+:sdk-async-coroutines:koverGenerateArtifact SKIPPED
+:sdk-async-netty:checkKotlinGradlePluginConfigurationErrors SKIPPED
+:sdk-async-netty:compileKotlin SKIPPED
+:sdk-async-netty:compileJava SKIPPED
+:sdk-async-netty:processResources SKIPPED
+:sdk-async-netty:classes SKIPPED
+:sdk-async-netty:jar SKIPPED
+:sdk-async-netty:compileTestKotlin SKIPPED
+:sdk-async-netty:compileTestJava SKIPPED
+:sdk-async-netty:koverFindJar SKIPPED
+:sdk-async-netty:processTestResources SKIPPED
+:sdk-async-netty:testClasses SKIPPED
+:sdk-async-netty:test SKIPPED
+:sdk-async-netty:koverGenerateArtifactJvm SKIPPED
+:sdk-async-netty:koverGenerateArtifact SKIPPED
+:sdk-async-reactor:checkKotlinGradlePluginConfigurationErrors SKIPPED
+:sdk-async-reactor:compileKotlin SKIPPED
+:sdk-async-reactor:compileJava SKIPPED
+:sdk-async-reactor:processResources SKIPPED
+:sdk-async-reactor:classes SKIPPED
+:sdk-async-reactor:jar SKIPPED
+:sdk-io-okio3:checkKotlinGradlePluginConfigurationErrors SKIPPED
+:sdk-io-okio3:compileKotlin SKIPPED
+:sdk-io-okio3:compileJava SKIPPED
+:sdk-io-okio3:processResources SKIPPED
+:sdk-io-okio3:classes SKIPPED
+:sdk-io-okio3:jar SKIPPED
+:sdk-async-reactor:compileTestKotlin SKIPPED
+:sdk-async-reactor:compileTestJava SKIPPED
+:sdk-async-reactor:koverFindJar SKIPPED
+:sdk-async-reactor:processTestResources SKIPPED
+:sdk-async-reactor:testClasses SKIPPED
+:sdk-async-reactor:test SKIPPED
+:sdk-async-reactor:koverGenerateArtifactJvm SKIPPED
+:sdk-async-reactor:koverGenerateArtifact SKIPPED
+:sdk-async-virtualthreads:checkKotlinGradlePluginConfigurationErrors SKIPPED
+:sdk-async-virtualthreads:compileKotlin SKIPPED
+:sdk-async-virtualthreads:compileJava SKIPPED
+:sdk-async-virtualthreads:processResources SKIPPED
+:sdk-async-virtualthreads:classes SKIPPED
+:sdk-async-virtualthreads:jar SKIPPED
+:sdk-async-virtualthreads:compileTestKotlin SKIPPED
+:sdk-async-virtualthreads:compileTestJava SKIPPED
+:sdk-async-virtualthreads:koverFindJar SKIPPED
+:sdk-async-virtualthreads:processTestResources SKIPPED
+:sdk-async-virtualthreads:testClasses SKIPPED
+:sdk-async-virtualthreads:test SKIPPED
+:sdk-async-virtualthreads:koverGenerateArtifactJvm SKIPPED
+:sdk-async-virtualthreads:koverGenerateArtifact SKIPPED
+:sdk-core:compileTestFixturesKotlin SKIPPED
+:sdk-core:compileTestFixturesJava SKIPPED
+:sdk-core:processTestFixturesResources SKIPPED
+:sdk-core:testFixturesClasses SKIPPED
+:sdk-core:testFixturesJar SKIPPED
+:sdk-core:compileTestKotlin SKIPPED
+:sdk-core:compileTestJava SKIPPED
+:sdk-core:koverFindJar SKIPPED
+:sdk-core:processTestResources SKIPPED
+:sdk-core:testClasses SKIPPED
+:sdk-core:test SKIPPED
+:sdk-core:koverGenerateArtifactJvm SKIPPED
+:sdk-core:koverGenerateArtifact SKIPPED
+:sdk-io-okio3:compileTestKotlin SKIPPED
+:sdk-io-okio3:compileTestJava SKIPPED
+:sdk-io-okio3:koverFindJar SKIPPED
+:sdk-io-okio3:processTestResources SKIPPED
+:sdk-io-okio3:testClasses SKIPPED
+:sdk-io-okio3:test SKIPPED
+:sdk-io-okio3:koverGenerateArtifactJvm SKIPPED
+:sdk-io-okio3:koverGenerateArtifact SKIPPED
+:sdk-serde-jackson:checkKotlinGradlePluginConfigurationErrors SKIPPED
+:sdk-serde-jackson:compileKotlin SKIPPED
+:sdk-serde-jackson:compileJava SKIPPED
+:sdk-serde-jackson:processResources SKIPPED
+:sdk-serde-jackson:classes SKIPPED
+:sdk-serde-jackson:jar SKIPPED
+:sdk-serde-jackson:compileTestKotlin SKIPPED
+:sdk-serde-jackson:compileTestJava SKIPPED
+:sdk-serde-jackson:koverFindJar SKIPPED
+:sdk-serde-jackson:processTestResources SKIPPED
+:sdk-serde-jackson:testClasses SKIPPED
+:sdk-serde-jackson:test SKIPPED
+:sdk-serde-jackson:koverGenerateArtifactJvm SKIPPED
+:sdk-serde-jackson:koverGenerateArtifact SKIPPED
+:sdk-transport-jdkhttp:checkKotlinGradlePluginConfigurationErrors SKIPPED
+:sdk-transport-jdkhttp:compileKotlin SKIPPED
+:sdk-transport-jdkhttp:compileJava SKIPPED
+:sdk-transport-jdkhttp:processResources SKIPPED
+:sdk-transport-jdkhttp:classes SKIPPED
+:sdk-transport-jdkhttp:jar SKIPPED
+:sdk-transport-jdkhttp:compileTestKotlin SKIPPED
+:sdk-transport-jdkhttp:compileTestJava SKIPPED
+:sdk-transport-jdkhttp:koverFindJar SKIPPED
+:sdk-transport-jdkhttp:processTestResources SKIPPED
+:sdk-transport-jdkhttp:testClasses SKIPPED
+:sdk-transport-jdkhttp:test SKIPPED
+:sdk-transport-jdkhttp:koverGenerateArtifactJvm SKIPPED
+:sdk-transport-jdkhttp:koverGenerateArtifact SKIPPED
+:sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors SKIPPED
+:sdk-transport-okhttp:compileKotlin SKIPPED
+:sdk-transport-okhttp:compileJava SKIPPED
+:sdk-transport-okhttp:processResources SKIPPED
+:sdk-transport-okhttp:classes SKIPPED
+:sdk-transport-okhttp:jar SKIPPED
+:sdk-transport-okhttp:compileTestKotlin SKIPPED
+:sdk-transport-okhttp:compileTestJava SKIPPED
+:sdk-transport-okhttp:koverFindJar SKIPPED
+:sdk-transport-okhttp:processTestResources SKIPPED
+:sdk-transport-okhttp:testClasses SKIPPED
+:sdk-transport-okhttp:test SKIPPED
+:sdk-transport-okhttp:koverGenerateArtifactJvm SKIPPED
+:sdk-transport-okhttp:koverGenerateArtifact SKIPPED
+:koverCachedVerify SKIPPED
+:koverVerify SKIPPED
+
+[Incubating] Problems report is available at: file:///tmp/claude-0/s/270675820248/scratchpad/probes/verification-risk-r1/base/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.5.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 989ms
+9 actionable tasks: 9 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html

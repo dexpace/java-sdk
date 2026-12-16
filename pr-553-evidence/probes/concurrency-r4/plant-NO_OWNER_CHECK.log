@@ -1,0 +1,36 @@
+leaf completes=true jdk16=false deadline+scheduler=false            2594 states  ok
+leaf completes=true jdk16=false deadline+scheduler=true            60510 states  ok
+leaf completes=true jdk16=true deadline+scheduler=false             2039 states  ok
+leaf completes=true jdk16=true deadline+scheduler=true             43012 states  ok
+leaf completes=false jdk16=false deadline+scheduler=false            369 states  ok
+leaf completes=false jdk16=false deadline+scheduler=true            6315 states  ok
+leaf completes=false jdk16=true deadline+scheduler=false             500 states  ok
+leaf completes=false jdk16=true deadline+scheduler=true             9790 states  ok
+leaf deadline, no canceller                                         2186 states  ok
+leaf obtrude                                                        2624 states  ok
+leaf scheduler rejects the timer                                     152 states  ok
+leaf scheduler rejects, canceller                                   3430 states  ok
+leaf executor rejects resumptions                                   3875 states  ok
+leaf executor rejects, no canceller                                  168 states  ok
+leaf executor rejects, deadline                                    88779 states  ok
+sync caller interrupt                                                481 states  ok
+sync caller interrupt + deadline                                    1417 states  ok
+sync parent cancel + deadline                                       9733 states  ok
+sync parent cancel, stage never completes                            439 states  ok
+region OkHttp execute                                                531 states  ok
+region OkHttp execute + foreign interrupt                           1451 states  ok
+region JDK get()                                                     715 states  ok
+region JDK get() + foreign interrupt                                2095 states  ok
+region OkHttp, self-detected call deadline                            70 states  ok
+region OkHttp, self-detected call deadline + cancel                 1737 states  ok
+hooks two attempts                                                  2882 states  ok
+hooks two attempts, late attempt-1 response                        15464 states  ok
+region OkHttp + a second thread in a region                         4637 states  ok
+region JDK get() + a second thread + foreign interrupt             18255 states  ok
+delay backoff                                                       1769 states  ok
+delay backoff, scheduler rejects                                      29 states  ok
+delay backoff, scheduler rejects, canceller                          430 states  ok
+forks and side calls                                                3011 states  CHILDREN_CANCELLED
+    CHILDREN_CANCELLED: fork F2 registered after its owner returned: it runs unawaited
+      trace: engine:ForkMain@0 > engine:ForkMain@1 > second:ForkTask@0 > engine:ForkMain@2 > engine:ForkMain@3 > second:ForkTask@1
+variant FIXED plants [NO_OWNER_CHECK]: 291489 states; rows failing: {CHILDREN_CANCELLED=1}

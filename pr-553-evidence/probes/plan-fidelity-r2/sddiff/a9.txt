@@ -1,0 +1,17 @@
+**SD-9 — Fallback trigger for the engine.** If `verifyAllocations` fails on a scenario after the slice that ports it
+(S4, S6, S7, SD-5) or after S9, the excess is first attributed by allocating class, exactly: the failing scenario's call
+runs 1,000,000 times under the gate's flags and Epsilon GC (`-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC`,
+nothing collected), and two class histograms (`GC.class_histogram -all`) taken before and after give each class's
+objects and bytes per call, which sum to the gate's value. JMH's JFR profiler is not the tool: its allocation samples
+are throttled, each weighted with all the thread allocated since the previous one, and on a 168 B call they put 140 B
+on a 40 B continuation and 17 B on the 96 B `Call` (M21). When
+the continuation classes' bytes per call exceed the scenario's excess by at least the shell frame's bytes (a state
+machine keeps one object), the engine's hot path (`runCall` and the stages, §6.2) is rewritten as one explicitly
+allocated state object per call, a `when`-dispatched loop over the plan's stage array, still one implementation for
+every caller, sync and async alike; otherwise each class over §6.2.3's budget is brought back to it where it is
+allocated. kotlinx-coroutines and a sync-first engine are not fallbacks (approved design §15). *Evidence:* M8; M14,
+where the engine as §6.2 first described it exceeded the margin more through its per-call objects (480 B of
+`oneHook`'s 896 B) than through its frames, which a state machine alone would not have fixed; M21.
+
+### 4.3 Modules, packages and names
+

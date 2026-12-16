@@ -1,0 +1,8 @@
+----- comment by OmarAlJarrah at 2026-12-14T14:03:04Z
+**Not decided by the pipeline plugins redesign (tracking: #524); this stays open on purpose.** Notes from the redesign that bear on it:
+
+- The redesign keeps bodies as they are. Its one hedge is a push-based SSE parser (#549), so a non-blocking body source for streams can be added later without an API break.
+- After the redesign, the body model is where the remaining thread cost lives for async and coroutine callers: reading a body holds a thread, and each long-lived SSE stream parks one. If high-concurrency streaming matters, that weighs on this decision.
+- During the design discussion, option A (`java.io` at the body seam, deleting the global `Io` provider) was suggested as the likely direction, with lower confidence than the rest of the design. It was not adopted as part of the approved design.
+
+

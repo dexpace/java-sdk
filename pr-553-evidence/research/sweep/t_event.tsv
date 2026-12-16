@@ -1,0 +1,55 @@
+543	open	Pipeline redesign P5: core events (EventDefinition, emission points, event sink)	enhancement,sdk-core,design,pipeline-redesign
+368	open	Remove the double DEBUG check in the dropped-event-field diagnostic	sdk-core,tech-debt,sweep-2026-12
+545	open	Pipeline redesign P5: move metrics out of the core into event subscribers	enhancement,sdk-core,pipeline-redesign
+305	open	SSE end-of-stream dispatch and last-event-id handling diverge from WHATWG	bug,sdk-core,severity: low,sweep-2026-12
+258	open	SSE streams with CR-only line endings deliver each event one message late	bug,sdk-core,severity: medium,sweep-2026-12
+465	open	SSE: one response-owning typed EventStream with map, and a mapper that sees the whole event	enhancement,sdk-core,design,sweep-2026-12
+164	open	Spike: choose the reporting level when field("event") collides with the event-name tag	Spike
+324	open	Reactor SSE Flux has no single-subscriber guard and blocks the requesting thread	bug,severity: low,sweep-2026-12
+544	open	Pipeline redesign P5: Monitor plugin	enhancement,sdk-core,pipeline-redesign
+448	open	Record response bodies for logging as the caller reads them, not by reading ahead	enhancement,sdk-core,design,sweep-2026-12
+530	open	Pipeline redesign P1: plugin model, positions, hapi-style ordering, build() validation	enhancement,sdk-core,design,pipeline-redesign
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+304	open	ServerSentEvent.data exposes a mutable list	bug,sdk-core,severity: low,sweep-2026-12
+537	open	Pipeline redesign P2: built-in Logging plugin (logs and spans, no metrics)	enhancement,sdk-core,pipeline-redesign
+270	open	Netty bridge leaks a Response when the Netty future is cancelled before completion	bug,severity: medium,sweep-2026-12
+390	open	Move the duplicated dropped-header logging from both transports into sdk-core	tech-debt,sweep-2026-12
+484	open	Instrumentation steps: no test asserts the redacted url.full or the forwarded query allow-list	sdk-core,tests
+532	open	Pipeline redesign P1: trusted origins and the pre-send secret check	enhancement,sdk-core,security,design,pipeline-redesign
+533	open	Pipeline redesign P1: context propagation, waits, fork and side requests	enhancement,sdk-core,design,pipeline-redesign
+166	open	Spike: add test coverage for event-key dedup edge cases	Spike
+365	open	HttpTracer and HttpTracerFactory are never called: delete or wire them (owner call)	sdk-core,tech-debt,sweep-2026-12
+165	open	Spike: revisit the throttle granularity of the dropped-event-field diagnostic	Spike
+534	open	Pipeline redesign P2: built-in Redirect plugin	enhancement,sdk-core,pipeline-redesign
+549	open	Pipeline redesign: make the SSE parser push-based (hedge for #474)	enhancement,sdk-core,pipeline-redesign
+309	open	TypedSseStream mishandles a Java mapper that returns null	bug,sdk-core,severity: low,sweep-2026-12
+548	open	Pipeline redesign: rewrite the product spec and docs for the plugin model	documentation,design,pipeline-redesign
+535	open	Pipeline redesign P2: built-in Retry plugin	enhancement,sdk-core,pipeline-redesign
+422	open	Remove dead public SSE surface (ServerSentEventListener, readServerSentEventsAsIterable, isEmpty)	sdk-core,tech-debt,sweep-2026-12
+336	open	SSE/IO test gaps, and docs/io.md contradicts ServiceLoader auto-discovery	documentation,sdk-core,sweep-2026-12
+536	open	Pipeline redesign P2: built-in Auth plugin (Authenticator SPI and SecurityRequirement)	enhancement,sdk-core,security,pipeline-redesign
+347	open	Replace hand-written hashCode in Request and ServerSentEvent with Objects.hash	sdk-core,tech-debt,sweep-2026-12
+274	open	OkHttp silently re-sends a 503 with Retry-After: 0 once, including POSTs	bug,severity: medium,sweep-2026-12
+471	open	Decision: async execution strategy (keep native async with shared policy, or go sync-first)	sdk-core,Spike,design,sweep-2026-12
+338	open	product-spec.md: resolve internal contradictions (RETRY-27/20, RETRY-2/XCUT-6, PIPE-40/REDIR-6, OBS-32, BODY-9, §8.3)	documentation,sweep-2026-12
+366	open	Replace the Java static-helper companions on Tracer, LongCounter and DoubleHistogram with interface overloads	sdk-core,tech-debt,sweep-2026-12
+506	open	HTTP models: test every public collection accessor by downcasting and mutating it	sdk-core,tests
+230	open	UrlRedactor leaks credentials when the URL's userinfo contains more than one '@'	bug,sdk-core,security,severity: high,sweep-2026-12
+483	closed	Instrumentation: compute url.full, the span name and the start time once in InstrumentationEmitter, and correct its KDoc	documentation,sdk-core,tech-debt
+107	open	Sync instrumentation step eagerly drains unknown-length response bodies, stalling time-to-first-byte under BODY_AND_HEADERS	bug,sdk-core
+213	open	Add sdk-instrumentation-otel: wire the observability seams to an OpenTelemetry backend	enhancement
+108	open	Emit the true body size (and a truncation flag) in instrumentation, not just the preview-capped size	enhancement,sdk-core
+498	open	docs/release-automation.md: correct the ruleset, OSSRH, metadata and masking statements, and tighten the workflow outline	documentation,build
+26	closed	Extract a shared instrumentation emitter from the sync and async steps	sdk-core,tech-debt
+482	open	Cross-transport behavioral divergences between the OkHttp and JDK transports	bug,documentation,sdk-core
+217	open	Add a byte-transfer progress primitive for uploads and downloads	enhancement,sdk-core
+212	open	Add transport-agnostic response decompression and Accept-Encoding negotiation	bug,enhancement,sdk-core
+116	closed	Structured log can emit a duplicate "event" key when the event-name tag collides with a user key	bug,sdk-core
+62	closed	Generate a per-endpoint SSE adapter mapping events to typed models	enhancement,codegen
+10	closed	Confirm intended log level for the VirtualThreads executor close event	
+12	closed	Structured log emits a duplicate key when it appears in both the global context and a per-event field	
+178	closed	io + instrumentation: simplify TeeSink staging and logging/redaction helpers	sdk-core,tech-debt
+176	closed	http/sse: shared optional-space strip, stdlib retry parsing, leaner ByteArrayBuilder.grow	sdk-core,tech-debt
+180	closed	sdk-io-okio3 + sdk-async-reactor: collapse duplicated adapter idioms	tech-debt
+169	closed	http/pipeline/steps: dedupe retry/auth step helpers and small cleanups	sdk-core,tech-debt
+179	closed	config/util/serde: dedupe defaults, fold single-use helpers, drop a no-op @JvmName	sdk-core,tech-debt

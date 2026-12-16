@@ -1,0 +1,14 @@
+CHECK_THEN_WRITE flags inv=5000 ran=5000 10.39s no failure
+EXIT_WITHOUT_LOCK regionExit inv=5000 ran=32 3.72s FAILED: the worker's next task sees the cancel's interrupt
+EVERY_INTERRUPT_DELIVERED priorFlag inv=5000 ran=12 3.38s FAILED: the thread's own interrupt was cleared at the region's exit
+SELF_INTERRUPT selfInterrupt inv=5000 ran=5 2.80s no failure
+HOOK_LIST_AND_FLAG hookRegister inv=5000 ran=12 3.59s FAILED: the hook ran 0 times
+HOOKS_UNDER_LOCK hooksUnderLock inv=5000 ran=2 3.47s FAILED: a hook ran under the table's lock
+NO_RECHECK leafNoStage inv=5000 ran=31 4.40s FAILED: the call never ended
+REREAD_BEFORE_REGISTER leafLate inv=5000 ran=12 4.26s FAILED: response delivered=false closed 0 times
+NO_RECHECK leafLate inv=5000 ran=12 3.97s FAILED: response delivered=false closed 0 times
+NO_SELF_CHECK timer inv=5000 ran=17 3.95s FAILED: a live timer holds the leaf after the call ended
+DROP_ON_FAILURE dropOnFailure inv=5000 ran=11 3.71s FAILED: the aborted attempt's hook ran 0 times
+REGISTER_NO_CANCEL_CHECK forkCancel inv=5000 ran=4 3.14s FAILED: a fork registered as its call was cancelled ran on
+NO_OWNER_CHECK forkOwner inv=5000 ran=2 3.43s FAILED: a fork created as its owner returned ran on
+REJECT_ENDS_AT_ONCE rejectSchedule inv=5000 ran=2 3.68s FAILED: resumed 2 times

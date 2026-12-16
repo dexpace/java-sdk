@@ -1,0 +1,15 @@
+**SD-18 — Two fast paths for `send`.** `build()` decides whether a pipeline may take them (no handlers, no slots, no
+call span); each call then picks one by its merged options and the sinks. (1) No event sink and no `timeout` or
+`attemptTimeout`: `send` calls `transport.execute(request, Call.NONE)`. (2) A timeout or a sink: `send` creates a real
+`Call`, checks the deadline before sending, raises the call and attempt events, and calls
+`transport.execute(request, call)` directly, without an engine coroutine. Fast path 2 runs the call's start and finish
+through the same internal functions the engine's `runCall` and transport stage call (the before-send deadline check,
+the four call and attempt events with their payloads and outcome, the classification of a failure, closing on exit),
+so the two cannot differ (approved design anti-goal 5); `EventsTest` and the deadline rows of `EngineTest` run each
+case on a pipeline with and without a slot and expect the same events and exceptions. Both apply only when the call's
+trust root is the request's own origin (not under `asTransport()`, a paginator anchor or a side call, SD-44/45/52)
+and that request has one (SD-40: a URL whose authority falls outside RFC 3986's has none), which makes the skipped
+secret check a no-op. `sendAsync` takes neither: its future must be able to abort the call, so
+it always runs the engine. *Evidence:* approved design §10.2 rule 1; M8, M14 (`timeout` at base allocates nothing, so
+the engine's `Call`, driver and shell frame would spend the margin before the transport's `Duration`).
+

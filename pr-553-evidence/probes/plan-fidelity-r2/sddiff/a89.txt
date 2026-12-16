@@ -1,0 +1,11 @@
+**SD-89 — Spec structure.** Section numbering §1–§20 is kept. New prefixes `PLUG` (plugins and ordering), `CALL` (the
+call), `TRUST` (trusted origins and secrets), `EVT` (events); `PIPE` continues from PIPE-41 so the skills lint keeps
+catching stale citations of retired `PIPE` ids (§9). Retired ids are never reused; a "Retired requirements" appendix
+maps each to its successor. The 17 contradiction rows of Appendix A.3 are resolved as SD-22, SD-27, SD-40, SD-46, SD-55,
+SD-63 and SD-78 decide: each is amended but BODY-22 and BODY-23, deleted, and NFR-2, kept (the spec ledger's §4.1 rows
+1–7). #338's rows that this pull request decides: RETRY-27/RETRY-20 by SD-55; RETRY-2/XCUT-6 by SD-55's
+capability-first rule; PIPE-40/REDIR-6/22 in REDIR's favour by SD-59 and PIPE-52; OBS-32's unit by SD-69's recipe;
+§8.3 deleted. Its SSE-14/16 row stays open: SD-83 amends both for the push parser and keeps the WHATWG divergence the
+row records. Its other rows are in sections this pull request does not rewrite (§1.2). Appendix C's hand-kept
+"664 requirements across 19 subsystems" line is replaced by the command that derives it.
+

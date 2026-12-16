@@ -1,0 +1,1055 @@
+
+------------------------------------------------------------
+Tasks runnable from root project 'java-sdk'
+------------------------------------------------------------
+
+Application tasks
+-----------------
+sdk-example:run - Runs this project as a JVM application
+
+Build tasks
+-----------
+assemble - Assembles the outputs of this project.
+sdk-async-coroutines:assemble - Assembles the outputs of this project.
+sdk-async-netty:assemble - Assembles the outputs of this project.
+sdk-async-reactor:assemble - Assembles the outputs of this project.
+sdk-async-virtualthreads:assemble - Assembles the outputs of this project.
+sdk-core:assemble - Assembles the outputs of this project.
+sdk-example:assemble - Assembles the outputs of this project.
+sdk-io-okio3:assemble - Assembles the outputs of this project.
+sdk-serde-jackson:assemble - Assembles the outputs of this project.
+sdk-shrink-test:assemble - Assembles the outputs of this project.
+sdk-transport-jdkhttp:assemble - Assembles the outputs of this project.
+sdk-transport-okhttp:assemble - Assembles the outputs of this project.
+build - Assembles and tests this project.
+sdk-async-coroutines:build - Assembles and tests this project.
+sdk-async-netty:build - Assembles and tests this project.
+sdk-async-reactor:build - Assembles and tests this project.
+sdk-async-virtualthreads:build - Assembles and tests this project.
+sdk-core:build - Assembles and tests this project.
+sdk-example:build - Assembles and tests this project.
+sdk-io-okio3:build - Assembles and tests this project.
+sdk-serde-jackson:build - Assembles and tests this project.
+sdk-shrink-test:build - Assembles and tests this project.
+sdk-transport-jdkhttp:build - Assembles and tests this project.
+sdk-transport-okhttp:build - Assembles and tests this project.
+sdk-async-coroutines:buildDependents - Assembles and tests this project and all projects that depend on it.
+sdk-async-netty:buildDependents - Assembles and tests this project and all projects that depend on it.
+sdk-async-reactor:buildDependents - Assembles and tests this project and all projects that depend on it.
+sdk-async-virtualthreads:buildDependents - Assembles and tests this project and all projects that depend on it.
+sdk-core:buildDependents - Assembles and tests this project and all projects that depend on it.
+sdk-example:buildDependents - Assembles and tests this project and all projects that depend on it.
+sdk-io-okio3:buildDependents - Assembles and tests this project and all projects that depend on it.
+sdk-serde-jackson:buildDependents - Assembles and tests this project and all projects that depend on it.
+sdk-shrink-test:buildDependents - Assembles and tests this project and all projects that depend on it.
+sdk-transport-jdkhttp:buildDependents - Assembles and tests this project and all projects that depend on it.
+sdk-transport-okhttp:buildDependents - Assembles and tests this project and all projects that depend on it.
+sdk-async-coroutines:buildKotlinToolingMetadata - Build metadata json file containing information about the used Kotlin tooling
+sdk-async-netty:buildKotlinToolingMetadata - Build metadata json file containing information about the used Kotlin tooling
+sdk-async-reactor:buildKotlinToolingMetadata - Build metadata json file containing information about the used Kotlin tooling
+sdk-async-virtualthreads:buildKotlinToolingMetadata - Build metadata json file containing information about the used Kotlin tooling
+sdk-core:buildKotlinToolingMetadata - Build metadata json file containing information about the used Kotlin tooling
+sdk-example:buildKotlinToolingMetadata - Build metadata json file containing information about the used Kotlin tooling
+sdk-io-okio3:buildKotlinToolingMetadata - Build metadata json file containing information about the used Kotlin tooling
+sdk-serde-jackson:buildKotlinToolingMetadata - Build metadata json file containing information about the used Kotlin tooling
+sdk-shrink-test:buildKotlinToolingMetadata - Build metadata json file containing information about the used Kotlin tooling
+sdk-transport-jdkhttp:buildKotlinToolingMetadata - Build metadata json file containing information about the used Kotlin tooling
+sdk-transport-okhttp:buildKotlinToolingMetadata - Build metadata json file containing information about the used Kotlin tooling
+sdk-async-coroutines:buildNeeded - Assembles and tests this project and all projects it depends on.
+sdk-async-netty:buildNeeded - Assembles and tests this project and all projects it depends on.
+sdk-async-reactor:buildNeeded - Assembles and tests this project and all projects it depends on.
+sdk-async-virtualthreads:buildNeeded - Assembles and tests this project and all projects it depends on.
+sdk-core:buildNeeded - Assembles and tests this project and all projects it depends on.
+sdk-example:buildNeeded - Assembles and tests this project and all projects it depends on.
+sdk-io-okio3:buildNeeded - Assembles and tests this project and all projects it depends on.
+sdk-serde-jackson:buildNeeded - Assembles and tests this project and all projects it depends on.
+sdk-shrink-test:buildNeeded - Assembles and tests this project and all projects it depends on.
+sdk-transport-jdkhttp:buildNeeded - Assembles and tests this project and all projects it depends on.
+sdk-transport-okhttp:buildNeeded - Assembles and tests this project and all projects it depends on.
+sdk-async-coroutines:classes - Assembles main classes.
+sdk-async-netty:classes - Assembles main classes.
+sdk-async-reactor:classes - Assembles main classes.
+sdk-async-virtualthreads:classes - Assembles main classes.
+sdk-core:classes - Assembles main classes.
+sdk-example:classes - Assembles main classes.
+sdk-io-okio3:classes - Assembles main classes.
+sdk-serde-jackson:classes - Assembles main classes.
+sdk-shrink-test:classes - Assembles main classes.
+sdk-transport-jdkhttp:classes - Assembles main classes.
+sdk-transport-okhttp:classes - Assembles main classes.
+clean - Deletes the build directory.
+sdk-async-coroutines:clean - Deletes the build directory.
+sdk-async-netty:clean - Deletes the build directory.
+sdk-async-reactor:clean - Deletes the build directory.
+sdk-async-virtualthreads:clean - Deletes the build directory.
+sdk-core:clean - Deletes the build directory.
+sdk-example:clean - Deletes the build directory.
+sdk-io-okio3:clean - Deletes the build directory.
+sdk-serde-jackson:clean - Deletes the build directory.
+sdk-shrink-test:clean - Deletes the build directory.
+sdk-transport-jdkhttp:clean - Deletes the build directory.
+sdk-transport-okhttp:clean - Deletes the build directory.
+sdk-async-coroutines:jar - Assembles a jar archive containing the classes of the 'main' feature.
+sdk-async-netty:jar - Assembles a jar archive containing the classes of the 'main' feature.
+sdk-async-reactor:jar - Assembles a jar archive containing the classes of the 'main' feature.
+sdk-async-virtualthreads:jar - Assembles a jar archive containing the classes of the 'main' feature.
+sdk-core:jar - Assembles a jar archive containing the classes of the 'main' feature.
+sdk-example:jar - Assembles a jar archive containing the classes of the 'main' feature.
+sdk-io-okio3:jar - Assembles a jar archive containing the classes of the 'main' feature.
+sdk-serde-jackson:jar - Assembles a jar archive containing the classes of the 'main' feature.
+sdk-shrink-test:jar - Assembles a jar archive containing the classes of the 'main' feature.
+sdk-transport-jdkhttp:jar - Assembles a jar archive containing the classes of the 'main' feature.
+sdk-transport-okhttp:jar - Assembles a jar archive containing the classes of the 'main' feature.
+sdk-async-coroutines:javadocJar - Assembles a jar archive containing the main javadoc.
+sdk-async-netty:javadocJar - Assembles a jar archive containing the main javadoc.
+sdk-async-reactor:javadocJar - Assembles a jar archive containing the main javadoc.
+sdk-async-virtualthreads:javadocJar - Assembles a jar archive containing the main javadoc.
+sdk-core:javadocJar - Assembles a jar archive containing the main javadoc.
+sdk-example:javadocJar - Assembles a jar archive containing the main javadoc.
+sdk-io-okio3:javadocJar - Assembles a jar archive containing the main javadoc.
+sdk-serde-jackson:javadocJar - Assembles a jar archive containing the main javadoc.
+sdk-shrink-test:javadocJar - Assembles a jar archive containing the main javadoc.
+sdk-transport-jdkhttp:javadocJar - Assembles a jar archive containing the main javadoc.
+sdk-transport-okhttp:javadocJar - Assembles a jar archive containing the main javadoc.
+sdk-async-coroutines:kotlinSourcesJar - Assembles a jar archive containing the sources of target 'kotlin'.
+sdk-async-netty:kotlinSourcesJar - Assembles a jar archive containing the sources of target 'kotlin'.
+sdk-async-reactor:kotlinSourcesJar - Assembles a jar archive containing the sources of target 'kotlin'.
+sdk-async-virtualthreads:kotlinSourcesJar - Assembles a jar archive containing the sources of target 'kotlin'.
+sdk-core:kotlinSourcesJar - Assembles a jar archive containing the sources of target 'kotlin'.
+sdk-example:kotlinSourcesJar - Assembles a jar archive containing the sources of target 'kotlin'.
+sdk-io-okio3:kotlinSourcesJar - Assembles a jar archive containing the sources of target 'kotlin'.
+sdk-serde-jackson:kotlinSourcesJar - Assembles a jar archive containing the sources of target 'kotlin'.
+sdk-shrink-test:kotlinSourcesJar - Assembles a jar archive containing the sources of target 'kotlin'.
+sdk-transport-jdkhttp:kotlinSourcesJar - Assembles a jar archive containing the sources of target 'kotlin'.
+sdk-transport-okhttp:kotlinSourcesJar - Assembles a jar archive containing the sources of target 'kotlin'.
+sdk-async-coroutines:sourcesJar - Assembles a jar archive containing the main sources.
+sdk-async-netty:sourcesJar - Assembles a jar archive containing the main sources.
+sdk-async-reactor:sourcesJar - Assembles a jar archive containing the main sources.
+sdk-async-virtualthreads:sourcesJar - Assembles a jar archive containing the main sources.
+sdk-core:sourcesJar - Assembles a jar archive containing the main sources.
+sdk-example:sourcesJar - Assembles a jar archive containing the main sources.
+sdk-io-okio3:sourcesJar - Assembles a jar archive containing the main sources.
+sdk-serde-jackson:sourcesJar - Assembles a jar archive containing the main sources.
+sdk-shrink-test:sourcesJar - Assembles a jar archive containing the main sources.
+sdk-transport-jdkhttp:sourcesJar - Assembles a jar archive containing the main sources.
+sdk-transport-okhttp:sourcesJar - Assembles a jar archive containing the main sources.
+sdk-async-coroutines:testClasses - Assembles test classes.
+sdk-async-netty:testClasses - Assembles test classes.
+sdk-async-reactor:testClasses - Assembles test classes.
+sdk-async-virtualthreads:testClasses - Assembles test classes.
+sdk-core:testClasses - Assembles test classes.
+sdk-example:testClasses - Assembles test classes.
+sdk-io-okio3:testClasses - Assembles test classes.
+sdk-serde-jackson:testClasses - Assembles test classes.
+sdk-shrink-test:testClasses - Assembles test classes.
+sdk-transport-jdkhttp:testClasses - Assembles test classes.
+sdk-transport-okhttp:testClasses - Assembles test classes.
+sdk-core:testFixturesClasses - Assembles test fixtures classes.
+sdk-core:testFixturesJar - Assembles a jar archive containing the classes of the 'testFixtures' feature.
+
+Build Setup tasks
+-----------------
+init - Initializes a new Gradle build.
+updateDaemonJvm - Generates or updates the Gradle Daemon JVM criteria.
+wrapper - Generates Gradle wrapper files.
+
+Distribution tasks
+------------------
+sdk-example:assembleDist - Assembles the main distributions
+sdk-example:distTar - Bundles the project as a distribution.
+sdk-example:distZip - Bundles the project as a distribution.
+sdk-example:installDist - Installs the project as a distribution as-is.
+
+Documentation tasks
+-------------------
+sdk-async-coroutines:javadoc - Generates Javadoc API documentation for the 'main' feature.
+sdk-async-netty:javadoc - Generates Javadoc API documentation for the 'main' feature.
+sdk-async-reactor:javadoc - Generates Javadoc API documentation for the 'main' feature.
+sdk-async-virtualthreads:javadoc - Generates Javadoc API documentation for the 'main' feature.
+sdk-core:javadoc - Generates Javadoc API documentation for the 'main' feature.
+sdk-example:javadoc - Generates Javadoc API documentation for the 'main' feature.
+sdk-io-okio3:javadoc - Generates Javadoc API documentation for the 'main' feature.
+sdk-serde-jackson:javadoc - Generates Javadoc API documentation for the 'main' feature.
+sdk-shrink-test:javadoc - Generates Javadoc API documentation for the 'main' feature.
+sdk-transport-jdkhttp:javadoc - Generates Javadoc API documentation for the 'main' feature.
+sdk-transport-okhttp:javadoc - Generates Javadoc API documentation for the 'main' feature.
+sdk-core:testFixturesJavadoc - Generates Javadoc API documentation for the 'testFixtures' feature.
+
+Formatting tasks
+----------------
+ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+sdk-async-coroutines:ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+sdk-async-netty:ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+sdk-async-reactor:ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+sdk-async-virtualthreads:ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+sdk-core:ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+sdk-example:ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+sdk-io-okio3:ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+sdk-serde-jackson:ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+sdk-shrink-test:ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+sdk-transport-jdkhttp:ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+sdk-transport-okhttp:ktlintFormat - Runs the ktlint formatter on all kotlin sources in this project.
+
+Help tasks
+----------
+addKtlintCheckGitPreCommitHook - Adds git hook to run ktlintCheck on changed files
+addKtlintFormatGitPreCommitHook - Adds git hook to run ktlintFormat on changed files
+artifactTransforms - Displays the Artifact Transforms that can be executed in root project 'java-sdk'.
+sdk-async-coroutines:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':sdk-async-coroutines'.
+sdk-async-netty:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':sdk-async-netty'.
+sdk-async-reactor:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':sdk-async-reactor'.
+sdk-async-virtualthreads:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':sdk-async-virtualthreads'.
+sdk-core:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':sdk-core'.
+sdk-example:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':sdk-example'.
+sdk-io-okio3:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':sdk-io-okio3'.
+sdk-serde-jackson:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':sdk-serde-jackson'.
+sdk-shrink-test:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':sdk-shrink-test'.
+sdk-transport-jdkhttp:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':sdk-transport-jdkhttp'.
+sdk-transport-okhttp:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':sdk-transport-okhttp'.
+buildEnvironment - Displays all buildscript dependencies declared in root project 'java-sdk'.
+sdk-async-coroutines:buildEnvironment - Displays all buildscript dependencies declared in project ':sdk-async-coroutines'.
+sdk-async-netty:buildEnvironment - Displays all buildscript dependencies declared in project ':sdk-async-netty'.
+sdk-async-reactor:buildEnvironment - Displays all buildscript dependencies declared in project ':sdk-async-reactor'.
+sdk-async-virtualthreads:buildEnvironment - Displays all buildscript dependencies declared in project ':sdk-async-virtualthreads'.
+sdk-core:buildEnvironment - Displays all buildscript dependencies declared in project ':sdk-core'.
+sdk-example:buildEnvironment - Displays all buildscript dependencies declared in project ':sdk-example'.
+sdk-io-okio3:buildEnvironment - Displays all buildscript dependencies declared in project ':sdk-io-okio3'.
+sdk-serde-jackson:buildEnvironment - Displays all buildscript dependencies declared in project ':sdk-serde-jackson'.
+sdk-shrink-test:buildEnvironment - Displays all buildscript dependencies declared in project ':sdk-shrink-test'.
+sdk-transport-jdkhttp:buildEnvironment - Displays all buildscript dependencies declared in project ':sdk-transport-jdkhttp'.
+sdk-transport-okhttp:buildEnvironment - Displays all buildscript dependencies declared in project ':sdk-transport-okhttp'.
+dependencies - Displays all dependencies declared in root project 'java-sdk'.
+sdk-async-coroutines:dependencies - Displays all dependencies declared in project ':sdk-async-coroutines'.
+sdk-async-netty:dependencies - Displays all dependencies declared in project ':sdk-async-netty'.
+sdk-async-reactor:dependencies - Displays all dependencies declared in project ':sdk-async-reactor'.
+sdk-async-virtualthreads:dependencies - Displays all dependencies declared in project ':sdk-async-virtualthreads'.
+sdk-core:dependencies - Displays all dependencies declared in project ':sdk-core'.
+sdk-example:dependencies - Displays all dependencies declared in project ':sdk-example'.
+sdk-io-okio3:dependencies - Displays all dependencies declared in project ':sdk-io-okio3'.
+sdk-serde-jackson:dependencies - Displays all dependencies declared in project ':sdk-serde-jackson'.
+sdk-shrink-test:dependencies - Displays all dependencies declared in project ':sdk-shrink-test'.
+sdk-transport-jdkhttp:dependencies - Displays all dependencies declared in project ':sdk-transport-jdkhttp'.
+sdk-transport-okhttp:dependencies - Displays all dependencies declared in project ':sdk-transport-okhttp'.
+dependencyInsight - Displays the insight into a specific dependency in root project 'java-sdk'.
+sdk-async-coroutines:dependencyInsight - Displays the insight into a specific dependency in project ':sdk-async-coroutines'.
+sdk-async-netty:dependencyInsight - Displays the insight into a specific dependency in project ':sdk-async-netty'.
+sdk-async-reactor:dependencyInsight - Displays the insight into a specific dependency in project ':sdk-async-reactor'.
+sdk-async-virtualthreads:dependencyInsight - Displays the insight into a specific dependency in project ':sdk-async-virtualthreads'.
+sdk-core:dependencyInsight - Displays the insight into a specific dependency in project ':sdk-core'.
+sdk-example:dependencyInsight - Displays the insight into a specific dependency in project ':sdk-example'.
+sdk-io-okio3:dependencyInsight - Displays the insight into a specific dependency in project ':sdk-io-okio3'.
+sdk-serde-jackson:dependencyInsight - Displays the insight into a specific dependency in project ':sdk-serde-jackson'.
+sdk-shrink-test:dependencyInsight - Displays the insight into a specific dependency in project ':sdk-shrink-test'.
+sdk-transport-jdkhttp:dependencyInsight - Displays the insight into a specific dependency in project ':sdk-transport-jdkhttp'.
+sdk-transport-okhttp:dependencyInsight - Displays the insight into a specific dependency in project ':sdk-transport-okhttp'.
+help - Displays a help message.
+sdk-async-coroutines:help - Displays a help message.
+sdk-async-netty:help - Displays a help message.
+sdk-async-reactor:help - Displays a help message.
+sdk-async-virtualthreads:help - Displays a help message.
+sdk-core:help - Displays a help message.
+sdk-example:help - Displays a help message.
+sdk-io-okio3:help - Displays a help message.
+sdk-serde-jackson:help - Displays a help message.
+sdk-shrink-test:help - Displays a help message.
+sdk-transport-jdkhttp:help - Displays a help message.
+sdk-transport-okhttp:help - Displays a help message.
+javaToolchains - Displays the detected java toolchains.
+sdk-async-coroutines:javaToolchains - Displays the detected java toolchains.
+sdk-async-netty:javaToolchains - Displays the detected java toolchains.
+sdk-async-reactor:javaToolchains - Displays the detected java toolchains.
+sdk-async-virtualthreads:javaToolchains - Displays the detected java toolchains.
+sdk-core:javaToolchains - Displays the detected java toolchains.
+sdk-example:javaToolchains - Displays the detected java toolchains.
+sdk-io-okio3:javaToolchains - Displays the detected java toolchains.
+sdk-serde-jackson:javaToolchains - Displays the detected java toolchains.
+sdk-shrink-test:javaToolchains - Displays the detected java toolchains.
+sdk-transport-jdkhttp:javaToolchains - Displays the detected java toolchains.
+sdk-transport-okhttp:javaToolchains - Displays the detected java toolchains.
+kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+sdk-async-coroutines:kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+sdk-async-netty:kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+sdk-async-reactor:kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+sdk-async-virtualthreads:kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+sdk-core:kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+sdk-example:kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+sdk-io-okio3:kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+sdk-serde-jackson:kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+sdk-shrink-test:kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+sdk-transport-jdkhttp:kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+sdk-transport-okhttp:kotlinDslAccessorsReport - Prints the Kotlin code for accessing the currently available project extensions.
+ktlintGenerateBaseline - Generates KtLint baseline file
+sdk-async-coroutines:ktlintGenerateBaseline - Generates KtLint baseline file
+sdk-async-netty:ktlintGenerateBaseline - Generates KtLint baseline file
+sdk-async-reactor:ktlintGenerateBaseline - Generates KtLint baseline file
+sdk-async-virtualthreads:ktlintGenerateBaseline - Generates KtLint baseline file
+sdk-core:ktlintGenerateBaseline - Generates KtLint baseline file
+sdk-example:ktlintGenerateBaseline - Generates KtLint baseline file
+sdk-io-okio3:ktlintGenerateBaseline - Generates KtLint baseline file
+sdk-serde-jackson:ktlintGenerateBaseline - Generates KtLint baseline file
+sdk-shrink-test:ktlintGenerateBaseline - Generates KtLint baseline file
+sdk-transport-jdkhttp:ktlintGenerateBaseline - Generates KtLint baseline file
+sdk-transport-okhttp:ktlintGenerateBaseline - Generates KtLint baseline file
+outgoingVariants - Displays the outgoing variants of root project 'java-sdk'.
+sdk-async-coroutines:outgoingVariants - Displays the outgoing variants of project ':sdk-async-coroutines'.
+sdk-async-netty:outgoingVariants - Displays the outgoing variants of project ':sdk-async-netty'.
+sdk-async-reactor:outgoingVariants - Displays the outgoing variants of project ':sdk-async-reactor'.
+sdk-async-virtualthreads:outgoingVariants - Displays the outgoing variants of project ':sdk-async-virtualthreads'.
+sdk-core:outgoingVariants - Displays the outgoing variants of project ':sdk-core'.
+sdk-example:outgoingVariants - Displays the outgoing variants of project ':sdk-example'.
+sdk-io-okio3:outgoingVariants - Displays the outgoing variants of project ':sdk-io-okio3'.
+sdk-serde-jackson:outgoingVariants - Displays the outgoing variants of project ':sdk-serde-jackson'.
+sdk-shrink-test:outgoingVariants - Displays the outgoing variants of project ':sdk-shrink-test'.
+sdk-transport-jdkhttp:outgoingVariants - Displays the outgoing variants of project ':sdk-transport-jdkhttp'.
+sdk-transport-okhttp:outgoingVariants - Displays the outgoing variants of project ':sdk-transport-okhttp'.
+projects - Displays the sub-projects of root project 'java-sdk'.
+sdk-async-coroutines:projects - Displays the sub-projects of project ':sdk-async-coroutines'.
+sdk-async-netty:projects - Displays the sub-projects of project ':sdk-async-netty'.
+sdk-async-reactor:projects - Displays the sub-projects of project ':sdk-async-reactor'.
+sdk-async-virtualthreads:projects - Displays the sub-projects of project ':sdk-async-virtualthreads'.
+sdk-core:projects - Displays the sub-projects of project ':sdk-core'.
+sdk-example:projects - Displays the sub-projects of project ':sdk-example'.
+sdk-io-okio3:projects - Displays the sub-projects of project ':sdk-io-okio3'.
+sdk-serde-jackson:projects - Displays the sub-projects of project ':sdk-serde-jackson'.
+sdk-shrink-test:projects - Displays the sub-projects of project ':sdk-shrink-test'.
+sdk-transport-jdkhttp:projects - Displays the sub-projects of project ':sdk-transport-jdkhttp'.
+sdk-transport-okhttp:projects - Displays the sub-projects of project ':sdk-transport-okhttp'.
+properties - Displays the properties of root project 'java-sdk'.
+sdk-async-coroutines:properties - Displays the properties of project ':sdk-async-coroutines'.
+sdk-async-netty:properties - Displays the properties of project ':sdk-async-netty'.
+sdk-async-reactor:properties - Displays the properties of project ':sdk-async-reactor'.
+sdk-async-virtualthreads:properties - Displays the properties of project ':sdk-async-virtualthreads'.
+sdk-core:properties - Displays the properties of project ':sdk-core'.
+sdk-example:properties - Displays the properties of project ':sdk-example'.
+sdk-io-okio3:properties - Displays the properties of project ':sdk-io-okio3'.
+sdk-serde-jackson:properties - Displays the properties of project ':sdk-serde-jackson'.
+sdk-shrink-test:properties - Displays the properties of project ':sdk-shrink-test'.
+sdk-transport-jdkhttp:properties - Displays the properties of project ':sdk-transport-jdkhttp'.
+sdk-transport-okhttp:properties - Displays the properties of project ':sdk-transport-okhttp'.
+resolvableConfigurations - Displays the configurations that can be resolved in root project 'java-sdk'.
+sdk-async-coroutines:resolvableConfigurations - Displays the configurations that can be resolved in project ':sdk-async-coroutines'.
+sdk-async-netty:resolvableConfigurations - Displays the configurations that can be resolved in project ':sdk-async-netty'.
+sdk-async-reactor:resolvableConfigurations - Displays the configurations that can be resolved in project ':sdk-async-reactor'.
+sdk-async-virtualthreads:resolvableConfigurations - Displays the configurations that can be resolved in project ':sdk-async-virtualthreads'.
+sdk-core:resolvableConfigurations - Displays the configurations that can be resolved in project ':sdk-core'.
+sdk-example:resolvableConfigurations - Displays the configurations that can be resolved in project ':sdk-example'.
+sdk-io-okio3:resolvableConfigurations - Displays the configurations that can be resolved in project ':sdk-io-okio3'.
+sdk-serde-jackson:resolvableConfigurations - Displays the configurations that can be resolved in project ':sdk-serde-jackson'.
+sdk-shrink-test:resolvableConfigurations - Displays the configurations that can be resolved in project ':sdk-shrink-test'.
+sdk-transport-jdkhttp:resolvableConfigurations - Displays the configurations that can be resolved in project ':sdk-transport-jdkhttp'.
+sdk-transport-okhttp:resolvableConfigurations - Displays the configurations that can be resolved in project ':sdk-transport-okhttp'.
+tasks - Displays the tasks runnable from root project 'java-sdk' (some of the displayed tasks may belong to subprojects).
+sdk-async-coroutines:tasks - Displays the tasks runnable from project ':sdk-async-coroutines'.
+sdk-async-netty:tasks - Displays the tasks runnable from project ':sdk-async-netty'.
+sdk-async-reactor:tasks - Displays the tasks runnable from project ':sdk-async-reactor'.
+sdk-async-virtualthreads:tasks - Displays the tasks runnable from project ':sdk-async-virtualthreads'.
+sdk-core:tasks - Displays the tasks runnable from project ':sdk-core'.
+sdk-example:tasks - Displays the tasks runnable from project ':sdk-example'.
+sdk-io-okio3:tasks - Displays the tasks runnable from project ':sdk-io-okio3'.
+sdk-serde-jackson:tasks - Displays the tasks runnable from project ':sdk-serde-jackson'.
+sdk-shrink-test:tasks - Displays the tasks runnable from project ':sdk-shrink-test'.
+sdk-transport-jdkhttp:tasks - Displays the tasks runnable from project ':sdk-transport-jdkhttp'.
+sdk-transport-okhttp:tasks - Displays the tasks runnable from project ':sdk-transport-okhttp'.
+
+Publishing tasks
+----------------
+sdk-async-coroutines:generateMetadataFileForLibraryPublication - Generates the Gradle metadata file for publication 'library'.
+sdk-async-netty:generateMetadataFileForLibraryPublication - Generates the Gradle metadata file for publication 'library'.
+sdk-async-reactor:generateMetadataFileForLibraryPublication - Generates the Gradle metadata file for publication 'library'.
+sdk-async-virtualthreads:generateMetadataFileForLibraryPublication - Generates the Gradle metadata file for publication 'library'.
+sdk-core:generateMetadataFileForLibraryPublication - Generates the Gradle metadata file for publication 'library'.
+sdk-io-okio3:generateMetadataFileForLibraryPublication - Generates the Gradle metadata file for publication 'library'.
+sdk-serde-jackson:generateMetadataFileForLibraryPublication - Generates the Gradle metadata file for publication 'library'.
+sdk-transport-jdkhttp:generateMetadataFileForLibraryPublication - Generates the Gradle metadata file for publication 'library'.
+sdk-transport-okhttp:generateMetadataFileForLibraryPublication - Generates the Gradle metadata file for publication 'library'.
+sdk-async-coroutines:generatePomFileForLibraryPublication - Generates the Maven POM file for publication 'library'.
+sdk-async-netty:generatePomFileForLibraryPublication - Generates the Maven POM file for publication 'library'.
+sdk-async-reactor:generatePomFileForLibraryPublication - Generates the Maven POM file for publication 'library'.
+sdk-async-virtualthreads:generatePomFileForLibraryPublication - Generates the Maven POM file for publication 'library'.
+sdk-core:generatePomFileForLibraryPublication - Generates the Maven POM file for publication 'library'.
+sdk-io-okio3:generatePomFileForLibraryPublication - Generates the Maven POM file for publication 'library'.
+sdk-serde-jackson:generatePomFileForLibraryPublication - Generates the Maven POM file for publication 'library'.
+sdk-transport-jdkhttp:generatePomFileForLibraryPublication - Generates the Maven POM file for publication 'library'.
+sdk-transport-okhttp:generatePomFileForLibraryPublication - Generates the Maven POM file for publication 'library'.
+sdk-async-coroutines:publish - Publishes all publications produced by this project.
+sdk-async-netty:publish - Publishes all publications produced by this project.
+sdk-async-reactor:publish - Publishes all publications produced by this project.
+sdk-async-virtualthreads:publish - Publishes all publications produced by this project.
+sdk-core:publish - Publishes all publications produced by this project.
+sdk-io-okio3:publish - Publishes all publications produced by this project.
+sdk-serde-jackson:publish - Publishes all publications produced by this project.
+sdk-transport-jdkhttp:publish - Publishes all publications produced by this project.
+sdk-transport-okhttp:publish - Publishes all publications produced by this project.
+sdk-async-coroutines:publishAllPublicationsToLocalRepository - Publishes all Maven publications produced by this project to the local repository.
+sdk-async-netty:publishAllPublicationsToLocalRepository - Publishes all Maven publications produced by this project to the local repository.
+sdk-async-reactor:publishAllPublicationsToLocalRepository - Publishes all Maven publications produced by this project to the local repository.
+sdk-async-virtualthreads:publishAllPublicationsToLocalRepository - Publishes all Maven publications produced by this project to the local repository.
+sdk-core:publishAllPublicationsToLocalRepository - Publishes all Maven publications produced by this project to the local repository.
+sdk-io-okio3:publishAllPublicationsToLocalRepository - Publishes all Maven publications produced by this project to the local repository.
+sdk-serde-jackson:publishAllPublicationsToLocalRepository - Publishes all Maven publications produced by this project to the local repository.
+sdk-transport-jdkhttp:publishAllPublicationsToLocalRepository - Publishes all Maven publications produced by this project to the local repository.
+sdk-transport-okhttp:publishAllPublicationsToLocalRepository - Publishes all Maven publications produced by this project to the local repository.
+sdk-async-coroutines:publishLibraryPublicationToLocalRepository - Publishes Maven publication 'library' to Maven repository 'local'.
+sdk-async-netty:publishLibraryPublicationToLocalRepository - Publishes Maven publication 'library' to Maven repository 'local'.
+sdk-async-reactor:publishLibraryPublicationToLocalRepository - Publishes Maven publication 'library' to Maven repository 'local'.
+sdk-async-virtualthreads:publishLibraryPublicationToLocalRepository - Publishes Maven publication 'library' to Maven repository 'local'.
+sdk-core:publishLibraryPublicationToLocalRepository - Publishes Maven publication 'library' to Maven repository 'local'.
+sdk-io-okio3:publishLibraryPublicationToLocalRepository - Publishes Maven publication 'library' to Maven repository 'local'.
+sdk-serde-jackson:publishLibraryPublicationToLocalRepository - Publishes Maven publication 'library' to Maven repository 'local'.
+sdk-transport-jdkhttp:publishLibraryPublicationToLocalRepository - Publishes Maven publication 'library' to Maven repository 'local'.
+sdk-transport-okhttp:publishLibraryPublicationToLocalRepository - Publishes Maven publication 'library' to Maven repository 'local'.
+sdk-async-coroutines:publishLibraryPublicationToMavenLocal - Publishes Maven publication 'library' to the local Maven repository.
+sdk-async-netty:publishLibraryPublicationToMavenLocal - Publishes Maven publication 'library' to the local Maven repository.
+sdk-async-reactor:publishLibraryPublicationToMavenLocal - Publishes Maven publication 'library' to the local Maven repository.
+sdk-async-virtualthreads:publishLibraryPublicationToMavenLocal - Publishes Maven publication 'library' to the local Maven repository.
+sdk-core:publishLibraryPublicationToMavenLocal - Publishes Maven publication 'library' to the local Maven repository.
+sdk-io-okio3:publishLibraryPublicationToMavenLocal - Publishes Maven publication 'library' to the local Maven repository.
+sdk-serde-jackson:publishLibraryPublicationToMavenLocal - Publishes Maven publication 'library' to the local Maven repository.
+sdk-transport-jdkhttp:publishLibraryPublicationToMavenLocal - Publishes Maven publication 'library' to the local Maven repository.
+sdk-transport-okhttp:publishLibraryPublicationToMavenLocal - Publishes Maven publication 'library' to the local Maven repository.
+sdk-async-coroutines:publishToMavenLocal - Publishes all Maven publications produced by this project to the local Maven cache.
+sdk-async-netty:publishToMavenLocal - Publishes all Maven publications produced by this project to the local Maven cache.
+sdk-async-reactor:publishToMavenLocal - Publishes all Maven publications produced by this project to the local Maven cache.
+sdk-async-virtualthreads:publishToMavenLocal - Publishes all Maven publications produced by this project to the local Maven cache.
+sdk-core:publishToMavenLocal - Publishes all Maven publications produced by this project to the local Maven cache.
+sdk-io-okio3:publishToMavenLocal - Publishes all Maven publications produced by this project to the local Maven cache.
+sdk-serde-jackson:publishToMavenLocal - Publishes all Maven publications produced by this project to the local Maven cache.
+sdk-transport-jdkhttp:publishToMavenLocal - Publishes all Maven publications produced by this project to the local Maven cache.
+sdk-transport-okhttp:publishToMavenLocal - Publishes all Maven publications produced by this project to the local Maven cache.
+
+Shrink tasks
+------------
+sdk-shrink-test:buildShrinkInputJar - Bundles the consumer program and its runtime classpath into the R8 input jar.
+sdk-shrink-test:r8Run - Runs the R8-shrunk consumer program and asserts the SDK survived shrinking.
+sdk-shrink-test:r8Shrink - Runs R8 in full mode over the consumer jar using the SDK's shipped keep-rules.
+
+Signing tasks
+-------------
+sdk-async-coroutines:generatePgpKeys - Generates a new PGP keypair.
+
+Usage: 
+gradlew generatePgpKeys --name "Jane Doe <janedoe@example.com>" --password YOUR_PASSWORD
+sdk-async-netty:generatePgpKeys - Generates a new PGP keypair.
+
+Usage: 
+gradlew generatePgpKeys --name "Jane Doe <janedoe@example.com>" --password YOUR_PASSWORD
+sdk-async-reactor:generatePgpKeys - Generates a new PGP keypair.
+
+Usage: 
+gradlew generatePgpKeys --name "Jane Doe <janedoe@example.com>" --password YOUR_PASSWORD
+sdk-async-virtualthreads:generatePgpKeys - Generates a new PGP keypair.
+
+Usage: 
+gradlew generatePgpKeys --name "Jane Doe <janedoe@example.com>" --password YOUR_PASSWORD
+sdk-core:generatePgpKeys - Generates a new PGP keypair.
+
+Usage: 
+gradlew generatePgpKeys --name "Jane Doe <janedoe@example.com>" --password YOUR_PASSWORD
+sdk-io-okio3:generatePgpKeys - Generates a new PGP keypair.
+
+Usage: 
+gradlew generatePgpKeys --name "Jane Doe <janedoe@example.com>" --password YOUR_PASSWORD
+sdk-serde-jackson:generatePgpKeys - Generates a new PGP keypair.
+
+Usage: 
+gradlew generatePgpKeys --name "Jane Doe <janedoe@example.com>" --password YOUR_PASSWORD
+sdk-transport-jdkhttp:generatePgpKeys - Generates a new PGP keypair.
+
+Usage: 
+gradlew generatePgpKeys --name "Jane Doe <janedoe@example.com>" --password YOUR_PASSWORD
+sdk-transport-okhttp:generatePgpKeys - Generates a new PGP keypair.
+
+Usage: 
+gradlew generatePgpKeys --name "Jane Doe <janedoe@example.com>" --password YOUR_PASSWORD
+
+Validation tasks
+----------------
+sdk-async-coroutines:checkPomFileForLibraryPublication
+sdk-async-netty:checkPomFileForLibraryPublication
+sdk-async-reactor:checkPomFileForLibraryPublication
+sdk-async-virtualthreads:checkPomFileForLibraryPublication
+sdk-core:checkPomFileForLibraryPublication
+sdk-io-okio3:checkPomFileForLibraryPublication
+sdk-serde-jackson:checkPomFileForLibraryPublication
+sdk-transport-jdkhttp:checkPomFileForLibraryPublication
+sdk-transport-okhttp:checkPomFileForLibraryPublication
+sdk-async-coroutines:checkSigningConfiguration - Checks that a signing configuration is set up correctly.
+sdk-async-netty:checkSigningConfiguration - Checks that a signing configuration is set up correctly.
+sdk-async-reactor:checkSigningConfiguration - Checks that a signing configuration is set up correctly.
+sdk-async-virtualthreads:checkSigningConfiguration - Checks that a signing configuration is set up correctly.
+sdk-core:checkSigningConfiguration - Checks that a signing configuration is set up correctly.
+sdk-io-okio3:checkSigningConfiguration - Checks that a signing configuration is set up correctly.
+sdk-serde-jackson:checkSigningConfiguration - Checks that a signing configuration is set up correctly.
+sdk-transport-jdkhttp:checkSigningConfiguration - Checks that a signing configuration is set up correctly.
+sdk-transport-okhttp:checkSigningConfiguration - Checks that a signing configuration is set up correctly.
+
+Verification tasks
+------------------
+sdk-async-coroutines:apiCheck - Checks signatures of public API against the golden value in API folder for sdk-async-coroutines
+sdk-async-netty:apiCheck - Checks signatures of public API against the golden value in API folder for sdk-async-netty
+sdk-async-reactor:apiCheck - Checks signatures of public API against the golden value in API folder for sdk-async-reactor
+sdk-async-virtualthreads:apiCheck - Checks signatures of public API against the golden value in API folder for sdk-async-virtualthreads
+sdk-core:apiCheck - Checks signatures of public API against the golden value in API folder for sdk-core
+sdk-io-okio3:apiCheck - Checks signatures of public API against the golden value in API folder for sdk-io-okio3
+sdk-serde-jackson:apiCheck - Checks signatures of public API against the golden value in API folder for sdk-serde-jackson
+sdk-transport-jdkhttp:apiCheck - Checks signatures of public API against the golden value in API folder for sdk-transport-jdkhttp
+sdk-transport-okhttp:apiCheck - Checks signatures of public API against the golden value in API folder for sdk-transport-okhttp
+check - Runs all checks.
+sdk-async-coroutines:check - Runs all checks.
+sdk-async-netty:check - Runs all checks.
+sdk-async-reactor:check - Runs all checks.
+sdk-async-virtualthreads:check - Runs all checks.
+sdk-core:check - Runs all checks.
+sdk-example:check - Runs all checks.
+sdk-io-okio3:check - Runs all checks.
+sdk-serde-jackson:check - Runs all checks.
+sdk-shrink-test:check - Runs all checks.
+sdk-transport-jdkhttp:check - Runs all checks.
+sdk-transport-okhttp:check - Runs all checks.
+sdk-async-coroutines:checkKotlinGradlePluginConfigurationErrors - Checks that Kotlin Gradle Plugin hasn't reported project configuration errors, failing otherwise. This task always runs before compileKotlin* or similar tasks.
+sdk-async-netty:checkKotlinGradlePluginConfigurationErrors - Checks that Kotlin Gradle Plugin hasn't reported project configuration errors, failing otherwise. This task always runs before compileKotlin* or similar tasks.
+sdk-async-reactor:checkKotlinGradlePluginConfigurationErrors - Checks that Kotlin Gradle Plugin hasn't reported project configuration errors, failing otherwise. This task always runs before compileKotlin* or similar tasks.
+sdk-async-virtualthreads:checkKotlinGradlePluginConfigurationErrors - Checks that Kotlin Gradle Plugin hasn't reported project configuration errors, failing otherwise. This task always runs before compileKotlin* or similar tasks.
+sdk-core:checkKotlinGradlePluginConfigurationErrors - Checks that Kotlin Gradle Plugin hasn't reported project configuration errors, failing otherwise. This task always runs before compileKotlin* or similar tasks.
+sdk-example:checkKotlinGradlePluginConfigurationErrors - Checks that Kotlin Gradle Plugin hasn't reported project configuration errors, failing otherwise. This task always runs before compileKotlin* or similar tasks.
+sdk-io-okio3:checkKotlinGradlePluginConfigurationErrors - Checks that Kotlin Gradle Plugin hasn't reported project configuration errors, failing otherwise. This task always runs before compileKotlin* or similar tasks.
+sdk-serde-jackson:checkKotlinGradlePluginConfigurationErrors - Checks that Kotlin Gradle Plugin hasn't reported project configuration errors, failing otherwise. This task always runs before compileKotlin* or similar tasks.
+sdk-shrink-test:checkKotlinGradlePluginConfigurationErrors - Checks that Kotlin Gradle Plugin hasn't reported project configuration errors, failing otherwise. This task always runs before compileKotlin* or similar tasks.
+sdk-transport-jdkhttp:checkKotlinGradlePluginConfigurationErrors - Checks that Kotlin Gradle Plugin hasn't reported project configuration errors, failing otherwise. This task always runs before compileKotlin* or similar tasks.
+sdk-transport-okhttp:checkKotlinGradlePluginConfigurationErrors - Checks that Kotlin Gradle Plugin hasn't reported project configuration errors, failing otherwise. This task always runs before compileKotlin* or similar tasks.
+detekt
+sdk-async-coroutines:detekt
+sdk-async-netty:detekt
+sdk-async-reactor:detekt
+sdk-async-virtualthreads:detekt
+sdk-core:detekt
+sdk-example:detekt
+sdk-io-okio3:detekt
+sdk-serde-jackson:detekt
+sdk-shrink-test:detekt
+sdk-transport-jdkhttp:detekt
+sdk-transport-okhttp:detekt
+detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-async-coroutines:detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-async-netty:detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-async-reactor:detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-async-virtualthreads:detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-core:detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-example:detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-io-okio3:detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-serde-jackson:detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-shrink-test:detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-transport-jdkhttp:detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-transport-okhttp:detektBaseline - Creates a detekt baseline on the given --baseline path.
+sdk-async-coroutines:detektBaselineMain - EXPERIMENTAL: Creates detekt baseline for main classes with type resolution
+sdk-async-netty:detektBaselineMain - EXPERIMENTAL: Creates detekt baseline for main classes with type resolution
+sdk-async-reactor:detektBaselineMain - EXPERIMENTAL: Creates detekt baseline for main classes with type resolution
+sdk-async-virtualthreads:detektBaselineMain - EXPERIMENTAL: Creates detekt baseline for main classes with type resolution
+sdk-core:detektBaselineMain - EXPERIMENTAL: Creates detekt baseline for main classes with type resolution
+sdk-example:detektBaselineMain - EXPERIMENTAL: Creates detekt baseline for main classes with type resolution
+sdk-io-okio3:detektBaselineMain - EXPERIMENTAL: Creates detekt baseline for main classes with type resolution
+sdk-serde-jackson:detektBaselineMain - EXPERIMENTAL: Creates detekt baseline for main classes with type resolution
+sdk-shrink-test:detektBaselineMain - EXPERIMENTAL: Creates detekt baseline for main classes with type resolution
+sdk-transport-jdkhttp:detektBaselineMain - EXPERIMENTAL: Creates detekt baseline for main classes with type resolution
+sdk-transport-okhttp:detektBaselineMain - EXPERIMENTAL: Creates detekt baseline for main classes with type resolution
+sdk-async-coroutines:detektBaselineTest - EXPERIMENTAL: Creates detekt baseline for test classes with type resolution
+sdk-async-netty:detektBaselineTest - EXPERIMENTAL: Creates detekt baseline for test classes with type resolution
+sdk-async-reactor:detektBaselineTest - EXPERIMENTAL: Creates detekt baseline for test classes with type resolution
+sdk-async-virtualthreads:detektBaselineTest - EXPERIMENTAL: Creates detekt baseline for test classes with type resolution
+sdk-core:detektBaselineTest - EXPERIMENTAL: Creates detekt baseline for test classes with type resolution
+sdk-example:detektBaselineTest - EXPERIMENTAL: Creates detekt baseline for test classes with type resolution
+sdk-io-okio3:detektBaselineTest - EXPERIMENTAL: Creates detekt baseline for test classes with type resolution
+sdk-serde-jackson:detektBaselineTest - EXPERIMENTAL: Creates detekt baseline for test classes with type resolution
+sdk-shrink-test:detektBaselineTest - EXPERIMENTAL: Creates detekt baseline for test classes with type resolution
+sdk-transport-jdkhttp:detektBaselineTest - EXPERIMENTAL: Creates detekt baseline for test classes with type resolution
+sdk-transport-okhttp:detektBaselineTest - EXPERIMENTAL: Creates detekt baseline for test classes with type resolution
+sdk-core:detektBaselineTestFixtures - EXPERIMENTAL: Creates detekt baseline for testFixtures classes with type resolution
+detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-async-coroutines:detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-async-netty:detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-async-reactor:detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-async-virtualthreads:detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-core:detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-example:detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-io-okio3:detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-serde-jackson:detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-shrink-test:detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-transport-jdkhttp:detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-transport-okhttp:detektGenerateConfig - Generate a detekt configuration file inside your project.
+sdk-async-coroutines:detektMain - EXPERIMENTAL: Run detekt analysis for main classes with type resolution
+sdk-async-netty:detektMain - EXPERIMENTAL: Run detekt analysis for main classes with type resolution
+sdk-async-reactor:detektMain - EXPERIMENTAL: Run detekt analysis for main classes with type resolution
+sdk-async-virtualthreads:detektMain - EXPERIMENTAL: Run detekt analysis for main classes with type resolution
+sdk-core:detektMain - EXPERIMENTAL: Run detekt analysis for main classes with type resolution
+sdk-example:detektMain - EXPERIMENTAL: Run detekt analysis for main classes with type resolution
+sdk-io-okio3:detektMain - EXPERIMENTAL: Run detekt analysis for main classes with type resolution
+sdk-serde-jackson:detektMain - EXPERIMENTAL: Run detekt analysis for main classes with type resolution
+sdk-shrink-test:detektMain - EXPERIMENTAL: Run detekt analysis for main classes with type resolution
+sdk-transport-jdkhttp:detektMain - EXPERIMENTAL: Run detekt analysis for main classes with type resolution
+sdk-transport-okhttp:detektMain - EXPERIMENTAL: Run detekt analysis for main classes with type resolution
+sdk-async-coroutines:detektTest - EXPERIMENTAL: Run detekt analysis for test classes with type resolution
+sdk-async-netty:detektTest - EXPERIMENTAL: Run detekt analysis for test classes with type resolution
+sdk-async-reactor:detektTest - EXPERIMENTAL: Run detekt analysis for test classes with type resolution
+sdk-async-virtualthreads:detektTest - EXPERIMENTAL: Run detekt analysis for test classes with type resolution
+sdk-core:detektTest - EXPERIMENTAL: Run detekt analysis for test classes with type resolution
+sdk-example:detektTest - EXPERIMENTAL: Run detekt analysis for test classes with type resolution
+sdk-io-okio3:detektTest - EXPERIMENTAL: Run detekt analysis for test classes with type resolution
+sdk-serde-jackson:detektTest - EXPERIMENTAL: Run detekt analysis for test classes with type resolution
+sdk-shrink-test:detektTest - EXPERIMENTAL: Run detekt analysis for test classes with type resolution
+sdk-transport-jdkhttp:detektTest - EXPERIMENTAL: Run detekt analysis for test classes with type resolution
+sdk-transport-okhttp:detektTest - EXPERIMENTAL: Run detekt analysis for test classes with type resolution
+sdk-core:detektTestFixtures - EXPERIMENTAL: Run detekt analysis for testFixtures classes with type resolution
+koverBinaryReport - Task to generate binary coverage report in IntelliJ format for all code.
+sdk-async-coroutines:koverBinaryReport - Task to generate binary coverage report in IntelliJ format for all code.
+sdk-async-netty:koverBinaryReport - Task to generate binary coverage report in IntelliJ format for all code.
+sdk-async-reactor:koverBinaryReport - Task to generate binary coverage report in IntelliJ format for all code.
+sdk-async-virtualthreads:koverBinaryReport - Task to generate binary coverage report in IntelliJ format for all code.
+sdk-core:koverBinaryReport - Task to generate binary coverage report in IntelliJ format for all code.
+sdk-io-okio3:koverBinaryReport - Task to generate binary coverage report in IntelliJ format for all code.
+sdk-serde-jackson:koverBinaryReport - Task to generate binary coverage report in IntelliJ format for all code.
+sdk-transport-jdkhttp:koverBinaryReport - Task to generate binary coverage report in IntelliJ format for all code.
+sdk-transport-okhttp:koverBinaryReport - Task to generate binary coverage report in IntelliJ format for all code.
+sdk-async-coroutines:koverBinaryReportJvm - Task to generate binary coverage report in IntelliJ format for Kotlin JVM
+sdk-async-netty:koverBinaryReportJvm - Task to generate binary coverage report in IntelliJ format for Kotlin JVM
+sdk-async-reactor:koverBinaryReportJvm - Task to generate binary coverage report in IntelliJ format for Kotlin JVM
+sdk-async-virtualthreads:koverBinaryReportJvm - Task to generate binary coverage report in IntelliJ format for Kotlin JVM
+sdk-core:koverBinaryReportJvm - Task to generate binary coverage report in IntelliJ format for Kotlin JVM
+sdk-io-okio3:koverBinaryReportJvm - Task to generate binary coverage report in IntelliJ format for Kotlin JVM
+sdk-serde-jackson:koverBinaryReportJvm - Task to generate binary coverage report in IntelliJ format for Kotlin JVM
+sdk-transport-jdkhttp:koverBinaryReportJvm - Task to generate binary coverage report in IntelliJ format for Kotlin JVM
+sdk-transport-okhttp:koverBinaryReportJvm - Task to generate binary coverage report in IntelliJ format for Kotlin JVM
+koverCachedVerify - Cacheable task for performing verification for all code.
+sdk-async-coroutines:koverCachedVerify - Cacheable task for performing verification for all code.
+sdk-async-netty:koverCachedVerify - Cacheable task for performing verification for all code.
+sdk-async-reactor:koverCachedVerify - Cacheable task for performing verification for all code.
+sdk-async-virtualthreads:koverCachedVerify - Cacheable task for performing verification for all code.
+sdk-core:koverCachedVerify - Cacheable task for performing verification for all code.
+sdk-io-okio3:koverCachedVerify - Cacheable task for performing verification for all code.
+sdk-serde-jackson:koverCachedVerify - Cacheable task for performing verification for all code.
+sdk-transport-jdkhttp:koverCachedVerify - Cacheable task for performing verification for all code.
+sdk-transport-okhttp:koverCachedVerify - Cacheable task for performing verification for all code.
+sdk-async-coroutines:koverCachedVerifyJvm - Cacheable task for performing verification for Kotlin JVM
+sdk-async-netty:koverCachedVerifyJvm - Cacheable task for performing verification for Kotlin JVM
+sdk-async-reactor:koverCachedVerifyJvm - Cacheable task for performing verification for Kotlin JVM
+sdk-async-virtualthreads:koverCachedVerifyJvm - Cacheable task for performing verification for Kotlin JVM
+sdk-core:koverCachedVerifyJvm - Cacheable task for performing verification for Kotlin JVM
+sdk-io-okio3:koverCachedVerifyJvm - Cacheable task for performing verification for Kotlin JVM
+sdk-serde-jackson:koverCachedVerifyJvm - Cacheable task for performing verification for Kotlin JVM
+sdk-transport-jdkhttp:koverCachedVerifyJvm - Cacheable task for performing verification for Kotlin JVM
+sdk-transport-okhttp:koverCachedVerifyJvm - Cacheable task for performing verification for Kotlin JVM
+koverHtmlReport - Task to generate HTML coverage report for all code.
+sdk-async-coroutines:koverHtmlReport - Task to generate HTML coverage report for all code.
+sdk-async-netty:koverHtmlReport - Task to generate HTML coverage report for all code.
+sdk-async-reactor:koverHtmlReport - Task to generate HTML coverage report for all code.
+sdk-async-virtualthreads:koverHtmlReport - Task to generate HTML coverage report for all code.
+sdk-core:koverHtmlReport - Task to generate HTML coverage report for all code.
+sdk-io-okio3:koverHtmlReport - Task to generate HTML coverage report for all code.
+sdk-serde-jackson:koverHtmlReport - Task to generate HTML coverage report for all code.
+sdk-transport-jdkhttp:koverHtmlReport - Task to generate HTML coverage report for all code.
+sdk-transport-okhttp:koverHtmlReport - Task to generate HTML coverage report for all code.
+sdk-async-coroutines:koverHtmlReportJvm - Task to generate HTML coverage report for Kotlin JVM
+sdk-async-netty:koverHtmlReportJvm - Task to generate HTML coverage report for Kotlin JVM
+sdk-async-reactor:koverHtmlReportJvm - Task to generate HTML coverage report for Kotlin JVM
+sdk-async-virtualthreads:koverHtmlReportJvm - Task to generate HTML coverage report for Kotlin JVM
+sdk-core:koverHtmlReportJvm - Task to generate HTML coverage report for Kotlin JVM
+sdk-io-okio3:koverHtmlReportJvm - Task to generate HTML coverage report for Kotlin JVM
+sdk-serde-jackson:koverHtmlReportJvm - Task to generate HTML coverage report for Kotlin JVM
+sdk-transport-jdkhttp:koverHtmlReportJvm - Task to generate HTML coverage report for Kotlin JVM
+sdk-transport-okhttp:koverHtmlReportJvm - Task to generate HTML coverage report for Kotlin JVM
+koverLog - Task to print coverage to log for all code.
+sdk-async-coroutines:koverLog - Task to print coverage to log for all code.
+sdk-async-netty:koverLog - Task to print coverage to log for all code.
+sdk-async-reactor:koverLog - Task to print coverage to log for all code.
+sdk-async-virtualthreads:koverLog - Task to print coverage to log for all code.
+sdk-core:koverLog - Task to print coverage to log for all code.
+sdk-io-okio3:koverLog - Task to print coverage to log for all code.
+sdk-serde-jackson:koverLog - Task to print coverage to log for all code.
+sdk-transport-jdkhttp:koverLog - Task to print coverage to log for all code.
+sdk-transport-okhttp:koverLog - Task to print coverage to log for all code.
+sdk-async-coroutines:koverLogJvm - Task to print coverage to log for Kotlin JVM
+sdk-async-netty:koverLogJvm - Task to print coverage to log for Kotlin JVM
+sdk-async-reactor:koverLogJvm - Task to print coverage to log for Kotlin JVM
+sdk-async-virtualthreads:koverLogJvm - Task to print coverage to log for Kotlin JVM
+sdk-core:koverLogJvm - Task to print coverage to log for Kotlin JVM
+sdk-io-okio3:koverLogJvm - Task to print coverage to log for Kotlin JVM
+sdk-serde-jackson:koverLogJvm - Task to print coverage to log for Kotlin JVM
+sdk-transport-jdkhttp:koverLogJvm - Task to print coverage to log for Kotlin JVM
+sdk-transport-okhttp:koverLogJvm - Task to print coverage to log for Kotlin JVM
+koverVerify
+sdk-async-coroutines:koverVerify
+sdk-async-netty:koverVerify
+sdk-async-reactor:koverVerify
+sdk-async-virtualthreads:koverVerify
+sdk-core:koverVerify
+sdk-io-okio3:koverVerify
+sdk-serde-jackson:koverVerify
+sdk-transport-jdkhttp:koverVerify
+sdk-transport-okhttp:koverVerify
+sdk-async-coroutines:koverVerifyJvm
+sdk-async-netty:koverVerifyJvm
+sdk-async-reactor:koverVerifyJvm
+sdk-async-virtualthreads:koverVerifyJvm
+sdk-core:koverVerifyJvm
+sdk-io-okio3:koverVerifyJvm
+sdk-serde-jackson:koverVerifyJvm
+sdk-transport-jdkhttp:koverVerifyJvm
+sdk-transport-okhttp:koverVerifyJvm
+koverXmlReport - Task to generate XML coverage report for all code.
+sdk-async-coroutines:koverXmlReport - Task to generate XML coverage report for all code.
+sdk-async-netty:koverXmlReport - Task to generate XML coverage report for all code.
+sdk-async-reactor:koverXmlReport - Task to generate XML coverage report for all code.
+sdk-async-virtualthreads:koverXmlReport - Task to generate XML coverage report for all code.
+sdk-core:koverXmlReport - Task to generate XML coverage report for all code.
+sdk-io-okio3:koverXmlReport - Task to generate XML coverage report for all code.
+sdk-serde-jackson:koverXmlReport - Task to generate XML coverage report for all code.
+sdk-transport-jdkhttp:koverXmlReport - Task to generate XML coverage report for all code.
+sdk-transport-okhttp:koverXmlReport - Task to generate XML coverage report for all code.
+sdk-async-coroutines:koverXmlReportJvm - Task to generate XML coverage report for Kotlin JVM
+sdk-async-netty:koverXmlReportJvm - Task to generate XML coverage report for Kotlin JVM
+sdk-async-reactor:koverXmlReportJvm - Task to generate XML coverage report for Kotlin JVM
+sdk-async-virtualthreads:koverXmlReportJvm - Task to generate XML coverage report for Kotlin JVM
+sdk-core:koverXmlReportJvm - Task to generate XML coverage report for Kotlin JVM
+sdk-io-okio3:koverXmlReportJvm - Task to generate XML coverage report for Kotlin JVM
+sdk-serde-jackson:koverXmlReportJvm - Task to generate XML coverage report for Kotlin JVM
+sdk-transport-jdkhttp:koverXmlReportJvm - Task to generate XML coverage report for Kotlin JVM
+sdk-transport-okhttp:koverXmlReportJvm - Task to generate XML coverage report for Kotlin JVM
+ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-async-coroutines:ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-async-netty:ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-async-reactor:ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-async-virtualthreads:ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-core:ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-example:ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-io-okio3:ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-serde-jackson:ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-shrink-test:ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-transport-jdkhttp:ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-transport-okhttp:ktlintCheck - Runs ktlint on all kotlin sources in this project.
+sdk-async-coroutines:test - Runs the test suite.
+sdk-async-netty:test - Runs the test suite.
+sdk-async-reactor:test - Runs the test suite.
+sdk-async-virtualthreads:test - Runs the test suite.
+sdk-core:test - Runs the test suite.
+sdk-example:test - Runs the test suite.
+sdk-io-okio3:test - Runs the test suite.
+sdk-serde-jackson:test - Runs the test suite.
+sdk-shrink-test:test - Runs the test suite.
+sdk-transport-jdkhttp:test - Runs the test suite.
+sdk-transport-okhttp:test - Runs the test suite.
+
+Other tasks
+-----------
+sdk-async-coroutines:apiBuild - Builds Kotlin API for 'main' compilations of sdk-async-coroutines. Complementary task and shouldn't be called manually
+sdk-async-netty:apiBuild - Builds Kotlin API for 'main' compilations of sdk-async-netty. Complementary task and shouldn't be called manually
+sdk-async-reactor:apiBuild - Builds Kotlin API for 'main' compilations of sdk-async-reactor. Complementary task and shouldn't be called manually
+sdk-async-virtualthreads:apiBuild - Builds Kotlin API for 'main' compilations of sdk-async-virtualthreads. Complementary task and shouldn't be called manually
+sdk-core:apiBuild - Builds Kotlin API for 'main' compilations of sdk-core. Complementary task and shouldn't be called manually
+sdk-io-okio3:apiBuild - Builds Kotlin API for 'main' compilations of sdk-io-okio3. Complementary task and shouldn't be called manually
+sdk-serde-jackson:apiBuild - Builds Kotlin API for 'main' compilations of sdk-serde-jackson. Complementary task and shouldn't be called manually
+sdk-transport-jdkhttp:apiBuild - Builds Kotlin API for 'main' compilations of sdk-transport-jdkhttp. Complementary task and shouldn't be called manually
+sdk-transport-okhttp:apiBuild - Builds Kotlin API for 'main' compilations of sdk-transport-okhttp. Complementary task and shouldn't be called manually
+sdk-async-coroutines:apiDump - Syncs the API file for sdk-async-coroutines
+sdk-async-netty:apiDump - Syncs the API file for sdk-async-netty
+sdk-async-reactor:apiDump - Syncs the API file for sdk-async-reactor
+sdk-async-virtualthreads:apiDump - Syncs the API file for sdk-async-virtualthreads
+sdk-core:apiDump - Syncs the API file for sdk-core
+sdk-io-okio3:apiDump - Syncs the API file for sdk-io-okio3
+sdk-serde-jackson:apiDump - Syncs the API file for sdk-serde-jackson
+sdk-transport-jdkhttp:apiDump - Syncs the API file for sdk-transport-jdkhttp
+sdk-transport-okhttp:apiDump - Syncs the API file for sdk-transport-okhttp
+sdk-async-coroutines:compileJava - Compiles main Java source.
+sdk-async-netty:compileJava - Compiles main Java source.
+sdk-async-reactor:compileJava - Compiles main Java source.
+sdk-async-virtualthreads:compileJava - Compiles main Java source.
+sdk-core:compileJava - Compiles main Java source.
+sdk-example:compileJava - Compiles main Java source.
+sdk-io-okio3:compileJava - Compiles main Java source.
+sdk-serde-jackson:compileJava - Compiles main Java source.
+sdk-shrink-test:compileJava - Compiles main Java source.
+sdk-transport-jdkhttp:compileJava - Compiles main Java source.
+sdk-transport-okhttp:compileJava - Compiles main Java source.
+sdk-async-coroutines:compileKotlin - Compiles the compilation 'main' in target ''.
+sdk-async-netty:compileKotlin - Compiles the compilation 'main' in target ''.
+sdk-async-reactor:compileKotlin - Compiles the compilation 'main' in target ''.
+sdk-async-virtualthreads:compileKotlin - Compiles the compilation 'main' in target ''.
+sdk-core:compileKotlin - Compiles the compilation 'main' in target ''.
+sdk-example:compileKotlin - Compiles the compilation 'main' in target ''.
+sdk-io-okio3:compileKotlin - Compiles the compilation 'main' in target ''.
+sdk-serde-jackson:compileKotlin - Compiles the compilation 'main' in target ''.
+sdk-shrink-test:compileKotlin - Compiles the compilation 'main' in target ''.
+sdk-transport-jdkhttp:compileKotlin - Compiles the compilation 'main' in target ''.
+sdk-transport-okhttp:compileKotlin - Compiles the compilation 'main' in target ''.
+sdk-core:compileTestFixturesJava - Compiles test fixtures Java source.
+sdk-core:compileTestFixturesKotlin - Compiles the compilation 'testFixtures' in target ''.
+sdk-async-coroutines:compileTestJava - Compiles test Java source.
+sdk-async-netty:compileTestJava - Compiles test Java source.
+sdk-async-reactor:compileTestJava - Compiles test Java source.
+sdk-async-virtualthreads:compileTestJava - Compiles test Java source.
+sdk-core:compileTestJava - Compiles test Java source.
+sdk-example:compileTestJava - Compiles test Java source.
+sdk-io-okio3:compileTestJava - Compiles test Java source.
+sdk-serde-jackson:compileTestJava - Compiles test Java source.
+sdk-shrink-test:compileTestJava - Compiles test Java source.
+sdk-transport-jdkhttp:compileTestJava - Compiles test Java source.
+sdk-transport-okhttp:compileTestJava - Compiles test Java source.
+sdk-async-coroutines:compileTestKotlin - Compiles the compilation 'test' in target ''.
+sdk-async-netty:compileTestKotlin - Compiles the compilation 'test' in target ''.
+sdk-async-reactor:compileTestKotlin - Compiles the compilation 'test' in target ''.
+sdk-async-virtualthreads:compileTestKotlin - Compiles the compilation 'test' in target ''.
+sdk-core:compileTestKotlin - Compiles the compilation 'test' in target ''.
+sdk-example:compileTestKotlin - Compiles the compilation 'test' in target ''.
+sdk-io-okio3:compileTestKotlin - Compiles the compilation 'test' in target ''.
+sdk-serde-jackson:compileTestKotlin - Compiles the compilation 'test' in target ''.
+sdk-shrink-test:compileTestKotlin - Compiles the compilation 'test' in target ''.
+sdk-transport-jdkhttp:compileTestKotlin - Compiles the compilation 'test' in target ''.
+sdk-transport-okhttp:compileTestKotlin - Compiles the compilation 'test' in target ''.
+koverFindJar
+sdk-async-coroutines:koverFindJar
+sdk-async-netty:koverFindJar
+sdk-async-reactor:koverFindJar
+sdk-async-virtualthreads:koverFindJar
+sdk-core:koverFindJar
+sdk-io-okio3:koverFindJar
+sdk-serde-jackson:koverFindJar
+sdk-transport-jdkhttp:koverFindJar
+sdk-transport-okhttp:koverFindJar
+koverGenerateArtifact
+sdk-async-coroutines:koverGenerateArtifact
+sdk-async-netty:koverGenerateArtifact
+sdk-async-reactor:koverGenerateArtifact
+sdk-async-virtualthreads:koverGenerateArtifact
+sdk-core:koverGenerateArtifact
+sdk-io-okio3:koverGenerateArtifact
+sdk-serde-jackson:koverGenerateArtifact
+sdk-transport-jdkhttp:koverGenerateArtifact
+sdk-transport-okhttp:koverGenerateArtifact
+sdk-async-coroutines:koverGenerateArtifactJvm
+sdk-async-netty:koverGenerateArtifactJvm
+sdk-async-reactor:koverGenerateArtifactJvm
+sdk-async-virtualthreads:koverGenerateArtifactJvm
+sdk-core:koverGenerateArtifactJvm
+sdk-io-okio3:koverGenerateArtifactJvm
+sdk-serde-jackson:koverGenerateArtifactJvm
+sdk-transport-jdkhttp:koverGenerateArtifactJvm
+sdk-transport-okhttp:koverGenerateArtifactJvm
+koverPrintCoverage
+sdk-async-coroutines:koverPrintCoverage
+sdk-async-netty:koverPrintCoverage
+sdk-async-reactor:koverPrintCoverage
+sdk-async-virtualthreads:koverPrintCoverage
+sdk-core:koverPrintCoverage
+sdk-io-okio3:koverPrintCoverage
+sdk-serde-jackson:koverPrintCoverage
+sdk-transport-jdkhttp:koverPrintCoverage
+sdk-transport-okhttp:koverPrintCoverage
+sdk-async-coroutines:koverPrintCoverageJvm
+sdk-async-netty:koverPrintCoverageJvm
+sdk-async-reactor:koverPrintCoverageJvm
+sdk-async-virtualthreads:koverPrintCoverageJvm
+sdk-core:koverPrintCoverageJvm
+sdk-io-okio3:koverPrintCoverageJvm
+sdk-serde-jackson:koverPrintCoverageJvm
+sdk-transport-jdkhttp:koverPrintCoverageJvm
+sdk-transport-okhttp:koverPrintCoverageJvm
+ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+sdk-async-coroutines:ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+sdk-async-netty:ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+sdk-async-reactor:ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+sdk-async-virtualthreads:ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+sdk-core:ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+sdk-example:ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+sdk-io-okio3:ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+sdk-serde-jackson:ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+sdk-shrink-test:ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+sdk-transport-jdkhttp:ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+sdk-transport-okhttp:ktlintKotlinScriptCheck - Generates reports and prints errors into Gradle console.
+ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-async-coroutines:ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-async-netty:ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-async-reactor:ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-async-virtualthreads:ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-core:ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-example:ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-io-okio3:ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-serde-jackson:ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-shrink-test:ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-transport-jdkhttp:ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-transport-okhttp:ktlintKotlinScriptFormat - Generates reports and prints errors into Gradle console.
+sdk-async-coroutines:ktlintMainSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-async-netty:ktlintMainSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-async-reactor:ktlintMainSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-async-virtualthreads:ktlintMainSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-core:ktlintMainSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-example:ktlintMainSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-io-okio3:ktlintMainSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-serde-jackson:ktlintMainSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-shrink-test:ktlintMainSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-transport-jdkhttp:ktlintMainSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-transport-okhttp:ktlintMainSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-async-coroutines:ktlintMainSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-async-netty:ktlintMainSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-async-reactor:ktlintMainSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-async-virtualthreads:ktlintMainSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-core:ktlintMainSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-example:ktlintMainSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-io-okio3:ktlintMainSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-serde-jackson:ktlintMainSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-shrink-test:ktlintMainSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-transport-jdkhttp:ktlintMainSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-transport-okhttp:ktlintMainSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-core:ktlintTestFixturesSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-core:ktlintTestFixturesSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-async-coroutines:ktlintTestSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-async-netty:ktlintTestSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-async-reactor:ktlintTestSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-async-virtualthreads:ktlintTestSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-core:ktlintTestSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-example:ktlintTestSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-io-okio3:ktlintTestSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-serde-jackson:ktlintTestSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-shrink-test:ktlintTestSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-transport-jdkhttp:ktlintTestSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-transport-okhttp:ktlintTestSourceSetCheck - Generates reports and prints errors into Gradle console.
+sdk-async-coroutines:ktlintTestSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-async-netty:ktlintTestSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-async-reactor:ktlintTestSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-async-virtualthreads:ktlintTestSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-core:ktlintTestSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-example:ktlintTestSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-io-okio3:ktlintTestSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-serde-jackson:ktlintTestSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-shrink-test:ktlintTestSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-transport-jdkhttp:ktlintTestSourceSetFormat - Generates reports and prints errors into Gradle console.
+sdk-transport-okhttp:ktlintTestSourceSetFormat - Generates reports and prints errors into Gradle console.
+loadKtlintReporters - Preloads required KtLint reporters.
+sdk-async-coroutines:loadKtlintReporters - Preloads required KtLint reporters.
+sdk-async-netty:loadKtlintReporters - Preloads required KtLint reporters.
+sdk-async-reactor:loadKtlintReporters - Preloads required KtLint reporters.
+sdk-async-virtualthreads:loadKtlintReporters - Preloads required KtLint reporters.
+sdk-core:loadKtlintReporters - Preloads required KtLint reporters.
+sdk-example:loadKtlintReporters - Preloads required KtLint reporters.
+sdk-io-okio3:loadKtlintReporters - Preloads required KtLint reporters.
+sdk-serde-jackson:loadKtlintReporters - Preloads required KtLint reporters.
+sdk-shrink-test:loadKtlintReporters - Preloads required KtLint reporters.
+sdk-transport-jdkhttp:loadKtlintReporters - Preloads required KtLint reporters.
+sdk-transport-okhttp:loadKtlintReporters - Preloads required KtLint reporters.
+sdk-async-coroutines:mainClasses
+sdk-async-netty:mainClasses
+sdk-async-reactor:mainClasses
+sdk-async-virtualthreads:mainClasses
+sdk-core:mainClasses
+sdk-example:mainClasses
+sdk-io-okio3:mainClasses
+sdk-serde-jackson:mainClasses
+sdk-shrink-test:mainClasses
+sdk-transport-jdkhttp:mainClasses
+sdk-transport-okhttp:mainClasses
+prepareKotlinBuildScriptModel
+sdk-async-coroutines:processResources - Processes main resources.
+sdk-async-netty:processResources - Processes main resources.
+sdk-async-reactor:processResources - Processes main resources.
+sdk-async-virtualthreads:processResources - Processes main resources.
+sdk-core:processResources - Processes main resources.
+sdk-example:processResources - Processes main resources.
+sdk-io-okio3:processResources - Processes main resources.
+sdk-serde-jackson:processResources - Processes main resources.
+sdk-shrink-test:processResources - Processes main resources.
+sdk-transport-jdkhttp:processResources - Processes main resources.
+sdk-transport-okhttp:processResources - Processes main resources.
+sdk-core:processTestFixturesResources - Processes test fixtures resources.
+sdk-async-coroutines:processTestResources - Processes test resources.
+sdk-async-netty:processTestResources - Processes test resources.
+sdk-async-reactor:processTestResources - Processes test resources.
+sdk-async-virtualthreads:processTestResources - Processes test resources.
+sdk-core:processTestResources - Processes test resources.
+sdk-example:processTestResources - Processes test resources.
+sdk-io-okio3:processTestResources - Processes test resources.
+sdk-serde-jackson:processTestResources - Processes test resources.
+sdk-shrink-test:processTestResources - Processes test resources.
+sdk-transport-jdkhttp:processTestResources - Processes test resources.
+sdk-transport-okhttp:processTestResources - Processes test resources.
+runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-async-coroutines:runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-async-netty:runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-async-reactor:runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-async-virtualthreads:runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-core:runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-example:runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-io-okio3:runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-serde-jackson:runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-shrink-test:runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-transport-jdkhttp:runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-transport-okhttp:runKtlintCheckOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style.
+sdk-async-coroutines:runKtlintCheckOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-async-netty:runKtlintCheckOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-async-reactor:runKtlintCheckOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-async-virtualthreads:runKtlintCheckOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-core:runKtlintCheckOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-example:runKtlintCheckOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-io-okio3:runKtlintCheckOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-serde-jackson:runKtlintCheckOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-shrink-test:runKtlintCheckOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-transport-jdkhttp:runKtlintCheckOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-transport-okhttp:runKtlintCheckOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-core:runKtlintCheckOverTestFixturesSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-async-coroutines:runKtlintCheckOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-async-netty:runKtlintCheckOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-async-reactor:runKtlintCheckOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-async-virtualthreads:runKtlintCheckOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-core:runKtlintCheckOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-example:runKtlintCheckOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-io-okio3:runKtlintCheckOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-serde-jackson:runKtlintCheckOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-shrink-test:runKtlintCheckOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-transport-jdkhttp:runKtlintCheckOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+sdk-transport-okhttp:runKtlintCheckOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style.
+runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-coroutines:runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-netty:runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-reactor:runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-virtualthreads:runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-core:runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-example:runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-io-okio3:runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-serde-jackson:runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-shrink-test:runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-transport-jdkhttp:runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-transport-okhttp:runKtlintFormatOverKotlinScripts - Lints all .kts files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-coroutines:runKtlintFormatOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-netty:runKtlintFormatOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-reactor:runKtlintFormatOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-virtualthreads:runKtlintFormatOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-core:runKtlintFormatOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-example:runKtlintFormatOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-io-okio3:runKtlintFormatOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-serde-jackson:runKtlintFormatOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-shrink-test:runKtlintFormatOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-transport-jdkhttp:runKtlintFormatOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-transport-okhttp:runKtlintFormatOverMainSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-core:runKtlintFormatOverTestFixturesSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-coroutines:runKtlintFormatOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-netty:runKtlintFormatOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-reactor:runKtlintFormatOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-virtualthreads:runKtlintFormatOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-core:runKtlintFormatOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-example:runKtlintFormatOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-io-okio3:runKtlintFormatOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-serde-jackson:runKtlintFormatOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-shrink-test:runKtlintFormatOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-transport-jdkhttp:runKtlintFormatOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-transport-okhttp:runKtlintFormatOverTestSourceSet - Lints all .kt files to ensure that they are formatted according to the code style  and, on error, tries to format code to conform code style.
+sdk-async-coroutines:signLibraryPublication - Signs all artifacts in the 'library' publication.
+sdk-async-netty:signLibraryPublication - Signs all artifacts in the 'library' publication.
+sdk-async-reactor:signLibraryPublication - Signs all artifacts in the 'library' publication.
+sdk-async-virtualthreads:signLibraryPublication - Signs all artifacts in the 'library' publication.
+sdk-core:signLibraryPublication - Signs all artifacts in the 'library' publication.
+sdk-io-okio3:signLibraryPublication - Signs all artifacts in the 'library' publication.
+sdk-serde-jackson:signLibraryPublication - Signs all artifacts in the 'library' publication.
+sdk-transport-jdkhttp:signLibraryPublication - Signs all artifacts in the 'library' publication.
+sdk-transport-okhttp:signLibraryPublication - Signs all artifacts in the 'library' publication.
+sdk-example:startScripts - Creates OS specific scripts to run the project as a JVM application.
+
+Rules
+-----
+Pattern: clean<TaskName>: Cleans the output files of a task.
+Pattern: build<ConfigurationName>: Assembles the artifacts of a configuration.

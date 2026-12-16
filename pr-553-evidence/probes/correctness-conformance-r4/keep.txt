@@ -1,0 +1,696 @@
+====================================================================================================
+HTTP-1 [keep] design: —
+LEDGER: Immutable models are unchanged.
+BODY: - **HTTP-1** (**MUST**): All core domain-model types MUST present an immutable value/metadata surface after construction, safe to share across threads without external synchronization; any change MUST produce a new instance. The single carve-out is a body that wraps live single-use stream state (§6). *Rationale:* the model is the shared boundary handed to concurrent transports and pipelines; a mutable metadata surface would race. *Conformance:* mutate the originating builder after construction and assert the built instance is unchanged, from multiple threads.
+====================================================================================================
+HTTP-2 [keep] design: SD-100
+LEDGER: Builder construction is unchanged; the shared contract only changes package.
+BODY: - **SEAM-29** / **HTTP-2** (**MUST**): Model construction MUST go through an immutable-value + Builder (or dedicated factory) pattern; there MUST be no public field-wise constructor or unchecked copy that bypasses validation. *Rationale:* validation and normalization live in the builder/factory; a bypass would let invalid instances exist. *Conformance:* verify no construction path skips builder validation (e.g. deriving a request cannot install a body-carrying GET).
+====================================================================================================
+HTTP-9 [keep] design: SD-55
+LEDGER: The idempotent set stays single-sourced (`IDEMPOTENT_METHODS`); the idempotency header is a separate retry-safety input (RETRY-5), not a member of the set.
+BODY: - **HTTP-9 / RETRY-1 / RETRY-6** (**MUST**): The idempotent-method set `{GET, HEAD, OPTIONS, PUT, DELETE}` and the retryable-status classifier (408, 429, and all 5xx except 501 and 505) MUST each be single-sourced, so the retry allow-list, the inherent replay-safety gate, and the exception's baked retryable flag all derive from one place. *Rationale:* divergent copies of these classifications produce inconsistent retry behavior. *Conformance:* table-drive every method/status against the single definition and against each consumer of it.
+BODY: - **HTTP-9** (**MUST**): The model MUST define an idempotency classification — the set `{GET, HEAD, OPTIONS, PUT, DELETE}` — as the single source both the configurable retry allow-list and the inherent replay-safety gate derive from, and each method's canonical wire token MUST equal its uppercase name. *Conformance:* assert idempotent-set membership per method and that each wire token equals the uppercase name.
+====================================================================================================
+SEAM-1 [keep] design: §1.1, §5.1
+LEDGER: The engine uses only the standard library's coroutine intrinsics; the core gains no runtime dependency.
+BODY: - **SEAM-1** (**MUST**): The core library MUST NOT embed a concrete HTTP transport, byte-stream I/O implementation, or wire codec, and MUST depend at runtime on nothing beyond its language's standard library plus a compile-time-only logging facade. *Rationale:* a dependency-free core lets consumers pay only for the runtimes they choose and swap any concern independently. *Conformance:* a dependency audit of the core module finds only the standard library plus the compile-scope logging facade; no transport/codec/stream symbol is referenced from core.
+====================================================================================================
+SEAM-29 [keep] design: SD-100
+LEDGER: The shared `Builder<T>` contract survives in the root package, a location the requirement does not name (#470's deletion of it is not adopted).
+BODY: - **SEAM-29** / **HTTP-2** (**MUST**): Model construction MUST go through an immutable-value + Builder (or dedicated factory) pattern; there MUST be no public field-wise constructor or unchecked copy that bypasses validation. *Rationale:* validation and normalization live in the builder/factory; a bypass would let invalid instances exist. *Conformance:* verify no construction path skips builder validation (e.g. deriving a request cannot install a body-carrying GET).
+BODY: - **SEAM-29** (restated for the seam layer) (**MUST**): A shared generic Builder contract (`build()` producing the target type) MUST exist so generic composition helpers can accept any builder, and required-field validation MUST be uniform: a missing required field fails at `build()` with a consistent message of the form `<name> is required`. *Conformance:* omitting a required field yields exactly `<field> is required`; a builder is assignable where the generic Builder contract is expected.
+====================================================================================================
+SEAM-3 [keep] design: —
+LEDGER: Byte-stream provider untouched.
+BODY: - **SEAM-3** (**MUST**): The byte-stream provider MUST expose factory operations to create a new empty in-memory buffer, a buffered reader over a raw input stream, a buffered reader over a byte array, a buffered writer over a raw output stream, and wrappers that add the buffered surface to a primitive source/sink. A reader/writer created over a caller's raw stream TAKES OWNERSHIP of that stream — closing the reader/writer closes it. *Rationale:* this is the single seam between core and a concrete streams library; ownership-on-wrap lets pipeline code close one object and know the descriptor is released. *Conformance:* wrap a spy stream, close the returned reader/writer, assert the spy closed exactly once.
+====================================================================================================
+SEAM-4 [keep] design: —
+LEDGER: Byte-stream provider untouched.
+BODY: - **SEAM-4** (**MUST**): Provider factory operations MUST be safe to invoke concurrently from many threads; the buffer/reader/writer instances they return are NOT required to be thread-safe and are confined to a single logical operation. *Rationale:* factories are called under concurrency, but per-stream objects are cheap and confined. *Conformance:* hammer the factories from N threads and assert no shared-state corruption.
+====================================================================================================
+SEAM-5 [keep] design: SD-35
+LEDGER: Provider discovery untouched; plugins are never discovered through `ServiceLoader`.
+BODY: - **SEAM-5** (**MUST**): Provider resolution MUST follow a fixed precedence: an explicitly installed provider always wins; otherwise the runtime auto-discovers providers registered on the classpath/plugin registry. Resolution MUST throw a descriptive error when ZERO providers are discoverable (telling the caller to install one) and when MORE THAN ONE distinct provider is discoverable (listing all candidates). Exactly one discoverable provider is selected silently. *Conformance:* no provider → install-hint error; two distinct → error listing both; one → returns it.
+====================================================================================================
+SEAM-6 [keep] design: —
+LEDGER: Provider install untouched.
+BODY: - **SEAM-6** (**MUST**): Explicit installation MUST be idempotent for the same instance and MUST reject installing a DIFFERENT provider when one is already installed, naming both. *Conformance:* install(A) then install(A) is a no-op; install(A) then install(B≠A) throws naming both.
+====================================================================================================
+SEAM-7 [keep] design: —
+LEDGER: Provider caching untouched.
+BODY: - **SEAM-7** (**MUST**): A successful auto-resolution MUST be cached process-wide; an UNRESOLVED state (zero or multiple, which throws) MUST remain re-evaluable so a later-registered provider (or explicit install) can still take effect. *Rationale:* caching a failure would permanently wedge a process that later gains a provider. *Conformance:* first success scans, second does not; a failing access re-scans next time.
+====================================================================================================
+SEAM-8 [keep] design: —
+LEDGER: Provider swap warning untouched.
+BODY: - **SEAM-8** (**SHOULD**): When an explicit install replaces a DIFFERENT provider that had already been auto-resolved AND handed out, the runtime SHOULD emit a warning (not fail), because objects may already exist against the previous provider. *Conformance:* auto-resolve A, hand it out, install B → warning; install before any access → no warning.
+====================================================================================================
+SEAM-9 [keep] design: —
+LEDGER: Provider registry concurrency untouched.
+BODY: - **SEAM-9** (**MUST**): Resolution/install/swap state MUST be concurrency-safe: reads observe the latest install without blocking, writes are serialized so two concurrent installs cannot both pass the conflict check, and a concurrent first-access cannot run the discovery scan twice. *Conformance:* race N threads installing the same instance and reading; assert exactly-once resolution and no torn state.
+====================================================================================================
+SEAM-10 [keep] design: —
+LEDGER: Provider de-duplication untouched.
+BODY: - **SEAM-10** (**SHOULD**): The registry SHOULD tolerate one logical provider seen through more than one loader without misreporting it as multiple, de-duplicating by concrete implementation identity, and SHOULD recognize a thin delegating shim as its canonical target. *Reference implementation: resolved via a `ServiceLoader` over classpath service entries, with a registration shim because a JVM singleton object cannot be reflectively instantiated.*
+====================================================================================================
+SEAM-19 [keep] design: —
+LEDGER: Serde seam untouched (#456 is a non-goal).
+BODY: - **SEAM-19** (**MUST**): The wire-codec seam MUST bundle a serializer, a deserializer, and the media type its serializer produces; the media type MUST NOT be defaulted at the seam level — each codec declares its own. *Rationale:* an undefaulted content type prevents a whole class of silent mislabeling bugs at the request-body edge. *Conformance:* a JSON codec reports the JSON media type and the core uses it as the default request-body content type.
+====================================================================================================
+SEAM-20 [keep] design: —
+LEDGER: Serde untouched.
+INDEX: | SEAM-20 | MUST | Product vision, pluggable seams and extension model | Serializer operations MUST offer the common allocation profiles (produce a fresh string, produce a fresh byte array, stream into a caller-owned output, encode into a caller-owned scratch buffer at an offset), and streaming/buffer variants MUST NOT close the caller's target. Encode failures MUST surface as a stable SDK serialization-failure type (subtype of the serde failure type), chaining the underlying codec's error as cause; a genuine downstream stream-write I/O error propagates unwrapped, and a fixed-buffer overflow raises an index/bounds error. |
+====================================================================================================
+SEAM-21 [keep] design: —
+LEDGER: Serde untouched.
+BODY: - **SEAM-21** (**MUST**): Deserialization MUST require an explicit runtime type token rather than an erased/inferred generic, so a language with type erasure recovers the intended type instead of silently producing a generic map/list. Parametric targets MUST be expressible through a full generic type capture. *Rationale:* the defense against erasure-driven heap pollution. *Conformance:* decoding into a concrete type via the token yields a typed value; a parametric type on a no-codec deserializer fails loudly.
+====================================================================================================
+SEAM-22 [keep] design: —
+LEDGER: Serde untouched.
+INDEX: | SEAM-22 | MUST | Product vision, pluggable seams and extension model | A full generic type capture used for deserialization MUST be created with a concrete type argument at the call site (on the JVM: an anonymous subclass). Construction MUST reject a capture whose argument is an unresolved type variable (i.e. captured inside a generic function/subclass where the argument is erased to its bound), because decoding it would resolve to the wrong type. The capture exposes both the full generic type and its erased raw class for a fast non-parametric path. |
+====================================================================================================
+SEAM-23 [keep] design: —
+LEDGER: Serde untouched.
+INDEX: | SEAM-23 | MUST | Product vision, pluggable seams and extension model | The serde seam's failure types MUST form a stable, SDK-owned hierarchy (a base serde failure with encode/decode subtypes) that adapters throw INSTEAD of leaking their backing library's exception type, always chaining the original as the cause so no diagnostic is lost. These failures are unchecked (callers are not forced to wrap every round-trip), and the base type is open for codegen/adapters to add more specific subtypes. |
+====================================================================================================
+SEAM-26 [keep] design: —
+LEDGER: Projection untouched.
+BODY: - **SEAM-26** (**MUST**): The operation-input projection MUST let generated code declare, per operation, an HTTP method, a path template with named placeholders, and typed projections of inputs onto path / query / header / body, so operation arguments flow through typed projections rather than URL string surgery. Only method and path template are required; the four projections default to empty. The body is carried, not encoded, by this seam. *Conformance:* a parameterless GET overriding only method+path assembles the right request; inputs placed via projections appear in the correct request part.
+====================================================================================================
+SEAM-27 [keep] design: —
+LEDGER: Projection untouched.
+BODY: - **SEAM-27** (**MUST**): When assembled against a base URL, path-parameter values MUST be percent-encoded as single path segments (a value cannot inject extra `/`), every placeholder MUST have a supplied value, the query MUST be RFC-3986 rendered, and base-URL composition MUST follow fixed rules: a trailing slash normalizes to one separator, an empty path leaves the base untouched, an existing base query is preserved with the operation query appended after it, and a base carrying a fragment or resolving to a malformed URL is rejected with a context-bearing error. *Rationale:* these invariants make typed projection safe against path injection and support signed/SAS bases. *Conformance:* a path value containing `/` is encoded not split; a missing placeholder throws; `host/c?sig=..` + `/pets` → `host/c/pets?sig=..&<opquery>`.
+====================================================================================================
+SEAM-15 [keep] design: —
+LEDGER: Post-close behaviour stays undefined; one transport seam has the same latitude.
+INDEX: | SEAM-15 | MAY | Product vision, pluggable seams and extension model | After a transport's close() returns, further send calls MAY have undefined behavior — the SDK does not mandate a specific post-close failure mode (throw vs error response). A port MAY choose a mode but SHOULD document it. |
+====================================================================================================
+HTTP-3 [keep] design: SD-16, SD-101
+LEDGER: `RequestOptions` keeps a builder and a pre-filled `newBuilder()`; nested `X.Builder` names change no rule.
+BODY: - **HTTP-3** (**MUST**): Each builder-based model (request, response, headers, query params, request options, request conditions, multipart body) MUST expose a `newBuilder()`-style derivation returning a builder pre-populated from the instance, and that pre-filled builder MUST NOT alias the original's internal collections (each value list is copied). Value-based types with no builder (media type, status, the typed header name, ETag, HTTP range, method, protocol) are derived by re-constructing through their factories. *Conformance:* derive, mutate the builder, build a second instance, assert the first is unchanged.
+====================================================================================================
+HTTP-5 [keep] design: SD-75
+LEDGER: The rule the new collection accessors follow (`SecurityRequirement.alternatives`, `TokenRequest.scopes`, payload fields).
+BODY: - **HTTP-5** (**MUST**): Accessors returning collections of header/query names, values, or entries MUST NOT let a caller mutate the model through the returned value, and MUST NOT surface later mutations of a live builder. Isolation from a builder is guaranteed by a build-time deep copy of every value list; isolation from mutation-through-the-collection is guaranteed by returning read-only-typed collections. A port in a language without read-only views MUST reproduce this with unmodifiable wrappers or per-call defensive copies. *Conformance:* retrieve name/entry/value accessors, mutate the source builder, assert a previously-returned snapshot is unchanged; confirm a returned value list cannot be downcast-and-mutated to reach the shared model.
+====================================================================================================
+HTTP-6 [keep] design: SD-16
+LEDGER: Operational knobs still live outside the wire model, in `RequestOptions`.
+BODY: - **HTTP-6** (**MUST**): A request MUST carry exactly method, target URL, headers (non-null, possibly empty), and an optional body; a response MUST carry the originating request, negotiated protocol, status, an optional reason phrase, headers (non-null, possibly empty), and an optional body. Operational knobs (timeout, retries) live outside the wire model (§4.5).
+====================================================================================================
+HTTP-52 [keep] design: SD-28, SD-68
+LEDGER: `ThrowOnHttpError` keeps the truncating 1 MiB error-body buffer, distinct from `buffered` (BODY-39).
+BODY: - **HTTP-52 / BODY-30** (**MUST**): Turning an error response into an exception MUST buffer at most a fixed cap (1 MiB) of the error body into memory and re-serve it as a replayable body, dropping bytes beyond the cap; the buffered copy MUST be readable independently and repeatably after the transport connection is released, and buffering MUST occur inside the original body's close-guaranteeing scope so a provider/buffer-allocation failure still releases the connection. A response with no body MUST be returned unchanged. *Rationale:* an error payload must outlive the connection for inspection, but an adversarial gigabyte body must not exhaust memory. **BODY-31** (**MUST**): error-to-exception mapping MUST apply only to 4xx/5xx; a non-error non-success response (e.g. 304, an unfollowed 3xx) MUST be returned with its body intact.
+====================================================================================================
+IO-1 [keep] design: SD-107
+LEDGER: The source of BODY-25's rule; unchanged.
+BODY: - **IO-1** (**MUST**): A source read MUST append bytes to the TAIL of a caller-provided destination buffer (never overwriting existing content) and return the number transferred: at least 1 when the requested count is positive and the source is not exhausted, exactly 0 when the requested count is 0, −1 at end-of-stream, and never more than requested. *Conformance:* read into a non-empty destination and assert new bytes are appended; a partial source returns >0 then eventually −1.
+====================================================================================================
+IO-20 [keep] design: SD-106
+LEDGER: `BufferedSource.slice` stays (its deletion waits on #474).
+BODY: - **IO-20** (**MUST**): A slice(offset, count) MUST return a non-consuming, length-bounded view exposing at most `count` bytes starting `offset` ahead of the current cursor; reads from it MUST NOT advance the parent, and reading past the window behaves as end-of-window.
+====================================================================================================
+IO-21 [keep] design: SD-106
+LEDGER: As IO-20.
+BODY: - **IO-21** (**MUST**): Slice offset overflow MUST be detected LAZILY — constructing a slice whose offset exceeds the source size MUST succeed, surfacing only on first read as empty/EOF — while a negative offset or count MUST be rejected eagerly at construction. *Rationale:* callers may slice speculatively before the full body length is known.
+====================================================================================================
+IO-22 [keep] design: SD-106
+LEDGER: As IO-20.
+BODY: - **IO-22** (**MUST**): Closing a slice MUST NOT close its parent or advance the parent's cursor; conversely, closing the parent MUST invalidate every outstanding slice so subsequent reads fail loudly rather than returning stale bytes. **IO-24** (**MUST**): reading from a slice after it has been explicitly closed MUST fail loudly with a state error, distinct from normal EOF.
+====================================================================================================
+IO-23 [keep] design: SD-106
+LEDGER: As IO-20.
+BODY: - **IO-23** (**MUST**): Multiple slices and peeks of one source MUST be mutually independent (each with its own cursor and budget), and a slice-of-a-slice MUST compose offsets additively and cap at the outer slice's remaining bytes.
+====================================================================================================
+IO-24 [keep] design: SD-106
+LEDGER: As IO-20.
+INDEX: | IO-24 | MUST | I/O streaming contracts | Reading from a slice AFTER it has been explicitly closed MUST fail loudly (a state error) for every read form, distinct from normal EOF. |
+====================================================================================================
+IO-37 [keep] design: SD-83
+LEDGER: The single-threaded buffer the SSE cross-thread close respects (SSE-31, SD-83).
+BODY: - **IO-38** (**MUST**): Even though individual instances are single-threaded (**IO-37**), the CLOSE state of a source/buffer MUST be observable across threads to slices derived from it, so a close on one thread reliably invalidates a slice being read on another (no torn or stale reads).
+BODY: - **IO-37** (**MUST**): All streaming instances (source, sink, buffered source/sink, buffer, tee) are single-threaded contracts, NOT required to be safe for concurrent use; callers serialize external access. Independent views MAY be used from different threads, but each individual view remains single-threaded (the close signal of **IO-38** is the one cross-thread-visible exception).
+====================================================================================================
+IO-38 [keep] design: SD-106
+LEDGER: As IO-20.
+BODY: - **IO-38** (**MUST**): Even though individual instances are single-threaded (**IO-37**), the CLOSE state of a source/buffer MUST be observable across threads to slices derived from it, so a close on one thread reliably invalidates a slice being read on another (no torn or stale reads).
+====================================================================================================
+IO-40 [keep] design: SD-104
+LEDGER: The JDK body read timeout lives in the transport, which owns the socket, as this requires.
+BODY: - **IO-40** (**MUST**): These contracts MUST NOT impose their own read/write timeout — the adapter wraps foreign streams with a no-op timeout, delegating deadlines to the transport — and a mirroring/wrapping sink MUST NOT swallow OR duplicate the wrapped stream's cancellation handling; prompt cancellation of blocked I/O belongs to the transport that owns the real socket, not to this in-memory layer.
+====================================================================================================
+BODY-6 [keep] design: SD-55; PIPE-54
+LEDGER: Now the only guard for an interceptor's second `proceed` with a consumed body.
+INDEX: | BODY-6 | MUST | Request/response body and body-logging lifecycle | A single-use request body MUST fail loudly (raise a clear error) on a second write attempt rather than silently emitting zero bytes. This applies to source-backed and one-shot stream-backed bodies once their underlying source is exhausted/closed. |
+====================================================================================================
+BODY-7 [keep] design: PIPE-54
+LEDGER: As BODY-6.
+INDEX: | BODY-7 | MUST | Request/response body and body-logging lifecycle | The consume-once guard of a single-use body MUST be race-safe: under concurrent writes at most one writer may pass the guard; every other concurrent writer MUST observe the already-consumed failure. (JVM incidental: an atomic compare-and-set; a port uses its platform's equivalent atomic/once primitive.) |
+====================================================================================================
+BODY-9 [keep] design: §1.2 (#338)
+LEDGER: Untouched; its #338 row stays open.
+BODY: - **BODY-9** (**SHOULD**): A stream-backed body of known length SHOULD be treated as replayable when (and only when) the stream supports mark/reset AND the length fits the platform's maximum single-array bound; otherwise it MUST be single-use, and when replayable each write after the first MUST rewind before reading, with a race-safe rewind (at most one reset between any two writes).
+====================================================================================================
+BODY-12 [keep] design: SD-63, SD-106
+LEDGER: Unchanged; BODY-41 now keeps a file body's type visible to the transport under logging.
+INDEX: | BODY-12 | SHOULD | Request/response body and body-logging lifecycle | A file-backed request body SHOULD stream its bytes using the platform's most efficient file-to-sink transfer (avoiding an unnecessary user-space copy), and the transport layer SHOULD be able to recognize a file-backed body by type to dispatch a true zero-copy kernel transfer (sendfile-style) where available. The portable intent: uploading a large file must not require buffering it in the heap and should minimize copies. |
+====================================================================================================
+BODY-18 [keep] design: SD-63
+LEDGER: Applies to the wrapper BODY-17 keeps.
+INDEX: | BODY-18 | MUST | Request/response body and body-logging lifecycle | The request-logging tap MUST be cleared at the start of every write so that a post-write snapshot reflects only the most recent write attempt; retries against a replayable delegate MUST NOT accumulate bytes from earlier attempts. |
+====================================================================================================
+BODY-19 [keep] design: SD-63
+LEDGER: As BODY-18.
+INDEX: | BODY-19 | MUST | Request/response body and body-logging lifecycle | The request-logging tap MUST be bounded by a configurable cap: once the cap's worth of bytes has been mirrored, further bytes MUST stop being copied into the tap while the full payload continues to the transport. A multi-GB upload MUST mirror only a bounded preview into memory. (The unbounded default cap exists for direct wrapper use; the instrumentation layer always supplies a finite cap.) |
+====================================================================================================
+BODY-20 [keep] design: SD-63
+LEDGER: As BODY-18.
+INDEX: | BODY-20 | SHOULD | Request/response body and body-logging lifecycle | If the wrapped body's write fails partway, the request-logging snapshot SHOULD return the bytes mirrored up to the failure point, to aid diagnosis of a failed request. The tap MUST mirror the attempted bytes before (or at least not after) forwarding to the primary, so a primary-side failure still leaves the failing chunk captured. |
+====================================================================================================
+BODY-21 [keep] design: SD-63
+LEDGER: As BODY-18.
+INDEX: | BODY-21 | MUST | Request/response body and body-logging lifecycle | The request-logging wrapper MUST expose the delegate's replayability verbatim, and its materialize-once MUST return a wrapper around the delegate's replayable form (preserving the configured tap cap), so retry loops keep capturing bytes for every attempt. |
+====================================================================================================
+BODY-37 [keep] design: SD-63
+LEDGER: As BODY-18.
+INDEX: | BODY-37 | MUST | Request/response body and body-logging lifecycle | A tee/mirror sink used for request-body logging MUST NOT expose a direct writable buffer handle that bypasses the primary sink; any such accessor MUST fail loudly. Bytes written straight into the tap buffer would never reach the transport, silently truncating the wire body, so every write MUST flow through a path that reaches both the primary sink and the tap. |
+====================================================================================================
+BODY-30 [keep] design: SD-68
+LEDGER: Error mapping is `ThrowOnHttpError`'s, unchanged.
+INDEX: | BODY-30 | MUST | Request/response body and body-logging lifecycle | Turning an error response into an exception MUST buffer at most a fixed cap of the error body (1 MiB) into memory and re-serve it as a replayable body, dropping bytes beyond the cap. The buffered copy MUST be readable independently and repeatably (decode it, then snapshot it) after the original transport connection is released. Buffering MUST occur inside the original body's close-guaranteeing scope so a provider/buffer-allocation failure still closes the original body rather than leaking the connection. A response with no body MUST be returned unchanged. |
+====================================================================================================
+RETRY-3 [keep] design: SD-68
+LEDGER: The exception flag still derives from the classifier.
+INDEX: | RETRY-3 | MUST | Retry and resilience | An exception that carries a received HTTP response MUST derive its own retryable flag from the single status classifier (RETRY-1) at construction time, not from a hardcoded per-subclass constant. |
+====================================================================================================
+RETRY-6 [keep] design: SD-55
+LEDGER: The set is `IDEMPOTENT_METHODS`, unchanged.
+INDEX: | RETRY-6 | MUST | Retry and resilience | The idempotent-method set MUST be single-sourced and equal to {GET, HEAD, OPTIONS, PUT, DELETE}. POST/PATCH are NOT idempotent and are re-sendable only via the replayable-body path. |
+====================================================================================================
+RETRY-8 [keep] design: SD-55
+LEDGER: Both axes are still required.
+INDEX: | RETRY-8 | MUST | Retry and resilience | Retry eligibility MUST require BOTH a retryable condition AND a re-sendable request; the two gates are independent and neither implies the other. |
+====================================================================================================
+RETRY-9 [keep] design: SD-55
+LEDGER: The backoff math moves once into the Retry slot.
+BODY: - **RETRY-9** (**MUST**): The unjittered exponential delay MUST be `initialDelay × multiplier^(attempt−1)`, attempt 1-indexed (attempt 1 is the wait before the first retry), clamped to a maximum delay cap. **RETRY-10** (**MUST**): symmetric jitter MUST draw the effective delay uniformly from `[d×(1−j/2), d×(1+j/2)]` with midpoint `d`, `j=0` returning `d`, `j` constrained to `[0,1]`, a degenerate sub-nanosecond range returning the base delay, and a negative sample floored to zero. **RETRY-11** (**MUST**): delay computation MUST be overflow-safe (saturate to the cap rather than throw) and MUST reject attempt < 1. **RETRY-12** (**SHOULD**): defaults SHOULD be initial delay 200 ms, multiplier 2.0, max delay 8 s, jitter 0.2, and a budget of 3 sends.
+====================================================================================================
+RETRY-10 [keep] design: SD-54
+LEDGER: Jitter stays fixed at 0.2.
+INDEX: | RETRY-10 | MUST | Retry and resilience | Symmetric jitter MUST draw the effective delay uniformly from [d×(1−j/2), d×(1+j/2)] with the midpoint at d. j=0 MUST return d unchanged; j MUST be constrained to [0,1] (1 ⇒ range [0, 2d]). A degenerate sub-nanosecond range MUST return the base delay rather than error, and a negative sample MUST be floored to zero. |
+====================================================================================================
+RETRY-11 [keep] design: SD-55
+LEDGER: Unchanged.
+INDEX: | RETRY-11 | MUST | Retry and resilience | Delay computation MUST be overflow-safe: pathological attempt counts, multipliers, or configured magnitudes MUST saturate to the cap rather than throw. The calculator MUST reject attempt < 1. |
+====================================================================================================
+RETRY-16 [keep] design: SD-55
+LEDGER: Unchanged.
+INDEX: | RETRY-16 | MUST | Retry and resilience | The pacing-header parser MUST be total (never throw for any input). Malformed, negative, or out-of-range values MUST map to 'no hint' (null), NOT to a zero delay, so the caller falls back to its exponential schedule rather than hammering a server that asked it to slow down. |
+====================================================================================================
+RETRY-17 [keep] design: SD-55
+LEDGER: Unchanged.
+INDEX: | RETRY-17 | MUST | Retry and resilience | An HTTP-date or Unix-epoch pacing value whose moment has already passed MUST yield a zero delay (retry immediately), distinct from an unparseable value (which yields no hint). |
+====================================================================================================
+RETRY-18 [keep] design: SD-55 (#412)
+LEDGER: Unchanged; RETRY-13 makes the ceiling one constant.
+INDEX: | RETRY-18 | MUST | Retry and resilience | Any computed pacing delta MUST be clamped to a finite sane ceiling (365 days) before nanosecond conversion so a far-future date/epoch cannot overflow the duration arithmetic. |
+====================================================================================================
+RETRY-19 [keep] design: SD-55
+LEDGER: Unchanged.
+INDEX: | RETRY-19 | MUST | Retry and resilience | Numeric Retry-After parsing MUST be screened by a strict decimal grammar (digits with an optional single fractional part) BEFORE any float parse, rejecting type-suffixed, hex-float, NaN, and Infinity forms (e.g. '30d', '0x1p4'). |
+====================================================================================================
+RETRY-29 [keep] design: SD-54
+LEDGER: `ServerOverrideRetryPredicate` survives as an opt-in predicate.
+INDEX: | RETRY-29 | MAY | Retry and resilience | An opt-in server-driven override MAY let a response header force or suppress the retry classification: a truthy value forces a retry (even for a normally non-retryable status), a falsy value suppresses one (even for a normally retryable status); absent/unrecognized values, and the exception path, defer to the underlying classifier. The override MUST flip only classification and MUST remain subject to the attempt cap and the re-send-safety gate. |
+====================================================================================================
+RETRY-43 [keep] design: SD-54
+LEDGER: `fixedDelay` is the opt-in.
+INDEX: | RETRY-43 | MAY | Retry and resilience | A fixed-delay configuration MAY force a flat delay between every retry, disabling exponential growth and jitter; the implementation MUST make the backoff path unreachable in that mode (e.g. by zeroing the base and cap so only the fixed delay applies). |
+====================================================================================================
+REDIR-1 [keep] design: SD-59
+LEDGER: Unchanged.
+BODY: - **REDIR-1** (**MUST**): A redirect is attempted only for 301, 302, 303, 307, and 308; any other status (including 2xx, 4xx, 5xx, and non-redirect 3xx) is returned verbatim without consulting redirect logic. **REDIR-2** (**MUST**): 300, 304, and 305 MUST NOT be auto-followed even with a Location header (305 in particular must never redirect to a server-chosen proxy).
+====================================================================================================
+REDIR-2 [keep] design: SD-59
+LEDGER: Unchanged.
+INDEX: | REDIR-2 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | Status 300 (Multiple Choices), 304 (Not Modified), and 305 (Use Proxy) MUST NOT be auto-followed even when a Location header is present. 305 in particular is deprecated and must never redirect a request to a server-chosen proxy. |
+====================================================================================================
+REDIR-3 [keep] design: SD-59
+LEDGER: Unchanged.
+BODY: - **REDIR-3** (**MUST**): For 301 and 302, a redirect is followed only if the ORIGINAL request method is in the configured allowed-method set (default `{GET, HEAD}`), and when followed the original method AND body are preserved — there is deliberately NO automatic POST→GET rewrite. **REDIR-4** (**MUST**): 307 and 308 preserve method and body, followed only if the method is allowed. **REDIR-5** (**MUST**): 303 is NOT followed by default; when opted in it is re-issued as a GET with the body dropped and every `Content-*` request header (case-insensitively) removed, regardless of the original method.
+====================================================================================================
+REDIR-4 [keep] design: SD-59
+LEDGER: Unchanged.
+INDEX: | REDIR-4 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | For 307 and 308, the redirect preserves the original request method and body, and is followed only if that method is in the allowed-method set. With the default {GET, HEAD} set, a 307/308 on a non-GET/HEAD method is not followed. |
+====================================================================================================
+REDIR-6 [keep] design: SD-59; contradiction 11
+LEDGER: Unchanged; it wins over PIPE-40 (deleted).
+BODY: - **REDIR-6** (**MUST**): Any followed method-preserving redirect (301/302/307/308) re-sends the original body, so it MUST be replayable; if present and not replayable the operation MUST fail with a clear error naming replayability rather than corrupting or truncating the re-send, and the redirect is not attempted (303 is exempt because it drops the body).
+====================================================================================================
+REDIR-7 [keep] design: SD-46
+LEDGER: Redirect still strips `Authorization` on every hop; Auth re-applies it per hop.
+BODY: - Credentials are transport-scoped and never stamped over plaintext (**AUTH-28**); redirects strip credentials and never launder them cross-origin (**REDIR-7**, **REDIR-9**, **REDIR-8**); header names and values are validated against request-splitting before any transport sees them (**HTTP-17**–**HTTP-19**); Digest client nonces come from a cryptographically strong source (**AUTH-20**); and log-preview and error-body buffers are bounded (**BODY-34**, **HTTP-52**, **BODY-30**).
+BODY: - **REDIR-7** (**MUST**): The Authorization header MUST be stripped before EVERY redirect re-issue — including same-origin and the 303 GET rebuild — because re-attaching a credential for a known origin is the auth layer's job. **REDIR-8** (**MUST**): a redirect is cross-origin iff the resolved target differs from the ORIGINAL (seed) request origin in scheme, host (case-insensitive), or effective port (scheme default when omitted); the comparison MUST be against the seed origin, not the previous hop, so a same-origin sub-redirect on a foreign host cannot re-expose the credential. **REDIR-9** (**MUST**): on a cross-origin redirect (method-preserving or 303 GET rebuild) the origin-scoped Cookie and Proxy-Authorization headers MUST also be stripped. **REDIR-10** (**SHOULD**): on a same-origin redirect the Cookie header SHOULD be retained (only Authorization is stripped same-origin); a more conservative port MAY strip all cookies.
+====================================================================================================
+REDIR-10 [keep] design: SD-46
+LEDGER: Redirect itself keeps `Cookie` on every hop; the secret check removes it on an untrusted one.
+INDEX: | REDIR-10 | SHOULD | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | On a SAME-origin redirect, the Cookie header SHOULD be retained (it is legitimately origin-scoped to the same origin). Only Authorization is stripped same-origin. |
+====================================================================================================
+REDIR-12 [keep] design: SD-41
+LEDGER: Unchanged; the secret check also removes userinfo on an untrusted hop.
+BODY: - **REDIR-12** (**MUST**): Userinfo in the Location target (`user:pass@`) MUST be dropped before re-issue; server-supplied embedded credentials MUST never be used. **REDIR-13** (**MUST**): stripping userinfo and resolving the Location generally MUST preserve the wire-exact, already-percent-encoded path, query, and fragment and MUST preserve bracketed IPv6 literal hosts and explicit ports; re-encoding that would decode `%2F`→`/` or `%26`→`&` is forbidden.
+====================================================================================================
+REDIR-13 [keep] design: SD-41
+LEDGER: Unchanged.
+INDEX: | REDIR-13 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | Stripping userinfo (and resolving the Location generally) MUST preserve the wire-exact, already-percent-encoded path, query, and fragment, and MUST preserve bracketed IPv6 literal hosts and explicit ports. In particular, re-encoding that would decode %2F→'/' or %26→'&' is forbidden, as it would silently change path/query structure. |
+====================================================================================================
+REDIR-15 [keep] design: SD-43
+LEDGER: Unchanged; an allowed downgrade hop is untrusted, so it goes out credential-free (AUTH-29).
+INDEX: | REDIR-15 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | An HTTPS→HTTP scheme downgrade across a single redirect hop MUST be rejected by default (fail with a clear error), preventing TLS/credential guarantees from silently disappearing. A configuration opt-in (allowSchemeDowngrade) permits the downgrade but MUST surface it observably (e.g. a warning log). Credential stripping (REDIR-7/9) applies regardless of this flag. The downgrade check is evaluated on each individual hop transition (from the hop's request URL to its resolved target). |
+====================================================================================================
+REDIR-19 [keep] design: SD-59
+LEDGER: Unchanged.
+INDEX: | REDIR-19 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | A redirect response with a missing or empty Location header MUST be returned to the caller unfollowed. |
+====================================================================================================
+REDIR-23 [keep] design: SD-59
+LEDGER: Unchanged.
+INDEX: | REDIR-23 | SHOULD | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | Redirect following SHOULD be implemented as an iterative loop (not unbounded recursion) so it is stack-safe regardless of maxHops. |
+====================================================================================================
+REDIR-26 [keep] design: SD-75
+LEDGER: Unchanged.
+BODY: - **REDIR-26** (**MUST**): The configured allowed-method set MUST be stored as an immutable defensive copy so post-construction mutation of the caller's collection cannot change policy. **REDIR-27** (**MAY**): the header the redirect target is read from MAY be configurable (default `Location`). **REDIR-28** (**SHOULD**): each followed hop, loop detection, and scheme-downgrade event SHOULD be emitted as structured records with URLs passed through a redactor, redaction failures degrading to a placeholder rather than crashing logging; the malformed-Location event is the exception — it logs the raw Location string as received (it failed to parse, so cannot be redacted), which a port receiving credential-bearing malformed values should account for.
+====================================================================================================
+REDIR-27 [keep] design: SD-59
+LEDGER: `locationHeader` option.
+INDEX: | REDIR-27 | MAY | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | The response header from which the redirect target is read MAY be configurable (default 'Location') to accommodate service-specific redirect headers. |
+====================================================================================================
+AUTH-10 [keep] design: SD-57
+LEDGER: `BearerToken` expiry is unchanged.
+INDEX: | AUTH-10 | MUST | Authentication | BearerToken expiry MUST be optional: a null expiry means the token never locally expires. Expiry evaluation MUST be additive with a grace margin: the token is considered expired at reference time 'now' with margin M iff expiry is non-null and (now + M) is strictly after expiry. A non-expiring token is never expired regardless of margin. |
+====================================================================================================
+AUTH-12 [keep] design: §1.4
+LEDGER: The challenge parser stays.
+BODY: - **AUTH-12** (**MUST**): The challenge parser MUST parse RFC 7235 `WWW-Authenticate`/`Proxy-Authenticate` values into an ordered list of challenges, honoring multiple comma-separated challenges, quoted-string values containing commas and `=`, backslash escapes, scheme/param names normalized to lower case, values stored verbatim after unquoting, a bare scheme emitted with an empty parameter map, and a token68 value recorded under a synthetic key. **AUTH-13** (**MUST**): the parser MUST be lenient and never throw — blank input yields an empty list, a malformed challenge recovers to the next top-level comma, an unterminated quoted string terminates at end-of-input, and parameters parsed before a malformed tail are preserved.
+====================================================================================================
+AUTH-13 [keep] design: §1.4
+LEDGER: As AUTH-12.
+INDEX: | AUTH-13 | MUST | Authentication | The challenge parser MUST be lenient and MUST NOT throw on malformed input: blank input yields an empty list, a malformed challenge is skipped by recovering to the next top-level comma, and an unterminated quoted string terminates the current value at end-of-input. Parameters parsed before a malformed tail MUST be preserved on the emitted challenge. |
+====================================================================================================
+AUTH-14 [keep] design: SD-57, §1.4
+LEDGER: Governs the kept Basic challenge handler; the up-front Basic authenticator uses the same encoding (AUTH-45).
+BODY: - **AUTH-14** (**MUST**): Basic stamping MUST produce `Basic ` + base64(UTF-8 of `username:password`), computed once, accept a Basic challenge case-insensitively, emit Authorization (or Proxy-Authorization for a proxy challenge), and validate credentials as non-empty (permitting whitespace-only per RFC 7617, laxer than the non-blank rule elsewhere).
+====================================================================================================
+AUTH-15 [keep] design: §1.4
+LEDGER: Digest stays until #464 decides.
+BODY: - **AUTH-15**–**AUTH-22** (**MUST**): Digest stamping MUST support exactly `{MD5, MD5-sess, SHA-256, SHA-256-sess}` with qop `auth` (or absent), declining `auth-int`-only challenges, unsupported algorithms, and mutual-auth verification (**AUTH-15**); consider a challenge satisfiable iff scheme is Digest (case-insensitive), it carries realm and nonce, qop contains `auth` or is absent, and the algorithm is supported or absent (defaulting to MD5), preferring the algorithm earliest in the configured preference list regardless of wire order (**AUTH-16**); compute HA1/HA2/response per RFC 7616/2069 with lower-case hex of the selected algorithm (**AUTH-17**); track the nonce count per server nonce starting at `00000001` and incrementing only on reuse, rendered as exactly 8 lower-case hex digits using the low 32 bits on overflow (**AUTH-18**); draw the client nonce from a cryptographically strong source with at least 128 bits of entropy (**AUTH-20**); use UTF-8 hash-input encoding when the challenge advertises `charset=UTF-8` and ISO-8859-1 otherwise (**AUTH-21**); and quote/escape the appropriate fields, leave qop/nc/algorithm unquoted with the full algorithm spelling, and use the request-target digest-uri, emitting cnonce/nc/qop only when qop is negotiated (**AUTH-22**). **AUTH-19** (**SHOULD**): the per-nonce counter store SHOULD be bounded (default 1024) and drained under the cap, evicting a live nonce being harmless because its nc restarts at 1 (spec-legal for a fresh nonce).
+====================================================================================================
+AUTH-16 [keep] design: §1.4
+LEDGER: As AUTH-15.
+INDEX: | AUTH-16 | MUST | Authentication | Digest challenge selection MUST consider a challenge satisfiable iff its scheme is 'Digest' (case-insensitive), it carries both realm and nonce, its qop contains the 'auth' token or is absent, and its algorithm is supported or absent (an absent algorithm MUST default to MD5). Among satisfiable challenges, selection MUST prefer the algorithm appearing earliest in the configured preference list, independent of the order challenges arrived in. |
+====================================================================================================
+AUTH-17 [keep] design: §1.4
+LEDGER: As AUTH-15.
+INDEX: | AUTH-17 | MUST | Authentication | Digest response computation MUST follow RFC 7616/2069: HA1 = H(username:realm:password) for non-session variants and H(H(username:realm:password):nonce:cnonce) for -sess variants; HA2 = H(method:digest-uri); the response = H(HA1:nonce:nc:cnonce:qop:HA2) when qop is negotiated, or the legacy H(HA1:nonce:HA2) when qop is absent. All hashes MUST be lower-case hex of the selected digest algorithm. |
+====================================================================================================
+AUTH-18 [keep] design: §1.4
+LEDGER: As AUTH-15.
+INDEX: | AUTH-18 | MUST | Authentication | The Digest nonce count (nc) MUST be tracked per server nonce, starting at 1 (rendered as 00000001) for the first request against a given nonce and incrementing only on reuse of that same nonce. It MUST be rendered as exactly 8 lower-case hex digits, using the low 32 bits when the counter would exceed 32 bits. |
+====================================================================================================
+AUTH-19 [keep] design: SD-107 (#353)
+LEDGER: As AUTH-15; the drain to the cap keeps its loop.
+INDEX: | AUTH-19 | SHOULD | Authentication | The per-nonce request-counter store SHOULD be bounded (default cap 1024 distinct nonces) and drained back under the cap after admitting a nonce, so memory stays bounded against a server that rotates nonces aggressively. Evicting a still-live nonce is acceptable because its nc simply restarts at 1 on next reuse (spec-legal for a fresh nonce). |
+====================================================================================================
+AUTH-20 [keep] design: §1.4
+LEDGER: As AUTH-15.
+INDEX: | AUTH-20 | MUST | Authentication | The Digest client nonce (cnonce) MUST be drawn from a cryptographically strong random source with at least 128 bits of entropy (16 random bytes) and hex-encoded, so it is unpredictable and cannot be precomputed by an attacker. |
+====================================================================================================
+AUTH-21 [keep] design: §1.4
+LEDGER: As AUTH-15.
+INDEX: | AUTH-21 | MUST | Authentication | The byte encoding used to materialize Digest hash inputs MUST be UTF-8 when the challenge advertises charset=UTF-8 (case-insensitive) and ISO-8859-1 (Latin-1) otherwise. |
+====================================================================================================
+AUTH-22 [keep] design: §1.4
+LEDGER: As AUTH-15.
+BODY: - **AUTH-15**–**AUTH-22** (**MUST**): Digest stamping MUST support exactly `{MD5, MD5-sess, SHA-256, SHA-256-sess}` with qop `auth` (or absent), declining `auth-int`-only challenges, unsupported algorithms, and mutual-auth verification (**AUTH-15**); consider a challenge satisfiable iff scheme is Digest (case-insensitive), it carries realm and nonce, qop contains `auth` or is absent, and the algorithm is supported or absent (defaulting to MD5), preferring the algorithm earliest in the configured preference list regardless of wire order (**AUTH-16**); compute HA1/HA2/response per RFC 7616/2069 with lower-case hex of the selected algorithm (**AUTH-17**); track the nonce count per server nonce starting at `00000001` and incrementing only on reuse, rendered as exactly 8 lower-case hex digits using the low 32 bits on overflow (**AUTH-18**); draw the client nonce from a cryptographically strong source with at least 128 bits of entropy (**AUTH-20**); use UTF-8 hash-input encoding when the challenge advertises `charset=UTF-8` and ISO-8859-1 otherwise (**AUTH-21**); and quote/escape the appropriate fields, leave qop/nc/algorithm unquoted with the full algorithm spelling, and use the request-target digest-uri, emitting cnonce/nc/qop only when qop is negotiated (**AUTH-22**). **AUTH-19** (**SHOULD**): the per-nonce counter store SHOULD be bounded (default 1024) and drained under the cap, evicting a live nonce being harmless because its nc restarts at 1 (spec-legal for a fresh nonce).
+====================================================================================================
+AUTH-23 [keep] design: §1.4
+LEDGER: The `ChallengeHandler` family stays until #464 decides.
+BODY: - **AUTH-23** (**MUST**): Composing handlers MUST delegate to the first handler in declaration order whose can-handle check passes and MUST defensively copy the handler list; callers order stronger schemes first. **AUTH-24** (**MUST**): handlers MUST be safe for concurrent invocation, with per-handler mutable counters (e.g. Digest nc) using thread-safe primitives so concurrent reuse of one nonce still yields correct, non-duplicated counts. **AUTH-25** (**MUST**): a handler MUST emit Authorization for WWW-Authenticate challenges and Proxy-Authorization for Proxy-Authenticate challenges, selected by an explicit proxy flag, and return no header when it cannot satisfy any offered challenge. **AUTH-26** (**MUST**): static key-credential stamping MUST write the key into the configured header (default Authorization) and, when a prefix is configured, prepend it followed by a single space, with the stamping step stateless after construction.
+====================================================================================================
+AUTH-24 [keep] design: §1.4
+LEDGER: As AUTH-23.
+INDEX: | AUTH-24 | MUST | Authentication | Challenge handlers MUST be safe for concurrent invocation across requests, and any per-handler mutable counters (e.g. Digest nc) MUST use thread-safe primitives such that concurrent reuse of one nonce still yields correct, non-duplicated counts. |
+====================================================================================================
+AUTH-25 [keep] design: §1.4
+LEDGER: As AUTH-23.
+INDEX: | AUTH-25 | MUST | Authentication | A challenge handler MUST emit the Authorization header name for WWW-Authenticate challenges and the Proxy-Authorization header name for Proxy-Authenticate challenges, selected by an explicit proxy flag, and MUST return no header (null/none) when it cannot satisfy any offered challenge. |
+====================================================================================================
+PAGE-3 [keep] design: SD-84
+LEDGER: Unchanged.
+BODY: - **PAGE-3 (MUST).** A page MUST be a closeable resource owning exactly one underlying response; whoever pulls a page owns closing it, and closing the page MUST release that response's body/connection. A component that hands a caller a live page (e.g. a first-page fetcher) MUST NOT itself close the response — ownership transfers to the page. *Conformance: build a page over an instrumented response, close it, and assert the response was closed exactly once.*
+====================================================================================================
+PAGE-6 [keep] design: SD-84
+LEDGER: Unchanged; one call per page.
+BODY: - **PAGE-6 (MUST).** Iteration MUST be page-lazy: exactly one HTTP exchange occurs per page actually yielded. For the blocking engine, constructing the paginator, obtaining the iterable/stream, and obtaining the item iterator MUST trigger zero exchanges; the first exchange happens only when the consumer first probes for data. The non-blocking engine has no separate lazy "obtain" step — invoking a walk method is itself the consumption trigger and begins fetching immediately — but the one-exchange-per-page-consumed guarantee still holds. *Rationale: paging must have no side effects until consumed and a predictable per-page cost (rate limits, billing, effect ordering).* *Conformance: call the item iterator with a counting transport; assert zero exchanges until the first probe, then one exchange per page consumed.*
+====================================================================================================
+PAGE-10 [keep] design: §1.2 (#338)
+LEDGER: Untouched; its #338 row stays open.
+BODY: - **PAGE-10 (SHOULD).** The default cap SHOULD be effectively unbounded (matching plain lazy-sequence semantics), and documentation SHOULD direct production callers to set a finite cap. *Conformance: assert a no-cap overload permits an arbitrarily long stream.*
+====================================================================================================
+PAGE-13 [keep] design: SD-84 (#477)
+LEDGER: Already covers a Java strategy returning null: the response is closed before the walk fails.
+BODY: - **PAGE-13 (MUST).** If a strategy's parse throws, the engine MUST close that response inline on the exceptional path (the page is never constructed, so nothing else would close it) and then propagate the failure. A close failure MUST NOT mask the parse failure — it MUST be attached as a suppressed/secondary error, with the parse error primary. *Conformance: make parse throw; assert the response closed exactly once and the parse error propagates; make both parse and close throw; assert the parse error propagates with the close error suppressed.*
+====================================================================================================
+PAGE-26 [keep] design: SD-84
+LEDGER: Unchanged.
+BODY: - **PAGE-26 (MUST).** Async cancellation MUST take effect at page granularity: if the result settles mid-drain, items already being delivered from that page still reach the consumer; the driver stops at the next page boundary rather than interrupting an in-progress drain. A page fetched-but-not-yet-drained when the result settles MUST be dropped undrained AND closed; any close error on that already-settled path MUST be swallowed. *Conformance: complete the result future while a fetched page is staged; assert that page's response is closed, the walk ends cleanly, no leak, no masking error.*
+====================================================================================================
+PAGE-27 [keep] design: SD-84 (#414)
+LEDGER: Unchanged.
+BODY: - **PAGE-27 (MUST).** The async engine MUST close each page's response exactly once on whichever path consumes it — after drain, when a fetched-but-undrained page is dropped (external settlement or rejected re-dispatch), or inline on parse failure. No double-close, no leak. *Conformance: instrument responses across normal completion, parse failure, cancellation, and executor-rejection paths; assert each closes exactly once.*
+====================================================================================================
+PAGE-30 [keep] design: SD-84
+LEDGER: Unchanged.
+BODY: - **PAGE-30 (MUST).** If the async engine is given an executor that rejects a (re-)dispatch, the walk MUST terminate with the result future completed exceptionally carrying the rejection, and any staged page MUST be closed. It MUST NOT hang the future or leak the rejection. *Conformance: use an executor that rejects the second dispatch after a page is staged; assert the future fails with the rejection and the staged page is closed.*
+====================================================================================================
+PAGE-31 [keep] design: SD-84
+LEDGER: Unchanged.
+BODY: - **PAGE-31 (SHOULD).** The async driver SHOULD process synchronously-completed page futures iteratively (a trampoline), not via recursive future composition, so an arbitrarily long run of already-complete pages does not overflow the stack. A port on a runtime without deep-recursion risk MAY satisfy the intent with its native loop model but MUST NOT recurse per page. *Conformance: drive thousands of synchronously-completed pages through both inline and executor paths; assert completion with no stack overflow.*
+====================================================================================================
+PAGE-32 [keep] design: SD-84
+LEDGER: Unchanged.
+BODY: - **PAGE-32 (MUST).** In the async drain path, releasing a page's response MUST happen whether the consumer succeeds or throws, and a throwing close MUST NOT escape the driver: on the success path a throwing close MUST be reported through the result future (so the walk terminates instead of hanging); if the consumer already failed, that cause stays primary and the close error is swallowed. *Conformance: make close throw on the success path; assert the future completes exceptionally, not hangs.*
+====================================================================================================
+SSE-3 [keep] design: SD-83
+LEDGER: The field rules SSE-3…11 are unchanged by the push parser.
+BODY: - **SSE-3 (MUST).** A non-comment line MUST be split at its first colon into field name and value. No colon → the whole line is the field name with empty value; a trailing colon → empty value. *Conformance: `data\n\n` and `data:\n\n` each yield data `['']`; an unrecognized field with no colon dispatches no event.*
+====================================================================================================
+SSE-17 [keep] design: SD-83
+LEDGER: Unchanged.
+BODY: - **SSE-17 (MUST).** The reader MUST NOT own or close the underlying byte source; source lifecycle is the caller's responsibility (resource ownership is introduced only by the stream facade, §13.5). *Conformance: drive a reader to completion over an instrumented source and assert its close was never invoked by the reader.*
+====================================================================================================
+SSE-18 [keep] design: SD-83
+LEDGER: Unchanged; the cross-thread close is SSE-31's.
+BODY: - **SSE-18 (MUST).** A single reader instance MUST be driven from one thread at a time; the parser offers no thread-safety for concurrent `next()` calls. A port MAY leave the parser non-thread-safe.
+====================================================================================================
+SSE-19 [keep] design: SD-83
+LEDGER: Unchanged: no size cap, as at base; the parser's documentation states the exposure.
+BODY: - **SSE-19 (MAY).** The parser MAY accept arbitrarily long lines/values with no built-in size cap; the reference imposes none. This is a potential unbounded-memory surface for untrusted servers; a port MAY add a configurable cap and reject/truncate oversized lines, documenting the divergence.
+====================================================================================================
+SSE-37 [keep] design: SD-83
+LEDGER: Unchanged.
+BODY: - **SSE-37 (MUST).** Core parsing/streaming MUST remain format- and API-agnostic: no built-in done-sentinel, no error-envelope recognition, no serialization dependency — all such conventions live only in the caller-supplied mapper. In the reference, `sdk-core` carries zero serialization dependency, making this a hard architectural invariant. *Conformance: confirm no sentinel string or serde call exists in the reader or stream facade.*
+====================================================================================================
+SSE-38 [keep] design: SD-83
+LEDGER: Unchanged.
+BODY: - **SSE-38 (MUST).** Reconnection and last-event-id continuity MUST remain the caller's responsibility: the subsystem surfaces the retry hint and each event's raw id but MUST NOT auto-reconnect, MUST NOT persist a last-event-id across events (see SSE-16), and MUST NOT set a reconnect request header. A callback listener contract MAY be offered whose retry/close/error hooks default to no-ops and are not auto-driven by core. *Conformance: confirm no code path re-opens a connection or writes a Last-Event-ID header.*
+====================================================================================================
+SSE-40 [keep] design: SD-101
+LEDGER: Unchanged; the `Sequence` form becomes `@JvmSynthetic`, which the requirement does not govern.
+BODY: - **SSE-40 (SHOULD).** Sequence/iterable convenience views over a raw source SHOULD be lazy, single-pass, and propagate read exceptions at the offending pull; they SHOULD reuse one reader instance so per-stream state (BOM consumption) is preserved, and MUST NOT be invoked twice on the same source. *Conformance: consume the view over a stream with a mid-stream read failure and assert the exception surfaces on the failing element.*
+====================================================================================================
+SSE-41 [keep] design: SD-82
+LEDGER: Unchanged.
+BODY: - **SSE-41 (MAY).** A reactive adapter MAY catch only recoverable exceptions and let the runtime's fatal/VM error family escape rather than routing it through the error channel, and MAY leave source lifecycle to the caller. A port SHOULD apply its own runtime's fatal/non-fatal split and document source ownership.
+====================================================================================================
+SERDE-27 [keep] design: SD-14, SD-107
+LEDGER: Used by `sendAsync(request, handler, …)`; unchanged.
+BODY: - **SERDE-27 (MUST).** A response-decoding handler MUST stream the response body directly through the deserializer into the target value (without first materializing the whole body), MUST consume and close the response on every path, MUST surface a missing body (e.g. 204) as a serde exception naming the target type, and MUST surface a codec/parse failure as a serde exception chaining the original while letting a genuine mid-stream I/O error propagate unwrapped. *Conformance: handle a valid body → typed value plus one close; a bodyless response → serde exception naming the target; malformed content → serde exception with a non-null cause; a mid-stream I/O error → propagates unwrapped; the response closes in every case.*
+====================================================================================================
+SERDE-28 [keep] design: SD-14
+LEDGER: Unchanged.
+BODY: - **SERDE-28 (MUST).** A status-aware handler MUST decode the body only on a 2xx status. On 4xx/5xx it MUST throw the mapped HTTP-error exception carrying a bounded, buffered in-memory copy of the error body (so the error body is readable after the live response closes) instead of decoding the error payload as the success type. On any other non-2xx status (1xx, or an unfollowed 3xx such as 304) it MUST close the response and raise a serde exception whose message leads with the status code and preserves conditional/redirect context (ETag / Location). *Conformance: 2xx → decode; 500 (and a non-canonical 599) → the mapped exception with the status code and a readable buffered error body; 304 → serde exception naming the status plus one close.* (See §11 / BODY-30 for the shared 1 MiB error-body cap.)
+====================================================================================================
+OBS-10 [keep] design: SD-48
+LEDGER: The diagnostic-context allow-list is unchanged.
+BODY: - **OBS-10 (MUST).** When folding thread-local diagnostic context into an event, only allow-listed keys MUST be folded. The default allow-list MUST be exactly `{trace.id, span.id}`. A null (absent) allow-list MUST fold every present key (opt-in unfiltered mode). Keys with null values MUST be skipped. *Rationale: prevents arbitrary application context from leaking into SDK-owned events.* *Conformance: with unrelated diagnostic keys set, assert only trace.id/span.id fold by default; with allow-list null assert all fold.*
+====================================================================================================
+OBS-13 [keep] design: SD-70 (#515)
+LEDGER: Unchanged; a plain `#token` stays verbatim as it requires.
+BODY: - **OBS-13 (MUST).** A URL fragment MUST be scrubbed under the same allow-list as query parameters: `key=value` tokens redacted like query values, a plain fragment with no `=` preserved verbatim. *Rationale: OAuth implicit-flow access tokens ride in the fragment.* *Conformance: `#access_token=SECRET` → token key kept, value `***`; `#section` → unchanged.*
+====================================================================================================
+OBS-14 [keep] design: SD-70 (#515)
+LEDGER: Unchanged.
+BODY: - **OBS-14 (MUST).** URL redaction MUST NOT alter scheme, host, port, or path, and MUST preserve a present-but-empty query (trailing `?`). A `?` inside the fragment MUST NOT be treated as a query delimiter; a trailing `&` (empty final pair) MAY be dropped. *Conformance: redact `http://h/p#a?b=c` and assert no `?` before `#`.*
+====================================================================================================
+OBS-15 [keep] design: SD-70 (#515)
+LEDGER: Unchanged.
+BODY: - **OBS-15 (MUST).** URL redaction MUST be total: on any parse/rebuild failure it MUST return a fixed sentinel (`[malformed url]`) rather than throwing. *Conformance: feed a malformed URL and assert the sentinel and no exception.*
+====================================================================================================
+OBS-19 [keep] design: SD-105
+LEDGER: The dropped-header policy moves into one shared helper, unchanged.
+BODY: - **OBS-19 (SHOULD).** A transport dropping a caller-set request header it cannot encode SHOULD surface the drop with a configurable verbosity policy offering at least: WARN every occurrence; WARN the first drop per header name then verbose; verbose only. The default SHOULD be once-per-header-name. *Conformance: under once-per-header, repeatedly drop the same name and assert exactly one WARN then verbose lines.*
+====================================================================================================
+OBS-21 [keep] design: SD-62
+LEDGER: Unchanged.
+BODY: - **OBS-21 (MUST).** A Span MUST expose a recording flag; when non-recording, all mutators MUST be inert and `end()` a no-op. `end()` (success and error variants) MUST be idempotent. *Conformance: on a non-recording span assert mutators inert; call `end()` twice and assert no duplicate export.*
+====================================================================================================
+OBS-22 [keep] design: SD-62
+LEDGER: Unchanged.
+BODY: - **OBS-22 (MUST).** Activating a span as current MUST return a scope handle that, when closed, restores the previously-active span; the scope MUST be closeable from a try/using construct and MUST restore even when the guarded code throws. *Conformance: nest two scopes; assert the inner restores the outer; throw inside and assert restoration.*
+====================================================================================================
+OBS-35 [keep] design: SD-98
+LEDGER: Unchanged: the caller-keyed log-level lookup moves with `HttpLogLevel` unchanged.
+BODY: - **OBS-35 (SHOULD).** A log-level value SHOULD be resolvable from layered configuration (explicit override → environment variable → normalized system property → default) with tolerant parsing (case-insensitive, whitespace-trimmed), falling back to a caller-supplied default (itself defaulting to "none"). The SDK MUST NOT bake in a default config key name. *Conformance: resolve `  Headers  ` and `HEADERS` to the headers level; an unset/empty/garbage value to the default.*
+====================================================================================================
+OBS-38 [keep] design: SD-63
+LEDGER: Unchanged.
+BODY: - **OBS-38 (SHOULD).** A captured body preview SHOULD be charset-aware for text (decoding with the media type's charset, falling back to UTF-8) and binary-safe for non-text (a size-only marker such as `[binary N bytes captured]`). Decoding MUST NOT throw — malformed/truncated input yields replacement characters. Empty input yields an empty preview. *Conformance: render an ISO-8859-1 text body (decodes), a binary body (size-only marker), a truncated multibyte body (no throw).*
+====================================================================================================
+CFG-3 [keep] design: SD-98
+LEDGER: Its `MAX_RETRY_ATTEMPTS` example illustrates key normalisation of any name; the rule does not depend on the deleted constant.
+BODY: - **CFG-3 (MUST).** The property layer MUST be queried under a normalized key derived by lowercasing and replacing every underscore with a dot (`MAX_RETRY_ATTEMPTS` → `max.retry.attempts`). The override and environment layers MUST use the original name. *Conformance: set the property only under the dotted-lowercase form; assert `get(SCREAMING_NAME)` resolves it.*
+====================================================================================================
+CFG-5 [keep] design: SD-98
+LEDGER: The options builder's configuration methods follow it (HTTP-35).
+BODY: - **CFG-5 (MUST).** Typed accessors MUST NOT throw on missing or unparseable values: the integer accessor returns the default when absent or not a valid integer; the duration accessor returns the default on any parse failure. Negative integers are valid and returned as-is. *Conformance: `getInt` on `"not-a-number"` → default; on `"-5"` → -5.*
+====================================================================================================
+CFG-8 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **CFG-8 (MUST).** A built configuration MUST be immutable and safe to share without external synchronization; the override map MUST be defensively copied at build time so later builder mutation cannot alter a built instance. *Conformance: build, mutate the builder, rebuild; assert the first instance is unchanged.*
+====================================================================================================
+CFG-9 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **CFG-9 (MUST).** Deriving a reconfigured configuration MUST be copy-on-write: it produces a new instance with the mutator applied while leaving the receiver unchanged. The override map MUST be copied before the mutator runs; the environment and property source seams MUST be inherited by reference unless the mutator replaces them. *Conformance: derive adds/overrides a key on the copy only; a source-replacing mutator detaches only the copy.*
+====================================================================================================
+CFG-10 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **CFG-10 (MUST).** Removing an override MUST drop only the override layer: a subsequent lookup falls through to env/property/default as if the override never existed. Removal MUST NOT force the key to resolve to null, and removing a key with no override MUST be a no-op. *Conformance: derive with `remove` of an inherited override while the env seam supplies a value; assert the derived copy resolves the env value.*
+====================================================================================================
+CFG-11 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **CFG-11 (MUST).** The environment and property sources MUST be substitutable seams (injectable functions from key name to optional string), so tests supply hermetic lookups without touching the real environment. Production defaults MUST delegate to the platform environment and system properties. *Conformance: build with custom functions and assert lookups route through them.*
+====================================================================================================
+CFG-12 [keep] design: SD-101
+LEDGER: Unchanged; the builder is renamed `Configuration.Builder`.
+BODY: - **CFG-12 (SHOULD).** Configuration builders SHOULD be usable single-threaded only; the immutability guarantee applies to the built configuration, not an in-progress builder.
+====================================================================================================
+CFG-15 [keep] design: SD-25, SD-50
+LEDGER: The pipeline clock is this seam.
+BODY: - **CFG-15 (MUST).** The time abstraction MUST be an injectable seam exposing three operations: current wall-clock instant, a monotonic elapsed-time counter, and a blocking interruptible sleep. A shared platform-backed default MUST be provided. Time-dependent logic SHOULD route through this seam so tests can drive time deterministically. *Conformance: inject a fake clock and assert behavior advances only when the fake advances.*
+====================================================================================================
+CFG-16 [keep] design: SD-21
+LEDGER: Deadlines are computed from the monotonic reading.
+BODY: - **CFG-16 (MUST).** The monotonic counter MUST be non-decreasing and used only for measuring elapsed durations between its own readings; its absolute value is not meaningful. The wall-clock reading MAY move backwards and MUST NOT be used for elapsed-time measurement. *Conformance: assert two successive monotonic readings are non-decreasing.*
+====================================================================================================
+CFG-17 [keep] design: SD-50
+LEDGER: Waits rely on it.
+BODY: - **CFG-17 (MUST).** `sleep` MUST reject a negative duration, MUST allow a zero duration (returning promptly), and MUST honor cooperative cancellation: when interrupted mid-sleep it MUST re-assert the interrupt/cancellation status before propagating. *Conformance: `sleep(negative)` throws; interrupt a sleeping thread and assert the interruption propagates with the flag still set.*
+====================================================================================================
+CFG-19 [keep] design: SD-99
+LEDGER: The unwrap helper moves to the internal tier, unchanged.
+BODY: - **CFG-19 (SHOULD).** When surfacing the cause of a failed async operation, the subsystem SHOULD unwrap the platform's async-completion wrapper exceptions to the original throwable, terminating on the first non-wrapper, a null cause, or a detected cycle. A non-wrapper is returned unchanged. *Conformance: unwrap of a wrapper-around-IOException returns the IOException; a self-cyclic chain terminates.*
+====================================================================================================
+CFG-22 [keep] design: SD-101
+LEDGER: The proxy model stays immutable; it gains a builder, a construction style the requirement does not fix.
+BODY: - **CFG-22 (MUST).** The proxy model MUST be immutable and carry the proxy type (HTTP, SOCKS4, SOCKS5), socket address, an ordered list of non-proxy host glob patterns, optional credentials, an optional challenge-handler slot, and an explicit bypass-all flag. Its string rendering MUST mask credentials. *Conformance: construct with credentials; assert the string form masks them.*
+====================================================================================================
+CFG-23 [keep] design: SD-105
+LEDGER: Unchanged; `toProxySelector()` applies it once for both transports.
+BODY: - **CFG-23 (MUST).** The host-bypass decision MUST short-circuit to true when bypass-all is set; otherwise return true iff the host matches any configured glob. Glob conversion MUST treat `*` as "any run", `?` as "one character", escape regex metacharacters, require a full-string match, and match case-insensitively. Patterns SHOULD be compiled once at construction. *Conformance: `*.internal.example.com` matches subdomains case-insensitively but not the apex; a `.` matches literally.*
+====================================================================================================
+CFG-24 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **CFG-24 (MUST).** Resolving proxy options from configuration MUST follow this precedence and MUST NOT throw on malformed input (invalid config → null + warning): (1) system properties first — host is `https.proxyHost` preferred over `http.proxyHost`, and the port MUST come from the *same* layer as the chosen host; credentials read only from `https.proxyUser`/`https.proxyPassword` (no http.* fallback); (2) otherwise the env URL `HTTPS_PROXY` preferred over `HTTP_PROXY`, parsed as `scheme://user:pass@host:port`. If no proxy is configured or config is invalid, resolution MUST return null. *Conformance: only http.proxyHost/Port set but https.proxyUser/Password also set → credentials still from the https.* properties.*
+====================================================================================================
+CFG-25 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **CFG-25 (MUST).** The proxy port MUST be explicit and within 0..65535; a missing, non-numeric, or out-of-range port MUST yield null (no default-port guessing). An absent port in a proxy URL MUST be treated as invalid. *Conformance: a proxy URL without a port → null; port 70000 → null.*
+====================================================================================================
+CFG-26 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **CFG-26 (MUST).** The non-proxy host list MUST be resolved with the system property (pipe-separated) winning over the environment variable (comma-separated). Both MUST honor a backslash escape preceding the literal separator and MUST trim tokens. The observable order is split → drop empty → unescape → trim, so a whitespace-only fragment is retained as an empty token. *Conformance: `a\|b|c` → `[a|b, c]`; `a\,b,c` → `[a,b, c]`.*
+====================================================================================================
+CFG-27 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **CFG-27 (MUST).** When the resolved non-proxy configuration is exactly a single bare `*`, it MUST be interpreted as bypass-all (resolution returns null so the caller routes directly), represented by the explicit bypass-all flag, NOT by placing `*` as a literal entry. A `*` inside a multi-entry list is a normal any-host glob. *Conformance: `NO_PROXY="*"` → null; `["*","x"]` → two globs.*
+====================================================================================================
+CFG-32 [keep] design: §1.2 (#338)
+LEDGER: Untouched; its #338 row stays open.
+BODY: - **CFG-32 (MUST).** The non-blocking UUID generator MUST produce type-4 UUIDs with the correct RFC 4122 layout (version 4, IETF variant), MUST be usable concurrently without shared mutable state, MUST use a non-blocking (per-thread) PRNG, and callers MUST treat the output as NON-cryptographic. *Conformance: generated UUIDs report version 4 and IETF variant; a large batch has no collisions.*
+====================================================================================================
+CFG-35 [keep] design: SD-55, SD-99
+LEDGER: The classifier survives in the internal tier and is the default predicate's (RETRY-47).
+BODY: - **CFG-35 (SHOULD).** A shared retryability classifier SHOULD exist treating 408, 429, and all 5xx except 501/505 as retryable, and treating a throwable as retryable iff it or any cause in its chain is an IO/timeout error (cause-chain traversal cycle-safe). Where implemented, this exact status set is a hard contract. *Conformance: `isRetryable(408/429/500/503)` true, `501/505/404` false; a wrapped IO/timeout exception retryable.*
+====================================================================================================
+CFG-36 [keep] design: SD-39
+LEDGER: Unchanged; `requiresSdk` reads this version (PLUG-8).
+BODY: - **CFG-36 (SHOULD).** A static build/runtime descriptor SHOULD expose the SDK version and host runtime identity resolved once at load time, each falling back to a non-blank `unknown` when unavailable, and SHOULD provide a default ordered identity-token list (SDK token then runtime token). Every token MUST be non-blank. *Conformance: with version metadata absent, the version reads `unknown`; the default tokens contain no empty token.*
+====================================================================================================
+TRANSPORT-2 [keep] design: SD-31
+LEDGER: Unchanged for managed transports; TRANSPORT-35 extends it to caller-supplied clients.
+BODY: - **TRANSPORT-2 (MUST).** Where the native client has a built-in connection-failure/automatic retry feature, an SDK-managed transport MUST disable it. *Conformance: with a single-use body and a first-attempt connection failure, assert the native client does not silently re-send.*
+====================================================================================================
+TRANSPORT-6 [keep] design: SD-30, SD-32
+LEDGER: Both transports round a positive remaining time up to 1 ms.
+BODY: - **TRANSPORT-6 (SHOULD).** A transport SHOULD NOT let a positive per-call timeout be silently reduced to zero by unit truncation. Where the native timeout API is coarser than the requested duration AND treats zero as "no timeout", a positive sub-resolution duration MUST be clamped up to the smallest finite deadline rather than truncated to zero. *Conformance: on such a transport, set a per-call timeout smaller than the native resolution against a slow server; assert it still times out rather than hanging.*
+====================================================================================================
+TRANSPORT-10 [keep] design: SD-105
+LEDGER: Unchanged; one shared helper applies it for both transports.
+BODY: - **TRANSPORT-10 (MUST).** The caller's explicit request Content-Type MUST remain authoritative and MUST NOT be overwritten by a body-derived media type. A body-derived Content-Type MUST be emitted only when the caller set none (matched case-insensitively). *Conformance: (a) body media type X with explicit Content-Type Y → Y on the wire; (b) same body with no explicit header → X on the wire.*
+====================================================================================================
+TRANSPORT-11 [keep] design: SD-105
+LEDGER: Unchanged; the contract checks `Host`.
+BODY: - **TRANSPORT-11 (MUST).** Headers the native client computes from the body/connection (at minimum Content-Length, Host, Transfer-Encoding; plus any the native client rejects outright, e.g. Connection/Expect/Upgrade on java.net.http) MUST be dropped before dispatch. The transport SHOULD additionally log each drop at verbose. The exact drop set is transport-specific (OkHttp does not drop Connection). *Conformance: send a bogus Content-Length/Host plus a pass-through header; assert the framing headers are recomputed and the pass-through survives.*
+====================================================================================================
+TRANSPORT-13 [keep] design: SD-105
+LEDGER: Unchanged; the bounded dedup is shared.
+BODY: - **TRANSPORT-13 (SHOULD).** A transport SHOULD expose a configurable policy for how such header drops are logged (every drop loudly; first per name loudly then quiet, default; all quiet). The per-name dedup mode MUST be case-insensitive and bounded so an attacker cannot grow it without limit. *Conformance: under once-per-header assert the same name warns once then goes quiet, a different name warns once.*
+====================================================================================================
+TRANSPORT-14 [keep] design: SD-105
+LEDGER: Unchanged.
+BODY: - **TRANSPORT-14 (MUST).** Inbound response headers MUST be copied leniently enough that a single malformed header does not fail the whole response: a control byte in a value, or a control/non-ASCII byte in a name, MUST drop only that header (logged at verbose) while the body and remaining headers are still delivered. A transport SHOULD preserve a non-ASCII/obs-text byte in a value rather than stripping it. *Conformance: an obs-text value is preserved; a control-byte header is dropped and the body still reads.*
+====================================================================================================
+TRANSPORT-15 [keep] design: SD-31, SD-104
+LEDGER: Unchanged; the JDK transport's read-timeout executor, its own, lets its one thread end a second after the last armed read, closed or not (SEAM-14).
+BODY: - **TRANSPORT-15 (MUST).** `close()` MUST be ownership-aware: it releases only resources the transport itself created (native client, dispatcher/executor, pool, cache, any SDK-created executor). A BYO native client and its resources MUST NOT be shut down or mutated, so the caller may keep using it after the transport is closed. *Conformance: wrap a BYO client, close the transport, assert the client's executor/pool remain usable; build an owned client, close, assert its executor is shut down.*
+====================================================================================================
+TRANSPORT-16 [keep] design: §10.3
+LEDGER: Unchanged (an open breach on JDK 21 is #242's).
+BODY: - **TRANSPORT-16 (MUST).** `close()` MUST be idempotent and MUST NOT block on native shutdown in a way that discards the caller's cancellation/interrupt state; it uses non-blocking shutdown (no unbounded await). *Conformance: call close several times → no exception and stable state; assert close does not clear a pre-existing cancellation flag.*
+====================================================================================================
+TRANSPORT-18 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **TRANSPORT-18 (MUST).** When the native body API drives writes through a re-subscribable producer (so a native internal resend — proxy-auth 407, a redirect the native client follows itself, GOAWAY — re-reads the body), a replayable body MUST produce identical bytes on every subscription. A transport MAY copy a body whose declared length is at or below a small fixed bound (the java.net.http reference transport uses 64 KiB) into memory before dispatch; that copy replays identically on every subscription. A copied body whose written bytes differ from its declared length MUST fail the send before dispatch with a plain platform I/O exception that is NOT the retryable transport-failure type, and a copied body whose write throws MUST fail the send before dispatch with the exception its write threw, unchanged (not re-typed); in neither case is any request sent. A non-replayable body that is not copied — whether above that bound, of unknown length, or small but left uncopied by the transport — follows the streamed rules: it MUST stream its first subscription without being buffered whole (no unbounded buffering), and any re-subscription MUST fail with the transport-failure type rather than ship a truncated or empty body (a caller that needs native resends supplies a replayable body). A streamed body's known length MUST be reported by the producer to the native client, so the request is framed with that length rather than chunked. A streamed body write that fails on any subscription — the body's write throwing anything (including after the body closed its own sink), a known-length body producing fewer or more bytes than it declared, or the transport's own channel between the body's write and the native client failing before the body ended — MUST fail the send with the transport-failure type; a truncated body MUST NOT be completed as if it were whole. A transport SHOULD also keep such a failed write from completing the request on the wire, so the server never receives a complete request whose send fails (the reference transport withholds a known-length body's final byte until the body's write has succeeded). *Conformance: drive a 407-then-success re-subscription of a large replayable streaming body and of a small copied single-use body, and assert both subscriptions carry the full identical bytes and the same Content-Length; assert a large single-use body is not written before its first subscription and is written only as fast as the subscriber requests; drive the same 407 with it and assert the resend fails with the transport-failure type; send a large known-length body and assert it is framed with Content-Length, not chunked; force the body write to fail mid-stream (known and unknown length, and after the body closed its own sink) against a server that answers 200 and assert the send fails promptly with the transport-failure type carrying the write failure; inject a failure into the transport's internal write channel while the body is still writing (fail the channel from outside the body, or interrupt the thread reading it) and assert the same; make a known-length body produce every declared byte and then fail, and assert the send fails and the server never receives the complete request; assert a small copied body whose written bytes differ from its declared length fails with a plain platform I/O exception that is not the transport-failure type, and one whose write throws fails with the exception its write threw, unchanged (not re-typed), before any request is sent.* *Reference implementation: the java.net.http transport's internal write channel is a thread-bound pipe, which also reports a channel failure when a valid body wrote from a helper thread that has since exited and the body is still writing, so such a body currently fails the send there; this is a known limitation, not behaviour a port must reproduce.*
+====================================================================================================
+TRANSPORT-19 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **TRANSPORT-19 (SHOULD).** When a streaming-body subscription is acquired but abandoned (connect failure, early cancellation), the transport SHOULD cancel/unblock its producer so no writer thread or file handle is stranded; teardown MUST be idempotent. *Conformance: open a streaming subscription, do not drain it, close the read end; assert the producer thread unblocks and resources free.*
+====================================================================================================
+TRANSPORT-22 [keep] design: SD-105
+LEDGER: Unchanged; one shared helper closes the native response.
+BODY: - **TRANSPORT-22 (MUST).** If adapting a live native response throws at any point after the native response (and its socket) are live, the transport MUST close the native response before propagating, on both sync and async paths. *Conformance: force adaptation to throw (e.g. no I/O provider installed); assert the connection is released despite the thrown error.*
+====================================================================================================
+TRANSPORT-24 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **TRANSPORT-24 (MUST).** The response status code MUST be mapped totally: any code the server returns, including vendor/non-standard codes (499, 520-526, 530), MUST be surfaced faithfully, and such a response and its body MUST remain readable and closeable. *Conformance: return a 520 with a body; assert status 520, the body reads, and closing releases the connection.*
+====================================================================================================
+TRANSPORT-25 [keep] design: SD-104
+LEDGER: Unchanged; TRANSPORT-37 bounds the lazy body's idle reads.
+BODY: - **TRANSPORT-25 (MUST).** The response body MUST be exposed as a lazily-read stream, not pre-buffered, and closing the SDK response MUST cascade to close the native body and release the connection. The caller owns closing the response. *Conformance: stream a multi-megabyte response and assert byte-exact round-trip; assert closing returns the connection.*
+====================================================================================================
+TRANSPORT-26 [keep] design: SD-105
+LEDGER: Unchanged; one shared helper applies it and the contract checks it for both transports.
+BODY: - **TRANSPORT-26 (MUST).** A body-less request MUST be valid for any method the model permits. Where the native client rejects a null body for a body-requiring method (POST/PUT/PATCH), the transport MUST substitute a zero-length body (with `Content-Length: 0`) instead of failing; for body-forbidden methods (GET/HEAD/TRACE/CONNECT) it MUST NOT attach a body. *Conformance: a body-less POST/PUT/PATCH dispatches with an empty body and `Content-Length: 0`; a body-less GET dispatches with no body.*
+====================================================================================================
+TRANSPORT-27 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **TRANSPORT-27 (SHOULD).** An unparseable or absent inbound Content-Type SHOULD be downgraded to "no media type" rather than failing the response; an absent/invalid Content-Length SHOULD map to the unknown-length sentinel (-1). *Conformance: a malformed Content-Type and non-numeric Content-Length still let the body read, with null media type and unknown length.*
+====================================================================================================
+TRANSPORT-28 [keep] design: SD-63, SD-106
+LEDGER: Unchanged ("where the native I/O stack supports it"); BODY-41 keeps the file body visible to the transport under logging.
+BODY: - **TRANSPORT-28 (SHOULD).** A transport SHOULD stream a file-backed request body directly from the file (honoring start position and byte count) on a zero-copy path where supported, and MUST treat a file body as replayable so it can be re-sent. *Conformance: upload a file body with a non-zero position and partial count; assert exactly that byte range reaches the wire.*
+====================================================================================================
+TRANSPORT-29 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **TRANSPORT-29 (MUST).** A transport instance MUST be safe for concurrent send calls from multiple threads and MUST be effectively immutable after construction; all per-request state MUST be confined to local scope or the returned response graph. *Conformance: fire many concurrent sync and async calls through one transport and assert each response matches its own request.*
+====================================================================================================
+ASYNC-5 [keep] design: SD-27
+LEDGER: Unchanged: whoever loses the produce/terminate race closes, the engine included.
+BODY: - **ASYNC-5 (MUST).** If a worker computes a closeable result but the future was already terminated so the value can never be delivered, the adapter MUST close that orphaned value exactly once; whoever loses the produce/terminate race performs the close. *Conformance: cancel the future in the window after the worker produces a Response but before delivery; assert `close()` invoked exactly once.*
+====================================================================================================
+ASYNC-13 [keep] design: SD-50
+LEDGER: Unchanged.
+BODY: - **ASYNC-13 (MUST).** When surfacing a failure, adapters MUST unwrap the async framework's wrapper exceptions down to the original cause so typed handlers match the real exception. Unwrapping MUST terminate on the first non-wrapper cause, a null cause, or a detected cycle. *Conformance: complete a future with a wrapped cause and assert the failure signal is the original type; a self-referential wrapped cause terminates without infinite loop.*
+====================================================================================================
+ASYNC-20 [keep] design: SD-27
+LEDGER: Unchanged: once delivered, nothing aborts the call or closes the response.
+BODY: - **ASYNC-20 (MUST).** Once a Response has been delivered to the caller through the future, cancelling that future MUST NOT close the Response body; the caller owns closing it even when discarding it. (Distinct from ASYNC-5, which applies only to a value the future never delivered.) *Conformance: complete the future with a Response, hand it to a consumer, then cancel the future; assert the Response is not closed by the adapter.*
+====================================================================================================
+XCUT-8 [keep] design: SD-68
+LEDGER: Unchanged.
+BODY: - **XCUT-8 (MUST).** The status-to-exception mapping factory MUST reject being asked to map a non-error status (1xx/2xx/3xx) — it MUST raise an argument error rather than fabricate a "successful exception." A convenience form MAY return an absent/null value for non-error statuses instead. *Conformance: the strict mapper throws for a 200 and a 302; the optional mapper returns absent/null.*
+====================================================================================================
+XCUT-9 [keep] design: SD-55
+LEDGER: Unchanged.
+BODY: - **XCUT-9 (MUST).** Any classification walking an error's cause chain MUST be cycle-safe: track visited causes by reference identity and terminate on a self-referential or cyclic chain. *Conformance: build an error whose cause points back to itself and run the classifier; assert it returns without hanging.*
+====================================================================================================
+XCUT-13 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **XCUT-13 (MUST).** `close()`/`shutdown()` MUST be idempotent (latched so repeats are no-ops) and MUST NOT block on interrupt-sensitive waits — it uses non-blocking shutdown and preserves the ambient interrupt/cancel flag as-is. *Conformance: call close twice → the second is a no-op; call close with the interrupt flag set → returns without clearing it and without blocking.*
+====================================================================================================
+XCUT-15 [keep] design: SD-75
+LEDGER: Unchanged; new collection-returning types follow it.
+BODY: - **XCUT-15 (MUST).** Public wire models (request, response, headers, media type, status, etc.) MUST be immutable after construction and safe to share across threads. Mutation MUST be expressed as producing a new instance. A model MUST NOT retain an alias to externally-mutable state that a post-construction mutation could use to alter it — either defensively copy an ingested mutable collection or hold an immutable collection type. *Conformance: mutate a collection passed into a builder after build; assert the built model is unchanged; confirm every "setter" returns a new instance.*
+====================================================================================================
+XCUT-18 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **XCUT-18 (MUST).** Header names and outbound header values MUST be validated at the transport-agnostic model layer before reaching any transport. Names MUST reject all C0 control bytes (0x00-0x1F, including CR, LF, NUL, and HTAB) and DEL (0x7F). Outbound values MUST reject the same set *except* horizontal tab (0x09). Both names and outbound values MUST reject non-ASCII bytes (≥ 0x80). Inbound response values MAY be validated leniently (obs-text permitted) but MUST still reject control bytes except HTAB. *Rationale: a bare CR/LF is the request/header-splitting vector.* *Conformance: set a header name or outbound value with CR/LF/NUL/non-ASCII → rejected; an outbound value with HTAB → accepted, but a name with HTAB → rejected; an inbound obs-text value → accepted, a CR/LF-bearing inbound value → rejected.*
+====================================================================================================
+XCUT-21 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **XCUT-21 (MUST).** Any security-relevant random value (auth client nonces / cnonce and similar unpredictability-dependent tokens) MUST be drawn from a cryptographically-strong PRNG with sufficient entropy (the reference uses ≥ 128 bits for the Digest cnonce), never a non-cryptographic RNG. *Conformance: assert the nonce source is a CSPRNG and each nonce is ≥ 128 bits; statistically assert non-repetition.*
+====================================================================================================
+XCUT-22 [keep] design: SD-14, SD-31
+LEDGER: Unchanged; a derived OkHttp client shares the caller's pool and dispatcher and closes neither.
+BODY: - **XCUT-22 (MUST).** The SDK MUST close only resources it created. A caller-supplied (BYO) transport client, executor, or connection pool MUST NOT be closed by the SDK; the caller owns its lifecycle and may keep using it after the SDK component is closed. *Conformance: build a transport around a caller-supplied client, close the transport, then reuse the client → it still works.*
+====================================================================================================
+XCUT-23 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **XCUT-23 (MUST).** A pluggable single-implementation seam (the I/O provider, and any similar SPI) MUST resolve deterministically: an explicit install always wins; otherwise the implementation is auto-discovered from the environment/classpath; and zero or multiple candidates with no explicit selection MUST fail loudly with an actionable error rather than silently pick one or no-op. Reads of the resolved provider MUST be concurrency-safe. *Conformance: no provider → resolution throws; two present and no explicit install → throws; an explicit install → wins even against an auto-discoverable one.*
+====================================================================================================
+XCUT-24 [keep] design: SD-63
+LEDGER: Unchanged; the logging observer and `peek` meet it.
+BODY: - **XCUT-24 (SHOULD).** Diagnostic/preview reads of caller- or server-controlled payloads (error-body snapshots, request/response body log previews) MUST be byte-capped and SHOULD be non-consuming — a preview MUST NOT materialize an unbounded payload into memory and MUST NOT disturb the primary read path the consumer will use. *Conformance: take a body snapshot/preview of a 10 MB response with a small cap; assert at most cap bytes are buffered, the surfaced error/log carries the truncated preview, and a subsequent consumer read still sees the full body.*
+====================================================================================================
+NFR-1 [keep] design: §5.1
+LEDGER: Unchanged.
+BODY: - **NFR-1 (MUST).** The core module MUST depend only on the language standard library, the runtime, and a compile-time-only logging facade. It MUST NOT carry a runtime dependency on any concrete HTTP transport, serialization library, I/O implementation, or async framework. Concrete capabilities are supplied by separate adapter units that depend on the core, never the reverse. *Conformance: the core artifact's published dependency metadata lists zero runtime dependencies beyond the stdlib; the logging facade appears compile-scope only.*
+====================================================================================================
+NFR-2 [keep] design: SD-77, SD-78; contradiction 7
+LEDGER: Unchanged: the unpublished test kit is not an installable unit, and its adapter paths run in the adapters' own suites.
+BODY: - **NFR-2 (SHOULD).** Each optional capability (transport, serialization format, I/O backend, async bridge) SHOULD be a separately installable unit depending on the core plus at most one third-party library, so a consumer composes only the units it uses. *Conformance: for each adapter, assert its dependency metadata lists the core plus at most one external library, and the core is not required to pull in any adapter.*
+====================================================================================================
+NFR-3 [keep] design: SD-99
+LEDGER: Unchanged; the internal tier carries an opt-in marker and leaves every dump.
+BODY: - **NFR-3 (SHOULD).** The public API surface SHOULD be explicit and minimal: every exported declaration is deliberately public with a declared type, implementation details kept non-exported, and each adapter keeps its public surface as small as its capability allows (a single entry point where possible; a small cohesive cluster where genuinely needed). Nothing internal leaks by default. *Conformance: enumerate exported symbols per unit; no symbol documented as internal appears; a public declaration lacking explicit type/visibility is a build error where the language enforces it.*
+====================================================================================================
+NFR-4 [keep] design: SD-2
+LEDGER: Unchanged.
+BODY: - **NFR-4 (SHOULD).** The public API of every published unit SHOULD be captured in a checked-in, machine-comparable snapshot, and the build SHOULD fail on any drift. An intentional API change is landed by regenerating and committing the snapshot in the same change; the regeneration tool MUST NOT be used to silence an unintentional break. Unpublished/sample/test-only units are excluded. *Conformance: change a public signature without updating the snapshot → gate fails; regenerate → gate passes with a reviewable diff.*
+====================================================================================================
+NFR-5 [keep] design: SD-76
+LEDGER: Unchanged; the kit joins the aggregate.
+BODY: - **NFR-5 (SHOULD).** The build SHOULD enforce a minimum aggregate line-coverage floor (currently 80%) across the library units, wired into the default build lifecycle. Sample/example code, test-only guards, and test fixtures are excluded from the aggregate. *Conformance: delete tests so aggregate line coverage drops below the floor → default build fails.*
+====================================================================================================
+NFR-6 [keep] design: —
+LEDGER: Unchanged.
+BODY: - **NFR-6 (SHOULD).** Compiler warnings SHOULD be treated as errors across every unit, including deprecations. *Conformance: introduce a deprecation (or any) warning → the build fails until resolved.*
+====================================================================================================
+NFR-7 [keep] design: SD-97
+LEDGER: Unchanged; the detekt waiver on the JDK transport stays documented.
+BODY: - **NFR-7 (SHOULD).** The build SHOULD run automated style/lint and static-analysis checks with findings treated as fatal (a nonzero issue budget fails the build). Where an analyzer cannot run on a given unit's toolchain, disabling it SHOULD be a narrowly-scoped, documented exception with explicit re-enable conditions, not a silent global relaxation. *Conformance: introduce a style/static-analysis violation → build fails; for any disabled analyzer, confirm a documented reason and re-enable condition.*
+====================================================================================================
+NFR-9 [keep] design: SD-87
+LEDGER: Unchanged.
+BODY: - **NFR-9 (SHOULD).** The shipped shrinker keep-configuration SHOULD be guarded by an automated regression check, wired into the default build, that shrinks a real consumer using only the shipped rules and runs it end-to-end against a live round-trip, failing the build if any runtime-wired or reflectively-reached surface is stripped. The guard SHOULD also assert every shipped rule file is present. *Conformance: drop a shipped keep-rule or rename a runtime-wired type → the guard fails the ordinary build.*
+====================================================================================================
+NFR-10 [keep] design: SD-85
+LEDGER: Unchanged; no unit needs a newer floor once the virtual-threads unit is deleted.
+BODY: - **NFR-10 (MUST).** The SDK MUST declare a lowest-supported-runtime floor and target it for all general-purpose units. A capability that genuinely requires a newer runtime MUST be isolated into its own unit that declares the higher floor explicitly; that unit MUST NOT be a hard dependency of the general-purpose core. No produced artifact may reference runtime/stdlib APIs absent on the floor it declares — the emitted-artifact target and the visible-API level must agree, not just the compiler toolchain. *Rationale: compiling against a newer stdlib while emitting artifacts declared for an older runtime links on the build machine but fails at call time.* *Conformance: run each unit's artifact on its declared minimum runtime and exercise it (no missing-symbol failures); statically scan each artifact for references to symbols newer than its floor (none); confirm higher-floor units are optional.*
+====================================================================================================
+NFR-11 [keep] design: SD-47
+LEDGER: Unchanged; the core exposes only platform types (`CompletableFuture`, `Executor`, `ScheduledExecutorService`).
+BODY: - **NFR-11 (SHOULD).** The core SHOULD be concurrency-model agnostic: it exposes plain blocking operations correct on any scheduler and leaks no async-framework types (coroutines, reactive publishers) into the core public surface. Shared mutable state is guarded for safe concurrent access, and the synchronization primitives SHOULD avoid pinning or blocking lightweight scheduler threads where the target runtime distinguishes them. *Conformance: confirm no async-framework type in the core public surface; drive the same core call concurrently from multiple scheduler kinds and assert race-free results.*
+====================================================================================================
+NFR-15 [keep] design: SD-39
+LEDGER: Unchanged; `requiresSdk` now depends on it (PLUG-8).
+BODY: - **NFR-15 (SHOULD).** Published artifacts SHOULD embed self-identifying version metadata the SDK can resolve at runtime, so runtime-emitted identifiers (e.g. a User-Agent) report the real version rather than an "unknown" placeholder. *Conformance: query the SDK's self-reported version at runtime from a packaged artifact; it must equal the build version and never the placeholder.*

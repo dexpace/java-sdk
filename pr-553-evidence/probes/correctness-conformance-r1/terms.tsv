@@ -1,0 +1,142 @@
+69	Emit a Spring Boot starter per generated API
+107	Sync instrumentation step eagerly drains unknown-length response bodies, stalling time-to-first-byte under BODY_AND_HEADERS
+108	Emit the true body size (and a truncation flag) in instrumentation, not just the preview-capped size
+159	Reconsider transport-config surface: delegate pass-through settings to the underlying client
+212	Add transport-agnostic response decompression and Accept-Encoding negotiation
+213	Add sdk-instrumentation-otel: wire the observability seams to an OpenTelemetry backend
+214	Add an OAuth2 BearerTokenProvider adapter module (client-credentials and refresh-token grants)
+215	Add a challenge-driving AUTH pillar step for end-to-end Basic and Digest authentication
+216	Add a proactive client-side rate-limiter pipeline step (token bucket)
+217	Add a byte-transfer progress primitive for uploads and downloads
+218	Add an opt-in AsyncRedirectStep for sync/async redirect parity
+219	Strip the internal cross-origin redirect marker at the terminal dispatch boundary so it never reaches the wire
+220	Gate the async 401 re-challenge replay on body replayability and stop closing the caller-owned 401
+221	Bound response-body reads on the JDK transport under the single per-call timeout
+222	Skip the surfaced exception when attaching the prior-attempt trail in the synchronous retry step
+223	Attach the prior-attempt suppressed trail on terminal failure in the recovery-chain retry step (RETRY-34)
+224	docs: document response caching, cookie storage, and connection-pool sizing as deliberate non-goals
+228	Cross-origin redirect forwards a custom-header KeyCredential (e.g. X-Api-Key) to the foreign host
+230	UrlRedactor leaks credentials when the URL's userinfo contains more than one '@'
+232	SLF4J 2.x is required at runtime but never declared (NoClassDefFoundError without it, NoSuchMethodError on 1.7)
+234	asAsyncCoroutines: one transport failure cancels the caller's scope and permanently breaks the client
+235	Async pipeline steps break cancellation: cancel never reaches the transport, and late responses and spans leak
+236	Retry-After delay is not bounded by maxDelay (Retry-After: 3600 parks the thread for an hour per attempt)
+237	AsyncPaginator.collectAllAsync(): cancelling the returned future doesn't stop the page walk
+238	RetryRecovery retries skip the request chain (no auth header, no idempotency key on retried attempts)
+239	Bearer 401 refresh ignores a Bearer challenge in a second WWW-Authenticate header (revoked token stays cached)
+240	RequestBody.create(BufferedInputStream, len) calls mark(len) and buffers the whole upload in memory
+243	JDK 11-15: cancel/interrupt does not stop the exchange, and the late response is never closed
+244	AuthStep challenge hook can send Basic/Digest credentials cross-origin or over plain HTTP
+245	Redirects to non-HTTP schemes (ftp:, file:, jar:) are followed
+246	A custom shouldRedirect predicate with follow303=false re-sends a POST body on 303
+247	Cancelling an async retry cancels neither the in-flight attempt nor the backoff timer
+248	Retry steps decide interrupt-vs-timeout by exception type and force-set the interrupt flag
+251	Digest auth fails for non-ASCII usernames/realms and hashes non-Latin-1 passwords as '?'
+252	AsyncHttpClient.asBlocking() leaks a Response when an interrupt races completion
+254	LoggableRequestBody.toReplayable() disconnects the logger's capture (JDK transport logs size=0)
+257	LoggableResponseBody holds its lock during blocking network reads, so close() can't interrupt them
+258	SSE streams with CR-only line endings deliver each event one message late
+259	interruptibleFuture / toAsync clear the caller's interrupt flag when the task runs inline
+260	Closing an SseStream from another thread races the non-thread-safe Okio buffer
+266	retry-after-ms is not clamped: async overflow (ArithmeticException) or a near-infinite sleep
+268	Link-header pagination follows cross-origin and non-HTTP links with the template's Authorization header
+269	Tristate: a missing key decodes as Null instead of Absent (a PATCH round-trip clears fields)
+270	Netty bridge leaks a Response when the Netty future is cancelled before completion
+271	Coroutine suspend facades and the Mono facade drop the Response on a cancel/complete race
+272	TristateSerializer drops polymorphic type ids, @JsonFormat and the declared generic type
+273	No module declares api(...) dependencies, so consumers get compile errors for types in public signatures
+274	OkHttp silently re-sends a 503 with Retry-After: 0 once, including POSTs
+278	SOCKS proxy settings are silently ignored (JDK goes direct; OkHttp drops SOCKS credentials)
+279	OkHttp onFailure reports body-write RuntimeExceptions as cancellation and post-close rejection as retryable
+283	Sync retry with zero delay never checks the interrupt flag and keeps re-sending
+286	AuthChallengeParser drops every parameter after an empty list element
+287	A token68 starting with '/' drops the whole auth challenge
+288	Digest -sess without qop produces a response the server can never verify
+290	Digest uri is wrong for proxy authentication (absolute-form / CONNECT)
+293	BasicChallengeHandler accepts a username containing ':' (RFC 7617)
+294	BearerTokenProvider.fetchAsync default implementation loses the interrupt flag
+297	An interrupt during FileRequestBody.writeTo surfaces as a retryable IOException
+298	FileRequestBody position+count can overflow, and its constructor throws an undeclared checked exception
+303	toString() on Headers, Request, Response and AuthorizationHeader prints credentials
+305	SSE end-of-stream dispatch and last-event-id handling diverge from WHATWG
+314	Obsolete HTTP-date formats (RFC 850, asctime) are rejected; RFC 9110 requires accepting them
+316	RetryRecovery budget check never fires and Retry-After is shortened to the budget
+318	RetryRecovery does not retry a raw IOException from a custom transport
+319	Pagination strategies reuse a one-shot request body for pages 2..N
+323	Okio adapter deviates from the I/O contracts (write(n+1) AIOOBE, 0-byte read spin, skip(-1))
+324	Reactor SSE Flux has no single-subscriber guard and blocks the requesting thread
+325	Virtual-thread adapter: cancellation KDoc is wrong and close() can hang after an interrupt
+326	Detekt is disabled on three modules even in CI, where it would not crash
+328	JDK streaming upload: the writer thread can be stranded when the JDK abandons the upload
+331	Add missing tests for the stage HTTP pipeline (key credential on cross-origin redirect, async cancel, 303, ftp:/file:)
+332	Add missing tests for pagination and the recovery chain (collectAllAsync cancel, huge retry-after-ms, dot segments)
+333	Add missing instrumentation tests (HeaderValueRedactor, multi-@ userinfo, throwing tracer/meter, async cancel)
+334	Add missing async-adapter and shrink tests (ServiceLoader under R8, coroutine orphan close, virtual-thread cancel, no-SLF4J)
+335	Transport spec clauses with no real test (native cancel, explicit Content-Type, 503 Retry-After, concurrency, JDK 21 close)
+336	SSE/IO test gaps, and docs/io.md contradicts ServiceLoader auto-discovery
+338	product-spec.md: resolve internal contradictions (RETRY-27/20, RETRY-2/XCUT-6, PIPE-40/REDIR-6, OBS-32, BODY-9, §8.3)
+346	Deduplicate the ResponseExtensions deserialize overloads and ResponseHandler.string()
+352	DigestChallengeHandler: remove dead defensive helpers and verbose challenge selection
+354	Fold CompositeChallengeHandler into ChallengeHandler.of and drop the unreachable isProxy default
+355	Share the RFC 7230 token check and quoted-string formatting between auth and http/common
+363	Remove the duplicated Authorization/Proxy-Authorization header choice in Basic and Digest
+367	LoggingEvent: route six field(...) overloads through one private put()
+369	UrlRedactor: remove private redundancies
+394	JDK transport: the sync execute catch chain repeats mapTransportFailure
+397	Fix stale and wrong KDoc in the JDK transport (cancel propagation, ProxyAuthenticator scope)
+398	Add MediaType.parseOrNull to replace the duplicated Content-Type try/catch in both ResponseAdapters
+401	JDK transport: remove bridgeAsyncResponse's test-only mapError parameter
+405	Retry-After parsing: one dispatch table and one header list instead of three copies
+412	Use Duration clamps and define the 365-day Retry-After ceiling once
+413	Shorten OperationRequestAssembler.buildUrl
+418	Delete util/Annotations.kt and drop kotlin-reflect from sdk-core's runtime dependencies
+437	Remove unused or duplicated build config (junit-jupiter, retired OSSRH snapshot repo, wrong per-module comments)
+445	Add an overall call deadline (callTimeout and attemptTimeout)
+448	Record response bodies for logging as the caller reads them, not by reading ahead
+449	Redesign the exception model: one root, request context in HttpException, honest transport-failure classification
+450	Encode request/response body ownership rules in the types
+451	Bound and expose every hidden full-body buffering path on the request side
+452	Model fixes: redact toString, drop data class on Request/Response, make Response.body non-null
+453	Delete unused I/O and file-body surface, and keep the file fast path working under logging
+455	Write the transport rules once in core and publish a transport conformance suite (TCK)
+459	Fold the four async adapter modules into two and make cancellation behave the same everywhere
+460	Auth: named Authenticators and a per-call SecurityRequirement instead of the descriptor ladder and AuthStep subclasses
+462	Pagination: one code-generation-friendly engine (nextPage + auto-pager); delete the second front-end
+463	OAuth2: move token caching into a scope-keyed TokenCredential and ship client-credentials
+464	Delete the unwired ChallengeHandler/Digest family and add up-front Basic auth
+465	SSE: one response-owning typed EventStream with map, and a mapper that sees the whole event
+471	Decision: async execution strategy (keep native async with shared policy, or go sync-first)
+472	Decision: retire the recovery-chain layer (org.dexpace.sdk.core.pipeline) and the context chain
+474	Decision: I/O layer (java.io at the body seam vs keep the SDK-owned I/O layer with a default provider)
+475	Tracking: December 2026 repository sweep (bugs, gaps, simplifications, design)
+476	http/response: body-read loops spin forever when a source returns 0 bytes
+477	Pagination: a null from a Java PaginationStrategy leaks the page response
+478	JDK transport: default-mode by lazy initializes the body-writer executor under a monitor
+480	OkHttp transport completes a known-length upload whose body swallowed the over-length rejection
+481	JDK transport: replace the PipedInputStream body pipe with a lock-based bounded pipe
+482	Cross-transport behavioral divergences between the OkHttp and JDK transports
+484	Instrumentation steps: no test asserts the redacted url.full or the forwarded query allow-list
+485	Leak detection docs: say that closing only a body's source and dropping an SseStream are reported, and why the live set needs no XCUT-14 cap
+486	LeakDetector tests: pin the failed-start wiring and the reaper's catch-all, and settle before exact-count checks
+490	sdk-serde-jackson: nested JsonField levels each re-buffer their subtree, so decode cost grows with depth × size (undocumented)
+494	Response.deserialize and jsonHandler: a zero-length body (e.g. a 204) is not treated as missing (SERDE-27)
+497	Spec: 30 requirements are defined only in Appendix C; decide whether index rows are normative
+502	JDK transport: document the body length-mismatch failure and fix two inaccurate KDoc comments
+504	JDK transport: test request-body streaming over HTTP/2 with TLS, the default protocol
+514	auth: test every credential carrier through every path that re-aims a request
+515	UrlRedactor: test with a secret in every URL component and spelling
+516	AuthChallengeParser and MediaType: round-trip test over every spelling RFC 9110 and RFC 7235 allow
+524	Tracking: pipeline plugins redesign
+527	Pipeline redesign P1: Call, Chain, RequestOptions, AttributeKey and Sender
+528	Pipeline redesign P1: the suspend engine (sync and async drivers)
+529	Pipeline redesign P1: transport SPI v2 (execute(request, call) + optional executeAsync)
+531	Pipeline redesign P1: runtime-owned slots and response-ownership rules
+532	Pipeline redesign P1: trusted origins and the pre-send secret check
+533	Pipeline redesign P1: context propagation, waits, fork and side requests
+535	Pipeline redesign P2: built-in Retry plugin
+536	Pipeline redesign P2: built-in Auth plugin (Authenticator SPI and SecurityRequirement)
+537	Pipeline redesign P2: built-in Logging plugin (logs and spans, no metrics)
+540	Pipeline redesign P3: rewrite the async adapters over sendAsync; delete sdk-async-virtualthreads
+542	Pipeline redesign P4: delete the old runtime; new classes take their final names
+549	Pipeline redesign: make the SSE parser push-based (hedge for #474)
+552	Tracking: refactoring existing code on main for the pipeline plugins redesign

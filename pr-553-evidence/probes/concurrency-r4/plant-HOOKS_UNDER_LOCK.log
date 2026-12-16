@@ -1,0 +1,92 @@
+leaf completes=true jdk16=false deadline+scheduler=false            1789 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+leaf completes=true jdk16=false deadline+scheduler=true            22674 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+leaf completes=true jdk16=true deadline+scheduler=false              833 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+leaf completes=true jdk16=true deadline+scheduler=true              5532 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+leaf completes=false jdk16=false deadline+scheduler=false            347 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+leaf completes=false jdk16=false deadline+scheduler=true            3541 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+leaf completes=false jdk16=true deadline+scheduler=false             247 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+leaf completes=false jdk16=true deadline+scheduler=true              819 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+leaf deadline, no canceller                                          627 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > scheduler:SchedLoop@0 > scheduler:TimerRun@0 > scheduler:TimerRun@1 > scheduler:Cancel@0 > scheduler:Cancel@1 > scheduler:Cancel@2 > scheduler:Cancel@3 > scheduler:Cancel@5
+leaf obtrude                                                        1819 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+leaf scheduler rejects the timer                                      40 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@20 > engine:Cancel@0 > engine:Cancel@1 > engine:Cancel@2 > engine:Cancel@3 > engine:Cancel@5
+leaf scheduler rejects, canceller                                   2019 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+leaf executor rejects resumptions                                   2384 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+leaf executor rejects, no canceller                                   83 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: engine:ExecLoop@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > transport:Completer@0 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > engine:Win@0 > engine:Win@1 > engine:Win@4 > engine:Handoff@0 > engine:Handoff@1 > engine:Handoff@2 > engine:Cancel@0 > engine:Cancel@1 > engine:Cancel@2 > engine:Cancel@3 > engine:Cancel@5
+leaf executor rejects, deadline                                    32333 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+sync caller interrupt                                                224 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: interrupter:Interrupter@0 > engine:SyncDriver@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@11 > engine:SyncDriver@1 > engine:Cancel@0 > engine:Cancel@1 > engine:Cancel@2 > engine:Cancel@3 > engine:Cancel@5
+sync caller interrupt + deadline                                     304 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: interrupter:Interrupter@0 > engine:SyncDriver@0 > engine:LeafEngine@0 > engine:LeafEngine@1 > engine:Register@0 > engine:LeafEngine@2 > engine:LeafEngine@3 > engine:LeafEngine@4 > engine:LeafEngine@5 > engine:LeafEngine@8 > engine:LeafEngine@10 > engine:LeafEngine@11 > engine:SyncDriver@1 > engine:Cancel@0 > engine:Cancel@1 > engine:Cancel@2 > engine:Cancel@3 > engine:Cancel@5
+sync parent cancel + deadline                                       3783 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:SyncDriver@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+sync parent cancel, stage never completes                            409 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:SyncDriver@0 > engine:LeafEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:LeafEngine@1 > engine:Register@0 > canceller:Cancel@5
+region OkHttp execute                                                532 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:RegionEngine@0 > engine:RegionEngine@2 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@4 > canceller:Cancel@3 > engine:RegionEngine@3 > engine:Register@0 > canceller:Cancel@5
+region OkHttp execute + foreign interrupt                           1454 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: interrupter:Interrupter@0 > canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:RegionEngine@0 > engine:RegionEngine@2 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@3 > engine:RegionEngine@3 > engine:Register@0 > canceller:Cancel@5
+region JDK get()                                                     536 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:RegionEngine@0 > engine:RegionEngine@2 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@4 > canceller:Cancel@3 > engine:RegionEngine@3 > engine:Register@0 > canceller:Cancel@5
+region JDK get() + foreign interrupt                                1558 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: interrupter:Interrupter@0 > canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:RegionEngine@0 > engine:RegionEngine@2 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@3 > engine:RegionEngine@3 > engine:Register@0 > canceller:Cancel@5
+region OkHttp, self-detected call deadline                            25 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: engine:ExecLoop@0 > engine:RegionEngine@0 > engine:RegionEngine@2 > engine:RegionEngine@3 > engine:Register@0 > engine:RegionEngine@4#1 > engine:Cancel@0 > engine:Cancel@1 > engine:Cancel@2 > engine:Cancel@3 > engine:Cancel@5
+region OkHttp, self-detected call deadline + cancel                 1026 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: engine:ExecLoop@0 > engine:RegionEngine@0 > engine:RegionEngine@2 > engine:RegionEngine@3 > engine:Register@0 > engine:RegionEngine@4#1 > engine:Cancel@0 > engine:Cancel@1 > engine:Cancel@2 > engine:Cancel@3 > engine:Cancel@5
+hooks two attempts                                                  2704 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:HookEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:HookEngine@1 > engine:Register@0 > canceller:Cancel@5
+hooks two attempts, late attempt-1 response                        14561 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:HookEngine@0 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > engine:HookEngine@1 > engine:Register@0 > canceller:Cancel@5
+region OkHttp + a second thread in a region                         4662 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:RegionEngine@0 > engine:RegionEngine@2 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@4 > canceller:Cancel@3 > engine:RegionEngine@3 > engine:Register@0 > canceller:Cancel@5
+region JDK get() + a second thread + foreign interrupt             13794 states  NO_USER_CODE_UNDER_LOCK
+    NO_USER_CODE_UNDER_LOCK: hook h1 ran under the region table's lock
+      trace: interrupter:Interrupter@0 > canceller:Canceller@0 > canceller:Canceller@1 > engine:ExecLoop@0 > engine:RegionEngine@0 > engine:RegionEngine@2 > canceller:Cancel@0 > canceller:Cancel@1 > canceller:Cancel@2 > canceller:Cancel@3 > canceller:Cancel@3 > engine:RegionEngine@3 > engine:Register@0 > canceller:Cancel@5
+delay backoff                                                       1769 states  ok
+delay backoff, scheduler rejects                                      29 states  ok
+delay backoff, scheduler rejects, canceller                          430 states  ok
+forks and side calls                                                3547 states  ok
+variant FIXED plants [HOOKS_UNDER_LOCK]: 126434 states; rows failing: {NO_USER_CODE_UNDER_LOCK=29}

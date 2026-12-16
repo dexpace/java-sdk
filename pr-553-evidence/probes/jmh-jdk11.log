@@ -1,0 +1,264 @@
+> Task :build-logic:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :build-logic:generateExternalPluginSpecBuilders UP-TO-DATE
+> Task :build-logic:extractPrecompiledScriptPluginPlugins UP-TO-DATE
+> Task :build-logic:compilePluginsBlocks UP-TO-DATE
+> Task :build-logic:generatePrecompiledScriptPluginAccessors UP-TO-DATE
+> Task :build-logic:generateScriptPluginAdapters UP-TO-DATE
+> Task :build-logic:compileKotlin UP-TO-DATE
+> Task :build-logic:compileJava NO-SOURCE
+> Task :build-logic:pluginDescriptors UP-TO-DATE
+> Task :build-logic:processResources UP-TO-DATE
+> Task :build-logic:classes UP-TO-DATE
+> Task :build-logic:jar UP-TO-DATE
+> Task :sdk-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-benchmarks:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sdk-benchmarks:compileKotlin NO-SOURCE
+> Task :sdk-benchmarks:compileJava NO-SOURCE
+> Task :sdk-benchmarks:processResources NO-SOURCE
+> Task :sdk-benchmarks:classes UP-TO-DATE
+> Task :sdk-benchmarks:jar UP-TO-DATE
+> Task :sdk-benchmarks:compileTestKotlin NO-SOURCE
+> Task :sdk-benchmarks:compileTestJava NO-SOURCE
+> Task :sdk-benchmarks:processTestResources NO-SOURCE
+> Task :sdk-benchmarks:testClasses UP-TO-DATE
+> Task :sdk-benchmarks:processJmhResources NO-SOURCE
+> Task :sdk-core:compileKotlin UP-TO-DATE
+> Task :sdk-core:compileJava NO-SOURCE
+> Task :sdk-core:processResources UP-TO-DATE
+> Task :sdk-core:classes UP-TO-DATE
+> Task :sdk-core:jar UP-TO-DATE
+> Task :sdk-benchmarks:compileJmhKotlin UP-TO-DATE
+> Task :sdk-benchmarks:compileJmhJava NO-SOURCE
+> Task :sdk-benchmarks:jmhClasses UP-TO-DATE
+> Task :sdk-benchmarks:jmhRunBytecodeGenerator UP-TO-DATE
+> Task :sdk-benchmarks:jmhCompileGeneratedClasses UP-TO-DATE
+> Task :sdk-benchmarks:jmhJar UP-TO-DATE
+
+> Task :sdk-benchmarks:jmh
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/repo/sdk-benchmarks/build/tmp/jmh -Duser.country -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.PipelineBenchmark.bareTransport
+
+# Run progress: 0.00% complete, ETA 00:00:18
+# Fork: 1 of 1
+# Warmup Iteration   1: 23879705.990 ops/s
+# Warmup Iteration   2: 49261441.945 ops/s
+# Warmup Iteration   3: 50604899.331 ops/s
+Iteration   1: 49372988.905 ops/s
+                 gc.alloc.rate:      9413.711 MB/sec
+                 gc.alloc.rate.norm: 200.000 B/op
+                 gc.count:           14.000 counts
+                 gc.time:            21.000 ms
+
+Iteration   2: 54933593.386 ops/s
+                 gc.alloc.rate:      10473.605 MB/sec
+                 gc.alloc.rate.norm: 200.000 B/op
+                 gc.count:           17.000 counts
+                 gc.time:            20.000 ms
+
+Iteration   3: 49893535.618 ops/s
+                 gc.alloc.rate:      9500.763 MB/sec
+                 gc.alloc.rate.norm: 200.000 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            18.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bareTransport":
+  51400039.303 ±(99.9%) 56030050.131 ops/s [Average]
+  (min, avg, max) = (49372988.905, 51400039.303, 54933593.386), stdev = 3071196.113
+  CI (99.9%): [≈ 0, 107430089.434] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bareTransport:gc.alloc.rate":
+  9796.026 ±(99.9%) 10734.829 MB/sec [Average]
+  (min, avg, max) = (9413.711, 9796.026, 10473.605), stdev = 588.412
+  CI (99.9%): [≈ 0, 20530.855] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bareTransport:gc.alloc.rate.norm":
+  200.000 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (200.000, 200.000, 200.000), stdev = 0.001
+  CI (99.9%): [200.000, 200.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bareTransport:gc.count":
+  46.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (14.000, 15.333, 17.000), stdev = 1.528
+  CI (99.9%): [46.000, 46.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.bareTransport:gc.time":
+  59.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (18.000, 19.667, 21.000), stdev = 1.528
+  CI (99.9%): [59.000, 59.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/repo/sdk-benchmarks/build/tmp/jmh -Duser.country -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.PipelineBenchmark.emptyPipeline
+
+# Run progress: 33.33% complete, ETA 00:00:12
+# Fork: 1 of 1
+# Warmup Iteration   1: 34761449.233 ops/s
+# Warmup Iteration   2: 47302127.268 ops/s
+# Warmup Iteration   3: 50899018.977 ops/s
+Iteration   1: 56584641.801 ops/s
+                 gc.alloc.rate:      10789.182 MB/sec
+                 gc.alloc.rate.norm: 200.000 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            22.000 ms
+
+Iteration   2: 55428182.642 ops/s
+                 gc.alloc.rate:      10567.307 MB/sec
+                 gc.alloc.rate.norm: 200.000 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            17.000 ms
+
+Iteration   3: 54251964.998 ops/s
+                 gc.alloc.rate:      10343.811 MB/sec
+                 gc.alloc.rate.norm: 200.000 B/op
+                 gc.count:           15.000 counts
+                 gc.time:            18.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.PipelineBenchmark.emptyPipeline":
+  55421596.480 ±(99.9%) 21278608.766 ops/s [Average]
+  (min, avg, max) = (54251964.998, 55421596.480, 56584641.801), stdev = 1166352.348
+  CI (99.9%): [34142987.715, 76700205.246] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.emptyPipeline:gc.alloc.rate":
+  10566.767 ±(99.9%) 4062.617 MB/sec [Average]
+  (min, avg, max) = (10343.811, 10566.767, 10789.182), stdev = 222.686
+  CI (99.9%): [6504.150, 14629.384] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.emptyPipeline:gc.alloc.rate.norm":
+  200.000 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (200.000, 200.000, 200.000), stdev = 0.001
+  CI (99.9%): [200.000, 200.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.emptyPipeline:gc.count":
+  45.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (15.000, 15.000, 15.000), stdev = 0.001
+  CI (99.9%): [45.000, 45.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.emptyPipeline:gc.time":
+  57.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (17.000, 19.000, 22.000), stdev = 2.646
+  CI (99.9%): [57.000, 57.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 11.0.33.1, OpenJDK 64-Bit Server VM, 11.0.33.1+1-post-1ubuntu1-24.04.1-Ubuntu
+# VM invoker: /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+# VM options: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes= -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/claude-0/s/270675820248/scratchpad/probes/repo/sdk-benchmarks/build/tmp/jmh -Duser.country -Duser.language=en -Duser.variant -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+# Blackhole mode: full + dont-inline hint (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: org.dexpace.sdk.benchmarks.PipelineBenchmark.standardPipeline
+
+# Run progress: 66.67% complete, ETA 00:00:06
+# Fork: 1 of 1
+# Warmup Iteration   1: 3802718.545 ops/s
+# Warmup Iteration   2: 6199180.078 ops/s
+# Warmup Iteration   3: 6622511.756 ops/s
+Iteration   1: 5702340.286 ops/s
+                 gc.alloc.rate:      4217.863 MB/sec
+                 gc.alloc.rate.norm: 776.001 B/op
+                 gc.count:           9.000 counts
+                 gc.time:            10.000 ms
+
+Iteration   2: 7052703.435 ops/s
+                 gc.alloc.rate:      5217.145 MB/sec
+                 gc.alloc.rate.norm: 776.001 B/op
+                 gc.count:           11.000 counts
+                 gc.time:            13.000 ms
+
+Iteration   3: 6884741.123 ops/s
+                 gc.alloc.rate:      5090.525 MB/sec
+                 gc.alloc.rate.norm: 776.001 B/op
+                 gc.count:           11.000 counts
+                 gc.time:            11.000 ms
+
+
+
+Result "org.dexpace.sdk.benchmarks.PipelineBenchmark.standardPipeline":
+  6546594.948 ±(99.9%) 13426528.220 ops/s [Average]
+  (min, avg, max) = (5702340.286, 6546594.948, 7052703.435), stdev = 735953.318
+  CI (99.9%): [≈ 0, 19973123.168] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.standardPipeline:gc.alloc.rate":
+  4841.844 ±(99.9%) 9926.041 MB/sec [Average]
+  (min, avg, max) = (4217.863, 4841.844, 5217.145), stdev = 544.080
+  CI (99.9%): [≈ 0, 14767.885] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.standardPipeline:gc.alloc.rate.norm":
+  776.001 ±(99.9%) 0.002 B/op [Average]
+  (min, avg, max) = (776.001, 776.001, 776.001), stdev = 0.001
+  CI (99.9%): [775.999, 776.003] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.standardPipeline:gc.count":
+  31.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (9.000, 10.333, 11.000), stdev = 1.155
+  CI (99.9%): [31.000, 31.000] (assumes normal distribution)
+
+Secondary result "org.dexpace.sdk.benchmarks.PipelineBenchmark.standardPipeline:gc.time":
+  34.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (10.000, 11.333, 13.000), stdev = 1.528
+  CI (99.9%): [34.000, 34.000] (assumes normal distribution)
+
+
+# Run complete. Total time: 00:00:19
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+Benchmark                                               Mode  Cnt         Score          Error   Units
+PipelineBenchmark.bareTransport                        thrpt    3  51400039.303 ± 56030050.131   ops/s
+PipelineBenchmark.bareTransport:gc.alloc.rate          thrpt    3      9796.026 ±    10734.829  MB/sec
+PipelineBenchmark.bareTransport:gc.alloc.rate.norm     thrpt    3       200.000 ±        0.001    B/op
+PipelineBenchmark.bareTransport:gc.count               thrpt    3        46.000                 counts
+PipelineBenchmark.bareTransport:gc.time                thrpt    3        59.000                     ms
+PipelineBenchmark.emptyPipeline                        thrpt    3  55421596.480 ± 21278608.766   ops/s
+PipelineBenchmark.emptyPipeline:gc.alloc.rate          thrpt    3     10566.767 ±     4062.617  MB/sec
+PipelineBenchmark.emptyPipeline:gc.alloc.rate.norm     thrpt    3       200.000 ±        0.001    B/op
+PipelineBenchmark.emptyPipeline:gc.count               thrpt    3        45.000                 counts
+PipelineBenchmark.emptyPipeline:gc.time                thrpt    3        57.000                     ms
+PipelineBenchmark.standardPipeline                     thrpt    3   6546594.948 ± 13426528.220   ops/s
+PipelineBenchmark.standardPipeline:gc.alloc.rate       thrpt    3      4841.844 ±     9926.041  MB/sec
+PipelineBenchmark.standardPipeline:gc.alloc.rate.norm  thrpt    3       776.001 ±        0.002    B/op
+PipelineBenchmark.standardPipeline:gc.count            thrpt    3        31.000                 counts
+PipelineBenchmark.standardPipeline:gc.time             thrpt    3        34.000                     ms
+
+Benchmark result is saved to /tmp/claude-0/s/270675820248/scratchpad/probes/repo/sdk-benchmarks/build/results/jmh/results.json
+
+[Incubating] Problems report is available at: file:///tmp/claude-0/s/270675820248/scratchpad/probes/repo/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.5.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 21s
+18 actionable tasks: 1 executed, 17 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html

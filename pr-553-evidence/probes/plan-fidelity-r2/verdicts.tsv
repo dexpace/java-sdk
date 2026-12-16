@@ -1,0 +1,457 @@
+HTTP-1	keep	—
+HTTP-2	keep	SD-100
+HTTP-9	amend	SD-54, SD-55
+SEAM-1	keep	§1.1, §5.1
+SEAM-2	amend	SD-14, SD-29, SD-103
+SEAM-13	amend	SD-27, SD-29
+SEAM-29	keep	SD-100
+SEAM-3	keep	—
+SEAM-4	keep	—
+SEAM-5	keep	SD-35
+SEAM-6	keep	—
+SEAM-7	keep	—
+SEAM-8	keep	—
+SEAM-9	keep	—
+SEAM-10	keep	—
+SEAM-11	amend	SD-29, SD-45
+SEAM-12	amend	SD-29
+SEAM-16	amend	SD-29, SD-33
+SEAM-17	amend	SD-14, SD-27, SD-79, SD-85
+SEAM-18	amend	SD-14, SD-26, SD-53, SD-79; design §3 row 12
+SEAM-30	amend	SD-25, SD-27, SD-51, SD-80
+SEAM-19	keep	—
+SEAM-20	keep	—
+SEAM-21	keep	—
+SEAM-22	keep	—
+SEAM-23	keep	—
+SEAM-26	keep	—
+SEAM-27	keep	—
+SEAM-28	amend	SD-88
+SEAM-14	amend	SD-29, SD-104; PIPE-45
+SEAM-15	keep	—
+SEAM-24	amend	SD-47, SD-48, SD-82 (waits on SD-82)
+SEAM-25	delete	SD-79, SD-85
+HTTP-3	keep	SD-16, SD-101
+HTTP-5	keep	SD-75
+HTTP-6	keep	SD-16
+HTTP-34	amend	SD-16, SD-17, SD-88
+HTTP-35	amend	SD-16, SD-98
+HTTP-52	keep	SD-28, SD-68
+IO-1	keep	SD-107
+IO-20	keep	SD-106
+IO-21	keep	SD-106
+IO-22	keep	SD-106
+IO-23	keep	SD-106
+IO-24	keep	SD-106
+IO-37	keep	SD-83
+IO-38	keep	SD-106
+IO-40	keep	SD-104
+BODY-6	keep	SD-55; PIPE-54
+BODY-7	keep	PIPE-54
+BODY-9	keep	§1.2 (#338)
+BODY-12	keep	SD-63, SD-106
+BODY-36	delete	SD-106
+BODY-4	amend	SD-55, SD-56, SD-59; PIPE-54
+BODY-5	amend	SD-55; contradiction 1
+BODY-17	amend	SD-63
+BODY-18	keep	SD-63
+BODY-19	keep	SD-63
+BODY-20	keep	SD-63
+BODY-21	keep	SD-63
+BODY-37	keep	SD-63
+BODY-22	delete	SD-63; contradiction 5
+BODY-23	delete	SD-63; contradiction 5
+BODY-24	amend	SD-28, SD-63; contradiction 5
+BODY-25	amend	SD-107 (#476)
+BODY-26	amend	SD-63
+BODY-27	amend	SD-63
+BODY-28	delete	SD-63
+BODY-29	amend	SD-28, SD-63
+BODY-30	keep	SD-68
+BODY-31	amend	SD-68
+BODY-34	amend	SD-63, SD-64
+CTX-1	delete	SD-19, SD-24
+CTX-2	delete	SD-19
+CTX-3	delete	SD-19
+CTX-4	delete	SD-19
+CTX-5	delete	SD-19
+CTX-6	delete	SD-19
+CTX-7	delete	SD-19
+CTX-8	delete	SD-19
+CTX-9	delete	SD-19
+CTX-10	delete	SD-19
+CTX-11	delete	SD-19
+CTX-12	delete	SD-19
+CTX-13	delete	SD-19
+CTX-14	delete	SD-48, SD-62, SD-102
+CTX-15	delete	SD-102
+CTX-16	delete	SD-88
+CTX-17	delete	SD-19
+CTX-18	delete	SD-19
+CTX-19	delete	SD-19
+CTX-20	delete	SD-58, SD-102
+PIPE-1	delete	SD-38
+PIPE-2	delete	SD-24; design §5.3
+PIPE-3	delete	SD-38
+PIPE-4	delete	SD-24, SD-36
+PIPE-5	delete	SD-35, SD-36
+PIPE-6	delete	SD-35
+PIPE-7	delete	SD-38
+PIPE-8	delete	SD-24
+PIPE-9	delete	SD-18
+PIPE-10	amend	SD-24; design §6.2.3
+PIPE-11	delete	SD-35
+PIPE-12	delete	SD-12, SD-24
+PIPE-13	delete	SD-24
+PIPE-14	amend	SD-42
+PIPE-15	delete	SD-24; #443
+PIPE-16	delete	SD-24
+PIPE-17	delete	SD-16
+PIPE-18	delete	SD-37, SD-38
+PIPE-19	delete	SD-35
+PIPE-20	delete	SD-35
+PIPE-21	delete	SD-38
+PIPE-22	delete	SD-38
+PIPE-23	delete	SD-35
+PIPE-24	delete	SD-13
+PIPE-25	delete	SD-13, SD-39
+PIPE-26	delete	SD-15; #447
+PIPE-27	delete	SD-13
+PIPE-28	delete	SD-24
+PIPE-29	delete	SD-29, SD-56
+PIPE-30	delete	SD-14, SD-26
+PIPE-31	delete	SD-14
+PIPE-32	delete	SD-59
+PIPE-33	delete	SD-14, SD-27
+PIPE-34	delete	SD-26
+PIPE-35	delete	SD-15, SD-35
+PIPE-36	delete	SD-36
+PIPE-37	amend	SD-68
+PIPE-38	delete	SD-35
+PIPE-39	delete	SD-13
+PIPE-40	delete	SD-59; design §6.5
+RECOV-1	delete	design §7.1
+RECOV-2	delete	SD-23
+RECOV-3	delete	design §7.1
+RECOV-4	delete	design §7.1
+RECOV-5	delete	design §7.1
+RECOV-6	delete	design §7.1
+RECOV-7	delete	SD-23
+RECOV-8	delete	SD-23
+RECOV-9	delete	design §7.1
+RECOV-10	delete	SD-23
+RECOV-11	delete	SD-22, SD-27
+RECOV-12	delete	design §6.5
+RECOV-13	delete	design §6.5
+RECOV-14	delete	SD-35
+RECOV-15	delete	SD-68
+RECOV-16	delete	SD-68
+RECOV-17	delete	SD-55
+RECOV-18	delete	SD-55
+RECOV-19	delete	SD-55
+RECOV-20	delete	SD-16, SD-21, SD-55
+RECOV-21	delete	SD-55
+RECOV-22	delete	SD-55
+RECOV-23	delete	SD-55
+RECOV-24	delete	SD-55
+RECOV-25	delete	SD-55
+RECOV-26	delete	SD-55
+RECOV-27	delete	SD-25, SD-50
+RECOV-28	delete	SD-35
+RECOV-29	delete	SD-55
+RECOV-30	delete	SD-55
+RECOV-31	delete	SD-54
+RECOV-32	move	SD-65
+RECOV-33	move	SD-66
+RECOV-34	delete	SD-16, SD-54
+RETRY-1	amend	SD-55
+RETRY-2	amend	SD-55; contradiction 12
+RETRY-3	keep	SD-68
+RETRY-4	amend	SD-21, SD-22; contradiction 2
+RETRY-5	amend	SD-55; contradiction 1
+RETRY-6	amend	SD-55; contradiction 1
+RETRY-7	amend	SD-55; contradiction 1
+RETRY-8	keep	SD-55
+RETRY-9	keep	SD-55
+RETRY-10	keep	SD-54
+RETRY-11	keep	SD-55
+RETRY-12	amend	SD-54
+RETRY-13	amend	SD-55
+RETRY-14	delete	SD-55
+RETRY-15	amend	SD-55 (#314, #322)
+RETRY-16	keep	SD-55
+RETRY-17	keep	SD-55
+RETRY-18	keep	SD-55 (#412)
+RETRY-19	keep	SD-55
+RETRY-20	amend	SD-55; contradiction 3
+RETRY-21	amend	SD-55 (#405)
+RETRY-22	amend	SD-55
+RETRY-23	amend	SD-27, SD-55 (#297)
+RETRY-24	amend	SD-21, SD-55; contradiction 2
+RETRY-25	amend	SD-23
+RETRY-26	amend	SD-25, SD-50
+RETRY-27	delete	SD-21, SD-55
+RETRY-28	delete	SD-16
+RETRY-29	keep	SD-54
+RETRY-30	amend	SD-24, SD-25
+RETRY-31	delete	SD-25
+RETRY-32	delete	SD-27
+RETRY-33	delete	SD-26
+RETRY-34	amend	SD-55 (#222, #223)
+RETRY-35	amend	SD-55
+RETRY-36	amend	SD-55, SD-68
+RETRY-37	delete	SD-55
+RETRY-38	amend	SD-20, SD-54 (closed #44)
+RETRY-39	amend	SD-55
+RETRY-40	amend	SD-23
+RETRY-41	amend	SD-16, SD-54; contradiction 13
+RETRY-42	amend	SD-24, SD-35
+RETRY-43	keep	SD-54
+RETRY-44	amend	SD-42
+RETRY-45	amend	SD-21, SD-25
+REDIR-1	keep	SD-59
+REDIR-2	keep	SD-59
+REDIR-3	keep	SD-59
+REDIR-4	keep	SD-59
+REDIR-5	amend	SD-59 (#246)
+REDIR-6	keep	SD-59; contradiction 11
+REDIR-7	keep	SD-46
+REDIR-8	amend	SD-40, SD-46; contradiction 6
+REDIR-9	amend	SD-46; contradiction 6
+REDIR-10	keep	SD-46
+REDIR-11	delete	SD-40, SD-41
+REDIR-12	keep	SD-41, SD-59
+REDIR-13	keep	SD-41
+REDIR-14	amend	SD-42, SD-59; contradiction 14
+REDIR-15	keep	SD-43
+REDIR-16	amend	SD-59
+REDIR-17	amend	SD-59
+REDIR-18	amend	SD-59 (#245)
+REDIR-19	keep	SD-59
+REDIR-20	amend	SD-59
+REDIR-21	amend	SD-59; design §6.8
+REDIR-22	amend	SD-59 (#282)
+REDIR-23	keep	SD-59
+REDIR-24	amend	SD-24; design §5.3
+REDIR-25	delete	SD-59
+REDIR-26	keep	SD-75
+REDIR-27	keep	SD-59
+REDIR-28	amend	SD-59, SD-70
+AUTH-1	amend	SD-56, SD-60
+AUTH-2	amend	SD-56, SD-60
+AUTH-3	amend	SD-56, SD-60
+AUTH-4	amend	SD-16, SD-56
+AUTH-5	amend	SD-56
+AUTH-6	amend	SD-22, SD-56
+AUTH-7	amend	SD-56
+AUTH-8	amend	SD-57, SD-61
+AUTH-9	amend	SD-57, SD-61
+AUTH-10	keep	SD-57
+AUTH-11	amend	SD-57, SD-61
+AUTH-12	keep	§1.4
+AUTH-13	keep	§1.4
+AUTH-14	keep	SD-57, §1.4
+AUTH-15	keep	§1.4
+AUTH-16	keep	§1.4
+AUTH-17	keep	§1.4
+AUTH-18	keep	§1.4
+AUTH-19	keep	SD-107 (#353)
+AUTH-20	keep	§1.4
+AUTH-21	keep	§1.4
+AUTH-22	keep	§1.4
+AUTH-23	keep	§1.4
+AUTH-24	keep	§1.4
+AUTH-25	keep	§1.4
+AUTH-26	amend	SD-57
+AUTH-27	amend	SD-24, SD-56
+AUTH-28	amend	SD-43, SD-56
+AUTH-29	amend	SD-43 (closed #9, #244); contradiction 6
+AUTH-30	amend	SD-20, SD-56, SD-70
+AUTH-31	amend	SD-56 (#220, #244)
+AUTH-32	amend	SD-56
+AUTH-33	amend	SD-56
+AUTH-34	amend	SD-57
+AUTH-35	amend	SD-57
+AUTH-36	amend	SD-57 (#239)
+AUTH-37	amend	SD-57
+AUTH-38	delete	SD-14, SD-26
+PAGE-3	keep	SD-84
+PAGE-6	keep	SD-84
+PAGE-10	keep	§1.2 (#338)
+PAGE-13	keep	SD-84 (#477)
+PAGE-19	amend	SD-44 (#268)
+PAGE-23	amend	SD-44 (#268); contradiction 17
+PAGE-25	amend	SD-84 (#237)
+PAGE-26	keep	SD-84
+PAGE-27	keep	SD-84 (#414)
+PAGE-28	amend	SD-84
+PAGE-29	amend	SD-84 (#406); contradiction 18
+PAGE-30	keep	SD-84
+PAGE-31	keep	SD-84
+PAGE-32	keep	SD-84
+PAGE-33	amend	SD-27, SD-84
+PAGE-36	amend	SD-16, SD-44, SD-84
+SSE-2	amend	SD-83 (#258)
+SSE-3	keep	SD-83
+SSE-12	amend	SD-83
+SSE-14	amend	SD-83; §1.2 (#338)
+SSE-16	amend	SD-83
+SSE-17	keep	SD-83
+SSE-18	keep	SD-83
+SSE-19	keep	SD-83
+SSE-37	keep	SD-83
+SSE-38	keep	SD-83
+SSE-39	amend	SD-82, SD-83 (#324)
+SSE-40	keep	SD-101
+SSE-41	keep	SD-82
+SERDE-27	keep	SD-14, SD-107
+SERDE-28	keep	SD-14
+OBS-10	keep	SD-48
+OBS-11	amend	SD-41, SD-70 (#230)
+OBS-12	amend	SD-41, SD-70 (#313)
+OBS-13	keep	SD-70 (#515)
+OBS-14	keep	SD-70 (#515)
+OBS-15	keep	SD-70 (#515)
+OBS-16	amend	SD-70 (#515)
+OBS-17	amend	SD-62, SD-63
+OBS-18	amend	SD-41, SD-64
+OBS-19	keep	SD-105
+OBS-20	amend	SD-62, SD-70, SD-71
+OBS-21	keep	SD-62
+OBS-22	keep	SD-62
+OBS-23	amend	SD-102; contradiction 21
+OBS-24	amend	SD-47, SD-48
+OBS-25	amend	SD-58, SD-62, SD-102
+OBS-26	amend	SD-102 (#264)
+OBS-27	delete	SD-102
+OBS-28	delete	SD-58 (waits on SD-58)
+OBS-29	delete	SD-58 (waits on SD-58)
+OBS-30	amend	SD-58, SD-69
+OBS-31	amend	SD-69 (waits on SD-69)
+OBS-32	amend	SD-69; §1.2 (#338); not waiting on SD-69: the default instrumentation whose metrics OBS-32 governs at `a204323` goes with the steps under either answer (#545), so its base text would name code that no longer exists
+OBS-33	delete	SD-69 (waits on SD-69)
+OBS-34	amend	SD-62, SD-69
+OBS-35	keep	SD-98
+OBS-36	amend	SD-63; contradiction 5
+OBS-37	amend	SD-63; contradiction 5
+OBS-38	keep	SD-63
+OBS-39	amend	SD-63
+OBS-41	amend	SD-98 (waits on SD-98)
+OBS-42	amend	SD-63
+OBS-43	amend	design §7.1
+CFG-3	keep	SD-98
+CFG-5	keep	SD-98
+CFG-8	keep	—
+CFG-9	keep	—
+CFG-10	keep	—
+CFG-11	keep	—
+CFG-12	keep	SD-101
+CFG-13	delete	SD-98 (waits on SD-98); contradiction 19
+CFG-14	amend	SD-98
+CFG-37	amend	SD-98 (waits on SD-98)
+CFG-15	keep	SD-25, SD-50
+CFG-16	keep	SD-21
+CFG-17	keep	SD-50
+CFG-18	delete	SD-107 (#420)
+CFG-19	keep	SD-99
+CFG-20	amend	SD-14, SD-27 (#259); contradiction 4
+CFG-21	amend	SD-14; design §7.1
+CFG-22	keep	SD-101
+CFG-23	keep	SD-105
+CFG-24	keep	—
+CFG-25	keep	—
+CFG-26	keep	—
+CFG-27	keep	—
+CFG-28	amend	SD-98 (waits on SD-98)
+CFG-32	keep	§1.2 (#338)
+CFG-35	keep	SD-55, SD-99
+CFG-36	keep	SD-39
+TRANSPORT-1	amend	SD-31 (waits on SD-31)
+TRANSPORT-2	keep	SD-31
+TRANSPORT-3	amend	SD-29
+TRANSPORT-4	amend	SD-21, SD-22, SD-29; contradiction 2
+TRANSPORT-5	amend	SD-29, SD-30, SD-32
+TRANSPORT-6	keep	SD-30, SD-32
+TRANSPORT-7	amend	SD-27, SD-30, SD-32
+TRANSPORT-8	delete	SD-29, SD-30
+TRANSPORT-9	amend	SD-25, SD-32 (#243)
+TRANSPORT-10	keep	SD-105
+TRANSPORT-11	keep	SD-105
+TRANSPORT-12	amend	SD-29
+TRANSPORT-13	keep	SD-105
+TRANSPORT-14	keep	SD-105
+TRANSPORT-15	keep	SD-31, SD-104
+TRANSPORT-16	keep	§10.3
+TRANSPORT-17	amend	SD-24
+TRANSPORT-18	keep	—
+TRANSPORT-19	keep	—
+TRANSPORT-20	amend	SD-21, SD-22, SD-29; contradiction 2
+TRANSPORT-21	amend	SD-29 (#134's mechanism)
+TRANSPORT-22	keep	SD-105
+TRANSPORT-23	amend	SD-29
+TRANSPORT-24	keep	—
+TRANSPORT-25	keep	SD-104
+TRANSPORT-26	keep	SD-105
+TRANSPORT-27	keep	—
+TRANSPORT-28	keep	SD-63, SD-106
+TRANSPORT-29	keep	—
+TRANSPORT-30	amend	SD-31
+ASYNC-1	amend	SD-14, SD-29
+ASYNC-2	amend	SD-14, SD-53; contradiction 9
+ASYNC-3	amend	SD-27; contradiction 4
+ASYNC-4	amend	SD-27; contradiction 8
+ASYNC-5	keep	SD-27
+ASYNC-6	amend	SD-80, SD-81, SD-82
+ASYNC-7	delete	SD-27
+ASYNC-8	amend	SD-47, SD-48
+ASYNC-9	amend	SD-47, SD-49 (#374)
+ASYNC-10	amend	SD-47, SD-82 (waits on SD-82)
+ASYNC-11	amend	SD-48 (#473, #232)
+ASYNC-12	delete	SD-85
+ASYNC-13	keep	SD-50
+ASYNC-14	delete	SD-26
+ASYNC-15	delete	SD-79, SD-85
+ASYNC-16	delete	SD-79, SD-85
+ASYNC-17	amend	SD-29
+ASYNC-18	delete	SD-25, SD-107 (#420)
+ASYNC-19	amend	SD-80, SD-81, SD-82
+ASYNC-20	keep	SD-27
+ASYNC-21	amend	SD-82, SD-83 (#324)
+ASYNC-22	amend	SD-14, SD-29
+XCUT-1	amend	SD-22, SD-27
+XCUT-2	amend	SD-21, SD-22, SD-29; contradiction 2
+XCUT-3	amend	SD-25, SD-50
+XCUT-4	amend	SD-22; contradiction 2
+XCUT-5	amend	SD-55
+XCUT-6	amend	SD-23, SD-55; contradiction 12
+XCUT-7	amend	SD-55; contradiction 10
+XCUT-8	keep	SD-68
+XCUT-9	keep	SD-55
+XCUT-10	amend	SD-55; contradiction 1
+XCUT-11	amend	SD-35, SD-24
+XCUT-12	amend	SD-57; contradiction 16
+XCUT-13	keep	—
+XCUT-14	amend	SD-19, SD-57
+XCUT-15	keep	SD-75
+XCUT-16	amend	SD-43
+XCUT-17	amend	SD-40, SD-46; contradiction 6
+XCUT-18	keep	—
+XCUT-19	amend	SD-29, SD-41, SD-57, SD-64, SD-70
+XCUT-20	amend	SD-70, SD-71; contradiction 25
+XCUT-21	keep	—
+XCUT-22	keep	SD-14, SD-31
+XCUT-23	keep	—
+XCUT-24	keep	SD-63
+NFR-1	keep	§5.1
+NFR-2	keep	SD-77, SD-78; contradiction 7
+NFR-3	keep	SD-99
+NFR-4	keep	SD-2
+NFR-5	keep	SD-76
+NFR-6	keep	—
+NFR-7	keep	SD-97
+NFR-8	amend	SD-33, SD-87
+NFR-9	keep	SD-87
+NFR-10	keep	SD-85
+NFR-11	keep	SD-47
+NFR-15	keep	SD-39
+NFR-17	amend	SD-7

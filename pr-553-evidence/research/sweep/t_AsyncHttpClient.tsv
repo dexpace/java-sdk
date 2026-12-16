@@ -1,0 +1,15 @@
+252	open	AsyncHttpClient.asBlocking() leaks a Response when an interrupt races completion	bug,sdk-core,severity: medium,sweep-2026-12
+458	open	Make execute(request, options) the single abstract transport method	enhancement,sdk-core,design,sweep-2026-12
+459	open	Fold the four async adapter modules into two and make cancellation behave the same everywhere	enhancement,design,sweep-2026-12
+542	open	Pipeline redesign P4: delete the old runtime; new classes take their final names	sdk-core,tech-debt,pipeline-redesign
+447	open	Stop making HttpPipeline implement HttpClient (offer an asHttpClient() view)	enhancement,sdk-core,design,sweep-2026-12
+471	open	Decision: async execution strategy (keep native async with shared policy, or go sync-first)	sdk-core,Spike,design,sweep-2026-12
+325	open	Virtual-thread adapter: cancellation KDoc is wrong and close() can hang after an interrupt	bug,severity: low,sweep-2026-12
+259	open	interruptibleFuture / toAsync clear the caller's interrupt flag when the task runs inline	bug,sdk-core,severity: medium,sweep-2026-12
+364	closed	Shorten the interrupt handling in AsyncHttpClient.asBlocking	sdk-core,tech-debt,sweep-2026-12
+378	closed	HttpPipeline.toAsync re-implements HttpClient.asAsync	sdk-core,tech-debt,sweep-2026-12
+214	open	Add an OAuth2 BearerTokenProvider adapter module (client-credentials and refresh-token grants)	enhancement
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+505	open	sdk-shrink-test: the R8 guard still passes with 58 of the 60 shipped keep-rule directives deleted one at a time	build,tests
+171	closed	http/pipeline: drop redundant call-state httpClient and de-duplicate reload()/toBlocking()	sdk-core,tech-debt
+180	closed	sdk-io-okio3 + sdk-async-reactor: collapse duplicated adapter idioms	tech-debt

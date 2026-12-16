@@ -1,0 +1,34 @@
+**SD-25 — Continuation discipline.** (1) Exactly two leaf suspension functions exist, in one internal file: `awaitStage`
+(a transport or authenticator `CompletionStage`) and `delay`; no other code calls `suspendCoroutine*`. (2) A leaf
+returns the value directly when it is available at suspension time. (3) A leaf resumes its continuation at most once:
+completion, cancellation and the deadline race through one compare-and-set on the leaf's own state (the leaf object,
+which is also the `whenComplete` callback, extends `AtomicInteger`, so the state is no further object); the loser of a
+race won by cancellation or the deadline closes a `Response` that arrives later. (4) A leaf never resumes on the thread
+that completed the stage or ran the scheduled task: it hands the resumption to the driver held in the coroutine's
+context. (5) Resumption with cancellation or deadline throws at the suspension point, so each stage's `try`/`finally`
+closes what it holds. (6) A leaf records itself in the call's leaf field (the one `Call.cancel` reads to resume it),
+arms its deadline timer (`delay`: schedules its task), registers its completion callback, then re-reads the call's
+flags: when one is set it tries the CAS of (3) itself and, winning, ends at once with the cancellation or the deadline.
+So every leaf past the fast check has a callback, and a `Response` its stage delivers after the leaf ended, or in the
+window between the fast check and `whenComplete`, meets the loser of (3) and is closed (re-reading before registering
+and ending at once left that `Response` unclosed, §B.20). After the registration the leaf reads only the call's flags
+and writes only its own state: a stage completed in that window runs the callback on the registering thread, so the
+engine may already have moved on, or finished the call, and the leaf's own CAS then fails. `Call.cancel` sets the
+flags before it reads the leaf field, so a cancel and a leaf that start
+together always meet: one finds the other, or both do and the CAS of (3) settles it. Without the re-read, a cancel that
+set the flags just before the leaf recorded itself was lost until the stage completed on its own, for a backoff `delay`
+up to `maxWait` and for an authenticator's stage without bound (a model leaf whose stage never completes stayed
+suspended in 97,964 to 99,250 of 100,000 races per JDK, and in none with the re-read, §B.12). (7) A timer reaches its
+leaf only through a field the CAS winner clears, and the winner cancels it: a `ScheduledThreadPoolExecutor` keeps a
+cancelled task queued until its delay elapses unless `setRemoveOnCancelPolicy(true)` was set, so without the cleared
+field every call would pin its leaf, continuation and responses for up to its whole timeout;
+`HttpPipeline.Builder.scheduler`'s KDoc recommends the policy. A cancel that wins between the leaf's record and its
+arming finds no timer, so a leaf that finds its state decided once its timer or task is armed clears and cancels it
+itself (else that timer held the leaf until it fired, §B.20). (8) `delay` suspends only in async mode with a scheduler;
+otherwise (sync, or no scheduler) it calls the pipeline clock's `sleep` inside a blocking region, which a cancel's
+interrupt ends. *Rejected* for (8): the sync driver's timed park, which waits in real time whatever the clock, so a
+`FixedClock` could not drive a backoff and every sync `RetryTest` row would wait out its delay (`Retry-After: 5` → 5 s).
+*Evidence:* PIPE-58; #235; a Kotlin 2.4.0 probe of a leaf completed in that window (the call completed before the leaf's
+next statement ran); `ScheduledThreadPoolExecutor` with the default policy held 10,000 cancelled 30 s timers in its
+queue (JDK 8u514).
+

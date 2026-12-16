@@ -1,0 +1,4 @@
+java.version=1.8.0_514 variant 1 fromFuture: delivered=99675 closed=221 neither (leaked)=104
+java.version=1.8.0_514 variant 2 fromFuture+doOnDiscard: delivered=99487 closed=513 neither (leaked)=0
+java.version=21.0.13.1 variant 1 fromFuture: delivered=97189 closed=2249 neither (leaked)=562
+java.version=21.0.13.1 variant 2 fromFuture+doOnDiscard: delivered=97473 closed=2527 neither (leaked)=0

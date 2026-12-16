@@ -1,0 +1,46 @@
+**SD-40 — Trusted origins.** An origin is (scheme, host, port) taken from `URL.protocol`, `URL.host` and `URL.port`
+(the scheme's default, 80 or 443, filled in when absent; userinfo, path and query ignored), compared as exact strings
+after folding ASCII `A`–`Z` to `a`–`z` in scheme and host and nothing else: no other case mapping, no IDNA conversion,
+no trailing-dot removal, no IPv6 or IPv4 canonicalisation. A URL with no authority or an empty host, or whose authority
+(`URL.authority`) holds a character outside RFC 3986 §3.2's authority characters (ASCII letters, digits,
+`-._~%!$&'()*+,;=:[]@`) or more than one `@`, has no origin and no set trusts it, as a trust root included:
+`java.net.URL` and a transport's parser split such an authority differently, so the host the check would read is not
+the one the transport connects to (M15). `URL` reads an empty host for an authority with two `@` on every JDK
+measured, so the empty-host test decides that case and no `@` count is written, and the scan refuses every non-ASCII
+authority, so the fold below meets only ASCII (M15). Two spellings of one
+server are therefore distinct origins, so a mismatch can only strip a credential, never trust a host. Deciding inputs:
+trusted `https://ibm.example`, a hop to `https://ıbm.example` (U+0131) → untrusted. Folding with
+`equals(ignoreCase = true)`, as `CrossOriginRedirectMarker` does at `a204323`, judges that hop same-origin, and OkHttp
+sends it to `xn--bm-gpa.example`, another registered domain (M13); IDNA conversion through `java.net.IDN` maps `straße`
+to `strasse` where OkHttp connects to `xn--strae-oqa` (M13). A page from `https://ibm.example` whose `Link`
+`rel="next"` is `https://evil.example\@ibm.example/p2` → untrusted: `URL(base, ref)`, which
+`LinkHeaderPaginationStrategy` resolves it with, reads host `ibm.example` and userinfo `evil.example\` on JDK 8u514,
+11.0.33 and 17.0.21 (21.0.13's `URL` rejects it), while OkHttp, given its `toExternalForm()`, connects to
+`evil.example`; judged by `URL.host` alone the page is same-origin, Auth stamps it and OkHttp delivers the key to
+`evil.example` (M15).
+A call's trusted set = {origin of its trust root} ∪ the `trustOrigin(…)` entries; the trust root is the request passed
+to `send()`/`sendAsync()`, except under SD-44, SD-45 and SD-52. The check allocates nothing: it scans `URL.authority`
+(a field `URL` keeps) for the characters above, then compares `URL.protocol` and `URL.host` character by character with
+that ASCII-only fold, and the effective ports as `int`s, against the trust root's `URL` and then each entry `build()`
+parsed, building no origin string and no per-call set (origin strings built per check were among the per-call objects
+that put the engine as first described over budget, M14, §6.2.3). Every judgement of an origin calls this one
+function: the secret check, Auth's trust checks (SD-43, and SD-56's for a replay), Redirect's cross-origin flag
+(SD-59, REDIR-8), SD-18's fast-path condition, SD-44's paginator and SD-52's side-call check; no second origin
+comparison exists (REDIR-15's downgrade check reads only the two schemes, and the transports' non-proxy-host match
+decides routing, not trust). `trustOrigin(origin: String)` accepts an absolute
+`http` or `https` URL whose host is non-empty and holds no `*` and whose authority passes that scan, and keeps only its
+origin; anything else throws `IllegalArgumentException` (no wildcards). No handler can add to the set. *Rejected:*
+`equals(ignoreCase = true)` and IDNA conversion (each, were the scan ever relaxed to admit a non-ASCII host, trusts a
+host the transport resolves elsewhere, M13);
+trailing-dot folding (a spelling the transport sends as written); `URL.host` without the authority scan (M15);
+`URL.toURI()` per check, which rejects the same spellings but allocates a `URI` per send (§6.2.3); OkHttp's `HttpUrl` as
+the parser (core does not depend on OkHttp, and a third-party transport's parser is unknown; across M15's 65 hostile
+spellings, every URL the rule calls same-origin as a trust root reached that root's scheme, host and port through
+OkHttp and `java.net.URI` or was refused by them, while their remaining differences, such as OkHttp decoding a
+percent-encoded host, only make two spellings distinct). *Evidence:* approved design §7.5; §3 row 27; M13; M15. At
+`a204323` both leaks are live,
+the lookalike in `DefaultRedirectStep` and the `\` spelling in `LinkHeaderPaginationStrategy` (behind #268, which leaks
+any cross-origin page), and no issue records either (`gh api -X GET search/issues` for `IDN`, `punycode`, `dotless`,
+`hostsEqual`, `backslash` → none); each is reported with its probe (M13, M15) before S1 as a draft security advisory
+(SD-94), which no keyword closes (SD-92).
+

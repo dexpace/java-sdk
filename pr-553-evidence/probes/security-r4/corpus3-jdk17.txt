@@ -1,0 +1,108 @@
+java 17.0.21.1
+plant=none                         rows=981 urlRefused=173 trustedRows=213  a=0 b=0 c=0 e=0 value=0
+plant=noScan                       rows=981 urlRefused=173 trustedRows=388  a=21 b=0 c=0 e=0 value=0
+     a http://api.example/ <- //evil.example\@api.example/p ok=http|evil.example|80 uri=REFUSED
+     a http://api.example/ <- http://evil.example\@api.example/p ok=http|evil.example|80 uri=REFUSED
+     a http://api.example/ <- http://u\:S3CR3TU@api.example/p ok=http|u|80 uri=REFUSED
+     a https://[::1]/ <- //evil.example\@[::1]/p ok=https|evil.example|443 uri=REFUSED
+     a https://[::1]/ <- https://evil.example\@[::1]/p ok=https|evil.example|443 uri=REFUSED
+     a https://[::1]/ <- https://u\:S3CR3TU@[::1]/p ok=https|u|443 uri=REFUSED
+     ... 15 more
+plant=ignoreCase                   rows=981 urlRefused=173 trustedRows=213  a=0 b=0 c=0 e=0 value=0
+plant=idn                          rows=981 urlRefused=173 trustedRows=213  a=0 b=0 c=0 e=0 value=0
+plant=noScan+ignoreCase            rows=981 urlRefused=173 trustedRows=394  a=25 b=0 c=0 e=0 value=0
+     a http://api.example/ <- //evil.example\@api.example/p ok=http|evil.example|80 uri=REFUSED
+     a http://api.example/ <- http://ap\u0131.example/p ok=http|xn--ap-ipa.example|80 uri=REFUSED
+     a http://api.example/ <- http://evil.example\@api.example/p ok=http|evil.example|80 uri=REFUSED
+     a http://api.example/ <- http://u\:S3CR3TU@api.example/p ok=http|u|80 uri=REFUSED
+     a https://[::1]/ <- //evil.example\@[::1]/p ok=https|evil.example|443 uri=REFUSED
+     a https://[::1]/ <- https://evil.example\@[::1]/p ok=https|evil.example|443 uri=REFUSED
+     ... 19 more
+plant=noScan+idn                   rows=981 urlRefused=173 trustedRows=391  a=22 b=0 c=0 e=0 value=0
+     a http://api.example/ <- //evil.example\@api.example/p ok=http|evil.example|80 uri=REFUSED
+     a http://api.example/ <- http://evil.example\@api.example/p ok=http|evil.example|80 uri=REFUSED
+     a http://api.example/ <- http://u\:S3CR3TU@api.example/p ok=http|u|80 uri=REFUSED
+     a https://[::1]/ <- //evil.example\@[::1]/p ok=https|evil.example|443 uri=REFUSED
+     a https://[::1]/ <- https://evil.example\@[::1]/p ok=https|evil.example|443 uri=REFUSED
+     a https://[::1]/ <- https://u\:S3CR3TU@[::1]/p ok=https|u|443 uri=REFUSED
+     ... 16 more
+plant=anyAt                        rows=981 urlRefused=173 trustedRows=213  a=0 b=0 c=0 e=0 value=0
+plant=userInfoField                rows=981 urlRefused=173 trustedRows=213  a=0 b=25 c=0 e=0 value=0
+     b http://a@b:S3CR3TU@api.example/p ok=a@b:S3CR3TU uri=null
+     b http://api.example@@evil.example/p ok=api.example@: uri=null
+     b http://bob@evil.example:S3CR3TU@api.example/p ok=bob@evil.example:S3CR3TU uri=null
+     b http://u@v:S3CR3TU@api.example/p ok=u@v:S3CR3TU uri=null
+     b https://[::1]@@evil.example/p ok=[::1]@ uri=null
+     b https://[fe80::1%25eth0]:8443@@evil.example/p ok=[fe80::1%eth0]:8443@ uri=null
+     ... 15 more
+plant=redactorUserInfoField        rows=981 urlRefused=173 trustedRows=213  a=0 b=0 c=21 e=0 value=42
+     c http://a@b:S3CR3TU@api.example/p -> http://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c http://bob@evil.example:S3CR3TU@api.example/p -> http://bob@evil.example:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c http://u@v:S3CR3TU@api.example/p -> http://u@v:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://a@b:S3CR3TU@[::1]/p -> https://a@b:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p -> https://a@b:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c https://a@b:S3CR3TU@api.example/p -> https://a@b:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     ... 45 more
+plant=redactorNoAuthorityVerbatim  rows=981 urlRefused=173 trustedRows=213  a=0 b=0 c=6 e=0 value=24
+     c http:///u:S3CR3TU@api.example/p -> http:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@[::1]/p -> https:/u:S3CR3TU@[::1]/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@api.example/p -> https:/u:S3CR3TU@api.example/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@api.example:8443/p -> https:/u:S3CR3TU@api.example:8443/p?api-version=***&token=***&API_KEY=***#k=***
+     c https:///u:S3CR3TU@strasse.kiosk.example/p -> https:/u:S3CR3TU@strasse.kiosk.example/p?api-version=***&token=***&API_KEY=***#k=***
+     value ///u:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     ... 18 more
+plant=redactorEmptyHostSentinel    rows=981 urlRefused=173 trustedRows=213  a=0 b=0 c=0 e=25 value=0
+     e http://a@b:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e http://api.example@@evil.example/p want=http|evil.example|80 got=SENTINEL red=[malformed url]
+     e http://bob@evil.example:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e http://u@v:S3CR3TU@api.example/p want=http|api.example|80 got=SENTINEL red=[malformed url]
+     e https://[::1]@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     e https://[fe80::1%25eth0]:8443@@evil.example/p want=https|evil.example|443 got=SENTINEL red=[malformed url]
+     ... 15 more
+plant=valueAbsoluteOnly            rows=981 urlRefused=173 trustedRows=213  a=0 b=0 c=0 e=0 value=258
+     value ///u:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //a@b:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value //a@b:S3CR3TU@[fe80::1%25eth0]:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     ... 178 more
+plant=valueAsWritten               rows=981 urlRefused=173 trustedRows=213  a=0 b=0 c=0 e=0 value=6
+     value ///u:S3CR3TU@[::1]/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@api.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@api.example:8443/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+     value ///u:S3CR3TU@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=S3CR3TQ&API_KEY=S3CR3TK#k=S3CR3TF
+plant=semicolon                    rows=981 urlRefused=173 trustedRows=213  a=0 b=0 c=780 e=0 value=1961
+     c //evil.example\@[::1]/p -> https://***:***@[::1]/p?api-version=1;sig=S3CR3TS&token=***&API_KEY=***#k=***
+     c //evil.example\@[fe80::1%25eth0]:8443/p -> https://***:***@[fe80::1%25eth0]:8443/p?api-version=1;sig=S3CR3TS&token=***&API_KEY=***#k=***
+     c //evil.example\@api.example/p -> http://***:***@api.example/p?api-version=1;sig=S3CR3TS&token=***&API_KEY=***#k=***
+     c //evil.example\@api.example/p -> https://***:***@api.example/p?api-version=1;sig=S3CR3TS&token=***&API_KEY=***#k=***
+     c //evil.example\@api.example:8443/p -> https://***:***@api.example:8443/p?api-version=1;sig=S3CR3TS&token=***&API_KEY=***#k=***
+     c //evil.example\@strasse.kiosk.example/p -> https://***:***@strasse.kiosk.example/p?api-version=1;sig=S3CR3TS&token=***&API_KEY=***#k=***
+     ... 1797 more
+a204323 UrlRedactor: redact rows=808 leaking=794; redactUrlValue leaking=1199
+     redact //evil.example\@[::1]/p
+     redact //evil.example\@[fe80::1%25eth0]:8443/p
+     redact //evil.example\@api.example/p
+     redact //evil.example\@api.example:8443/p
+     redact //evil.example\@strasse.kiosk.example/p
+     redact HTTP://API.EXAMPLE/p
+     redact HTTPS://API.EXAMPLE/p
+     redact HTTPS://API.EXAMPLE:8443/p
+     redact HTTPS://STRASSE.KIOSK.EXAMPLE/p
+     redact HTTPS://[::1]/p
+     redact HTTPS://[FE80::1%25ETH0]:8443/p
+     redact http:///p
+     redact http:///u:S3CR3TU@api.example/p
+     redact http://127.0.0.1/p
+     redact http://:80/p
+     redact http://[0:0:0:0:0:0:0:1]/p
+     redact http://[::1]/p
+     redact http://[FE80::1%25eth0]:8443/p
+     redact http://[fe80::1%25eth0]:8443/p
+     redact http://[fe80::1%25eth1]:8443/p
+     redact http://[fe80::1%eth0]:8443/p
+     redact http://a!pi.example/p
+     redact http://a$pi.example/p
+     redact http://a%41pi.example/p
+     redact http://a&pi.example/p

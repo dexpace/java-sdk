@@ -1,0 +1,107 @@
+249	open	Stage retry ignores the Retryable capability, so the two retry stacks disagree	bug,sdk-core,severity: medium,sweep-2026-12
+265	open	RetryRecovery: retried responses skip responseSteps	bug,sdk-core,severity: medium,sweep-2026-12
+238	open	RetryRecovery retries skip the request chain (no auth header, no idempotency key on retried attempts)	bug,sdk-core,severity: high,sweep-2026-12
+535	open	Pipeline redesign P2: built-in Retry plugin	enhancement,sdk-core,pipeline-redesign
+236	open	Retry-After delay is not bounded by maxDelay (Retry-After: 3600 parks the thread for an hour per attempt)	bug,sdk-core,severity: high,sweep-2026-12
+338	open	product-spec.md: resolve internal contradictions (RETRY-27/20, RETRY-2/XCUT-6, PIPE-40/REDIR-6, OBS-32, BODY-9, §8.3)	documentation,sweep-2026-12
+408	open	Fix retry docs that describe behaviour the code no longer has	documentation,sdk-core,sweep-2026-12
+318	open	RetryRecovery does not retry a raw IOException from a custom transport	bug,sdk-core,severity: low,sweep-2026-12
+412	open	Use Duration clamps and define the 365-day Retry-After ceiling once	sdk-core,tech-debt,sweep-2026-12
+316	open	RetryRecovery budget check never fires and Retry-After is shortened to the budget	bug,sdk-core,severity: low,sweep-2026-12
+274	open	OkHttp silently re-sends a 503 with Retry-After: 0 once, including POSTs	bug,severity: medium,sweep-2026-12
+223	open	Attach the prior-attempt suppressed trail on terminal failure in the recovery-chain retry step (RETRY-34)	bug,sdk-core
+405	open	Retry-After parsing: one dispatch table and one header list instead of three copies	sdk-core,tech-debt,sweep-2026-12
+283	open	Sync retry with zero delay never checks the interrupt flag and keeps re-sending	bug,sdk-core,severity: low,sweep-2026-12
+266	open	retry-after-ms is not clamped: async overflow (ArithmeticException) or a near-infinite sleep	bug,sdk-core,severity: medium,sweep-2026-12
+247	open	Cancelling an async retry cancels neither the in-flight attempt nor the backoff timer	bug,sdk-core,severity: medium,sweep-2026-12
+487	open	RetryRecovery: the shared retry scheduler thread keeps the first retrying caller's context class loader	bug,sdk-core,severity: low
+248	open	Retry steps decide interrupt-vs-timeout by exception type and force-set the interrupt flag	bug,sdk-core,severity: medium,sweep-2026-12
+332	open	Add missing tests for pagination and the recovery chain (collectAllAsync cancel, huge retry-after-ms, dot segments)	sdk-core,tests,sweep-2026-12
+322	open	X-RateLimit-Reset sent as delta-seconds is read as a 1970 epoch, causing an immediate retry	bug,sdk-core,severity: low,sweep-2026-12
+284	open	Sync retry leaks the response when logging or sleep throws, and a throwing predicate drops the failure trail	bug,sdk-core,severity: low,sweep-2026-12
+335	open	Transport spec clauses with no real test (native cancel, explicit Content-Type, 503 Retry-After, concurrency, JDK 21 close)	tests,sweep-2026-12
+446	open	Turn the five pillar stages into typed builder settings and cut Stage down to positions that differ	enhancement,sdk-core,design,sweep-2026-12
+472	open	Decision: retire the recovery-chain layer (org.dexpace.sdk.core.pipeline) and the context chain	sdk-core,Spike,design,sweep-2026-12
+222	open	Skip the surfaced exception when attaching the prior-attempt trail in the synchronous retry step	bug,sdk-core
+467	open	One configuration model: pipeline-held defaults, a richer per-call RequestOptions, same timeout meaning on every transport	enhancement,sdk-core,design,sweep-2026-12
+445	open	Add an overall call deadline (callTimeout and attemptTimeout)	enhancement,sdk-core,design,sweep-2026-12
+317	open	RetryRecovery: a scheduler RejectedExecutionException replaces the real error	bug,sdk-core,severity: low,sweep-2026-12
+542	open	Pipeline redesign P4: delete the old runtime; new classes take their final names	sdk-core,tech-debt,pipeline-redesign
+482	open	Cross-transport behavioral divergences between the OkHttp and JDK transports	bug,documentation,sdk-core
+314	open	Obsolete HTTP-date formats (RFC 850, asctime) are rejected; RFC 9110 requires accepting them	bug,sdk-core,severity: low,sweep-2026-12
+471	open	Decision: async execution strategy (keep native async with shared policy, or go sync-first)	sdk-core,Spike,design,sweep-2026-12
+552	open	Tracking: refactoring existing code on main for the pipeline plugins redesign	tech-debt,pipeline-redesign
+447	open	Stop making HttpPipeline implement HttpClient (offer an asHttpClient() view)	enhancement,sdk-core,design,sweep-2026-12
+531	open	Pipeline redesign P1: runtime-owned slots and response-ownership rules	enhancement,sdk-core,design,pipeline-redesign
+524	open	Tracking: pipeline plugins redesign	enhancement,sdk-core,design,pipeline-redesign
+533	open	Pipeline redesign P1: context propagation, waits, fork and side requests	enhancement,sdk-core,design,pipeline-redesign
+279	open	OkHttp onFailure reports body-write RuntimeExceptions as cancellation and post-close rejection as retryable	bug,severity: medium,sweep-2026-12
+331	open	Add missing tests for the stage HTTP pipeline (key credential on cross-origin redirect, async cancel, 303, ftp:/file:)	sdk-core,tests,sweep-2026-12
+449	open	Redesign the exception model: one root, request context in HttpException, honest transport-failure classification	enhancement,sdk-core,design,sweep-2026-12
+377	closed	Move the duplicated retry hooks and logging into RetryPolicySupport	sdk-core,tech-debt,sweep-2026-12
+539	open	Pipeline redesign P3: move paginators to Sender	enhancement,sdk-core,pipeline-redesign
+538	open	Pipeline redesign P2: built-in Idempotency, UserAgent, SetDate and ThrowOnHttpError plugins	enhancement,sdk-core,pipeline-redesign
+380	closed	Async retry driver: remove an unreachable catch and single-use helpers	sdk-core,tech-debt,sweep-2026-12
+547	open	Pipeline redesign P6: publish sdk-plugin-testing (HttpPluginContract, PluginHarness)	enhancement,build,tests,pipeline-redesign
+468	open	Instrumentation: keep only what is emitted, make it implementable from Java, prove it with an OTel backend	enhancement,sdk-core,design,sweep-2026-12
+324	open	Reactor SSE Flux has no single-subscriber guard and blocks the requesting thread	bug,severity: low,sweep-2026-12
+497	open	Spec: 30 requirements are defined only in Appendix C; decide whether index rows are normative	documentation,design
+543	open	Pipeline redesign P5: core events (EventDefinition, emission points, event sink)	enhancement,sdk-core,design,pipeline-redesign
+537	open	Pipeline redesign P2: built-in Logging plugin (logs and spans, no metrics)	enhancement,sdk-core,pipeline-redesign
+327	open	OkHttp file upload reopens the path on the default filesystem (zipfs/Jimfs paths upload the wrong file)	bug,severity: low,sweep-2026-12
+365	open	HttpTracer and HttpTracerFactory are never called: delete or wire them (owner call)	sdk-core,tech-debt,sweep-2026-12
+470	open	Package structure: one pipeline package tree, no catch-all packages	enhancement,sdk-core,design,sweep-2026-12
+275	open	OkHttp per-call timeout cannot exceed the client's read/connect/write timeouts	bug,severity: medium,sweep-2026-12
+475	open	Tracking: December 2026 repository sweep (bugs, gaps, simplifications, design)	Spike,sweep-2026-12
+416	closed	Deduplicate the 'can this request be re-sent?' check across the two retry layers	sdk-core,tech-debt,sweep-2026-12
+525	open	Pipeline redesign P0: JMH benchmarks and an allocations-per-call CI gate	build,tests,pipeline-redesign
+508	open	build: forbid ::addSuppressed callable references in main sources	sdk-core,tests
+347	open	Replace hand-written hashCode in Request and ServerSentEvent with Objects.hash	sdk-core,tech-debt,sweep-2026-12
+478	open	JDK transport: default-mode by lazy initializes the body-writer executor under a monitor	bug,sdk-core,severity: low
+527	open	Pipeline redesign P1: Call, Chain, RequestOptions, AttributeKey and Sender	enhancement,sdk-core,design,pipeline-redesign
+512	open	detekt: forbid synchronized, @Synchronized and default-mode lazy in main sources	build
+253	open	'Immutable' models expose their internal mutable collections (MediaType.parameters constants are mutable from Java)	bug,sdk-core,severity: medium,sweep-2026-12
+516	open	AuthChallengeParser and MediaType: round-trip test over every spelling RFC 9110 and RFC 7235 allow	sdk-core,tests
+473	open	Decision: how the SDK depends on SLF4J (declared dependency vs no-op fallback)	Spike,design,sweep-2026-12
+216	open	Add a proactive client-side rate-limiter pipeline step (token bucket)	enhancement,sdk-core
+381	closed	Sync retry loop: replace runCatching/Result with try/catch and fix the wrong 'Errors are not caught' KDoc	sdk-core,tech-debt,sweep-2026-12
+443	open	Make the pipeline chain immutable and re-callable; delete PipelineNext.copy()	enhancement,sdk-core,design,sweep-2026-12
+496	open	Spec: fix the §18 SEAM-17 pointer, the requirement-format legend, and Appendix B's stated scope	documentation
+225	open	Add a runnable recovery-chain dispatch example and selection guidance for the two pipeline layers	documentation,sdk-core
+219	open	Strip the internal cross-origin redirect marker at the terminal dispatch boundary so it never reaches the wire	bug,sdk-core
+466	open	Operations: Serde-encoded body at assembly, path params that keep /, and per-operation metadata	enhancement,sdk-core,design,sweep-2026-12
+479	open	sdk-core: remove the remaining internal short-code markers from comments	sdk-core,tech-debt
+465	open	SSE: one response-owning typed EventStream with map, and a mapper that sees the whole event	enhancement,sdk-core,design,sweep-2026-12
+469	open	Add an internal-API tier and do the pre-1.0 API cleanups ($DefaultImpls, data classes, dual constructors, builder names)	enhancement,design,sweep-2026-12
+410	closed	RetryRecovery.awaitDelay rebuilds Futures.delay	sdk-core,tech-debt,sweep-2026-12
+159	open	Reconsider transport-config surface: delegate pass-through settings to the underlying client	sdk-core,tech-debt
+501	open	Spec: TRANSPORT-18 tests a SHOULD as required and ties the length-mismatch type to the copy bound	documentation,sdk-core,design
+41	open	Add a per-phase Timeout value type (connect/read/write/request)	enhancement,sdk-core
+403	closed	RetryRecovery: remove the dead fitsInDeadline check and single-use helper types	sdk-core,tech-debt,sweep-2026-12
+232	open	SLF4J 2.x is required at runtime but never declared (NoClassDefFoundError without it, NoSuchMethodError on 1.7)	bug,sdk-core,severity: high,sweep-2026-12
+389	closed	Small http-pipeline cleanups (dead close, a Java 9 KDoc reference, one-line helpers, never-null simpleName fallbacks)	sdk-core,tech-debt,sweep-2026-12
+220	open	Gate the async 401 re-challenge replay on body replayability and stop closing the caller-owned 401	bug,sdk-core
+221	open	Bound response-body reads on the JDK transport under the single per-call timeout	bug
+411	closed	The recovery chains unwrap and re-wrap outcomes by hand	sdk-core,tech-debt,sweep-2026-12
+218	open	Add an opt-in AsyncRedirectStep for sync/async redirect parity	enhancement,sdk-core
+212	open	Add transport-agnostic response decompression and Accept-Encoding negotiation	bug,enhancement,sdk-core
+31	closed	Add an async retry step at the RETRY stage	enhancement,sdk-core
+213	open	Add sdk-instrumentation-otel: wire the observability seams to an OpenTelemetry backend	enhancement
+42	closed	Ship an opt-in server-driven retry predicate (X-Should-Retry)	enhancement,sdk-core
+43	closed	Parse fractional Retry-After values	enhancement,sdk-core
+214	open	Add an OAuth2 BearerTokenProvider adapter module (client-credentials and refresh-token grants)	enhancement
+38	closed	Reconcile divergent retry defaults and backoff formulas	sdk-core,tech-debt
+44	closed	Optional per-attempt retry-count request header	enhancement,sdk-core
+172	closed	pipeline + retry: collapse duplicated helpers across the recovery-aware primitives	sdk-core,tech-debt
+113	closed	JDK transport fully buffers non-replayable streaming request bodies in memory	bug,sdk-core
+169	closed	http/pipeline/steps: dedupe retry/auth step helpers and small cleanups	sdk-core,tech-debt
+176	closed	http/sse: shared optional-space strip, stdlib retry parsing, leaner ByteArrayBuilder.grow	sdk-core,tech-debt
+17	closed	Body-less non-idempotent requests (e.g. bare POST) are no longer retried — document and test	documentation
+33	closed	Evict a bearer token on a 401 challenge instead of waiting for the expiry margin	enhancement,sdk-core
+21	closed	OkHttp transport rejects body-less POST/PUT/PATCH with IllegalArgumentException	bug,sdk-core
+117	closed	Transports mishandle a request body set on a body-forbidden method (GET/HEAD)	bug,sdk-core
+114	closed	Header names bypass CR/LF validation while header values are validated	bug,sdk-core
+171	closed	http/pipeline: drop redundant call-state httpClient and de-duplicate reload()/toBlocking()	sdk-core,tech-debt
+110	closed	ResponseRecoveryStep close-ownership for the Success→Failure transform path is undocumented	documentation,sdk-core
+177	closed	pagination: redundant Paginator iterator state, query-param parsing, and dead Link-header guards	sdk-core,tech-debt
+175	closed	http/response: memoize with kotlin.Result, fix ResponseBody KDoc, dedupe HttpException constructors	sdk-core,tech-debt

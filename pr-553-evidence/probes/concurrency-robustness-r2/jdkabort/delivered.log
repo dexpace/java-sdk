@@ -1,0 +1,8 @@
+java.version=11.0.33.1
+  cancel(true) on the completed future returned false
+  mode future.cancel(true): read returned 98 after 4989 ms
+  mode body.close(): IOException: closed after 306 ms
+java.version=21.0.13.1
+  cancel(true) on the completed future returned false
+  mode future.cancel(true): read returned 98 after 4990 ms
+  mode body.close(): IOException: closed after 304 ms

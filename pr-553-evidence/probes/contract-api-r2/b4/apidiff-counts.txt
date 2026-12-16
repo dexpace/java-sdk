@@ -1,0 +1,9 @@
+sdk-async-coroutines/api/sdk-async-coroutines.api 0 removed 0 added
+sdk-async-netty/api/sdk-async-netty.api 0 removed 0 added
+sdk-async-reactor/api/sdk-async-reactor.api 0 removed 0 added
+sdk-async-virtualthreads/api/sdk-async-virtualthreads.api 0 removed 0 added
+sdk-core/api/sdk-core.api 106 removed 0 added
+sdk-io-okio3/api/sdk-io-okio3.api 1 removed 0 added
+sdk-serde-jackson/api/sdk-serde-jackson.api 0 removed 0 added
+sdk-transport-jdkhttp/api/sdk-transport-jdkhttp.api 0 removed 0 added
+sdk-transport-okhttp/api/sdk-transport-okhttp.api 0 removed 0 added

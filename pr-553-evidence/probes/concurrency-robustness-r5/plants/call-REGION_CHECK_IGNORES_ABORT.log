@@ -1,0 +1,70 @@
+Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Djavax.net.ssl.trustStoreType=JKS -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=40013 -Dhttp.nonProxyHosts=localhost|127.0.0.1|::1|127.*|0.*|::|169.254.*|api.anthropic.com|api-staging.anthropic.com|api-pr-preview.anthropic.com|mcp-proxy.anthropic.com|mcp-proxy-staging.anthropic.com|registry.npmjs.org|jsr.io|npm.jsr.io|pypi.org|files.pythonhosted.org|index.crates.io|proxy.golang.org|host.docker.internal|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|192.168.*|100.64.0.0/10|*.svc.cluster.local|*.svc.cluster.local -Djdk.http.auth.tunneling.disabledSchemes= -Djdk.http.auth.proxying.disabledSchemes=
+Picked up _JAVA_OPTIONS: -XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_base64_encodeBlock,_base64_decodeBlock
+leaf completes=true jdk16=false deadline+scheduler=false hookAfterStage=false      2594 states  ok
+leaf completes=true jdk16=false deadline+scheduler=false hookAfterStage=true      2669 states  ok
+leaf completes=true jdk16=false deadline+scheduler=true hookAfterStage=false     60510 states  ok
+leaf completes=true jdk16=false deadline+scheduler=true hookAfterStage=true     60585 states  ok
+leaf completes=true jdk16=true deadline+scheduler=false hookAfterStage=false      2039 states  ok
+leaf completes=true jdk16=true deadline+scheduler=false hookAfterStage=true      2104 states  ok
+leaf completes=true jdk16=true deadline+scheduler=true hookAfterStage=false     43012 states  ok
+leaf completes=true jdk16=true deadline+scheduler=true hookAfterStage=true     43077 states  ok
+leaf completes=false jdk16=false deadline+scheduler=false hookAfterStage=false       369 states  ok
+leaf completes=false jdk16=false deadline+scheduler=false hookAfterStage=true       368 states  ok
+leaf completes=false jdk16=false deadline+scheduler=true hookAfterStage=false      6315 states  ok
+leaf completes=false jdk16=false deadline+scheduler=true hookAfterStage=true      6314 states  ok
+leaf completes=false jdk16=true deadline+scheduler=false hookAfterStage=false       500 states  ok
+leaf completes=false jdk16=true deadline+scheduler=false hookAfterStage=true       499 states  ok
+leaf completes=false jdk16=true deadline+scheduler=true hookAfterStage=false      9790 states  ok
+leaf completes=false jdk16=true deadline+scheduler=true hookAfterStage=true      9789 states  ok
+leaf deadline, no canceller                                         2186 states  ok
+leaf obtrude                                                        2624 states  ok
+leaf scheduler rejects the timer                                     152 states  ok
+leaf scheduler rejects, canceller                                   3430 states  ok
+leaf executor rejects resumptions                                   3875 states  ok
+leaf executor rejects, no canceller                                  168 states  ok
+leaf executor rejects, deadline                                    88779 states  ok
+sync caller interrupt                                                506 states  ok
+sync caller interrupt + deadline                                    1442 states  ok
+sync parent cancel + deadline                                       9733 states  ok
+sync parent cancel, stage never completes                            439 states  ok
+region OkHttp execute                                                620 states  ok
+region OkHttp execute + foreign interrupt                           1797 states  ok
+region JDK get()                                                     867 states  ok
+region JDK get() + foreign interrupt                                3158 states  ok
+region OkHttp, self-detected call deadline                            74 states  ok
+region OkHttp, self-detected call deadline + cancel                 1954 states  ok
+hooks two attempts                                                  2882 states  ok
+hooks two attempts, late attempt-1 response                        15464 states  ok
+region OkHttp + a second thread in a region                         5388 states  ok
+region JDK get() + a second thread + foreign interrupt             27058 states  ok
+delay backoff                                                       1769 states  ok
+delay backoff, scheduler rejects                                      29 states  ok
+delay backoff, scheduler rejects, canceller                          430 states  ok
+forks and side calls                                                3547 states  ok
+sync region OkHttp execute, caller interrupt, remapping hook          61 states  ok
+sync region OkHttp execute, caller interrupt + parent cancel        2342 states  ok
+sync region OkHttp execute, parent cancel, remapping hook            655 states  ok
+sync region JDK get(), caller interrupt, remapping hook              120 states  ok
+sync region JDK get(), caller interrupt + parent cancel             4063 states  ok
+sync region JDK get(), parent cancel, remapping hook                 923 states  ok
+nested proceed async, scheduler deadline, stage never completes       883 states  DEADLINE_NAMED
+    DEADLINE_NAMED: a call aborted only by its call deadline ends with the cancellation error
+      trace: engine:ExecLoop@0 > engine:InterceptorEngine@0 > engine:InterceptorEngine@2 > engine:NestedDriver@0 > engine:DownEngine@0 > engine:DownEngine@1 > engine:DownEngine@2 > engine:Register@0 > engine:DownEngine@3 > engine:DownEngine@4 > engine:DownEngine@5 > scheduler:SchedLoop@0 > scheduler:TimerRun@0 > scheduler:TimerRun@1 > scheduler:Cancel@0 > scheduler:Cancel@1 > scheduler:Cancel@2 > scheduler:Cancel@3 > scheduler:Cancel@4 > scheduler:Cancel@3 > scheduler:Cancel@5 > scheduler:Cancel@6 > scheduler:Cancel@7 > scheduler:Cancel@8 > scheduler:Cancel@8 > scheduler:Cancel@9 > scheduler:Win@0 > scheduler:Win@1 > scheduler:Win@4 > scheduler:Handoff@0 > scheduler:Win@5 > scheduler:Cancel@12 > scheduler:TimerRun@2 > engine:DownEngine@6 > engine:DownEngine@8 > engine:DownEngine@10 > engine:DownEngine@11 > engine:NestedDriver@1 > engine:DownEngine@12 > engine:DownEngine@51 > engine:NestedDriver@1 > engine:NestedDriver@9 > engine:InterceptorEngine@3 > engine:InterceptorEngine@4 > engine:Cancel@0 > engine:Cancel@1 > engine:Cancel@2 > engine:Cancel@3 > engine:Cancel@5 > engine:Cancel@6 > engine:Cancel@7 > engine:Cancel@8 > engine:Cancel@9 > engine:Win@0 > engine:Cancel@12 > engine:InterceptorEngine@5 > engine:InterceptorEngine@6 > engine:InterceptorEngine@7 > engine:InterceptorEngine@110 > engine:InterceptorEngine@111 > engine:InterceptorEngine@113 > engine:InterceptorEngine@114 > engine:ExecLoop@1
+nested proceed async, scheduler deadline, stage completes           9630 states  DEADLINE_NAMED
+    DEADLINE_NAMED: a call aborted only by its call deadline ends with the cancellation error
+      trace: engine:ExecLoop@0 > engine:InterceptorEngine@0 > engine:InterceptorEngine@2 > engine:NestedDriver@0 > engine:DownEngine@0 > engine:DownEngine@1 > engine:DownEngine@2 > engine:Register@0 > engine:DownEngine@3 > transport:Completer@0 > transport:Completer@1 > engine:DownEngine@4 > engine:DownEngine@5 > scheduler:SchedLoop@0 > scheduler:TimerRun@0 > scheduler:TimerRun@1 > scheduler:Cancel@0 > scheduler:Cancel@1 > scheduler:Cancel@2 > scheduler:Cancel@3 > scheduler:Cancel@4 > scheduler:Cancel@3 > scheduler:Cancel@5 > scheduler:Cancel@6 > scheduler:Cancel@7 > scheduler:Cancel@8 > scheduler:Cancel@8 > scheduler:Cancel@9 > scheduler:Win@0 > scheduler:Win@1 > scheduler:Win@4 > scheduler:Handoff@0 > scheduler:Win@5 > scheduler:Cancel@12 > scheduler:TimerRun@2 > engine:DownEngine@6 > engine:DownEngine@8 > engine:Win@0 > engine:DownEngine@10 > engine:DownEngine@11 > engine:NestedDriver@1 > engine:DownEngine@12 > engine:DownEngine@51 > engine:NestedDriver@1 > engine:NestedDriver@9 > engine:InterceptorEngine@3 > engine:InterceptorEngine@4 > engine:Cancel@0 > engine:Cancel@1 > engine:Cancel@2 > engine:Cancel@3 > engine:Cancel@5 > engine:Cancel@6 > engine:Cancel@7 > engine:Cancel@8 > engine:Cancel@9 > engine:Win@0 > engine:Cancel@12 > engine:InterceptorEngine@5 > engine:InterceptorEngine@6 > engine:InterceptorEngine@7 > engine:InterceptorEngine@110 > engine:InterceptorEngine@111 > engine:InterceptorEngine@113 > engine:InterceptorEngine@114 > engine:ExecLoop@1
+nested proceed async, scheduler deadline + cancel                 198874 states  DEADLINE_NAMED
+    DEADLINE_NAMED: a call aborted only by its call deadline ends with the cancellation error
+      trace: engine:ExecLoop@0 > engine:InterceptorEngine@0 > engine:InterceptorEngine@2 > engine:NestedDriver@0 > engine:DownEngine@0 > engine:DownEngine@1 > engine:DownEngine@2 > engine:Register@0 > engine:DownEngine@3 > transport:Completer@0 > transport:Completer@1 > engine:DownEngine@4 > engine:DownEngine@5 > scheduler:SchedLoop@0 > scheduler:TimerRun@0 > scheduler:TimerRun@1 > scheduler:Cancel@0 > scheduler:Cancel@1 > scheduler:Cancel@2 > scheduler:Cancel@3 > scheduler:Cancel@4 > scheduler:Cancel@3 > scheduler:Cancel@5 > scheduler:Cancel@6 > scheduler:Cancel@7 > scheduler:Cancel@8 > scheduler:Cancel@8 > scheduler:Cancel@9 > scheduler:Win@0 > scheduler:Win@1 > scheduler:Win@4 > scheduler:Handoff@0 > scheduler:Win@5 > scheduler:Cancel@12 > scheduler:TimerRun@2 > engine:DownEngine@6 > engine:DownEngine@8 > engine:Win@0 > engine:DownEngine@10 > engine:DownEngine@11 > engine:NestedDriver@1 > engine:DownEngine@12 > engine:DownEngine@51 > engine:NestedDriver@1 > engine:NestedDriver@9 > engine:InterceptorEngine@3 > engine:InterceptorEngine@4 > engine:Cancel@0 > engine:Cancel@1 > engine:Cancel@2 > engine:Cancel@3 > engine:Cancel@5 > engine:Cancel@6 > engine:Cancel@7 > engine:Cancel@8 > engine:Cancel@9 > engine:Win@0 > engine:Cancel@12 > engine:InterceptorEngine@5 > engine:InterceptorEngine@6 > engine:InterceptorEngine@7 > engine:InterceptorEngine@110 > engine:InterceptorEngine@111 > engine:InterceptorEngine@113 > canceller:Canceller@0 > engine:InterceptorEngine@114 > engine:ExecLoop@1
+nested proceed async, deadline without scheduler + cancel          13810 states  ok
+nested proceed async, scheduler deadline + foreign interrupt       35577 states  DEADLINE_NAMED
+    DEADLINE_NAMED: a call aborted only by its call deadline ends with the cancellation error
+      trace: engine:ExecLoop@0 > engine:InterceptorEngine@0 > engine:InterceptorEngine@2 > engine:NestedDriver@0 > engine:DownEngine@0 > engine:DownEngine@1 > engine:DownEngine@2 > engine:Register@0 > engine:DownEngine@3 > transport:Completer@0 > transport:Completer@1 > engine:DownEngine@4 > engine:DownEngine@5 > scheduler:SchedLoop@0 > scheduler:TimerRun@0 > scheduler:TimerRun@1 > scheduler:Cancel@0 > scheduler:Cancel@1 > scheduler:Cancel@2 > scheduler:Cancel@3 > scheduler:Cancel@4 > scheduler:Cancel@3 > scheduler:Cancel@5 > scheduler:Cancel@6 > scheduler:Cancel@7 > scheduler:Cancel@8 > scheduler:Cancel@8 > scheduler:Cancel@9 > scheduler:Win@0 > scheduler:Win@1 > scheduler:Win@4 > scheduler:Handoff@0 > scheduler:Win@5 > scheduler:Cancel@12 > scheduler:TimerRun@2 > engine:DownEngine@6 > engine:DownEngine@8 > engine:Win@0 > engine:DownEngine@10 > engine:DownEngine@11 > engine:NestedDriver@1 > engine:DownEngine@12 > engine:DownEngine@51 > engine:NestedDriver@1 > engine:NestedDriver@9 > engine:InterceptorEngine@3 > engine:InterceptorEngine@4 > engine:Cancel@0 > engine:Cancel@1 > engine:Cancel@2 > engine:Cancel@3 > engine:Cancel@5 > engine:Cancel@6 > engine:Cancel@7 > engine:Cancel@8 > engine:Cancel@9 > engine:Win@0 > engine:Cancel@12 > engine:InterceptorEngine@5 > engine:InterceptorEngine@6 > engine:InterceptorEngine@7 > engine:InterceptorEngine@110 > engine:InterceptorEngine@111 > engine:InterceptorEngine@113 > engine:InterceptorEngine@114 > engine:ExecLoop@1
+nested proceed sync, caller interrupt                                774 states  ok
+nested proceed sync, caller interrupt + deadline                    1867 states  ok
+nested proceed sync, deadline, stage never completes                  49 states  ok
+nested proceed sync, parent cancel + deadline                      14356 states  ok
+nested proceed sync, caller interrupt + parent cancel              17501 states  ok
+nested proceed async, cancel + foreign interrupt                   16839 states  ok
+interceptor's own wait, sync caller interrupt, remapping hook        795 states  ok
+variant FIXED plants [REGION_CHECK_IGNORES_ABORT]: 748024 states; rows failing: {DEADLINE_NAMED=4}

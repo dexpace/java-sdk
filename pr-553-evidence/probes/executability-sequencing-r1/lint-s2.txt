@@ -1,0 +1,4 @@
+.claude/skills/java-sdk-designing-code/references/deciding-once.md:87: sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Closeables.kt does not exist
+.claude/skills/java-sdk-designing-code/references/design-rules.md:286: sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Futures.kt does not exist
+.claude/skills/java-sdk-designing-code/references/design-rules.md:350: sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/ProxyOptions.kt does not exist
+skills_lint: 31 finding(s)
