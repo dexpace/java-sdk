@@ -22,8 +22,9 @@ public final class VtSpin {
         for (int r = 0; r < runs; r++) {
             AtomicLong n = new AtomicLong(); CountDownLatch end = new CountDownLatch(2 * waiters); long t0 = System.nanoTime();
             ReentrantLock other = new ReentrantLock(); // held briefly by a platform thread: a hook's lock, contended
-            Thread holder = new Thread(() -> { other.lock(); try { Thread.sleep(1); } catch (InterruptedException e) { } finally { other.unlock(); } });
-            holder.start(); while (!other.isLocked()) Thread.yield();
+            CountDownLatch held = new CountDownLatch(1); // (a first version polled other.isLocked() and could miss the 1 ms hold)
+            Thread holder = new Thread(() -> { other.lock(); held.countDown(); try { Thread.sleep(1); } catch (InterruptedException e) { } finally { other.unlock(); } });
+            holder.start(); held.await();
             for (int i = 0; i < waiters; i++) {
                 AtomicBoolean mailbox = new AtomicBoolean(); ReentrantLock table = new ReentrantLock();
                 AtomicBoolean waiting = new AtomicBoolean();
