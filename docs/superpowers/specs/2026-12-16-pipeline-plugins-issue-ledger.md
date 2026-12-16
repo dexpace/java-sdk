@@ -117,7 +117,7 @@ change and its evidence).
 | #529 | Pipeline redesign P1: transport SPI v2 (execute(request, call) + optional executeAsync) | done | **Closes** | SD-29–SD-34, SD-103–SD-105, §6.3 | `HttpTransportContract` (§10.3) on both transports, its JDK subclass also on JDK 21 | Shape: the SPI is `HttpTransport` (SD-103); OkHttp bounds time to headers with an `okio.AsyncTimeout`, not `call.timeout()` (§3 row 5) |
 | #530 | Pipeline redesign P1: plugin model, positions, hapi-style ordering, build() validation | done | **Closes** | SD-35–SD-39, §6.4 | `OrderResolverTest`, `BuildValidationTest`, `InstallScopeTest`, `DescribeTest`, `FailureHookTest` | Shape: static `Order.before/after` with `andBefore/andAfter` (§3 row 2); ties broken by entry position (SD-38) |
 | #531 | Pipeline redesign P1: runtime-owned slots and response-ownership rules | done | **Closes** | SD-24, SD-28, §6.5, §6.13 | §6.5's close-counting exit tests; §6.13's cap rows | — |
-| #532 | Pipeline redesign P1: trusted origins and the pre-send secret check | done | **Closes** | SD-40–SD-46, §6.6 | §10.5's security suite (its cells include #532's four Done-when cases); `OriginTest`, `SecretCheckTest` | Shape: the registry also holds query parameters and userinfo (SD-41); the approved design §5.1's "or plaintext URLs" is dropped (§3 row 8) |
+| #532 | Pipeline redesign P1: trusted origins and the pre-send secret check | done | **Closes** | SD-40–SD-46, §6.6 | §10.5's security suite (its cells include #532's four Done-when cases); `OriginTest`, `SecretCheckTest`, §10.5's URL corpus | Shape: the registry also holds query parameters and userinfo (SD-41); the approved design §5.1's "or plaintext URLs" is dropped (§3 row 8) |
 | #533 | Pipeline redesign P1: context propagation, waits, fork and side requests | done | **Closes** | SD-47–SD-53, §6.7 | `PropagationTest`, `WaitsTest`, `ForkTest`, `SidePipelineTest`, on blocking, executor and virtual-thread paths | Shape: a bound only the attempt deadline ends raises a retryable `NetworkException` (§3 row 30); side calls inherit the parent's trusted set (SD-52); `call.context.restore()` replaces the approved `run { }` (SD-47). SD-47 and SD-52's trust rule need maintainer confirmation; refused, `run { }` and a side request trusted as its own root, and #533 still closes |
 | #534 | Pipeline redesign P2: built-in Redirect plugin | done | **Closes** | SD-42, SD-46, SD-59, §6.8 | `RedirectTest`, which holds `RedirectStepTest`'s cases by disposition (§10.1) | — |
 | #535 | Pipeline redesign P2: built-in Retry plugin | done | **Closes** | SD-54, SD-55, §6.8 | `RetryTest`, `RetryAfterTest` | Shape: retry-safety is SD-55's rule, not the flat "or" of its scope (a PUT with a one-shot body gets one attempt); the math moves once (Appendix A.1 row 10) |
@@ -401,7 +401,7 @@ Classed by whether the new suites carry each scenario the issue lists.
 | #335 | Transport spec clauses with no real test (native cancel, explicit Content-Type, 503 Retry-After, concurrency, JDK 21 close) | partly done | **Referenced** | §10.3, SD-105 | Carried: TRANSPORT-7 at the wire, TRANSPORT-10, TRANSPORT-26, OkHttp's derived retry setting | TRANSPORT-8's OkHttp-internal cancel, the concurrency clauses, TRANSPORT-16 on JDK 21 (#242), TRANSPORT-18's writer-side failure and #274's 503 stay |
 | #484 | Instrumentation steps: no test asserts the redacted url.full or the forwarded query allow-list | done | **Closes** | SD-62, SD-70 | `LoggingTest` on both drivers asserts the exact redacted `url.full` on both events and a non-default `allowedQueryParamNames` reaching the `Location` header; #484's plant (log `request.url.toString()`) fails it | — |
 | #514 | auth: test every credential carrier through every path that re-aims a request | done | **Closes** | §10.5 | §10.5's security suite, whose carrier list is checked against the tree | — |
-| #515 | UrlRedactor: test with a secret in every URL component and spelling | done | **Closes** | SD-70 | `UrlRedactorTest`'s generated spellings, the sentinel in every slot (OBS-11…16), its schemes also covering an `http(s)` URL with no authority (`https:/u:S3CR3T@h/x`); `redactUrlValue("wss://u:S3CR3T@h/x")` keeps no secret. At `a204323`: it returns the secret, as for the no-authority spelling (M19) | The issue's scheme list gains the no-authority spelling (SD-70) |
+| #515 | UrlRedactor: test with a secret in every URL component and spelling | done | **Closes** | SD-70, §10.5 | §10.5's URL corpus (`UrlCorpusTest`): spellings generated from RFC 3986's authority grammar and every hostile class found, a secret token in every slot, no token any of OkHttp, `URI` and `URL` reads outside the path surviving `redact` or `redactUrlValue`, and the host kept (OBS-11…16); `redactUrlValue("wss://u:S3CR3T@h/x")` and an `http(s)` URL with no authority (`https:/u:S3CR3T@h/x`) among its rows. At `a204323`: both return the secret (M19) | Shape: the corpus is in `sdk-core` with OkHttp as a test-only dependency, its parser the oracle, where the issue asks for no new dependency; the no-authority spelling joins the scheme list (SD-70) |
 
 ### 13.7 Left open on a symbol or mechanism the pull request touches
 
@@ -485,7 +485,7 @@ Each is named in the PR body with the reason here, so a reader of the diff does 
 | #507 | build: fail when a published API dump holds a name Java cannot call | left open | **Referenced** | SD-101 | — | A build rule; SD-101's grep holds this pull request to it |
 | #508 | build: forbid ::addSuppressed callable references in main sources | left open | **Referenced** | SD-55 | — | A build rule; SD-55's suppressed-trail rule holds this pull request to it |
 | #512 | detekt: forbid synchronized, @Synchronized and default-mode lazy in main sources | left open | **Referenced** | SD-52, SD-104 | — | A build rule; the pull request adds no `synchronized` and no default-mode `lazy` |
-| #523 | CI: test the Java 8 modules on newer JDKs too | left open | **Referenced** | SD-78, §6.2, §10.3 | — | `testOnJdk21` runs only the engine tests, §6.7's four classes, the kit and the JDK contract tests; the rest of the suites stay its own |
+| #523 | CI: test the Java 8 modules on newer JDKs too | left open | **Referenced** | SD-78, §6.2, §10.3 | — | `testOnJdk21` runs only the engine tests, §6.7's four classes, §10.5's URL corpus, the kit and the JDK contract tests; the rest of the suites stay its own |
 
 ### 13.8 Unaffected
 
@@ -741,7 +741,7 @@ Closes #479
 Closes #484
 Closes #487 — deleted: `RetryRecovery`'s scheduler
 Closes #514
-Closes #515
+Closes #515 — a differential corpus with OkHttp as a test-only dependency of `sdk-core` (§10.5)
 Closes #525 — the gate is a task under `check`, run by every build (§3 row 17)
 Closes #527
 Closes #528

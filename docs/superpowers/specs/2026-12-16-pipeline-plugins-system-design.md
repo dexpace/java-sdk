@@ -107,7 +107,7 @@ They are treated in the classes below; the issue ledger holds the row for each (
 
 Test-gap issues (#331–#335, #484, #514, #515) are classed by whether the new suites carry their scenarios; #514's
 carrier × re-aiming-path table is the security suite of §10.5 and closes with it, and #515's generated spellings are
-`UrlRedactorTest`'s (SD-70) and close with it.
+§10.5's URL corpus (SD-70) and close with it.
 
 Unlisted open issues on a symbol or mechanism this pull request rewrites, moves or adds to, that stay open are the
 issue ledger's section 13.7, each with the reason a reader of the diff would want, which the PR body gives beside it.
@@ -216,7 +216,7 @@ base: 94.96 % (`./gradlew koverXmlReport`, LINE counter of the root report).
 | M12 | `sdk-shrink-test` exercises only `HttpClient.execute(request)`, serde and `Io.installProvider`: no pipeline, no async, no `ServiceLoader`. `:sdk-shrink-test:r8Run` could not run where this was checked (Google's Maven repository unreachable) | read; build log |
 | M13 | Host spellings: of every code point above U+007F, Kotlin `Char.equals(ignoreCase = true)` matches exactly U+0130, U+0131, U+017F and U+212A to an ASCII letter, and `lowercase()` maps only U+212A to ASCII (JDK 8u514, 11.0.33, 21.0.13). OkHttp 5.0.0 canonicalises `ſey`/`Key` (U+017F/U+212A) to the matching ASCII host, but `ıbm.example` (U+0131) and `İbm.example` (U+0130) to `xn--bm-gpa.example` and `xn--ibm-8dc.example`, other domains that `equals(ignoreCase = true)` calls `ibm.example`; `java.net.IDN.toASCII` maps `straße.example` to `strasse.example` where OkHttp gives `xn--strae-oqa.example`; `java.net.URI` parses no host from any of them (the JDK transport cannot send them). At `a204323`, `DefaultRedirectStep` + `KeyCredentialAuthStep` with an `X-Api-Key` credential followed a 302 from `https://ibm.example` to `https://ıbm.example` and stamped `X-Api-Key: secret` on it | §B.8 |
 | M14 | Allocation per call (B/op) with a fake transport returning a pre-built `Response`, escape analysis off, identical on JDK 11.0.33 and 21.0.13 but where noted. At `a204323`: bare 0, `HttpPipeline.of` 0, with a 30 s `timeout` 0, one `HttpStep` 48, redirect + retry 616 (JDK 11) / 624 (JDK 21), `toAsync(Runnable::run)` 112. Prototypes of the new sync path, one hook / redirect + retry: as §6.2 first described it (a frame per stage, a per-call `ReentrantLock` and region list, origin strings) 896 / 952; the same frames over the budgeted per-call state 416 / 472; as §6.2.3 budgets it 160 / 272. With escape analysis on: base 48 / 576 (JDK 11) and 48 / 552 (JDK 21); budgeted 48 / 272 (JDK 11) and 160 / 272 (JDK 21); a `Response` built per call measured 240 B (JDK 11) where M7's benchmark class measured 200 B | §B.11 |
-| M15 | Authorities two parsers split differently. `URL(URL("https://api.example/v1/items?page=1"), "https://evil.example\\@api.example/v1/items?page=2")` reads host `api.example`, userinfo `evil.example\` on JDK 8u514, 11.0.33 and 17.0.21 (21.0.13 throws `MalformedURLException: Illegal character found in user-info: '\'`), while OkHttp 5.0.0's `HttpUrl.get` of its `toExternalForm()` reads host `evil.example` and `URI` rejects it. At `a204323` on JDK 11.0.33, a `Paginator` over `KeyCredentialAuthStep` (`X-Api-Key`) and a BYO `OkHttpTransport`, page 1 on HTTPS server A linking `rel="next"` to `https://127.0.0.1:<B>\@localhost:<A>/p2`, whose `URL` host and port are A's: server B received the page request with `X-Api-Key: secret-key`; through the JDK transport the walk failed with `URISyntaxException`. A two-`@` authority (`https://bob@corp.example:S3CR3T@api.example/p`, resolved through `URI.resolve`): `URI.userInfo`, `URL.userInfo` null, `URL.host` empty, OkHttp's host `api.example` and password `S3CR3T` (JDK 8u514, 21.0.13). `URI.resolve` of `https:evil.example/p` gives a `URL` with an empty host and no authority, which OkHttp sends to `evil.example`, so two such URLs compare equal by (scheme, host, port). SD-40's rule as written, applied to 65 hostile spellings (backslashes, `%40`, one and two `@`, IPv6 literals with and without a zone id, upper-case schemes, explicit default ports, `http://host:443`, trailing dots, an empty port, sub-delimiters, non-ASCII letters and whitespace in the host, no authority) resolved against six trust roots: on JDK 8u514, 11.0.33, 17.0.21 and 21.0.13, every spelling it judged same-origin as a root reached that root's scheme, host and port through OkHttp and `java.net.URI`, or was refused by them; `a204323`'s `CrossOriginRedirectMarker` comparison judged five same-origin that OkHttp sends to `evil.example`, each a `\` spelling (none on 21.0.13). A prototype of §10.5's URL corpus (981 spellings over its seven roots, OkHttp 5.0.0, the same four JDKs), holding SD-40, SD-41 and SD-70 as written, failed no row; its plants failed: the authority scan dropped, 21 `\` rows of (a) on 8, 11 and 17 and none on 21; dropped and the host folded by `equals(ignoreCase = true)`, 4 more (U+0130, U+0131), or by `IDN.toASCII`, 1 more (`ß`); userinfo read from `URL.userInfo`, 25 two-`@` rows of (b), and in the redactor 21 of (c); the sentinel on an empty `URL.host`, 25 two-`@` rows of (d); either fold with the scan kept, and any number of `@` accepted, none, since the scan refuses every non-ASCII authority and `URL` reads an empty host for one with two `@` on all four JDKs | §B.13 |
+| M15 | Authorities two parsers split differently. `URL(URL("https://api.example/v1/items?page=1"), "https://evil.example\\@api.example/v1/items?page=2")` reads host `api.example`, userinfo `evil.example\` on JDK 8u514, 11.0.33 and 17.0.21 (21.0.13 throws `MalformedURLException: Illegal character found in user-info: '\'`), while OkHttp 5.0.0's `HttpUrl.get` of its `toExternalForm()` reads host `evil.example` and `URI` rejects it. At `a204323` on JDK 11.0.33, a `Paginator` over `KeyCredentialAuthStep` (`X-Api-Key`) and a BYO `OkHttpTransport`, page 1 on HTTPS server A linking `rel="next"` to `https://127.0.0.1:<B>\@localhost:<A>/p2`, whose `URL` host and port are A's: server B received the page request with `X-Api-Key: secret-key`; through the JDK transport the walk failed with `URISyntaxException`. A two-`@` authority (`https://bob@corp.example:S3CR3T@api.example/p`, resolved through `URI.resolve`): `URI.userInfo`, `URL.userInfo` null, `URL.host` empty, OkHttp's host `api.example` and password `S3CR3T` (JDK 8u514, 21.0.13). `URI.resolve` of `https:evil.example/p` gives a `URL` with an empty host and no authority, which OkHttp sends to `evil.example`, so two such URLs compare equal by (scheme, host, port). SD-40's rule as written, applied to 65 hostile spellings (backslashes, `%40`, one and two `@`, IPv6 literals with and without a zone id, upper-case schemes, explicit default ports, `http://host:443`, trailing dots, an empty port, sub-delimiters, non-ASCII letters and whitespace in the host, no authority) resolved against six trust roots: on JDK 8u514, 11.0.33, 17.0.21 and 21.0.13, every spelling it judged same-origin as a root reached that root's scheme, host and port through OkHttp and `java.net.URI`, or was refused by them; `a204323`'s `CrossOriginRedirectMarker` comparison judged five same-origin that OkHttp sends to `evil.example`, each a `\` spelling (none on 21.0.13). A prototype of §10.5's URL corpus (981 spellings over its seven roots, OkHttp 5.0.0, the same four JDKs), holding SD-40, SD-41 and SD-70 as written, failed no row; its plants failed: the authority scan dropped, 21 `\` rows of (a) on 8, 11 and 17 and none on 21; dropped and the host folded by `equals(ignoreCase = true)`, 4 more (U+0130, U+0131), or by `IDN.toASCII`, 1 more (`ß`); userinfo read from `URL.userInfo`, 25 two-`@` rows of (b), and in the redactor 21 of (c); the sentinel on an empty `URL.host`, 25 two-`@` rows of (d); a scheme-relative header value's authority masked as written, 6 `///u:…` rows of (c), whose userinfo OkHttp reads once the value is resolved against the root; either fold with the scan kept, and any number of `@` accepted, none, since the scan refuses every non-ASCII authority and `URL` reads an empty host for one with two `@` on all four JDKs | §B.13 |
 | M16 | Exception messages quoting the request URL, at `a204323` on JDK 11.0.33 and 21.0.13: the JDK transport throws `URISyntaxException: Illegal character in query at index 30: https://localhost:1/search?q=a b&api_key=planted` for a URL `java.net.URL` accepts, and `IllegalArgumentException: unsupported URI https://ıbm.example/x?api_key=planted` (likewise for a two-`@` authority), whole query included; OkHttp's failures for the same inputs quote only a host (`Invalid URL host: "exa mple.com"`) or a port (`Invalid URL port: "99999"`) or name none | §B.14 |
 | M17 | OkHttp 5.0.0's `RetryAndFollowUpInterceptor.followUpRequest` hands every 407 on a route through an HTTP proxy to `proxyAuthenticator`, an origin's 407 inside an HTTPS tunnel included. At `a204323` on JDK 11.0.33, 17.0.21 and 21.0.13, `OkHttpTransport.builder().proxy(ProxyOptions(HTTP, …, "proxy-user", "proxy-password"))` through a `mockwebserver3` proxy whose origin answers 407 inside the TLS tunnel: the origin's second request carried `Proxy-Authorization: Basic` with the proxy credentials. An authenticator answering only a 407 to a `CONNECT` or on a route with `requiresTunnel()` false sent them on the `CONNECT` alone and returned the origin's 407. The JDK transport's `ProxyAuthenticator` put none on the origin's re-sent request: a JDK client asks its authenticator about that 407 as `RequestorType.PROXY` with the proxy's host and port, then re-sends once inside the tunnel without `Proxy-Authorization` and returns the re-sent request's 200, with the JDK's default `jdk.http.auth.tunneling.disabledSchemes` and with it cleared; a POST with a 13-byte one-shot `InputStream` body reached the origin twice, whole each time (11.0.33, 17.0.21, 21.0.13). A caller-set `Proxy-Authorization` on the request, no proxy credentials configured: OkHttp (managed and BYO) sent it on the in-tunnel request and not on the `CONNECT`; the JDK client (managed and BYO) sent it on the `CONNECT` with that property cleared and on neither under its default `Basic`. A caller-set `Proxy-Authorization: Bearer …` on each route (11.0.33 and 21.0.13, both settings): OkHttp, managed and BYO, sent it to the origin on a direct `http` and `https` request and inside the tunnel, and to a plain HTTP proxy; the JDK client, managed and BYO, sent it to no origin, and on the `CONNECT` and to the plain proxy; a BYO OkHttp client whose last network interceptor removes it unless the connection's route is an HTTP proxy without a tunnel sent it to no origin and still to the plain proxy | §B.15 |
 | M18 | A JDK client's `authenticator()`, JDK 11.0.33, 17.0.21 and 21.0.13: one answering every request, given a host's 401 with `WWW-Authenticate: Basic`, makes the client re-send to that host with `Authorization: Basic` and return the 200 (the SDK sees one exchange); one answering only `RequestorType.PROXY` makes the same 401 fail with `IOException: No credentials provided` (a `NetworkException` at `a204323`). On 17.0.21 and 21.0.13 a client with any authenticator, the managed `JdkHttpTransport.builder().proxy(…)` with proxy credentials included, sends no `Authorization` header although the request carries one (11.0.33 sends it). That managed builder, under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`, against an HTTPS-tunnelling proxy answering the `CONNECT` with 407 `Proxy-Authenticate: Basic`: no credentials sent, and the call failed with `NullPointerException: body(...) must not be null` at `ResponseAdapter.adapt(ResponseAdapter.kt:65)` (11.0.33, 17.0.21, 21.0.13; with the property cleared the `CONNECT` is re-sent with the credentials and the call succeeds). The same exception follows every `CONNECT` 407 the client does not answer, under either setting, the managed builder without credentials and a BYO client without an authenticator included (11.0.33, 21.0.13): `java.net.http` itself returns that 407 with `body()` null and `Proxy-Authenticate` kept, while OkHttp's managed builder, with or without credentials, fails it with `NetworkException: Failed to authenticate with proxy`; a plain HTTP proxy's 407 reaches both transports as a response with a body | §B.16 |
@@ -412,17 +412,17 @@ same run, `empty` ≤ `bare` + 1 B, each of `standard`, `transportDone` and `mon
 nothing" rules of approved design §10.2 (rules 1, 4 and 7) and SD-25's fast return exactly. Latency is not gated, and
 the gate's scores are not latencies: its flags (SD-8) slow the code. Approved design §15 accepts the margin with
 "latency within measurement noise against a fake transport", so the same benchmarks also run, outside `check`, from
-the module's JMH jar, which carries none of the gate's flags (`java -jar sdk-benchmarks-<version>-jmh.jar -wi 3 -w 1s
--i 3 -r 1s -f 1` on JDK 21, after `./gradlew :sdk-benchmarks:jmhJar`), at `a204323` and at S4's head, and SD-3 posts
-both runs' scores, with JMH's error intervals, on #526. The 160 B margin is
-the "handful of extra small objects" the maintainer accepted (approved design §15): four continuation frames cost
-152–168 B where escape analysis does not remove them (M8). §6.2.3 budgets how it is spent; under the gate's flags a
-prototype of that budget, with every `Call` field §5.2 names and the transport's `onAbort` hook, adds 128 B to
-`oneHook` (48 → 176 B) and 88 B to `async` (112 → 200 B) and saves 392 B on `redirectRetry` (680 → 288 B), where the
-engine as §6.2 first described it (a frame per stage, a per-call lock, registry and origin strings) adds 848 B and
-272 B (M14, M20, M22). **Needs maintainer confirmation** of the value. *Rejected:* an object-count margin (JMH's GC
-profiler reports bytes); a percentage margin (scales with today's waste, not with the engine's cost). *Evidence:* M7,
-M8, M14, M20, M22.
+the module's JMH jar, which carries none of the gate's flags
+(`java -jar sdk-benchmarks-<version>-jmh.jar -wi 3 -w 1s -i 3 -r 1s -f 1` on JDK 21, after
+`./gradlew :sdk-benchmarks:jmhJar`), at `a204323` and at S4's head, and SD-3 posts both runs' scores, with JMH's error
+intervals, on #526. The 160 B margin is the "handful of extra small objects" the maintainer accepted (approved design
+§15): four continuation frames cost 152–168 B where escape analysis does not remove them (M8). §6.2.3 budgets how it is
+spent; under the gate's flags a prototype of that budget, with every `Call` field §5.2 names and the transport's
+`onAbort` hook, adds 128 B to `oneHook` (48 → 176 B) and 88 B to `async` (112 → 200 B) and saves 392 B on
+`redirectRetry` (680 → 288 B), where the engine as §6.2 first described it (a frame per stage, a per-call lock, registry
+and origin strings) adds 848 B and 272 B (M14, M20, M22). **Needs maintainer confirmation** of the value. *Rejected:* an
+object-count margin (JMH's GC profiler reports bytes); a percentage margin (scales with today's waste, not with the
+engine's cost). *Evidence:* M7, M8, M14, M20, M22.
 
 **SD-7 — The gate is a task under `check`, in the one CI job.** `sdk-benchmarks` is unpublished: in
 `apiValidation.ignoredProjects`, outside the root Kover aggregate, without `dexpace.published-module`; its JMH plugin is
@@ -1070,7 +1070,9 @@ no trailing-dot removal, no IPv6 or IPv4 canonicalisation. A URL with no authori
 (`URL.authority`) holds a character outside RFC 3986 §3.2's authority characters (ASCII letters, digits,
 `-._~%!$&'()*+,;=:[]@`) or more than one `@`, has no origin and no set trusts it, as a trust root included:
 `java.net.URL` and a transport's parser split such an authority differently, so the host the check would read is not
-the one the transport connects to (M15). Two spellings of one
+the one the transport connects to (M15). `URL` reads an empty host for an authority with two `@` on every JDK
+measured, so the empty-host test decides that case and no `@` count is written, and the scan refuses every non-ASCII
+authority, so the fold below meets only ASCII (M15). Two spellings of one
 server are therefore distinct origins, so a mismatch can only strip a credential, never trust a host. Deciding inputs:
 trusted `https://ibm.example`, a hop to `https://ıbm.example` (U+0131) → untrusted. Folding with
 `equals(ignoreCase = true)`, as `CrossOriginRedirectMarker` does at `a204323`, judges that hop same-origin, and OkHttp
@@ -1122,8 +1124,9 @@ rest of the query kept byte-exact (REDIR-13); and the URL's userinfo, read as ev
 its last `@`, as OkHttp reads a URL that has an authority (`URL.userInfo` and `URI.userInfo` are null when the
 authority holds two `@`, so a check keyed to them keeps the password of
 `https://bob@corp.example:secret@api.example`, M15): one internal function, which SD-44's paginator, Redirect's
-REDIR-12 strip and `UrlRedactor` (SD-70) also call. An `http` or `https` URL with no authority or an empty host keeps
-what OkHttp reads as userinfo in what `URL` calls its path (`https:/u:secret@h/p` reaches host `h` with user `u`,
+REDIR-12 strip and `UrlRedactor` (SD-70) also call. An `http` or `https` URL with no authority (`URL.authority` null
+or empty; a two-`@` authority, whose `URL.host` is empty, is not one) keeps what OkHttp reads as userinfo in what `URL`
+calls its path (`https:/u:secret@h/p` reaches host `h` with user `u`,
 M19); neither reference transport puts it on the wire (OkHttp sends no URL userinfo, and the JDK transport refuses the
 URL, SD-29), so the check leaves it, and `UrlRedactor` returns OBS-15's sentinel for such a URL (SD-70). It raises
 `SecretStripped` (names only, redacted target origin) when it removed something, and passes the request on; a request
@@ -1187,8 +1190,8 @@ transports, stated where their authors read it. *Evidence:* §3 row 15.
 **SD-46 — Redirect and the secret check split credential hygiene.** Redirect keeps REDIR-7 (strips `Authorization` on
 every hop; Auth re-applies per hop) and REDIR-10 (same-origin keeps `Cookie`). REDIR-9's cross-origin stripping of
 `Cookie` and `Proxy-Authorization` moves to the secret check, so a `trustOrigin` host keeps them (a behaviour change
-listed under Breaking; on the wire `Proxy-Authorization` still reaches only a proxy, SD-31). *Evidence:* the spec contradiction XCUT-17 (seed origin vs trusted set) is resolved by judging
-against the trusted set.
+listed under Breaking; on the wire `Proxy-Authorization` still reaches only a proxy, SD-31). *Evidence:* the spec
+contradiction XCUT-17 (seed origin vs trusted set) is resolved by judging against the trusted set.
 
 ### 4.9 Context, waits, fork, side requests
 
@@ -1576,14 +1579,15 @@ subscribers and exported traces among them
 (`.claude/skills/java-sdk-reviewing-prs/references/robustness.md#new-route-open-bugs`): userinfo is SD-41's reading,
 so a second `@` no longer returns the URL verbatim, and the host and port written after the mask are the authority's
 text after its last `@`, since `URL.host` is empty there (#230, OBS-11, OBS-14); an `http` or `https` URL with no
-authority or an empty host, from whose path OkHttp reads userinfo and a host (SD-41), returns OBS-15's sentinel
-(OBS-11 amended to say both); an
-allow-listed value holding `;` is redacted whole (#313, OBS-12); and `redactUrlValue` masks the userinfo of a value
-whose authority `URL` cannot parse, an absolute one whose scheme it does not know (`wss://u:secret@h/x`) or a
-scheme-relative one (`//u:secret@h/x`, #230's second path), OBS-16. At `a204323` each returns its secret (M19). #230
-and #313 close with this PR, and #515's generated spellings, with a scheme-relative value and an `http` or `https` URL
-with no authority among its schemes, become `UrlRedactorTest`'s proof (the sentinel in every slot, OBS-11…16), closing
-it; a bare `?token` or `#token` stays verbatim, as OBS-12 and OBS-13 require. Payload fields:
+authority (SD-41's reading), from whose path OkHttp reads userinfo and a host, returns OBS-15's sentinel (OBS-11
+amended to say both); an
+allow-listed value holding `;` is redacted whole (#313, OBS-12); and `redactUrlValue` redacts a scheme-relative value
+(`//u:secret@h/x`, #230's second path) as the `https` URL it denotes, written back without the scheme, so OBS-11's
+sentinel also reaches `///u:secret@h/x`, whose empty authority hides userinfo that OkHttp reads once the value is
+resolved (M15), and masks the userinfo of a value with an authority whose scheme `URL` does not know
+(`wss://u:secret@h/x`), OBS-16. At `a204323` each returns its secret (M19). #230 and #313 close with this PR, and
+#515 with §10.5's URL corpus, which holds `UrlRedactor` to what OkHttp, `URI` and `URL` read from each spelling; a bare
+`?token` or `#token` stays verbatim, as OBS-12 and OBS-13 require. Payload fields:
 
 | Event | Raised by, when | Payload fields |
 |---|---|---|
@@ -2525,11 +2529,12 @@ the SD-23 rule).
 
 **Tests.** Table-driven `EngineTest` over {sync, async on a direct executor, async on a pool, async on a virtual thread}
 × {blocking transport, async transport completing inline, async transport completing on its own thread} × {no slot, each
-slot}. The virtual-thread rows run only in `sdk-core`'s `testOnJdk21` task (filtered to the engine tests and §6.7's
-four classes; the rest of the suite on JDK 21 stays #523's) and are skipped on the JDK 8 `test` task. Time comes from a
-`FixedClock` coupled to the `ManualScheduler` (§10.1), so backoff and deadline rows wait for nothing real; the sync
-driver's timed park while awaiting a stage is real time, so the sync × async-transport deadline rows use the system
-clock with a 200 ms timeout and assert the outcome and a lower bound only. On that grid, by input class:
+slot}. The virtual-thread rows run only in `sdk-core`'s `testOnJdk21` task (filtered to the engine tests, §6.7's
+four classes and §10.5's `UrlCorpusTest`; the rest of the suite on JDK 21 stays #523's) and are skipped on the JDK 8
+`test` task. Time comes from a `FixedClock` coupled to the `ManualScheduler` (§10.1), so backoff and deadline rows wait
+for nothing real; the sync driver's timed park while awaiting a stage is real time, so the sync × async-transport
+deadline rows use the system clock with a 200 ms timeout and assert the outcome and a lower bound only. On that grid,
+by input class:
 
 - **normal:** each slot's ordinary path; SD-20's `attempt`/`hop` deciding input (503 → retry → 302 → 200 seen as
   (0, 1), (0, 2), (1, 1));
@@ -2580,10 +2585,9 @@ so 1,000 races per run would catch them in only 26 % to 34 % and 9 % to 24 % of 
 them in a run with odds below e^-30 and e^-9 (1 in 8,000). So each 100,000-race row runs once per test task, not 10
 times: a model of these races (§B.12) took about 9 s per 100,000 on JDK 21, and ten runs of three such rows in
 `sdk-core`'s `test` and `testOnJdk21`, which run one after the other, would take some 9 minutes of the CI step's 10; a
-worker of a test
-executor that never clears interrupts, its flag set before the task, running a blocking interceptor that waits on a
-volatile field rather than an interruptible call, while another thread cancels the future: the worker's flag is still
-set after the task (SD-27's "delivered"); `complete`, `obtrudeException` and a late deadline timer on a
+worker of a test executor that never clears interrupts, its flag set before the task, running a blocking interceptor
+that waits on a volatile field rather than an interruptible call, while another thread cancels the future: the worker's
+flag is still set after the task (SD-27's "delivered"); `complete`, `obtrudeException` and a late deadline timer on a
 delivered future fire no `onAbort` and leave the body readable (OkHttp, through `HttpTransportContract`); a nested
 call's sync park cancelled through its parent leaves the parking thread's flag clear; a sync caller interrupted while
 parked inside a CALL interceptor's `proceed` ends with `InterruptedIOException` and its flag still set (SD-27); a sync
@@ -2796,20 +2800,15 @@ everything). On a side call's first hop it throws as SD-52 (1) says.
 
 **Resolves.** #228 (critical), #219 (moot), #244, #268.
 
-**Tests.** §10.5's security suite; `OriginTest` (SD-40: case of scheme and host, an explicit default port, another
-port, a `[::1]` literal, userinfo, a malformed URL treated as untrusted; the M13 lookalikes against an ASCII trusted
-host, `ıbm`, `İbm`, U+212A `Key`, `straße` against `strasse`, and a trailing dot, each untrusted while `IBM.EXAMPLE`
-and `:443` are trusted; M15's `https://evil.example\@ibm.example/`, `https://a@b@ibm.example/` and
-`https:evil.example/p` (no authority; also against a trust root with none), each untrusted, and
-each of RFC 3986's userinfo characters (§3.2.1) accepted in a userinfo while one outside its authority characters
-(`\`, a space, `"`, U+00E9) is not; M15's other hostile spellings, each judged as M15 measured the rule: an empty
-port (`host:`) and `:0443` trusted, `http://host:443` against `https://host` and `https://host:80` untrusted, `%40`
-in a userinfo trusted and in a host untrusted, an IPv6 literal with a zone id untrusted against another zone
-(`%25eth0`, `%25eth1`);
-`trustOrigin` with a path, a query, a non-`http(s)` scheme, a relative URL, a `*` host and a `\` authority, each
-rejected or reduced as SD-40 says); `SecretCheckTest` (SD-41's deciding input; every value of a repeated secret header;
-a header name in another case; userinfo, with one `@` and with two, removed whole; an authenticator re-aiming the URL
-is judged at its output's origin; `SecretStripped` raised only when something was removed).
+**Tests.** §10.5's security suite and its URL corpus (`UrlCorpusTest`, which holds the hostile spellings, M13's
+lookalikes and M15's among them, against OkHttp's and `java.net.URI`'s readings); `OriginTest` (SD-40's own inputs:
+case of scheme and host and an explicit default port, trusted (`IBM.EXAMPLE`, `:443`); another port; a `[::1]`
+literal; userinfo; `ıbm` against `ibm`, untrusted; a malformed URL and `https:evil.example/p` (no authority, also as a
+trust root), untrusted; `trustOrigin` with a path, a query, a non-`http(s)` scheme, a relative URL, a `*` host and a
+`\` authority, each rejected or reduced as SD-40 says); `SecretCheckTest` (SD-41's deciding input; every value of a
+repeated secret header; a header name in another case; userinfo, with one `@` and with two, removed whole; an
+authenticator re-aiming the URL is judged at its output's origin; `SecretStripped` raised only when something was
+removed).
 
 ### 6.7 Context propagation, waits, fork, side requests
 
@@ -3666,7 +3665,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | A caller-set `Proxy-Authorization` through OkHttp, managed or BYO | sent to the origin on a direct request and inside a tunnel (M17) | sent only to a plain HTTP proxy, as the JDK transport sends it (SD-31) |
 | A proxy's `CONNECT` 407 that the JDK client does not answer | `NullPointerException` (M18) | the 407 returned as a response with an empty body (SD-31) |
 | JDK transport, a URL `java.net.URI` rejects or reads with no host | checked `URISyntaxException` or `IllegalArgumentException` quoting the whole URL (M16) | `IllegalArgumentException` naming the reason and the redacted URL, no cause (SD-29) |
-| A logged or emitted `http(s)` URL with no authority or an empty host (`https:/u:secret@h/p`), and a scheme-relative header value with userinfo (`//u:secret@h/x`) | verbatim, the secret included (M19) | OBS-15's sentinel `[malformed url]`; the userinfo masked (SD-70) |
+| A logged or emitted `http(s)` URL with no authority (`https:/u:secret@h/p`), and a scheme-relative header value with userinfo (`//u:secret@h/x`) | verbatim, the secret included (M19) | OBS-15's sentinel `[malformed url]`; the userinfo masked (SD-70) |
 | Async auth challenge replay | replayed a one-shot body (#220) | declined; 401 returned |
 | A 303 followed by a custom `shouldRedirect` with `follow303` false | re-sent with the original method and body (#246) | re-issued as a body-less GET |
 | A 401 from an untrusted redirect target | the challenge hook ran (#244) | returned unchanged; no authenticator sees it |
@@ -4015,8 +4014,8 @@ others restate their issue's scenario and are run in the build.
 | #235 | `AsyncHttpPipelineBuilder(okHttp).throwOnHttpError()`, `cancel(true)`: the OkHttp call completes and its response is never closed (probed with `mockwebserver3`: after the cancel the call ran to completion and its connection stayed in use, the pool holding 1 connection and 0 idle, where closing the response instead leaves 1 and 1; over a fake transport the cancel never reached the transport's future and the late response was closed 0 times) | `EngineTest` cancel rows with ThrowOnHttpError, Auth and Logging installed: the server's write fails (§10.3's wire observation), the late response is closed, the span ended |
 | #247 | `DefaultAsyncRetryStep`, 429 `Retry-After: 86400`, then cancel: the scheduled task stays queued (probed with default options on a `ScheduledThreadPoolExecutor` at its default policy: after `cancel(true)` the queue still held the backoff task, live, with 86,399 s to run) | `RetryTest` async: cancel during backoff → `ManualScheduler` holds no task, its `ScheduledFuture` cancelled |
 | #324 | `toFlux()` subscribed twice reads one source from two subscribers; `request(n)` from `parallel()` reads on that thread | `ReactorTest`: second `toFlux()` subscriber gets `IllegalStateException`; `serverSentEvents(…)` twice makes two requests; reads observed on a `boundedElastic` thread |
-| #230 | `UrlRedactor.redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` returns its input, `S3CR3T` included, and so does `redactUrlValue("//u:S3CR3T@h.example/x")`, the issue's second path (M19) | `UrlRedactorTest`'s generated spellings (#515), scheme-relative values and `http(s)` URLs with no authority among them: no output holds the sentinel, and a two-`@` URL with a query keeps its host (OBS-14); `EventsTest` and `LoggingTest` rows with a two-`@` userinfo in every URL field and log line (SD-70) |
-| #313 | `UrlRedactor.redact(URL("https://h/p?api-version=1;sig=S3CR3T"))` keeps `S3CR3T` (M19) | the same generated test's `;`-joined pairs behind an allow-listed name |
+| #230 | `UrlRedactor.redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` returns its input, `S3CR3T` included, and so does `redactUrlValue("//u:S3CR3T@h.example/x")`, the issue's second path (M19) | §10.5's URL corpus (#515), scheme-relative values and `http(s)` URLs with no authority among its rows: no output holds a planted secret, and a two-`@` URL keeps its host (its (d), OBS-14); `EventsTest` and `LoggingTest` rows with a two-`@` userinfo in every URL field and log line (SD-70) |
+| #313 | `UrlRedactor.redact(URL("https://h/p?api-version=1;sig=S3CR3T"))` keeps `S3CR3T` (M19) | the URL corpus's `;` pair behind `api-version` |
 
 The other constraint issues of §1.3 each have a named test and reproduction in the issue ledger; the Proof cells it
 marks probed were run at `a204323` (§B.19), each failing as its cell says, and the rest restate their issue's scenario.
@@ -4045,13 +4044,13 @@ Each plant is made in a throwaway worktree, one per verdict, read in the failing
 | Paginator anchor | anchor = each page's own origin | §10.5 #268 row |
 | Paginator drops the built-in secret headers itself | rely on the anchor alone | §10.5 paginator-over-a-lambda-`Sender` row |
 | The paginator strips userinfo and judges origins through SD-40's and SD-41's functions | read the next page's userinfo from `URL.userInfo`; separately, compare its origin by `URL.host` | §10.5 paginator-over-a-lambda-`Sender` row: the two-`@` link's password reaches B (first plant); the `\` link's request carries `Authorization` (second) |
-| Origin compared with ASCII-only folding | compare hosts with `equals(ignoreCase = true)`; separately, through `IDN.toASCII` | §10.5 lookalike row; `OriginTest` `ıbm`/`İbm` rows (first plant) and `straße` row (second) |
-| No origin for an authority outside RFC 3986 | compare `URL.host` without the authority scan; separately, accept any number of `@` | §10.5 `\` row (the key reaches B); `OriginTest` `\` rows (first plant); `OriginTest`'s `https://a@b@ibm.example/` row and §10.5's two-`@` target, judged trusted (second) |
-| Userinfo is the authority up to its last `@` | read it from `URL.userInfo` | `SecretCheckTest` two-`@` row; `UrlRedactorTest` two-`@` spellings |
-| `UrlRedactor` returns OBS-15's sentinel for an `http(s)` URL with no authority or an empty host | rebuild it from `URL`'s parts, its path verbatim | `UrlRedactorTest` no-authority spellings (`https:/u:S3CR3T@h/x`); §10.3's no-authority URL row (the JDK transport's message) |
-| `redactUrlValue` masks a scheme-relative value's userinfo | mask only an absolute value's | `UrlRedactorTest` `//u:S3CR3T@h/x` spelling |
+| Lookalike hosts have no origin (SD-40) | drop the authority scan and fold hosts with `equals(ignoreCase = true)`; separately, drop it and fold through `IDN.toASCII` (with the scan kept, either fold is an equivalent mutant: the scan refuses every non-ASCII authority first, so the fold meets only ASCII, M15) | `UrlCorpusTest` (a): the U+0130 and U+0131 rows and §10.5's lookalike row (first plant), the `ß` row (second) |
+| No origin for an authority outside RFC 3986 | compare `URL.host` without the authority scan | `UrlCorpusTest` (a): the `\` rows on the JDK 8 `test` task (none in `testOnJdk21`, whose `URL` refuses them); §10.5 `\` row (the key reaches B). An authority with two `@` takes no plant: `URL` reads an empty host for it on every JDK measured, so the empty-host clause decides it (M15) |
+| Userinfo is the authority up to its last `@` | read it from `URL.userInfo`, in SD-41's function; separately, in `UrlRedactor` | `SecretCheckTest` two-`@` row and `UrlCorpusTest` (b) two-`@` rows (first plant); `UrlCorpusTest` (c) two-`@` rows (second) |
+| `UrlRedactor` returns OBS-15's sentinel for an `http(s)` URL with no authority, and only for one | rebuild it from `URL`'s parts, its path verbatim; separately, return the sentinel for an empty `URL.host` | `UrlCorpusTest` (c) no-authority rows and §10.3's no-authority URL row, the JDK transport's message (first plant); `UrlCorpusTest` (d) two-`@` rows (second) |
+| `redactUrlValue` reads a scheme-relative value as the `https` URL it denotes (OBS-16) | mask only an absolute value's userinfo; separately, mask a scheme-relative value's authority as written | `UrlCorpusTest` (c) scheme-relative rows (first plant); its `///u:…` rows (second) |
 | An event's URL-valued header passes `redactUrlValue` | copy allow-listed values verbatim | `EventsTest` `Location` row |
-| `UrlRedactor` redacts an allow-listed value holding `;` | split pairs on `&` alone | `UrlRedactorTest` `;` spellings |
+| `UrlRedactor` redacts an allow-listed value holding `;` | split pairs on `&` alone | `UrlCorpusTest` (c) `;` tokens |
 | Secret query names matched decoded and case-insensitively | match names exactly | `SecretCheckTest` SD-41 deciding input |
 | Logs and events compare secret query names as the check does (SD-41's one function) | in `UrlRedactor`, match registered names exactly while the allow-list keeps the shared comparison (a plant in the shared function changes both sides and proves nothing) | `LoggingTest` and `EventsTest` variant-spelling rows, which allow-list `api_key`: `API_KEY`'s and `api%5Fkey`'s values appear verbatim |
 | The check judges its own input's origin | judge Auth's input | §10.5 authenticator-rewrites-the-URL cells |
@@ -4252,7 +4251,7 @@ component tests above; these are the rest, each a row of the named test, run on 
 | Engine allocations exceed the margin (the budget's prototype leaves a one-hook call 32 B under it, M22) | §6.2.3's budget: frames only for stages with work on the way back, no per-call helper objects; fast paths 1 and 2; the gate measures the engine from S4 (SD-5) | `verifyAllocations` fails a scenario after the slice that ports it → the excess attributed by class with SD-9's exact count, then SD-9's state machine or a fix at the allocating site |
 | Gate disagrees between local JDKs and CI's | one launcher, escape analysis and C2's string-concatenation optimisation off, so neither JIT differences nor warm-up reach the count (M14, M20); recorded from CI if it differs | a CI measurement differs from the committed baseline by > 1 B on unmodified code → re-record from CI's printed values in S1 |
 | CI time grows past the step's 10-minute limit | one launcher; 1 × 200 ms of warm-up and 2 × 200 ms of measurement, which SD-8's flags make enough (M20); about 1 s per scenario against a 71–280 s `Build` step at base (§6.17) | the `build` step exceeds 8 min on two consecutive runs → `./gradlew build --profile` names the tasks that grew; the slowest is trimmed first (a real-clock wait in a contract row, §10.3), else the step's `timeout-minutes` is raised in a `ci:` commit; the gate's own run (about 14 s) is not the lever |
-| Interrupt delivered to a pooled thread after the call (ASYNC-4) | the handshake of SD-27 | the poisoning test fails in any of its 10 runs, deterministic or race variant (§6.2) |
+| Interrupt delivered to a pooled thread after the call (ASYNC-4) | the handshake of SD-27 | the poisoning test fails, in any of its deterministic variant's 10 runs or its race variant's 100,000 races (§6.2) |
 | New code under-tested while the aggregate passes (the floor admits new code at 55–65 % coverage, §10.7) | new code is tested by its own suites; the per-class review of §10.7 | a new or rewritten class with an uncovered line no reason names → a test for it, or the line deleted |
 | JDK 11 cannot abort an exchange | documented; late response closed | the contract's JDK 11 case fails (connection not released) |
 | R8 strips something the plugin SPI needs | the shrink test exercises a third-party plugin | `r8Run` fails in CI |
@@ -4765,10 +4764,12 @@ and 97,964 leaves stayed suspended; with it, none. (C) An `onAbort` registration
 list allocated on the first hook beside an aborted flag left the hook unrun 42, 39 and 30 times; one field swapped by
 compare-and-set to a marker, 0 (no hook ran twice in either). (D) The engine's delivery against a cancel: each side
 reading the other's flag, then writing its own, both acted 9, 27 and 15 times; one compare-and-set on one flags word,
-0. A Java program on the same three JDKs probes SD-104's executor: a default-policy `ScheduledThreadPoolExecutor`
-never shut down kept its thread 3 s after its last task; with `allowCoreThreadTimeOut(true)` and a 1 s keep-alive, a
-task due at 3 s fired at 3,001–3,002 ms, no thread was left 1.5 s later, a later task started one again, and a
-cancelled 30 s task left neither a thread nor a queued task; `schedule` after `shutdown()` threw
+0. Its eight 100,000-round models and A2 ran in 71 s on JDK 21.0.13 (`time java … RacesKt 100000`), about 9 s per
+100,000 rounds. A Java program on the same three JDKs probes SD-104's executor: a default-policy
+`ScheduledThreadPoolExecutor` never shut down kept its thread 3 s after its last task; with
+`allowCoreThreadTimeOut(true)` and a 1 s keep-alive, a task due at 3 s fired at 3,001–3,002 ms, no thread was left 1.5 s
+later, a later task started one again, and a cancelled 30 s task left neither a thread nor a queued task; `schedule`
+after `shutdown()` threw
 `RejectedExecutionException`. Forcing a reused task to start at read N's deadline and stall until read N + 1 was armed:
 read N's `cancel(false)` returned `true` although the task was running, and a task checking an "armed" flag then closed
 the stream under read N + 1 before its deadline; one claiming the recorded deadline by compare-and-set did not. A third
