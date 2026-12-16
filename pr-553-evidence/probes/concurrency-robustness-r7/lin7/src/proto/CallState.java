@@ -43,6 +43,8 @@ public final class CallState {
     public static final boolean BOUND_AS_CANCELLED = p("BOUND_AS_CANCELLED");
     /** A probe's pause under the cancel's lock, before it reads the snapshotted threads' flags (null in Lincheck runs). */
     public static volatile Runnable underLockBeforeReads;
+    /** A probe's pause after the cancel released the table's lock, before its cascade (null in Lincheck runs). */
+    public static volatile Runnable afterLockBeforeCascade;
 
     /** A thread inside a region takes the table's lock without parking, so its interrupt flag stays readable. */
     static void lockInRegion(Table t) {
@@ -287,6 +289,7 @@ public final class CallState {
             }
             if (HOOKS_UNDER_LOCK) fireHooks(CALL_MARKER);
         } finally { t.lock.unlock(); }
+        Runnable pause2 = afterLockBeforeCascade; if (pause2 != null) pause2.run();
         int abort = flags & ABORT; // this call's abort: the bit this cancel set
         for (Object o : regs) {
             if (o instanceof Fork) ((Fork) o).cancelled = true;

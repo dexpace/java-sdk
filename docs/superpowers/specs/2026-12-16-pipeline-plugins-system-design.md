@@ -5254,11 +5254,13 @@ check-then-write 10, hooks in a list beside a flag 12, hooks dropped on failure 
 `interrupt()` counted delivered 12, the exit's lock taken by `lock()` 76, a registration without the cancelled check 4,
 without the owner check 2), since Lincheck seeds its search with `Random(0)`; the ten clean scenarios at 200 invocations
 took 40.3–41.8 s in one JVM over three runs, each call 2.4–3.0 s before its first invocation. A check-then-write written
-with `getAndUpdate`, `updateAndGet` or `accumulateAndGet` (field updater or `AtomicInteger`) passed all 108
-interleavings Lincheck explored before reporting its search complete, on JDK 8u514 and 17.0.21, and failed within 10
-written with `compareAndSet` or `getAndAdd`. The prototype taking the exit's lock with `lock()`, which SD-27 did not
-then rule out, failed the prior-flag row at invocation 98 with no plant: the exit queued on the lock while the cancel
-held it, and a thread waiting in `ReentrantLock.lock()` reads as not interrupted until it acquires the lock, when its
+with `getAndUpdate`, `updateAndGet` or `accumulateAndGet` (field updater or `AtomicInteger`), or `getAndAccumulate`
+(field updater, JDK 8u514), passed all 108 interleavings Lincheck explored before reporting its search complete, on
+JDK 8u514 and 17.0.21, and failed within 10 written with `compareAndSet` or `getAndAdd`. The invocation a plant fails
+at does not move with the count or the scenarios run before it in the JVM: the `lock()` plant failed at 76 with counts
+of 77, 100, 200 and 1,000 and after two or three other scenarios, and the exit without the lock at 39 with 40 and 100.
+The prototype taking the exit's lock with `lock()`, which SD-27 did not then rule out, failed the prior-flag row at
+invocation 98 with no plant: the exit queued on the lock while the cancel held it, and a thread waiting in `ReentrantLock.lock()` reads as not interrupted until it acquires the lock, when its
 flag is restored (200 of 200 waits each on JDK 8u514, 11.0.33, 17.0.21 and 21.0.13), so the cancel counted its interrupt
 delivered and the exit cleared the thread's own; in 100 ordered runs with real threads on JDK 8u514 and 21.0.13 the
 thread lost its interrupt in all 100 with `lock()` and in none with `tryLock()` in a yielding loop. The model of the
