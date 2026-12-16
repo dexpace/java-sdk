@@ -288,9 +288,9 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
     keyword closes early, while the ledger's check runs before opening and `scope-settled-by-the-second-round` holds
     each `Closes` line the opening body lacked to the mechanism it changes: an issue whose outcome waits on a
     confirmation (§1.1) is listed without a keyword until answered. Before the first push each closing issue is read
-    whole, those whose `updated_at` is later than the ledger's reading first (`closing-issues.md#closing-issue-read-whole`),
-    and each slice's review holds the `Closes` lines of the issues its slices finish to their sites
-    (`#closing-issue-met-at-its-site`).
+    whole, those whose `updated_at` is later than the ledger's reading first
+    (`closing-issues.md#closing-issue-read-whole`), and each slice's review holds the `Closes` lines of the issues its
+    slices finish to their sites (`#closing-issue-met-at-its-site`).
   - It ends with the attribution lines `CLAUDE.md` allows.
 - **Each push** runs the push checklist of `java-sdk-shipping-prs` (its artifact grep, the touched modules'
   `ktlintCheck`, `detekt` (where it reaches, §2.4) and `apiCheck`, Upkeep's checks, which it runs on every push, and
@@ -303,7 +303,8 @@ and before the pull request is marked ready; §4's fourth stop rule places what 
 add. Then, from the repository root:
 
 ```bash
-d=$(mktemp -d)   # the commit message is written to "$d/msg" beforehand
+msg=<the file holding the commit message>   # unused by a merge, which keeps its title (§2.2)
+d=$(mktemp -d)
 x='-x :sdk-shrink-test:r8Run'   # only where §1.5's Google row fails; empty (x=) where it passes
 keep() {  # prints each class a keep rule names that no module compiled
   for c in $(sed -nE 's/^-keep[a-z]* (class|interface|enum) (org\.dexpace\.[A-Za-z0-9_.$]+) .*/\2/p' \
@@ -325,7 +326,8 @@ else
 fi
 python3.14 .claude/skills/java-sdk-curating-skills/scripts/skills_lint.py > "$d/check.log" 2>&1 &&
   ./gradlew "$@" $x >> "$d/check.log" 2>&1 && { [ "$1" = help ] || [ -z "$(keep)" ]; } &&
-  git add -A && git commit -F "$d/msg"
+  git add -A && if git rev-parse -q --verify MERGE_HEAD > /dev/null; then git commit --no-edit
+  else git commit -F "$msg"; fi
 ```
 
 `:sdk-benchmarks:verifyAllocations` exists from S1 commit 2. The skills lint runs on every commit (§2.2); a commit
@@ -587,8 +589,8 @@ here on.
 ### S2 — Build-wide shape
 
 **Goal.** SD-1 row S2 (SD-74, SD-99–SD-101); #546 (flag), #469, #396, #418, #470 (part). **Entry.** S1's review
-ended; P2 for commits 2 to 4 (§2.2). Each commit that changes a type S1's benchmarks name updates them in the same commit, the
-baseline values unchanged.
+ended; P2 for commits 2 to 4 (§2.2). Each commit that changes a type S1's benchmarks name updates them in the same
+commit, the baseline values unchanged.
 
 | # | Subject (chars) | What it touches | Tests first; plants | Spec rows | Dumps |
 |---|---|---|---|---|---|
@@ -861,8 +863,8 @@ removal (§5); the gate passes on every scenario (SD-9 runs "after S9" too); S9'
 4. **A new issue in the family.** The §1.7 loop runs before each slice from S4 on. A new issue joins the design with a
    decision (stop rule 1's route) when its fix changes this pull request's mechanism; otherwise it is named outside
    with the reason (large-changes.md#found-issue-goes-to-its-mechanism). A defect the build finds outside its task
-   is filed by `CLAUDE.md`'s "Filing issues", or, when it is a credential leak, reported by §1.3's chosen channel, and named in
-   the slice's review report with its number. Once the whole-pull-request review of §5 has run its second round, an
+   is filed by `CLAUDE.md`'s "Filing issues", or, when it is a credential leak, reported by §1.3's chosen channel,
+   and named in the slice's review report with its number. Once the whole-pull-request review of §5 has run its second round, an
    issue joins only if its fix changes the pull request's own mechanism
    (commits-and-prs.md#scope-settled-by-the-second-round).
 
