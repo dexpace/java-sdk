@@ -16,3 +16,4 @@ Reproductions at a204323 (plain copy of an a204323 clone; each test encodes the 
   JDK (JDK 11.0.33): 2 tests completed, 1 failed
   PROBE JDK execute interrupted before a new connection: java.io.InterruptedIOException, flag=true, requestCount=0   (control: passes)
   PROBE JDK Redirect to port 0: threw org.dexpace.sdk.core.http.response.exception.NetworkException: Connection refused
+canSend split at a204323 (OkHttp JDK 8u514, JDK transport 11.0.33): OkHttp NetworkException for my_host/ex%61mple/bücher .invalid, IAE for [fe80::1%25lo], 64-char label, port 65536; JDK IAE 'unsupported URI' for the first three and 'port out of range' for 65536, NetworkException for the IPv6 zone and the long label

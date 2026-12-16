@@ -3394,7 +3394,8 @@ not the walk.
 `Sender`, keeping `PaginatorCloseTest`'s close counts; a `rel="next"` link `</v1/../v2?page=2>` on page
 `/v1/items?page=1` reaching the `Sender` as `/v2?page=2` (SD-59's one function; `a204323`'s own resolution, which the
 query-only rows it ports also pass, keeps `/v1/../v2`); a `<//>` and a `<///h/p>` link (empty hosts, the second one
-`java.net.URI` takes as resolved), PAGE-19's `<not a url>`, and `<http://my_host/p2>` through `Sender.of` over a
+`java.net.URI` takes as resolved), PAGE-19's `<not a url>`, `<http://h:x/p2>` and `<http://<host>:65536/p2>` (a port
+`URL` refuses, one out of range), and `<http://my_host/p2>` through `Sender.of` over a
 `FakeHttpTransport` whose `canSend` refuses it, each ending the stream, the `Sender` called once, and
 `<http://my_host/p2>` sent through one whose `canSend` takes it (SD-59, TRANSPORT-38);
 #268's cross-origin and `file:` links, through an `HttpPipeline` with Auth and through a lambda `Sender` (SD-44's
@@ -4281,7 +4282,7 @@ scheduled detectors run ≥ 10 times.
 | Redirect hop from its own input | build the hop from `response.request` | §10.5 query and ATTEMPT-hook rows |
 | A relative `Location` resolves against Redirect's own input (SD-42, REDIR-14) | resolve it against the URL the transport was sent | `RedirectTest` SD-42 deciding-input row: the second request reaches the server as `/v2/v2/y` |
 | A relative `Location` resolves by RFC 3986 where `URL(base, ref)` follows RFC 2396 (SD-59) | resolve it with `URL(base, ref)` alone; separately, resolve the paginator's link as `a204323` does (its query-only case, else `URL(base, ref)`); separately, remove dot segments from an absolute path only | `RedirectTest`'s `?page=2` row: `/v1/?page=2`; its `/v1/../v2` row: `/v1/../v2` handed to the transport (first plant); the paginator's dot-segment row (§6.10): `/v1/../v2?page=2` (second); `RedirectTest`'s `../../../x` and `//<host>/a/./b/../c` rows: `/../../x` and `/a/./b/../c` (third) |
-| A target `java.net.URI` or `URL(base, ref)` refuses, with an empty host or a port out of range, or that the transport refuses, is unresolvable (SD-59) | accept every target `URL(base, ref)` takes, in Redirect and the paginator in turn; separately, let `URL(base, ref)`'s `MalformedURLException` out; separately, drop the empty-host clause; separately, drop the port clause; separately, skip `canSend`, in Redirect and the paginator in turn; separately, refuse a target `java.net.URI` reads no host from; separately, refuse only a port above 65535 | `RedirectTest`'s `::not a url::` row: followed (first plant); the paginator's `<not a url>` row (§6.10): a page sent (second); `RedirectTest`'s `http://h:x/p` row: the exception thrown (third); its `///h/p` row and the paginator's `<///h/p>` row: followed, a page sent (fourth; `java.net.URI` takes `https:///h/p`); its port-65536 row: followed (fifth); its `my_host` row through a transport whose `canSend` refuses it: followed (sixth); the paginator's such row: a page sent (seventh); `RedirectTest`'s `my_host` row through one whose `canSend` takes it: returned unfollowed (eighth); its port-0 row: followed (ninth) |
+| A target `java.net.URI` or `URL(base, ref)` refuses, with an empty host or a port out of range, or that the transport refuses, is unresolvable (SD-59) | accept every target `URL(base, ref)` takes, in Redirect and the paginator in turn; separately, let `URL(base, ref)`'s `MalformedURLException` out; separately, drop the empty-host clause; separately, drop the port clause; separately, skip `canSend`, in Redirect and the paginator in turn; separately, refuse a target `java.net.URI` reads no host from; separately, refuse only a port above 65535 | `RedirectTest`'s `::not a url::` row: followed (first plant); the paginator's `<not a url>` row (§6.10): a page sent (second); `RedirectTest`'s `http://h:x/p` row and the paginator's `<http://h:x/p2>` row: the exception thrown (third); its `///h/p` row and the paginator's `<///h/p>` row: followed, a page sent (fourth; `java.net.URI` takes `https:///h/p`); its port-65536 row and the paginator's: followed, a page sent (fifth); its `my_host` row through a transport whose `canSend` refuses it: followed (sixth); the paginator's such row: a page sent (seventh); `RedirectTest`'s `my_host` row through one whose `canSend` takes it: returned unfollowed (eighth); its port-0 row: followed (ninth) |
 | Redirect logs an unresolvable `Location` redacted (SD-59, REDIR-28) | log the value raw, as `a204323` does | `RedirectTest`'s `/a b` and `///h/p` rows: the WARN record holds `SECRET` |
 | Paginator anchor | anchor = each page's own origin | §10.5 #268 row |
 | Paginator drops the built-in secret headers itself | rely on the anchor alone | §10.5 paginator-over-a-lambda-`Sender` row |
@@ -5293,7 +5294,10 @@ says. A fifth clone, the same way, ran #107, #252, #263, #297 and #312 in one `s
 against a `ServerSocket` writing a 64 MiB body; each failed as its Proof cell says. A sixth clone, the same way, ran
 #230, #313 and #260 in one `sdk-core` test class (#260 as 2,000 races of a close from another thread against a reader
 of a 4,000-event stream held in an Okio buffer) and #271's `Mono` half in `sdk-async-reactor` (2,000 races of a
-subscription disposed as the source future completes), all on JDK 8u514; each failed as its Proof cell says.
+subscription disposed as the source future completes), all on JDK 8u514; each failed as its Proof cell says. A
+seventh clone, the same way, ran #292, #294, #317 and #488 in one `sdk-core` test class on JDK 8u514 (#488 as 2,000
+rounds of 16 threads appending to one `ArrayList`) and #325 in `sdk-async-virtualthreads` on JDK 21.0.13; each failed
+as its Proof cell says.
 
 **B.20 The per-call state over every interleaving.** A Java program (JDK 21.0.13) models §6.2's per-call state as the
 text at `e2bddca` states it, each shared access one atomic step: the flags word set by compare-and-set, the leaf field,

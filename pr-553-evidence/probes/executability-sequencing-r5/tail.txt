@@ -1,0 +1,6 @@
+slowest, under §4's 480 s trigger and the step's 10-minute limit. Beside that path run the gate's JMH run, about 14 s
+(§6.17), which no cache skips; the transport contract's real-clock rows (§10.3, §10.8), whose holds and timeouts sum to
+about 16 s a run, on OkHttp (JDK 8) and twice in series on the JDK transport (11 and 21); and `sdk-plugin-testing`'s two
+test tasks. These are summed from the design's delays and from prototypes, not measured on the engine. Each slice's gate
+cell records the measured seconds (§3.2), and §4's second stop rule holds its 480 s trigger against those, not this
+estimate.
