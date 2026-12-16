@@ -59,15 +59,19 @@ course, since a refusal can change work an earlier slice does for a later one.
 
 `java-sdk-curating-skills` ("Upkeep") requires the maintainer's own message, or an open issue filed before the work
 began or named in such a message, for any edit to `CLAUDE.md`, `AGENTS.md`, `.agents/` or `.claude/skills`. The edits
-this build makes are SD-91's list: the allocation gate's local skip in "Build & Run" (S1, SD-7), the `-jvm-default`
+this build makes are SD-91's list: the allocation gate's local skip and baseline procedure in "Build & Run" and
+`sdk-benchmarks` among "Repository Layout"'s unpublished modules (S1, SD-7), the `-jvm-default`
 departure rule in `java-sdk-checking-style/references/departures.md` (S2, SD-74), each skill's code span naming a
-file a commit moves or deletes, updated in that commit (§2.2), and the sweep of S10 (module table,
+file a commit moves or deletes, or a name in a file it removes or renames, updated in that commit (§2.2), and the
+sweep of S10 (module table,
 Java-21 and detekt exceptions, package list, architecture layers, references to deleted paths, modules and
 requirement ids, the `design-rules.md` statements SD-92 names). An issue filed for it is titled
 `skills: update CLAUDE.md and the skills for the pipeline plugins redesign`, labelled `documentation`, and its body
 lists those edits; the issue ledger's row for it says **Closes** (S10 meets it). It authorises only if the maintainer
 files it or names it in their own message: one the builder files alone does not, as Upkeep lets no message but the
-maintainer's authorise an edit. Each commit runs the skills lint and each `skills` commit the Upkeep checks (§2.4).
+maintainer's authorise an edit. Recommended: the issue, which the pull request's reviewers can read where a message to
+the builder leaves them no record. Each commit runs the skills lint, and each editing `CLAUDE.md` or a skill the other
+Upkeep checks (§2.4).
 
 ### 1.3 Credential leaks: the channel and the fix route
 

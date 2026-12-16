@@ -1843,11 +1843,12 @@ zero-copy paragraph (SD-106), and `README.md`'s claim that Digest authentication
 
 **SD-91 — `CLAUDE.md` and skills: precondition.** Edits to `CLAUDE.md` (module table, Java-21 and detekt exceptions,
 package list, architecture layers, "Build & Run"), `AGENTS.md` and `.claude/skills/*` (references to deleted paths,
-modules and requirement ids; the `-jvm-default` departure rule SD-74 adds to
+names a commit removes from the file a skill pins them in, modules and requirement ids; the `-jvm-default` departure
+rule SD-74 adds to
 `java-sdk-checking-style/references/departures.md`) need the maintainer's own message, or an issue the maintainer files
 or names before the build starts, since the builder's own message authorises none (`java-sdk-curating-skills`
-"Upkeep"); they take scope `skills`, or none in a commit that also moves a file they name (the implementation plan,
-§2.2), and run the skills lint and its unit tests.
+"Upkeep"); they take scope `skills`, or none in a commit that also moves, deletes or renames what they name (the
+implementation plan, §2.2), and run the skills lint and its unit tests.
 Until then S10 cannot finish and the build does not start.
 
 **SD-92 — Closing.** Each issue §1.2–§1.4 name by number takes one of four outcomes, by what the diff does to it
@@ -2815,7 +2816,8 @@ everything). On a side call's first hop it throws as SD-52 (1) says.
 lookalikes and M15's among them, against OkHttp's and `java.net.URI`'s readings); `OriginTest` (SD-40's own inputs:
 case of scheme and host and an explicit default port, trusted (`IBM.EXAMPLE`, `:443`); another port; a `[::1]`
 literal; userinfo; `ıbm` against `ibm`, untrusted; a malformed URL and `https:evil.example/p` (no authority, also as a
-trust root), untrusted; `trustOrigin` with a path, a query, a non-`http(s)` scheme, a relative URL, a `*` host and a
+trust root), untrusted; `https://a@b@evil.example/` against the trust root `https://a@b@ibm.example/` (empty hosts,
+which OkHttp reads as `evil.example` and `ibm.example`), untrusted; `trustOrigin` with a path, a query, a non-`http(s)` scheme, a relative URL, a `*` host and a
 `\` authority, each rejected or reduced as SD-40 says); `SecretCheckTest` (SD-41's deciding input; every value of a
 repeated secret header; a header name in another case; userinfo, with one `@` and with two, removed whole; an
 authenticator re-aiming the URL is judged at its output's origin; `SecretStripped` raised only when something was
@@ -3678,7 +3680,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | JDK BYO client following redirects | used verbatim | rejected at `create()` |
 | OkHttp BYO client | used verbatim | derived with redirects, connection retries and the origin `authenticator` off |
 | OkHttp through an HTTPS proxy with credentials (managed, or a BYO `proxyAuthenticator`), the origin answering 407 inside the tunnel | re-sent to the origin with `Proxy-Authorization` carrying the proxy credentials (M17) | the 407 returned unanswered; the proxy's own 407 on `CONNECT` still answered (SD-31) |
-| A caller-set `Proxy-Authorization` through OkHttp, managed or BYO | sent to the origin on a direct request and inside a tunnel (M17) | sent only to a plain HTTP proxy, as the JDK transport sends it (SD-31) |
+| A caller-set `Proxy-Authorization` through OkHttp, managed or BYO | sent to the origin on a direct request and inside a tunnel (M17) | sent only to a plain HTTP proxy, and so, as through the JDK transport, to no origin (SD-31) |
 | A proxy's `CONNECT` 407 that the JDK client does not answer | `NullPointerException` (M18) | the 407 returned as a response with an empty body (SD-31) |
 | JDK transport, a URL `java.net.URI` rejects or reads with no host | checked `URISyntaxException` or `IllegalArgumentException` quoting the whole URL (M16) | `IllegalArgumentException` naming the reason and the redacted URL, no cause (SD-29) |
 | A logged or emitted `http(s)` URL with no authority (`https:/u:secret@h/p`), and a scheme-relative header value with userinfo (`//u:secret@h/x`) | verbatim, the secret included (M19) | OBS-15's sentinel `[malformed url]`; the userinfo masked (SD-70) |
@@ -3993,15 +3995,16 @@ range), and every hostile class found so far (each character outside that gramma
 the ASCII letters they fold to, and `ß` for `ss`; `%40` in userinfo and host; two `@`; no `//` after the scheme,
 `https:h/p`, `https:/u:p@h/p` and `https:///u:p@h/p`; trailing dots; upper-case schemes and hosts; `?@` and `#@`
 endings). Each spelling is resolved against seven trust roots (M15's six and `https://strasse.kiosk.example/`) by
-`URL(root, spelling)`, as the paginator resolves a link (Redirect's `URI.resolve` fails no more rows, M15), and carries
-its own token as the password, a
-non-allow-listed query value, a registered secret query parameter, a `;` pair behind `api-version` and a fragment
-`key=value`; `redactUrlValue` also gets it as written, scheme-relative and with the scheme `wss`, so a spelling `URL`
-refuses still meets (c). Every row asserts: (a) when SD-40 calls it same-origin as a root, OkHttp (`toHttpUrlOrNull()` of
-`toExternalForm()`) and `URI` (read as SD-29's adapter reads it) each refuse it or reach the root's scheme, host and
-port as they read the root; (b) when `URL` reads an authority, the row after SD-41's strip gives OkHttp an empty
-username and password and `URI` no userinfo; (c) no token that OkHttp, `URI` or `URL` reads outside the path (as
-userinfo, a query value the allow-list does not keep, or a fragment value; a relative value read once resolved against
+`URL(root, spelling)`, as the paginator resolves a link (resolved by `URI.resolve`, as `DefaultRedirectStep` resolves
+a `Location`, they failed no row either, M15), and carries its own token as the password, a non-allow-listed query
+value, a registered secret query parameter, a `;` pair behind `api-version` and a fragment `key=value`;
+`redactUrlValue` also gets it as written, scheme-relative and with the scheme `wss`, so a spelling `URL` refuses still
+meets (c). Every row asserts: (a) when SD-40 calls it same-origin as a root, OkHttp
+(`toHttpUrlOrNull()` of `toExternalForm()`) and `URI` (read as SD-29's adapter reads it) each refuse it or reach the
+root's scheme, host and port as they read the root; (b) when `URL` reads an authority, the row after SD-41's strip gives
+OkHttp an empty username and password and `URI` no userinfo; (c) no token that OkHttp, `URI` or `URL` reads outside the
+path (as userinfo, a query value the allow-list does not keep, or a fragment value; a relative value read once resolved
+against
 the root) appears in `redact`'s or `redactUrlValue`'s output, and neither throws; (d) when `URL` reads an authority
 and OkHttp accepts the row, OkHttp reads the redacted text as the scheme, host and port it reads from the row after
 SD-41's strip, so a log line names where the request went. It runs on the JDK 8 `test` task and in `sdk-core`'s
@@ -4990,10 +4993,13 @@ second arm), and OkHttp 5.0.0 clients with `retryOnConnectionFailure` on and off
 body to a `mockwebserver3` response with `onResponseStart(SocketEffect.CloseSocket())`: on a fresh connection each
 reached the server once and failed with an `IOException` either way; on a connection a first 200 left pooled, twice
 (the re-send answered 200) with the setting on and once with it off (§10.3's dropped-connection row). A third clone,
-the same way, ran the other reproductions the issue ledger marks probed, each failing as its Proof cell says: #218,
+the same way, ran more of the reproductions the issue ledger marks probed, each failing as its Proof cell says: #218,
 #219, #222, #223, #238, #266 (async half), #281, #282, #283, #291, #320 and #477 (its own test) in `sdk-core`, #324 in
 `sdk-async-reactor` and #234 in `sdk-async-coroutines`; #264 is JDK 8 `javac` compiling a Java
-`InstrumentationContext` and a `TraceId.getNOOP()` call against `sdk-core`'s classes.
+`InstrumentationContext` and a `TraceId.getNOOP()` call against `sdk-core`'s classes. A fourth clone, the same way, ran
+#236, #248, #249, #254, #257, #258, #262, #265, #284, #285, #302, #314, #316 and #318 in one `sdk-core` test class, and
+#487 in a run of its own, since the scheduler thread it reads is created once per JVM; each failed as its Proof cell
+says.
 
 **B.20 The per-call state over every interleaving.** A Java program (JDK 21.0.13) models §6.2's per-call state as the
 text at `e2bddca` states it, each shared access one atomic step: the flags word set by compare-and-set, the leaf field,
