@@ -428,7 +428,8 @@ prototype passed at baseline and failed on a planted baseline value ("760.0009 B
 `jvmArgsAppend` `-XX:-DoEscapeAnalysis`, in one run on a pinned JDK 21 toolchain launcher (CI's JDK, already provisioned
 for `testOnJdk21`). With escape analysis off the gate counts every object the code allocates, whatever a JIT would
 remove, and escape analysis on any JDK can only lower that count. The count is then the same on JDK 11 and JDK 21 for
-every scenario measured but one that differs by a JDK class's layout (`redirectRetry` at base: 616 B and 624 B), while
+every SD-5 scenario M14 measured at base but one, which differs by a JDK class's layout (`redirectRetry`: 616 B and
+624 B), while
 with escape analysis on the same code moved by up to 112 B between the two JDKs and between benchmark methods (a
 prototype's `oneHook`: 48 B on JDK 11, 160 B on JDK 21; at base the empty pipeline measured 56 B below the bare
 transport on JDK 21), enough to fail or pass the 1 B same-run rows on an inlining change (M7, M14). JDK 8 is not
