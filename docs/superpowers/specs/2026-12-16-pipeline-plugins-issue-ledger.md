@@ -101,8 +101,10 @@ advisory instead, with no row and no `Closes` line, resolved as SD-92's paragrap
 - The JDK transport failing a proxy's `CONNECT` 407 that its client does not answer with a `NullPointerException` from
   `ResponseAdapter.adapt` (a null body; the managed builder with or without credentials, a BYO client without an
   authenticator, M18, SD-31): filed with its probe; **Closes**.
-- Redirect resolving a query-only `Location` by RFC 2396 (`?page=2` on `/v1/items?page=1` sent as `/v1/?page=2`
-  through both transports, REDIR-14, SD-59): filed with its probe; **Closes**.
+- Redirect and the paginator resolving links by RFC 2396, not RFC 3986: a query-only `Location` (`?page=2` on
+  `/v1/items?page=1` sent as `/v1/?page=2` through both transports), dot segments a `Location` or next link keeps
+  (`/v1/../v2`, `../../../x`) sent as written by the JDK transport, and PAGE-19's `<not a url>` next link sent by
+  OkHttp and failing on the JDK transport (REDIR-14, PAGE-19, SD-59): filed with its probe; **Closes**.
 - SD-55's contradiction between RETRY-5 and RETRY-12 and RFC 9110 §9.2.2, filed against `docs/product-spec.md`:
   **Referenced**.
 - The deferred features: the approved design §13's list, `Monitor` async delivery (SD-72), the Reactor `Context` mapping
@@ -771,7 +773,7 @@ Closes #546
 Closes #548
 Closes #549 — the parser is internal (SD-83)
 Closes #<filed before S1: the JDK transport's NullPointerException on a proxy's CONNECT 407 (M18, SD-31)>
-Closes #<filed before S1: Redirect resolving a query-only Location by RFC 2396 (SD-59)>
+Closes #<filed before S1: Redirect and the paginator resolving links by RFC 2396 (SD-59)>
 Closes #<filed before S1: Redirect judging a non-ASCII lookalike host same-origin (M13, SD-40)>
 Closes #<filed before S1: a paginator sending credentials past a backslash in a next link's authority (M15, SD-40)>
 Closes #<filed before S1: OkHttp's proxyAuthenticator answering an origin's 407 inside a tunnel (M17, SD-31)>
