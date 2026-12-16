@@ -2444,7 +2444,7 @@ SD-25. The two leaves and their invariants:
 #### 6.2.2 Dispatch rule and drivers
 
 SD-26. PIPE-58: plugin code never runs on a transport's or the scheduler's threads, except as a direct executor the
-caller chose runs it and in the unwind after the executor or scheduler rejects a task (both SD-26). PIPE-59: an
+caller chose runs it and in the unwind after the executor rejects a resumption (both SD-26). PIPE-59: an
 interrupted sync caller aborts the call and gets `InterruptedIOException` with its flag restored, after the engine has
 closed what it held; the interrupt is seen when the caller's thread next reaches code that reads it (its park, a wait,
 the JDK transport's `get()`), and inside a blocking call that ignores interrupts (OkHttp's `execute()`, SD-30) only
