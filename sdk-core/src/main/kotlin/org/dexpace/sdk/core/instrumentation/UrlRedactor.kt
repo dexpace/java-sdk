@@ -24,9 +24,10 @@ import java.net.URLDecoder
  *
  * The path and scheme are not modified.
  *
- * Designed for hot-path logging: the fast path (no `?`, no userinfo) returns
- * `url.toString()` with no rebuild. On any unexpected failure, returns `"[malformed url]"`
- * rather than throwing — logging must never break the caller.
+ * Designed for hot-path logging: the fast path (valid authority, no `?`, no userinfo, no fragment)
+ * returns `url.toString()` with no rebuild. An `http`/`https` URL with no authority or any
+ * unexpected failure returns `"[malformed url]"` rather than throwing or leaking userinfo —
+ * logging must never break the caller.
  *
  * Thread-safe: stateless singleton.
  */
@@ -68,6 +69,13 @@ public object UrlRedactor {
         allowedQueryParams: Set<String> = DEFAULT_ALLOWED,
     ): String =
         try {
+            val scheme = url.protocol
+            if (
+                (scheme.equals("http", ignoreCase = true) || scheme.equals("https", ignoreCase = true)) &&
+                url.authority.isNullOrEmpty()
+            ) {
+                return MALFORMED
+            }
             val raw = url.toString()
             val hasUserInfo = url.userInfo != null
             // Drive the query branch off the actual query component, not a whole-string scan:

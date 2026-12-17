@@ -214,4 +214,27 @@ class UrlRedactorTest {
         assertTrue(out.startsWith("/cb"), "the path must be preserved: $out")
         assertTrue(!out.contains("SECRET"), "raw query credential leaked from a relative value: $out")
     }
+
+    @Test
+    fun `authority-less http and https URLs return malformed sentinel instead of leaking userinfo`() {
+        // java.net.URL places u:S3CR3T@h.example/x in the path with null userInfo, while OkHttp
+        // parses u:S3CR3T as userinfo and h.example as host. Every authority-less http(s) URL
+        // must degrade to [malformed url] without leaking credentials.
+        val urls =
+            listOf(
+                "https:/u:S3CR3T@h.example/x",
+                "https:u:S3CR3T@h.example/x",
+                "https:///u:S3CR3T@h.example/x",
+                "http:/u:S3CR3T@h.example/x?api-version=1",
+                "HTTPS:/u:S3CR3T@h.example/x",
+            )
+        for (raw in urls) {
+            val out = UrlRedactor.redact(URL(raw))
+            assertEquals("[malformed url]", out, "expected malformed sentinel for $raw")
+            assertTrue(!out.contains("S3CR3T"), "secret leaked for $raw: $out")
+
+            val valueOut = UrlRedactor.redactUrlValue(raw)
+            assertEquals("[malformed url]", valueOut, "expected malformed sentinel from redactUrlValue for $raw")
+        }
+    }
 }
