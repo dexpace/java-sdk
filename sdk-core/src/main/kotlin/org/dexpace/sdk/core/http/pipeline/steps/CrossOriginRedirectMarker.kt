@@ -63,7 +63,7 @@ internal object CrossOriginRedirectMarker {
         a: URL,
         b: URL,
     ): Boolean {
-        if (!hasValidOrigin(a) || !hasValidOrigin(b)) return true
+        if (!hasOrigin(a) || !hasOrigin(b)) return true
         if (!asciiEqualsIgnoreCase(a.protocol, b.protocol)) return true
         if (!asciiEqualsIgnoreCase(a.host, b.host)) return true
         return effectivePort(a) != effectivePort(b)
@@ -75,7 +75,7 @@ internal object CrossOriginRedirectMarker {
     /** Returns a copy of [headers] with the marker header removed. */
     fun strip(headers: Headers): Headers = headers.newBuilder().remove(MARKER_HEADER).build()
 
-    private fun hasValidOrigin(url: URL): Boolean {
+    private fun hasOrigin(url: URL): Boolean {
         val authority = url.authority
         if (authority.isNullOrEmpty() || url.host.isNullOrEmpty()) return false
         // java.net.URL reads no host for an authority with two '@' from JDK 8u121 on, but JDK 8

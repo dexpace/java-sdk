@@ -66,11 +66,11 @@ class CrossOriginRedirectMarkerTest {
     }
 
     @Test
-    fun `non-ASCII lookalike host has no valid origin even against itself`() {
+    fun `non-ASCII lookalike host has no origin even against itself`() {
         val lookalike = URL("https://\u0131bm.example/next")
         assertTrue(
             CrossOriginRedirectMarker.isCrossOrigin(lookalike, lookalike),
-            "authority outside RFC 3986 must have no valid origin",
+            "an authority outside RFC 3986's characters leaves no origin",
         )
     }
 
