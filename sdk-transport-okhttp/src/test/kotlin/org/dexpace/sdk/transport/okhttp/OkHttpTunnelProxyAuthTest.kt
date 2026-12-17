@@ -12,6 +12,7 @@ import mockwebserver3.MockWebServer
 import okhttp3.Authenticator
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.dexpace.sdk.core.http.request.Method
@@ -26,7 +27,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class OkHttpTunnelProxyAuthTest {
     @BeforeTest
@@ -177,6 +177,67 @@ class OkHttpTunnelProxyAuthTest {
     }
 
     @Test
+    fun `BYO proxyAuthenticator does not answer origin 407 to CONNECT inside an h2c tunnel`() {
+        MockWebServer().use { proxy ->
+            proxy.protocols = listOf(Protocol.H2_PRIOR_KNOWLEDGE)
+            proxy.start()
+
+            // A cleartext HTTP/2 (prior knowledge) connection is tunnelled through the proxy too, but
+            // carries no TLS handshake: only its protocol tells the origin's answer to an in-tunnel
+            // CONNECT from the proxy's answer to the tunnel's own CONNECT.
+            proxy.enqueue(MockResponse.Builder().inTunnel().build())
+            proxy.enqueue(
+                MockResponse.Builder()
+                    .code(407)
+                    .addHeader("Proxy-Authenticate", "Basic realm=\"origin\"")
+                    .body("origin-407")
+                    .build(),
+            )
+            proxy.enqueue(MockResponse.Builder().code(200).body("leaked").build())
+
+            val authCalls = mutableListOf<Pair<String, Protocol>>()
+            val byo =
+                OkHttpClient.Builder()
+                    .protocols(listOf(Protocol.H2_PRIOR_KNOWLEDGE))
+                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
+                    .proxyAuthenticator(
+                        Authenticator { _, response ->
+                            authCalls += response.request.method to response.protocol
+                            response.request.newBuilder()
+                                .header("Proxy-Authorization", Credentials.basic("proxy-user", "proxy-password"))
+                                .build()
+                        },
+                    )
+                    .build()
+
+            try {
+                OkHttpTransport.create(byo).use { transport ->
+                    val req = Request.builder().method(Method.CONNECT).url("http://localhost:4443/secret").build()
+                    transport.execute(req).use { response ->
+                        assertEquals(407, response.status.code, "origin 407 inside an h2c tunnel must be returned")
+                    }
+                }
+            } finally {
+                byo.dispatcher.executorService.shutdown()
+            }
+
+            assertEquals(
+                listOf("CONNECT" to Protocol.HTTP_1_1),
+                authCalls,
+                "proxyAuthenticator must only run on the proxy's HTTP/1.1 CONNECT exchange",
+            )
+            assertEquals(2, proxy.requestCount, "expected only the proxy CONNECT and one in-tunnel CONNECT")
+            assertEquals("CONNECT", proxy.takeRequest().method)
+            val originConnect = proxy.takeRequest()
+            assertEquals("CONNECT", originConnect.method)
+            assertNull(
+                originConnect.headers["Proxy-Authorization"],
+                "origin inside an h2c tunnel must not receive Proxy-Authorization",
+            )
+        }
+    }
+
+    @Test
     fun `BYO proxyAuthenticator still answers CONNECT 407 from the proxy`() {
         val (serverCerts, clientCerts) = localhostCerts()
         MockWebServer().use { proxy ->
@@ -304,8 +365,9 @@ class OkHttpTunnelProxyAuthTest {
             val first = proxy.takeRequest()
             assertNull(first.headers["Proxy-Authorization"])
             val second = proxy.takeRequest()
-            assertTrue(
-                second.headers["Proxy-Authorization"] == Credentials.basic("proxy-user", "proxy-password"),
+            assertEquals(
+                Credentials.basic("proxy-user", "proxy-password"),
+                second.headers["Proxy-Authorization"],
                 "plain HTTP proxy 407 must be answered with proxy credentials",
             )
         }
