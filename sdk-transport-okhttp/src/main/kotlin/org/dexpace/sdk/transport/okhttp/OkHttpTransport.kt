@@ -522,9 +522,10 @@ public class OkHttpTransport private constructor(
         override fun build(): OkHttpTransport = buildWith(OkHttpClient.Builder())
 
         /**
-         * Internal test seam allowing same-module tests to supply custom TLS trust material
-         * (such as `HandshakeCertificates`) to an SDK-managed builder before [build] applies the
-         * SDK defaults.
+         * Builds the transport on [okBuilder] instead of a fresh `OkHttpClient.Builder`, applying
+         * the same settings [build] does. A test seam: it lets same-module tests give the
+         * SDK-managed client TLS trust material (such as `HandshakeCertificates`) this builder does
+         * not expose.
          */
         @JvmSynthetic
         internal fun buildWith(okBuilder: OkHttpClient.Builder): OkHttpTransport {
