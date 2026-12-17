@@ -56,6 +56,8 @@ dependencies {
     // with any HTTP client, including `java.net.http.HttpClient`. The transport module under
     // test does NOT depend on OkHttp itself; only the test harness does.
     testImplementation(libs.okhttp.mockwebserver.junit5)
+    // HeldCertificate and HandshakeCertificates, so a MockWebServer can serve TLS in a tunnel.
+    testImplementation(libs.okhttp.tls)
     testImplementation(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 }
