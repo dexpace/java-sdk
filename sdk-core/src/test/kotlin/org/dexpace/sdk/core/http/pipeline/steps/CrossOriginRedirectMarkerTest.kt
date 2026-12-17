@@ -275,7 +275,8 @@ class CrossOriginRedirectMarkerTest {
         /**
          * The characters RFC 3986 §3.2 allows in an authority bar the `@` delimiting its userinfo,
          * spelled from its grammar rather than from the code under test: `unreserved`, the `%` of
-         * `pct-encoded`, `sub-delims`, the `:` of userinfo and port, and the `[` `]` of an IP literal.
+         * `pct-encoded`, `sub-delims`, the `:` of userinfo, port and IP literal, and the `[` `]` of an
+         * IP literal.
          */
         val RFC_3986_AUTHORITY_CHARS: Set<Char> =
             (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~".toList() + '%' + "!$&'()*+,;=".toList() + ':' + '[' + ']')

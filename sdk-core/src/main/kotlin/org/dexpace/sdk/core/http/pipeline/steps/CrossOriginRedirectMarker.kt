@@ -113,8 +113,8 @@ internal object CrossOriginRedirectMarker {
 
     /**
      * The punctuation RFC 3986 §3.2 allows in an authority: `unreserved`'s `-._~`, the `%` of
-     * `pct-encoded`, `sub-delims`, the `:` before a port or inside userinfo, the `@` ending the
-     * userinfo, and the `[` `]` around an IP literal.
+     * `pct-encoded`, `sub-delims`, the `:` before a port and inside userinfo or an IP literal, the
+     * `@` ending the userinfo, and the `[` `]` around an IP literal.
      */
     private const val AUTHORITY_PUNCTUATION: String = "-._~%!$&'()*+,;=:@[]"
 }
