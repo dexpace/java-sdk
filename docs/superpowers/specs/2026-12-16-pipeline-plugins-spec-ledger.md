@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-16 · **Checked against:** `a204323` (`git diff --stat a204323 -- docs/product-spec.md`
 prints nothing at the design's head) · **Status:** confirmed by maintainer 2026-12-17 with the system design it
-belongs to (all 12 recommended answers confirmed, so every "waits on SD-n" row below applies) ·
+belongs to (every recommended answer confirmed, so every "waits on SD-n" row below applies) ·
 **Belongs to:** `docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md` (the *design*), whose §9.1 defers
 every requirement's verdict and text to this file.
 
@@ -999,7 +999,7 @@ decides, with OBS-32's unit (§2.12), and row 22 the #338 row it amends while ke
 | 16 | XCUT-12 | Holding the cache lock across the fetch is "acceptable and intended" | Each waiter waits on its own handle with its own deadline (SD-57) | XCUT-12 amended; CALL-15 new |
 | 17 | PAGE-23 | Following a whole next URL keeps the template's headers | A cross-origin page drops the built-in secrets and userinfo (SD-44) | PAGE-23 amended; PAGE-37 new |
 | 18 | PAGE-29 | The consumer runs inline on the page-completion thread by default | It runs on the walk's executor, else the walk fails at start (SD-84) | PAGE-29 amended |
-| 19 | CFG-13 | A process-wide configuration slot SHOULD exist | Deleted (SD-98, waiting on confirmation) | CFG-13 deleted; CFG-28, CFG-37 and OBS-41 amended |
+| 19 | CFG-13 | A process-wide configuration slot SHOULD exist | Deleted (SD-98) | CFG-13 deleted; CFG-28, CFG-37 and OBS-41 amended |
 | 20 | REDIR-25, PIPE-32 | The async pipeline follows no redirects | Every caller follows them (SD-59) | Both deleted |
 | 21 | OBS-23 | A non-recording span's MDC push is skipped | The keys are written whenever the trace id is not all zeros, so a sampled-out span with valid ids gets them (SD-102) | OBS-23 amended to gate on the ids |
 | 22 | SSE-12, SSE-14, SSE-16 (#338's SSE-14/16 rows) | A pull reader that sees end-of-stream and peeks for a BOM | A push parser told of the end of input (SD-83) | Amended mechanism-neutrally; the WHATWG divergence #338 records stays open |

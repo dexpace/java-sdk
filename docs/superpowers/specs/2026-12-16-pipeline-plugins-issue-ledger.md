@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-16 · **Checked against:** `a204323`; issue states and titles read on 2026-12-16 at
 12:45 UTC (pre-S1 issues #555–#567 filed on 2026-12-17) · **Status:** confirmed by maintainer 2026-12-17 with the design
-it belongs to (all 12 recommended answers confirmed; Route A confirmed for #555–#561) · **Design:**
+it belongs to (every recommended answer confirmed; route A confirmed for #555–#561) · **Design:**
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md` (section, `SD-n` and measurement `Mn` references,
 its §2.4, below are its) ·
 **Tracking:** #552, #524
@@ -86,8 +86,8 @@ no row.
 Filed on 2026-12-17 as #555–#567 (SD-94's seven credential leaks as public issues #555–#561; the six other pre-S1 issues
 as #562–#567). On 2026-12-17 the maintainer confirmed **route A** (implementation plan §1.3): #555–#561 are fixed on
 `main` via standalone pull requests before S1, after which each row becomes **Closed already** with no `Closes` line
-(SD-92). SD-91's precondition (§1.2 of the implementation plan) was authorized directly by the maintainer's message
-(so no separate tracking issue is needed for SD-91).
+(SD-92). SD-91's precondition (§1.2 of the implementation plan) was authorised directly by the maintainer, as #552's
+body records (so no separate tracking issue is needed for SD-91).
 
 | # | Title | Verdict | How it closes | Design | Proof | Remainder or blocker |
 |---|---|---|---|---|---|---|
@@ -134,7 +134,7 @@ change and its evidence).
 | #545 | Pipeline redesign P5: move metrics out of the core into event subscribers | done | **Closes** | SD-69, §6.9 | The dump diff lists no `instrumentation.metrics` type; `LoggingTest` emits no metric; the docs' `Monitor` recipe | SD-69 needs maintainer confirmation; refused, the metric interfaces stay and #545 still closes, since the steps whose metric code it removes are deleted either way |
 | #546 | Pipeline redesign P6: stabilise the plugin SPI for third-party libraries | done | **Closes** | SD-74, SD-75, §6.15 | §B.4's probe (the 16 `$DefaultImpls` gone); the Java implementer tests of §6.4 and SD-102 | — |
 | #547 | Pipeline redesign P6: publish sdk-plugin-testing (HttpPluginContract, PluginHarness) | partly done | **Referenced** | SD-76–SD-78, §6.15 | The kit's self-tests (each known-bad sample plugin fails exactly its case, §10.2) | Publication (`dexpace.published-module`) blocked on #457 (SD-77) |
-| #548 | Pipeline redesign: rewrite the product spec and docs for the plugin model | done | **Closes** | SD-89–SD-91, SD-95, §9 | §7.3's sweep; the skills lint and its unit tests | Its `CLAUDE.md` and skills part waits on SD-91's precondition, met before the build starts |
+| #548 | Pipeline redesign: rewrite the product spec and docs for the plugin model | done | **Closes** | SD-89–SD-91, SD-95, §9 | §7.3's sweep; the skills lint and its unit tests | Its `CLAUDE.md` and skills part runs under SD-91's precondition, met on 2026-12-17 (#552's body) |
 | #549 | Pipeline redesign: make the SSE parser push-based (hedge for #474) | done | **Closes** | SD-83, §6.11 | §6.11's split-at-every-offset tests | Shape: the parser is internal; making it public is additive (§3 row 29) |
 
 ## 2. Spike
@@ -637,8 +637,8 @@ four and the **Not planned** count by two. Separately, each of the seven credent
 
 As it should appear under the recommended answers, one keyword per issue (`closing-issues.md#closing-keywords`); each
 proving test is in the Test plan. The lines after the `Closes` lines use no closing keyword before a number, so they
-close nothing (`closing-issues.md#negated-keyword-still-closes`). SD-91's precondition was authorized directly by the
-maintainer's message (implementation plan §1.2), so it takes no `Closes` line. The seven credential-leak lines
+close nothing (`closing-issues.md#negated-keyword-still-closes`). SD-91's precondition was authorised directly by the
+maintainer (implementation plan §1.2; #552's body), so it takes no `Closes` line. The seven credential-leak lines
 (#555–#561) hold where this pull request fixes the leak (implementation plan §1.3's route B); one fixed on `main` first
 (route A) has no line, its issue closed by that fix (SD-92).
 
