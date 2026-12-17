@@ -226,6 +226,7 @@ class UrlRedactorTest {
                 "https:u:S3CR3T@h.example/x",
                 "https:///u:S3CR3T@h.example/x",
                 "http:/u:S3CR3T@h.example/x?api-version=1",
+                "https:/u:S3CR3T@h.example/x#access_token=T0K",
                 "HTTPS:/u:S3CR3T@h.example/x",
             )
         for (raw in urls) {
