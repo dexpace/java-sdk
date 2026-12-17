@@ -106,6 +106,36 @@ class CrossOriginRedirectMarkerTest {
                 URL("http://[2001:db8::1]/b"),
             ),
         )
+        assertFalse(
+            CrossOriginRedirectMarker.isCrossOrigin(
+                URL("https://user:pass@MY-Z-API.example.com/a"),
+                URL("https://my-z-api.example.com/b"),
+            ),
+            "valid single-@ userinfo, hyphenated host, and 'Z' upper-case folding remain same-origin",
+        )
+    }
+
+    @Test
+    fun `prefix host and scheme-only mismatch with equal explicit port are cross-origin`() {
+        assertTrue(
+            CrossOriginRedirectMarker.isCrossOrigin(
+                URL("https://api.example/a"),
+                URL("https://api.example.com/b"),
+            ),
+        )
+        assertTrue(
+            CrossOriginRedirectMarker.isCrossOrigin(
+                URL("https://api.example.com/b"),
+                URL("https://api.example/a"),
+            ),
+        )
+        assertTrue(
+            CrossOriginRedirectMarker.isCrossOrigin(
+                URL("https://api.example.com:8443/a"),
+                URL("http://api.example.com:8443/b"),
+            ),
+            "differing scheme with equal explicit port must be cross-origin",
+        )
     }
 
     @Test
