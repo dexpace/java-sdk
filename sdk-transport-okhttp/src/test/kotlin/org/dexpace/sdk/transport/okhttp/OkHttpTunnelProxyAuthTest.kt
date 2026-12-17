@@ -239,6 +239,42 @@ class OkHttpTunnelProxyAuthTest {
     }
 
     @Test
+    fun `BYO transports created from one client reuse each other's pooled connections`() {
+        MockWebServer().use { proxy ->
+            proxy.start()
+            proxy.enqueue(MockResponse.Builder().code(200).body("first").build())
+            proxy.enqueue(MockResponse.Builder().code(200).body("second").build())
+
+            val byo =
+                OkHttpClient.Builder()
+                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
+                    .proxyAuthenticator(Authenticator { _, _ -> null })
+                    .build()
+
+            try {
+                val req = Request.builder().method(Method.GET).url("http://origin.invalid/data").build()
+                val bodies =
+                    List(2) {
+                        OkHttpTransport.create(byo).use { transport ->
+                            transport.execute(req).use { response -> response.body?.source()?.readUtf8() }
+                        }
+                    }
+                assertEquals(listOf("first", "second"), bodies)
+            } finally {
+                byo.dispatcher.executorService.shutdown()
+            }
+
+            assertEquals(2, proxy.requestCount, "expected one request per transport")
+            val connectionIndexes = List(2) { proxy.takeRequest().connectionIndex }
+            assertEquals(
+                listOf(0, 0),
+                connectionIndexes,
+                "the second transport must reuse the first transport's pooled connection",
+            )
+        }
+    }
+
+    @Test
     fun `managed proxyAuthenticator still answers plain HTTP proxy 407`() {
         MockWebServer().use { proxy ->
             proxy.start()
