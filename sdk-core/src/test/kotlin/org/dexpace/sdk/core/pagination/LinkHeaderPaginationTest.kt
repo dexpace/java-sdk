@@ -319,6 +319,10 @@ class LinkHeaderPaginationTest {
                 // Valid RFC 3986 URI with an unknown scheme: passes URI(ref) and exercises
                 // URL(base, ref) throwing MalformedURLException.
                 "<wat://example.com/p2>; rel=\"next\"",
+                // Signed ports, outside RFC 3986's `port = *DIGIT`: java.net.URL reads -1 and 443,
+                // OkHttp refuses -1, and java.net.URI finds no host in either.
+                "<https://api.example.com:-1/p2>; rel=\"next\"",
+                "<https://api.example.com:+443/p2>; rel=\"next\"",
             )
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
         val initial = initialRequest()
@@ -373,6 +377,9 @@ class LinkHeaderPaginationTest {
                 "https://API-1.example.com:8443/repo/issues?page=2",
                 "https://[2001:db8::1]:8443/repo/issues?page=2",
                 "https://user:pass@api.example.com/repo/issues?page=2",
+                // RFC 3986 allows an empty port and leading zeros (`port = *DIGIT`).
+                "https://api.example.com:/repo/issues?page=2",
+                "https://api.example.com:08443/repo/issues?page=2",
             )
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
         val initial = initialRequest()

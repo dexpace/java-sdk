@@ -126,7 +126,19 @@ public class LinkHeaderPaginationStrategy<T>
                     return false
                 }
             }
-            return true
+            return hasRfc3986Port(authority)
+        }
+
+        /**
+         * Holds the port of [authority] to RFC 3986 §3.2.3's `port = *DIGIT`. `java.net.URL` reads
+         * a signed port (`:+443` as 443, `:-1` as no port), which the character scan admits, as
+         * `-` and `+` are authority characters, while OkHttp refuses `-1` and `java.net.URI` finds
+         * no host in either.
+         */
+        private fun hasRfc3986Port(authority: String): Boolean {
+            // After the userinfo and past an IP literal's ']', the port is what follows a ':'.
+            val afterHost = authority.substringAfter('@').substringAfterLast(']')
+            return afterHost.substringAfter(':', missingDelimiterValue = "").all { it in '0'..'9' }
         }
 
         private fun isRfc3986AuthorityChar(ch: Char): Boolean =
