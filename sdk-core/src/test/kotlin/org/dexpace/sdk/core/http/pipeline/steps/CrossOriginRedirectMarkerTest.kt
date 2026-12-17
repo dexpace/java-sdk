@@ -146,6 +146,16 @@ class CrossOriginRedirectMarkerTest {
                 "'$ch' in the userinfo must keep the origin",
             )
         }
+        // A ':' in the host would start the port.
+        for (ch in RFC_3986_AUTHORITY_CHARS - ':') {
+            val host = "a${ch}b.example"
+            val seed = URL("https://$host/a")
+            assertEquals(host, seed.host, "precondition: '$ch' stays in the host")
+            assertFalse(
+                CrossOriginRedirectMarker.isCrossOrigin(seed, URL("https://$host/b")),
+                "'$ch' in the host must keep the origin",
+            )
+        }
     }
 
     @Test
@@ -160,6 +170,17 @@ class CrossOriginRedirectMarkerTest {
             assertTrue(
                 CrossOriginRedirectMarker.isCrossOrigin(seed, target),
                 "$code in the userinfo must leave the URL without an origin",
+            )
+        }
+        // java.net.URL refuses a control character or DEL in a host.
+        for (ch in others.filter { it.code in 0x20..0x7E }) {
+            val code = "U+%04X".format(ch.code)
+            val host = "a${ch}b.example"
+            val seed = URL("https://$host/a")
+            assertEquals(host, seed.host, "precondition: $code stays in the host")
+            assertTrue(
+                CrossOriginRedirectMarker.isCrossOrigin(seed, URL("https://$host/b")),
+                "$code in the host must leave the URL without an origin, even against the same host",
             )
         }
     }
