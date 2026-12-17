@@ -11,6 +11,7 @@ import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Credentials
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import org.dexpace.sdk.core.client.AsyncHttpClient
 import org.dexpace.sdk.core.client.HttpClient
@@ -47,11 +48,14 @@ import org.dexpace.sdk.core.generics.Builder as SdkBuilder
  *
  * Construction:
  * - [create] — BYO factory: wrap a caller-configured [OkHttpClient] (interceptors, dispatcher,
- *   SSL, connection pool, etc. are the caller's concern). When the client carries a
- *   `proxyAuthenticator`, the transport derives a shallow copy (`client.newBuilder()`, sharing
- *   the dispatcher and connection pool) that gates the authenticator so it answers proxy
- *   challenges (`CONNECT` or non-tunnelling routes) only and never an origin's in-tunnel 407.
- *   The transport's [close] is a no-op — the caller owns the client's lifecycle.
+ *   SSL, connection pool, etc. are the caller's concern). The transport derives a shallow copy
+ *   (`client.newBuilder()`, sharing the dispatcher and connection pool) that appends a final
+ *   network interceptor stripping `Proxy-Authorization` on tunnelling routes (so caller-set
+ *   proxy headers never leak to an origin inside an HTTPS tunnel; supply proxy credentials via
+ *   [ProxyOptions] or `OkHttpClient.Builder.proxyAuthenticator`) and, when a `proxyAuthenticator`
+ *   is configured, gates it so it answers proxy challenges (`CONNECT` or non-tunnelling routes)
+ *   only and never an origin's in-tunnel 407. The transport's [close] is a no-op — the caller
+ *   owns the client's lifecycle.
  * - [builder] — SDK-managed config: only the knobs the SDK pipeline cares about
  *   (timeouts, proxy, followRedirects). Internally constructs an [OkHttpClient]. When the
  *   transport is built this way it owns the underlying client, so [close] shuts down its
@@ -372,11 +376,14 @@ public class OkHttpTransport private constructor(
 
         /**
          * BYO factory: wrap a caller-configured [OkHttpClient]. The transport does not override
-         * `followRedirects`, timeouts, or interceptors, and [close] will NOT shut down this client
-         * (the caller owns its lifecycle). If [client] has a `proxyAuthenticator`, a shallow
-         * derived client (`client.newBuilder()`, sharing the dispatcher and connection pool) gates
-         * it so it answers only proxy challenges (`CONNECT` or non-tunnelling proxy routes) and
-         * never an origin server's 407 inside an HTTPS tunnel.
+         * `followRedirects`, timeouts, or caller interceptors, and [close] will NOT shut down this
+         * client (the caller owns its lifecycle). A shallow derived client (`client.newBuilder()`,
+         * sharing the dispatcher and connection pool) appends a final network interceptor that
+         * removes `Proxy-Authorization` on tunnelling routes (`requiresTunnel() == true`), and
+         * when [client] has a `proxyAuthenticator`, gates it so it answers only proxy challenges
+         * (`CONNECT` or non-tunnelling proxy routes) and never an origin server's 407 inside an
+         * HTTPS tunnel. Supply proxy credentials via [ProxyOptions] or
+         * `OkHttpClient.Builder.proxyAuthenticator`.
          *
          * @param droppedHeaderLogging how the transport logs a model-valid header OkHttp cannot
          *   encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
@@ -387,16 +394,13 @@ public class OkHttpTransport private constructor(
             client: OkHttpClient,
             droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
         ): OkHttpTransport {
-            val effectiveClient =
-                if (client.proxyAuthenticator === Authenticator.NONE) {
-                    client
-                } else {
-                    client.newBuilder()
-                        .proxyAuthenticator(wrapProxyAuthenticator(client.proxyAuthenticator))
-                        .build()
-                }
+            val builder = client.newBuilder()
+            if (client.proxyAuthenticator !== Authenticator.NONE) {
+                builder.proxyAuthenticator(wrapProxyAuthenticator(client.proxyAuthenticator))
+            }
+            builder.addNetworkInterceptor(STRIP_TUNNEL_PROXY_AUTH_INTERCEPTOR)
             return OkHttpTransport(
-                effectiveClient,
+                builder.build(),
                 owned = false,
                 droppedHeaderLogging = droppedHeaderLogging,
             )
@@ -405,6 +409,26 @@ public class OkHttpTransport private constructor(
         /** Returns a fresh [Builder] for SDK-managed [OkHttpClient] construction. */
         @JvmStatic
         public fun builder(): Builder = Builder()
+
+        /**
+         * Final network interceptor removing `Proxy-Authorization` from requests sent inside an
+         * HTTPS `CONNECT` tunnel (`route.requiresTunnel() == true`). Per RFC 9110 §11.7.2,
+         * `Proxy-Authorization` targets the next inbound proxy; inside a tunnel, forwarding it
+         * leaks proxy credentials to the origin server. Direct routes and plain HTTP proxy routes
+         * (`!requiresTunnel()`) keep the header intact.
+         */
+        private val STRIP_TUNNEL_PROXY_AUTH_INTERCEPTOR: Interceptor =
+            Interceptor { chain ->
+                val request = chain.request()
+                val tunnels = chain.connection()?.route()?.requiresTunnel() == true
+                val outbound =
+                    if (tunnels && request.header("Proxy-Authorization") != null) {
+                        request.newBuilder().removeHeader("Proxy-Authorization").build()
+                    } else {
+                        request
+                    }
+                chain.proceed(outbound)
+            }
 
         /**
          * Wraps [delegate] so it answers a `407` only when the challenge came from a proxy
@@ -543,6 +567,7 @@ public class OkHttpTransport private constructor(
             // consume-guard. Disable it on SDK-managed clients only; BYO clients keep their
             // own configuration.
             okBuilder.retryOnConnectionFailure(false)
+            okBuilder.addNetworkInterceptor(STRIP_TUNNEL_PROXY_AUTH_INTERCEPTOR)
             return OkHttpTransport(okBuilder.build(), owned = true, droppedHeaderLogging = droppedHeaderLogging)
         }
 
