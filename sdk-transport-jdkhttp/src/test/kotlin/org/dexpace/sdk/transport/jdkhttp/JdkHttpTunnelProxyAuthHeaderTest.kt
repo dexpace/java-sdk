@@ -28,10 +28,11 @@ import kotlin.test.assertNull
 /**
  * A `Proxy-Authorization` header set on a request addresses the proxy, so none may reach the
  * origin at the far end of a `CONNECT` tunnel (`TRANSPORT-30` in `docs/product-spec.md`). The
- * `java.net.http` client keeps it off every request it writes inside a tunnel on its own; these
- * cases pin that, beside `OkHttpTunnelProxyAuthHeaderTest`'s for the OkHttp transport. Whether the
- * client also puts the header on the `CONNECT` turns on the JVM's
- * `jdk.http.auth.tunneling.disabledSchemes`, so only the origin's request is asserted.
+ * `java.net.http` client keeps it off the request it writes inside a tunnel on its own; these
+ * cases pin that, beside `OkHttpTunnelProxyAuthHeaderTest`'s for the OkHttp transport. The client
+ * puts the header on the `CONNECT` instead, unless the JVM's
+ * `jdk.http.auth.tunneling.disabledSchemes` names its scheme, so only the origin's request is
+ * asserted.
  */
 class JdkHttpTunnelProxyAuthHeaderTest {
     @BeforeTest
