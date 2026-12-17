@@ -322,8 +322,7 @@ public open class DefaultRedirectStep
             logger.atWarning()
                 .event("http.redirect.malformed_location")
                 // Only as safe as the redactor, which keeps whatever precedes the first `?` or `#` of a
-                // value it cannot parse (OBS-16): userinfo in such a value, scheme-relative
-                // (`//user:pass@host/a b`) or under an unknown scheme, still reaches this record (#230).
+                // value it cannot parse (OBS-16), userinfo included (#230).
                 .field("location.raw", UrlRedactor.redactUrlValue(location))
                 .field("error.type", cause::class.java.simpleName ?: "Throwable")
                 .log()
