@@ -46,10 +46,12 @@ import org.dexpace.sdk.core.generics.Builder as SdkBuilder
  * `Call.cancel`.
  *
  * Construction:
- * - [create] — BYO factory: hand the transport a fully-configured [OkHttpClient]
- *   (interceptors, dispatcher, SSL, connection pool, etc. are the caller's concern). The
- *   SDK does not clone or rebuild the supplied client. The transport's [close] is a no-op
- *   in this case — the caller owns the client's lifecycle.
+ * - [create] — BYO factory: wrap a caller-configured [OkHttpClient] (interceptors, dispatcher,
+ *   SSL, connection pool, etc. are the caller's concern). When the client carries a
+ *   `proxyAuthenticator`, the transport derives a shallow copy (`client.newBuilder()`, sharing
+ *   the dispatcher and connection pool) that gates the authenticator so it answers proxy
+ *   challenges (`CONNECT` or non-tunnelling routes) only and never an origin's in-tunnel 407.
+ *   The transport's [close] is a no-op — the caller owns the client's lifecycle.
  * - [builder] — SDK-managed config: only the knobs the SDK pipeline cares about
  *   (timeouts, proxy, followRedirects). Internally constructs an [OkHttpClient]. When the
  *   transport is built this way it owns the underlying client, so [close] shuts down its
@@ -369,9 +371,12 @@ public class OkHttpTransport private constructor(
         private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.okhttp.OkHttpTransport")
 
         /**
-         * BYO factory: wrap a fully-configured [OkHttpClient]. The supplied client is used
-         * verbatim — the SDK does not override `followRedirects`, timeouts, or interceptors,
-         * and [close] will NOT shut down this client (the caller owns its lifecycle).
+         * BYO factory: wrap a caller-configured [OkHttpClient]. The transport does not override
+         * `followRedirects`, timeouts, or interceptors, and [close] will NOT shut down this client
+         * (the caller owns its lifecycle). If [client] has a `proxyAuthenticator`, a shallow
+         * derived client (`client.newBuilder()`, sharing the dispatcher and connection pool) gates
+         * it so it answers only proxy challenges (`CONNECT` or non-tunnelling proxy routes) and
+         * never an origin server's 407 inside an HTTPS tunnel.
          *
          * @param droppedHeaderLogging how the transport logs a model-valid header OkHttp cannot
          *   encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
@@ -381,11 +386,38 @@ public class OkHttpTransport private constructor(
         public fun create(
             client: OkHttpClient,
             droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
-        ): OkHttpTransport = OkHttpTransport(client, owned = false, droppedHeaderLogging = droppedHeaderLogging)
+        ): OkHttpTransport {
+            val effectiveClient =
+                if (client.proxyAuthenticator === Authenticator.NONE) {
+                    client
+                } else {
+                    client.newBuilder()
+                        .proxyAuthenticator(wrapProxyAuthenticator(client.proxyAuthenticator))
+                        .build()
+                }
+            return OkHttpTransport(
+                effectiveClient,
+                owned = false,
+                droppedHeaderLogging = droppedHeaderLogging,
+            )
+        }
 
         /** Returns a fresh [Builder] for SDK-managed [OkHttpClient] construction. */
         @JvmStatic
         public fun builder(): Builder = Builder()
+
+        /**
+         * Wraps [delegate] so it answers a `407` only when the challenge came from a proxy
+         * (`CONNECT` handshake or a non-tunnelling HTTP proxy route), never when an origin server
+         * answers `407` inside an established HTTPS tunnel.
+         */
+        private fun wrapProxyAuthenticator(delegate: Authenticator): Authenticator =
+            Authenticator { route, response ->
+                val isProxyChallenge =
+                    response.request.method.equals("CONNECT", ignoreCase = true) ||
+                        (route != null && !route.requiresTunnel())
+                if (isProxyChallenge) delegate.authenticate(route, response) else null
+            }
     }
 
     /**
@@ -493,8 +525,10 @@ public class OkHttpTransport private constructor(
          * defaults. The transport owns the resulting client, so [OkHttpTransport.close]
          * will shut down its dispatcher executor and evict its connection pool.
          */
-        override fun build(): OkHttpTransport {
-            val okBuilder = OkHttpClient.Builder()
+        override fun build(): OkHttpTransport = buildWith(OkHttpClient.Builder())
+
+        @JvmSynthetic
+        internal fun buildWith(okBuilder: OkHttpClient.Builder): OkHttpTransport {
             connectTimeout?.let { okBuilder.connectTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
             readTimeout?.let { okBuilder.readTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
             writeTimeout?.let { okBuilder.writeTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
@@ -562,20 +596,22 @@ public class OkHttpTransport private constructor(
             val pass = options.password
             if (user != null && pass != null) {
                 okBuilder.proxyAuthenticator(
-                    Authenticator { _, response ->
-                        // Basic auth challenge handler. Returns null when the credential
-                        // has already been supplied (avoids an infinite retry loop on a
-                        // wrong password) — the response itself carries the prior request.
-                        val priorRequest = response.request
-                        if (priorRequest.header("Proxy-Authorization") != null) {
-                            null
-                        } else {
-                            val credential = Credentials.basic(user, pass)
-                            priorRequest.newBuilder()
-                                .header("Proxy-Authorization", credential)
-                                .build()
-                        }
-                    },
+                    wrapProxyAuthenticator(
+                        Authenticator { _, response ->
+                            // Basic auth challenge handler. Returns null when the credential
+                            // has already been supplied (avoids an infinite retry loop on a
+                            // wrong password) — the response itself carries the prior request.
+                            val priorRequest = response.request
+                            if (priorRequest.header("Proxy-Authorization") != null) {
+                                null
+                            } else {
+                                val credential = Credentials.basic(user, pass)
+                                priorRequest.newBuilder()
+                                    .header("Proxy-Authorization", credential)
+                                    .build()
+                            }
+                        },
+                    ),
                 )
             }
         }
