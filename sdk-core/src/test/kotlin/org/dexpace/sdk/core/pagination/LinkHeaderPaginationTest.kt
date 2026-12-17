@@ -286,6 +286,57 @@ class LinkHeaderPaginationTest {
         assertEquals(listOf("p", "q"), paginator.iterateAll().toList())
     }
 
+    @Test
+    fun `backslash authority in rel next link ends the stream without sending a request`() {
+        // On JDK 8/11/17, URL(base, "https://evil.example\\@api.example.com/p2") parses host
+        // api.example.com while OkHttp connects to evil.example. RFC 3986 / URI rejects '\' and
+        // the strategy must treat the link as unresolvable (end of stream).
+        val client = StubHttpClient()
+        client.on("https://api.example.com/repo/issues") { req ->
+            textResponse(
+                req,
+                "i1,i2",
+                extraHeaders =
+                    mapOf("Link" to "<https://evil.example\\@api.example.com/p2>; rel=\"next\""),
+            )
+        }
+
+        val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
+        val paginator = Paginator(client, initialRequest(), strategy)
+        assertEquals(listOf("i1", "i2"), paginator.iterateAll().toList())
+        assertEquals(1, client.callCount)
+    }
+
+    @Test
+    fun `two-at authority and empty host and invalid URI next links end the stream`() {
+        val hostileLinks =
+            listOf(
+                "<https://bob@corp.example:S3CR3T@api.example.com/p2>; rel=\"next\"",
+                "<https:///evil.example/p2>; rel=\"next\"",
+                "<https:/evil.example/p2>; rel=\"next\"",
+                "<not a url>; rel=\"next\"",
+                "<https://\u0131bm.example/p2>; rel=\"next\"",
+            )
+        val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
+        val initial = initialRequest()
+        for (linkHeader in hostileLinks) {
+            val headers =
+                org.dexpace.sdk.core.http.common.Headers.Builder()
+                    .addUnsafeNonAscii("Link", linkHeader)
+                    .build()
+            val response =
+                Response.builder()
+                    .request(initial)
+                    .protocol(org.dexpace.sdk.core.http.common.Protocol.HTTP_1_1)
+                    .status(org.dexpace.sdk.core.http.response.Status.OK)
+                    .headers(headers)
+                    .body(stringBody("i1"))
+                    .build()
+            val info = strategy.parse(response, initial)
+            assertEquals(null, info.nextRequest, "expected end-of-stream for Link: $linkHeader")
+        }
+    }
+
     private fun stringBody(content: String): org.dexpace.sdk.core.http.response.ResponseBody {
         val bytes = content.toByteArray(Charsets.UTF_8)
         return object : org.dexpace.sdk.core.http.response.ResponseBody() {

@@ -10,6 +10,8 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import java.net.MalformedURLException
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URL
 
 /**
@@ -81,21 +83,53 @@ public class LinkHeaderPaginationStrategy<T>
             try {
                 val base = response.request.url
                 val ref = nextUrlString.trim()
-                if (ref.startsWith("?")) {
-                    // RFC 3986 query-only reference: keep the base's FULL path and replace only the
-                    // query. Both URL(base, ref) and URI.resolve follow the older RFC 2396 here and
-                    // drop the base's last path segment (".../repo/?page=2" instead of
-                    // ".../repo/issues?page=2"), pointing the next page at the wrong resource. Splice
-                    // the already-encoded base components directly so nothing is re-encoded.
-                    URL("${base.protocol}://${base.authority}${base.path}$ref")
-                } else {
-                    URL(base, nextUrlString)
-                }
+                val refUri = URI(ref)
+                if (refUri.isAbsolute && refUri.rawAuthority.isNullOrEmpty()) return null
+                val resolved =
+                    if (ref.startsWith("?")) {
+                        // RFC 3986 query-only reference: keep the base's FULL path and replace only the
+                        // query. Both URL(base, ref) and URI.resolve follow the older RFC 2396 here and
+                        // drop the base's last path segment (".../repo/?page=2" instead of
+                        // ".../repo/issues?page=2"), pointing the next page at the wrong resource. Splice
+                        // the already-encoded base components directly so nothing is re-encoded.
+                        URL("${base.protocol}://${base.authority}${base.path}$ref")
+                    } else {
+                        URL(base, ref)
+                    }
+                // Validate the resolved URL against java.net.URI and RFC 3986 §3.2 authority
+                // grammar so parser differentials (such as '\' in userinfo, multiple '@', empty
+                // hosts, or non-ASCII authorities) cannot redirect pagination to a foreign host.
+                URI(resolved.toExternalForm())
+                if (hasValidRfc3986Authority(resolved)) resolved else null
             } catch (ignored: MalformedURLException) {
                 // Unresolvable next link (e.g. unknown scheme): stop paginating rather than letting
                 // the exception abort iteration.
                 null
+            } catch (ignored: URISyntaxException) {
+                // Invalid RFC 3986 URI syntax (e.g. backslash or whitespace): stop paginating.
+                null
             }
+
+        private fun hasValidRfc3986Authority(url: URL): Boolean {
+            val authority = url.authority
+            if (authority.isNullOrEmpty() || url.host.isNullOrEmpty()) return false
+            var atCount = 0
+            for (ch in authority) {
+                if (ch == '@') {
+                    atCount++
+                    if (atCount > 1) return false
+                } else if (!isRfc3986AuthorityChar(ch)) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private fun isRfc3986AuthorityChar(ch: Char): Boolean =
+            ch in 'a'..'z' ||
+                ch in 'A'..'Z' ||
+                ch in '0'..'9' ||
+                ch in "-._~%!$&'()*+,;=:[]"
 
         /**
          * Parses an RFC 5988 `Link` header value (possibly the concatenation of multiple
