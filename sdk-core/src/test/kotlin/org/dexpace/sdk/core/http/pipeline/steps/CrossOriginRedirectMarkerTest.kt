@@ -98,9 +98,11 @@ class CrossOriginRedirectMarkerTest {
 
     @Test
     fun `two host-less URLs are cross-origin even when their scheme and port match`() {
-        // java.net.URL reads an empty host for an authority holding two '@', where OkHttp
-        // connects to the host after the last one: these two match on (scheme, host, port),
-        // yet OkHttp sends the first to ibm.example and the second to evil.example.
+        // java.net.URL reads an empty host for an authority holding two '@' from JDK 8u121 on,
+        // where OkHttp connects to the host after the last one: these two match on (scheme,
+        // host, port), yet OkHttp sends the first to ibm.example and the second to evil.example.
+        // The empty-host test and the '@' count each refuse them; the next two tests hold each
+        // of those checks alone.
         val seed = URL("https://bob@corp.example:secret@ibm.example/start")
         val target = URL("https://a@b@evil.example/next")
         assertEquals("", seed.host, "precondition: java.net.URL reads no host for two '@'")
@@ -109,6 +111,28 @@ class CrossOriginRedirectMarkerTest {
         assertTrue(CrossOriginRedirectMarker.isCrossOrigin(seed, target), "$seed -> $target")
         assertTrue(CrossOriginRedirectMarker.isCrossOrigin(target, seed), "$target -> $seed")
         assertTrue(CrossOriginRedirectMarker.isCrossOrigin(seed, seed), "a host-less URL has no origin")
+    }
+
+    @Test
+    fun `an empty host leaves no origin even when the authority holds no at-sign`() {
+        // No '@' to count here: only the empty-host test refuses these.
+        val seed = URL("https://:443/a")
+        val target = URL("https://:443/b")
+        assertEquals("", seed.host, "precondition: java.net.URL reads no host for ':443'")
+
+        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(seed, target), "an empty host has no origin")
+    }
+
+    @Test
+    fun `an authority with two at-signs has no origin even where the URL type reads a host`() {
+        // JDK 8 before 8u121 parses the text after the first '@' as the host, and
+        // URL(protocol, host, port, file) keeps an '@' in the host on JDK 8 and 11, while
+        // OkHttp splits such an authority at its last '@'. Only the '@' count refuses these.
+        val seed = URL("https", "a@b@ibm.example", -1, "/x")
+        val target = URL("https", "a@b@ibm.example", -1, "/y")
+        assertEquals("a@b@ibm.example", seed.host, "precondition: java.net.URL keeps the '@' in the host")
+
+        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(seed, target), "two '@' leave no origin")
     }
 
     @Test

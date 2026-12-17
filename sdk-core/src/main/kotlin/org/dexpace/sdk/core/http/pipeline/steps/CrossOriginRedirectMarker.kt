@@ -44,14 +44,15 @@ internal object CrossOriginRedirectMarker {
      * effective port (the RFC 6454 origin tuple), as `REDIR-8` in `docs/product-spec.md` judges
      * a redirect.
      *
-     * A URL has no origin when it has no authority or host, or when its authority holds a
-     * character outside RFC 3986 §3.2's authority characters: `java.net.URL` and a transport can
-     * split such an authority differently, so the host compared here would not be the one the
-     * request reaches: OkHttp ends an authority at a `\`, which `java.net.URL` keeps in the
-     * userinfo on JDK 8 and 11. That check is what makes a host spelled with a non-ASCII
-     * letter (`ı`, `İ`, `ſ`, `K`) cross-origin: it refuses every non-ASCII authority, so such a
-     * URL is cross-origin to every URL, one spelled alike included, and no IDNA conversion is
-     * attempted.
+     * A URL has no origin when it has no authority or host, or when its authority holds more
+     * than one `@` or a character outside RFC 3986 §3.2's authority characters: `java.net.URL`
+     * and a transport can split such an authority differently, so the host compared here would
+     * not be the one the request reaches. OkHttp ends an authority at a `\`, which
+     * `java.net.URL` keeps in the userinfo on JDK 8 and 11, and reads the host after the last
+     * `@`, where JDK 8 before 8u121 reads it after the first. That check is what makes a host
+     * spelled with a non-ASCII letter (`ı`, `İ`, `ſ`, `K`) cross-origin: it refuses every
+     * non-ASCII authority, so such a URL is cross-origin to every URL, one spelled alike
+     * included, and no IDNA conversion is attempted.
      *
      * Scheme and host are compared folding ASCII `A`–`Z` alone. That fold changes no verdict
      * today, as `java.net.URL` lowercases the scheme and the authority check admits only ASCII,
@@ -76,10 +77,11 @@ internal object CrossOriginRedirectMarker {
 
     private fun hasValidOrigin(url: URL): Boolean {
         val authority = url.authority
-        // The empty-host test also refuses an authority holding two '@', as java.net.URL reads
-        // no host for one (JDK 8u514, 11.0.33 and 21.0.13), so no '@' is counted.
         if (authority.isNullOrEmpty() || url.host.isNullOrEmpty()) return false
-        return authority.all(::isRfc3986AuthorityChar)
+        // java.net.URL reads no host for an authority with two '@' from JDK 8u121 on, but JDK 8
+        // before it reads the host after the first '@', and URL(protocol, host, port, file)
+        // keeps an '@' in the host on JDK 8 and 11, while OkHttp reads it after the last '@'.
+        return authority.count { it == '@' } <= 1 && authority.all(::isRfc3986AuthorityChar)
     }
 
     /**
