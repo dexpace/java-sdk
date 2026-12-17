@@ -36,8 +36,12 @@ class CrossOriginRedirectMarkerTest {
     @Test
     fun `non-ASCII lookalike hosts are treated as cross-origin`() {
         // Kotlin's String.equals(..., ignoreCase = true) folds U+0130, U+0131, U+017F, and
-        // U+212A to ASCII letters, whereas transports canonicalise them to distinct punycode
-        // domains (or refuse them). Every one must be judged cross-origin.
+        // U+212A to ASCII letters. OkHttp 5.0.0 sends the first two to other punycode domains
+        // (xn--ibm-8dc.example, xn--bm-gpa.example) and the last two to the ASCII host itself,
+        // and java.net.URI reads no host from any of them, so the comparison cannot tell where
+        // one leads: every one must be judged cross-origin. The authority check decides it by
+        // refusing any non-ASCII authority, and the ASCII-only host fold would too: this test
+        // stays green with either one undone and reddens with both.
         val pairs =
             listOf(
                 // dotless i (ı)

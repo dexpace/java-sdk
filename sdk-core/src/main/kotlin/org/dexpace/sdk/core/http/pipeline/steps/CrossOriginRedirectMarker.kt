@@ -40,11 +40,23 @@ internal object CrossOriginRedirectMarker {
     const val MARKER_VALUE: String = "1"
 
     /**
-     * Returns `true` when [a] and [b] differ in scheme, host, or effective port (the RFC 6454
-     * origin tuple), or when either URL has no valid RFC 3986 authority/host. Scheme and host
-     * comparison use ASCII-only case folding so non-ASCII lookalike hosts (`ı`, `İ`, `ſ`, `K`)
-     * are never treated as same-origin with ASCII hosts. IDNA normalisation of
-     * application-supplied URLs is deliberately out of scope here.
+     * Returns `true` when [a] or [b] has no origin, or when they differ in scheme, host, or
+     * effective port (the RFC 6454 origin tuple), as `REDIR-8` in `docs/product-spec.md` judges
+     * a redirect.
+     *
+     * A URL has no origin when it has no authority or host, or when its authority holds a
+     * character outside RFC 3986 §3.2's authority characters: `java.net.URL` and a transport can
+     * split such an authority differently, so the host compared here would not be the one the
+     * request reaches: OkHttp ends an authority at a `\`, which `java.net.URL` keeps in the
+     * userinfo on JDK 8 and 11. That check is what makes a host spelled with a non-ASCII
+     * letter (`ı`, `İ`, `ſ`, `K`) cross-origin: it refuses every non-ASCII authority, so such a
+     * URL is cross-origin to every URL, one spelled alike included, and no IDNA conversion is
+     * attempted.
+     *
+     * Scheme and host are compared folding ASCII `A`–`Z` alone. That fold changes no verdict
+     * today, as `java.net.URL` lowercases the scheme and the authority check admits only ASCII,
+     * but `String.equals(ignoreCase = true)` folds `ı`, `İ`, `ſ` and `K` onto ASCII letters, so
+     * it would trust a lookalike host were that check ever relaxed.
      */
     fun isCrossOrigin(
         a: URL,
