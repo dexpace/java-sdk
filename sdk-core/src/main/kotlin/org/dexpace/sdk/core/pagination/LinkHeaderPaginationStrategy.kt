@@ -30,8 +30,10 @@ import java.net.URL
  * Per RFC 8288 a `rel="next"` target may be a relative reference (e.g.
  * `</things?page=2>; rel="next"`). The strategy resolves such targets against the
  * originating page's response URL, so both absolute and relative `next` links paginate
- * correctly. A target that cannot be resolved into a valid URL is treated as end-of-stream
- * rather than aborting iteration.
+ * correctly. A target is followed only when `java.net.URI` parses both it and the URL it
+ * resolves to, so a raw space, `|` or `\` ends the stream, and when that URL's authority has a
+ * non-empty host, at most one `@`, only RFC 3986 authority characters and a port of digits. Any
+ * other target is treated as end-of-stream rather than aborting iteration.
  *
  * The parser implements the subset of RFC 5988 that REST APIs actually use:
  *
@@ -62,8 +64,8 @@ public class LinkHeaderPaginationStrategy<T>
             // extractNextUrl already maps to null (no `rel="next"`).
             val nextUrlString: String? =
                 extractNextUrl(response.headers.values(linkHeader).joinToString(separator = ","))
-            // A `rel="next"` target that cannot be parsed into a valid URL ends the stream (null)
-            // rather than aborting iteration with a MalformedURLException from resolveNextUrl.
+            // A `rel="next"` target resolveNextUrl refuses ends the stream (null) rather than
+            // aborting iteration.
             val nextUrl: URL? =
                 if (nextUrlString.isNullOrEmpty()) null else resolveNextUrl(response, nextUrlString)
             val nextRequest: Request? =
@@ -74,7 +76,8 @@ public class LinkHeaderPaginationStrategy<T>
         /**
          * Resolves [nextUrlString] (which may be an absolute or relative reference per
          * RFC 8288) against the originating page's response URL. Returns `null` — signalling
-         * end-of-stream — when the target cannot be resolved into a valid URL.
+         * end-of-stream — when `java.net.URI` refuses the target or the URL it resolves to, or
+         * the resolved authority fails [hasValidRfc3986Authority].
          */
         private fun resolveNextUrl(
             response: Response,
@@ -98,9 +101,11 @@ public class LinkHeaderPaginationStrategy<T>
                         // host/port checks remain tracked in #565.
                         URL(base, ref)
                     }
-                // Validate the resolved URL against java.net.URI and RFC 3986 §3.2 authority
-                // grammar so parser differentials (such as '\' in userinfo, multiple '@', empty
-                // hosts, or non-ASCII authorities) cannot redirect pagination to a foreign host.
+                // Validate the resolved URL with java.net.URI and RFC 3986 §3.2's authority
+                // grammar: '\' in userinfo, a second '@', an empty host or a non-ASCII authority
+                // makes java.net.URL read a host other than the one OkHttp connects to. A
+                // percent-encoded host, which OkHttp decodes, is left to #565; a link to another
+                // origin is followed with the initial request's headers, as #268 records.
                 URI(resolved.toExternalForm())
                 if (hasValidRfc3986Authority(resolved)) resolved else null
             } catch (ignored: MalformedURLException) {
@@ -119,8 +124,9 @@ public class LinkHeaderPaginationStrategy<T>
             for (ch in authority) {
                 if (ch == '@') {
                     atCount++
-                    // Modern JDKs already clear url.host on two '@'; keep this check to enforce
-                    // RFC 3986 §3.2 on older JDK 8/11 builds.
+                    // Parsing clears url.host on a second '@' from JDK 8u121 on, but JDK 8
+                    // updates before it keep an '@' in the host, as URL(protocol, host, port,
+                    // file) does on JDK 8 and 11; OkHttp splits such an authority at its last '@'.
                     if (atCount > 1) return false
                 } else if (!isRfc3986AuthorityChar(ch)) {
                     return false
