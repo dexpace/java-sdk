@@ -14,8 +14,6 @@ import okhttp3.EventListener
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
-import okhttp3.tls.HandshakeCertificates
-import okhttp3.tls.HeldCertificate
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.io.Io
@@ -34,17 +32,6 @@ class OkHttpTunnelProxyAuthHeaderTest {
     @BeforeTest
     fun setUp() {
         Io.installProvider(OkioIoProvider)
-    }
-
-    private fun localhostCerts(): Pair<HandshakeCertificates, HandshakeCertificates> {
-        val held =
-            HeldCertificate.Builder()
-                .addSubjectAlternativeName("localhost")
-                .addSubjectAlternativeName("127.0.0.1")
-                .build()
-        val serverCerts = HandshakeCertificates.Builder().heldCertificate(held).build()
-        val clientCerts = HandshakeCertificates.Builder().addTrustedCertificate(held.certificate).build()
-        return serverCerts to clientCerts
     }
 
     @Test
