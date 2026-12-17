@@ -41,15 +41,18 @@ internal object CrossOriginRedirectMarker {
 
     /**
      * Returns `true` when [a] and [b] differ in scheme, host, or effective port (the RFC 6454
-     * origin tuple). Host comparison is case-insensitive; the port is normalised to the
-     * scheme's default when the URL omits it.
+     * origin tuple), or when either URL has no valid RFC 3986 authority/host. Scheme and host
+     * comparison use ASCII-only case folding so non-ASCII lookalike hosts (`ı`, `İ`, `ſ`, `K`)
+     * are never treated as same-origin with ASCII hosts. IDNA normalisation of
+     * application-supplied URLs is deliberately out of scope here.
      */
     fun isCrossOrigin(
         a: URL,
         b: URL,
     ): Boolean {
-        if (!a.protocol.equals(b.protocol, ignoreCase = true)) return true
-        if (!hostsEqual(a.host, b.host)) return true
+        if (!hasValidOrigin(a) || !hasValidOrigin(b)) return true
+        if (!asciiEqualsIgnoreCase(a.protocol, b.protocol)) return true
+        if (!asciiEqualsIgnoreCase(a.host, b.host)) return true
         return effectivePort(a) != effectivePort(b)
     }
 
@@ -59,10 +62,43 @@ internal object CrossOriginRedirectMarker {
     /** Returns a copy of [headers] with the marker header removed. */
     fun strip(headers: Headers): Headers = headers.newBuilder().remove(MARKER_HEADER).build()
 
-    private fun hostsEqual(
-        a: String?,
-        b: String?,
-    ): Boolean = (a ?: "").equals(b ?: "", ignoreCase = true)
+    private fun hasValidOrigin(url: URL): Boolean {
+        val authority = url.authority
+        if (authority.isNullOrEmpty() || url.host.isNullOrEmpty()) return false
+        var atCount = 0
+        for (ch in authority) {
+            if (ch == '@') {
+                atCount++
+                // Modern JDKs already clear url.host on two '@'; keep this check to enforce
+                // RFC 3986 §3.2 on older JDK 8/11 builds.
+                if (atCount > 1) return false
+            } else if (!isRfc3986AuthorityChar(ch)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun isRfc3986AuthorityChar(ch: Char): Boolean =
+        ch in 'a'..'z' ||
+            ch in 'A'..'Z' ||
+            ch in '0'..'9' ||
+            ch in "-._~%!$&'()*+,;=:[]"
+
+    private fun asciiEqualsIgnoreCase(
+        a: String,
+        b: String,
+    ): Boolean {
+        if (a.length != b.length) return false
+        for (i in a.indices) {
+            if (asciiLower(a[i]) != asciiLower(b[i])) return false
+        }
+        return true
+    }
+
+    private fun asciiLower(ch: Char): Char = if (ch in 'A'..'Z') (ch.code + ASCII_CASE_DELTA).toChar() else ch
 
     private fun effectivePort(url: URL): Int = if (url.port == -1) url.defaultPort else url.port
+
+    private const val ASCII_CASE_DELTA: Int = 'a'.code - 'A'.code
 }
