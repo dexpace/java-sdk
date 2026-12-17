@@ -22,6 +22,7 @@ import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpClient
 import org.dexpace.sdk.io.OkioIoProvider
+import org.slf4j.event.Level
 import java.util.EnumSet
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -680,55 +681,66 @@ class RedirectStepTest {
     }
 
     @Test
-    fun `unresolvable Location WARN log redacts query and fragment secrets`() {
-        val fake =
-            FakeHttpClient()
-                .enqueue { status(302).header("Location", "/a b?api_key=SECRET") }
-                .enqueue {
-                    status(302).header("Location", "https://api.example.com/with space#access_token=FRAGSECRET")
-                }
-                .enqueue {
-                    status(302).header("Location", "fake-scheme://api.example.com/path?api_key=SCHEMESECRET")
-                }
-                .enqueue {
-                    status(302).header("Location", "https://user:PASSSECRET@api.example.com/with space")
-                }
+    fun `unresolvable relative Location is logged at WARN with its query dropped`() {
+        val record = malformedLocationRecord("https://api.example.com/v1", "/a b?api_key=SECRET")
 
-        val fakeSlf4j = FakeSlf4jLogger("test.redirect.malformed")
-        val clientLogger = ClientLogger.forTesting(fakeSlf4j)
-        val pipeline =
-            HttpPipelineBuilder(fake)
-                .append(DefaultRedirectStep(HttpRedirectOptions(), clientLogger))
-                .build()
+        assertEquals(Level.WARN, record.level)
+        assertEquals("/a b?***", record.field("location.raw"))
+        assertEquals("IllegalArgumentException", record.field("error.type"))
+    }
 
-        repeat(4) {
-            assertEquals(302, pipeline.send(getRequest("https://api.example.com/v1")).status.code)
-        }
+    @Test
+    fun `unresolvable absolute Location is logged with its fragment token redacted`() {
+        val record =
+            malformedLocationRecord(
+                "https://api.example.com/v1",
+                "https://api.example.com/with space#access_token=SECRET",
+            )
 
-        val malformedRecords =
-            fakeSlf4j.records.filter { rec ->
-                rec.keyValues.any { it.key == "event" && it.value == "http.redirect.malformed_location" }
-            }
-        assertEquals(4, malformedRecords.size)
-        malformedRecords.forEach { rec ->
-            assertEquals(org.slf4j.event.Level.WARN, rec.level, "malformed_location must log at WARN")
-        }
+        assertEquals("https://api.example.com/with space#access_token=***", record.field("location.raw"))
+        assertEquals("IllegalArgumentException", record.field("error.type"))
+    }
 
-        val locations =
-            malformedRecords.map { rec ->
-                rec.keyValues.first { it.key == "location.raw" }.value.toString()
-            }
-        assertEquals("/a b?***", locations[0])
-        assertFalse(locations[0].contains("SECRET"), "query secret leaked in WARN log: ${locations[0]}")
+    @Test
+    fun `unresolvable Location is logged with its userinfo redacted`() {
+        val record =
+            malformedLocationRecord("https://api.example.com/v1", "https://user:SECRET@api.example.com/with space")
 
-        assertEquals("https://api.example.com/with space#access_token=***", locations[1])
-        assertFalse(locations[1].contains("FRAGSECRET"), "fragment secret leaked in WARN log: ${locations[1]}")
+        assertEquals("https://***:***@api.example.com/with space", record.field("location.raw"))
+        assertEquals("IllegalArgumentException", record.field("error.type"))
+    }
 
-        assertEquals("fake-scheme://api.example.com/path?***", locations[2])
-        assertFalse(locations[2].contains("SCHEMESECRET"), "scheme-path query secret leaked: ${locations[2]}")
+    @Test
+    fun `unresolvable Location log keeps allow-listed query values`() {
+        val record =
+            malformedLocationRecord(
+                "https://api.example.com/v1",
+                "https://api.example.com/with space?api-version=2024-01-01&api_key=SECRET",
+            )
 
-        assertEquals("https://***:***@api.example.com/with space", locations[3])
-        assertFalse(locations[3].contains("PASSSECRET"), "userinfo secret leaked: ${locations[3]}")
+        assertEquals(
+            "https://api.example.com/with space?api-version=2024-01-01&api_key=***",
+            record.field("location.raw"),
+        )
+    }
+
+    @Test
+    fun `Location with an unknown scheme is logged with its query dropped`() {
+        val record =
+            malformedLocationRecord("https://api.example.com/v1", "fake-scheme://api.example.com/path?api_key=SECRET")
+
+        assertEquals("fake-scheme://api.example.com/path?***", record.field("location.raw"))
+        assertEquals("MalformedURLException", record.field("error.type"))
+    }
+
+    @Test
+    fun `Location is logged redacted when the request URL itself fails URI parsing`() {
+        // Request.url accepts what java.net.URL accepts, a space included, which java.net.URI
+        // refuses, so a well-formed Location fails on its base and takes the URISyntaxException path.
+        val record = malformedLocationRecord("https://api.example.com/v 1", "/next?api_key=SECRET")
+
+        assertEquals("/next?***", record.field("location.raw"))
+        assertEquals("URISyntaxException", record.field("error.type"))
     }
 
     @Test
@@ -1260,6 +1272,30 @@ class RedirectStepTest {
             .method(Method.GET)
             .url(url)
             .build()
+
+    /**
+     * Sends a GET for [requestUrl] that the fake answers with a 302 to [location], checks the 302
+     * comes back unfollowed, and returns the one `http.redirect.malformed_location` record logged.
+     */
+    private fun malformedLocationRecord(
+        requestUrl: String,
+        location: String,
+    ): FakeSlf4jLogger.Recorded {
+        val fake = FakeHttpClient().enqueue { status(302).header("Location", location) }
+        val fakeSlf4j = FakeSlf4jLogger("test.redirect.malformed")
+        val pipeline =
+            HttpPipelineBuilder(fake)
+                .append(DefaultRedirectStep(HttpRedirectOptions(), ClientLogger.forTesting(fakeSlf4j)))
+                .build()
+
+        assertEquals(302, pipeline.send(getRequest(requestUrl)).status.code)
+        assertEquals(1, fake.callCount)
+        return fakeSlf4j.records.single { rec ->
+            rec.keyValues.any { it.key == "event" && it.value == "http.redirect.malformed_location" }
+        }
+    }
+
+    private fun FakeSlf4jLogger.Recorded.field(key: String): Any? = keyValues.single { it.key == key }.value
 
     /**
      * Wraps [FakeHttpClient]'s behavior with a counter so we can confirm
