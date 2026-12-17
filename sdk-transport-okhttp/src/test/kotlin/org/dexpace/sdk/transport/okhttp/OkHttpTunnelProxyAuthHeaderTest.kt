@@ -9,6 +9,7 @@ package org.dexpace.sdk.transport.okhttp
 
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
@@ -97,16 +98,20 @@ class OkHttpTunnelProxyAuthHeaderTest {
                     .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
                     .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
                     .build()
-            OkHttpTransport.create(byo).use { transport ->
-                val req =
-                    Request.builder()
-                        .method(Method.GET)
-                        .url("https://localhost:4443/x")
-                        .addHeader("Proxy-Authorization", "Bearer secret-proxy-token")
-                        .build()
-                transport.execute(req).use { response ->
-                    assertEquals(200, response.status.code)
+            try {
+                OkHttpTransport.create(byo).use { transport ->
+                    val req =
+                        Request.builder()
+                            .method(Method.GET)
+                            .url("https://localhost:4443/x")
+                            .addHeader("Proxy-Authorization", "Bearer secret-proxy-token")
+                            .build()
+                    transport.execute(req).use { response ->
+                        assertEquals(200, response.status.code)
+                    }
                 }
+            } finally {
+                byo.dispatcher.executorService.shutdown()
             }
 
             val connectReq = proxy.takeRequest()
@@ -116,6 +121,52 @@ class OkHttpTunnelProxyAuthHeaderTest {
             assertNull(
                 originReq.headers["Proxy-Authorization"],
                 "BYO client must strip caller-set Proxy-Authorization inside HTTPS tunnel",
+            )
+        }
+    }
+
+    @Test
+    fun `BYO client strips Proxy-Authorization added by caller network interceptor inside HTTPS tunnel`() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        MockWebServer().use { proxy ->
+            proxy.useHttps(serverCerts.sslSocketFactory())
+            proxy.start()
+
+            proxy.enqueue(MockResponse.Builder().inTunnel().build())
+            proxy.enqueue(MockResponse.Builder().code(200).body("ok").build())
+
+            val byo =
+                OkHttpClient.Builder()
+                    .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
+                    .addNetworkInterceptor(
+                        Interceptor { chain ->
+                            val stamped =
+                                chain.request().newBuilder()
+                                    .header("Proxy-Authorization", "Bearer interceptor-secret")
+                                    .build()
+                            chain.proceed(stamped)
+                        },
+                    )
+                    .build()
+            try {
+                OkHttpTransport.create(byo).use { transport ->
+                    val req = Request.builder().method(Method.GET).url("https://localhost:4443/x").build()
+                    transport.execute(req).use { response ->
+                        assertEquals(200, response.status.code)
+                    }
+                }
+            } finally {
+                byo.dispatcher.executorService.shutdown()
+            }
+
+            val connectReq = proxy.takeRequest()
+            assertEquals("CONNECT", connectReq.method)
+            val originReq = proxy.takeRequest()
+            assertEquals("GET", originReq.method)
+            assertNull(
+                originReq.headers["Proxy-Authorization"],
+                "final network interceptor must strip Proxy-Authorization added by caller network interceptors",
             )
         }
     }
@@ -155,6 +206,34 @@ class OkHttpTunnelProxyAuthHeaderTest {
             server.enqueue(MockResponse.Builder().code(200).body("ok").build())
 
             OkHttpTransport.builder().build().use { transport ->
+                val req =
+                    Request.builder()
+                        .method(Method.GET)
+                        .url(server.url("/x").toUrl())
+                        .addHeader("Proxy-Authorization", "Bearer secret-proxy-token")
+                        .build()
+                transport.execute(req).use { response ->
+                    assertEquals(200, response.status.code)
+                }
+            }
+
+            val direct = server.takeRequest()
+            assertEquals("Bearer secret-proxy-token", direct.headers["Proxy-Authorization"])
+        }
+    }
+
+    @Test
+    fun `direct HTTPS route preserves caller-set Proxy-Authorization`() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        MockWebServer().use { server ->
+            server.useHttps(serverCerts.sslSocketFactory())
+            server.start()
+            server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+
+            val baseBuilder =
+                OkHttpClient.Builder()
+                    .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+            OkHttpTransport.builder().buildWith(baseBuilder).use { transport ->
                 val req =
                     Request.builder()
                         .method(Method.GET)

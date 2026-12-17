@@ -49,17 +49,22 @@ import org.dexpace.sdk.core.generics.Builder as SdkBuilder
  * Construction:
  * - [create] — BYO factory: wrap a caller-configured [OkHttpClient] (interceptors, dispatcher,
  *   SSL, connection pool, etc. are the caller's concern). The transport derives a shallow copy
- *   (`client.newBuilder()`, sharing the dispatcher and connection pool) that appends a final
- *   network interceptor stripping `Proxy-Authorization` on tunnelling routes (so caller-set
- *   proxy headers never leak to an origin inside an HTTPS tunnel; supply proxy credentials via
- *   [ProxyOptions] or `OkHttpClient.Builder.proxyAuthenticator`) and, when a `proxyAuthenticator`
- *   is configured, gates it so it answers proxy challenges (`CONNECT` or non-tunnelling routes)
- *   only and never an origin's in-tunnel 407. The transport's [close] is a no-op — the caller
+ *   (`client.newBuilder()`, sharing the dispatcher and connection pool) to apply the tunnel
+ *   proxy-credential protections described below. The transport's [close] is a no-op — the caller
  *   owns the client's lifecycle.
  * - [builder] — SDK-managed config: only the knobs the SDK pipeline cares about
  *   (timeouts, proxy, followRedirects). Internally constructs an [OkHttpClient]. When the
  *   transport is built this way it owns the underlying client, so [close] shuts down its
  *   dispatcher executor, evicts its connection pool, and closes its cache (if any).
+ *
+ * Both [builder] and [create] enforce two proxy-credential protections for HTTPS tunnels:
+ * - A final network interceptor strips `Proxy-Authorization` on tunnelling routes
+ *   (`route.requiresTunnel() == true`) so caller-set or interceptor-added proxy headers never leak
+ *   to an origin inside an HTTPS tunnel. Supply proxy credentials via [ProxyOptions] (with
+ *   [builder]) or `OkHttpClient.Builder.proxyAuthenticator` (with [create]).
+ * - Any configured `proxyAuthenticator` is gated to answer proxy challenges (pre-TLS/pre-H2
+ *   `CONNECT` tunnel handshakes or non-tunnelling proxy routes) only and never an origin's
+ *   in-tunnel `407`.
  *
  * The default for `followRedirects` is `false` because the SDK pipeline already has
  * `DefaultRedirectStep`; letting OkHttp follow redirects underneath would double-handle
@@ -381,9 +386,9 @@ public class OkHttpTransport private constructor(
          * sharing the dispatcher and connection pool) appends a final network interceptor that
          * removes `Proxy-Authorization` on tunnelling routes (`requiresTunnel() == true`), and
          * when [client] has a `proxyAuthenticator`, gates it so it answers only proxy challenges
-         * (`CONNECT` or non-tunnelling proxy routes) and never an origin server's 407 inside an
-         * HTTPS tunnel. Supply proxy credentials via [ProxyOptions] or
-         * `OkHttpClient.Builder.proxyAuthenticator`.
+         * (pre-TLS/pre-H2 `CONNECT` tunnel handshakes or non-tunnelling proxy routes) and never an
+         * origin server's 407 inside an HTTPS tunnel. Supply proxy credentials via
+         * `OkHttpClient.Builder.proxyAuthenticator` (or [builder] with [ProxyOptions]).
          *
          * @param droppedHeaderLogging how the transport logs a model-valid header OkHttp cannot
          *   encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
@@ -435,9 +440,6 @@ public class OkHttpTransport private constructor(
          * (pre-TLS/pre-H2 `CONNECT` tunnel handshake or a non-tunnelling HTTP proxy route), never
          * when an origin server answers `407` inside an established HTTPS tunnel — including an
          * application-level `CONNECT` request sent over the tunnel.
-         *
-         * Caller-set `Proxy-Authorization` headers forwarded on an in-tunnel request are out of
-         * scope here and tracked separately in #558.
          */
         private fun wrapProxyAuthenticator(delegate: Authenticator): Authenticator =
             Authenticator { route, response ->
