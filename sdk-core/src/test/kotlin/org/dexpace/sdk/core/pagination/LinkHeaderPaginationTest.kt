@@ -249,9 +249,9 @@ class LinkHeaderPaginationTest {
 
     @Test
     fun `unparseable next link target ends the stream instead of aborting iteration`() {
-        // A next-link target with an unknown scheme cannot be resolved into a valid URL; the
-        // strategy must treat it as end-of-stream rather than letting MalformedURLException
-        // escape and abort the whole iteration.
+        // An unparseable next-link target cannot be resolved into a valid URI/URL; the strategy
+        // must treat it as end-of-stream rather than letting URISyntaxException or
+        // MalformedURLException escape and abort the whole iteration.
         val client = StubHttpClient()
         client.on("https://api.example.com/repo/issues") { req ->
             textResponse(
@@ -316,6 +316,9 @@ class LinkHeaderPaginationTest {
                 "<https:/evil.example/p2>; rel=\"next\"",
                 "<not a url>; rel=\"next\"",
                 "<https://\u0131bm.example/p2>; rel=\"next\"",
+                // Valid RFC 3986 URI with an unknown scheme: passes URI(ref) and exercises
+                // URL(base, ref) throwing MalformedURLException.
+                "<wat://example.com/p2>; rel=\"next\"",
             )
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
         val initial = initialRequest()
@@ -334,6 +337,60 @@ class LinkHeaderPaginationTest {
                     .build()
             val info = strategy.parse(response, initial)
             assertEquals(null, info.nextRequest, "expected end-of-stream for Link: $linkHeader")
+        }
+    }
+
+    @Test
+    fun `relative next link against a non-URI base URL ends the stream`() {
+        // Exercises URI(resolved.toExternalForm()): `?page=2` is a valid URI reference and the
+        // resolved authority is valid, so only the post-resolution URI validation rejects the
+        // unencoded space inherited from the base path.
+        val baseWithSpace =
+            Request.builder()
+                .method(Method.GET)
+                .url("https://api.example.com/repo/my issues")
+                .build()
+        val headers =
+            org.dexpace.sdk.core.http.common.Headers.Builder()
+                .add("Link", "<?page=2>; rel=\"next\"")
+                .build()
+        val response =
+            Response.builder()
+                .request(baseWithSpace)
+                .protocol(org.dexpace.sdk.core.http.common.Protocol.HTTP_1_1)
+                .status(org.dexpace.sdk.core.http.response.Status.OK)
+                .headers(headers)
+                .body(stringBody("i1"))
+                .build()
+        val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
+        assertEquals(null, strategy.parse(response, baseWithSpace).nextRequest)
+    }
+
+    @Test
+    fun `valid RFC 3986 authorities with ports IPv6 uppercase hyphens and userinfo resolve`() {
+        val validTargets =
+            listOf(
+                "https://API-1.example.com:8443/repo/issues?page=2",
+                "https://[2001:db8::1]:8443/repo/issues?page=2",
+                "https://user:pass@api.example.com/repo/issues?page=2",
+            )
+        val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
+        val initial = initialRequest()
+        for (target in validTargets) {
+            val headers =
+                org.dexpace.sdk.core.http.common.Headers.Builder()
+                    .add("Link", "<$target>; rel=\"next\"")
+                    .build()
+            val response =
+                Response.builder()
+                    .request(initial)
+                    .protocol(org.dexpace.sdk.core.http.common.Protocol.HTTP_1_1)
+                    .status(org.dexpace.sdk.core.http.response.Status.OK)
+                    .headers(headers)
+                    .body(stringBody("i1"))
+                    .build()
+            val info = strategy.parse(response, initial)
+            assertEquals(target, info.nextRequest?.url?.toExternalForm())
         }
     }
 

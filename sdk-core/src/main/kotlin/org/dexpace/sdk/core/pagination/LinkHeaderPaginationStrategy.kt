@@ -94,6 +94,8 @@ public class LinkHeaderPaginationStrategy<T>
                         // the already-encoded base components directly so nothing is re-encoded.
                         URL("${base.protocol}://${base.authority}${base.path}$ref")
                     } else {
+                        // Full RFC 3986 dot-segment normalization and transport-unaddressable
+                        // host/port checks remain tracked in #565.
                         URL(base, ref)
                     }
                 // Validate the resolved URL against java.net.URI and RFC 3986 §3.2 authority
@@ -117,6 +119,8 @@ public class LinkHeaderPaginationStrategy<T>
             for (ch in authority) {
                 if (ch == '@') {
                     atCount++
+                    // Modern JDKs already clear url.host on two '@'; keep this check to enforce
+                    // RFC 3986 §3.2 on older JDK 8/11 builds.
                     if (atCount > 1) return false
                 } else if (!isRfc3986AuthorityChar(ch)) {
                     return false
