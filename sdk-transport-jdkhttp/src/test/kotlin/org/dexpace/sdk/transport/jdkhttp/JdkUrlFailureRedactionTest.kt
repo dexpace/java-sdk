@@ -13,14 +13,20 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.io.OkioIoProvider
 import java.net.URL
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/**
+ * A request URL the JDK client cannot carry fails, through both `execute` and `executeAsync`, with an
+ * [IllegalArgumentException] whose message names the reason and the URL only redacted, and with no
+ * native cause, whose message would quote the raw URL.
+ */
 class JdkUrlFailureRedactionTest {
     @BeforeTest
     fun setUp() {
@@ -28,112 +34,85 @@ class JdkUrlFailureRedactionTest {
     }
 
     @Test
-    fun `execute and executeAsync redact query and userinfo on URISyntaxException without native cause`() {
-        JdkHttpTransport.builder().build().use { transport ->
-            val req =
-                Request.builder()
-                    .method(Method.GET)
-                    .url(URL("https://u:S3CR3T@localhost:1/search?q=a b&api_key=planted"))
-                    .build()
-
-            val syncEx = assertFailsWith<IllegalArgumentException> { transport.execute(req) }
-            assertRedactedSyntaxFailure(syncEx)
-
-            val asyncEx = assertFailsWith<ExecutionException> { transport.executeAsync(req).get() }
-            val asyncCause = assertIs<IllegalArgumentException>(asyncEx.cause)
-            assertRedactedSyntaxFailure(asyncCause)
-        }
+    fun `a URL java net URI rejects names the reason and the index into the unredacted URL`() {
+        assertRejected(
+            "https://u:S3CR3T@localhost:1/search?q=a b&api_key=planted",
+            "Invalid request URI (Illegal character in query at index 39 of the unredacted URL): " +
+                "https://***:***@localhost:1/search?q=***&api_key=***",
+        )
     }
 
     @Test
-    fun `execute and executeAsync redact query secrets on non-ASCII host with null URI host`() {
-        JdkHttpTransport.builder().build().use { transport ->
-            val req =
-                Request.builder()
-                    .method(Method.GET)
-                    .url(URL("https://\u0131bm.example/x?api_key=planted"))
-                    .build()
-
-            val syncEx = assertFailsWith<IllegalArgumentException> { transport.execute(req) }
-            val syncMsg = syncEx.message.orEmpty()
-            assertFalse(syncMsg.contains("planted"), "query secret leaked in message: $syncMsg")
-            assertTrue(syncMsg.contains("api_key=***"), "expected redacted query in message: $syncMsg")
-            assertNull(syncEx.cause, "native cause must not be attached")
-
-            val asyncEx = assertFailsWith<ExecutionException> { transport.executeAsync(req).get() }
-            val asyncCause = assertIs<IllegalArgumentException>(asyncEx.cause)
-            val asyncMsg = asyncCause.message.orEmpty()
-            assertFalse(asyncMsg.contains("planted"), "query secret leaked on async path: $asyncMsg")
-            assertTrue(asyncMsg.contains("api_key=***"), "expected redacted query on async path: $asyncMsg")
-            assertNull(asyncCause.cause, "native cause must not be attached on async path")
-        }
+    fun `an http URL java net URI reads no host from names the missing host`() {
+        assertRejected(
+            "https://\u0131bm.example/x?api_key=planted",
+            "Unsupported request URI (missing host): https://\u0131bm.example/x?api_key=***",
+        )
     }
 
     @Test
-    fun `execute and executeAsync redact authority-less and two-at URLs without leaking userinfo`() {
-        val urls =
-            listOf(
-                "http:/u:S3CR3T@localhost:1/p",
-                "https://bob@corp.com:S3CR3T@api.example/x",
-            )
-        JdkHttpTransport.builder().build().use { transport ->
-            for (raw in urls) {
-                val req = Request.builder().method(Method.GET).url(URL(raw)).build()
-                val syncEx = assertFailsWith<IllegalArgumentException> { transport.execute(req) }
-                val syncMsg = syncEx.message.orEmpty()
-                assertFalse(syncMsg.contains("S3CR3T"), "userinfo leaked for $raw: $syncMsg")
-                assertTrue(syncMsg.contains("[malformed url]"), "expected malformed sentinel for $raw: $syncMsg")
-                assertNull(syncEx.cause, "native cause must not be attached for $raw")
-
-                val asyncEx = assertFailsWith<ExecutionException> { transport.executeAsync(req).get() }
-                val asyncCause = assertIs<IllegalArgumentException>(asyncEx.cause)
-                val asyncMsg = asyncCause.message.orEmpty()
-                assertFalse(asyncMsg.contains("S3CR3T"), "userinfo leaked on async path for $raw: $asyncMsg")
-                assertTrue(
-                    asyncMsg.contains("[malformed url]"),
-                    "expected malformed sentinel on async path for $raw: $asyncMsg",
-                )
-                assertNull(asyncCause.cause, "native cause must not be attached on async path for $raw")
-            }
-        }
+    fun `a URL with an empty host is named by the malformed-url sentinel`() {
+        // java.net.URL reads an empty host, and no userinfo, for a URL with no authority and for an
+        // authority with two '@', so neither is passed to UrlRedactor.
+        assertRejected("http:/u:S3CR3T@localhost:1/p", "Unsupported request URI (missing host): [malformed url]")
+        assertRejected(
+            "https://bob@corp.com:S3CR3T@api.example/x",
+            "Unsupported request URI (missing host): [malformed url]",
+        )
     }
 
     @Test
-    fun `execute and executeAsync redact unsupported non-http scheme rejected by HttpRequest Builder`() {
+    fun `a scheme other than http or https is named before a missing host`() {
+        assertRejected(
+            "ftp://u:S3CR3T@localhost/p?api_key=planted",
+            "Unsupported request URI (scheme 'ftp' is not http or https): ftp://***:***@localhost/p?api_key=***",
+        )
+        assertRejected(
+            "file:/etc/passwd?api_key=planted",
+            "Unsupported request URI (scheme 'file' is not http or https): [malformed url]",
+        )
+    }
+
+    @Test
+    fun `a semicolon pair after an allow-listed parameter still reaches the message (#313)`() {
+        // Pins the limitation RequestAdapter.safeRedactUrl states: UrlRedactor splits the query on '&'
+        // alone, so a ';' pair rides an allow-listed value. Reddens once #313 is fixed.
+        assertRejected(
+            "https://localhost:1/p?api-version=1;sig=S3CR3T&q=a b",
+            "Invalid request URI (Illegal character in query at index 50 of the unredacted URL): " +
+                "https://localhost:1/p?api-version=1;sig=S3CR3T&q=***",
+            secrets = listOf("planted"),
+        )
+    }
+
+    private fun assertRejected(
+        url: String,
+        expectedMessage: String,
+        secrets: List<String> = listOf("S3CR3T", "planted"),
+    ) {
+        val request = Request.builder().method(Method.GET).url(URL(url)).build()
         JdkHttpTransport.builder().build().use { transport ->
-            val req =
-                Request.builder()
-                    .method(Method.GET)
-                    .url(URL("ftp://u:S3CR3T@localhost/p?api_key=planted"))
-                    .build()
+            val sync = assertFailsWith<IllegalArgumentException>("execute($url)") { transport.execute(request) }
+            assertRedacted(sync, expectedMessage, secrets, "execute($url)")
 
-            val syncEx = assertFailsWith<IllegalArgumentException> { transport.execute(req) }
-            assertRedactedUnsupportedUri(syncEx)
-
-            val asyncEx = assertFailsWith<ExecutionException> { transport.executeAsync(req).get() }
-            val asyncCause = assertIs<IllegalArgumentException>(asyncEx.cause)
-            assertRedactedUnsupportedUri(asyncCause)
+            val future = transport.executeAsync(request)
+            assertTrue(future.isCompletedExceptionally, "executeAsync($url) must return an already-failed future")
+            val failure = assertFailsWith<ExecutionException>("executeAsync($url)") { future.get(5, TimeUnit.SECONDS) }
+            val async = assertIs<IllegalArgumentException>(failure.cause, "executeAsync($url) cause")
+            assertRedacted(async, expectedMessage, secrets, "executeAsync($url)")
         }
     }
 
-    private fun assertRedactedSyntaxFailure(ex: IllegalArgumentException) {
-        val msg = ex.message.orEmpty()
-        assertFalse(msg.contains("planted"), "query secret leaked in message: $msg")
-        assertFalse(msg.contains("S3CR3T"), "userinfo secret leaked in message: $msg")
-        assertTrue(msg.contains("Illegal character in query"), "expected syntax reason in message: $msg")
-        assertTrue(msg.contains("index 39"), "expected syntax error index in message: $msg")
-        assertTrue(msg.contains("***:***@"), "expected redacted userinfo in message: $msg")
-        assertTrue(msg.contains("api_key=***"), "expected redacted query in message: $msg")
-        assertNull(ex.cause, "native URISyntaxException cause must not be attached (it quotes raw URL)")
-    }
-
-    private fun assertRedactedUnsupportedUri(ex: IllegalArgumentException) {
-        val msg = ex.message.orEmpty()
-        assertTrue(msg.startsWith("Unsupported request URI:"), "unexpected message prefix: $msg")
-        assertFalse(msg.contains("S3CR3T"), "userinfo secret leaked in message: $msg")
-        assertFalse(msg.contains("planted"), "query secret leaked in message: $msg")
-        assertTrue(msg.contains("***:***@"), "expected redacted userinfo in message: $msg")
-        assertTrue(msg.contains("api_key=***"), "expected redacted query in message: $msg")
-        assertNull(ex.cause, "native IllegalArgumentException cause must not be attached")
+    private fun assertRedacted(
+        failure: IllegalArgumentException,
+        expectedMessage: String,
+        secrets: List<String>,
+        call: String,
+    ) {
+        assertEquals(expectedMessage, failure.message, "$call message")
+        for (secret in secrets) {
+            assertTrue(failure.message?.contains(secret) == false, "$call leaked $secret: ${failure.message}")
+        }
+        assertNull(failure.cause, "$call must not attach the native cause, whose message quotes the raw URL")
     }
 }
