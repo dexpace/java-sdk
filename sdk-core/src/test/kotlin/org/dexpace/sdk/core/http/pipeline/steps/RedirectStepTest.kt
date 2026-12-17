@@ -680,6 +680,42 @@ class RedirectStepTest {
     }
 
     @Test
+    fun `unresolvable Location WARN log redacts query and fragment secrets`() {
+        val fake =
+            FakeHttpClient()
+                .enqueue { status(302).header("Location", "/a b?api_key=SECRET") }
+                .enqueue {
+                    status(302).header("Location", "https://api.example.com/with space#access_token=FRAGSECRET")
+                }
+
+        val fakeSlf4j = FakeSlf4jLogger("test.redirect.malformed")
+        val clientLogger = ClientLogger.forTesting(fakeSlf4j)
+        val pipeline =
+            HttpPipelineBuilder(fake)
+                .append(DefaultRedirectStep(HttpRedirectOptions(), clientLogger))
+                .build()
+
+        val first = pipeline.send(getRequest("https://api.example.com/v1"))
+        assertEquals(302, first.status.code)
+        val second = pipeline.send(getRequest("https://api.example.com/v1"))
+        assertEquals(302, second.status.code)
+
+        val malformedRecords =
+            fakeSlf4j.records.filter { rec ->
+                rec.keyValues.any { it.key == "event" && it.value == "http.redirect.malformed_location" }
+            }
+        assertEquals(2, malformedRecords.size)
+
+        val firstLocation = malformedRecords[0].keyValues.first { it.key == "location.raw" }.value.toString()
+        assertEquals("/a b?***", firstLocation)
+        assertFalse(firstLocation.contains("SECRET"), "query secret leaked in WARN log: $firstLocation")
+
+        val secondLocation = malformedRecords[1].keyValues.first { it.key == "location.raw" }.value.toString()
+        assertEquals("https://api.example.com/with space#access_token=***", secondLocation)
+        assertFalse(secondLocation.contains("FRAGSECRET"), "fragment secret leaked in WARN log: $secondLocation")
+    }
+
+    @Test
     fun `303 with follow303 preserves non-content non-auth headers verbatim`() {
         // Drives the branch in stripContentAndAuthHeaders where a header does NOT start with
         // "content-" — the loop must traverse all headers but only flag the content-* ones.

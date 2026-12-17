@@ -318,7 +318,7 @@ public open class DefaultRedirectStep
         ) {
             logger.atWarning()
                 .event("http.redirect.malformed_location")
-                .field("location.raw", location)
+                .field("location.raw", UrlRedactor.redactUrlValue(location))
                 .field("error.type", cause::class.java.simpleName ?: "Throwable")
                 .log()
         }
