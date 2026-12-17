@@ -11,6 +11,10 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.instrumentation.LogLevel
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
+import java.net.URI
+import java.net.URISyntaxException
+import java.net.URL
 import java.net.http.HttpRequest
 import java.time.Duration
 import java.util.Locale
@@ -21,8 +25,10 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
  * Adapts an SDK [SdkRequest] into a JDK [HttpRequest].
  *
  * Adaptation steps:
- *  1. URL: `request.url.toURI()` → `HttpRequest.Builder.uri(URI)`. The SDK already normalises
- *     the URL on construction, so the JDK receives a known-good [java.net.URI].
+ *  1. URL: `request.url` is validated and converted to a [java.net.URI] with a non-null host
+ *     before calling `HttpRequest.Builder.uri(URI)`. Any URI syntax error or unsupported URI
+ *     fails with an [IllegalArgumentException] carrying the redacted URL and no native cause so
+ *     query secrets and userinfo never leak into exception messages.
  *  2. Method + body: the body is adapted via [BodyPublishers] then attached with the
  *     appropriate method call on the JDK builder. `GET` / `HEAD` cannot carry a body in
  *     the JDK contract; the adapter forces `BodyPublishers.noBody()` for those.
@@ -81,13 +87,46 @@ internal class RequestAdapter(
         request: SdkRequest,
         responseTimeout: Duration?,
     ): HttpRequest {
-        val builder = HttpRequest.newBuilder().uri(request.url.toURI())
+        val uri = adaptUri(request.url)
+        val builder =
+            try {
+                HttpRequest.newBuilder().uri(uri)
+            } catch (ignored: IllegalArgumentException) {
+                throw IllegalArgumentException(
+                    "Unsupported request URI: ${safeRedactUrl(request.url)}",
+                )
+            }
         attachMethod(builder, request)
         attachHeaders(builder, request)
         attachDerivedContentType(builder, request)
         responseTimeout?.let { builder.timeout(it) }
         return builder.build()
     }
+
+    private fun adaptUri(url: URL): URI {
+        val uri =
+            try {
+                url.toURI()
+            } catch (e: URISyntaxException) {
+                val indexPart = if (e.index >= 0) " at index ${e.index}" else ""
+                throw IllegalArgumentException(
+                    "Invalid request URI (${e.reason}$indexPart): ${safeRedactUrl(url)}",
+                )
+            }
+        if (uri.host == null) {
+            throw IllegalArgumentException(
+                "Unsupported request URI (missing host): ${safeRedactUrl(url)}",
+            )
+        }
+        return uri
+    }
+
+    private fun safeRedactUrl(url: URL): String =
+        if (url.authority.isNullOrEmpty() || url.host.isNullOrEmpty()) {
+            "[malformed url]"
+        } else {
+            UrlRedactor.redact(url)
+        }
 
     /**
      * Emits a `Content-Type` derived from the request body's media type when — and only when — the
