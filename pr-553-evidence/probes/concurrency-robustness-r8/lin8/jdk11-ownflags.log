@@ -1,4 +1,0 @@
-plant, 400: boundKind inv=400 ran=230 8.03s FAILED: the bound call ended with abort bits 1, not its parent's deadline
-plant, 400: boundKind inv=400 ran=230 8.66s FAILED: the bound call ended with abort bits 1, not its parent's deadline
-plant, 200: boundKind inv=200 ran=200 7.58s no failure
-clean, 400: boundKind inv=400 ran=400 9.34s no failure

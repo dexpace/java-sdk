@@ -1,9 +1,0 @@
-**SD-91 — `CLAUDE.md` and skills: precondition.** Edits to `CLAUDE.md` (module table, Java-21 and detekt exceptions,
-package list, architecture layers, "Build & Run"), `AGENTS.md` and `.claude/skills/*` (references to deleted paths,
-modules and requirement ids; the `-jvm-default` departure rule SD-74 adds to
-`java-sdk-checking-style/references/departures.md`) need the maintainer's own message, or an issue the maintainer files
-or names before the build starts, since the builder's own message authorises none (`java-sdk-curating-skills`
-"Upkeep"); they take scope `skills`, or none in a commit that also moves a file they name (the implementation plan,
-§2.2), and run the skills lint and its unit tests.
-Until then S10 cannot finish and the build does not start.
-

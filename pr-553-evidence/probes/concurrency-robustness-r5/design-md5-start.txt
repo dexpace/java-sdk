@@ -1,5 +1,0 @@
-e94a6496f72e2fd6d2cfae73b5749b20  /home/user/java-sdk/docs/superpowers/specs/2026-05-14-transport-layer-design.md
-420a0e10c3fee33834342d19eb1d7e56  /home/user/java-sdk/docs/superpowers/specs/2026-12-14-pipeline-plugins-design.md
-a1314bdf231d8ae24ac5f3d2b5a9778a  /home/user/java-sdk/docs/superpowers/specs/2026-12-16-pipeline-plugins-issue-ledger.md
-7afe7eb0d599e7c2aeab4f2f138d938b  /home/user/java-sdk/docs/superpowers/specs/2026-12-16-pipeline-plugins-spec-ledger.md
-2863ce0399d2e50e65f27e31ee451a0e  /home/user/java-sdk/docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md

@@ -1,4 +1,0 @@
------ comment by OmarAlJarrah at 2026-12-13T22:19:22Z
-Two separate December 2026 sweeps found this independently (tracking: #475). The async step's KDoc says it mirrors the sync step "exactly", so the KDoc is wrong too until this is fixed. The broader sync/async drift question is #471.
-
-

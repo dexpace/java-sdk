@@ -1,6 +1,0 @@
-**SD-33 — Which transport member the engine calls.** The engine awaits `executeAsync` whenever it returns non-null, in
-sync and async mode alike (a sync caller parks); otherwise it calls `execute` inside a blocking region. `describe()`
-reports "transport non-blocking" when the transport class's `executeAsync(Request, Call)` is declared by a class other
-than `HttpTransport` (`getMethod(…).declaringClass`, computed once at `build()`; `sdk-core.pro` keeps `HttpTransport`'s
-member names). *Rejected:* a new SPI flag (could disagree with what `executeAsync` returns).
-

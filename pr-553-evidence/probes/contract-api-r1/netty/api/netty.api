@@ -1,7 +1,0 @@
-public final class org/dexpace/sdk/async/netty/NettyAdapters {
-	public static final fun sendNetty (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lio/netty/util/concurrent/EventExecutor;)Lio/netty/util/concurrent/Future;
-	public static final fun sendNetty (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lio/netty/util/concurrent/EventExecutor;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lio/netty/util/concurrent/Future;
-	public static final fun sendNetty (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lio/netty/util/concurrent/EventExecutor;Lorg/dexpace/sdk/core/http/request/RequestOptions;Ljava/util/concurrent/Executor;)Lio/netty/util/concurrent/Future;
-	public static synthetic fun sendNetty$default (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lio/netty/util/concurrent/EventExecutor;Lorg/dexpace/sdk/core/http/request/RequestOptions;Ljava/util/concurrent/Executor;ILjava/lang/Object;)Lio/netty/util/concurrent/Future;
-}
-

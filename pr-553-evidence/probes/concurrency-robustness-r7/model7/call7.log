@@ -1,6 +1,0 @@
-variant FIXED plants []: 729213 states; rows failing: none  (6.429799143 s)
-variant FIXED plants [AQS_LOCK]: 738014 states; rows failing: {CALLER_FLAG=2, PRIOR_FLAG_SURVIVES=3}  (6.633646184 s)
-variant FIXED plants [NESTED_CLEARS_FLAG]: 793745 states; rows failing: {CALLER_FLAG=1, PRIOR_FLAG_SURVIVES=2}  (7.249009817 s)
-variant FIXED plants [NESTED_INTERRUPT_AS_CALLER]: 933847 states; rows failing: {CALLER_FLAG=1, DEADLINE_NAMED=4, PRIOR_FLAG_SURVIVES=2}  (8.184235604 s)
-variant FIXED plants [EVERY_INTERRUPT_DELIVERED]: 736950 states; rows failing: {CALLER_FLAG=3, PRIOR_FLAG_SURVIVES=5}  (6.700209977 s)
-variant FIXED plants [EXIT_WITHOUT_LOCK]: 843809 states; rows failing: {CALLER_FLAG=6, NO_STALE_INTERRUPT=13}  (7.387622700 s)

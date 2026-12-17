@@ -1,8 +1,0 @@
-**SD-46 — Redirect and the secret check split credential hygiene.** Redirect keeps REDIR-7 (strips `Authorization` on
-every hop; Auth re-applies per hop) and REDIR-10 (same-origin keeps `Cookie`). REDIR-9's cross-origin stripping of
-`Cookie` and `Proxy-Authorization` moves to the secret check, so a `trustOrigin` host keeps them (a behaviour change
-listed under Breaking; on the wire `Proxy-Authorization` still reaches only a proxy, SD-31). *Evidence:* the spec
-contradiction XCUT-17 (seed origin vs trusted set) is resolved by judging against the trusted set.
-
-### 4.9 Context, waits, fork, side requests
-

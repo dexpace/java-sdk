@@ -1,4 +1,0 @@
-jdk 8: fix=false race inv=400: FAILED AssertionError: O cancelled, I's exchange aborted 0 times
-jdk 8: fix=true race inv=400: no failure
-jdk 17: fix=false race inv=400: FAILED AssertionError: O cancelled, I's exchange aborted 0 times
-jdk 17: fix=true race inv=400: no failure

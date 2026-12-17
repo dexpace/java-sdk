@@ -1,6 +1,0 @@
-variant FIXED plants []: 69865 states; rows failing: none
-variant FIXED plants [NESTED_CLEARS_FLAG]: 76775 states; rows failing: {PRIOR_FLAG_SURVIVES=1}
-variant FIXED plants [OWN_FLAGS_ONLY]: 79135 states; rows failing: none
-variant FIXED plants [NO_REGISTRATION]: 38368 states; rows failing: {CALL_ENDS=2, CHILD_CANCELLED=8}
-variant FIXED plants [CHILD_RETRIES_PAST]: 67557 states; rows failing: {ATTEMPT_BOUNDED=8}
-variant FIXED plants [NO_ENGINE_CHECK]: 64905 states; rows failing: {CALLER_FLAG=1}

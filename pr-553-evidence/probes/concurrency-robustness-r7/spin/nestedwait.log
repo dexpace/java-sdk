@@ -1,4 +1,0 @@
-1.8.0_514 hook+0us runs=1000 | driver loop wall us p50 1.4 p99 27.4 max 3162.6 | cpu us p50 1.1 p99 12.0 max 56.1 | iterations p50 2 p99 45 max 135
-1.8.0_514 hook+1000us runs=1000 | driver loop wall us p50 1000.9 p99 1980.5 max 6320.1 | cpu us p50 1000.4 p99 1017.1 max 3148.0 | iterations p50 5305 p99 5475 max 16631
-21.0.13.1 hook+0us runs=1000 | driver loop wall us p50 2.4 p99 21.6 max 3779.2 | cpu us p50 2.2 p99 15.7 max 26.8 | iterations p50 4 p99 64 max 124
-21.0.13.1 hook+1000us runs=1000 | driver loop wall us p50 1002.3 p99 1067.6 max 3749.9 | cpu us p50 1001.8 p99 1022.6 max 1893.6 | iterations p50 4817 p99 4942 max 9094

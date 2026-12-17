@@ -1,5 +1,0 @@
-**CALL-9** (**MUST**): Backoff and other waits inside the runtime MUST suspend without holding a thread when the call runs asynchronously and the pipeline has a scheduler, the scheduled task cancelled when the call is cancelled; otherwise they block the engine thread interruptibly through the clock's sleep, never in a monitor.
-A zero or negative delay returns at once.
-A scheduled timer MUST reach its call only through state cleared once the completion race is decided, by its winner or, for a timer armed after that, by the suspended point that armed it, so a cancelled timer pins no call until its delay elapses.
-*Rationale:* a blocked thread per backoff defeats a non-blocking transport, and a queued cancelled timer must not keep a call reachable.
-*Conformance:* NFR-19's test; 10,000 calls finishing before their deadlines on a scheduler at its default removal policy leave no queued timer reaching a call.

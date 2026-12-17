@@ -1,4 +1,0 @@
-variant FIXED plants []: 292025 states; rows failing: none
-variant FIXED plants [ATT_HOOKS_AFTER_HANDOFF]: 303015 states; rows failing: {ABORT_FIRES_HOOKS=2, NO_ABORT_AFTER_DELIVERY=2}
-variant FIXED plants [RESTORE_ON_ANY_CANCEL]: 291630 states; rows failing: {CALLER_FLAG=2}
-variant FIXED plants [UNCHECKED_ABORT]: 290984 states; rows failing: {CHILDREN_CANCELLED=1}

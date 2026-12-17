@@ -1,1 +1,0 @@
-public class O { public static void main(String[] a){ System.out.println(okhttp3.HttpUrl.get("https://b\u00fccher.example/x").host()); } }

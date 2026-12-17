@@ -1,4 +1,0 @@
-java.version=1.8.0_514 variant 1 await(): delivered=49774 closed=160 neither (leaked)=66
-java.version=1.8.0_514 variant 2 suspendCancellableCoroutine+resume(onCancellation): delivered=49720 closed=280 neither (leaked)=0
-java.version=21.0.13.1 variant 1 await(): delivered=48990 closed=842 neither (leaked)=168
-java.version=21.0.13.1 variant 2 suspendCancellableCoroutine+resume(onCancellation): delivered=48403 closed=1597 neither (leaked)=0

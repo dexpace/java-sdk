@@ -1,4 +1,0 @@
------ comment by OmarAlJarrah at 2026-12-13T22:19:17Z
-The December 2026 repository sweep found this independently (tracking: #475). The sweep also recommends retiring the recovery-chain layer entirely (#472), which would make this moot.
-
-

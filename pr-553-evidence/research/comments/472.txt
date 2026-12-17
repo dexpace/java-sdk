@@ -1,9 +1,0 @@
------ comment by OmarAlJarrah at 2026-12-14T14:03:02Z
-**Decided: option A (retire)**, in the pipeline plugins redesign (tracking: #524).
-
-- The recovery layer is deleted (#542). The backoff and `Retry-After` math moves under the new Retry plugin (#535); `RetrySettings` folds into Retry's options, keeping the `maxRetries` name.
-- `IdempotencyKeyStep` and `ClientIdentityStep` become the built-in `Idempotency` and `UserAgent` plugins (#538), so they are installable again.
-- `http.context` and `ContextStore` are replaced by one explicit per-call `Call` object (#527, settles #444); `totalTimeout` becomes the call deadline, `RequestOptions.timeout` (#445).
-- Spec §7 and §8.2–8.3 are rewritten as part of #548.
-
-
