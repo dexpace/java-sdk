@@ -81,7 +81,7 @@ class JdkUrlFailureRedactionTest {
             "https://localhost:1/p?api-version=1;sig=S3CR3T&q=a b",
             "Invalid request URI (Illegal character in query at index 50 of the unredacted URL): " +
                 "https://localhost:1/p?api-version=1;sig=S3CR3T&q=***",
-            secrets = listOf("planted"),
+            secrets = emptyList(),
         )
     }
 

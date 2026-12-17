@@ -28,7 +28,7 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
  *  1. URL: `request.url` is converted to a [java.net.URI] and passed to `HttpRequest.Builder.uri(URI)`.
  *     A URL `java.net.URI` rejects, or one the builder refuses (a scheme other than http or https, or
  *     no host), fails with an [IllegalArgumentException] naming the reason and the URL only as
- *     [safeRedactUrl] writes it, and with no native cause, whose message quotes the raw URL.
+ *     [safeRedactUrl] writes it, and with no native cause, whose message can quote the raw URL.
  *  2. Method + body: the body is adapted via [BodyPublishers] then attached with the
  *     appropriate method call on the JDK builder. `GET` / `HEAD` cannot carry a body in
  *     the JDK contract; the adapter forces `BodyPublishers.noBody()` for those.
