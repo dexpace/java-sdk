@@ -75,7 +75,7 @@ public object UrlRedactor {
             // `java.net.URL` places userinfo in the path with `userInfo == null` while OkHttp
             // parses it as credentials. Deliberately out of scope here and tracked separately:
             // two-`@` authorities (#230), `;`-delimited query parameters (#313), and
-            // unparseable/unknown-scheme values in `redactUrlValue` (#515).
+            // unparseable or unknown-scheme values in `redactUrlValue` (#230's second path).
             if (
                 (scheme.equals("http", ignoreCase = true) || scheme.equals("https", ignoreCase = true)) &&
                 url.authority.isNullOrEmpty()
