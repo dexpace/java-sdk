@@ -1,7 +1,8 @@
 # Pipeline plugins — issue ledger
 
 **Date:** 2026-12-16 · **Checked against:** `a204323`; issue states and titles read on 2026-12-16 at
-12:45 UTC · **Status:** draft for maintainer approval, with the design it belongs to · **Design:**
+12:45 UTC (pre-S1 issues #555–#567 filed on 2026-12-17) · **Status:** draft for maintainer approval, with the design it
+belongs to · **Design:**
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md` (section, `SD-n` and measurement `Mn` references,
 its §2.4, below are its) ·
 **Tracking:** #552, #524
@@ -82,44 +83,27 @@ no row.
 
 ## Issues the design files before S1
 
-Not in the tracker on 2026-12-16, so without a row; each issue gets one when SD-94's re-search finds it, with the
-outcome named here. The credential leaks (M13, M15, M16, M17's two, M19, SD-59's raw `Location` record) are public
-issues like the others (SD-94, which **needs maintainer confirmation**; the implementation plan, §1.3); under SD-94's
-alternative each is a draft security advisory instead, with no row and no `Closes` line, which can coordinate the fix
-and a CVE identifier but not keep the leak private, the design describing each publicly, resolved as SD-92's
-paragraph on the leaks says:
+Filed on 2026-12-17 as #555–#567 (SD-94's seven credential leaks as public issues #555–#561; the six other pre-S1 issues
+as #562–#567). The fix route for #555–#561 (route A on `main` first vs route B in this pull request, implementation plan
+§1.3) still awaits maintainer confirmation; under route A, each fixed on `main` first becomes **Closed already** with
+no `Closes` line (SD-92). SD-91's precondition stays conditional on §1.2 of the implementation plan (where it comes as
+an issue rather than the maintainer's own message: **Closes**, met by S10).
 
-- The credential leaks, one issue each: SD-40's two trusted-origin leaks live at `a204323`, the lookalike host (M13)
-  and the backslash spelling a paginator follows (M15); SD-31's OkHttp `proxyAuthenticator` answering an origin's 407
-  inside a tunnel (M17); a caller-set `Proxy-Authorization` that OkHttp sends to the origin inside a tunnel (M17,
-  SD-31); `UrlRedactor` returning an `http` or `https` URL with no authority verbatim, userinfo OkHttp reads from its
-  path included (M19, SD-41, SD-70); the JDK transport's URL failures quoting the whole request URL, a key in its
-  query and such a URL's userinfo included (M16, M19, SD-29); `DefaultRedirectStep`'s WARN record of a
-  `Location` it cannot resolve, which logs the value raw, a key a server echoes into its query included (SD-59,
-  REDIR-28, contradiction 27 of the spec ledger): each filed with its probe and fixed by this design, **Closes**;
-  fixed on `main` first instead (the implementation plan §1.3's route A), **Closed already**, by the pull request that
-  fixed it (SD-92).
-- §1.4's JDK client `authenticator()` behaviour, `Authorization` dropped on JDK 17 and 21 included (M18): filed;
-  **Referenced**, left open.
-- The JDK transport failing a proxy's `CONNECT` 407 that its client does not answer with a `NullPointerException` from
-  `ResponseAdapter.adapt` (a null body; the managed builder with or without credentials, a BYO client without an
-  authenticator, M18, SD-31): filed with its probe; **Closes**.
-- `OkHttpTransport.execute` letting the `InterruptedException` OkHttp 5's connect throws escape its
-  `@Throws(IOException)`, the interrupt flag cleared (a thread interrupted before `execute` on a new connection, SD-30):
-  filed with its probe; **Closes**.
-- Redirect and the paginator resolving links by RFC 2396, not RFC 3986: a query-only `Location` (`?page=2` on
-  `/v1/items?page=1` sent as `/v1/?page=2` through both transports), dot segments a `Location` or next link keeps
-  (`/v1/../v2`, `../../../x`) sent as written by the JDK transport, PAGE-19's `<not a url>` next link sent by OkHttp
-  and failing on the JDK transport, a link to an empty host (`///h/p`) followed, by Redirect to `/h/p` on its
-  base's origin and by the paginator through OkHttp to host `h`, and a link its transport cannot send followed,
-  ending the call with that transport's `IllegalArgumentException`: a host `java.net.URI` reads none of (`my_host`)
-  through the JDK transport, an IPv6 zone identifier or a label over 63 characters through OkHttp, port 65536 through
-  either (REDIR-14, REDIR-18, PAGE-19, SD-59, TRANSPORT-38): filed with its probe; **Closes**.
-- SD-55's contradiction between RETRY-5 and RETRY-12 and RFC 9110 §9.2.2, filed against `docs/product-spec.md`:
-  **Referenced**.
-- The deferred features: the approved design §13's list, `Monitor` async delivery (SD-72), the Reactor `Context` mapping
-  (SD-82) and #543's transport connection events, carried there from #540, #543 and #544 (SD-92): **Referenced**.
-- SD-91's precondition, where it comes as an issue rather than the maintainer's own message: **Closes** (S10 meets it).
+| # | Title | Verdict | How it closes | Design | Proof | Remainder or blocker |
+|---|---|---|---|---|---|---|
+| #555 | DefaultRedirectStep: non-ASCII lookalike host judged same-origin and sent credentials | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-40, SD-94 | `OriginTest` and `UrlCorpusTest` (M13; `a204323` sends credentials to `ıbm.com` lookalike) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
+| #556 | LinkHeaderPaginationStrategy: backslash in next-link authority sends credentials to foreign host | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-40, SD-44, SD-94 | `UrlCorpusTest` and §10.5's paginator `\` row on JDK 8 (M15; `a204323` sends credentials to `evil.example`) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
+| #557 | OkHttp: proxyAuthenticator sends proxy credentials to origin answering 407 inside HTTPS tunnel | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-31, SD-94 | `HttpTransportContract` in-tunnel 407 row on OkHttp (M17; `a204323` sends proxy credentials to origin) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
+| #558 | OkHttp: caller-set Proxy-Authorization forwarded to origin inside HTTPS tunnel | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-31, SD-94 | `HttpTransportContract` caller-set `Proxy-Authorization` in-tunnel row on OkHttp (M17; `a204323` forwards header to origin) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
+| #559 | UrlRedactor: http(s) URL with no authority returned verbatim with userinfo | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-41, SD-70, SD-94 | `UrlRedactorTest` and `UrlCorpusTest` no-authority rows (M19; `a204323` returns `https:/u:secret@h/p` verbatim) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
+| #560 | JDK transport: URL failures quote full request URL with query secrets and userinfo | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-29, SD-94 | `HttpTransportContract` JDK URL-failure rows (M16; `a204323` quotes full URL in `URISyntaxException` or `IllegalArgumentException`) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
+| #561 | DefaultRedirectStep: unresolvable Location logged raw with query secrets | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-59, REDIR-28, SD-94 | `RedirectTest` unresolvable-`Location` WARN rows (SD-59; `a204323` logs `location.raw` verbatim with query key) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
+| #562 | JDK transport: client authenticator() fails unanswered Basic 401 and drops Authorization on JDK 17 and 21 | left open | **Referenced** | §1.4, SD-31, §10.3 | §10.3 M18 pins on JDK 11 and 21 | Proxy credentials without `java.net.Authenticator` is its own design (§1.4); cited in `JdkHttpTransport.create` and `Builder.proxy` KDoc |
+| #563 | JDK transport: unanswered proxy CONNECT 407 throws NullPointerException | fixed | **Closes** | SD-31, §10.3 | `HttpTransportContract` proxy `CONNECT` 407 row on JDK transport (M18; `a204323` throws `NullPointerException` in `ResponseAdapter.adapt`) | — |
+| #564 | OkHttp: interrupt during connect escapes execute as raw InterruptedException with flag cleared | fixed | **Closes** | SD-30, SD-29, §10.3 | `HttpTransportContract` interrupted-connect row on OkHttp (SD-30; `a204323` lets raw `InterruptedException` escape with flag cleared) | — |
+| #565 | Redirect and paginator: links resolve by RFC 2396 and follow empty-host or unaddressable targets | fixed | **Closes** | SD-59, REDIR-14, REDIR-18, PAGE-19, TRANSPORT-38 | `RedirectTest` and paginator §10.5 link-resolution rows (SD-59; `a204323` drops path on `?page=2`, keeps dot segments on JDK, follows `<not a url>`, `///h/p` and unaddressable hosts) | — |
+| #566 | product-spec.md: decide whether RETRY-5 and RETRY-12 follow RFC 9110 §9.2.2 | out of scope | **Referenced** | SD-55 | — | Open spec decision; design keeps RETRY-5 and RETRY-12 (`CLAUDE.md`, "The spec is in charge") and cites #566 in `Retry` KDoc |
+| #567 | Pipeline redesign: track deferred features from the pipeline plugins redesign | tracking | **Referenced** | SD-92, SD-72, SD-82, §1.4 | — | Tracks approved design §13 deferred features plus `Monitor` async delivery (SD-72), Reactor `Context` mapping (SD-82) and #543 transport connection events; cited in `HttpPlugin`, `Monitor` and `ReactorAdapters` KDoc |
 
 ## 1. Redesign issues
 
@@ -142,11 +126,11 @@ change and its evidence).
 | #537 | Pipeline redesign P2: built-in Logging plugin (logs and spans, no metrics) | done | **Closes** | SD-62–SD-64, §6.8 | `LoggingTest`; gate `standard` and `logHeaders` | Shape: Logging at NONE keeps a stage the engine skips without a frame (SD-62) |
 | #538 | Pipeline redesign P2: built-in Idempotency, UserAgent, SetDate and ThrowOnHttpError plugins | done | **Closes** | SD-65–SD-68, §6.8 | Ports of `IdempotencyKeyStepTest`, `ClientIdentityStepTest`, `SetDateStepTest`, `ThrowOnHttpErrorStepTest`, with §6.8's added rows | — |
 | #539 | Pipeline redesign P3: move paginators to Sender | done | **Closes** | SD-44, SD-84, §6.10 | The paginator ports; §10.5's #268 and #237 rows | Shape: `AsyncPaginator` walks on `executor ?: sender.executor()` and fails at start with neither (SD-84) |
-| #540 | Pipeline redesign P3: rewrite the async adapters over sendAsync; delete sdk-async-virtualthreads | done | **Closes** | SD-79–SD-82, SD-85, §6.12 | Each adapter's suite subclassing `HttpPluginContract` (§10.2), plus §6.12's rows | Shape: the coroutine function is `sendAwait` (§3 row 3), and the SSE function is `serverSentEvents` in both adapters where #540 names `events` (§3 row 36, SD-80). Not built: Reactor `Context` mapped through propagators (SD-82), carried to the deferred-features issue once the maintainer records that move on #540, which lists it unconditionally (SD-92 item 1). SD-80's name and SD-82 need maintainer confirmation; refused, the function is `events` or the mapping is built, and #540 still closes |
+| #540 | Pipeline redesign P3: rewrite the async adapters over sendAsync; delete sdk-async-virtualthreads | done | **Closes** | SD-79–SD-82, SD-85, §6.12 | Each adapter's suite subclassing `HttpPluginContract` (§10.2), plus §6.12's rows | Shape: the coroutine function is `sendAwait` (§3 row 3), and the SSE function is `serverSentEvents` in both adapters where #540 names `events` (§3 row 36, SD-80). Not built: Reactor `Context` mapped through propagators (SD-82), carried to #567 once the maintainer records that move on #540, which lists it unconditionally (SD-92 item 1). SD-80's name and SD-82 need maintainer confirmation; refused, the function is `events` or the mapping is built, and #540 still closes |
 | #541 | Pipeline redesign P3: migrate sdk-example and sdk-shrink-test | done | **Closes** | SD-86, SD-87, §6.16 | `ShrinkSurvivalApp`'s assertions under `r8Run`; the example's run | `r8Run` needs Google's Maven repository; the Test plan names where it ran (§10.7) |
 | #542 | Pipeline redesign P4: delete the old runtime; new classes take their final names | done | **Closes** | SD-10, SD-11, §7 | §7.3's sweep commands print nothing; `apiCheck` after the final `apiDump`; `:koverVerify` | Its Done-when's moot issues are rows of §12 below |
-| #543 | Pipeline redesign P5: core events (EventDefinition, emission points, event sink) | done | **Closes** | SD-70, SD-73, §6.9 | `EventsTest`; `EmitTest` (the `isObserved` guard); gate `monitorIdle` and `eventPathMonitorIdle` | Not built: the optional transport connection events (§1.4), carried to the deferred-features issue (SD-92). "One field check" is not asserted: the gate shows an idle `Monitor` adds no allocation, and `EmitTest` holds the `isObserved` guard (SD-73) |
-| #544 | Pipeline redesign P5: Monitor plugin | done | **Closes** | SD-71, SD-72, §6.9 | `MonitorTest` | Not built: the optional async delivery executor (SD-72; EVT-10 stays a MAY), carried to the deferred-features issue (SD-92) |
+| #543 | Pipeline redesign P5: core events (EventDefinition, emission points, event sink) | done | **Closes** | SD-70, SD-73, §6.9 | `EventsTest`; `EmitTest` (the `isObserved` guard); gate `monitorIdle` and `eventPathMonitorIdle` | Not built: the optional transport connection events (§1.4), carried to #567 (SD-92). "One field check" is not asserted: the gate shows an idle `Monitor` adds no allocation, and `EmitTest` holds the `isObserved` guard (SD-73) |
+| #544 | Pipeline redesign P5: Monitor plugin | done | **Closes** | SD-71, SD-72, §6.9 | `MonitorTest` | Not built: the optional async delivery executor (SD-72; EVT-10 stays a MAY), carried to #567 (SD-92) |
 | #545 | Pipeline redesign P5: move metrics out of the core into event subscribers | done | **Closes** | SD-69, §6.9 | The dump diff lists no `instrumentation.metrics` type; `LoggingTest` emits no metric; the docs' `Monitor` recipe | SD-69 needs maintainer confirmation; refused, the metric interfaces stay and #545 still closes, since the steps whose metric code it removes are deleted either way |
 | #546 | Pipeline redesign P6: stabilise the plugin SPI for third-party libraries | done | **Closes** | SD-74, SD-75, §6.15 | §B.4's probe (the 16 `$DefaultImpls` gone); the Java implementer tests of §6.4 and SD-102 | — |
 | #547 | Pipeline redesign P6: publish sdk-plugin-testing (HttpPluginContract, PluginHarness) | partly done | **Referenced** | SD-76–SD-78, §6.15 | The kit's self-tests (each known-bad sample plugin fails exactly its case, §10.2) | Publication (`dexpace.published-module`) blocked on #457 (SD-77) |
@@ -619,26 +603,26 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '{print $4}' | grep -oE '^\*\*[A-Z
 grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # rows a confirmation decides
 ```
 
-345 rows, one per number (each number appears in one row; #150 is a closed pull request, every other number an issue).
+358 rows, one per number (each number appears in one row; #150 is a closed pull request, every other number an issue).
 
 | Verdict | Rows |
 |---|---|
-| left open | 77 |
+| left open | 78 |
 | unaffected | 69 |
 | done | 66 |
 | moot | 54 |
-| fixed | 35 |
+| fixed | 45 |
 | followed | 17 |
 | partly done | 14 |
-| out of scope | 7 |
-| tracking | 3 |
+| out of scope | 8 |
+| tracking | 4 |
 | reversed | 2 |
 | answered | 1 |
 
 | How it closes | Rows |
 |---|---|
-| **Closes** | 123 |
-| **Referenced** | 95 |
+| **Closes** | 133 |
+| **Referenced** | 98 |
 | **Untouched** | 69 |
 | **Closed already** | 44 |
 | **Not planned** | 8 |
@@ -646,17 +630,18 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # row
 
 6 rows change outcome if a confirmation is refused: #292, #356, #360, #460, #467, #468. Refused, #292, #356 and #360 are
 untouched, #460 is referenced, and #467 and #468 are closed after merge by a comment; the **Closes** count then falls by
-four and the **Not planned** count by two.
+four and the **Not planned** count by two. Separately, each of the seven credential-leak issues #555–#561 fixed on
+`main` first under implementation plan §1.3's route A moves from **Closes** to **Closed already**.
 
 ## 16. The PR body's closing block
 
 As it should appear under the recommended answers, one keyword per issue (`closing-issues.md#closing-keywords`); each
 proving test is in the Test plan. The lines after the `Closes` lines use no closing keyword before a number, so they
-close nothing (`closing-issues.md#negated-keyword-still-closes`). The `#<…>` lines stand for the issues filed before S1
-that close (section "Issues the design files before S1") and for SD-91's precondition where it comes as an issue;
-each takes its number, and its row, when SD-94's re-search finds it, and until then the check below does not see it.
-The seven credential-leak lines hold where this pull request fixes the leak (the implementation plan §1.3's route B);
-one fixed on `main` first (route A) has no line, its issue closed by that fix (SD-92).
+close nothing (`closing-issues.md#negated-keyword-still-closes`). The remaining `#<…>` line stands for SD-91's
+precondition where it comes as an issue rather than the maintainer's own message (implementation plan §1.2), so the
+check below does not see it. The seven credential-leak lines (#555–#561) hold where this pull request fixes the leak
+(implementation plan §1.3's route B); one fixed on `main` first (route A) has no line, its issue closed by that fix
+(SD-92).
 
 ```text
 Closes #107
@@ -773,25 +758,25 @@ Closes #536
 Closes #537
 Closes #538
 Closes #539 — `AsyncPaginator` needs an executor (SD-84)
-Closes #540 — `sendAwait` and `serverSentEvents` (SD-80); Reactor `Context` mapping goes to the deferred-features issue
+Closes #540 — `sendAwait` and `serverSentEvents` (SD-80); Reactor `Context` mapping goes to #567
 Closes #541
 Closes #542
-Closes #543 — transport connection events go to the deferred-features issue
-Closes #544 — async delivery goes to the deferred-features issue (SD-72)
+Closes #543 — transport connection events go to #567
+Closes #544 — async delivery goes to #567 (SD-72)
 Closes #545
 Closes #546
 Closes #548
 Closes #549 — the parser is internal (SD-83)
-Closes #<filed before S1: the JDK transport's NullPointerException on a proxy's CONNECT 407 (M18, SD-31)>
-Closes #<filed before S1: OkHttp's execute letting its connect's InterruptedException escape, the flag cleared (SD-30)>
-Closes #<filed before S1: Redirect and the paginator resolving links by RFC 2396 (SD-59)>
-Closes #<filed before S1: Redirect judging a non-ASCII lookalike host same-origin (M13, SD-40)>
-Closes #<filed before S1: a paginator sending credentials past a backslash in a next link's authority (M15, SD-40)>
-Closes #<filed before S1: OkHttp's proxyAuthenticator answering an origin's 407 inside a tunnel (M17, SD-31)>
-Closes #<filed before S1: OkHttp sending a caller-set Proxy-Authorization to the origin in a tunnel (M17, SD-31)>
-Closes #<filed before S1: UrlRedactor returning an http(s) URL with no authority verbatim (M19, SD-70)>
-Closes #<filed before S1: the JDK transport's URL failures quoting the whole request URL (M16, SD-29)>
-Closes #<filed before S1: Redirect logging a Location it cannot resolve raw, a query key included (SD-59, REDIR-28)>
+Closes #555
+Closes #556
+Closes #557
+Closes #558
+Closes #559
+Closes #560
+Closes #561
+Closes #563
+Closes #564
+Closes #565
 Closes #<SD-91's precondition, only where it comes as an issue>
 
 - Left open, partly done (the remainder named in the issue ledger): #332, #333, #334, #335, #453, #455, #464, #470, #547
@@ -807,15 +792,15 @@ Closes #<SD-91's precondition, only where it comes as an issue>
   (deleting `sdk-async-netty`, a paginator `asFlow()`), #463 (a public `CachingTokenCredential`); #526 by a comment
   with S4's numbers
 - After merge, as not planned: #225, #317, #343, #356, #360, #361, #371, #488
-- Deferred features (approved design §13, SD-72, SD-82): the issue filed for them before this pull request opens (SD-92)
-- Filed before S1 and left open: the JDK client's `authenticator()` behaviour (M18); RETRY-5 and RETRY-12 against
-  RFC 9110 (SD-55)
+- Deferred features (approved design §13, SD-72, SD-82): #567
+- Filed before S1 and left open: #562 (the JDK client's `authenticator()` behaviour, M18); #566 (RETRY-5 and RETRY-12
+  against RFC 9110, SD-55)
 ```
 
 If a confirmation is refused, the block changes as section 15 says: the `Closes` lines of #292 (SD-60), #460 (SD-60),
 #467 (SD-98) and #468 (SD-58, SD-69) go, #460 joins the partly-done list, #467 and #468 the comment list, and #356 and
-#360 leave the not-planned list. If SD-94 is refused, the seven credential-leak lines go, and a last line lists each
-advisory this pull request fixes, by identifier; one fixed on `main` first is not listed (SD-92).
+#360 leave the not-planned list. For any of #555–#561 fixed on `main` first (implementation plan §1.3's route A), its
+`Closes` line is dropped, as that pull request closes it (SD-92).
 
 Check, before opening and after each body edit, with `B` the body's file (`B="$F"` checks the block above): the
 numbers after `Closes` equal the **Closes** rows, and GitHub's linked set equals them

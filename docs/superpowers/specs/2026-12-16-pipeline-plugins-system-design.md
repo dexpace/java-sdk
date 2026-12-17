@@ -19,8 +19,9 @@ transport, through an interceptor, through a nested pipeline), SD-31 (BYO client
 authenticator), SD-47 (`CapturedContext.restore()` in place of the approved `run { }`), SD-52 (side requests never
 their own trust root), SD-58 (`HttpTracer` deleted), SD-60 (the auth descriptor ladder deleted), SD-69 (the metrics SPI
 deleted), SD-80 (the SSE adapter function named `serverSentEvents`, not the approved `events`), SD-82 (Reactor
-`Context` not mapped), SD-94 (the credential leaks filed as public issues, not reported privately) and SD-98 (the
-process-wide `Configuration` slot deleted). A builder who
+`Context` not mapped), SD-94 (the credential leaks are filed as public issues #555–#561; fix route A on `main` first vs
+route B in this pull request still awaits confirmation) and SD-98 (the process-wide `Configuration` slot deleted). A
+builder who
 finds a decision wrong on real input stops that part and reports the input, the observed and the expected result and
 the options; the decision is changed here before the part is built on
 (`.claude/skills/java-sdk-planning-work/references/large-changes.md#decisions-made-before-the-build`).
@@ -128,13 +129,13 @@ and #428 among them).
 | #453's and #421's I/O surface: `BufferedSource.slice` (IO-20…24, IO-38), `IoProvider.underlying` | #474 keeps the I/O layer's shape open and lists #453 as affected work (SD-106) | `BufferedSource.slice` and `IoProvider.underlying` KDoc, #453, PR body |
 | Exception model (#449), serde (#456), pagination engine beyond `Sender` (#461, #462) | Approved design §2 non-goals | PR body |
 | #470's `errors` package for the exception tree | Where the tree lives is part of #449's open exception model (SD-100) | `HttpException` KDoc, #470, PR body |
-| Hedging, `race`, a `suspend` interceptor, dependency version ranges, plugin background tasks, transport connection events, `Monitor` async delivery | Approved design §13, SD-72 | `HttpPlugin` and `Monitor` KDoc; the deferred-features issue (SD-92) |
+| Hedging, `race`, a `suspend` interceptor, dependency version ranges, plugin background tasks, transport connection events, `Monitor` async delivery | Approved design §13, SD-72 | `HttpPlugin` and `Monitor` KDoc; #567 (SD-92) |
 | Publishing `sdk-plugin-testing`, the transport conformance suite (#455) and `sdk-instrumentation-otel` (#213) | #457's support matrix is the prerequisite of each (approved design §10.3; SD-77, SD-102, SD-105) | each module's build script, #547, #455, #213 |
 | Deleting Digest, the `ChallengeHandler` family and `ProxyOptions.challengeHandler` (#464) | Undecided by the maintainer; not on the pipeline path. Basic is shipped (SD-57), and `README.md` stops advertising Digest as usable | PR body, #464 |
-| Reactor `Context` → thread-local mapping | Needs a key mapping the SDK cannot know (SD-82) | `ReactorAdapters` KDoc; the deferred-features issue (SD-92) |
+| Reactor `Context` → thread-local mapping | Needs a key mapping the SDK cannot know (SD-82) | `ReactorAdapters` KDoc; #567 (SD-92) |
 | Body-borne secrets added by third-party handlers, and a caller's body re-sent on a method-preserving redirect the caller allowed (REDIR-3/4) | The secret check covers headers, query parameters and userinfo (SD-41); the side pipeline re-sends no body to an untrusted origin (SD-52) | `HttpPipeline.Builder.secretHeader` and `Redirect.Builder.allowedMethods` KDoc |
 | Code a BYO client runs beneath the secret check: OkHttp interceptors, a JDK client's `authenticator()` | The caller's own code, kept; OkHttp's origin `authenticator` is turned off, and its `proxyAuthenticator` answers only the proxy (SD-31) | `OkHttpTransport.create` and `JdkHttpTransport.create` KDoc |
-| What the JDK client does when it has an `authenticator()`, the managed builder's proxy-credential one included (M18): a 401 with a Basic challenge it leaves unanswered fails as a `NetworkException` instead of reaching the Auth slot, and on JDK 17 and 21 (17.0.21 and 21.0.13; 11.0.33 sends it) it drops the request's own `Authorization`, so Auth's header credentials never reach the server; and, under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`, the managed builder sends no Basic credentials on a `CONNECT`, so a proxy demanding them answers 407, which reaches the caller as a response (SD-31) | No client setting turns the first two off, and the fix (proxy credentials without a `java.net.Authenticator`) is its own design; the third is the JVM's process-wide setting, which the application owns. The first two, pre-existing at `a204323` and unfiled, are filed with M18's probe before S1 (SD-94), and §10.3 pins them on JDK 11 and 21 so a JDK change shows (no task runs JDK 17) | `JdkHttpTransport.create` and `Builder.proxy` KDoc, PR body |
+| What the JDK client does when it has an `authenticator()`, the managed builder's proxy-credential one included (M18): a 401 with a Basic challenge it leaves unanswered fails as a `NetworkException` instead of reaching the Auth slot, and on JDK 17 and 21 (17.0.21 and 21.0.13; 11.0.33 sends it) it drops the request's own `Authorization`, so Auth's header credentials never reach the server; and, under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`, the managed builder sends no Basic credentials on a `CONNECT`, so a proxy demanding them answers 407, which reaches the caller as a response (SD-31) | No client setting turns the first two off, and the fix (proxy credentials without a `java.net.Authenticator`) is its own design; the third is the JVM's process-wide setting, which the application owns. The first two, pre-existing at `a204323`, are filed as #562 with M18's probe (SD-94), and §10.3 pins them on JDK 11 and 21 so a JDK change shows (no task runs JDK 17) | `JdkHttpTransport.create` and `Builder.proxy` KDoc (#562), PR body |
 | A `Proxy-Authorization` header the caller sets to authenticate an OkHttp tunnel (M17); and one it addresses to a gateway in front of an origin, which reaches no origin inside a tunnel on either transport, nor on any route through the JDK transport | OkHttp builds the `CONNECT` from the route, so no request header reaches it (the JDK client puts the caller's there), and the transport removes the header from every request it writes inside a tunnel (SD-31); `java.net.http` removes it from every request to an origin, `jdk.httpclient.allowRestrictedHeaders` included (M17). §10.3 pins both | `OkHttpTransport` KDoc (proxy credentials go in `ProxyOptions` or the client's `proxyAuthenticator`; a tunnelled request loses the header); `JdkHttpTransport` KDoc (the header reaches no origin) |
 | `Request`, `Response` and `Headers` `toString` printing header values (#303) | Those classes are not rewritten here; the types this PR adds print no header or query value (SD-57, SD-75), and `AuthorizationHeader`'s `toString`, which SD-101 writes by hand, redacts its value | #303 stays open, PR body |
 
@@ -931,8 +932,9 @@ whose message quotes the request URL: by the transport stage Auth may have put a
 the failure to its log line and the span records it (SD-62). The JDK transport adapts the URL itself before handing it
 over: a URL `java.net.URI` rejects, or one it reads with no host (a non-ASCII host, two `@`), fails with
 `IllegalArgumentException` naming the reason, the index and the URL through `UrlRedactor`, with no cause, where the
-native `URISyntaxException` and `HttpRequest.newBuilder`'s "unsupported URI" quote the whole URL (M16); OkHttp's parse
-failures quote only a host or a port (M16), so they keep their own. `canSend(url)` (default `true`) answers whether
+native `URISyntaxException` and `HttpRequest.newBuilder`'s "unsupported URI" quote the whole URL (#560, M16); OkHttp's
+parse failures quote only a host or a port (M16), so they keep their own. `canSend(url)` (default `true`) answers
+whether
 `execute` would send to a URL rather than refuse it before sending: OkHttp's is `toHttpUrlOrNull()` of
 `toExternalForm()` being non-null, the parse its `execute` makes; the JDK transport's is an `http` or `https` scheme
 (ASCII case-insensitive), the adaptation above succeeding and a port of at most 65535, which its client otherwise
@@ -963,7 +965,8 @@ bound ends it first (the watchdog, OkHttp's read timeout), while a cancel from a
 once (M4). Its connect is the exception: OkHttp 5's fast-fallback connect waits interruptibly and ends `execute()` with
 a raw `InterruptedException`, the flag cleared, which `OkHttpTransport.execute` at `a204323` lets escape its
 `@Throws(IOException)` (a thread interrupted before `execute()` on a new connection, OkHttp 5.0.0 on JDK 8u514 and
-21.0.13, probed); the transport catches it and throws `TransportFailures.interrupted(e, call)`, which restores the flag
+21.0.13, probed; filed as #564); the transport catches it and throws `TransportFailures.interrupted(e, call)`, which
+restores the flag
 (SD-29). The `OkHttpTransport` KDoc says so. The managed builder keeps its native connect, read, write and call
 timeouts (user settings; the call timeout spans the body by OkHttp's contract). Import aliases resolve `okhttp3.Call`
 and `okhttp3.Authenticator`. *Rejected:* `okCall.timeout()` (cuts the body, M1); an SDK timer thread (SEAM-18);
@@ -987,8 +990,8 @@ reads (M17; TRANSPORT-30: "only to a matching proxy (407) challenge"). So the ma
 derived BYO client's, which wraps the client's own, answer a 407 only when `response.request.method` is `CONNECT`
 (OkHttp's preemptive and tunnel challenges) or the route needs no tunnel (`Route.requiresTunnel()` false: the proxy
 forwards the request itself), and return `null` otherwise, so the origin's 407 reaches the SDK as a response; at
-`a204323` this is live and unfiled (`… search/issues` for `proxyAuthenticator`, `tunnel` finds only #397, #278, #215,
-#290 and the closed #109, none on it), and is filed with M17's probe before S1 (SD-94). The JDK client asks its
+`a204323` this is live and was unfiled (`… search/issues` for `proxyAuthenticator`, `tunnel` found only #397, #278,
+#215, #290 and the closed #109, none on it), now filed as #557 with M17's probe (SD-94). The JDK client asks its
 authenticator about an origin's in-tunnel 407 as a `PROXY` request naming the proxy's host and port, so the managed
 `ProxyAuthenticator` cannot tell it from the proxy's and answers, but the client re-sends once inside the tunnel
 without `Proxy-Authorization` and the SDK sees the re-sent request's response: the origin reads nothing (M17). That
@@ -1006,7 +1009,7 @@ request is never altered (TRUST-4), so OkHttp sends it. The JDK client removes i
 `jdk.httpclient.allowRestrictedHeaders=proxy-authorization` as well (M17), which §1.4 states and §10.3 pins. OkHttp
 builds the `CONNECT` from the route alone, so a caller's header authenticates no OkHttp tunnel; `OkHttpTransport`'s
 KDoc names `ProxyOptions` and the client's `proxyAuthenticator` as the ways to give a proxy credentials (§1.4). Live
-and unfiled at `a204323`, the in-tunnel send is filed with M17's probe before S1 (SD-94). JDK `create(client)` throws
+at `a204323`, the in-tunnel send is filed as #558 with M17's probe (SD-94). JDK `create(client)` throws
 `IllegalArgumentException` when `client.followRedirects() != NEVER` (a JDK client cannot be derived). A JDK client's
 `authenticator()` is asked for every 401 and 407 the client receives and cannot be split, so it is accepted, and the
 KDoc of `create(client)` states what it does, which §10.3 pins (M18): one that answers `RequestorType.SERVER` sends
@@ -1015,7 +1018,8 @@ must answer only `RequestorType.PROXY`; a 401 with a Basic challenge it leaves u
 retryable `NetworkException` ("No credentials provided"), which Retry re-sends when the request is re-sendable
 (SD-55), instead of reaching the Auth slot; and on JDK 17 and 21 (17.0.21 and 21.0.13 measured; 11.0.33 sends it) a
 client with any authenticator drops the request's own `Authorization` header, Auth's included. The last two
-hold for the managed builder with proxy credentials too, which installs one; they are left open (§1.4). So is a third
+hold for the managed builder with proxy credentials too, which installs one; they are filed as #562 and left open
+(§1.4). So is a third
 behaviour of that builder, the JVM's process-wide setting: under the JDK's default
 `jdk.http.auth.tunneling.disabledSchemes=Basic` it sends no Basic credentials on a `CONNECT`. A 407 the client does
 not answer on a `CONNECT` (that case, the managed builder without credentials, and a BYO client without an
@@ -1024,7 +1028,7 @@ authenticator, under either setting) comes back with a null body, which `Respons
 adapter, and SD-32's abort hook and late-response close) takes a null body as an empty one, so the proxy's 407 reaches
 the SDK as a response, its `Proxy-Authenticate` kept; OkHttp fails the same input with its own `IOException` ("Failed
 to authenticate with proxy"), a `NetworkException`, which no client setting changes (M18), and §10.3 pins both. Filed
-with M18's probe before S1, it closes with this PR. A BYO OkHttp
+as #563 with M18's probe, it closes with this PR. A BYO OkHttp
 client's interceptors run beneath the secret check on every request the pipeline sends; they are the caller's code,
 kept, and the KDoc says so (§1.4). OkHttp's 503 + `Retry-After: 0` re-send (#274) is not controlled by any client
 setting (M5) and is left open, documented in the transport's KDoc. Neither is the JDK client's own re-send
@@ -1200,8 +1204,8 @@ OkHttp and `java.net.URI` or was refused by them, while their remaining differen
 percent-encoded host, only make two spellings distinct). *Evidence:* approved design §7.5; §3 row 27; M13; M15. At
 `a204323` both leaks are live,
 the lookalike in `DefaultRedirectStep` and the `\` spelling in `LinkHeaderPaginationStrategy` (behind #268, which leaks
-any cross-origin page), and no issue records either (`gh api -X GET search/issues` for `IDN`, `punycode`, `dotless`,
-`hostsEqual`, `backslash` → none); each is filed with its probe (M13, M15) before S1 (SD-94).
+any cross-origin page), and no earlier issue recorded either (`gh api -X GET search/issues` for `IDN`, `punycode`,
+`dotless`, `hostsEqual`, `backslash` → none); they are filed with their probes as #555 (M13) and #556 (M15) (SD-94).
 
 **SD-41 — The secret registry and the secret check.** Secret headers: `Authorization`, `Proxy-Authorization`, `Cookie`,
 every `Authenticator.secretHeaders` entry, every `secretHeader(…)`. Secret query parameters: every
@@ -1439,11 +1443,11 @@ re-sends a non-idempotent method whose body is replayable (a POST of a JSON byte
 knows the request is idempotent, which here only the `idempotencyHeader` tells it. The design keeps RETRY-5, which is
 in charge (`CLAUDE.md`, "The spec is in charge"): the `Retry` KDoc states the departure beside `retryIf` (a `retryIf`
 that refuses the method, or `Idempotency`, is the caller's remedy), and the contradiction is filed against
-`product-spec.md` before S1 (SD-94), proposing the RFC's rule: a non-idempotent method re-sendable only when it carries
+`product-spec.md` as #566 (SD-94), proposing the RFC's rule: a non-idempotent method re-sendable only when it carries
 the `idempotencyHeader`. The same section's "A client SHOULD NOT automatically retry a failed automatic retry" is
 departed from too: RETRY-12's default of 3 sends re-sends after a failed retry, as `a204323` does (a 429 or 503 with
 `Retry-After` is a follow-up the server asked for, RFC 9110 §10.2.3, and `maxRetries(1)` keeps to one retry); the KDoc
-and the filed contradiction name it beside the body arm. Default `retryIf`, the first matching rule deciding: (1) the
+and #566 name it beside the body arm. Default `retryIf`, the first matching rule deciding: (1) the
 call is cancelled or its call deadline passed → never; (2) the current thread's interrupt flag is set → never, whatever
 the failure's type (`ClosedByInterruptException` is a plain `IOException`, #297; RETRY-23), while an
 `InterruptedIOException` on a thread that is not interrupted is a timeout and goes on to rule 4 (OkHttp's
@@ -1617,9 +1621,10 @@ non-ASCII spelling, which OkHttp decodes or converts, can only lose a credential
 and a non-ASCII path, which both transports send, the non-ASCII percent-encoded as UTF-8 (`java.net.URI` on JDK 8u514,
 11.0.33, 17.0.21 and 21.0.13; the JDK client's request line and OkHttp's `HttpUrl` on 11.0.33 and 21.0.13, probed), and
 a non-ASCII userinfo, which is removed. Redirect logs each `Location` it returns unfollowed under REDIR-18 through
-`redactUrlValue` (OBS-16; REDIR-28 amended), where `a204323` logs a malformed one raw
+`redactUrlValue` (OBS-16; REDIR-28 amended; filed as #561), where `a204323` logs a malformed one raw
 (`location.raw="/a b?api_key=<key>"`, JDK 11.0.33, probed), so a key a server echoes into an empty-host `Location`,
-which `a204323` followed and logged redacted, reaches no log. *Rejected:* refusing on every transport a target
+which `a204323` followed and logged redacted, reaches no log; the RFC 2396 resolution, empty-host and unaddressable
+target defects above are filed as #565. *Rejected:* refusing on every transport a target
 `java.net.URI` reads no host from (an OkHttp caller would stop following links RFC 3986 and REDIR-14 make valid and
 `a204323` follows, and OkHttp's own refusals would still end the call); catching the transport's refusal once the hop
 is sent (Redirect has closed the 3xx by then, REDIR-22).
@@ -1743,13 +1748,14 @@ subscribers and exported traces among them
 (`.claude/skills/java-sdk-reviewing-prs/references/robustness.md#new-route-open-bugs`): userinfo is SD-41's reading,
 so a second `@` no longer returns the URL verbatim, and the host and port written after the mask are the authority's
 text after its last `@`, since `URL.host` is empty there (#230, OBS-11, OBS-14); an `http` or `https` URL with no
-authority (SD-41's reading), from whose path OkHttp reads userinfo and a host, returns OBS-15's sentinel (OBS-11
+authority (SD-41's reading), from whose path OkHttp reads userinfo and a host, returns OBS-15's sentinel (#559; OBS-11
 amended to say both); an
 allow-listed value holding `;` is redacted whole (#313, OBS-12); and `redactUrlValue` redacts a scheme-relative value
 (`//u:secret@h/x`, #230's second path) as the `https` URL it denotes, written back without the scheme, so OBS-11's
 sentinel also reaches `///u:secret@h/x`, whose empty authority hides userinfo that OkHttp reads once the value is
 resolved (M15), and masks the userinfo of a value with an authority whose scheme `URL` does not know
-(`wss://u:secret@h/x`), OBS-16. At `a204323` each returns its secret (M19). #230 and #313 close with this PR, and
+(`wss://u:secret@h/x`), OBS-16. At `a204323` each returns its secret (M19). #230, #313 and #559 close with this PR
+(unless #559 lands on `main` first under implementation plan §1.3's route A), and
 #515 with §10.5's URL corpus, which holds `UrlRedactor` to what OkHttp, `URI` and `URL` read from each spelling; a bare
 `?token` or `#token` stays verbatim, as OBS-12 and OBS-13 require. Payload fields:
 
@@ -2023,7 +2029,7 @@ untouched, as it does the issues §1.3 calls unaffected without naming them:
    part this design defers (#543's transport connection events and #544's async delivery, SD-72; and #540's Reactor
    `Context` mapping, SD-82, which #540 lists unconditionally, once the maintainer records its move on #540) closes
    this way, its `Closes` line naming the deferral, and the deferred part goes, with
-   the approved design §13's list, to one open issue (the deferred-features issue) filed before the pull request
+   the approved design §13's list, to one open issue (#567) filed before the pull request
    opens and referenced by it
    (`closing-issues.md#closing-issue-read-whole`: pending work an issue leaves goes to an open issue).
 2. Closed after merge by a comment: an issue whose only unmet part the approved design or a recorded decision
@@ -2034,24 +2040,19 @@ untouched, as it does the issues §1.3 calls unaffected without naming them:
    while deleting its code (#317), closed as not planned with the deleted symbol named, as #552 §3 closed its moot
    issues.
 3. Referenced with another verb, never by a keyword or a sidebar link: an issue the diff reaches without finishing it,
-   whether a part is blocked on an open decision or another issue (#338, #453, #455, #464, #470, #547, #213), left to
-   another issue (the test-gap issues #332–#335), or untouched on a symbol or mechanism the diff changes (the issue
-   ledger's section 13.7); §1.4's out-of-scope issues; and the tracking issues #524 and
+   whether a part is blocked on an open decision or another issue (#338, #453, #455, #464, #470, #547, #213, #566), left
+   to another issue (the test-gap issues #332–#335), or untouched on a symbol or mechanism the diff changes (the issue
+   ledger's section 13.7, #562); §1.4's out-of-scope issues (#567 included); and the tracking issues #524 and
    #552, whose bodies are updated in place. The issue ledger's **Referenced** rows are exactly these.
 4. An issue a "needs maintainer confirmation" decision governs takes outcome 1, 2 or 3 by the answer, which comes
    before the build of that part and so before the pull request is marked ready for review (it opens as a draft
    after S1, since CI runs only on pull requests and SD-8 needs CI's measurement in S1; the implementation plan, §2.3).
 
-The credential leaks (M13, M15, M16, M17's two, M19, SD-59's raw `Location` record) are public issues (SD-94) and take
-these outcomes as any defect does, by the route the implementation plan's §1.3 records: fixed here, outcome 1; fixed
-on `main` first, none, as the pull request that fixed it closes it and this one carries its tests as regression tests
-(`closing-issues.md#closing-issue-fixed-upstream`). Under SD-94's alternative, a leak reported as a draft security
-advisory is no issue and takes none of these outcomes, as a keyword cannot close an advisory. The advisory can
-coordinate the fix in a temporary private fork and request a CVE identifier; it cannot keep the leak private, since
-this design describes each leak with its probe on its public branch, and on `main` from SD-96's merge, so the leak's
-reproduction is quoted as any closing issue's is. Fixed on `main` first, it is resolved by that fix and this pull
-request resolves nothing of it; fixed here, the closing block lists it by identifier, and after merge the maintainer
-records the merge commit in it as the fix and publishes it.
+The credential leaks (#555–#561: M13, M15, M17's two, M19, M16, SD-59's raw `Location` record) are filed as public
+issues (SD-94) and take
+these outcomes as any defect does, by the route the implementation plan's §1.3 records: fixed here (route B), outcome 1;
+fixed on `main` first (route A, recommended), none, as the pull request that fixed it closes it and this one carries
+its tests as regression tests (`closing-issues.md#closing-issue-fixed-upstream`).
 
 Before the body lists an issue under outcome 1 or 2, the issue is read whole and each question it leaves open is
 carried to an open issue or the PR text (`closing-issues.md#closing-issue-read-whole`,
@@ -2076,25 +2077,21 @@ what a caller writes instead; plus each `@Throws` added or dropped on a survivin
 §8.3 (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md`).
 
 **SD-94 — Tracker re-search** right before S1, with the terms of §12 and `created:>=2026-12-16`; each new issue joins
-this design with a decision or is named outside it with the reason. The issues this design files before S1 are filed
-first, so the re-search finds them: the lookalike-host and backslash leaks (M13, M15; SD-40), the tunnel 407 (M17;
-SD-31), a caller-set `Proxy-Authorization` OkHttp sends to an origin in a tunnel (M17; SD-31), the JDK client's
-`authenticator()` (M18; §1.4) and the JDK transport's `NullPointerException` on a `CONNECT` 407 (M18; SD-31), the
-raw `InterruptedException` OkHttp's connect throws out of `OkHttpTransport.execute` (SD-30), the no-authority URL
-`UrlRedactor` returns verbatim (M19; SD-70), the JDK transport's URL failures quoting the whole request URL, a key in
-its query included (M16; SD-29), Redirect's record of a `Location` it cannot resolve, which logs the value raw, a key
-in its query included (SD-59), Redirect and the paginator resolving links by RFC 2396 (SD-59), RETRY-5's and
-RETRY-12's departures from RFC 9110 §9.2.2 (SD-55), the deferred-features issue (SD-92) and, where it comes as an
-issue, SD-91's precondition; the issue ledger names each one's outcome. The credential leaks among them (M13, M15,
-M16, M17's two, M19, the raw `Location` record) are public issues like the rest, filed by
-`CLAUDE.md`'s "Filing issues" (`bug`, `security`, the severity the probe shows), each with an issue-ledger row and
-SD-92's outcome: a private report would keep nothing private, since the repository and the branch carrying this
-design's probes are public, this design reaches `main` before S1 (SD-96), nothing is released, and private
-vulnerability reporting is off (the implementation plan, §1.3, gives each fact's command). **Needs maintainer
-confirmation**, as the channel for a security defect is the maintainer's to choose: the alternative is a draft security
-advisory per leak, which can coordinate the fix and a CVE identifier but cannot keep a leak's description or probe
-private, this design publishing both; the re-search does not find an advisory and the issue ledger gives it no row,
-resolved as SD-92 says.
+this design with a decision or is named outside it with the reason. The thirteen pre-S1 issues are filed on 2026-12-17
+so the re-search finds them: the lookalike-host (#555, M13; SD-40) and backslash (#556, M15; SD-40) leaks, the tunnel
+407 (#557, M17; SD-31), a caller-set `Proxy-Authorization` OkHttp sends to an origin in a tunnel (#558, M17; SD-31),
+the no-authority URL `UrlRedactor` returns verbatim (#559, M19; SD-70), the JDK transport's URL failures quoting the
+whole request URL (#560, M16; SD-29), Redirect's raw log of an unresolvable `Location` (#561, SD-59), the JDK client's
+`authenticator()` (#562, M18; §1.4), the JDK transport's `NullPointerException` on a `CONNECT` 407 (#563, M18; SD-31),
+the raw `InterruptedException` OkHttp's connect throws out of `OkHttpTransport.execute` (#564, SD-30), Redirect and the
+paginator resolving links by RFC 2396 (#565, SD-59), RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2 (#566,
+SD-55), and the deferred-features tracking issue (#567, SD-92); SD-91's precondition stays conditional on
+implementation plan §1.2. The issue ledger names each one's outcome. The seven credential leaks (#555–#561) were filed
+as public issues by `CLAUDE.md`'s "Filing issues" (`bug`, `security`, the severity each probe shows), each with an
+issue-ledger row and SD-92's outcome: a private report would keep nothing private, since the repository and the branch
+carrying this design's probes are public, this design reaches `main` before S1 (SD-96), nothing is released, and
+private vulnerability reporting is off (implementation plan §1.3 gives each fact's command). The fix route for #555–#561
+(route A on `main` first vs route B in this pull request, implementation plan §1.3) **needs maintainer confirmation**.
 
 **SD-95 — "Companion spec"** in the approved design §11 and #548 means `docs/product-spec.md` §15 (instrumentation) and
 §18 (async adapters); no other file exists.
