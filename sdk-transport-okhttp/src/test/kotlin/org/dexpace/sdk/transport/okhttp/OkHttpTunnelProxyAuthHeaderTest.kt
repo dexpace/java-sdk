@@ -344,6 +344,64 @@ class OkHttpTunnelProxyAuthHeaderTest {
     }
 
     @Test
+    fun `BYO client preserves caller-set Proxy-Authorization on a plain HTTP proxy route`() {
+        MockWebServer().use { proxy ->
+            proxy.start()
+            proxy.enqueue(MockResponse.Builder().code(200).body("ok").build())
+
+            val byo =
+                OkHttpClient.Builder()
+                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
+                    .build()
+            try {
+                OkHttpTransport.create(byo).use { transport ->
+                    val req =
+                        Request.builder()
+                            .method(Method.GET)
+                            .url("http://origin.invalid/x")
+                            .addHeader("Proxy-Authorization", "Bearer secret-proxy-token")
+                            .build()
+                    transport.execute(req).use { response ->
+                        assertEquals(200, response.status.code)
+                    }
+                }
+            } finally {
+                byo.dispatcher.executorService.shutdown()
+            }
+
+            val forwarded = proxy.takeRequest()
+            assertEquals("Bearer secret-proxy-token", forwarded.headers["Proxy-Authorization"])
+        }
+    }
+
+    @Test
+    fun `SOCKS proxy route preserves caller-set Proxy-Authorization`() {
+        MockWebServer().use { origin ->
+            origin.start()
+            origin.enqueue(MockResponse.Builder().code(200).body("ok").build())
+
+            // A SOCKS proxy relays bytes without reading HTTP, so the request reaches the origin.
+            Socks5Relay(InetSocketAddress(origin.hostName, origin.port)).use { socks ->
+                val proxyOptions = ProxyOptions(type = ProxyOptions.Type.SOCKS5, address = socks.address)
+                OkHttpTransport.builder().proxy(proxyOptions).build().use { transport ->
+                    val req =
+                        Request.builder()
+                            .method(Method.GET)
+                            .url("http://origin.invalid/x")
+                            .addHeader("Proxy-Authorization", "Bearer secret-proxy-token")
+                            .build()
+                    transport.execute(req).use { response ->
+                        assertEquals(200, response.status.code)
+                    }
+                }
+            }
+
+            val received = origin.takeRequest()
+            assertEquals("Bearer secret-proxy-token", received.headers["Proxy-Authorization"])
+        }
+    }
+
+    @Test
     fun `direct HTTP route preserves caller-set Proxy-Authorization`() {
         MockWebServer().use { server ->
             server.start()
