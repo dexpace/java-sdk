@@ -31,9 +31,11 @@ import java.net.URL
  * `</things?page=2>; rel="next"`). The strategy resolves such targets against the
  * originating page's response URL, so both absolute and relative `next` links paginate
  * correctly. A target is followed only when `java.net.URI` parses both it and the URL it
- * resolves to, so a raw space, `|` or `\` ends the stream, and when that URL's authority has a
- * non-empty host, at most one `@`, only RFC 3986 authority characters and a port of digits. Any
- * other target is treated as end-of-stream rather than aborting iteration.
+ * resolves to, so a raw space, `|` or `\` ends the stream; when an absolute target names its own
+ * authority, which `https:/host/p` does not; and when the resolved authority has a non-empty
+ * host, at most one `@`, only RFC 3986 authority characters and a port of digits. Any other
+ * target, or one `java.net.URL` cannot resolve, such as one with an unknown scheme, is treated as
+ * end-of-stream rather than aborting iteration.
  *
  * The parser implements the subset of RFC 5988 that REST APIs actually use:
  *
@@ -76,8 +78,10 @@ public class LinkHeaderPaginationStrategy<T>
         /**
          * Resolves [nextUrlString] (which may be an absolute or relative reference per
          * RFC 8288) against the originating page's response URL. Returns `null` — signalling
-         * end-of-stream — when `java.net.URI` refuses the target or the URL it resolves to, or
-         * the resolved authority fails [hasValidRfc3986Authority].
+         * end-of-stream — when `java.net.URI` refuses the target or the URL it resolves to, when
+         * an absolute target has no authority of its own, when `java.net.URL` cannot resolve it
+         * (such as an unknown scheme), or when the resolved authority fails
+         * [hasValidRfc3986Authority].
          */
         private fun resolveNextUrl(
             response: Response,
@@ -132,16 +136,16 @@ public class LinkHeaderPaginationStrategy<T>
                     return false
                 }
             }
-            return hasRfc3986Port(authority)
+            return hasValidRfc3986Port(authority)
         }
 
         /**
-         * Holds the port of [authority] to RFC 3986 §3.2.3's `port = *DIGIT`. `java.net.URL` reads
-         * a signed port (`:+443` as 443, `:-1` as no port), which the character scan admits, as
-         * `-` and `+` are authority characters, while OkHttp refuses `-1` and `java.net.URI` finds
-         * no host in either.
+         * Returns whether the port of [authority], which may be absent or empty, is RFC 3986
+         * §3.2.3's `port = *DIGIT`. `java.net.URL` reads a signed port (`:+443` as 443, `:-1` as
+         * no port), which the character scan admits, as `-` and `+` are authority characters,
+         * while OkHttp refuses `-1` and `java.net.URI` finds no host in either.
          */
-        private fun hasRfc3986Port(authority: String): Boolean {
+        private fun hasValidRfc3986Port(authority: String): Boolean {
             // After the userinfo and past an IP literal's ']', the port is what follows a ':'.
             val afterHost = authority.substringAfter('@').substringAfterLast(']')
             return afterHost.substringAfter(':', missingDelimiterValue = "").all { it in '0'..'9' }

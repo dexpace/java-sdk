@@ -311,7 +311,7 @@ class LinkHeaderPaginationTest {
     }
 
     @Test
-    fun `two-at authority and empty host and invalid URI next links end the stream`() {
+    fun `malformed or unresolvable next links end the stream`() {
         val hostileLinks =
             listOf(
                 "<https://bob@corp.example:S3CR3T@api.example.com/p2>; rel=\"next\"",
@@ -390,7 +390,7 @@ class LinkHeaderPaginationTest {
     }
 
     @Test
-    fun `valid RFC 3986 authorities with ports IPv6 uppercase hyphens and userinfo resolve`() {
+    fun `valid RFC 3986 authorities of every character class resolve unchanged`() {
         val validTargets =
             listOf(
                 "https://API-1.example.com:8443/repo/issues?page=2",
