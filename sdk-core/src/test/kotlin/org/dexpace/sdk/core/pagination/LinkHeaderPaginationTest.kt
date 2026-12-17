@@ -10,6 +10,9 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.net.MalformedURLException
+import java.net.URL
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -249,9 +252,9 @@ class LinkHeaderPaginationTest {
 
     @Test
     fun `unparseable next link target ends the stream instead of aborting iteration`() {
-        // A next-link target with an unknown scheme cannot be resolved into a valid URL; the
-        // strategy must treat it as end-of-stream rather than letting MalformedURLException
-        // escape and abort the whole iteration.
+        // An unparseable next-link target cannot be resolved into a valid URI/URL; the strategy
+        // must treat it as end-of-stream rather than letting URISyntaxException or
+        // MalformedURLException escape and abort the whole iteration.
         val client = StubHttpClient()
         client.on("https://api.example.com/repo/issues") { req ->
             textResponse(
@@ -284,6 +287,130 @@ class LinkHeaderPaginationTest {
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
         val paginator = Paginator(client, initialRequest(), strategy)
         assertEquals(listOf("p", "q"), paginator.iterateAll().toList())
+    }
+
+    @Test
+    fun `backslash authority in rel next link ends the stream without sending a request`() {
+        // On JDK 8/11/17, URL(base, "https://evil.example\\@api.example.com/p2") parses host
+        // api.example.com while OkHttp connects to evil.example. RFC 3986 / URI rejects '\' and
+        // the strategy must treat the link as unresolvable (end of stream).
+        val client = StubHttpClient()
+        client.on("https://api.example.com/repo/issues") { req ->
+            textResponse(
+                req,
+                "i1,i2",
+                extraHeaders =
+                    mapOf("Link" to "<https://evil.example\\@api.example.com/p2>; rel=\"next\""),
+            )
+        }
+
+        val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
+        val paginator = Paginator(client, initialRequest(), strategy)
+        assertEquals(listOf("i1", "i2"), paginator.iterateAll().toList())
+        assertEquals(1, client.callCount)
+    }
+
+    @Test
+    fun `malformed or unresolvable next links end the stream`() {
+        val hostileLinks =
+            listOf(
+                "<https://bob@corp.example:S3CR3T@api.example.com/p2>; rel=\"next\"",
+                "<https:///evil.example/p2>; rel=\"next\"",
+                "<https:/evil.example/p2>; rel=\"next\"",
+                "<not a url>; rel=\"next\"",
+                "<https://\u0131bm.example/p2>; rel=\"next\"",
+                // Valid RFC 3986 URI with an unknown scheme: passes URI(ref) and exercises
+                // URL(base, ref) throwing MalformedURLException.
+                "<wat://example.com/p2>; rel=\"next\"",
+                // Signed ports, outside RFC 3986's `port = *DIGIT`: java.net.URL reads -1 and 443,
+                // OkHttp refuses -1, and java.net.URI finds no host in either.
+                "<https://api.example.com:-1/p2>; rel=\"next\"",
+                "<https://api.example.com:+443/p2>; rel=\"next\"",
+                // Not an RFC 3986 reference ('|'), though URL(base, ref) drops the segment holding
+                // it: only URI(ref) refuses this one.
+                "<a|b/../p2>; rel=\"next\"",
+                // An authority with an empty host, which OkHttp refuses: only the host check ends it.
+                "<https://:443/p2>; rel=\"next\"",
+            )
+        val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
+        val initial = initialRequest()
+        for (linkHeader in hostileLinks) {
+            val headers =
+                org.dexpace.sdk.core.http.common.Headers.Builder()
+                    .addUnsafeNonAscii("Link", linkHeader)
+                    .build()
+            val response =
+                Response.builder()
+                    .request(initial)
+                    .protocol(org.dexpace.sdk.core.http.common.Protocol.HTTP_1_1)
+                    .status(org.dexpace.sdk.core.http.response.Status.OK)
+                    .headers(headers)
+                    .body(stringBody("i1"))
+                    .build()
+            val info = strategy.parse(response, initial)
+            assertEquals(null, info.nextRequest, "expected end-of-stream for Link: $linkHeader")
+        }
+    }
+
+    @Test
+    fun `relative next link against a non-URI base URL ends the stream`() {
+        // Exercises URI(resolved.toExternalForm()): `?page=2` is a valid URI reference and the
+        // resolved authority is valid, so only the post-resolution URI validation rejects the
+        // unencoded space inherited from the base path.
+        val baseWithSpace =
+            Request.builder()
+                .method(Method.GET)
+                .url("https://api.example.com/repo/my issues")
+                .build()
+        val response = textResponse(baseWithSpace, "i1", mapOf("Link" to "<?page=2>; rel=\"next\""))
+        val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
+        assertEquals(null, strategy.parse(response, baseWithSpace).nextRequest)
+    }
+
+    @Test
+    fun `relative next link against a base URL whose host holds two at signs ends the stream`() {
+        // URL(protocol, host, port, file) keeps an '@' in the host on JDK 8 and 11, as parsing a
+        // second '@' does on JDK 8 updates before 8u121; a relative link inherits that host, and
+        // OkHttp splits the authority at its last '@'. Only the '@' count ends this one.
+        val hostWithAt =
+            try {
+                URL("https", "user@corp.example@api.example.com", -1, "/repo/issues")
+            } catch (refused: MalformedURLException) {
+                null
+            }
+        assumeTrue(hostWithAt != null, "this JDK refuses an '@' in a URL's host")
+        val base =
+            Request.builder()
+                .method(Method.GET)
+                .url(hostWithAt!!)
+                .build()
+        val response = textResponse(base, "i1", mapOf("Link" to "</repo/issues?page=2>; rel=\"next\""))
+        val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
+        assertEquals(null, strategy.parse(response, base).nextRequest)
+    }
+
+    @Test
+    fun `valid RFC 3986 authorities of every character class resolve unchanged`() {
+        val validTargets =
+            listOf(
+                "https://API-1.example.com:8443/repo/issues?page=2",
+                "https://[2001:db8::1]:8443/repo/issues?page=2",
+                "https://user:pass@api.example.com/repo/issues?page=2",
+                // RFC 3986 allows an empty port and leading zeros (`port = *DIGIT`).
+                "https://api.example.com:/repo/issues?page=2",
+                "https://api.example.com:08443/repo/issues?page=2",
+                // Percent-encoded, sub-delimiter and unreserved characters RFC 3986 allows.
+                "https://user:p%40ss@api.example.com/repo/issues?page=2",
+                "https://u!\$&'()*+,;=@api.example.com/repo/issues?page=2",
+                "https://a~b_c.example/repo/issues?page=2",
+            )
+        val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
+        val initial = initialRequest()
+        for (target in validTargets) {
+            val response = textResponse(initial, "i1", mapOf("Link" to "<$target>; rel=\"next\""))
+            val info = strategy.parse(response, initial)
+            assertEquals(target, info.nextRequest?.url?.toExternalForm())
+        }
     }
 
     private fun stringBody(content: String): org.dexpace.sdk.core.http.response.ResponseBody {
