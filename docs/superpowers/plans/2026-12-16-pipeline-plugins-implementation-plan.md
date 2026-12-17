@@ -1,6 +1,6 @@
 # Pipeline plugins — implementation plan for the single redesign pull request
 
-**Date:** 2026-12-16 · **Base:** `a204323` · **Status:** draft for maintainer approval · **Implements:**
+**Date:** 2026-12-16 · **Base:** `a204323` · **Status:** confirmed by maintainer 2026-12-17 (all 12 recommended answers confirmed; Route A for #555–#561; P2 edits authorized) · **Implements:**
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md` (the *design*; `SD-n` and `§n` below are its),
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-issue-ledger.md` (the *issue ledger*),
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-spec-ledger.md` (the *spec ledger*) and the approved architecture
@@ -115,7 +115,7 @@ findings are two, M16, M19 and the raw `Location` record are one each), filed wi
 `security`, `sdk-core` where the code is core's, the `severity:` the probe shows), each with its issue-ledger row and
 its line in the ledger §16's block (SD-92).
 
-The fix route for #555–#561 still awaits maintainer confirmation (§1.1):
+The fix route for #555–#561 was confirmed on 2026-12-17 as **Route A** (§1.1):
 
 - **Route A (recommended): fix on `main` first**, since the leaks are live and each fix is small at its `a204323` site
   (an ASCII-only host fold in the redirect step's origin comparison; the RFC 3986 authority scan where pages and hops
@@ -1134,8 +1134,8 @@ Corrections made to the design with this plan, each a small edit at the named pl
 - **SD-5's `bare` row.** It read "reference only", while design §10.6's row "The fake transport allocates nothing"
   needs a bound on `bare`; it now reads "≤ 1 B".
 - **The leak channel.** SD-94 and the issue ledger's "Issues the design files before S1" record the seven credential
-  leaks as public issues #555–#561, each with a row and an outcome like any defect; their fix route (route A on `main`
-  first vs route B in this pull request, §1.3) still awaits maintainer confirmation.
+  leaks as public issues #555–#561, each with a row and an outcome like any defect; on 2026-12-17 the maintainer
+  confirmed route A (standalone fixes on `main` before S1, §1.3).
 - **The skills lint and retired ids.** SD-89, §7.3 and Appendix A.1's row 42 said the lint reports a citation of a
   retired `PIPE` id; it reads an Appendix D row as a definition and reports none, so §7.3 now sends every retired id to
   the grep of §5 step 4. The spec ledger's Appendix C count line now counts within Appendix C, since a whole-file

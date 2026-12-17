@@ -1,8 +1,8 @@
 # Pipeline plugins — `docs/product-spec.md` ledger
 
 **Date:** 2026-12-16 · **Checked against:** `a204323` (`git diff --stat a204323 -- docs/product-spec.md`
-prints nothing at the design's head) · **Status:** draft, approved with the system design it belongs to; the rows that
-depend on a decision the design marks **needs maintainer confirmation** say so and are applied only once it is given ·
+prints nothing at the design's head) · **Status:** confirmed by maintainer 2026-12-17 with the system design it
+belongs to (all 12 recommended answers confirmed, so every "waits on SD-n" row below applies) ·
 **Belongs to:** `docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md` (the *design*), whose §9.1 defers
 every requirement's verdict and text to this file.
 

@@ -1,6 +1,6 @@
 # Pipeline plugins — system design for the single redesign pull request
 
-**Date:** 2026-12-16 · **Checked against:** `a204323` · **Status:** draft for maintainer approval ·
+**Date:** 2026-12-16 · **Checked against:** `a204323` · **Status:** confirmed by maintainer 2026-12-17 (all 12 recommended answers confirmed; Route A for #555–#561) ·
 **Tracking:** #552 (refactoring existing code) and #524 (pipeline plugins redesign) · **Refines:**
 `docs/superpowers/specs/2026-12-14-pipeline-plugins-design.md` (the *approved design*, approved 2026-12-14, written
 against `941cb74`)
@@ -12,16 +12,16 @@ document: `2026-12-16-pipeline-plugins-issue-ledger.md` (every issue's verdict) 
 `2026-12-16-pipeline-plugins-spec-ledger.md` (every requirement's verdict and amended text). This document keeps only
 the summaries and the decisions those ledgers derive from.
 
-Decisions are numbered `SD-1` onward (§4). A decision marked **needs maintainer confirmation** is still made, with the
-recommended answer; the build of the part it governs waits for the confirmation. These are so marked: SD-3 (the spike
-folded into the foundation slice), SD-6 (the 160 B margin, and the calls that exceed it: over a non-blocking
-transport, through an interceptor, through a nested pipeline), SD-31 (BYO clients' native redirects, retries and origin
-authenticator), SD-47 (`CapturedContext.restore()` in place of the approved `run { }`), SD-52 (side requests never
-their own trust root), SD-58 (`HttpTracer` deleted), SD-60 (the auth descriptor ladder deleted), SD-69 (the metrics SPI
-deleted), SD-80 (the SSE adapter function named `serverSentEvents`, not the approved `events`), SD-82 (Reactor
-`Context` not mapped), SD-94 (the credential leaks are filed as public issues #555–#561; fix route A on `main` first vs
-route B in this pull request still awaits confirmation) and SD-98 (the process-wide `Configuration` slot deleted). A
-builder who
+Decisions are numbered `SD-1` onward (§4). All twelve decisions marked **needs maintainer confirmation** below were
+confirmed by the maintainer on 2026-12-17 with their recommended answers: SD-3 (the spike folded into the foundation
+slice), SD-6 (the 160 B margin, and the calls that exceed it: over a non-blocking transport, through an interceptor,
+through a nested pipeline), SD-31 (BYO clients' native redirects, retries and origin authenticator), SD-47
+(`CapturedContext.restore()` in place of the approved `run { }`), SD-52 (side requests never their own trust root),
+SD-58 (`HttpTracer` deleted), SD-60 (the auth descriptor ladder deleted), SD-69 (the metrics SPI deleted), SD-80 (the
+SSE adapter function named `serverSentEvents`, not the approved `events`), SD-82 (Reactor `Context` not mapped; move to
+#567 recorded on #540), SD-94 (the credential leaks #555–#561 fixed via Route A: standalone PRs on `main` before S1),
+and SD-98 (the process-wide `Configuration` slot deleted). Single-PR scope (#524 + #552) is recorded on #552 and #524,
+and P2 `CLAUDE.md`/`AGENTS.md`/`.claude/skills/` edits (SD-91) are authorized. A builder who
 finds a decision wrong on real input stops that part and reports the input, the observed and the expected result and
 the options; the decision is changed here before the part is built on
 (`.claude/skills/java-sdk-planning-work/references/large-changes.md#decisions-made-before-the-build`).
@@ -2090,8 +2090,8 @@ implementation plan §1.2. The issue ledger names each one's outcome. The seven 
 as public issues by `CLAUDE.md`'s "Filing issues" (`bug`, `security`, the severity each probe shows), each with an
 issue-ledger row and SD-92's outcome: a private report would keep nothing private, since the repository and the branch
 carrying this design's probes are public, this design reaches `main` before S1 (SD-96), nothing is released, and
-private vulnerability reporting is off (implementation plan §1.3 gives each fact's command). The fix route for #555–#561
-(route A on `main` first vs route B in this pull request, implementation plan §1.3) **needs maintainer confirmation**.
+private vulnerability reporting is off (implementation plan §1.3 gives each fact's command). On 2026-12-17 the
+maintainer confirmed **route A** (fix #555–#561 on `main` first via standalone pull requests before S1).
 
 **SD-95 — "Companion spec"** in the approved design §11 and #548 means `docs/product-spec.md` §15 (instrumentation) and
 §18 (async adapters); no other file exists.

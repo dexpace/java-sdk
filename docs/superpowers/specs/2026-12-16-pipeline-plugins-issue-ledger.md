@@ -1,8 +1,8 @@
 # Pipeline plugins — issue ledger
 
 **Date:** 2026-12-16 · **Checked against:** `a204323`; issue states and titles read on 2026-12-16 at
-12:45 UTC (pre-S1 issues #555–#567 filed on 2026-12-17) · **Status:** draft for maintainer approval, with the design it
-belongs to · **Design:**
+12:45 UTC (pre-S1 issues #555–#567 filed on 2026-12-17) · **Status:** confirmed by maintainer 2026-12-17 with the design
+it belongs to (all 12 recommended answers confirmed; Route A confirmed for #555–#561) · **Design:**
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md` (section, `SD-n` and measurement `Mn` references,
 its §2.4, below are its) ·
 **Tracking:** #552, #524
@@ -84,10 +84,10 @@ no row.
 ## Issues the design files before S1
 
 Filed on 2026-12-17 as #555–#567 (SD-94's seven credential leaks as public issues #555–#561; the six other pre-S1 issues
-as #562–#567). The fix route for #555–#561 (route A on `main` first vs route B in this pull request, implementation plan
-§1.3) still awaits maintainer confirmation; under route A, each fixed on `main` first becomes **Closed already** with
-no `Closes` line (SD-92). SD-91's precondition stays conditional on §1.2 of the implementation plan (where it comes as
-an issue rather than the maintainer's own message: **Closes**, met by S10).
+as #562–#567). On 2026-12-17 the maintainer confirmed **route A** (implementation plan §1.3): #555–#561 are fixed on
+`main` via standalone pull requests before S1, after which each row becomes **Closed already** with no `Closes` line
+(SD-92). SD-91's precondition (§1.2 of the implementation plan) was authorized directly by the maintainer's message
+(so no separate tracking issue is needed for SD-91).
 
 | # | Title | Verdict | How it closes | Design | Proof | Remainder or blocker |
 |---|---|---|---|---|---|---|
@@ -777,7 +777,6 @@ Closes #561
 Closes #563
 Closes #564
 Closes #565
-Closes #<SD-91's precondition, only where it comes as an issue>
 
 - Left open, partly done (the remainder named in the issue ledger): #332, #333, #334, #335, #453, #455, #464, #470, #547
 - Left open on a symbol or mechanism this pull request touches: #41, #159, #212, #213, #214, #215, #216, #217, #231,
