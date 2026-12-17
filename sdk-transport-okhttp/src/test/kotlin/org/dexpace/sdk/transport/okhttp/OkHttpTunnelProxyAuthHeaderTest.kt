@@ -80,6 +80,45 @@ class OkHttpTunnelProxyAuthHeaderTest {
     }
 
     @Test
+    fun `managed client strips Proxy-Authorization in a tunnel through a proxy it was not given`() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        MockWebServer().use { proxy ->
+            proxy.useHttps(serverCerts.sslSocketFactory())
+            proxy.start()
+
+            proxy.enqueue(MockResponse.Builder().inTunnel().build())
+            proxy.enqueue(MockResponse.Builder().code(200).body("ok").build())
+
+            // With no ProxyOptions, a managed client still tunnels through whatever proxy the
+            // JVM's default ProxySelector names (`https.proxyHost`). The native builder's proxy
+            // stands in for it, as replacing the JVM-wide selector would reach every other test.
+            val baseBuilder =
+                OkHttpClient.Builder()
+                    .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
+            OkHttpTransport.builder().buildWith(baseBuilder).use { transport ->
+                val req =
+                    Request.builder()
+                        .method(Method.GET)
+                        .url("https://localhost:4443/x")
+                        .addHeader("Proxy-Authorization", "Bearer secret-proxy-token")
+                        .build()
+                transport.execute(req).use { response ->
+                    assertEquals(200, response.status.code)
+                }
+            }
+
+            assertEquals("CONNECT", proxy.takeRequest().method)
+            val originReq = proxy.takeRequest()
+            assertEquals("GET", originReq.method)
+            assertNull(
+                originReq.headers["Proxy-Authorization"],
+                "a managed client must strip Proxy-Authorization in a tunnel whatever named its proxy",
+            )
+        }
+    }
+
+    @Test
     fun `BYO client strips caller-set Proxy-Authorization inside HTTPS tunnel`() {
         val (serverCerts, clientCerts) = localhostCerts()
         MockWebServer().use { proxy ->

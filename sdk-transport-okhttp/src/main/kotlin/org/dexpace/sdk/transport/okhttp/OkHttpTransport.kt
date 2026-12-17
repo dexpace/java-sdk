@@ -559,8 +559,9 @@ public class OkHttpTransport private constructor(
         /**
          * Builds the transport on [okBuilder] instead of a fresh `OkHttpClient.Builder`, applying
          * the same settings [build] does. A test seam: it lets same-module tests give the
-         * SDK-managed client TLS trust material (such as `HandshakeCertificates`) this builder does
-         * not expose.
+         * SDK-managed client settings this builder does not expose, such as TLS trust material
+         * (`HandshakeCertificates`) or a proxy standing in for the one the JVM's default
+         * `ProxySelector` names.
          */
         @JvmSynthetic
         internal fun buildWith(okBuilder: OkHttpClient.Builder): OkHttpTransport {
