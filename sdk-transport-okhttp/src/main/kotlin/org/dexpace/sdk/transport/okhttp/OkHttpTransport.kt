@@ -24,6 +24,7 @@ import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.util.ProxyOptions
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
+import org.dexpace.sdk.transport.okhttp.internal.TunnelGatedProxyAuthenticator
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.Proxy
@@ -384,11 +385,15 @@ public class OkHttpTransport private constructor(
          * `followRedirects`, timeouts, or caller interceptors, and [close] will NOT shut down this
          * client (the caller owns its lifecycle). A shallow derived client (`client.newBuilder()`,
          * sharing the dispatcher and connection pool) appends a final network interceptor that
-         * removes `Proxy-Authorization` on tunnelling routes (`requiresTunnel() == true`), and
-         * when [client] has a `proxyAuthenticator`, gates it so it answers only proxy challenges
-         * (pre-TLS/pre-H2 `CONNECT` tunnel handshakes or non-tunnelling proxy routes) and never an
-         * origin server's 407 inside an HTTPS tunnel. Supply proxy credentials via
+         * removes `Proxy-Authorization` on tunnelling routes (`requiresTunnel() == true`), and if
+         * [client]'s `proxyAuthenticator` is not `Authenticator.NONE`, gates it so it answers only
+         * a proxy's challenge (to the tunnel's `CONNECT`, or on a non-tunnelling proxy route) and
+         * never an origin server's 407 inside a tunnel. Supply proxy credentials via
          * `OkHttpClient.Builder.proxyAuthenticator` (or [builder] with [ProxyOptions]).
+         *
+         * Transports created from one such client reuse each other's pooled connections, but not
+         * the connections of calls made on [client] directly: OkHttp pools a connection under an
+         * address that compares the proxy authenticator, and the derived client's is the gated one.
          *
          * @param droppedHeaderLogging how the transport logs a model-valid header OkHttp cannot
          *   encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
@@ -401,7 +406,7 @@ public class OkHttpTransport private constructor(
         ): OkHttpTransport {
             val builder = client.newBuilder()
             if (client.proxyAuthenticator !== Authenticator.NONE) {
-                builder.proxyAuthenticator(wrapProxyAuthenticator(client.proxyAuthenticator))
+                builder.proxyAuthenticator(TunnelGatedProxyAuthenticator(client.proxyAuthenticator))
             }
             builder.addNetworkInterceptor(STRIP_TUNNEL_PROXY_AUTH_INTERCEPTOR)
             return OkHttpTransport(
@@ -433,22 +438,6 @@ public class OkHttpTransport private constructor(
                         request
                     }
                 chain.proceed(outbound)
-            }
-
-        /**
-         * Wraps [delegate] so it answers a `407` only when the challenge came from a proxy
-         * (pre-TLS/pre-H2 `CONNECT` tunnel handshake or a non-tunnelling HTTP proxy route), never
-         * when an origin server answers `407` inside an established HTTPS tunnel — including an
-         * application-level `CONNECT` request sent over the tunnel.
-         */
-        private fun wrapProxyAuthenticator(delegate: Authenticator): Authenticator =
-            Authenticator { route, response ->
-                val isTunnelHandshake =
-                    response.request.method == "CONNECT" &&
-                        response.handshake == null &&
-                        response.protocol != okhttp3.Protocol.H2_PRIOR_KNOWLEDGE
-                val isProxyChallenge = isTunnelHandshake || (route != null && !route.requiresTunnel())
-                if (isProxyChallenge) delegate.authenticate(route, response) else null
             }
     }
 
@@ -560,9 +549,10 @@ public class OkHttpTransport private constructor(
         override fun build(): OkHttpTransport = buildWith(OkHttpClient.Builder())
 
         /**
-         * Internal test seam allowing same-module tests to supply custom TLS trust material
-         * (such as `HandshakeCertificates`) to an SDK-managed builder before [build] applies the
-         * SDK defaults.
+         * Builds the transport on [okBuilder] instead of a fresh `OkHttpClient.Builder`, applying
+         * the same settings [build] does. A test seam: it lets same-module tests give the
+         * SDK-managed client TLS trust material (such as `HandshakeCertificates`) this builder does
+         * not expose.
          */
         @JvmSynthetic
         internal fun buildWith(okBuilder: OkHttpClient.Builder): OkHttpTransport {
@@ -590,8 +580,8 @@ public class OkHttpTransport private constructor(
          *  2. Non-proxy hosts are honoured via a [ProxySelector] that returns
          *     `Proxy.NO_PROXY` for matching hosts and the configured proxy otherwise.
          *  3. Credentials (when present) are wired through [Authenticator] —
-         *     a `Proxy-Authorization: Basic …` is added on proxy 407 challenges (`CONNECT` or
-         *     non-tunnelling proxy routes).
+         *     a `Proxy-Authorization: Basic …` is added on a proxy's 407 challenge (to the
+         *     tunnel's `CONNECT`, or on a non-tunnelling proxy route), never on an origin's.
          *
          * This transport does **not** honour [ProxyOptions.challengeHandler]: a custom proxy
          * challenge handler (e.g. Digest) is not wired into OkHttp's `proxyAuthenticator`, which
@@ -635,7 +625,7 @@ public class OkHttpTransport private constructor(
             val pass = options.password
             if (user != null && pass != null) {
                 okBuilder.proxyAuthenticator(
-                    wrapProxyAuthenticator(
+                    TunnelGatedProxyAuthenticator(
                         Authenticator { _, response ->
                             // Basic auth challenge handler. Returns null when the credential
                             // has already been supplied (avoids an infinite retry loop on a
