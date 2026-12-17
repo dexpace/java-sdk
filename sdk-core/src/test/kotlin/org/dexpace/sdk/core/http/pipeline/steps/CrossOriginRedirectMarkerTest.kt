@@ -93,6 +93,50 @@ class CrossOriginRedirectMarkerTest {
     }
 
     @Test
+    fun `two host-less URLs are cross-origin even when their scheme and port match`() {
+        // java.net.URL reads an empty host for an authority holding two '@', where OkHttp
+        // connects to the host after the last one: these two match on (scheme, host, port),
+        // yet OkHttp sends the first to ibm.example and the second to evil.example.
+        val seed = URL("https://bob@corp.example:secret@ibm.example/start")
+        val target = URL("https://a@b@evil.example/next")
+        assertEquals("", seed.host, "precondition: java.net.URL reads no host for two '@'")
+        assertEquals("", target.host, "precondition: java.net.URL reads no host for two '@'")
+
+        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(seed, target), "$seed -> $target")
+        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(target, seed), "$target -> $seed")
+        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(seed, seed), "a host-less URL has no origin")
+    }
+
+    @Test
+    fun `each RFC 3986 authority character keeps the origin`() {
+        val target = URL("https://api.example/b")
+        for (ch in RFC_3986_AUTHORITY_CHARS) {
+            val seed = URL("https://u${ch}x@api.example/a")
+            assertEquals("api.example", seed.host, "precondition: '$ch' stays in the userinfo")
+            assertFalse(
+                CrossOriginRedirectMarker.isCrossOrigin(seed, target),
+                "'$ch' in the userinfo must keep the origin",
+            )
+        }
+    }
+
+    @Test
+    fun `any other ASCII character in the authority leaves the URL without an origin`() {
+        // '/', '?' and '#' end the authority, and '@' delimits its userinfo.
+        val others = (0 until 0x80).map { it.toChar() }.filter { it !in RFC_3986_AUTHORITY_CHARS && it !in "/?#@" }
+        val target = URL("https://api.example/b")
+        for (ch in others) {
+            val code = "U+%04X".format(ch.code)
+            val seed = URL("https://u${ch}x@api.example/a")
+            assertEquals("api.example", seed.host, "precondition: $code stays in the userinfo")
+            assertTrue(
+                CrossOriginRedirectMarker.isCrossOrigin(seed, target),
+                "$code in the userinfo must leave the URL without an origin",
+            )
+        }
+    }
+
+    @Test
     fun `ASCII case differences in scheme and host remain same-origin`() {
         assertFalse(
             CrossOriginRedirectMarker.isCrossOrigin(
@@ -197,5 +241,16 @@ class CrossOriginRedirectMarkerTest {
             CrossOriginRedirectMarker.isMarked(hopped),
             "Internal cross-origin marker header must be stripped before reaching the transport",
         )
+    }
+
+    private companion object {
+        /**
+         * The characters RFC 3986 §3.2 allows in an authority bar the `@` delimiting its userinfo,
+         * spelled from its grammar rather than from the code under test: `unreserved`, the `%` of
+         * `pct-encoded`, `sub-delims`, the `:` of userinfo and port, and the `[` `]` of an IP literal.
+         */
+        val RFC_3986_AUTHORITY_CHARS: Set<Char> =
+            (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~".toList() + '%' + "!$&'()*+,;=".toList() + ':' + '[' + ']')
+                .toSet()
     }
 }
