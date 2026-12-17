@@ -413,7 +413,7 @@ public class OkHttpTransport private constructor(
             if (client.proxyAuthenticator !== Authenticator.NONE) {
                 builder.proxyAuthenticator(TunnelGatedProxyAuthenticator(client.proxyAuthenticator))
             }
-            builder.addNetworkInterceptor(STRIP_TUNNEL_PROXY_AUTH_INTERCEPTOR)
+            builder.addNetworkInterceptor(stripTunnelProxyAuthInterceptor)
             return OkHttpTransport(
                 builder.build(),
                 owned = false,
@@ -435,7 +435,7 @@ public class OkHttpTransport private constructor(
          * tunnel, the request reaches the party the header can address, the HTTP proxy forwarding
          * it or, with none on the route, the origin, and the header stays.
          */
-        private val STRIP_TUNNEL_PROXY_AUTH_INTERCEPTOR: Interceptor =
+        private val stripTunnelProxyAuthInterceptor: Interceptor =
             Interceptor { chain ->
                 val request = chain.request()
                 val tunnels = chain.connection()?.route()?.requiresTunnel() == true
@@ -578,7 +578,7 @@ public class OkHttpTransport private constructor(
             // consume-guard. Disable it on SDK-managed clients only; BYO clients keep their
             // own configuration.
             okBuilder.retryOnConnectionFailure(false)
-            okBuilder.addNetworkInterceptor(STRIP_TUNNEL_PROXY_AUTH_INTERCEPTOR)
+            okBuilder.addNetworkInterceptor(stripTunnelProxyAuthInterceptor)
             return OkHttpTransport(okBuilder.build(), owned = true, droppedHeaderLogging = droppedHeaderLogging)
         }
 
