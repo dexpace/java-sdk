@@ -341,8 +341,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   or cause, or a `toString` only through `UrlRedactor` or a masking `toString`; a `data class`
   holding one overrides the generated `toString`, and MDC folded into SDK events stays allow-listed.
   Read each new `.field(...)`, message template and such type against XCUT-19 and TRANSPORT-30
-  (`docs/product-spec.md`); REDIR-28's malformed-`Location` event, logged raw, is the spec's one
-  carve-out.
+  (`docs/product-spec.md`).
 - **Why.** `ProxyOptions` logged `HTTPS_PROXY`'s `user:pass@` at WARN (#231); `Headers`, `Request`
   and `AuthorizationHeader` print `Authorization` and `Cookie` values (#303);
   `BearerToken.toString()` printed the token until #8.
