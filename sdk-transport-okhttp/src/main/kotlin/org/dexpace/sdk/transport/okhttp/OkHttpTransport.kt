@@ -58,14 +58,16 @@ import org.dexpace.sdk.core.generics.Builder as SdkBuilder
  *   transport is built this way it owns the underlying client, so [close] shuts down its
  *   dispatcher executor, evicts its connection pool, and closes its cache (if any).
  *
- * Both [builder] and [create] enforce two proxy-credential protections for HTTPS tunnels:
- * - A final network interceptor strips `Proxy-Authorization` on tunnelling routes
- *   (`route.requiresTunnel() == true`) so caller-set or interceptor-added proxy headers never leak
- *   to an origin inside an HTTPS tunnel. Supply proxy credentials via [ProxyOptions] (with
- *   [builder]) or `OkHttpClient.Builder.proxyAuthenticator` (with [create]).
- * - Any configured `proxyAuthenticator` is gated to answer proxy challenges (pre-TLS/pre-H2
- *   `CONNECT` tunnel handshakes or non-tunnelling proxy routes) only and never an origin's
- *   in-tunnel `407`.
+ * Both [builder] and [create] keep a proxy's credentials from the origin at the far end of a
+ * tunnel, whether the tunnel carries TLS or cleartext HTTP/2:
+ * - A last network interceptor removes `Proxy-Authorization` from every request written on a
+ *   route that tunnels (`route.requiresTunnel()`), whoever set it, so it never reaches the origin.
+ *   OkHttp builds the tunnel's `CONNECT` from the route alone, so such a header authenticates no
+ *   tunnel either: give a proxy credentials through [ProxyOptions] (with [builder]) or
+ *   `OkHttpClient.Builder.proxyAuthenticator` (with [create]).
+ * - The `proxyAuthenticator`, where there is one, answers only a proxy's challenge (to the
+ *   tunnel's `CONNECT`, or on a non-tunnelling proxy route) and never an origin's 407 inside a
+ *   tunnel.
  *
  * The default for `followRedirects` is `false` because the SDK pipeline already has
  * `DefaultRedirectStep`; letting OkHttp follow redirects underneath would double-handle
@@ -384,16 +386,19 @@ public class OkHttpTransport private constructor(
          * BYO factory: wrap a caller-configured [OkHttpClient]. The transport does not override
          * `followRedirects`, timeouts, or caller interceptors, and [close] will NOT shut down this
          * client (the caller owns its lifecycle). A shallow derived client (`client.newBuilder()`,
-         * sharing the dispatcher and connection pool) appends a final network interceptor that
-         * removes `Proxy-Authorization` on tunnelling routes (`requiresTunnel() == true`), and if
-         * [client]'s `proxyAuthenticator` is not `Authenticator.NONE`, gates it so it answers only
-         * a proxy's challenge (to the tunnel's `CONNECT`, or on a non-tunnelling proxy route) and
-         * never an origin server's 407 inside a tunnel. Supply proxy credentials via
-         * `OkHttpClient.Builder.proxyAuthenticator` (or [builder] with [ProxyOptions]).
+         * sharing the dispatcher and connection pool) appends a last network interceptor that
+         * removes `Proxy-Authorization` from every request written on a route that tunnels
+         * (`requiresTunnel()`), and if [client]'s `proxyAuthenticator` is not `Authenticator.NONE`,
+         * gates it so it answers only a proxy's challenge (to the tunnel's `CONNECT`, or on a
+         * non-tunnelling proxy route) and never an origin server's 407 inside a tunnel. Supply
+         * proxy credentials via `OkHttpClient.Builder.proxyAuthenticator` (or [builder] with
+         * [ProxyOptions]).
          *
-         * Transports created from one such client reuse each other's pooled connections, but not
-         * the connections of calls made on [client] directly: OkHttp pools a connection under an
-         * address that compares the proxy authenticator, and the derived client's is the gated one.
+         * OkHttp pools a connection under an address that compares the proxy authenticator but
+         * holds no interceptor, so transports created from one [client] reuse each other's pooled
+         * connections. With `Authenticator.NONE` they also reuse those of calls made on [client]
+         * directly; with any other authenticator they do not, as the derived client's is the gated
+         * one.
          *
          * @param droppedHeaderLogging how the transport logs a model-valid header OkHttp cannot
          *   encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
@@ -421,11 +426,14 @@ public class OkHttpTransport private constructor(
         public fun builder(): Builder = Builder()
 
         /**
-         * Final network interceptor removing `Proxy-Authorization` from requests sent inside an
-         * HTTPS `CONNECT` tunnel (`route.requiresTunnel() == true`). Per RFC 9110 §11.7.2,
-         * `Proxy-Authorization` targets the next inbound proxy; inside a tunnel, forwarding it
-         * leaks proxy credentials to the origin server. Direct routes and plain HTTP proxy routes
-         * (`!requiresTunnel()`) keep the header intact.
+         * The last network interceptor of every client this transport builds or derives: removes
+         * `Proxy-Authorization` from a request written on a route that tunnels
+         * (`route.requiresTunnel()`: an HTTP proxy carrying TLS or cleartext HTTP/2), whoever set
+         * it. The header applies only to the next inbound proxy (RFC 9110 §11.7.2), and inside a
+         * tunnel that proxy reads only the `CONNECT`, which OkHttp writes without running
+         * interceptors, so the header would reach the origin instead. On a route that does not
+         * tunnel, the request reaches the party the header can address, the HTTP proxy forwarding
+         * it or, with none on the route, the origin, and the header stays.
          */
         private val STRIP_TUNNEL_PROXY_AUTH_INTERCEPTOR: Interceptor =
             Interceptor { chain ->

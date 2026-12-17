@@ -35,8 +35,9 @@ import okhttp3.Route
  * authenticator, so transports whose clients gate the same authenticator reuse each other's
  * connections.
  *
- * Caller-set `Proxy-Authorization` headers forwarded on an in-tunnel request are out of scope
- * here and tracked separately in #558.
+ * A `Proxy-Authorization` header the request already carries is not this authenticator's to
+ * judge: `OkHttpTransport`'s last network interceptor removes it from every request written
+ * inside a tunnel.
  */
 internal data class TunnelGatedProxyAuthenticator(
     private val delegate: Authenticator,
