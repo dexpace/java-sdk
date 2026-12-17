@@ -371,6 +371,42 @@ class OkHttpTunnelProxyAuthTest {
     }
 
     @Test
+    fun `BYO transport with a proxyAuthenticator does not share its client's own pooled connections`() {
+        MockWebServer().use { proxy ->
+            proxy.start()
+            repeat(2) { proxy.enqueue(MockResponse.Builder().code(200).body("body-$it").build()) }
+
+            // A limitation create()'s KDoc states: the derived client gates the authenticator, and
+            // OkHttp's pool key compares it, so the caller's own calls pool under another address.
+            val byo =
+                OkHttpClient.Builder()
+                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
+                    .proxyAuthenticator(Authenticator { _, _ -> null })
+                    .build()
+            try {
+                byo.newCall(okhttp3.Request.Builder().url("http://origin.invalid/direct").build()).execute().use {
+                    assertEquals("body-0", it.body.string())
+                }
+                OkHttpTransport.create(byo).use { transport ->
+                    val req = Request.builder().method(Method.GET).url("http://origin.invalid/transport").build()
+                    transport.execute(req).use { response ->
+                        assertEquals("body-1", response.body?.source()?.readUtf8())
+                    }
+                }
+            } finally {
+                byo.dispatcher.executorService.shutdown()
+            }
+
+            assertEquals(2, proxy.requestCount, "expected one direct request and one through the transport")
+            assertEquals(
+                listOf(0, 1),
+                List(2) { proxy.takeRequest().connectionIndex },
+                "the transport's call opens its own connection; update create()'s KDoc if this changes",
+            )
+        }
+    }
+
+    @Test
     fun `managed proxyAuthenticator still answers plain HTTP proxy 407`() {
         MockWebServer().use { proxy ->
             proxy.start()
