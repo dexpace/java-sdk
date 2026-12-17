@@ -64,26 +64,21 @@ internal object CrossOriginRedirectMarker {
 
     private fun hasValidOrigin(url: URL): Boolean {
         val authority = url.authority
+        // The empty-host test also refuses an authority holding two '@', as java.net.URL reads
+        // no host for one (JDK 8u514, 11.0.33 and 21.0.13), so no '@' is counted.
         if (authority.isNullOrEmpty() || url.host.isNullOrEmpty()) return false
-        var atCount = 0
-        for (ch in authority) {
-            if (ch == '@') {
-                atCount++
-                // Modern JDKs already clear url.host on two '@'; keep this check to enforce
-                // RFC 3986 §3.2 on older JDK 8/11 builds.
-                if (atCount > 1) return false
-            } else if (!isRfc3986AuthorityChar(ch)) {
-                return false
-            }
-        }
-        return true
+        return authority.all(::isRfc3986AuthorityChar)
     }
 
+    /**
+     * True if [ch] may appear in an RFC 3986 §3.2 authority: an ASCII letter or digit, or one of
+     * the [AUTHORITY_PUNCTUATION] characters.
+     */
     private fun isRfc3986AuthorityChar(ch: Char): Boolean =
         ch in 'a'..'z' ||
             ch in 'A'..'Z' ||
             ch in '0'..'9' ||
-            ch in "-._~%!$&'()*+,;=:[]"
+            ch in AUTHORITY_PUNCTUATION
 
     private fun asciiEqualsIgnoreCase(
         a: String,
@@ -101,4 +96,11 @@ internal object CrossOriginRedirectMarker {
     private fun effectivePort(url: URL): Int = if (url.port == -1) url.defaultPort else url.port
 
     private const val ASCII_CASE_DELTA: Int = 'a'.code - 'A'.code
+
+    /**
+     * The punctuation RFC 3986 §3.2 allows in an authority: `unreserved`'s `-._~`, the `%` of
+     * `pct-encoded`, `sub-delims`, the `:` before a port or inside userinfo, the `@` ending the
+     * userinfo, and the `[` `]` around an IP literal.
+     */
+    private const val AUTHORITY_PUNCTUATION: String = "-._~%!$&'()*+,;=:@[]"
 }
