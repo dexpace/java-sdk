@@ -10,6 +10,9 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.net.MalformedURLException
+import java.net.URL
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -323,6 +326,11 @@ class LinkHeaderPaginationTest {
                 // OkHttp refuses -1, and java.net.URI finds no host in either.
                 "<https://api.example.com:-1/p2>; rel=\"next\"",
                 "<https://api.example.com:+443/p2>; rel=\"next\"",
+                // Not an RFC 3986 reference ('|'), though URL(base, ref) drops the segment holding
+                // it: only URI(ref) refuses this one.
+                "<a|b/../p2>; rel=\"next\"",
+                // An authority with an empty host, which OkHttp refuses: only the host check ends it.
+                "<https://:443/p2>; rel=\"next\"",
             )
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
         val initial = initialRequest()
@@ -354,20 +362,31 @@ class LinkHeaderPaginationTest {
                 .method(Method.GET)
                 .url("https://api.example.com/repo/my issues")
                 .build()
-        val headers =
-            org.dexpace.sdk.core.http.common.Headers.Builder()
-                .add("Link", "<?page=2>; rel=\"next\"")
-                .build()
-        val response =
-            Response.builder()
-                .request(baseWithSpace)
-                .protocol(org.dexpace.sdk.core.http.common.Protocol.HTTP_1_1)
-                .status(org.dexpace.sdk.core.http.response.Status.OK)
-                .headers(headers)
-                .body(stringBody("i1"))
-                .build()
+        val response = textResponse(baseWithSpace, "i1", mapOf("Link" to "<?page=2>; rel=\"next\""))
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
         assertEquals(null, strategy.parse(response, baseWithSpace).nextRequest)
+    }
+
+    @Test
+    fun `relative next link against a base URL whose host holds two at signs ends the stream`() {
+        // URL(protocol, host, port, file) keeps an '@' in the host on JDK 8 and 11, as parsing a
+        // second '@' does on JDK 8 updates before 8u121; a relative link inherits that host, and
+        // OkHttp splits the authority at its last '@'. Only the '@' count ends this one.
+        val hostWithAt =
+            try {
+                URL("https", "user@corp.example@api.example.com", -1, "/repo/issues")
+            } catch (refused: MalformedURLException) {
+                null
+            }
+        assumeTrue(hostWithAt != null, "this JDK refuses an '@' in a URL's host")
+        val base =
+            Request.builder()
+                .method(Method.GET)
+                .url(hostWithAt!!)
+                .build()
+        val response = textResponse(base, "i1", mapOf("Link" to "</repo/issues?page=2>; rel=\"next\""))
+        val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
+        assertEquals(null, strategy.parse(response, base).nextRequest)
     }
 
     @Test
@@ -380,22 +399,15 @@ class LinkHeaderPaginationTest {
                 // RFC 3986 allows an empty port and leading zeros (`port = *DIGIT`).
                 "https://api.example.com:/repo/issues?page=2",
                 "https://api.example.com:08443/repo/issues?page=2",
+                // Percent-encoded, sub-delimiter and unreserved characters RFC 3986 allows.
+                "https://user:p%40ss@api.example.com/repo/issues?page=2",
+                "https://u!\$&'()*+,;=@api.example.com/repo/issues?page=2",
+                "https://a~b_c.example/repo/issues?page=2",
             )
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
         val initial = initialRequest()
         for (target in validTargets) {
-            val headers =
-                org.dexpace.sdk.core.http.common.Headers.Builder()
-                    .add("Link", "<$target>; rel=\"next\"")
-                    .build()
-            val response =
-                Response.builder()
-                    .request(initial)
-                    .protocol(org.dexpace.sdk.core.http.common.Protocol.HTTP_1_1)
-                    .status(org.dexpace.sdk.core.http.response.Status.OK)
-                    .headers(headers)
-                    .body(stringBody("i1"))
-                    .build()
+            val response = textResponse(initial, "i1", mapOf("Link" to "<$target>; rel=\"next\""))
             val info = strategy.parse(response, initial)
             assertEquals(target, info.nextRequest?.url?.toExternalForm())
         }
