@@ -34,10 +34,10 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Drives [TunnelGatedProxyAuthenticator] directly with each kind of `407` OkHttp can hand a proxy
- * authenticator, one row per condition of the gate, including inputs no wire exchange produces
- * (a handshake-less response on a TLS tunnel route, a missing route). `OkHttpTunnelProxyAuthTest`
- * holds the same decisions against real OkHttp exchanges.
+ * Drives [TunnelGatedProxyAuthenticator] directly with each kind of `407` OkHttp hands a proxy
+ * authenticator, and with two inputs no wire exchange produces: a response without a handshake
+ * on a TLS tunnel route, and no route at all. Each condition of the gate decides at least one
+ * row. `OkHttpTunnelProxyAuthTest` holds the same decisions against real OkHttp exchanges.
  */
 class TunnelGatedProxyAuthenticatorTest {
     private val proxyAddress: InetSocketAddress = InetSocketAddress.createUnresolved("proxy.invalid", 3128)
@@ -123,6 +123,7 @@ class TunnelGatedProxyAuthenticatorTest {
             Case("407 to a CONNECT with no route", null, "CONNECT", Protocol.HTTP_1_1, null, true),
             Case("origin's 407 to a GET in a TLS tunnel", tlsTunnel, "GET", Protocol.HTTP_2, tls, false),
             Case("origin's 407 to a CONNECT in a TLS tunnel", tlsTunnel, "CONNECT", Protocol.HTTP_1_1, tls, false),
+            Case("origin's 407 to a GET in an h2c tunnel", h2cTunnel, "GET", Protocol.H2_PRIOR_KNOWLEDGE, null, false),
             Case(
                 "origin's 407 to a CONNECT in an h2c tunnel",
                 h2cTunnel,
@@ -136,7 +137,7 @@ class TunnelGatedProxyAuthenticatorTest {
         )
 
     @Test
-    fun `the routes the cases name tunnel as their names say`() {
+    fun `each route tunnels as its name says`() {
         assertTrue(tlsTunnel.requiresTunnel(), "an https address through an HTTP proxy tunnels")
         assertTrue(h2cTunnel.requiresTunnel(), "an HTTP/2 prior-knowledge address through an HTTP proxy tunnels")
         assertFalse(forwardProxy.requiresTunnel(), "an http address through an HTTP proxy is forwarded")
