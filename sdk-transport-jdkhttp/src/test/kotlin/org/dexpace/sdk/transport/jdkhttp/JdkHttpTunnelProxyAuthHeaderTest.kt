@@ -27,11 +27,12 @@ import kotlin.test.assertNull
 /**
  * A `Proxy-Authorization` header set on a request addresses the proxy, so none may reach the
  * origin at the far end of a `CONNECT` tunnel (`TRANSPORT-30` in `docs/product-spec.md`). The
- * `java.net.http` client keeps it off the request it writes inside a tunnel on its own; these
- * cases pin that, beside `OkHttpTunnelProxyAuthHeaderTest`'s for the OkHttp transport. The client
- * puts the header on the `CONNECT` instead, unless the JVM's
- * `jdk.http.auth.tunneling.disabledSchemes` names its scheme, so only the origin's request is
- * asserted.
+ * `java.net.http` client keeps it off the request it writes inside a tunnel on its own. The tunnel
+ * case pins that, and the plain HTTP proxy case that the header still reaches a proxy forwarding
+ * the request itself, beside `OkHttpTunnelProxyAuthHeaderTest`'s cases for the OkHttp transport.
+ * The client puts the header on the `CONNECT` instead, unless the JVM's
+ * `jdk.http.auth.tunneling.disabledSchemes` names its scheme, so the tunnel case asserts only the
+ * origin's request.
  *
  * The tunnel case runs on a client passed to [JdkHttpTransport.create]: the managed builder takes
  * no `SSLContext`, so it could trust the test certificate only through the JVM-wide default one,
