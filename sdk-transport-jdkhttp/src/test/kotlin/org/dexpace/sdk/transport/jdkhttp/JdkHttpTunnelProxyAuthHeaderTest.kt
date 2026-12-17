@@ -19,7 +19,6 @@ import org.dexpace.sdk.io.OkioIoProvider
 import java.net.InetSocketAddress
 import java.net.ProxySelector
 import java.net.http.HttpClient
-import javax.net.ssl.SSLContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,6 +32,10 @@ import kotlin.test.assertNull
  * puts the header on the `CONNECT` instead, unless the JVM's
  * `jdk.http.auth.tunneling.disabledSchemes` names its scheme, so only the origin's request is
  * asserted.
+ *
+ * The tunnel case runs on a client passed to [JdkHttpTransport.create]: the managed builder takes
+ * no `SSLContext`, so it could trust the test certificate only through the JVM-wide default one,
+ * which other tests share. The header filter is the JDK client's, the same for both.
  */
 class JdkHttpTunnelProxyAuthHeaderTest {
     @BeforeTest
@@ -66,41 +69,6 @@ class JdkHttpTunnelProxyAuthHeaderTest {
             originReq.headers["Proxy-Authorization"],
             "caller-set Proxy-Authorization must not reach origin inside HTTPS tunnel",
         )
-    }
-
-    @Test
-    fun `managed client keeps caller-set Proxy-Authorization out of HTTPS tunnel`() {
-        val (serverCerts, clientCerts) = localhostCerts()
-        MockWebServer().use { proxy ->
-            proxy.useHttps(serverCerts.sslSocketFactory())
-            proxy.start()
-
-            proxy.enqueue(MockResponse.Builder().inTunnel().build())
-            proxy.enqueue(MockResponse.Builder().code(200).body("ok").build())
-
-            val proxyOptions =
-                ProxyOptions(
-                    type = ProxyOptions.Type.HTTP,
-                    address = InetSocketAddress(proxy.hostName, proxy.port),
-                )
-            // The managed builder exposes no SSLContext; the JDK client takes the default one when
-            // it is built, so trust the test certificate for that build only.
-            val previous = SSLContext.getDefault()
-            SSLContext.setDefault(clientCerts.sslContext())
-            val transport =
-                try {
-                    JdkHttpTransport.builder().proxy(proxyOptions).build()
-                } finally {
-                    SSLContext.setDefault(previous)
-                }
-            transport.use {
-                it.execute(tunnelledRequest()).use { response ->
-                    assertEquals(200, response.status.code)
-                }
-            }
-
-            assertOriginGotNoProxyAuthorization(proxy)
-        }
     }
 
     @Test
