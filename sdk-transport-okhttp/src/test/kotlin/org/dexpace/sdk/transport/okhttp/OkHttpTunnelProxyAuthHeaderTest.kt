@@ -66,6 +66,10 @@ class OkHttpTunnelProxyAuthHeaderTest {
 
             val connectReq = proxy.takeRequest()
             assertEquals("CONNECT", connectReq.method)
+            assertNull(
+                connectReq.headers["Proxy-Authorization"],
+                "OkHttp builds the CONNECT from the route, so caller-set Proxy-Authorization authenticates no tunnel",
+            )
             val originReq = proxy.takeRequest()
             assertEquals("GET", originReq.method)
             assertNull(
@@ -108,6 +112,10 @@ class OkHttpTunnelProxyAuthHeaderTest {
 
             val connectReq = proxy.takeRequest()
             assertEquals("CONNECT", connectReq.method)
+            assertNull(
+                connectReq.headers["Proxy-Authorization"],
+                "OkHttp builds the CONNECT from the route, so caller-set Proxy-Authorization authenticates no tunnel",
+            )
             val originReq = proxy.takeRequest()
             assertEquals("GET", originReq.method)
             assertNull(
