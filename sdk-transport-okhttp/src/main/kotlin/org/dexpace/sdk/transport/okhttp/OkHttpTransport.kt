@@ -408,14 +408,20 @@ public class OkHttpTransport private constructor(
 
         /**
          * Wraps [delegate] so it answers a `407` only when the challenge came from a proxy
-         * (`CONNECT` handshake or a non-tunnelling HTTP proxy route), never when an origin server
-         * answers `407` inside an established HTTPS tunnel.
+         * (pre-TLS/pre-H2 `CONNECT` tunnel handshake or a non-tunnelling HTTP proxy route), never
+         * when an origin server answers `407` inside an established HTTPS tunnel — including an
+         * application-level `CONNECT` request sent over the tunnel.
+         *
+         * Caller-set `Proxy-Authorization` headers forwarded on an in-tunnel request are out of
+         * scope here and tracked separately in #558.
          */
         private fun wrapProxyAuthenticator(delegate: Authenticator): Authenticator =
             Authenticator { route, response ->
-                val isProxyChallenge =
-                    response.request.method.equals("CONNECT", ignoreCase = true) ||
-                        (route != null && !route.requiresTunnel())
+                val isTunnelHandshake =
+                    response.request.method == "CONNECT" &&
+                        response.handshake == null &&
+                        response.protocol != okhttp3.Protocol.H2_PRIOR_KNOWLEDGE
+                val isProxyChallenge = isTunnelHandshake || (route != null && !route.requiresTunnel())
                 if (isProxyChallenge) delegate.authenticate(route, response) else null
             }
     }
@@ -527,6 +533,11 @@ public class OkHttpTransport private constructor(
          */
         override fun build(): OkHttpTransport = buildWith(OkHttpClient.Builder())
 
+        /**
+         * Internal test seam allowing same-module tests to supply custom TLS trust material
+         * (such as `HandshakeCertificates`) to an SDK-managed builder before [build] applies the
+         * SDK defaults.
+         */
         @JvmSynthetic
         internal fun buildWith(okBuilder: OkHttpClient.Builder): OkHttpTransport {
             connectTimeout?.let { okBuilder.connectTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
@@ -552,7 +563,8 @@ public class OkHttpTransport private constructor(
          *  2. Non-proxy hosts are honoured via a [ProxySelector] that returns
          *     `Proxy.NO_PROXY` for matching hosts and the configured proxy otherwise.
          *  3. Credentials (when present) are wired through [Authenticator] —
-         *     a `Proxy-Authorization: Basic …` is added on 407 challenges.
+         *     a `Proxy-Authorization: Basic …` is added on proxy 407 challenges (`CONNECT` or
+         *     non-tunnelling proxy routes).
          *
          * This transport does **not** honour [ProxyOptions.challengeHandler]: a custom proxy
          * challenge handler (e.g. Digest) is not wired into OkHttp's `proxyAuthenticator`, which
