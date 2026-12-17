@@ -1,6 +1,6 @@
 # Pipeline plugins — issue ledger
 
-**Date:** 2026-12-16 · **Checked against:** `a204323` (`origin/main`); issue states and titles read on 2026-12-16 at
+**Date:** 2026-12-16 · **Checked against:** `a204323`; issue states and titles read on 2026-12-16 at
 12:45 UTC · **Status:** draft for maintainer approval, with the design it belongs to · **Design:**
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md` (section, `SD-n` and measurement `Mn` references,
 its §2.4, below are its) ·

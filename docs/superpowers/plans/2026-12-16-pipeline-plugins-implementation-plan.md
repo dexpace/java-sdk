@@ -1,6 +1,6 @@
 # Pipeline plugins — implementation plan for the single redesign pull request
 
-**Date:** 2026-12-16 · **Base:** `a204323` (`origin/main`) · **Status:** draft for maintainer approval · **Implements:**
+**Date:** 2026-12-16 · **Base:** `a204323` · **Status:** draft for maintainer approval · **Implements:**
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md` (the *design*; `SD-n` and `§n` below are its),
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-issue-ledger.md` (the *issue ledger*),
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-spec-ledger.md` (the *spec ledger*) and the approved architecture
@@ -284,9 +284,9 @@ S4 on, and before the pull request is marked ready; §4's fourth stop rule place
   whole-pull-request review ends and every confirmation of §1.1 is answered, as SD-92 item 4 now says. No label is
   added
   (`commits-and-prs.md#pr-takes-no-labels`).
-- **Title:** `feat!: replace the step pipeline with plugins and one engine` (SD-93): 60 characters; with ` (#554)`
-  appended, 67 (554 is one past `gh api 'repos/dexpace/java-sdk/issues?state=all&per_page=1' --jq '.[0].number'` →
-  553, the draft pull request carrying the design, which P5 merges, on 2026-12-16). P3's and P4's issues take numbers
+- **Title:** `feat!: replace the step pipeline with plugins and one engine` (SD-93): 60 characters; with ` (#555)`
+  appended, 67 (555 is one past `gh api 'repos/dexpace/java-sdk/issues?state=all&per_page=1' --jq '.[0].number'` →
+  554, on 2026-12-17). P3's and P4's issues take numbers
   first, so the title is measured again at opening with
   `python3.14 .claude/skills/java-sdk-shipping-prs/scripts/subjects.py --base origin/main <N> "<title>"`; it stays
   within 72 for any number up to five digits (60 + 9).
@@ -307,7 +307,7 @@ S4 on, and before the pull request is marked ready; §4's fourth stop rule place
     links, split where one would pass the limit and kept to the head as the body is (edited in place from its live
     copy). "The Test plan" below means the section with its comments. Every send of the body or a comment is gated on
     `python3 -c 'import sys; print(len(open(sys.argv[1], encoding="utf-8").read()))' <file>` printing under 65536;
-    the closing block alone, ledger §16's under the recommended answers, measures 5,866 by it at `d32af9c`.
+    the closing block alone, ledger §16's under the recommended answers, measures 6,206 by it at `d31ad72`.
   - *Breaking*: derived as SD-93 says, from the dump diff read by class, the `@Throws` grep and design §8.3, each
     entry with what a caller writes instead; checked against design §8.2 (§5).
   - *Closing block*: in the body from the draft's opening, the issue ledger §16's block under the answers known then,
@@ -561,7 +561,7 @@ and the commit gate, before `git commit --no-edit`.
 
 SD-2 and SD-4 put each row in the slice, and among parallel parts the part, whose behaviour it states, with the test
 that drives its conformance note (design §10.8). The design does not give the row-by-row split, so this plan decides
-it by one rule, applied to every row of the spec ledger at `d31ad72`, its rows' last change:
+it by one rule, applied to every row of the spec ledger:
 
 1. A `delete` row lands in the commit that deletes the code it governs: the old runtime's rows in S9; OBS-28, OBS-29
    and OBS-33 in S7; SEAM-25, ASYNC-7, ASYNC-12, ASYNC-15 and ASYNC-16 in S8.
@@ -606,15 +606,16 @@ ranges expanded: a table can miss a row the ledger adds while every count it onc
 Each slice's Goal names the issues its own decisions close. The issue ledger's other **Closes**, **Comment** and
 **Not planned** rows are delivered here: the commit in parentheses writes the proof the ledger's Proof column names, and
 its slice runs the issue's reproduction at `a204323` (§2.4); the S9 row names the commit that deletes the code an
-issue's closing line ("deleted: …") or not-planned comment names. Applied to the issue ledger at `e32a1fe`; when it
+issue's closing line ("deleted: …") or not-planned comment names. Applied to the issue ledger at `00581ff`; when it
 changes, each changed row is placed the same way.
 
 | Slice | Issues (commit) |
 |---|---|
 | S4 | #259 (8); #252, #285 (9); #281, #320 (12); #27, closed after merge by a comment (4) |
 | S5 | #248, #276, #279, #297 (2); #487 (5) |
-| S6 | #218, #245, #282 (R1); #236, #247, #249 (closed after merge by a comment), #266, #283, #284, #314, #316, #317, #318, #405, #412 (T1); #220 (A1); #239 (A2); #302, #312, #484 (L1); #107, #108, #254, #257, #341 (L2); #379 (F2); #219, #235, #331 (J3) |
-| S8 | #406, #414, #477, #514 (P1, the suite's last cells); #258, #424 (E1); #234, #271 (D1); #271, #324 (D2); #270 (D3); #325 (D4) |
+| S6 | #218, #245, #282 (R1); #222, #236, #247, #249 (closed after merge by a comment), #266, #283, #284, #314, #316, #317, #318, #405, #412 (T1); #220 (A1); #239 (A2); #262, #302, #312, #484 (L1); #107, #108, #254, #257, #341 (L2); #379 (F2); #219, #228, #235, #244, #246, #331 (J3) |
+| S7 | #263 (5) |
+| S8 | #237, #268, #406, #414, #477, #514 (P1, the suite's last cells); #258, #260, #424 (E1); #234, #271 (D1); #271, #324 (D2); #270 (D3); #325 (D4) |
 | S9, code deleted | #219, #247, #281, #285, #343 (1); #223, #225, #238, #265, #316, #317, #318, #320, #487 (2); #371, #488 (4); #252, #259, #279 (5); #294, #361 (6); #292, #356, #360 (7) |
 
 ### S1 — Baseline
@@ -737,7 +738,7 @@ commit 6).
 | 11 | `feat(core): add the event API and raise the call events` (55) | `EventDefinition`, `EventSink`, `CoreEvents` with every payload and `CallPhase` (SD-70, §6.9), `emitIfObserved`, `Call.isObserved`/`emit`, `eventSink`; the runtime's call, attempt, deadline and cancel events, fast path 2's included | `EventsTest` (the rows reachable without slots), `EmitTest`, the dispatch test's event rows; plants "Unobserved event allocates no payload", "A sink receives only what it observes", "Fast path 2 shares the engine's call lifecycle", "Event headers default-deny", "An event's URL-valued header passes `redactUrlValue`" | EVT-1, 3, 6, 7, 14; PIPE-41, 58 | `sdk-core` |
 | 12 | `feat(core): install plugins with requires, ordering and checks` (62) | `HttpPlugin`, `install`/`remove` entries, the install scope (SD-35), reserved ids (SD-36), `requires` order and `requiresSdk` (SD-38, SD-39), `build()`'s problem list, `describe()` whole, `propagate`; the deferred-features issue cited in `HttpPlugin`'s KDoc (§1.4) | `BuildValidationTest`, `InstallScopeTest`, `DescribeTest`, `OrderResolverTest`'s SD-38 inputs, the Java plugin test; plants "`install()` order", "`requiresSdk` by SemVer precedence" | PLUG-1, 5, 7…9, 13…15, 17; PIPE-49; XCUT-11 | `sdk-core` |
 | 13 | `feat(core): strip registered secrets bound for untrusted origins` (64) | `Origin`, `SecretCheck` (SD-40, SD-41), `trustOrigin`, `secretHeader`, `secretQueryParameter`, `SecretStripped`; the call's trust root and nested trust (SD-45); fast paths standing down (SD-18); `RedactedToStringTest` with its tree check (SD-75) | `OriginTest`, `SecretCheckTest`, `UrlCorpusTest`'s (a) rows, the §10.5 cells needing no plugin (hook-added secrets, userinfo, caller-set headers, a CALL interceptor proceeding to B, an ATTEMPT hook rewriting to B, lookalike hosts, plugin widening trust), all on `FakeHttpTransport` recording each request, since no transport implements `HttpTransport` before S5 commit 2 (J3 reruns them on the wire); reproductions at base (M13, quoted as §1.3 says); plants "Lookalike hosts have no origin", "No origin for an authority outside RFC 3986" (`OriginTest`, `UrlCorpusTest`), "Secret query names matched decoded and case-insensitively", "Install scope", "Nested trust", "Origin normalisation" | TRUST-1, 2, 4, 6, 10 | `sdk-core` |
-| 14 | `feat(core): add forks, side requests and the side pipeline` (58) | `call.fork` (SD-51), `call.send`, `call.sideSender` and the side pipeline built on first use with the secret check and rule (1) of SD-52; the binding of a call to its parent (the parent's deadlines, SD-21; the registration its cancel cascades through, SD-27), for `call.send` and for a nested pipeline's call under `asTransport()`, with the outer-attempt hook `asTransport()` registers for the response that call returns (SD-45) | `ForkTest`, `SidePipelineTest`'s trust and bound-deadline rows, `CallStateInterleavingTest`'s fork row with its §10.9 plants, over §10.9's two fork scenarios, its two over more than one call (an entry into a second call's region; a call bound two levels down, its region end and then its driver's wake) and its ordered nested-pipeline test, with the deadline row's bound-call plants (the cascade's, which `SidePipelineTest`'s parent-deadline row fails, the region end's, the driver's and the parent-only walk's) and the prior-flag row's `lock()` for that entry; plants "Side calls inherit the parent's trust", "Fork and bound side-call registrations checked under the table lock", "Claim before parking", "A bound call takes its parent's deadlines" | CALL-3, 12, 14; PIPE-61 | `sdk-core` |
+| 14 | `feat(core): add forks, side requests and the side pipeline` (58) | `call.fork` (SD-51), `call.send`, `call.sideSender` and the side pipeline built on first use with the secret check and rule (1) of SD-52; the binding of a call to its parent (the parent's deadlines, SD-21; the registration its cancel cascades through, SD-27), for `call.send` and for a nested pipeline's call under `asTransport()`, with the outer-attempt hook `asTransport()` registers for the response that call returns (SD-45) | `ForkTest`, `SidePipelineTest`'s trust and bound-deadline rows, `CallStateInterleavingTest`'s fork row with its §10.9 plants, over §10.9's two fork scenarios, its two over more than one call (an entry into a second call's region; a call bound two levels down, its region end and then its driver's wake) and its ordered nested-pipeline test, with the deadline row's bound-call plants (the cascade's and refused registration's, which `SidePipelineTest`'s parent-deadline rows fail, the region end's, the driver's and the parent-only walk's) and the prior-flag row's `lock()` for that entry; plants "Side calls inherit the parent's trust", "Fork and bound side-call registrations checked under the table lock", "Claim before parking", "A bound call takes its parent's deadlines" | CALL-3, 12, 14; PIPE-61 | `sdk-core` |
 | 15 | `test(benchmarks): measure the base scenarios on the new engine` (62) | `bare`, `empty`, `oneHook`, `timeout`, `async` ported to the new API, each legacy form deleted in this commit (SD-5); the new fake (`checkBeforeSend`, one `remaining()`, one pre-built `onAbort` hook); the five `gate` lines unchanged | the gate; plants "Fast path 1", "`onAbort` storage and the abort handle cost no object", "The fake transport allocates nothing" (new fake) | PIPE-55; PLUG-10 | none |
 
 **Verify.** Commits 1, 9, 10 and 14 change `sdk-core`'s build script: `./gradlew build`; the rest: the commit gate's
@@ -1055,7 +1056,7 @@ commitments; the commit gate, not these, decides when a commit is done.
 | S1 | ~450 / 0 in `sdk-benchmarks` (build script, nine benchmarks, the baseline file) | — | §6.17's sketch; §B.6's prototype task | CI measures other values than the local launcher | one JDK 21 launcher with both optimisations off; CI's values committed in S1 (SD-8, design §11 "Gate disagrees") | CI's `verifyAllocations` output differs from a committed value by more than 1 B → commit 4 records CI's values |
 | S2 | ~300 / ~250 beyond moves of ~1,190 lines (`util` 1,132 and `generics` 60: `git show a204323:<file> \| wc -l` summed) | ~250 / ~50 | SD-99–SD-101; §2.2 | a rename breaks a keep rule silently | SD-87's renamed rules, `keep` and `r8Run` (§2.4); the dump read by class | `keep` prints a class → the rule is renamed or deleted in the same commit; `r8Run` fails, locally or in CI → the rule the shrunk app needs is restored |
 | S3 | 0 net; 42 files, 5,764 lines moved (§2.1) | 0 net | §2.1 | a "move" hides a change | the move check of S3 | the check prints a line → that change leaves the commit for the slice that owns it |
-| S4 | ~2,500–3,500 / ~0 | ~6,000–8,000 / ~0 | replaces the stage runtime's 1,445 lines (`http/pipeline/*.kt` but `steps`), `http.context`'s 396, `AsyncHttpClient`'s 188; design §10.7's 3,000–5,000 new lines in all | engine allocations over the margin; races in the lock-free call state | §6.2.3's budget, fast paths, gate from S4 (SD-5, SD-9); SD-25–SD-27's interleaving tests at the measured rates (§6.2); `CallStateInterleavingTest`'s model checking (§10.9) | `verifyAllocations` fails → §4's second stop rule (SD-9); an interleaving test fails in any of its runs or races, or `CallStateInterleavingTest` reports an interleaving (design §6.2, §10.9) → the invariant it holds is fixed before S5 or S6 starts; `interleavingTest`'s XML holds a `[WARN]` (§2.4) → Lincheck runs the class it names uninstrumented, so no row counts as checked until the warning is gone; a §10.9 plant survives its scenario's 200 invocations → its row is not counted, and its scenario is cut to the actors that row needs until the plant fails; a race plant killed in fewer than all its runs → its test moves to a path more runs take (mutation.md#kill-rate-for-a-scheduled-detector) |
+| S4 | ~2,500–3,500 / ~0 | ~6,000–8,000 / ~0 | replaces the stage runtime's 1,445 lines (`http/pipeline/*.kt` but `steps`), `http.context`'s 396, `AsyncHttpClient`'s 188; design §10.7's 3,000–5,000 new lines in all | engine allocations over the margin; races in the lock-free call state | §6.2.3's budget, fast paths, gate from S4 (SD-5, SD-9); SD-25–SD-27's interleaving tests at the measured rates (§6.2); `CallStateInterleavingTest`'s model checking (§10.9) | `verifyAllocations` fails → §4's second stop rule (SD-9); an interleaving test fails in any of its runs or races, or `CallStateInterleavingTest` reports an interleaving (design §6.2, §10.9) → the invariant it holds is fixed before S5 or S6 starts; `interleavingTest`'s XML holds a `[WARN]` (§2.4) → Lincheck runs the class it names uninstrumented, so no row counts as checked until the warning is gone; a §10.9 plant survives its scenario's invocations (§2.4) → its row is not counted, and its scenario is cut to the actors that row needs until the plant fails; a race plant killed in fewer than all its runs → its test moves to a path more runs take (mutation.md#kill-rate-for-a-scheduled-detector) |
 | S5 | ~700 / ~300 | ~1,500 / ~300 | transports' main code 3,148 lines (OkHttp 1,159, JDK 1,989); the two merged tests | OkHttp's watchdog was not prototyped; JDK 11 cannot abort | the contract's timing rows and the per-attempt scheduler fallback (SD-30); the late-response close (SD-32, design §11 "JDK 11 cannot abort") | the delayed-headers or trickled-body row fails on OkHttp → the per-attempt scheduler task replaces the watchdog (SD-30); the JDK 11 late-response row fails at the failsafe → the late-response close is fixed before S5's review ends |
 | S6 | ~1,800–2,500 / ~0 | ~5,000–7,000 / ~0 | ports of the steps' 3,145 lines (§2.1) and of their 8,152 test lines (§2.3) | a secret reaching an untrusted origin through a new route | §10.5's suite computed from one rule; the secret check after Auth (SD-41); §10.6's plants | a §10.5 cell fails → the route is fixed in the part that owns it, before the join; a §10.6 plant survives → a test that kills it, in the same part |
 | S7 | ~450 / ~500 | ~800 / ~700 | metrics 271 and tracer family 223 lines deleted; `Monitor` and the OTel bridge added | an idle `Monitor` costs allocations | the gate's two pairs (SD-73) | a pair over 1 B → `allocationHistogram` names the class, removed where it is allocated |
@@ -1119,7 +1120,7 @@ Decided here, where the design is silent (each also stated at its place above):
 - What the commit gate runs beyond SD-2's list: `sdk-example`'s and `sdk-shrink-test`'s `check`, the full build for
   a keep-rule or service file, and the `keep` name check; where each check does not reach (detekt, with the
   `source.from` line for an unread source set, a bare Kover line, `testOnJdk21`'s skipped rows, `interleavingTest`'s
-  `[WARN]` lines); the task's name, its 200 invocations per scenario, and S4 commits 9 and 14 as the commits
+  `[WARN]` lines); the task's name, its per-scenario invocation counts (§2.4), and S4 commits 9 and 14 as the commits
   carrying design §10.9's rows; the plant log, `<N>` before the pull request exists, when plants run and are rerun,
   and CI's failed run on the S8 join's head as C2's plant where no machine reaches Google's Maven repository, the one
   head pushed red on purpose (§1.5, §2.4, §3 S4 and S8).
