@@ -237,4 +237,17 @@ class UrlRedactorTest {
             assertEquals("[malformed url]", valueOut, "expected malformed sentinel from redactUrlValue for $raw")
         }
     }
+
+    @Test
+    fun `non-http authority-less URL is preserved rather than marked malformed`() {
+        val out = UrlRedactor.redact(URL("file:///tmp/example"))
+        assertEquals("file:/tmp/example", out)
+    }
+
+    @Test
+    fun `https URL with non-empty authority and empty host redacts userinfo without returning malformed`() {
+        val out = UrlRedactor.redact(URL("https://user:pass@/x"))
+        assertEquals("https://***:***@/x", out)
+        assertTrue(!out.contains("pass"), "password leaked: $out")
+    }
 }

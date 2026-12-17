@@ -24,10 +24,10 @@ import java.net.URLDecoder
  *
  * The path and scheme are not modified.
  *
- * Designed for hot-path logging: the fast path (valid authority, no `?`, no userinfo, no fragment)
- * returns `url.toString()` with no rebuild. An `http`/`https` URL with no authority or any
- * unexpected failure returns `"[malformed url]"` rather than throwing or leaking userinfo —
- * logging must never break the caller.
+ * Designed for hot-path logging: the fast path (non-empty authority for `http`/`https`, no `?`,
+ * no userinfo, no fragment) returns `url.toString()` with no rebuild. An `http`/`https` URL with
+ * no authority or any unexpected failure returns `"[malformed url]"` rather than throwing or
+ * leaking userinfo — logging must never break the caller.
  *
  * Thread-safe: stateless singleton.
  */
@@ -57,7 +57,8 @@ public object UrlRedactor {
     private const val REBUILD_BUILDER_SLACK = 16
 
     /**
-     * Returns a loggable URL string with userinfo and disallowed query values redacted.
+     * Returns a loggable URL string with userinfo and disallowed query values redacted, or
+     * `"[malformed url]"` for an `http`/`https` URL with no authority or on an unexpected failure.
      *
      * @param allowedQueryParams query parameter names (case-insensitive, decoded form) whose
      *   values should be kept. Empty set means redact every query value.
@@ -70,25 +71,31 @@ public object UrlRedactor {
     ): String =
         try {
             val scheme = url.protocol
+            // Reject http/https URLs with no authority (e.g. `https:/u:secret@h/x`), where
+            // `java.net.URL` places userinfo in the path with `userInfo == null` while OkHttp
+            // parses it as credentials. Deliberately out of scope here and tracked separately:
+            // two-`@` authorities (#230), `;`-delimited query parameters (#313), and
+            // unparseable/unknown-scheme values in `redactUrlValue` (#515).
             if (
                 (scheme.equals("http", ignoreCase = true) || scheme.equals("https", ignoreCase = true)) &&
                 url.authority.isNullOrEmpty()
             ) {
-                return MALFORMED
-            }
-            val raw = url.toString()
-            val hasUserInfo = url.userInfo != null
-            // Drive the query branch off the actual query component, not a whole-string scan:
-            // a URL whose only '?' lives in the fragment (e.g. http://h/p#a?b=c) has
-            // url.query == null and must NOT be treated as having a query. An empty query
-            // string (https://h/x?) has url.query == "" (non-null) and is still preserved.
-            val hasQuery = url.query != null
-            val hasFragment = url.ref != null
-
-            if (!hasUserInfo && !hasQuery && !hasFragment) {
-                raw
+                MALFORMED
             } else {
-                rebuild(url, raw, lowercaseAllowList(allowedQueryParams))
+                val raw = url.toString()
+                val hasUserInfo = url.userInfo != null
+                // Drive the query branch off the actual query component, not a whole-string scan:
+                // a URL whose only '?' lives in the fragment (e.g. http://h/p#a?b=c) has
+                // url.query == null and must NOT be treated as having a query. An empty query
+                // string (https://h/x?) has url.query == "" (non-null) and is still preserved.
+                val hasQuery = url.query != null
+                val hasFragment = url.ref != null
+
+                if (!hasUserInfo && !hasQuery && !hasFragment) {
+                    raw
+                } else {
+                    rebuild(url, raw, lowercaseAllowList(allowedQueryParams))
+                }
             }
         } catch (t: Throwable) {
             MALFORMED
