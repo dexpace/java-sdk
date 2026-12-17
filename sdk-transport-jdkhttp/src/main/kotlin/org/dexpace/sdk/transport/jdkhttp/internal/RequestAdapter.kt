@@ -77,11 +77,12 @@ internal class RequestAdapter(
      * Adapts [request] into a JDK [HttpRequest]. [responseTimeout] is applied per-request via
      * `HttpRequest.Builder.timeout(...)` when non-null.
      *
-     * @throws IllegalArgumentException if [request.method] is [Method.CONNECT] — the JDK
-     *         client reserves `CONNECT` for internal tunneling and rejects user-driven
-     *         CONNECT exchanges. The SDK pipeline should not be issuing CONNECT requests
-     *         directly; if proxy tunneling is required, configure a proxy on the underlying
-     *         [java.net.http.HttpClient] instead.
+     * @throws IllegalArgumentException if [request.method] is [Method.CONNECT] (the JDK client
+     *         reserves `CONNECT` for internal tunneling and rejects user-driven CONNECT exchanges;
+     *         configure a proxy on the underlying [java.net.http.HttpClient] instead), or if
+     *         [request.url] fails URI conversion, has a null host, or is rejected by
+     *         `HttpRequest.Builder.uri(URI)` (the message carries only the redacted URL and no
+     *         native cause; request-time URL validation at `Request.Builder.url` is tracked in #256).
      */
     fun adapt(
         request: SdkRequest,
@@ -91,7 +92,8 @@ internal class RequestAdapter(
         val builder =
             try {
                 HttpRequest.newBuilder().uri(uri)
-            } catch (ignored: IllegalArgumentException) {
+            } catch (_: IllegalArgumentException) {
+                // Intentionally omit the native cause: its message can quote the raw URI (XCUT-19).
                 throw IllegalArgumentException(
                     "Unsupported request URI: ${safeRedactUrl(request.url)}",
                 )
@@ -109,6 +111,7 @@ internal class RequestAdapter(
                 url.toURI()
             } catch (e: URISyntaxException) {
                 val indexPart = if (e.index >= 0) " at index ${e.index}" else ""
+                // Intentionally omit the native cause: URISyntaxException.message quotes the raw URL (XCUT-19).
                 throw IllegalArgumentException(
                     "Invalid request URI (${e.reason}$indexPart): ${safeRedactUrl(url)}",
                 )
@@ -121,6 +124,11 @@ internal class RequestAdapter(
         return uri
     }
 
+    /**
+     * Redacts [url] for exception messages. Falls back to `"[malformed url]"` when `authority` or
+     * `host` is empty so authority-less URLs (#559) and two-`@` authorities (#230) never pass
+     * through `UrlRedactor.redact` unredacted while those issues remain open on `main`.
+     */
     private fun safeRedactUrl(url: URL): String =
         if (url.authority.isNullOrEmpty() || url.host.isNullOrEmpty()) {
             "[malformed url]"
