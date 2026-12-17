@@ -637,11 +637,10 @@ four and the **Not planned** count by two. Separately, each of the seven credent
 
 As it should appear under the recommended answers, one keyword per issue (`closing-issues.md#closing-keywords`); each
 proving test is in the Test plan. The lines after the `Closes` lines use no closing keyword before a number, so they
-close nothing (`closing-issues.md#negated-keyword-still-closes`). The remaining `#<…>` line stands for SD-91's
-precondition where it comes as an issue rather than the maintainer's own message (implementation plan §1.2), so the
-check below does not see it. The seven credential-leak lines (#555–#561) hold where this pull request fixes the leak
-(implementation plan §1.3's route B); one fixed on `main` first (route A) has no line, its issue closed by that fix
-(SD-92).
+close nothing (`closing-issues.md#negated-keyword-still-closes`). SD-91's precondition was authorized directly by the
+maintainer's message (implementation plan §1.2), so it takes no `Closes` line. The seven credential-leak lines
+(#555–#561) hold where this pull request fixes the leak (implementation plan §1.3's route B); one fixed on `main` first
+(route A) has no line, its issue closed by that fix (SD-92).
 
 ```text
 Closes #107

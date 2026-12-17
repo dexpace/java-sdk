@@ -21,7 +21,7 @@ SD-58 (`HttpTracer` deleted), SD-60 (the auth descriptor ladder deleted), SD-69 
 SSE adapter function named `serverSentEvents`, not the approved `events`), SD-82 (Reactor `Context` not mapped; move to
 #567 recorded on #540), SD-94 (the credential leaks #555–#561 fixed via Route A: standalone PRs on `main` before S1),
 and SD-98 (the process-wide `Configuration` slot deleted). Single-PR scope (#524 + #552) is recorded on #552 and #524,
-and P2 `CLAUDE.md`/`AGENTS.md`/`.claude/skills/` edits (SD-91) are authorized. A builder who
+and the `CLAUDE.md`/`AGENTS.md`/`.claude/skills/` edits of implementation plan §1.2 (SD-91) are authorized. A builder who
 finds a decision wrong on real input stops that part and reports the input, the observed and the expected result and
 the options; the decision is changed here before the part is built on
 (`.claude/skills/java-sdk-planning-work/references/large-changes.md#decisions-made-before-the-build`).
@@ -2085,8 +2085,8 @@ whole request URL (#560, M16; SD-29), Redirect's raw log of an unresolvable `Loc
 `authenticator()` (#562, M18; §1.4), the JDK transport's `NullPointerException` on a `CONNECT` 407 (#563, M18; SD-31),
 the raw `InterruptedException` OkHttp's connect throws out of `OkHttpTransport.execute` (#564, SD-30), Redirect and the
 paginator resolving links by RFC 2396 (#565, SD-59), RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2 (#566,
-SD-55), and the deferred-features tracking issue (#567, SD-92); SD-91's precondition stays conditional on
-implementation plan §1.2. The issue ledger names each one's outcome. The seven credential leaks (#555–#561) were filed
+SD-55), and the deferred-features tracking issue (#567, SD-92); SD-91's precondition (implementation plan §1.2) was
+authorized directly by the maintainer on 2026-12-17. The issue ledger names each one's outcome. The seven credential leaks (#555–#561) were filed
 as public issues by `CLAUDE.md`'s "Filing issues" (`bug`, `security`, the severity each probe shows), each with an
 issue-ledger row and SD-92's outcome: a private report would keep nothing private, since the repository and the branch
 carrying this design's probes are public, this design reaches `main` before S1 (SD-96), nothing is released, and
