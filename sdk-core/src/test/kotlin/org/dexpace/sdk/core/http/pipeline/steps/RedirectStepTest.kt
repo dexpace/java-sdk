@@ -662,9 +662,11 @@ class RedirectStepTest {
     // ----------------- Location parse failures: alternate exception paths -----------------
 
     @Test
-    fun `Location header with invalid characters triggers URISyntaxException path`() {
-        // A space in the path is illegal for URIs and surfaces as URISyntaxException from
-        // `URI.resolve`. The step logs at warning and returns the current response.
+    fun `Location header with invalid characters triggers IllegalArgumentException path`() {
+        // A space in the path is illegal for URIs. `URI.resolve(String)` parses the Location with
+        // `URI.create`, which wraps the URISyntaxException in an IllegalArgumentException, so the
+        // step's IllegalArgumentException catch fires. It logs at warning and returns the current
+        // response.
         val fake =
             FakeHttpClient()
                 .enqueue { status(302).header("Location", "https://api.example.com/with space") }
@@ -702,7 +704,7 @@ class RedirectStepTest {
     }
 
     @Test
-    fun `unresolvable Location is logged with its userinfo redacted`() {
+    fun `unresolvable Location the redactor parses is logged with its userinfo redacted`() {
         val record =
             malformedLocationRecord("https://api.example.com/v1", "https://user:SECRET@api.example.com/with space")
 
@@ -723,7 +725,7 @@ class RedirectStepTest {
     }
 
     @Test
-    fun `unresolvable Location log keeps allow-listed query values`() {
+    fun `unresolvable Location the redactor parses keeps allow-listed query values in the log`() {
         val record =
             malformedLocationRecord(
                 "https://api.example.com/v1",
