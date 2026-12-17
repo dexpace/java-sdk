@@ -19,9 +19,10 @@ import okhttp3.Route
  *
  * OkHttp hands the proxy authenticator two kinds of `407`: the proxy's answer to the `CONNECT`
  * that opens a tunnel (preceded by a synthetic challenge, for preemptive credentials), and any
- * `407` an exchange on a proxied route receives. Inside a tunnel that exchange is with the origin
- * server, so answering it would send the proxy's credentials to the origin (`TRANSPORT-30` in
- * `docs/product-spec.md`). A challenge is the proxy's when either holds:
+ * `407` an exchange receives on a route through an HTTP proxy (on any other route OkHttp fails the
+ * call instead). Inside a tunnel that exchange is with the origin server, so answering it would
+ * send the proxy's credentials to the origin (`TRANSPORT-30` in `docs/product-spec.md`). A
+ * challenge is the proxy's when either holds:
  * - It answers a `CONNECT` that carried no TLS handshake and did not run over HTTP/2 prior
  *   knowledge. OkHttp reads the tunnel's own `CONNECT` exchange as HTTP/1.x before any TLS,
  *   whereas an exchange inside a TLS tunnel carries its handshake and one inside a cleartext
