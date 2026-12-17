@@ -687,6 +687,12 @@ class RedirectStepTest {
                 .enqueue {
                     status(302).header("Location", "https://api.example.com/with space#access_token=FRAGSECRET")
                 }
+                .enqueue {
+                    status(302).header("Location", "fake-scheme://api.example.com/path?api_key=SCHEMESECRET")
+                }
+                .enqueue {
+                    status(302).header("Location", "https://user:PASSSECRET@api.example.com/with space")
+                }
 
         val fakeSlf4j = FakeSlf4jLogger("test.redirect.malformed")
         val clientLogger = ClientLogger.forTesting(fakeSlf4j)
@@ -695,24 +701,34 @@ class RedirectStepTest {
                 .append(DefaultRedirectStep(HttpRedirectOptions(), clientLogger))
                 .build()
 
-        val first = pipeline.send(getRequest("https://api.example.com/v1"))
-        assertEquals(302, first.status.code)
-        val second = pipeline.send(getRequest("https://api.example.com/v1"))
-        assertEquals(302, second.status.code)
+        repeat(4) {
+            assertEquals(302, pipeline.send(getRequest("https://api.example.com/v1")).status.code)
+        }
 
         val malformedRecords =
             fakeSlf4j.records.filter { rec ->
                 rec.keyValues.any { it.key == "event" && it.value == "http.redirect.malformed_location" }
             }
-        assertEquals(2, malformedRecords.size)
+        assertEquals(4, malformedRecords.size)
+        malformedRecords.forEach { rec ->
+            assertEquals(org.slf4j.event.Level.WARN, rec.level, "malformed_location must log at WARN")
+        }
 
-        val firstLocation = malformedRecords[0].keyValues.first { it.key == "location.raw" }.value.toString()
-        assertEquals("/a b?***", firstLocation)
-        assertFalse(firstLocation.contains("SECRET"), "query secret leaked in WARN log: $firstLocation")
+        val locations =
+            malformedRecords.map { rec ->
+                rec.keyValues.first { it.key == "location.raw" }.value.toString()
+            }
+        assertEquals("/a b?***", locations[0])
+        assertFalse(locations[0].contains("SECRET"), "query secret leaked in WARN log: ${locations[0]}")
 
-        val secondLocation = malformedRecords[1].keyValues.first { it.key == "location.raw" }.value.toString()
-        assertEquals("https://api.example.com/with space#access_token=***", secondLocation)
-        assertFalse(secondLocation.contains("FRAGSECRET"), "fragment secret leaked in WARN log: $secondLocation")
+        assertEquals("https://api.example.com/with space#access_token=***", locations[1])
+        assertFalse(locations[1].contains("FRAGSECRET"), "fragment secret leaked in WARN log: ${locations[1]}")
+
+        assertEquals("fake-scheme://api.example.com/path?***", locations[2])
+        assertFalse(locations[2].contains("SCHEMESECRET"), "scheme-path query secret leaked: ${locations[2]}")
+
+        assertEquals("https://***:***@api.example.com/with space", locations[3])
+        assertFalse(locations[3].contains("PASSSECRET"), "userinfo secret leaked: ${locations[3]}")
     }
 
     @Test
