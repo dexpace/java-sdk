@@ -336,6 +336,41 @@ class OkHttpTunnelProxyAuthTest {
     }
 
     @Test
+    fun `BYO transport without a proxyAuthenticator shares pooled connections with its client`() {
+        MockWebServer().use { server ->
+            server.start()
+            repeat(3) { server.enqueue(MockResponse.Builder().code(200).body("body-$it").build()) }
+
+            // The transport always derives a client (it adds a network interceptor), but with
+            // Authenticator.NONE the derived client's address equals the caller's.
+            val byo = OkHttpClient.Builder().build()
+            try {
+                byo.newCall(okhttp3.Request.Builder().url(server.url("/direct")).build()).execute().use {
+                    assertEquals("body-0", it.body.string())
+                }
+                val req = Request.builder().method(Method.GET).url(server.url("/transport").toUrl()).build()
+                val bodies =
+                    List(2) {
+                        OkHttpTransport.create(byo).use { transport ->
+                            transport.execute(req).use { response -> response.body?.source()?.readUtf8() }
+                        }
+                    }
+                assertEquals(listOf("body-1", "body-2"), bodies)
+            } finally {
+                byo.dispatcher.executorService.shutdown()
+            }
+
+            assertEquals(3, server.requestCount, "expected one direct request and one per transport")
+            val connectionIndexes = List(3) { server.takeRequest().connectionIndex }
+            assertEquals(
+                listOf(0, 0, 0),
+                connectionIndexes,
+                "both transports must reuse the connection the caller's own call pooled",
+            )
+        }
+    }
+
+    @Test
     fun `managed proxyAuthenticator still answers plain HTTP proxy 407`() {
         MockWebServer().use { proxy ->
             proxy.start()
