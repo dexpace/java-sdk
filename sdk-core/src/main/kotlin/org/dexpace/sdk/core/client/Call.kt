@@ -1,0 +1,830 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.client
+
+import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
+import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.instrumentation.ClientLogger
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.URL
+import java.time.Duration
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
+
+/**
+ * Per-call state passed to transports, hooks, interceptors, and authenticators across every
+ * hop, retry, and thread of a single pipeline call.
+ *
+ * Each live call carries a process-unique positive [id], its merged [options], current [hop] and
+ * [attempt] counters, cancellation state ([isCancelled]), active deadlines ([remaining]),
+ * deadline-aware blocking waits ([sleep], [await], [awaitUntil]), and per-attempt abort hooks
+ * ([onAbort]).
+ *
+ * Use [NONE] when calling [HttpTransport.execute] directly outside a pipeline.
+ *
+ * ## Thread-safety
+ * Safe to share across threads participating in the same call. Flags, blocking regions, and abort
+ * hooks coordinate through atomic compare-and-set operations without monitors.
+ */
+public class Call internal constructor(
+    /** Process-unique call identifier (`0` for [NONE]). */
+    public val id: Long,
+    /** Effective merged [RequestOptions] for this call. */
+    public val options: RequestOptions,
+    internal val clock: Clock,
+    internal val trustRoot: URL? = null,
+    internal val parent: Call? = null,
+    internal val isSideCall: Boolean = false,
+) {
+    /** Current redirect hop count (starts at `0` and increments on each followed redirect). */
+    @Volatile
+    public var hop: Int = 0
+        internal set
+
+    /** Current transport attempt count within the active hop (starts at `1`, resets on each hop). */
+    @Volatile
+    public var attempt: Int = 1
+        internal set
+
+    /** True when the current transport send is an auth challenge replay inside the active attempt. */
+    @Volatile
+    internal var isReplay: Boolean = false
+
+    /** Current lifecycle phase encoded as one of `PHASE_*` for event reporting. */
+    @Volatile
+    internal var phase: Int = PHASE_HANDLER
+
+    // Flags word: FLAG_CANCELLED (1), FLAG_CALL_DEADLINE (2), FLAG_DONE (4).
+    // Updated exclusively via FLAGS_UPDATER compare-and-set loops (Lincheck-safe).
+    @Volatile
+    @JvmField
+    internal var flags: Int = 0
+
+    // Single-thread fast path (Thread) or escalated RegionTable.
+    @Volatile
+    @JvmField
+    internal var regionState: Any? = null
+
+    // Per-attempt abort hooks: null, single Runnable, Array<Any>, ATTEMPT_ABORTED, or CALL_ABORTED.
+    @Volatile
+    @JvmField
+    internal var abortHooks: Any? = null
+
+    // Currently suspended engine leaf (AbortableLeaf) when in async/sync suspension.
+    @Volatile
+    @JvmField
+    internal var activeLeaf: Any? = null
+
+    // Call deadline computed once at construction (saturating); absent when no timeout or overflow.
+    internal val hasCallDeadline: Boolean
+    internal val callDeadlineNanos: Long
+
+    // Attempt deadline managed by Retry (or the engine when Retry is absent).
+    @Volatile
+    internal var hasAttemptDeadline: Boolean = false
+
+    @Volatile
+    internal var attemptDeadlineNanos: Long = 0L
+
+    // Call start timestamp (monotonic nanos), recorded only when needed (deadline or observed event).
+    internal var startNanos: Long = 0L
+    internal var hasStartNanos: Boolean = false
+
+    init {
+        val timeout = options.timeout
+        if (timeout == null) {
+            hasCallDeadline = false
+            callDeadlineNanos = 0L
+        } else {
+            val nanos = toNanosOrNull(timeout)
+            if (nanos == null) {
+                hasCallDeadline = false
+                callDeadlineNanos = 0L
+            } else {
+                val now = clock.monotonic()
+                startNanos = now
+                hasStartNanos = true
+                if (now > Long.MAX_VALUE - nanos) {
+                    hasCallDeadline = false
+                    callDeadlineNanos = 0L
+                } else {
+                    hasCallDeadline = true
+                    callDeadlineNanos = now + nanos
+                }
+            }
+        }
+    }
+
+    /** `true` once this call has been cancelled (never `true` for a call-deadline abort or [NONE]). */
+    public val isCancelled: Boolean
+        get() = (flags and FLAG_CANCELLED) != 0
+
+    /**
+     * Returns the time remaining until the earliest active deadline (call deadline or active
+     * attempt deadline, including any parent call's active deadlines when bound), `null` when no
+     * deadline is in force, or [Duration.ZERO] once a deadline has passed. Never negative.
+     */
+    public fun remaining(): Duration? {
+        if (!hasAnyDeadlineInForce()) {
+            return null
+        }
+        val rem = remainingNanosUnchecked()
+        return if (rem <= 0L) Duration.ZERO else Duration.ofNanos(rem)
+    }
+
+    /**
+     * Sleeps interruptibly for [duration] using the pipeline [Clock], bounded by the active
+     * deadlines of this call.
+     *
+     * A zero or negative [duration] returns immediately after checking cancellation and deadlines.
+     * If [duration] exceeds [remaining], sleeps until the earliest active deadline and throws that
+     * deadline's exception ([DeadlineExceededException] for the call deadline, or a retryable
+     * [NetworkException] for an attempt deadline with call time left).
+     *
+     * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
+     * @throws DeadlineExceededException if the call deadline passes before [duration] finishes.
+     * @throws NetworkException if an attempt deadline passes with call time remaining.
+     */
+    @Throws(IOException::class)
+    public fun sleep(duration: Duration) {
+        if (this === NONE) {
+            sleepUnbounded(duration)
+            return
+        }
+        checkFlagsAndDeadlines()
+        if (duration.isZero || duration.isNegative) {
+            return
+        }
+        val prevPhase = phase
+        phase = PHASE_WAIT
+        try {
+            BlockingRegions.run(this) {
+                sleepInsideRegion(duration)
+            }
+        } finally {
+            phase = prevPhase
+        }
+    }
+
+    /**
+     * Blocks interruptibly waiting for [future] up to the earliest active deadline of this call.
+     *
+     * Does NOT cancel a foreign [future] on timeout. Unwraps [ExecutionException] (rethrowing
+     * `IOException`, `RuntimeException`, or `Error` directly and wrapping any other checked cause
+     * in [IOException]). A foreign [CancellationException] surfaces as an [IOException] carrying it
+     * as cause.
+     *
+     * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
+     * @throws DeadlineExceededException if the call deadline passes before [future] completes.
+     * @throws NetworkException if an attempt deadline passes with call time remaining.
+     * @throws IOException if [future] failed with an `IOException`, another checked exception, or
+     *   foreign cancellation.
+     */
+    @Throws(IOException::class)
+    public fun <T> await(future: Future<T>): T {
+        if (this === NONE) {
+            return awaitUnbounded(future)
+        }
+        checkFlagsAndDeadlines()
+        val prevPhase = phase
+        phase = PHASE_WAIT
+        try {
+            return BlockingRegions.run(this) {
+                awaitInsideRegion(future)
+            }
+        } finally {
+            phase = prevPhase
+        }
+    }
+
+    /**
+     * Repeatedly invokes [wait] with the non-negative time remaining until the earliest active
+     * deadline (or `Duration.ofNanos(Long.MAX_VALUE)` when unbounded) until [TimedWait.tryWait]
+     * returns `true` or a deadline or cancellation ends the call.
+     *
+     * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
+     * @throws DeadlineExceededException if the call deadline passes before [wait] succeeds.
+     * @throws NetworkException if an attempt deadline passes with call time remaining.
+     */
+    @Throws(IOException::class)
+    public fun awaitUntil(wait: TimedWait) {
+        if (this === NONE) {
+            awaitUntilUnbounded(wait)
+            return
+        }
+        checkFlagsAndDeadlines()
+        val prevPhase = phase
+        phase = PHASE_WAIT
+        try {
+            BlockingRegions.run(this) {
+                awaitUntilInsideRegion(wait)
+            }
+        } finally {
+            phase = prevPhase
+        }
+    }
+
+    /**
+     * Registers a non-blocking [hook] to be invoked if the current attempt or the whole call is
+     * aborted.
+     *
+     * Each hook runs at most once, on the aborting thread; hooks MUST NOT block or interrupt any
+     * thread. A hook registered after the current attempt or call has already been aborted runs
+     * immediately on the calling thread. A throwing hook is logged at `WARN` and remaining hooks
+     * still run. No-op on [NONE].
+     */
+    public fun onAbort(hook: Runnable) {
+        if (this === NONE) {
+            return
+        }
+        var registered = false
+        while (!registered) {
+            val cur = abortHooks
+            registered =
+                when {
+                    cur === CALL_ABORTED || cur === ATTEMPT_ABORTED -> {
+                        runHookSafely(hook)
+                        true
+                    }
+                    cur == null -> ABORT_HOOKS_UPDATER.compareAndSet(this, null, hook)
+                    cur is Runnable -> ABORT_HOOKS_UPDATER.compareAndSet(this, cur, arrayOf(cur, hook))
+                    cur is Array<*> -> {
+                        val next = Array<Runnable>(cur.size + 1) { i -> if (i < cur.size) cur[i] as Runnable else hook }
+                        ABORT_HOOKS_UPDATER.compareAndSet(this, cur, next)
+                    }
+                    else -> true
+                }
+        }
+    }
+
+    // ---- Internal deadline & slot lifecycle helpers -------------------------------------------
+
+    internal fun startAttemptDeadline() {
+        val attemptTimeout = options.attemptTimeout ?: return
+        val nanos = toNanosOrNull(attemptTimeout) ?: return
+        val now = clock.monotonic()
+        if (now > Long.MAX_VALUE - nanos) {
+            hasAttemptDeadline = false
+            attemptDeadlineNanos = 0L
+        } else {
+            attemptDeadlineNanos = now + nanos
+            hasAttemptDeadline = true
+        }
+    }
+
+    internal fun stopAttemptDeadline() {
+        hasAttemptDeadline = false
+    }
+
+    internal fun hasAnyDeadlineInForce(): Boolean {
+        var cur: Call? = this
+        while (cur != null) {
+            if (cur.hasCallDeadline || cur.hasAttemptDeadline) {
+                return true
+            }
+            cur = cur.parent
+        }
+        return false
+    }
+
+    internal fun hasAnyCallDeadline(): Boolean {
+        var cur: Call? = this
+        while (cur != null) {
+            if (cur.hasCallDeadline) {
+                return true
+            }
+            cur = cur.parent
+        }
+        return false
+    }
+
+    internal fun isCallDeadlineFlagSet(): Boolean = (flags and FLAG_CALL_DEADLINE) != 0
+
+    internal fun isDone(): Boolean = (flags and FLAG_DONE) != 0
+
+    internal fun isAborted(): Boolean = (flags and ABORT_MASK) != 0
+
+    internal fun isSelfOrAncestorAborted(): Boolean {
+        var cur: Call? = this
+        while (cur != null) {
+            if ((cur.flags and ABORT_MASK) != 0) {
+                return true
+            }
+            cur = cur.parent
+        }
+        return false
+    }
+
+    internal fun isCallDeadlineExceededNow(): Boolean {
+        if (isCallDeadlineFlagSet()) {
+            return true
+        }
+        if (!hasAnyCallDeadline()) {
+            return false
+        }
+        val now = clock.monotonic()
+        var cur: Call? = this
+        while (cur != null) {
+            if (cur.hasCallDeadline && now >= cur.callDeadlineNanos) {
+                return true
+            }
+            cur = cur.parent
+        }
+        return false
+    }
+
+    internal fun isAttemptDeadlineExceededNow(): Boolean {
+        var anyAttempt = false
+        var cur: Call? = this
+        while (cur != null) {
+            if (cur.hasAttemptDeadline) {
+                anyAttempt = true
+                break
+            }
+            cur = cur.parent
+        }
+        if (!anyAttempt) {
+            return false
+        }
+        val now = clock.monotonic()
+        cur = this
+        while (cur != null) {
+            if (cur.hasAttemptDeadline && now >= cur.attemptDeadlineNanos) {
+                return true
+            }
+            cur = cur.parent
+        }
+        return false
+    }
+
+    /**
+     * Returns the earliest active deadline in monotonic nanos across this call and all bound
+     * parents, minus `clock.monotonic()`. Caller MUST check [hasAnyDeadlineInForce] first.
+     */
+    internal fun remainingNanosUnchecked(): Long {
+        val now = clock.monotonic()
+        var minDeadline = Long.MAX_VALUE
+        var cur: Call? = this
+        while (cur != null) {
+            if (cur.hasCallDeadline && cur.callDeadlineNanos < minDeadline) {
+                minDeadline = cur.callDeadlineNanos
+            }
+            if (cur.hasAttemptDeadline && cur.attemptDeadlineNanos < minDeadline) {
+                minDeadline = cur.attemptDeadlineNanos
+            }
+            cur = cur.parent
+        }
+        return minDeadline - now
+    }
+
+    /**
+     * Checks flags and active deadlines without allocating a [Duration], throwing the exact
+     * cancellation or deadline exception if this call cannot proceed.
+     */
+    @Throws(IOException::class)
+    internal fun checkFlagsAndDeadlines() {
+        val failure: IOException? =
+            when {
+                isCancelled -> InterruptedIOException("Call cancelled")
+                isCallDeadlineExceededNow() -> DeadlineExceededException("Call deadline exceeded")
+                Thread.currentThread().isInterrupted -> InterruptedIOException("Call interrupted")
+                isAttemptDeadlineExceededNow() -> NetworkException("Attempt deadline exceeded")
+                else -> null
+            }
+        if (failure != null) {
+            throw failure
+        }
+    }
+
+    /** Returns the exception matching this call's current abort flag. */
+    internal fun abortException(cause: Throwable? = null): IOException =
+        if (isCallDeadlineFlagSet() && !isCancelled) {
+            DeadlineExceededException("Call deadline exceeded", cause)
+        } else {
+            InterruptedIOException("Call cancelled").apply {
+                if (cause != null) {
+                    initCause(cause)
+                }
+            }
+        }
+
+    /**
+     * Returns the exception matching whichever deadline is currently exceeded (call deadline wins
+     * over attempt deadline).
+     */
+    internal fun deadlineException(cause: Throwable? = null): IOException =
+        if (isCallDeadlineExceededNow()) {
+            DeadlineExceededException("Call deadline exceeded", cause)
+        } else {
+            NetworkException("Attempt deadline exceeded", cause)
+        }
+
+    // ---- Internal flags, cancellation, and hook transitions -----------------------------------
+
+    internal fun casRegionState(
+        expected: Any?,
+        update: Any?,
+    ): Boolean = REGION_STATE_UPDATER.compareAndSet(this, expected, update)
+
+    /**
+     * Marks this call done (delivery or terminal failure) iff no abort flag is set.
+     * Returns `true` if delivery/completion won the race against cancellation/deadline.
+     */
+    internal fun tryMarkDone(): Boolean {
+        while (true) {
+            val cur = flags
+            if ((cur and ABORT_MASK) != 0) {
+                return false
+            }
+            if ((cur and FLAG_DONE) != 0) {
+                return true
+            }
+            if (FLAGS_UPDATER.compareAndSet(this, cur, cur or FLAG_DONE)) {
+                return true
+            }
+        }
+    }
+
+    /**
+     * Aborts this call by cancellation (`byDeadline = false`) or call-deadline expiry
+     * (`byDeadline = true`). No-op if [FLAG_DONE] is already set or already aborted.
+     *
+     * Order (SD-27):
+     * 1. CAS the abort flag while `FLAG_DONE` is clear.
+     * 2. Under the region table's yielding lock: snapshot active region threads, bound calls, and
+     *    forks, and interrupt every region thread except the thread running `cancel`.
+     * 3. Outside the lock: cancel snapshotted forks, cascade to bound calls with this abort kind,
+     *    fire attempt `onAbort` hooks, and resume any active suspended leaf.
+     */
+    internal fun cancel(byDeadline: Boolean = false): Boolean {
+        if (this === NONE) {
+            return false
+        }
+        val bit = if (byDeadline) FLAG_CALL_DEADLINE else FLAG_CANCELLED
+        while (true) {
+            val cur = flags
+            if ((cur and FLAG_DONE) != 0 || (cur and ABORT_MASK) != 0) {
+                return false
+            }
+            if (FLAGS_UPDATER.compareAndSet(this, cur, cur or bit)) {
+                break
+            }
+        }
+        performCancelActions(byDeadline)
+        return true
+    }
+
+    /** Convenience entry point for SD-33 sync-interrupt detection at region exit. */
+    internal fun cancelByInterrupt() {
+        cancel(byDeadline = false)
+    }
+
+    private fun performCancelActions(byDeadline: Boolean) {
+        val current = Thread.currentThread()
+        val table = BlockingRegions.ensureTable(this)
+        val forksToCancel: List<RegisteredFork>?
+        val boundToCancel: List<Call>?
+        table.lock.lockYielding()
+        try {
+            for (i in 0 until table.threads.size) {
+                val entry = table.threads[i]
+                val t = entry.thread
+                // Never interrupt the thread running cancel; record delivered ONLY when flag was clear.
+                if (t !== current && !t.isInterrupted) {
+                    t.interrupt()
+                    entry.deliveredInterrupt = true
+                }
+            }
+            forksToCancel =
+                table.forks?.let { list ->
+                    if (list.isEmpty()) {
+                        null
+                    } else {
+                        ArrayList(list).also { list.clear() }
+                    }
+                }
+            boundToCancel =
+                table.boundCalls?.let { list ->
+                    if (list.isEmpty()) {
+                        null
+                    } else {
+                        ArrayList(list).also { list.clear() }
+                    }
+                }
+        } finally {
+            table.lock.unlock()
+        }
+
+        if (forksToCancel != null) {
+            for (i in 0 until forksToCancel.size) {
+                forksToCancel[i].cancelFork()
+            }
+        }
+        if (boundToCancel != null) {
+            for (i in 0 until boundToCancel.size) {
+                boundToCancel[i].cancel(byDeadline)
+            }
+        }
+        fireAbortHooks(finalAbort = true)
+        val leaf = activeLeaf as? AbortableLeaf
+        if (leaf != null) {
+            leaf.abort(byDeadline)
+        }
+    }
+
+    internal fun fireAbortHooks(finalAbort: Boolean) {
+        val marker = if (finalAbort) CALL_ABORTED else ATTEMPT_ABORTED
+        while (true) {
+            val cur = abortHooks
+            if (cur === CALL_ABORTED) {
+                return
+            }
+            if (!finalAbort && cur === ATTEMPT_ABORTED) {
+                return
+            }
+            if (ABORT_HOOKS_UPDATER.compareAndSet(this, cur, marker)) {
+                when (cur) {
+                    is Runnable -> runHookSafely(cur)
+                    is Array<*> -> {
+                        for (element in cur) {
+                            runHookSafely(element as Runnable)
+                        }
+                    }
+                }
+                return
+            }
+        }
+    }
+
+    internal fun resetAttemptAbortHooks() {
+        while (true) {
+            val cur = abortHooks
+            if (cur === CALL_ABORTED || cur == null) {
+                return
+            }
+            if (ABORT_HOOKS_UPDATER.compareAndSet(this, cur, null)) {
+                return
+            }
+        }
+    }
+
+    internal fun clearDeliveredAbortHooks() {
+        resetAttemptAbortHooks()
+    }
+
+    // ---- Internal wait helpers (SD-50) --------------------------------------------------------
+
+    @Throws(IOException::class)
+    private fun throwIfAborted() {
+        if (isAborted()) {
+            throw abortException()
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun sleepInsideRegion(duration: Duration) {
+        if (!hasAnyDeadlineInForce()) {
+            sleepInSlices(duration)
+            return
+        }
+        val remNanos = remainingNanosUnchecked()
+        if (remNanos <= 0L) {
+            throw deadlineException()
+        }
+        val targetNanos = toNanosOrNull(duration)
+        if (targetNanos != null && targetNanos <= remNanos) {
+            sleepClockInterruptibly(duration)
+            throwIfAborted()
+        } else {
+            sleepClockInterruptibly(Duration.ofNanos(remNanos))
+            throwIfAborted()
+            throw deadlineException()
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun sleepUnbounded(duration: Duration) {
+        if (Thread.currentThread().isInterrupted) {
+            throw InterruptedIOException("Call interrupted")
+        }
+        if (duration.isZero || duration.isNegative) {
+            return
+        }
+        sleepInSlices(duration)
+    }
+
+    @Throws(IOException::class)
+    private fun sleepInSlices(duration: Duration) {
+        var remaining = duration
+        while (!remaining.isZero && !remaining.isNegative) {
+            val slice = if (remaining > MAX_SLEEP_SLICE) MAX_SLEEP_SLICE else remaining
+            sleepClockInterruptibly(slice)
+            throwIfAborted()
+            remaining = remaining.minus(slice)
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun sleepClockInterruptibly(slice: Duration) {
+        try {
+            clock.sleep(slice)
+        } catch (e: InterruptedException) {
+            throw handleInterruptedWait(e, "Sleep interrupted")
+        }
+    }
+
+    private fun handleInterruptedWait(
+        e: InterruptedException,
+        fallbackMessage: String,
+    ): IOException {
+        Thread.currentThread().interrupt()
+        return if (isAborted()) {
+            abortException(e)
+        } else {
+            InterruptedIOException(fallbackMessage).apply { initCause(e) }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun <T> awaitInsideRegion(future: Future<T>): T {
+        val hasDeadline = hasAnyDeadlineInForce()
+        return try {
+            if (!hasDeadline) {
+                future.get()
+            } else {
+                val remNanos = remainingNanosUnchecked()
+                if (remNanos <= 0L) {
+                    throw deadlineException()
+                }
+                future.get(remNanos, TimeUnit.NANOSECONDS)
+            }
+        } catch (e: Throwable) {
+            throw translateAwaitThrowable(e, bounded = true)
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun <T> awaitUnbounded(future: Future<T>): T {
+        if (Thread.currentThread().isInterrupted) {
+            throw InterruptedIOException("Call interrupted")
+        }
+        return try {
+            future.get()
+        } catch (e: Throwable) {
+            throw translateAwaitThrowable(e, bounded = false)
+        }
+    }
+
+    private fun translateAwaitThrowable(
+        e: Throwable,
+        bounded: Boolean,
+    ): Throwable =
+        when (e) {
+            is TimeoutException -> deadlineException(e)
+            is InterruptedException -> {
+                Thread.currentThread().interrupt()
+                if (bounded && isAborted()) {
+                    abortException(e)
+                } else {
+                    InterruptedIOException("Await interrupted").apply { initCause(e) }
+                }
+            }
+            is ExecutionException -> unwrapExecutionException(e)
+            is CancellationException ->
+                if (bounded && isAborted()) {
+                    abortException(e)
+                } else {
+                    IOException("Awaited future was cancelled", e)
+                }
+            else -> e
+        }
+
+    private fun unwrapExecutionException(e: ExecutionException): Throwable =
+        when (val cause = e.cause) {
+            is IOException -> cause
+            is RuntimeException -> cause
+            is Error -> cause
+            null -> IOException("Awaited future failed", e)
+            else -> IOException(cause.message ?: "Awaited future failed", cause)
+        }
+
+    @Throws(IOException::class)
+    private fun awaitUntilInsideRegion(wait: TimedWait) {
+        while (true) {
+            checkFlagsAndDeadlines()
+            val arg = nextWaitArgument()
+            if (tryWaitOnce(wait, arg)) {
+                return
+            }
+            if (hasAnyDeadlineInForce() && remainingNanosUnchecked() <= 0L) {
+                throw deadlineException()
+            }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun nextWaitArgument(): Duration {
+        if (!hasAnyDeadlineInForce()) {
+            return UNBOUNDED_WAIT
+        }
+        val remNanos = remainingNanosUnchecked()
+        if (remNanos <= 0L) {
+            throw deadlineException()
+        }
+        return Duration.ofNanos(remNanos)
+    }
+
+    @Throws(IOException::class)
+    private fun tryWaitOnce(
+        wait: TimedWait,
+        arg: Duration,
+    ): Boolean =
+        try {
+            wait.tryWait(arg)
+        } catch (e: InterruptedException) {
+            throw handleInterruptedWait(e, "Wait interrupted")
+        }
+
+    @Throws(IOException::class)
+    private fun awaitUntilUnbounded(wait: TimedWait) {
+        while (true) {
+            if (Thread.currentThread().isInterrupted) {
+                throw InterruptedIOException("Call interrupted")
+            }
+            if (tryWaitOnce(wait, UNBOUNDED_WAIT)) {
+                return
+            }
+        }
+    }
+
+    public companion object {
+        internal const val FLAG_CANCELLED: Int = 1
+        internal const val FLAG_CALL_DEADLINE: Int = 2
+        internal const val FLAG_DONE: Int = 4
+        internal const val ABORT_MASK: Int = FLAG_CANCELLED or FLAG_CALL_DEADLINE
+
+        internal const val PHASE_QUEUED: Int = 0
+        internal const val PHASE_HANDLER: Int = 1
+        internal const val PHASE_TRANSPORT: Int = 2
+        internal const val PHASE_WAIT: Int = 3
+
+        private val CALL_ID_SEQ: AtomicLong = AtomicLong(0L)
+        private val MAX_SLEEP_SLICE: Duration = Duration.ofDays(365)
+        private val UNBOUNDED_WAIT: Duration = Duration.ofNanos(Long.MAX_VALUE)
+        private val ATTEMPT_ABORTED: Any = Any()
+        private val CALL_ABORTED: Any = Any()
+        private val logger: ClientLogger = ClientLogger(Call::class.java)
+
+        private val FLAGS_UPDATER: AtomicIntegerFieldUpdater<Call> =
+            AtomicIntegerFieldUpdater.newUpdater(Call::class.java, "flags")
+
+        private val REGION_STATE_UPDATER: AtomicReferenceFieldUpdater<Call, Any?> =
+            AtomicReferenceFieldUpdater.newUpdater(Call::class.java, Any::class.java, "regionState")
+
+        private val ABORT_HOOKS_UPDATER: AtomicReferenceFieldUpdater<Call, Any?> =
+            AtomicReferenceFieldUpdater.newUpdater(Call::class.java, Any::class.java, "abortHooks")
+
+        /**
+         * Shared inert [Call] instance (`id == 0`, no deadlines, no-op [onAbort]) used when
+         * invoking [HttpTransport.execute] directly without a pipeline.
+         */
+        @JvmField
+        public val NONE: Call = Call(id = 0L, options = RequestOptions.EMPTY, clock = Clock.SYSTEM)
+
+        internal fun nextId(): Long = CALL_ID_SEQ.incrementAndGet()
+
+        internal fun toNanosOrNull(duration: Duration): Long? =
+            try {
+                duration.toNanos()
+            } catch (_: ArithmeticException) {
+                null
+            }
+
+        private fun runHookSafely(hook: Runnable) {
+            try {
+                hook.run()
+            } catch (e: VirtualMachineError) {
+                throw e
+            } catch (t: Throwable) {
+                logger.atWarning()
+                    .event("http.call.abort_hook_failed")
+                    .cause(t)
+                    .log("Call.onAbort hook threw; continuing with remaining hooks")
+            }
+        }
+    }
+}

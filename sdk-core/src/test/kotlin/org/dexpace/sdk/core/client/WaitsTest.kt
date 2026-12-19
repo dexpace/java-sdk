@@ -1,0 +1,222 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.client
+
+import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
+import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.testing.FixedClock
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class WaitsTest {
+    @Test
+    fun `sleep completes in time, handles zero and negative durations, and enforces call and attempt deadlines`() {
+        val clock = FixedClock()
+        val call = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(10)).build(), clock)
+
+        call.sleep(Duration.ZERO)
+        call.sleep(Duration.ofMillis(-5))
+        assertEquals(0L, clock.monotonic())
+
+        call.sleep(Duration.ofSeconds(4))
+        assertEquals(Duration.ofSeconds(4).toNanos(), clock.monotonic())
+
+        // Exceeding call deadline sleeps to deadline and throws DeadlineExceededException
+        assertFailsWith<DeadlineExceededException> { call.sleep(Duration.ofSeconds(10)) }
+        assertEquals(Duration.ofSeconds(10).toNanos(), clock.monotonic())
+
+        // Attempt deadline with call time left throws retryable NetworkException
+        val attemptClock = FixedClock()
+        val attemptCall =
+            Call(
+                Call.nextId(),
+                RequestOptions.builder()
+                    .timeout(Duration.ofSeconds(30))
+                    .attemptTimeout(Duration.ofSeconds(2))
+                    .build(),
+                attemptClock,
+            )
+        attemptCall.startAttemptDeadline()
+        val netEx = assertFailsWith<NetworkException> { attemptCall.sleep(Duration.ofSeconds(5)) }
+        assertTrue(netEx.isRetryable)
+        assertEquals(Duration.ofSeconds(2).toNanos(), attemptClock.monotonic())
+    }
+
+    @Test
+    fun `sleep with maximal duration slices safely and stops on interrupt`() {
+        val call = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM)
+        val started = CountDownLatch(1)
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val future =
+                pool.submit {
+                    started.countDown()
+                    assertFailsWith<InterruptedIOException> {
+                        call.sleep(Duration.ofSeconds(Long.MAX_VALUE))
+                    }
+                    assertTrue(Thread.interrupted(), "interrupt flag must be restored")
+                }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            pool.shutdownNow()
+            future.get(5, TimeUnit.SECONDS)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `sleep on cancelled call fails immediately without sleeping`() {
+        val clock = FixedClock()
+        val call = Call(Call.nextId(), RequestOptions.EMPTY, clock)
+        call.cancel()
+        assertFailsWith<InterruptedIOException> { call.sleep(Duration.ofSeconds(5)) }
+        assertEquals(0L, clock.monotonic())
+    }
+
+    @Test
+    fun `sleep on NONE completes for zero duration and honors interrupt`() {
+        Call.NONE.sleep(Duration.ZERO)
+        Call.NONE.sleep(Duration.ofMillis(-1))
+        Thread.currentThread().interrupt()
+        try {
+            assertFailsWith<InterruptedIOException> { Call.NONE.sleep(Duration.ofSeconds(1)) }
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `await unwraps errors, wraps foreign cancel, and keeps timed-out future running`() {
+        val clock = FixedClock()
+        val call = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), clock)
+
+        // Normal completion
+        assertEquals("ok", call.await(CompletableFuture.completedFuture("ok")))
+
+        // Unwrapping IOException, RuntimeException, Error, and checked Exception
+        val io = IOException("io-err")
+        val ioFuture = CompletableFuture<String>().apply { completeExceptionally(io) }
+        assertSame(io, assertFailsWith<IOException> { call.await(ioFuture) })
+
+        val rt = IllegalStateException("rt-err")
+        val rtFuture = CompletableFuture<String>().apply { completeExceptionally(rt) }
+        assertSame(rt, assertFailsWith<IllegalStateException> { call.await(rtFuture) })
+
+        val err = AssertionError("err")
+        val errFuture = CompletableFuture<String>().apply { completeExceptionally(err) }
+        assertSame(err, assertFailsWith<AssertionError> { call.await(errFuture) })
+
+        val checked = Exception("checked-err")
+        val checkedFuture = CompletableFuture<String>().apply { completeExceptionally(checked) }
+        val wrapped = assertFailsWith<IOException> { call.await(checkedFuture) }
+        assertSame(checked, wrapped.cause)
+
+        // Foreign cancellation becomes IOException carrying CancellationException
+        val cancelledFuture = CompletableFuture<String>().apply { cancel(false) }
+        val cancelWrapped = assertFailsWith<IOException> { call.await(cancelledFuture) }
+        assertTrue(cancelWrapped.cause is java.util.concurrent.CancellationException)
+
+        // Timed-out await with real 50ms deadline leaves foreign future uncancelled
+        val realCall =
+            Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofMillis(50)).build(), Clock.SYSTEM)
+        val neverCompletes = CompletableFuture<String>()
+        val startNanos = System.nanoTime()
+        assertFailsWith<DeadlineExceededException> { realCall.await(neverCompletes) }
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+        assertTrue(elapsedMs >= 40L, "expected wait close to 50ms deadline, elapsed=${elapsedMs}ms")
+        assertFalse(neverCompletes.isCancelled, "await must never cancel a foreign future on timeout")
+    }
+
+    @Test
+    fun `await cancels cleanly when call is cancelled while waiting or before starting`() {
+        val call = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM)
+        val pending = CompletableFuture<String>()
+        val started = CountDownLatch(1)
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val worker =
+                pool.submit {
+                    started.countDown()
+                    assertFailsWith<InterruptedIOException> { call.await(pending) }
+                }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            // Wait until worker is parked inside await's blocking region
+            while (call.regionState == null) {
+                Thread.yield()
+            }
+            call.cancel()
+            worker.get(5, TimeUnit.SECONDS)
+            assertFalse(pending.isCancelled, "cancelling call must not cancel a foreign future")
+
+            // Already cancelled throws immediately
+            assertFailsWith<InterruptedIOException> { call.await(CompletableFuture.completedFuture("late")) }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `awaitUntil repeats until true, passes non-negative remaining, and stops at deadline or cancel`() {
+        val clock = FixedClock()
+        val call = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), clock)
+
+        // Returns true on 2nd call
+        val attempts = AtomicInteger(0)
+        call.awaitUntil { rem ->
+            assertTrue(!rem.isNegative, "remaining must never be negative")
+            if (attempts.incrementAndGet() == 1) {
+                clock.advance(Duration.ofSeconds(1))
+                false
+            } else {
+                assertEquals(Duration.ofSeconds(4), rem)
+                true
+            }
+        }
+        assertEquals(2, attempts.get())
+
+        // Never succeeds -> throws DeadlineExceededException when clock passes deadline
+        assertFailsWith<DeadlineExceededException> {
+            call.awaitUntil { _ ->
+                clock.advance(Duration.ofSeconds(2))
+                false
+            }
+        }
+
+        // Unbounded wait receives Duration.ofNanos(Long.MAX_VALUE)
+        val unbounded = Call(Call.nextId(), RequestOptions.EMPTY, clock)
+        unbounded.awaitUntil { rem ->
+            assertEquals(Duration.ofNanos(Long.MAX_VALUE), rem)
+            true
+        }
+
+        // Throwing wait propagates unchanged
+        val boom = IllegalArgumentException("bad wait")
+        assertSame(boom, assertFailsWith<IllegalArgumentException> { unbounded.awaitUntil { throw boom } })
+
+        // NONE passes unbounded duration and returns on true
+        Call.NONE.awaitUntil { rem ->
+            assertEquals(Duration.ofNanos(Long.MAX_VALUE), rem)
+            true
+        }
+    }
+}

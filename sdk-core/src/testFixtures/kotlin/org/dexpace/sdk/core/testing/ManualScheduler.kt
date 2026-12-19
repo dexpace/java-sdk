@@ -10,187 +10,283 @@ package org.dexpace.sdk.core.testing
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.Delayed
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
- * Deterministic [ScheduledExecutorService] for testing async, time-dependent pipeline steps
- * (async retry backoff) without real sleeps or background threads.
+ * Thread-safe deterministic [ScheduledExecutorService] for testing async, time-dependent pipeline
+ * code (retry backoff, deadlines) without real sleeps or background threads.
  *
- * Only the `schedule(Runnable, delay, unit)` overload used by
- * [org.dexpace.sdk.core.internal.Futures.delay] is implemented; every other method throws
- * [UnsupportedOperationException]. Scheduled tasks are NOT run automatically — the test drives
- * them explicitly via [runAll] (or [runNext]), so the test thread controls exactly when each
- * delayed continuation fires. Each scheduled delay is recorded in [recordedDelays] so a test can
- * assert on the requested backoff schedule (e.g. that a `Retry-After: 2` produced a 2-second
- * delay) without observing wall-clock time.
- *
- * Not thread-safe: tests run on a single thread.
+ * Uses a [ReentrantLock] so tasks may be scheduled and cancelled safely from executor threads.
+ * Cancelling a returned [ScheduledFuture] immediately removes the task from [pending] so
+ * [pendingCount] drops to zero. When constructed with a coupled [FixedClock], running a task
+ * advances the clock to the task's due time if the clock has not reached it yet.
  */
-class ManualScheduler : ScheduledExecutorService {
-    private val pending: ArrayDeque<ScheduledTask> = ArrayDeque()
+class ManualScheduler
+    @JvmOverloads
+    constructor(
+        private val clock: FixedClock? = null,
+    ) : ScheduledExecutorService {
+        private val lock = ReentrantLock()
+        private val pending: MutableList<ScheduledTask> = mutableListOf()
+        private val ran: MutableList<Duration> = mutableListOf()
+        private var seq: Long = 0L
+        private var closed: Boolean = false
 
-    /**
-     * Every delay requested via [schedule], in submission order: already-run tasks first (in the
-     * FIFO order they ran), then still-pending tasks. After [runAll] drains the queue this is simply
-     * every delay ever scheduled, in order. Read-only snapshot semantics.
-     */
-    val recordedDelays: List<Duration> get() = ran + pending.map { it.delay }
+        /**
+         * Every delay requested via [schedule], in submission order: already-run tasks first, then
+         * still-pending tasks. Read-only snapshot.
+         */
+        val recordedDelays: List<Duration>
+            get() = lock.withLock { ran + pending.map { it.delay } }
 
-    private val ran: MutableList<Duration> = mutableListOf()
-    private var closed = false
+        /** Number of live (uncancelled) tasks still queued and not yet run. */
+        val pendingCount: Int
+            get() = lock.withLock { pending.size }
 
-    /** Number of tasks still queued and not yet run. */
-    val pendingCount: Int get() = pending.size
-
-    /**
-     * Runs queued tasks until the queue is empty, including tasks that earlier tasks schedule
-     * while running (the async retry loop re-arms by scheduling a new delay). Cancelled tasks are
-     * skipped. Bounded so a misbehaving infinite re-schedule fails loudly instead of hanging.
-     */
-    fun runAll() {
-        var guard = 0
-        while (pending.isNotEmpty()) {
-            check(guard++ < MAX_DRAIN_ITERATIONS) {
-                "ManualScheduler.runAll exceeded $MAX_DRAIN_ITERATIONS iterations — likely an " +
-                    "unbounded re-schedule loop"
+        /**
+         * Runs queued tasks in due-time (then FIFO) order until the queue is empty, advancing a
+         * coupled [FixedClock] to each task's due time. Bounded to prevent infinite re-schedule
+         * loops.
+         */
+        fun runAll() {
+            var guard = 0
+            while (true) {
+                if (!runNext()) {
+                    return
+                }
+                check(guard++ < MAX_DRAIN_ITERATIONS) {
+                    "ManualScheduler.runAll exceeded $MAX_DRAIN_ITERATIONS iterations — likely an " +
+                        "unbounded re-schedule loop"
+                }
             }
-            runNext()
         }
-    }
 
-    /** Runs the next queued task (FIFO). No-op if the queue is empty. */
-    fun runNext() {
-        val task = pending.removeFirstOrNull() ?: return
-        ran.add(task.delay)
-        if (!task.cancelled) task.command.run()
-    }
+        /**
+         * Runs every queued task whose due time is at or before the coupled [FixedClock]'s current
+         * monotonic time. Returns the number of tasks executed.
+         */
+        fun runDue(): Int {
+            val c = requireNotNull(clock) { "runDue() requires a coupled FixedClock" }
+            var executed = 0
+            while (true) {
+                val now = c.monotonic()
+                val next =
+                    lock.withLock {
+                        val idx = earliestDueIndexLocked()
+                        if (idx < 0 || pending[idx].dueNanos > now) {
+                            null
+                        } else {
+                            pending.removeAt(idx).also { ran.add(it.delay) }
+                        }
+                    } ?: break
+                if (!next.cancelled) {
+                    next.command.run()
+                    executed++
+                }
+                check(executed < MAX_DRAIN_ITERATIONS) {
+                    "ManualScheduler.runDue exceeded $MAX_DRAIN_ITERATIONS iterations"
+                }
+            }
+            return executed
+        }
 
-    override fun schedule(
-        command: Runnable,
-        delay: Long,
-        unit: TimeUnit,
-    ): ScheduledFuture<*> {
-        check(!closed) { "ManualScheduler is closed" }
-        val task = ScheduledTask(command, Duration.ofNanos(unit.toNanos(delay)))
-        pending.addLast(task)
-        return task
-    }
-
-    /** Marks the scheduler closed and drops any queued tasks. Not an override on Java 8's
-     *  [ScheduledExecutorService] (which gained `close()` only in Java 19); a plain helper. */
-    fun close() {
-        closed = true
-        pending.clear()
-    }
-
-    override fun shutdown() {
-        close()
-    }
-
-    override fun shutdownNow(): List<Runnable> {
-        val drained = pending.map { it.command }
-        close()
-        return drained
-    }
-
-    override fun isShutdown(): Boolean = closed
-
-    override fun isTerminated(): Boolean = closed
-
-    override fun awaitTermination(
-        timeout: Long,
-        unit: TimeUnit,
-    ): Boolean = closed
-
-    // -- Unused ScheduledExecutorService surface ------------------------------------------------
-
-    override fun <V : Any?> schedule(
-        callable: Callable<V>,
-        delay: Long,
-        unit: TimeUnit,
-    ): ScheduledFuture<V> = unsupported()
-
-    override fun scheduleAtFixedRate(
-        command: Runnable,
-        initialDelay: Long,
-        period: Long,
-        unit: TimeUnit,
-    ): ScheduledFuture<*> = unsupported()
-
-    override fun scheduleWithFixedDelay(
-        command: Runnable,
-        initialDelay: Long,
-        delay: Long,
-        unit: TimeUnit,
-    ): ScheduledFuture<*> = unsupported()
-
-    override fun execute(command: Runnable) {
-        command.run()
-    }
-
-    override fun <T : Any?> submit(task: Callable<T>): java.util.concurrent.Future<T> = unsupported()
-
-    override fun <T : Any?> submit(
-        task: Runnable,
-        result: T,
-    ): java.util.concurrent.Future<T> = unsupported()
-
-    override fun submit(task: Runnable): java.util.concurrent.Future<*> = unsupported()
-
-    override fun <T : Any?> invokeAll(
-        tasks: MutableCollection<out Callable<T>>,
-    ): MutableList<java.util.concurrent.Future<T>> = unsupported()
-
-    override fun <T : Any?> invokeAll(
-        tasks: MutableCollection<out Callable<T>>,
-        timeout: Long,
-        unit: TimeUnit,
-    ): MutableList<java.util.concurrent.Future<T>> = unsupported()
-
-    override fun <T : Any?> invokeAny(tasks: MutableCollection<out Callable<T>>): T = unsupported()
-
-    override fun <T : Any?> invokeAny(
-        tasks: MutableCollection<out Callable<T>>,
-        timeout: Long,
-        unit: TimeUnit,
-    ): T = unsupported()
-
-    private fun unsupported(): Nothing =
-        throw UnsupportedOperationException("ManualScheduler only supports schedule(Runnable, delay, unit)")
-
-    /** A queued task. [ScheduledFuture] is implemented minimally — only cancellation matters. */
-    private class ScheduledTask(
-        val command: Runnable,
-        val delay: Duration,
-    ) : ScheduledFuture<Any?> {
-        var cancelled: Boolean = false
-            private set
-
-        override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
-            cancelled = true
+        /**
+         * Runs the earliest due queued task (FIFO on ties), advancing a coupled [FixedClock] to its
+         * due time if needed. Returns `true` if a task was dequeued, `false` if the queue was empty.
+         */
+        fun runNext(): Boolean {
+            val task =
+                lock.withLock {
+                    val idx = earliestDueIndexLocked()
+                    if (idx < 0) {
+                        null
+                    } else {
+                        pending.removeAt(idx).also { ran.add(it.delay) }
+                    }
+                } ?: return false
+            if (!task.cancelled) {
+                clock?.advanceMonotonicTo(task.dueNanos)
+                task.command.run()
+            }
             return true
         }
 
-        override fun isCancelled(): Boolean = cancelled
+        override fun schedule(
+            command: Runnable,
+            delay: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<*> =
+            lock.withLock {
+                if (closed) {
+                    throw RejectedExecutionException("ManualScheduler is closed")
+                }
+                val delayNanos = unit.toNanos(delay).coerceAtLeast(0L)
+                val nowNanos = clock?.monotonic() ?: 0L
+                val dueNanos =
+                    if (nowNanos > Long.MAX_VALUE - delayNanos) Long.MAX_VALUE else nowNanos + delayNanos
+                val task =
+                    ScheduledTask(
+                        scheduler = this,
+                        command = command,
+                        delay = Duration.ofNanos(delayNanos),
+                        dueNanos = dueNanos,
+                        sequence = seq++,
+                    )
+                pending.add(task)
+                task
+            }
 
-        override fun isDone(): Boolean = cancelled
+        /** Marks the scheduler closed and drops any queued tasks. */
+        fun close() {
+            lock.withLock {
+                closed = true
+                pending.clear()
+            }
+        }
 
-        override fun get(): Any? = null
+        override fun shutdown() {
+            close()
+        }
 
-        override fun get(
+        override fun shutdownNow(): List<Runnable> =
+            lock.withLock {
+                val drained = pending.map { it.command }
+                closed = true
+                pending.clear()
+                drained
+            }
+
+        override fun isShutdown(): Boolean = lock.withLock { closed }
+
+        override fun isTerminated(): Boolean = lock.withLock { closed }
+
+        override fun awaitTermination(
             timeout: Long,
             unit: TimeUnit,
-        ): Any? = null
+        ): Boolean = lock.withLock { closed }
 
-        override fun getDelay(unit: TimeUnit): Long = unit.convert(delay.toNanos(), TimeUnit.NANOSECONDS)
+        internal fun cancelTask(task: ScheduledTask): Boolean =
+            lock.withLock {
+                if (task.cancelled) {
+                    return false
+                }
+                task.cancelled = true
+                pending.remove(task)
+                true
+            }
 
-        override fun compareTo(other: Delayed): Int =
-            getDelay(TimeUnit.NANOSECONDS).compareTo(other.getDelay(TimeUnit.NANOSECONDS))
+        private fun earliestDueIndexLocked(): Int {
+            if (pending.isEmpty()) {
+                return -1
+            }
+            if (clock == null) {
+                return 0
+            }
+            var bestIdx = 0
+            var best = pending[0]
+            for (i in 1 until pending.size) {
+                val cand = pending[i]
+                if (cand.dueNanos < best.dueNanos ||
+                    (cand.dueNanos == best.dueNanos && cand.sequence < best.sequence)
+                ) {
+                    bestIdx = i
+                    best = cand
+                }
+            }
+            return bestIdx
+        }
+
+        // -- Unused ScheduledExecutorService surface --------------------------------------------
+
+        override fun <V : Any?> schedule(
+            callable: Callable<V>,
+            delay: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<V> = unsupported()
+
+        override fun scheduleAtFixedRate(
+            command: Runnable,
+            initialDelay: Long,
+            period: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<*> = unsupported()
+
+        override fun scheduleWithFixedDelay(
+            command: Runnable,
+            initialDelay: Long,
+            delay: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<*> = unsupported()
+
+        override fun execute(command: Runnable) {
+            command.run()
+        }
+
+        override fun <T : Any?> submit(task: Callable<T>): java.util.concurrent.Future<T> = unsupported()
+
+        override fun <T : Any?> submit(
+            task: Runnable,
+            result: T,
+        ): java.util.concurrent.Future<T> = unsupported()
+
+        override fun submit(task: Runnable): java.util.concurrent.Future<*> = unsupported()
+
+        override fun <T : Any?> invokeAll(
+            tasks: MutableCollection<out Callable<T>>,
+        ): MutableList<java.util.concurrent.Future<T>> = unsupported()
+
+        override fun <T : Any?> invokeAll(
+            tasks: MutableCollection<out Callable<T>>,
+            timeout: Long,
+            unit: TimeUnit,
+        ): MutableList<java.util.concurrent.Future<T>> = unsupported()
+
+        override fun <T : Any?> invokeAny(tasks: MutableCollection<out Callable<T>>): T = unsupported()
+
+        override fun <T : Any?> invokeAny(
+            tasks: MutableCollection<out Callable<T>>,
+            timeout: Long,
+            unit: TimeUnit,
+        ): T = unsupported()
+
+        private fun unsupported(): Nothing =
+            throw UnsupportedOperationException("ManualScheduler only supports schedule(Runnable, delay, unit)")
+
+        internal class ScheduledTask(
+            private val scheduler: ManualScheduler,
+            val command: Runnable,
+            val delay: Duration,
+            val dueNanos: Long,
+            val sequence: Long,
+        ) : ScheduledFuture<Any?> {
+            @Volatile
+            var cancelled: Boolean = false
+
+            override fun cancel(mayInterruptIfRunning: Boolean): Boolean = scheduler.cancelTask(this)
+
+            override fun isCancelled(): Boolean = cancelled
+
+            override fun isDone(): Boolean = cancelled
+
+            override fun get(): Any? = null
+
+            override fun get(
+                timeout: Long,
+                unit: TimeUnit,
+            ): Any? = null
+
+            override fun getDelay(unit: TimeUnit): Long = unit.convert(delay.toNanos(), TimeUnit.NANOSECONDS)
+
+            override fun compareTo(other: Delayed): Int =
+                getDelay(TimeUnit.NANOSECONDS).compareTo(other.getDelay(TimeUnit.NANOSECONDS))
+        }
+
+        private companion object {
+            private const val MAX_DRAIN_ITERATIONS = 100_000
+        }
     }
-
-    private companion object {
-        private const val MAX_DRAIN_ITERATIONS = 100_000
-    }
-}

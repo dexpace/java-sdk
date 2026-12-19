@@ -1,0 +1,77 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.client
+
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.response.Response
+import java.io.IOException
+import java.net.URL
+import java.util.concurrent.CompletionStage
+
+/**
+ * Low-level HTTP transport Service Provider Interface (SPI) invoked by `HttpPipeline`.
+ *
+ * Implementations execute a single HTTP exchange on the wire without following redirects,
+ * performing retries, or answering origin authentication challenges. A delegating transport MUST
+ * pass [Call] unchanged to its delegate (never substituting [Call.NONE]) and delegate [canSend]
+ * so nested trust roots and abort cascades remain intact.
+ *
+ * ## Timeouts and cancellation
+ * Transports call [TransportFailures.checkBeforeSend] before sending, bound time-to-headers by
+ * `call.remaining()`, register an abort action via `call.onAbort` where the native client supports
+ * cancellation, and classify native failures through [TransportFailures.classify] and
+ * [TransportFailures.interrupted].
+ *
+ * ## Non-blocking execution
+ * Override [executeAsync] ONLY when the transport starts the exchange without blocking the
+ * calling thread; the default returns `null`, signaling the pipeline engine to run [execute] on
+ * the call's executor instead.
+ */
+public fun interface HttpTransport : AutoCloseable {
+    /**
+     * Executes a single HTTP exchange for [request] under [call], blocking until response headers
+     * arrive or the exchange fails.
+     *
+     * @throws IOException on transport, timeout, cancellation, or deadline failure.
+     */
+    @Throws(IOException::class)
+    public fun execute(
+        request: Request,
+        call: Call,
+    ): Response
+
+    /**
+     * Executes [request] outside a pipeline using [Call.NONE].
+     *
+     * @throws IOException on transport, timeout, or interrupt failure.
+     */
+    @Throws(IOException::class)
+    public fun execute(request: Request): Response = execute(request, Call.NONE)
+
+    /**
+     * Starts a non-blocking HTTP exchange for [request] under [call] and returns a
+     * [CompletionStage] that completes with the [Response] once headers arrive, or `null` when
+     * this transport does not offer a non-blocking path.
+     */
+    public fun executeAsync(
+        request: Request,
+        call: Call,
+    ): CompletionStage<Response>? = null
+
+    /**
+     * Returns `true` when this transport would attempt to send a request to [url] rather than
+     * refusing it before dispatch (for example, rejecting unsupported schemes, malformed hosts, or
+     * out-of-range ports). Defaults to `true`.
+     */
+    public fun canSend(url: URL): Boolean = true
+
+    /** Releases transport-owned resources. Default implementation is a no-op. */
+    override fun close() {
+        // Default no-op.
+    }
+}
