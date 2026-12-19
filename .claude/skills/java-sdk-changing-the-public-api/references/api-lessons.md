@@ -1,8 +1,8 @@
 # Public API lessons
 
 What a change to a published module's API meets that `apiCheck` does not say: breaks its dump shows
-that no Breaking list named, breaks its dump cannot show, security fixes, which are none, and how
-Java reaches a Kotlin member.
+that no Breaking list named, breaks its dump cannot show, of which a security fix makes none but a
+changed exception type, and how Java reaches a Kotlin member.
 
 ## List each signature the dump loses under Breaking, with what a caller writes instead
 `dump-removals-listed-as-breaking`
@@ -119,17 +119,17 @@ Java reaches a Kotlin member.
 ## A security fix is a fix, the weakness it closes named in its Summary
 `security-fix-is-a-fix`
 
-- **Rule.** A change made to close a security weakness (a credential or secret reaching a party it
-  should not, a smuggling or injection vector, a lookalike-host or authority-confusion bypass) is a
-  security fix. It takes `fix`, not `!`, even where a call that succeeded now fails, bar
-  `references/api-lessons.md#exception-type-change-needs-bang`. Its Summary names the weakness,
-  what an attacker could do before and on which input, and what a caller now sees or does instead
-  (`references/api-lessons.md#refusal-names-an-opt-out`).
+- **Rule.** A change closing a security weakness, such as a credential or secret reaching a party
+  it should not, a smuggling or injection vector, a lookalike-host or authority-confusion bypass,
+  is a security fix. Its behaviour changes take `fix`, not `!`, even where a call that succeeded
+  now fails, bar `references/api-lessons.md#exception-type-change-needs-bang`. Its Summary names
+  the weakness, what an attacker could do before and on which input, and what a caller now sees or
+  does instead (`references/api-lessons.md#refusal-names-an-opt-out`).
 - **Why.** Azure's release policy files "any security fixes" under Bugs Fixed, as
   azure-core-http-okhttp 1.14.0, Azure.Core 1.59.0 and Azure.Core 1.66.0-beta.1's CR and LF
-  header-value refusal did. Leak fixes took `fix` on #571, `fix!` on #574 and a question on #575
+  header-value refusal did. Leak fixes took `fix` on #571, `fix!` on #574, a question on #575
   (#596).
-- **Probe.** A test shows the attack the Summary names succeeding on `origin/main` and not at the
+- **Probe.** A test shows the attack the Summary names succeeding on `origin/main`, not at the
   head (`references/api-lessons.md#request-change-is-a-break`).
 
 ## Name the opt-out for input a change refuses or a caller's setting it drops
