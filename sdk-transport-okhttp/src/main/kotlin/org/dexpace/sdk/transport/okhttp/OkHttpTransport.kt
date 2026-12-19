@@ -405,8 +405,9 @@ public class OkHttpTransport private constructor(
          * A `Proxy-Authorization` header set on a request reaches OkHttp unaltered, and OkHttp
          * sends it to the origin inside a tunnel and never on the `CONNECT`, which it builds from
          * the route alone: such a header authenticates no tunnel. Give the proxy its credentials
-         * through the `proxyAuthenticator` instead. (The JDK transport's `java.net.http` client
-         * sends that header to no origin.)
+         * through the client's `proxyAuthenticator` instead, or, on a transport [builder] makes,
+         * through [Builder.proxy]. (The JDK transport's `java.net.http` client sends that header
+         * to no origin.)
          *
          * @param droppedHeaderLogging how the transport logs a model-valid header OkHttp cannot
          *   encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
