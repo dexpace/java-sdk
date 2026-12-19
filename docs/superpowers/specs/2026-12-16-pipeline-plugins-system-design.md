@@ -1169,12 +1169,19 @@ gap.
 after folding ASCII `A`–`Z` to `a`–`z` in scheme and host and nothing else: no other case mapping, no IDNA conversion,
 no trailing-dot removal, no IPv6 or IPv4 canonicalisation. A URL with no authority or an empty host, or whose authority
 (`URL.authority`) holds a character outside RFC 3986 §3.2's authority characters (ASCII letters, digits,
-`-._~%!$&'()*+,;=:[]@`) or more than one `@`, has no origin and no set trusts it, as a trust root included:
+`-._~%!$&'()*+,;=:[]@`), more than one `@` or a port that is not all digits, has no origin:
 `java.net.URL` and a transport's parser split such an authority differently, so the host the check would read is not
-the one the transport connects to (M15). `URL` reads an empty host for an authority with two `@` on every JDK
-measured, so the empty-host test decides that case and no `@` count is written, and the scan refuses every non-ASCII
-authority, so the fold below meets only ASCII (M15). Two spellings of one
-server are therefore distinct origins, so a mismatch can only strip a credential, never trust a host. Deciding inputs:
+the one the transport connects to (M15). Such a URL is trusted only where its scheme matches the trust root's (folding
+ASCII letters) and its authority is identical to the trust root's, character for character: one authority reaches one
+server under any one deterministic parser, which is the JDK `HttpClient`'s own redirect rule (in 21.0.13,
+`HttpRequestImpl.newInstanceForRedirection` keeps headers when the schemes match ignoring case and the raw authorities
+are equal), so a call to `https://bücher.example` keeps its secrets on a hop to that same authority. A `trustOrigin`
+entry's authority passes the scan, so for an entry identity adds nothing. `URL` reads an empty host for an authority
+with two `@` from JDK 8u121 on, but JDK 8 before 8u121 reads the host after the first `@` and
+`URL(protocol, host, port, file)` keeps an `@` in the host before JDK 20, so the `@` is counted as well as the empty
+host tested (#592), and the scan refuses every non-ASCII authority, so the fold below meets only ASCII (M15). Two
+differing spellings of one server are therefore distinct origins, so a mismatch can only strip a credential, never trust
+a host. Deciding inputs:
 trusted `https://ibm.example`, a hop to `https://ıbm.example` (U+0131) → untrusted. Folding with
 `equals(ignoreCase = true)`, as `CrossOriginRedirectMarker` does at `a204323`, judges that hop same-origin, and OkHttp
 sends it to `xn--bm-gpa.example`, another registered domain (M13); IDNA conversion through `java.net.IDN` maps `straße`
@@ -1185,11 +1192,12 @@ to `strasse` where OkHttp connects to `xn--strae-oqa` (M13). A page from `https:
 `evil.example`; judged by `URL.host` alone the page is same-origin, Auth stamps it and OkHttp delivers the key to
 `evil.example` (M15).
 A call's trusted set = {origin of its trust root} ∪ the `trustOrigin(…)` entries; the trust root is the request passed
-to `send()`/`sendAsync()`, except under SD-44, SD-45 and SD-52. The check allocates nothing: it scans `URL.authority`
-(a field `URL` keeps) for the characters above, then compares `URL.protocol` and `URL.host` character by character with
-that ASCII-only fold, and the effective ports as `int`s, against the trust root's `URL` and then each entry `build()`
-parsed, building no origin string and no per-call set (origin strings built per check were among the per-call objects
-that put the engine as first described over budget, M14, §6.2.3). Every judgement of an origin calls this one
+to `send()`/`sendAsync()`, except under SD-44, SD-45 and SD-52. The check allocates nothing: it compares
+`URL.authority` (a field `URL` keeps) with the trust root's character by character, scans it for the characters above,
+then compares `URL.protocol` and `URL.host` character by character with that ASCII-only fold, and the effective ports
+as `int`s, against the trust root's `URL` and then each entry `build()` parsed, building no origin string and no
+per-call set (origin strings built per check were among the per-call objects that put the engine as first described
+over budget, M14, §6.2.3). Every judgement of an origin calls this one
 function: the secret check, Auth's trust checks (SD-43, and SD-56's for a replay), Redirect's cross-origin flag
 (SD-59, REDIR-8), SD-18's fast-path condition, SD-44's paginator and SD-52's side-call check; no second origin
 comparison exists (REDIR-15's downgrade check reads only the two schemes, and the transports' non-proxy-host match
@@ -1197,7 +1205,9 @@ decides routing, not trust). `trustOrigin(origin: String)` accepts an absolute
 `http` or `https` URL whose host is non-empty and holds no `*` and whose authority passes that scan, and keeps only its
 origin; anything else throws `IllegalArgumentException` (no wildcards). No handler can add to the set. *Rejected:*
 `equals(ignoreCase = true)` and IDNA conversion (each, were the scan ever relaxed to admit a non-ASCII host, trusts a
-host the transport resolves elsewhere, M13);
+host the transport resolves elsewhere, M13); trusting no URL that fails the scan, a trust root's own authority included
+(no peer client refuses a non-ASCII authority by policy, and it stripped a call's secrets from every hop to its own
+non-ASCII host);
 trailing-dot folding (a spelling the transport sends as written); `URL.host` without the authority scan (M15);
 `URL.toURI()` per check, which rejects the same spellings but allocates a `URI` per send (§6.2.3); OkHttp's `HttpUrl` as
 the parser (core does not depend on OkHttp, and a third-party transport's parser is unknown; across M15's 65 hostile
@@ -1264,7 +1274,8 @@ AUTH-28/29.
 **SD-44 — Paginators carry the first page's origin.** `Paginator` and `AsyncPaginator` send every page with an internal
 `RequestOptions` trust anchor set to the initial request's origin, so a cross-origin `rel="next"` page is untrusted:
 Auth skips it and the secret check strips every registered secret; its non-secret headers are kept (PAGE-23 amended).
-The paginator itself also builds a page whose origin (SD-40) differs from the initial request's, or that has none,
+The paginator itself also builds a page whose origin (SD-40) differs from the initial request's, or that has none and
+an authority other than the initial request's,
 without the `SecretCheck.BUILT_IN_HEADERS` headers and without userinfo (SD-41's reading of it), whatever the
 `Sender`: a `Sender` that is not an `HttpPipeline` (a lambda, a test double) runs no secret check, so the anchor alone
 would leave #268 open there. A `next`
@@ -3016,7 +3027,9 @@ lookalikes and M15's among them, against OkHttp's and `java.net.URI`'s readings)
 case of scheme and host and an explicit default port, trusted (`IBM.EXAMPLE`, `:443`); another port; a `[::1]`
 literal; userinfo; `ıbm` against `ibm`, untrusted; a malformed URL and `https:evil.example/p` (no authority, also as a
 trust root), untrusted; `https://a@b@evil.example/` against the trust root `https://a@b@ibm.example/` (empty hosts,
-which OkHttp reads as `evil.example` and `ibm.example`), untrusted; `trustOrigin` with a path, a query, a
+which OkHttp reads as `evil.example` and `ibm.example`), untrusted; `https://bücher.example/` and
+`https://a@b@ibm.example/` each against itself as trust root, trusted, and `https://bücher.example:443/` and
+`http://bücher.example/` against `https://bücher.example/`, untrusted; `trustOrigin` with a path, a query, a
 non-`http(s)` scheme, a relative URL, a `*` host and a `\` authority, each rejected or reduced as SD-40 says);
 `SecretCheckTest` (SD-41's deciding input; every value of a repeated secret header; a header name in another case;
 userinfo, with one `@` and with two, removed whole; an authenticator re-aiming the URL is judged at its output's
@@ -3878,8 +3891,8 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | `cancel(false)` | did not interrupt | aborts the call, interrupting blocking code |
 | `sendAsync` without an executor | — | throws `IllegalStateException` |
 | Secrets on untrusted origins | only `Authorization`, `Cookie`, `Proxy-Authorization` stripped cross-origin | every registered secret header and query parameter, and userinfo, stripped |
-| Origin of a host spelled with non-ASCII letters (`ıbm.example`, `bücher.example`) | same origin as its ASCII lookalike (`equals(ignoreCase = true)`); a call sent to it is stamped by Auth | no origin, as for any character outside RFC 3986's (SD-40): untrusted even as the call's own trust root, so Auth skips it and its secrets are stripped; its A-label (`xn--bcher-kva.example`, the host OkHttp connects to) is trusted |
-| A URL whose authority holds a character outside RFC 3986's (`https://evil.example\@api.example/`, which `URL` reads as host `api.example` on JDK 8, 11 and 17) | judged by `URL.host`; OkHttp connects to `evil.example` | no origin: untrusted, credentials stripped (SD-40); userinfo, with two `@` too, removed whole (SD-41), so the request reaches `api.example`; as a redirect or next-page link, the `\` one is unresolvable (`URI` refuses it: the 3xx returned, the walk ended, SD-59), and for a two-`@` one Redirect removes the userinfo first (REDIR-12) so its hop reaches `api.example` as its own, trusted URL, whereas the paginator judges its origin first (SD-44), sees no origin, drops `Authorization`, `Proxy-Authorization`, `Cookie` and the userinfo, and sends `api.example`'s URL (trusted for Auth and other registered secrets) |
+| Origin of a host spelled with non-ASCII letters (`ıbm.example`, `bücher.example`) | same origin as its ASCII lookalike (`equals(ignoreCase = true)`); a call sent to it is stamped by Auth | no origin, as for any character outside RFC 3986's (SD-40): trusted only on its trust root's own authority, so a call to `https://bücher.example` is stamped there and its secrets are stripped on a hop to `ibm.example`'s lookalike or to any other spelling, `bücher.example:443` and its A-label included; a call whose trust root is its A-label (`xn--bcher-kva.example`, the host OkHttp connects to) trusts that origin as any other |
+| A URL whose authority holds a character outside RFC 3986's (`https://evil.example\@api.example/`, which `URL` reads as host `api.example` on JDK 8, 11 and 17) | judged by `URL.host`; OkHttp connects to `evil.example` | no origin: untrusted unless its authority is the trust root's own, credentials stripped (SD-40); userinfo, with two `@` too, removed whole (SD-41), so the request reaches `api.example`; as a redirect or next-page link, the `\` one is unresolvable (`URI` refuses it: the 3xx returned, the walk ended, SD-59), and for a two-`@` one Redirect removes the userinfo first (REDIR-12) so its hop reaches `api.example` as its own, trusted URL, whereas the paginator judges its origin first (SD-44), sees no origin, drops `Authorization`, `Proxy-Authorization`, `Cookie` and the userinfo, and sends `api.example`'s URL (trusted for Auth and other registered secrets) |
 | `trustOrigin` hosts on redirect | `Cookie` and `Proxy-Authorization` stripped cross-origin | kept (SD-46), so a caller-set `Proxy-Authorization` reaches such a host through OkHttp on a route without an HTTP proxy (SD-31) |
 | Paginator next page on another origin | the template's headers copied, Auth stamps it (#268) | `Authorization`, `Proxy-Authorization`, `Cookie` and userinfo dropped by the paginator; Auth skips it (SD-44) |
 | `Logging.LEVEL` set by an interceptor's chain attribute | — | lowers the level only (SD-64) |
@@ -4294,7 +4307,8 @@ scheduled detectors run ≥ 10 times.
 | Paginator drops the built-in secret headers itself | rely on the anchor alone | §10.5 paginator-over-a-lambda-`Sender` row |
 | The paginator strips userinfo and judges origins through SD-40's and SD-41's functions | read the next page's userinfo from `URL.userInfo`; separately, compare its origin by `URL.host` | §10.5 paginator-over-a-lambda-`Sender` row: the two-`@` link's password reaches B (first plant); the `é@` link's request carries `Authorization` (second) |
 | Lookalike hosts have no origin (SD-40) | drop the authority scan and fold hosts with `equals(ignoreCase = true)`; separately, drop it and fold through `IDN.toASCII` (with the scan kept, either fold is an equivalent mutant: the scan refuses every non-ASCII authority first, so the fold meets only ASCII, M15) | `UrlCorpusTest` (a): the U+0130 and U+0131 rows and §10.5's lookalike row (first plant), the `ß` row (second) |
-| No origin for an authority outside RFC 3986 | compare `URL.host` without the authority scan; separately, drop the empty-host clause, the only one deciding an authority with two `@`, since no `@` count is written (`URL` reads an empty host for it on every JDK measured, M15) | `UrlCorpusTest` (a): the `\` rows on the JDK 8 `test` task (none in `testOnJdk21`, whose `URL` refuses them); §10.5's `https://B\@A/` target on the ATTEMPT-hook path (the key reaches B; Redirect and the paginator refuse it first, SD-59) (first plant); `OriginTest`'s two-`@` trust-root row, judged trusted (second; no corpus row has a trust root with an empty host) |
+| No origin for an authority outside RFC 3986 | compare `URL.host` without the authority scan; separately, drop both the empty-host clause and the `@` count (`URL` reads an empty host for two `@` from JDK 8u121 on, M15, so on the JDKs CI runs either clause alone decides a parsed one, #592) | `UrlCorpusTest` (a): the `\` rows on the JDK 8 `test` task (none in `testOnJdk21`, whose `URL` refuses them); §10.5's `https://B\@A/` target on the ATTEMPT-hook path (the key reaches B; Redirect and the paginator refuse it first, SD-59) (first plant); `OriginTest`'s two-`@` trust-root row, judged trusted (second; no corpus row has a trust root with an empty host) |
+| A trust root's own authority is trusted whatever it holds (SD-40) | drop the identity comparison; separately, compare identical authorities without the scheme | `OriginTest`'s `https://bücher.example/` row against itself, judged untrusted (first plant); its `http://bücher.example/` row, judged trusted (second) |
 | Userinfo is the authority up to its last `@` | read it from `URL.userInfo`, in SD-41's function; separately, in `UrlRedactor` | `SecretCheckTest` two-`@` row and `UrlCorpusTest` (b) two-`@` rows (first plant); `UrlCorpusTest` (c) two-`@` rows (second) |
 | `UrlRedactor` returns OBS-15's sentinel for an `http(s)` URL with no authority, and only for one | rebuild it from `URL`'s parts, its path verbatim; separately, return the sentinel for an empty `URL.host` | `UrlCorpusTest` (c) no-authority rows and §10.3's no-authority URL row, the JDK transport's message (first plant); `UrlCorpusTest` (d) two-`@` rows (second) |
 | `redactUrlValue` reads a scheme-relative value as the `https` URL it denotes (OBS-16) | mask only an absolute value's userinfo; separately, mask a scheme-relative value's authority as written | `UrlCorpusTest` (c) scheme-relative rows (first plant); its `///u:…` rows (second) |
