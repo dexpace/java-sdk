@@ -8,19 +8,24 @@
 package org.dexpace.sdk.transport.okhttp
 
 import okhttp3.Authenticator
-import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Credentials
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okio.AsyncTimeout
 import org.dexpace.sdk.core.client.AsyncHttpClient
+import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpClient
+import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
+import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
+import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
@@ -28,42 +33,40 @@ import org.dexpace.sdk.transport.okhttp.internal.TunnelGatedProxyAuthenticator
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
+import java.net.URL
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import okhttp3.Call as OkCall
 import okhttp3.Response as OkResponse
 import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
- * OkHttp 5.x implementation of [HttpClient] and [AsyncHttpClient].
+ * OkHttp 5.x implementation of [HttpTransport] (plus legacy [HttpClient] and [AsyncHttpClient]
+ * during the redesign migration).
  *
- * Synchronous calls dispatch on the caller's thread (`Call.execute`). Asynchronous calls
- * use OkHttp's `Call.enqueue` and complete the returned [CompletableFuture] from OkHttp's
- * dispatcher pool. Cancellation of that future propagates to the underlying `Call` via
- * `Call.cancel`.
+ * Implements blocking [execute] only; [HttpTransport.executeAsync] stays `null` because OkHttp's
+ * dispatcher imposes a per-host concurrency cap and spins up a second thread per call. For each
+ * attempt, [execute] checks [TransportFailures.checkBeforeSend], registers `okCall.cancel()` on
+ * [Call.onAbort], and arms a per-attempt [AsyncTimeout] watchdog when [Call.remaining] is
+ * non-null that exits as soon as response headers arrive so body reads keep OkHttp's own read
+ * timeout.
+ *
+ * **Interrupt behaviour.** Over HTTP/1.1, OkHttp's blocking socket reads ignore `Thread.interrupt()`
+ * once connected, so a synchronous caller's interrupt aborts the exchange when `execute()` returns
+ * (where the pipeline's check closes the response) or when a timeout or cross-thread `onAbort`
+ * cancels the call. OkHttp 5's fast-fallback connect waits interruptibly and can throw a raw
+ * [InterruptedException] with the interrupt flag cleared; this transport catches it and throws
+ * [TransportFailures.interrupted], restoring the flag.
  *
  * Construction:
- * - [create] — BYO factory: hand the transport a fully-configured [OkHttpClient]
- *   (interceptors, dispatcher, SSL, connection pool, etc. are the caller's concern). The
- *   SDK does not clone or rebuild the supplied client, so its `proxyAuthenticator` is the
- *   caller's too ([create] says which 407s OkHttp hands it). The transport's [close] is a
- *   no-op in this case — the caller owns the client's lifecycle.
- * - [builder] — SDK-managed config: only the knobs the SDK pipeline cares about
- *   (timeouts, proxy, followRedirects). Internally constructs an [OkHttpClient]. When the
- *   transport is built this way it owns the underlying client, so [close] shuts down its
- *   dispatcher executor, evicts its connection pool, and closes its cache (if any).
+ * - [create] — BYO factory: wrap a caller-supplied [OkHttpClient]. [close] is a no-op because the
+ *   caller owns the client's lifecycle.
+ * - [builder] — SDK-managed config: constructs and owns an [OkHttpClient], which [close] shuts
+ *   down and evicts.
  *
- * Either way, a `Proxy-Authorization` header set on a request reaches OkHttp unaltered; [create]
- * says where OkHttp sends it.
- *
- * The default for `followRedirects` is `false` because the SDK pipeline already has
- * `DefaultRedirectStep`; letting OkHttp follow redirects underneath would double-handle
- * them. For the same reason an SDK-managed client disables OkHttp's
- * `retryOnConnectionFailure`, leaving the SDK pipeline as the single retry authority.
- *
- * Both transports are immutable after construction. The underlying [OkHttpClient] is
- * documented thread-safe.
+ * Both transports are immutable after construction and thread-safe.
  */
 public class OkHttpTransport private constructor(
     private val client: OkHttpClient,
@@ -74,7 +77,7 @@ public class OkHttpTransport private constructor(
      */
     private val owned: Boolean,
     droppedHeaderLogging: DroppedHeaderLogging,
-) : HttpClient, AsyncHttpClient {
+) : HttpTransport, HttpClient, AsyncHttpClient {
     private val requestAdapter: RequestAdapter = RequestAdapter(log, droppedHeaderLogging)
     private val responseAdapter: ResponseAdapter = ResponseAdapter(log)
 
@@ -85,24 +88,61 @@ public class OkHttpTransport private constructor(
     private val closed: AtomicBoolean = AtomicBoolean(false)
 
     /**
-     * Synchronously executes [request] on the caller's thread. Delegates to the per-call overload
-     * with [RequestOptions.EMPTY], so the configured client timeouts apply unchanged.
+     * Synchronously executes [request] outside a pipeline using [Call.NONE].
      */
     @Throws(IOException::class)
-    override fun execute(request: Request): Response = execute(request, RequestOptions.EMPTY)
+    override fun execute(request: Request): Response = execute(request, Call.NONE)
 
     /**
-     * Synchronously executes [request] with per-call [options] on the caller's thread. When
-     * [RequestOptions.timeout] is non-null it is applied as OkHttp's per-call timeout (connect +
-     * write + read + handshake) for this call only, overriding the client's configured
-     * `callTimeout`; a null timeout leaves the client default in force.
-     *
-     * OkHttp surfaces both a genuine thread interrupt and a plain timeout as an
-     * `InterruptedIOException` (a `SocketTimeoutException` is one; the call-timeout path throws
-     * `InterruptedIOException("timeout")`). The two are told apart by the caller thread's interrupt
-     * flag: a genuine interrupt (flag set) re-asserts the flag and rethrows the
-     * `InterruptedIOException` as a terminal cancellation, whereas a timeout (flag clear) surfaces
-     * as a retryable [NetworkException] and does NOT set the interrupt flag.
+     * Executes a single HTTP exchange for [request] under [call], bounding time-to-headers by
+     * [Call.remaining] via an [AsyncTimeout] that exits as soon as headers arrive so body reads
+     * keep OkHttp's read timeout (SD-30).
+     */
+    @Throws(IOException::class)
+    override fun execute(
+        request: Request,
+        call: Call,
+    ): Response {
+        TransportFailures.checkBeforeSend(call)
+        val okRequest = requestAdapter.adapt(request)
+        val okCall = client.newCall(okRequest)
+        val abortHook = Runnable { okCall.cancel() }
+        call.onAbort(abortHook)
+        val watchdog = armHeaderWatchdog(okCall, call)
+        var exited = false
+        var timedOut = false
+        val okResponse =
+            try {
+                okCall.execute()
+            } catch (e: IOException) {
+                exited = true
+                timedOut = exitWatchdog(watchdog)
+                throw classifyWithWatchdog(e, call, timedOut)
+            } catch (e: InterruptedException) {
+                // OkHttp 5's fast-fallback connect throws a raw InterruptedException with the flag
+                // cleared when interrupted before/during connect (#564).
+                exited = true
+                exitWatchdog(watchdog)
+                throw TransportFailures.interrupted(e, call)
+            } finally {
+                if (!exited) {
+                    timedOut = exitWatchdog(watchdog)
+                }
+            }
+        ensureNotTimedOutAfterHeaders(okResponse, timedOut, call)
+        val adapted = responseAdapter.adapt(request, okResponse)
+        return ResponseAssembly.attachAbortHook(adapted, call, abortHook)
+    }
+
+    /**
+     * Returns `true` when OkHttp can parse and address [url] without rejecting it before dispatch
+     * (TRANSPORT-38).
+     */
+    override fun canSend(url: URL): Boolean = url.toExternalForm().toHttpUrlOrNull() != null
+
+    /**
+     * Legacy [HttpClient] overload accepting per-call [RequestOptions]; kept until S9 retires
+     * `HttpClient`.
      */
     @Throws(IOException::class)
     override fun execute(
@@ -110,43 +150,64 @@ public class OkHttpTransport private constructor(
         options: RequestOptions,
     ): Response {
         val okRequest = requestAdapter.adapt(request)
-        val call = client.newCall(okRequest)
-        applyCallTimeout(call, options)
+        val okCall = client.newCall(okRequest)
+        applyCallTimeout(okCall, options)
         val okResponse =
             try {
-                call.execute()
+                okCall.execute()
             } catch (e: IOException) {
-                throw classifyExecuteFailure(e)
+                throw TransportFailures.classify(e, Call.NONE)
+            } catch (e: InterruptedException) {
+                throw TransportFailures.interrupted(e, Call.NONE)
             }
-        // ResponseAdapter.adapt acquires the body source and constructs the SDK Response; if any
-        // step throws (e.g. `Io.provider` not installed, an unparseable Content-Type) it closes
-        // `okResponse` — and its live socket — before propagating, so no extra guard is needed here.
         return responseAdapter.adapt(request, okResponse)
     }
 
-    /**
-     * Maps a synchronous [execute] transport failure to the exception the caller should observe.
-     *
-     * OkHttp collapses a genuine thread interrupt and a plain timeout into the same exception type:
-     * [SocketTimeoutException] extends [InterruptedIOException], and the call-timeout path throws
-     * `InterruptedIOException("timeout")`. Message matching is fragile, so the two are told apart by
-     * the caller thread's interrupt flag — a real interrupt leaves it set, whereas a timeout (a
-     * per-call/read/connect deadline, or the call-timeout watchdog cancelling the call) does not, and
-     * a [SocketTimeoutException] is unambiguously a timeout.
-     *
-     * A genuine interrupt re-asserts the flag and is surfaced as the terminal [InterruptedIOException]
-     * (the retry classifier treats it as cancellation). Everything else — a timeout, or a non-interrupt
-     * transport failure (connection refused, DNS failure, peer reset, TLS handshake failure) — produced
-     * no response and is surfaced as the retryable [NetworkException] (itself an [IOException], so
-     * existing `catch (IOException)` sites keep matching) without leaving a spurious interrupt flag,
-     * matching how the JDK transport wraps its `HttpTimeoutException`.
-     */
-    private fun classifyExecuteFailure(e: IOException): IOException {
-        if (e is InterruptedIOException && e !is SocketTimeoutException && Thread.currentThread().isInterrupted) {
-            Thread.currentThread().interrupt()
-            return e
+    private fun armHeaderWatchdog(
+        okCall: OkCall,
+        call: Call,
+    ): HeaderTimeout? {
+        val remaining = call.remaining() ?: return null
+        val watchdog = HeaderTimeout(okCall)
+        watchdog.timeout(toWatchdogTimeoutMillis(remaining), TimeUnit.MILLISECONDS)
+        watchdog.enter()
+        return watchdog
+    }
+
+    private fun exitWatchdog(watchdog: HeaderTimeout?): Boolean {
+        if (watchdog == null) {
+            return false
         }
-        return NetworkException(e.message, e)
+        val exitedTimedOut = watchdog.exit()
+        return exitedTimedOut || watchdog.fired
+    }
+
+    private fun classifyWithWatchdog(
+        error: IOException,
+        call: Call,
+        timedOut: Boolean,
+    ): IOException {
+        val effective =
+            if (timedOut && error !is SocketTimeoutException) {
+                SocketTimeoutException("Attempt deadline exceeded").apply { initCause(error) }
+            } else {
+                error
+            }
+        return TransportFailures.classify(effective, call)
+    }
+
+    /** Per-attempt Okio watchdog that cancels [okCall] if response headers do not arrive in time. */
+    private class HeaderTimeout(
+        private val okCall: OkCall,
+    ) : AsyncTimeout() {
+        @Volatile
+        var fired: Boolean = false
+            private set
+
+        override fun timedOut() {
+            fired = true
+            okCall.cancel()
+        }
     }
 
     /**
@@ -196,7 +257,7 @@ public class OkHttpTransport private constructor(
         call.enqueue(
             object : Callback {
                 override fun onResponse(
-                    call: Call,
+                    call: OkCall,
                     response: OkResponse,
                 ) {
                     val adapted =
@@ -217,29 +278,9 @@ public class OkHttpTransport private constructor(
                 }
 
                 override fun onFailure(
-                    call: Call,
+                    call: OkCall,
                     e: IOException,
                 ) {
-                    // A cancellation that originates INSIDE OkHttp — dispatcher().cancelAll(), or an
-                    // interceptor/EventListener calling call.cancel() — surfaces here as a bare
-                    // IOException("Canceled") while the SDK future is still live. Wrapping that as a
-                    // retryable NetworkException would have DefaultAsyncRetryStep re-send a
-                    // deliberately cancelled request, so complete with a non-retryable cancellation
-                    // instead: an InterruptedIOException (an IOException subtype, so catch(IOException)
-                    // sites keep matching) that the retry step's interrupt carve-out treats as
-                    // cancellation rather than a retryable failure. It is NOT wrapped as a
-                    // NetworkException.
-                    //
-                    // The `!is InterruptedIOException` guard separates that genuine cancellation from a
-                    // call-timeout: OkHttp's call-timeout watchdog ALSO cancels the call (so
-                    // isCanceled() is true), but it wraps the failure via timeoutExit() into
-                    // `InterruptedIOException("timeout")`, whereas an external cancel surfaces as a plain
-                    // IOException. A timeout produced no response and must stay a retryable
-                    // NetworkException — matching the sync path and the JDK transport — so it falls to
-                    // the else branch along with every other no-response failure (connection/DNS/TLS
-                    // error). Consumer-driven future cancellation is handled separately by call.cancel()
-                    // below, after the future is already cancelled, so that exception is discarded in
-                    // the race rather than observed.
                     if (call.isCanceled() && e !is InterruptedIOException) {
                         val cancelled = InterruptedIOException(e.message ?: "Canceled")
                         cancelled.initCause(e)
@@ -268,22 +309,12 @@ public class OkHttpTransport private constructor(
 
     /**
      * Applies [RequestOptions.timeout], when present, as the per-[call] timeout for this exchange.
-     * `Call.timeout()` is OkHttp's per-call handle (an okio `Timeout`); setting it before dispatch
-     * overrides the client's configured `callTimeout` for this call only and leaves the client
-     * untouched, so a slow endpoint can widen (or a sensitive one tighten) its budget without a
-     * second client. A null timeout is a no-op, keeping the client default in force.
      */
     private fun applyCallTimeout(
-        call: Call,
+        call: OkCall,
         options: RequestOptions,
     ) {
         options.timeout?.let {
-            // okio's Timeout treats 0 as "no timeout", so a positive sub-millisecond Duration would
-            // truncate to 0ms via toMillis() and silently DISABLE the per-call timeout (also
-            // overriding any client-configured callTimeout with infinity). Clamp to at least 1ms so
-            // a sub-ms budget still yields a finite deadline. Zero/negative Durations are rejected
-            // upstream at RequestOptions construction, so only the sub-ms-positive case needs
-            // clamping here.
             call.timeout().timeout(maxOf(1L, it.toMillis()), TimeUnit.MILLISECONDS)
         }
     }
@@ -406,6 +437,50 @@ public class OkHttpTransport private constructor(
         /** Returns a fresh [Builder] for SDK-managed [OkHttpClient] construction. */
         @JvmStatic
         public fun builder(): Builder = Builder()
+
+        private const val NANOS_PER_MILLI: Int = 1_000_000
+
+        /**
+         * Rounds [remaining] up to at least 1 ms for Okio's [AsyncTimeout], which treats `0` as
+         * "no timeout" and rejects negative durations (SD-30).
+         */
+        @JvmSynthetic
+        internal fun toWatchdogTimeoutMillis(remaining: Duration): Long {
+            if (remaining.isZero || remaining.isNegative) {
+                return 1L
+            }
+            val millis =
+                try {
+                    remaining.toMillis()
+                } catch (_: ArithmeticException) {
+                    return Long.MAX_VALUE
+                }
+            val extraNanos = remaining.nano % NANOS_PER_MILLI
+            return when {
+                millis == 0L -> 1L
+                extraNanos > 0 && millis < Long.MAX_VALUE -> millis + 1L
+                else -> millis
+            }
+        }
+
+        /**
+         * Closes [response] and fails the attempt when the header watchdog fired after
+         * `okCall.execute()` returned headers but before `watchdog.exit()` ran (SD-30).
+         */
+        @JvmSynthetic
+        internal fun ensureNotTimedOutAfterHeaders(
+            response: AutoCloseable,
+            timedOut: Boolean,
+            call: Call,
+        ) {
+            if (timedOut) {
+                closeQuietly(response)
+                throw TransportFailures.classify(
+                    SocketTimeoutException("Headers timeout elapsed after execute returned"),
+                    call,
+                )
+            }
+        }
     }
 
     /**

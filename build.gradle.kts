@@ -58,6 +58,7 @@ dependencies {
     kover(project(":sdk-transport-okhttp"))
     kover(project(":sdk-transport-jdkhttp"))
     kover(project(":sdk-serde-jackson"))
+    kover(project(":sdk-plugin-testing"))
 }
 
 kover {
@@ -97,6 +98,7 @@ tasks.named("check") {
 //   - `sdk-example`: the runnable end-to-end usage sample (an `application` module, no stable ABI).
 //   - `sdk-benchmarks`: the JMH allocation-gate module (no published artifact or ABI).
 apiValidation {
+    ignoredProjects += "sdk-plugin-testing"
     ignoredProjects += "sdk-shrink-test"
     ignoredProjects += "sdk-example"
     ignoredProjects += "sdk-benchmarks"

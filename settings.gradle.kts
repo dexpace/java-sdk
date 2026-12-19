@@ -32,6 +32,11 @@ include("sdk-transport-okhttp")
 include("sdk-transport-jdkhttp")
 include("sdk-serde-jackson")
 
+// Unpublished conformance kit (HttpTransportContract, PluginHarness, HttpPluginContract).
+// Targets Java 8 so every module's test suite can depend on it; excluded from publication and
+// binary-compatibility snapshots, included in the root Kover aggregate (SD-76, SD-77).
+include("sdk-plugin-testing")
+
 // Test-only, unpublished: runs R8 against a consumer of the SDK to verify the toolkit survives
 // downstream shrinking with its shipped consumer keep-rules. Kept out of the kover aggregate and
 // the binary-compatibility snapshot (see root build.gradle.kts).
