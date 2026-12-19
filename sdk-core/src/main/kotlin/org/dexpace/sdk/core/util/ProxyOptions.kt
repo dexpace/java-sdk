@@ -46,7 +46,7 @@ import java.util.regex.Pattern
  * transport's `create(...)` entry point; the SDK uses such a client as-is and does not override
  * its proxy authentication. Each client also asks that authenticator about challenges that are
  * not the proxy's (OkHttp about a `407` the origin returns inside a tunnel, `java.net.http` about
- * every `401`), so it should decline those: the KDoc of each transport's `create` shows how.
+ * an origin's `401`), so it should decline those: the KDoc of each transport's `create` shows how.
  *
  * [challengeHandler] is **currently not honoured by any shipped transport** — it is reserved for
  * a future pluggable proxy-auth mechanism. Setting it has no effect today (the transports ignore

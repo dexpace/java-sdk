@@ -338,7 +338,7 @@ public class JdkHttpTransport private constructor(
          * [NetworkException]; supply a replayable body (see the class documentation).
          *
          * **Proxy authentication stays the caller's.** The client asks its own
-         * [java.net.Authenticator] about every 401 and 407 it receives, so one holding proxy
+         * [java.net.Authenticator] about the 401s and 407s it receives, so one holding proxy
          * credentials should return them only when `getRequestorType()` is `PROXY`, as the one
          * [Builder.proxy] installs does: one that answers a `SERVER` request too sends them to any
          * origin that answers 401, as `Authorization`. With any authenticator, the client also
