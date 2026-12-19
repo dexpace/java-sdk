@@ -69,7 +69,13 @@ internal class SyncDriver(
     /** Starts [Call.runCall] synchronously on this thread, parking only if it suspends. */
     @Throws(IOException::class)
     internal fun runCall(): Response {
-        val outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
+        val scope = call.context.enterSegment()
+        val outcome =
+            try {
+                (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
+            } finally {
+                scope.close()
+            }
         return finishOrPark(outcome)
     }
 
@@ -105,7 +111,16 @@ internal class SyncDriver(
         while (!completed) {
             val task = PENDING_UPDATER.getAndSet(this, null)
             if (task != null) {
-                task.run()
+                if (task is ResumptionTask) {
+                    task.run()
+                } else {
+                    val scope = call.context.enterSegment()
+                    try {
+                        task.run()
+                    } finally {
+                        scope.close()
+                    }
+                }
             } else if (!completed) {
                 parkOrYieldOnce()
             }

@@ -550,13 +550,27 @@ private class StageLeaf<T>(
     override fun unwindRejected(cause: Throwable) {
         started = true
         call.phase = restorePhase
-        val err = InterruptedIOException("Executor rejected resumption").apply { initCause(cause) }
-        continuation.resumeWith(Result.failure(err))
+        val scope = call.context.enterSegment()
+        try {
+            val err = InterruptedIOException("Executor rejected resumption").apply { initCause(cause) }
+            continuation.resumeWith(Result.failure(err))
+        } finally {
+            scope.close()
+        }
     }
 
     override fun run() {
         started = true
         call.phase = restorePhase
+        val scope = call.context.enterSegment()
+        try {
+            deliverOutcome()
+        } finally {
+            scope.close()
+        }
+    }
+
+    private fun deliverOutcome() {
         if (hasError) {
             val mapped = Suspensions.mapStageThrowable(call, outcomeError!!, isTransportStage)
             continuation.resumeWith(Result.failure(mapped))
@@ -710,23 +724,29 @@ private class DelayLeaf(
     override fun unwindRejected(cause: Throwable) {
         started = true
         call.phase = restorePhase
-        val err = InterruptedIOException("Executor rejected resumption").apply { initCause(cause) }
-        continuation.resumeWith(Result.failure(err))
+        val scope = call.context.enterSegment()
+        try {
+            val err = InterruptedIOException("Executor rejected resumption").apply { initCause(cause) }
+            continuation.resumeWith(Result.failure(err))
+        } finally {
+            scope.close()
+        }
     }
 
     override fun run() {
         started = true
         call.phase = restorePhase
-        val err = outcomeError
-        if (err != null) {
-            continuation.resumeWith(Result.failure(err))
-            return
+        val scope = call.context.enterSegment()
+        try {
+            val err = outcomeError
+            when {
+                err != null -> continuation.resumeWith(Result.failure(err))
+                call.isAborted() -> continuation.resumeWith(Result.failure(call.abortException()))
+                else -> continuation.resumeWith(Result.success(Unit))
+            }
+        } finally {
+            scope.close()
         }
-        if (call.isAborted()) {
-            continuation.resumeWith(Result.failure(call.abortException()))
-            return
-        }
-        continuation.resumeWith(Result.success(Unit))
     }
 
     private fun clearAndCancelTimer() {

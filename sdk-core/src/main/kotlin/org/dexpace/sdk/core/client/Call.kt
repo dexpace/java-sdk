@@ -13,7 +13,9 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.instrumentation.Span
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -55,6 +57,11 @@ public class Call internal constructor(
     internal val isSideCall: Boolean = false,
     internal val plan: CallPlan? = null,
     internal val initialRequest: Request? = null,
+    /**
+     * Thread-bound context captured at `sendAsync` (and any active call span), restorable on any
+     * thread via [CapturedContext.restore] (SD-47, CALL-11). Empty on blocking `send` and [NONE].
+     */
+    public val context: CapturedContext = CapturedContext.EMPTY,
 ) {
     /** Current redirect hop count (starts at `0` and increments on each followed redirect). */
     @Volatile
@@ -285,6 +292,11 @@ public class Call internal constructor(
     }
 
     // ---- Internal deadline & slot lifecycle helpers -------------------------------------------
+
+    internal fun attachCallSpan(span: Span) {
+        callSpan = span
+        context.attachCallSpan(span)
+    }
 
     internal fun startAttemptDeadline() {
         val attemptTimeout = options.attemptTimeout ?: return
@@ -800,7 +812,6 @@ public class Call internal constructor(
         private val UNBOUNDED_WAIT: Duration = Duration.ofNanos(Long.MAX_VALUE)
         private val ATTEMPT_ABORTED: Any = Any()
         private val CALL_ABORTED: Any = Any()
-        private val logger: ClientLogger = ClientLogger(Call::class.java)
 
         private val FLAGS_UPDATER: AtomicIntegerFieldUpdater<Call> =
             AtomicIntegerFieldUpdater.newUpdater(Call::class.java, "flags")
@@ -833,11 +844,21 @@ public class Call internal constructor(
             } catch (e: VirtualMachineError) {
                 throw e
             } catch (t: Throwable) {
-                logger.atWarning()
-                    .event("http.call.abort_hook_failed")
-                    .cause(t)
-                    .log("Call.onAbort hook threw; continuing with remaining hooks")
+                if (MdcPropagator.isSlf4jAvailable) {
+                    CallAbortLogger.logAbortHookFailure(t)
+                }
             }
         }
+    }
+}
+
+private object CallAbortLogger {
+    private val logger: ClientLogger = ClientLogger(Call::class.java)
+
+    fun logAbortHookFailure(error: Throwable) {
+        logger.atWarning()
+            .event("http.call.abort_hook_failed")
+            .cause(error)
+            .log("Call.onAbort hook threw; continuing with remaining hooks")
     }
 }

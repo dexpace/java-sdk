@@ -14,6 +14,9 @@ import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.instrumentation.CapturedContext
+import org.dexpace.sdk.core.instrumentation.ContextPropagator
+import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.CompletableFuture
@@ -51,8 +54,9 @@ public class HttpPipeline private constructor(
 
     /**
      * Executes [request] asynchronously on [executor] through the suspend engine without holding a
-     * thread across non-blocking transport stages or scheduled waits (SD-26, SD-53, ASYNC-2,
-     * PIPE-42).
+     * thread across non-blocking transport stages or scheduled waits, capturing context once on the
+     * calling thread through every registered [ContextPropagator] (SD-26, SD-47, SD-53, ASYNC-2,
+     * CALL-10, PIPE-42).
      *
      * When a direct executor (`Runnable::run`) is supplied, resumptions run on the thread that
      * completed the stage or ran the scheduled task while still passing through [Executor.execute].
@@ -71,6 +75,7 @@ public class HttpPipeline private constructor(
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
         val merged = plan.mergedDefaults.merge(options)
+        val captured = CapturedContext.capture(plan.propagators, bindCallSpan = plan.hasCallSpan)
         val call =
             Call(
                 id = Call.nextId(),
@@ -80,6 +85,7 @@ public class HttpPipeline private constructor(
                 parent = null,
                 plan = plan,
                 initialRequest = request,
+                context = captured,
             )
         return AsyncDriver.start(call, executor)
     }
@@ -145,6 +151,7 @@ public class HttpPipeline private constructor(
                 parent = parent,
                 plan = plan,
                 initialRequest = request,
+                context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.EMPTY,
             )
         return SyncDriver(call).runCall()
     }
@@ -158,6 +165,7 @@ public class HttpPipeline private constructor(
         private val transport: HttpTransport,
     ) : SdkBuilder<HttpPipeline> {
         private val entries = ArrayList<HandlerEntry>()
+        private val propagators = ArrayList<ContextPropagator>()
         private var defaults: RequestOptions = RequestOptions.EMPTY
         private var executor: Executor? = null
         private var scheduler: ScheduledExecutorService? = null
@@ -171,6 +179,7 @@ public class HttpPipeline private constructor(
 
         internal constructor(snapshot: BuilderSnapshot) : this(snapshot.transport) {
             entries.addAll(snapshot.entries)
+            propagators.addAll(snapshot.propagators)
             defaults = snapshot.defaults
             executor = snapshot.executor
             scheduler = snapshot.scheduler
@@ -265,6 +274,16 @@ public class HttpPipeline private constructor(
             return this
         }
 
+        /**
+         * Registers a [ContextPropagator] whose context is captured once on `sendAsync` and
+         * restored around each engine segment after the built-in MDC propagator and before the
+         * call span (SD-47, CALL-10).
+         */
+        public fun propagate(propagator: ContextPropagator): Builder {
+            propagators.add(propagator)
+            return this
+        }
+
         // ---- Internal slot configuration methods (SD-36, S4 Provisions) -----------------------
 
         @JvmSynthetic
@@ -326,6 +345,7 @@ public class HttpPipeline private constructor(
             }
 
             val stages = buildStageArray(callStage, attemptStage)
+            val compiledPropagators = buildPropagatorArray()
             appendSlotsAndUnmatched(description, unmatched)
 
             val hasHandlers = callStage != null || attemptStage != null
@@ -344,6 +364,7 @@ public class HttpPipeline private constructor(
                     authSlot = authSlot,
                     loggingSlot = loggingSlot,
                     callSpanLifecycle = callSpanLifecycle,
+                    propagators = ArrayList(propagators),
                 )
             val plan =
                 CallPlan(
@@ -356,6 +377,7 @@ public class HttpPipeline private constructor(
                     hasRetrySlot = retrySlot != null,
                     hasCallSpan = hasCallSpan,
                     callSpanLifecycle = callSpanLifecycle,
+                    propagators = compiledPropagators,
                     canUseFastPath = !hasHandlers && !hasSlots && !hasCallSpan && !nonBlockingTransport,
                     describeText = description.toString(),
                     snapshot = snapshot,
@@ -371,6 +393,16 @@ public class HttpPipeline private constructor(
             } catch (_: NoSuchMethodException) {
                 false
             }
+
+        private fun buildPropagatorArray(): Array<ContextPropagator> {
+            val mdc = MdcPropagator.instance
+            if (mdc == null) {
+                return propagators.toTypedArray()
+            }
+            return Array(1 + propagators.size) { index ->
+                if (index == 0) mdc else propagators[index - 1]
+            }
+        }
 
         private fun resolvePosition(
             position: Position,

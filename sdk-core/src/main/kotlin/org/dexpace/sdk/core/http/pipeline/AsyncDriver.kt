@@ -82,20 +82,40 @@ internal class CallFuture(
             return
         }
         call.phase = Call.PHASE_HANDLER
+        var outcome: Any? = null
+        var failure: Throwable? = null
+        val scope = call.context.enterSegment()
         try {
             EventLoopCheck.checkCurrentThread()
-            val outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
-            if (outcome !== COROUTINE_SUSPENDED) {
-                deliverResponse(outcome as Response)
-            }
+            outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
         } catch (t: Throwable) {
-            deliverFailure(t)
+            failure = t
+        } finally {
+            scope.close()
+        }
+        if (failure != null) {
+            deliverFailure(failure)
+        } else if (outcome !== COROUTINE_SUSPENDED) {
+            deliverResponse(outcome as Response)
         }
     }
 
     override fun dispatch(task: Runnable) {
+        val toRun =
+            if (task is ResumptionTask) {
+                task
+            } else {
+                Runnable {
+                    val scope = call.context.enterSegment()
+                    try {
+                        task.run()
+                    } finally {
+                        scope.close()
+                    }
+                }
+            }
         try {
-            executor.execute(task)
+            executor.execute(toRun)
         } catch (re: RejectedExecutionException) {
             unwindOnRejection(task, re)
         } catch (vm: VirtualMachineError) {

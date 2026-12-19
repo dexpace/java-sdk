@@ -276,6 +276,7 @@ public final class org/dexpace/sdk/core/client/Call {
 	public final fun await (Ljava/util/concurrent/Future;)Ljava/lang/Object;
 	public final fun awaitUntil (Lorg/dexpace/sdk/core/client/TimedWait;)V
 	public final fun getAttempt ()I
+	public final fun getContext ()Lorg/dexpace/sdk/core/instrumentation/CapturedContext;
 	public final fun getHop ()I
 	public final fun getId ()J
 	public final fun getOptions ()Lorg/dexpace/sdk/core/http/request/RequestOptions;
@@ -867,6 +868,7 @@ public final class org/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder : org
 	public final fun onResponse (Lorg/dexpace/sdk/core/http/pipeline/Position;Lorg/dexpace/sdk/core/http/pipeline/Order;Lorg/dexpace/sdk/core/http/pipeline/ResponseHook;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun onResponse (Lorg/dexpace/sdk/core/http/pipeline/Position;Lorg/dexpace/sdk/core/http/pipeline/ResponseHook;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public static synthetic fun onResponse$default (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;Lorg/dexpace/sdk/core/http/pipeline/Position;Lorg/dexpace/sdk/core/http/pipeline/Order;Lorg/dexpace/sdk/core/http/pipeline/ResponseHook;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
+	public final fun propagate (Lorg/dexpace/sdk/core/instrumentation/ContextPropagator;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun scheduler (Ljava/util/concurrent/ScheduledExecutorService;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 }
 
@@ -2194,6 +2196,10 @@ public final class org/dexpace/sdk/core/http/sse/TypedSseStream : java/lang/Auto
 	public fun iterator ()Ljava/util/Iterator;
 }
 
+public final class org/dexpace/sdk/core/instrumentation/CapturedContext {
+	public final fun restore ()Lorg/dexpace/sdk/core/instrumentation/ContextScope;
+}
+
 public final class org/dexpace/sdk/core/instrumentation/ClientLogger {
 	public static final field Companion Lorg/dexpace/sdk/core/instrumentation/ClientLogger$Companion;
 	public static final field DEFAULT_MDC_KEYS Ljava/util/Set;
@@ -2214,6 +2220,14 @@ public final class org/dexpace/sdk/core/instrumentation/ClientLogger {
 }
 
 public final class org/dexpace/sdk/core/instrumentation/ClientLogger$Companion {
+}
+
+public abstract interface class org/dexpace/sdk/core/instrumentation/ContextPropagator {
+	public abstract fun capture ()Lorg/dexpace/sdk/core/instrumentation/Restorer;
+}
+
+public abstract interface class org/dexpace/sdk/core/instrumentation/ContextScope : java/lang/AutoCloseable {
+	public abstract fun close ()V
 }
 
 public final class org/dexpace/sdk/core/instrumentation/DroppedHeaderLogging : java/lang/Enum {
@@ -2334,6 +2348,10 @@ public final class org/dexpace/sdk/core/instrumentation/NoopSpan : org/dexpace/s
 public final class org/dexpace/sdk/core/instrumentation/NoopTracer : org/dexpace/sdk/core/instrumentation/Tracer {
 	public static final field INSTANCE Lorg/dexpace/sdk/core/instrumentation/NoopTracer;
 	public fun startSpan (Ljava/lang/String;Ljava/util/Map;)Lorg/dexpace/sdk/core/instrumentation/Span;
+}
+
+public abstract interface class org/dexpace/sdk/core/instrumentation/Restorer {
+	public abstract fun restore ()Lorg/dexpace/sdk/core/instrumentation/ContextScope;
 }
 
 public abstract interface class org/dexpace/sdk/core/instrumentation/Span {

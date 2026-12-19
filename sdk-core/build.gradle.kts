@@ -51,12 +51,13 @@ tasks.test {
     useJUnitPlatform()
     filter {
         excludeTestsMatching("org.dexpace.sdk.core.http.pipeline.CallStateInterleavingTest")
+        excludeTestsMatching("org.dexpace.sdk.core.instrumentation.NoSlf4jPropagationTest")
     }
 }
 
 val testOnJdk21 =
     tasks.register<Test>("testOnJdk21") {
-        description = "Runs engine, wait, and URL corpus suites on JDK 21 with a single virtual-thread carrier."
+        description = "Runs engine, wait, propagation, and URL corpus suites on JDK 21 with a single VT carrier."
         group = "verification"
         testClassesDirs = sourceSets.test.get().output.classesDirs
         classpath = sourceSets.test.get().runtimeClasspath
@@ -76,6 +77,7 @@ val testOnJdk21 =
             includeTestsMatching("org.dexpace.sdk.core.http.pipeline.PoisoningTest")
             includeTestsMatching("org.dexpace.sdk.core.client.WaitsTest")
             includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")
+            includeTestsMatching("org.dexpace.sdk.core.instrumentation.PropagationTest")
         }
     }
 
@@ -96,6 +98,21 @@ val interleavingTest =
         }
     }
 
+val noSlf4jTest =
+    tasks.register<Test>("noSlf4jTest") {
+        description = "Runs context-propagation tests with SLF4J excluded from the runtime classpath (SD-48, ASYNC-11)."
+        group = "verification"
+        useJUnitPlatform()
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath =
+            sourceSets.test.get().runtimeClasspath.filter { file ->
+                !file.name.startsWith("slf4j-")
+            }
+        filter {
+            includeTestsMatching("org.dexpace.sdk.core.instrumentation.NoSlf4jPropagationTest")
+        }
+    }
+
 kover {
     currentProject {
         instrumentation {
@@ -106,5 +123,5 @@ kover {
 }
 
 tasks.named("check") {
-    dependsOn(testOnJdk21, interleavingTest)
+    dependsOn(testOnJdk21, interleavingTest, noSlf4jTest)
 }

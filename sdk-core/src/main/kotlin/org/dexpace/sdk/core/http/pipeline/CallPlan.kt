@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
 
@@ -30,6 +31,7 @@ internal class CallPlan(
     val hasRetrySlot: Boolean,
     val hasCallSpan: Boolean,
     val callSpanLifecycle: CallSpanLifecycle?,
+    val propagators: Array<ContextPropagator>,
     val canUseFastPath: Boolean,
     val describeText: String,
     val snapshot: BuilderSnapshot,
@@ -52,6 +54,7 @@ internal class BuilderSnapshot(
     val authSlot: SlotStage?,
     val loggingSlot: SlotStage?,
     val callSpanLifecycle: CallSpanLifecycle?,
+    val propagators: List<ContextPropagator>,
 )
 
 /** Handler registration entry recorded on [HttpPipeline.Builder]. */

@@ -33,7 +33,7 @@ internal suspend fun Call.runCall(): Response {
     val spanLifecycle = activePlan.callSpanLifecycle
     val span: Span? = spanLifecycle?.start(this, request)
     if (span != null) {
-        callSpan = span
+        attachCallSpan(span)
     }
     val managesAttemptDeadline = !activePlan.hasRetrySlot
     var delivered: Response? = null
