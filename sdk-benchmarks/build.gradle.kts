@@ -5,7 +5,10 @@
  * SPDX-License-Identifier: MIT
  */
 
+import groovy.json.JsonSlurper
 import me.champeau.jmh.JMHTask
+import java.util.Locale
+import java.util.Properties
 
 plugins {
     kotlin("jvm")
@@ -20,6 +23,9 @@ dependencies {
     jmhRuntimeOnly(libs.slf4j.nop)
 }
 
+val gateJdkMajor = 21
+val requiredGateJvmFlags = listOf("-XX:-DoEscapeAnalysis", "-XX:-OptimizeStringConcat")
+
 jmh {
     jmhVersion.set(libs.versions.jmh.get())
     failOnError.set(true)
@@ -30,13 +36,240 @@ jmh {
     warmup.set("200ms")
     iterations.set(2)
     timeOnIteration.set("200ms")
-    jvmArgsAppend.addAll(listOf("-XX:-DoEscapeAnalysis", "-XX:-OptimizeStringConcat"))
+    jvmArgsAppend.addAll(requiredGateJvmFlags)
 }
 
+val gateLauncher =
+    javaToolchains.launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(gateJdkMajor))
+    }
+
 tasks.named<JMHTask>("jmh") {
-    javaLauncher.set(
-        javaToolchains.launcherFor {
-            languageVersion.set(JavaLanguageVersion.of(21))
-        },
+    javaLauncher.set(gateLauncher)
+}
+
+val verifyAllocations =
+    tasks.register("verifyAllocations") {
+        group = "verification"
+        description = "Verifies per-call allocation measurements from JMH against allocation-baseline.properties."
+        dependsOn(tasks.named("jmh"))
+
+        val resultsFile = layout.buildDirectory.file("results/jmh/results.json")
+        val baselineFile = layout.projectDirectory.file("allocation-baseline.properties")
+        val expectedJdkMajor = gateJdkMajor
+        val expectedFlags = requiredGateJvmFlags
+
+        doLast {
+            val jsonFile = resultsFile.get().asFile
+            if (!jsonFile.isFile) {
+                throw GradleException("JMH results file not found: ${jsonFile.absolutePath}")
+            }
+            val propsFile = baselineFile.asFile
+            if (!propsFile.isFile) {
+                throw GradleException("Allocation baseline file not found: ${propsFile.absolutePath}")
+            }
+
+            val props = Properties()
+            propsFile.inputStream().use { props.load(it) }
+
+            val marginBytes =
+                props.getProperty("margin.bytes")?.trim()?.toDoubleOrNull()
+                    ?: throw GradleException("Missing or invalid 'margin.bytes' in ${propsFile.name}")
+
+            val gateRulesByScenario = linkedMapOf<String, List<String>>()
+            val baselinesByScenario = linkedMapOf<String, Double>()
+            for (rawKey in props.stringPropertyNames().sorted()) {
+                if (rawKey.startsWith("scenario.") && rawKey.endsWith(".gate")) {
+                    val id = rawKey.removePrefix("scenario.").removeSuffix(".gate")
+                    val rules =
+                        props.getProperty(rawKey)
+                            .split(',')
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                    if (rules.isEmpty()) {
+                        throw GradleException("Empty gate rule for scenario '$id' in ${propsFile.name}")
+                    }
+                    gateRulesByScenario[id] = rules
+                } else if (rawKey.startsWith("scenario.") && rawKey.endsWith(".baseline")) {
+                    val id = rawKey.removePrefix("scenario.").removeSuffix(".baseline")
+                    baselinesByScenario[id] =
+                        props.getProperty(rawKey).trim().toDoubleOrNull()
+                            ?: throw GradleException("Invalid baseline value for scenario '$id' in ${propsFile.name}")
+                }
+            }
+
+            @Suppress("UNCHECKED_CAST")
+            val rows = JsonSlurper().parse(jsonFile) as List<Map<String, Any?>>
+            val breaches = mutableListOf<String>()
+            val measured = linkedMapOf<String, Double>()
+
+            for (row in rows) {
+                val fullBenchmark =
+                    row["benchmark"] as? String
+                        ?: throw GradleException("Missing 'benchmark' field in JMH results row")
+                val scenarioId = fullBenchmark.substringAfterLast('.')
+
+                val jdkVersion = row["jdkVersion"] as? String ?: ""
+                val actualMajor = jdkVersion.substringBefore('.').toIntOrNull()
+                if (actualMajor != expectedJdkMajor) {
+                    breaches +=
+                        "Scenario '$scenarioId' ran on JDK major $actualMajor (jdkVersion='$jdkVersion'), " +
+                        "expected JDK $expectedJdkMajor"
+                }
+
+                @Suppress("UNCHECKED_CAST")
+                val jvmArgs = (row["jvmArgs"] as? List<Any?>)?.map { it.toString() }.orEmpty()
+                for (flag in expectedFlags) {
+                    if (flag !in jvmArgs) {
+                        breaches += "Scenario '$scenarioId' jvmArgs missing required flag '$flag' (got: $jvmArgs)"
+                    }
+                }
+
+                @Suppress("UNCHECKED_CAST")
+                val secondary = row["secondaryMetrics"] as? Map<String, Any?>
+
+                @Suppress("UNCHECKED_CAST")
+                val allocMetric = secondary?.get("gc.alloc.rate.norm") as? Map<String, Any?>
+                val scoreNumber = allocMetric?.get("score") as? Number
+                if (scoreNumber == null) {
+                    breaches += "Scenario '$scenarioId' missing secondaryMetrics['gc.alloc.rate.norm'].score"
+                } else if (measured.put(scenarioId, scoreNumber.toDouble()) != null) {
+                    breaches += "Duplicate JMH result for scenario '$scenarioId'"
+                }
+            }
+
+            val missingFromResults = gateRulesByScenario.keys - measured.keys
+            val missingFromBaseline = measured.keys - gateRulesByScenario.keys
+            if (missingFromResults.isNotEmpty()) {
+                breaches += "Scenarios in ${propsFile.name} missing from JMH results: ${missingFromResults.sorted()}"
+            }
+            if (missingFromBaseline.isNotEmpty()) {
+                breaches += "Scenarios in JMH results missing from ${propsFile.name}: ${missingFromBaseline.sorted()}"
+            }
+
+            logger.lifecycle("Allocation gate results (JDK $expectedJdkMajor, margin=$marginBytes B/op):")
+            logger.lifecycle(
+                String.format(
+                    Locale.ROOT,
+                    "%-22s %12s %12s %-28s %s",
+                    "Scenario",
+                    "Measured",
+                    "Baseline",
+                    "Gate",
+                    "Status",
+                ),
+            )
+
+            for ((scenarioId, rules) in gateRulesByScenario) {
+                val actual = measured[scenarioId] ?: continue
+                val baseline = baselinesByScenario[scenarioId]
+                val baselineLabel = baseline?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "-"
+                val scenarioBreaches = mutableListOf<String>()
+
+                for (rule in rules) {
+                    when {
+                        rule == "reference" -> Unit
+                        rule == "baseline" -> {
+                            if (baseline == null) {
+                                scenarioBreaches += "missing scenario.$scenarioId.baseline"
+                            } else {
+                                val limit = baseline + marginBytes
+                                if (actual > limit) {
+                                    scenarioBreaches +=
+                                        String.format(
+                                            Locale.ROOT,
+                                            "%.4f B/op > %.2f + %.2f (%.2f B/op)",
+                                            actual,
+                                            baseline,
+                                            marginBytes,
+                                            limit,
+                                        )
+                                }
+                            }
+                        }
+                        rule.startsWith("max:") -> {
+                            val maxVal =
+                                rule.removePrefix("max:").toDoubleOrNull()
+                                    ?: throw GradleException("Invalid max rule '$rule' for scenario '$scenarioId'")
+                            if (actual > maxVal) {
+                                scenarioBreaches +=
+                                    String.format(Locale.ROOT, "%.4f B/op > max %.2f B/op", actual, maxVal)
+                            }
+                        }
+                        rule.startsWith("sameRun:") -> {
+                            val refId = rule.removePrefix("sameRun:")
+                            val refActual = measured[refId]
+                            if (refActual == null) {
+                                scenarioBreaches += "sameRun reference scenario '$refId' missing from results"
+                            } else {
+                                val limit = refActual + 1.0
+                                if (actual > limit) {
+                                    scenarioBreaches +=
+                                        String.format(
+                                            Locale.ROOT,
+                                            "%.4f B/op > %s (%.4f) + 1.0 B/op (%.4f B/op)",
+                                            actual,
+                                            refId,
+                                            refActual,
+                                            limit,
+                                        )
+                                }
+                            }
+                        }
+                        else -> throw GradleException("Unknown gate rule '$rule' for scenario '$scenarioId'")
+                    }
+                }
+
+                val status = if (scenarioBreaches.isEmpty()) "PASS" else "FAIL (${scenarioBreaches.joinToString("; ")})"
+                logger.lifecycle(
+                    String.format(
+                        Locale.ROOT,
+                        "%-22s %12.4f %12s %-28s %s",
+                        scenarioId,
+                        actual,
+                        baselineLabel,
+                        rules.joinToString(","),
+                        status,
+                    ),
+                )
+                for (b in scenarioBreaches) {
+                    breaches += "Scenario '$scenarioId': $b"
+                }
+            }
+
+            if (breaches.isNotEmpty()) {
+                throw GradleException(
+                    "Allocation gate failed with ${breaches.size} violation(s):\n" +
+                        breaches.joinToString(separator = "\n") { "  - $it" },
+                )
+            }
+        }
+    }
+
+tasks.named("check") {
+    dependsOn(verifyAllocations)
+}
+
+// Diagnostic class-histogram attribution task outside `check` (SD-9).
+// Run as: ./gradlew :sdk-benchmarks:allocationHistogram -Pscenario=oneHook
+tasks.register<JavaExec>("allocationHistogram") {
+    group = "verification"
+    description = "Attributes per-call allocations by class using Epsilon GC and GC.class_histogram -all."
+    javaLauncher.set(gateLauncher)
+    classpath = sourceSets["jmh"].runtimeClasspath
+    mainClass.set("org.dexpace.sdk.benchmarks.AllocationHistogramRunner")
+    jvmArgs(
+        requiredGateJvmFlags +
+            listOf(
+                "-XX:+UnlockExperimentalVMOptions",
+                "-XX:+UseEpsilonGC",
+                "-Xmx2g",
+            ),
     )
+    doFirst {
+        val scenario =
+            (findProperty("scenario") as? String)?.takeIf { it.isNotBlank() }
+                ?: throw GradleException("Provide -Pscenario=<id>, e.g. -Pscenario=oneHook")
+        args = listOf(scenario)
+    }
 }

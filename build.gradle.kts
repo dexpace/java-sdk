@@ -77,14 +77,15 @@ kover {
     }
 }
 
-// Make the aggregate coverage floor real: hang the root-aggregate `koverVerify` (the only
-// task carrying the `minBound(80)` rule above) off the root `check` lifecycle task. Because
-// the `base` plugin wires `build` → `check`, a plain `./gradlew build` (or `check`) now runs
-// the aggregate verification and fails when the floor is breached. The per-module `koverVerify`
-// tasks carry no rule and pass trivially, so the floor is enforced exactly once — no
-// double-counting.
+// Make the aggregate coverage floor and per-call allocation gate real: hang both the
+// root-aggregate `koverVerify` (the only task carrying `minBound(80)`) and
+// `:sdk-benchmarks:verifyAllocations` off the root `check` lifecycle task. Because the `base`
+// plugin wires `build` → `check`, a plain `./gradlew build` (or `check`) runs both and fails when
+// either floor is breached. The per-module `koverVerify` tasks carry no rule and pass trivially,
+// so the coverage floor is enforced exactly once — no double-counting.
 tasks.named("check") {
     dependsOn(tasks.named("koverVerify"))
+    dependsOn(":sdk-benchmarks:verifyAllocations")
 }
 
 // Keep the unpublished modules out of the binary-compatibility snapshot. None ships a public
