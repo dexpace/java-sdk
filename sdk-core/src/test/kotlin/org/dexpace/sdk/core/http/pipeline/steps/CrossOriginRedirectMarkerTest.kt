@@ -224,11 +224,11 @@ class CrossOriginRedirectMarkerTest {
         val subDelimiter = URL("https://u!x@api.example/a")
         assertFalse(
             CrossOriginRedirectMarker.isCrossOrigin(subDelimiter, plain),
-            "a sub-delimiter in the userinfo keeps the authority plain",
+            "a sub-delimiter in the userinfo keeps the authority plain: $subDelimiter -> $plain",
         )
         assertFalse(
             CrossOriginRedirectMarker.isCrossOrigin(plain, subDelimiter),
-            "a sub-delimiter in the userinfo keeps the authority plain",
+            "a sub-delimiter in the userinfo keeps the authority plain: $plain -> $subDelimiter",
         )
     }
 
