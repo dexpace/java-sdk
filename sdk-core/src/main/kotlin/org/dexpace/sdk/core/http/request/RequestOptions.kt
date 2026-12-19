@@ -7,72 +7,149 @@
 
 package org.dexpace.sdk.core.http.request
 
+import org.dexpace.sdk.core.auth.SecurityRequirement
+import java.net.URL
 import java.time.Duration
+import java.util.Collections
+import java.util.Objects
 import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
- * Per-request overrides threaded alongside a [Request] through the pipeline and into the transport.
+ * Per-call operational overrides threaded alongside a [Request] through the pipeline and into the
+ * transport.
  *
  * A [Request] models only what goes on the wire (method, URL, headers, body). Operational knobs —
- * how long to wait, how many times to retry, opaque tags for observers — are not part of the wire
- * form, so they live here instead. Threading a `RequestOptions` through
- * `HttpPipeline.send(request, options)` lets a single slow or sensitive endpoint ask for a longer
- * timeout or a smaller retry budget without standing up a whole second transport + pipeline.
+ * whole-call and per-attempt deadlines, retry budget, security requirement, operation name, and
+ * typed plugin attributes — are not part of the wire form, so they live here instead.
  *
- * Every field is nullable / empty by default, and the default carries the semantics
- * "**use the pipeline / transport default**":
- *  - [timeout] `null` → the transport's configured timeout applies unchanged.
- *  - [maxRetries] `null` → the retry step's configured `HttpRetryOptions.maxRetries` applies.
- *  - [tags] empty → no per-call tags. Tags are carried through the call and readable by steps
- *    (via `PipelineNext.options`); the SDK itself attaches no behaviour to them.
+ * Every field is nullable or empty by default and means "**use the pipeline default**":
+ *  - [timeout] — deadline for the whole call until the final response's headers arrive, across
+ *    redirects, retries, and waits. Note: the legacy `org.dexpace.sdk.core.http.pipeline.legacy`
+ *    runtime still applies [timeout] per attempt rather than across the whole call.
+ *  - [attemptTimeout] — deadline for each individual retry attempt until its response headers
+ *    arrive (auth challenge replays stay inside their attempt).
+ *  - [maxRetries] — per-call retry budget (`0` means one attempt with no retries).
+ *  - [security] — per-call [SecurityRequirement] overriding the Auth plugin's default security.
+ *  - [operationName] — advisory operation identifier labeling call spans and call events; never
+ *    alters the wire request.
+ *  - [attribute] — typed per-call attributes keyed by identity-compared [AttributeKey]s.
  *
- * [EMPTY] is the canonical "override nothing" instance and is what `send(request)` threads when no
- * options are supplied, so the no-options path behaves exactly as before.
+ * Options merge per field in order: pipeline defaults, derived pipeline defaults in derivation
+ * order, then per-call options. For each scalar field the last non-null value wins; attributes
+ * merge per key with the last write winning.
+ *
+ * [EMPTY] is the canonical "override nothing" instance.
  *
  * ## Thread-safety
- * Instances are immutable and safe to share across threads. [tags] is a read-only defensive copy
- * taken at [Builder.build] time.
- *
- * @property timeout Per-call timeout override, or `null` to keep the transport default.
- *   **Scope differs by transport.** On the OkHttp transport it maps to OkHttp's call timeout, which
- *   spans the whole exchange including response-body reads. On the JDK (`java.net.http`) transport
- *   it maps to `HttpRequest.Builder.timeout`, which bounds only the wait until the response headers
- *   arrive — reads of the returned body stream are *not* bounded by it, so a stalled body can still
- *   hang; use a read/idle timeout on the underlying client if you need to bound body reads there.
- *   The timeout is also applied **per transport attempt**, not as an overall deadline: under a
- *   retrying pipeline a single `send` may spend up to roughly `timeout × (1 + maxRetries)` plus
- *   backoff before failing. Pair a per-call `timeout` with `maxRetries(0)` when you need a hard
- *   single-attempt bound.
- * @property tags Opaque per-call tags, keyed by string. Read-only; never `null`, may be empty.
- * @property maxRetries Per-call retry-count override, or `null` to keep the retry step's configured
- *   budget. `0` disables retries for this call; a negative value is rejected by the builder.
+ * Instances are immutable and safe to share across threads. All maps are snapshotted at
+ * [Builder.build] time.
  */
+@Suppress("LongParameterList")
 public class RequestOptions private constructor(
+    /** Whole-call timeout until the final response's headers, or `null` to use the pipeline default. */
     public val timeout: Duration?,
-    public val tags: Map<String, Any>,
+    /** Per-attempt timeout until response headers, or `null` to use the pipeline default. */
+    public val attemptTimeout: Duration?,
+    /** Per-call retry budget (`0` disables retries), or `null` to use the pipeline default. */
     public val maxRetries: Int?,
+    /** Per-call security requirement, or `null` to use the Auth plugin's default security. */
+    public val security: SecurityRequirement?,
+    /** Advisory operation identifier for spans and events, or `null` when unnamed. */
+    public val operationName: String?,
+    @get:JvmSynthetic
+    internal val attributes: Map<AttributeKey<*>, Any>,
+    /** Legacy string-keyed opaque tags. Read-only; never `null`, may be empty. */
+    public val tags: Map<String, Any>,
+    @get:JvmSynthetic
+    internal val trustAnchor: URL?,
 ) {
+    /**
+     * Returns the attribute stored under [key], or `null` if absent.
+     *
+     * The stored value is verified against [AttributeKey.type] on read.
+     *
+     * @throws ClassCastException if a value of an incompatible type was stored via a raw key.
+     */
+    public fun <T : Any> attribute(key: AttributeKey<T>): T? {
+        val raw = attributes[key] ?: return null
+        return key.type.cast(raw)
+    }
+
     /** Returns a new [Builder] initialized with this instance's fields. */
     public fun newBuilder(): Builder = Builder(this)
 
-    /** Value equality over [timeout], [tags], and [maxRetries]. */
+    /**
+     * Merges [override] on top of this [RequestOptions] per field. When either side is [EMPTY] the
+     * other is returned directly without allocating.
+     */
+    @JvmSynthetic
+    internal fun merge(override: RequestOptions): RequestOptions {
+        if (override === EMPTY) {
+            return this
+        }
+        if (this === EMPTY) {
+            return override
+        }
+        val mergedAttributes =
+            when {
+                override.attributes.isEmpty() -> this.attributes
+                this.attributes.isEmpty() -> override.attributes
+                else ->
+                    Collections.unmodifiableMap(
+                        LinkedHashMap<AttributeKey<*>, Any>(this.attributes.size + override.attributes.size).apply {
+                            putAll(this@RequestOptions.attributes)
+                            putAll(override.attributes)
+                        },
+                    )
+            }
+        val mergedTags =
+            when {
+                override.tags.isEmpty() -> this.tags
+                this.tags.isEmpty() -> override.tags
+                else ->
+                    Collections.unmodifiableMap(
+                        LinkedHashMap<String, Any>(this.tags.size + override.tags.size).apply {
+                            putAll(this@RequestOptions.tags)
+                            putAll(override.tags)
+                        },
+                    )
+            }
+        return RequestOptions(
+            timeout = override.timeout ?: this.timeout,
+            attemptTimeout = override.attemptTimeout ?: this.attemptTimeout,
+            maxRetries = override.maxRetries ?: this.maxRetries,
+            security = override.security ?: this.security,
+            operationName = override.operationName ?: this.operationName,
+            attributes = mergedAttributes,
+            tags = mergedTags,
+            trustAnchor = override.trustAnchor,
+        )
+    }
+
+    /** Value equality over all public fields, attributes, and tags. */
     override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is RequestOptions) return false
+        if (this === other) {
+            return true
+        }
+        if (other !is RequestOptions) {
+            return false
+        }
         return timeout == other.timeout &&
-            tags == other.tags &&
-            maxRetries == other.maxRetries
+            attemptTimeout == other.attemptTimeout &&
+            maxRetries == other.maxRetries &&
+            security == other.security &&
+            operationName == other.operationName &&
+            attributes == other.attributes &&
+            tags == other.tags
     }
 
     /** Hash consistent with [equals]. */
-    override fun hashCode(): Int {
-        var result = timeout?.hashCode() ?: 0
-        result = HASH_MULTIPLIER * result + tags.hashCode()
-        result = HASH_MULTIPLIER * result + (maxRetries ?: 0)
-        return result
-    }
+    override fun hashCode(): Int =
+        Objects.hash(timeout, attemptTimeout, maxRetries, security, operationName, attributes, tags)
 
-    override fun toString(): String = "RequestOptions(timeout=$timeout, tags=$tags, maxRetries=$maxRetries)"
+    override fun toString(): String =
+        "RequestOptions(timeout=$timeout, attemptTimeout=$attemptTimeout, maxRetries=$maxRetries, " +
+            "security=$security, operationName=$operationName, attributes=$attributes, tags=$tags)"
 
     /**
      * Mutable builder for [RequestOptions]. Implements the generic [SdkBuilder] contract so it can
@@ -80,8 +157,13 @@ public class RequestOptions private constructor(
      */
     public class Builder : SdkBuilder<RequestOptions> {
         private var timeout: Duration? = null
-        private val tags: MutableMap<String, Any> = LinkedHashMap()
+        private var attemptTimeout: Duration? = null
         private var maxRetries: Int? = null
+        private var security: SecurityRequirement? = null
+        private var operationName: String? = null
+        private var attributes: MutableMap<AttributeKey<*>, Any>? = null
+        private val tags: MutableMap<String, Any> = LinkedHashMap()
+        private var trustAnchor: URL? = null
 
         /** Creates a fresh empty builder. */
         public constructor()
@@ -89,30 +171,80 @@ public class RequestOptions private constructor(
         /** Creates a builder initialized with the data from [options]. */
         public constructor(options: RequestOptions) {
             this.timeout = options.timeout
-            this.tags.putAll(options.tags)
+            this.attemptTimeout = options.attemptTimeout
             this.maxRetries = options.maxRetries
+            this.security = options.security
+            this.operationName = options.operationName
+            if (options.attributes.isNotEmpty()) {
+                this.attributes = LinkedHashMap(options.attributes)
+            }
+            this.tags.putAll(options.tags)
+            this.trustAnchor = options.trustAnchor
         }
 
         /**
-         * Sets the per-call timeout override, or clears it when [timeout] is `null` (fall back to
-         * the transport default).
-         *
-         * A non-`null` [timeout] must be strictly positive. Zero and negative durations are rejected
-         * here rather than reaching a transport, where they carry inconsistent meanings — okio's call
-         * timeout treats `0` as "no timeout" (silently unbounding the call), while the JDK request
-         * builder throws on a non-positive duration.
+         * Sets the whole-call timeout override, or clears it when [timeout] is `null`.
          *
          * @throws IllegalArgumentException if [timeout] is zero or negative.
          */
         public fun timeout(timeout: Duration?): Builder =
             apply {
                 require(timeout == null || (!timeout.isZero && !timeout.isNegative)) {
-                    "timeout must be positive (or null to use the transport default), was $timeout"
+                    "timeout must be positive (or null to use the pipeline default), was $timeout"
                 }
                 this.timeout = timeout
             }
 
-        /** Adds or replaces the tag stored under [key]. Insertion order is preserved. */
+        /**
+         * Sets the per-attempt timeout override, or clears it when [attemptTimeout] is `null`.
+         *
+         * @throws IllegalArgumentException if [attemptTimeout] is zero or negative.
+         */
+        public fun attemptTimeout(attemptTimeout: Duration?): Builder =
+            apply {
+                require(attemptTimeout == null || (!attemptTimeout.isZero && !attemptTimeout.isNegative)) {
+                    "attemptTimeout must be positive (or null to use the pipeline default), was $attemptTimeout"
+                }
+                this.attemptTimeout = attemptTimeout
+            }
+
+        /**
+         * Sets the per-call retry-count override, or clears it when [maxRetries] is `null`.
+         * Pass `0` to disable retries for the call.
+         *
+         * @throws IllegalArgumentException if [maxRetries] is negative.
+         */
+        public fun maxRetries(maxRetries: Int?): Builder =
+            apply {
+                require(maxRetries == null || maxRetries >= 0) {
+                    "maxRetries must be non-negative (or null to use the pipeline default), was $maxRetries"
+                }
+                this.maxRetries = maxRetries
+            }
+
+        /** Sets the per-call [SecurityRequirement], or clears it when `null`. */
+        public fun security(security: SecurityRequirement?): Builder =
+            apply {
+                this.security = security
+            }
+
+        /** Sets the advisory operation name for spans and events, or clears it when `null`. */
+        public fun operationName(operationName: String?): Builder =
+            apply {
+                this.operationName = operationName
+            }
+
+        /** Associates [value] with the typed [key]. Replaces any previous value for [key]. */
+        public fun <T : Any> attribute(
+            key: AttributeKey<T>,
+            value: T,
+        ): Builder =
+            apply {
+                val map = attributes ?: LinkedHashMap<AttributeKey<*>, Any>().also { attributes = it }
+                map[key] = value
+            }
+
+        /** Adds or replaces the legacy tag stored under [key]. Insertion order is preserved. */
         public fun tag(
             key: String,
             value: Any,
@@ -121,41 +253,41 @@ public class RequestOptions private constructor(
                 this.tags[key] = value
             }
 
-        /**
-         * Sets the per-call retry-count override, or clears it when [maxRetries] is `null` (fall
-         * back to the retry step's configured budget).
-         *
-         * A non-`null` [maxRetries] must be non-negative: a negative value is rejected here rather
-         * than reaching the retry step, where it would be silently reinterpreted as "use the
-         * configured default" — the opposite of the caller's likely intent to suppress retries.
-         * Pass `0` to disable retries for the call, or `null` to use the transport / pipeline
-         * default.
-         *
-         * @throws IllegalArgumentException if [maxRetries] is negative.
-         */
-        public fun maxRetries(maxRetries: Int?): Builder =
+        @JvmSynthetic
+        internal fun trustAnchor(anchor: URL?): Builder =
             apply {
-                require(maxRetries == null || maxRetries >= 0) {
-                    "maxRetries must be non-negative (or null to use the transport default), was $maxRetries"
-                }
-                this.maxRetries = maxRetries
+                this.trustAnchor = anchor
             }
 
-        /** Builds an immutable [RequestOptions]; [tags] is snapshotted into a read-only copy. */
-        override fun build(): RequestOptions =
-            RequestOptions(timeout, if (tags.isEmpty()) emptyMap() else LinkedHashMap(tags), maxRetries)
+        /** Builds an immutable [RequestOptions] with defensive copies of attributes and tags. */
+        override fun build(): RequestOptions {
+            val attrSnapshot =
+                attributes.let { map ->
+                    if (map.isNullOrEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(map))
+                }
+            val tagSnapshot =
+                if (tags.isEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(tags))
+            return RequestOptions(
+                timeout = timeout,
+                attemptTimeout = attemptTimeout,
+                maxRetries = maxRetries,
+                security = security,
+                operationName = operationName,
+                attributes = attrSnapshot,
+                tags = tagSnapshot,
+                trustAnchor = trustAnchor,
+            )
+        }
     }
 
     public companion object {
-        private const val HASH_MULTIPLIER = 31
-
         /** Java-friendly entry point matching the `RequestOptions.builder()` idiom. */
         @JvmStatic
         public fun builder(): Builder = Builder()
 
         /**
          * The canonical "override nothing" instance. Threaded by `send(request)` when no options
-         * are supplied, so the no-options path keeps the transport / pipeline defaults.
+         * are supplied, so the no-options path keeps the pipeline defaults without allocating.
          */
         @JvmField
         public val EMPTY: RequestOptions = Builder().build()
