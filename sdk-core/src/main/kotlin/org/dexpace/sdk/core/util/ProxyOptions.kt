@@ -44,9 +44,9 @@ import java.util.regex.Pattern
  * authenticate against a Digest-only proxy, supply your own pre-configured client — a
  * `java.net.http.HttpClient` or `OkHttpClient` carrying your own authenticator — through the
  * transport's `create(...)` entry point; the SDK uses such a client as-is and does not override
- * its proxy authentication. OkHttp also asks a client's `proxyAuthenticator` about a `407` the
- * origin returns inside a tunnel, so that authenticator should decline it: the KDoc of
- * `OkHttpTransport.create` shows the check.
+ * its proxy authentication. Each client also asks that authenticator about challenges that are
+ * not the proxy's (OkHttp about a `407` the origin returns inside a tunnel, `java.net.http` about
+ * every `401`), so it should decline those: the KDoc of each transport's `create` shows how.
  *
  * [challengeHandler] is **currently not honoured by any shipped transport** — it is reserved for
  * a future pluggable proxy-auth mechanism. Setting it has no effect today (the transports ignore
