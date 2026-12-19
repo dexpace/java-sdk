@@ -59,7 +59,7 @@ public class DefaultAsyncInstrumentationStep
     constructor(
         private val options: HttpInstrumentationOptions = HttpInstrumentationOptions(),
         private val clock: Clock = Clock.SYSTEM,
-        internal val logger: ClientLogger = ClientLogger(DefaultAsyncInstrumentationStep::class),
+        internal val logger: ClientLogger = ClientLogger(DefaultAsyncInstrumentationStep::class.java),
     ) : AsyncHttpStep {
         override val stage: Stage = Stage.LOGGING
 

@@ -94,7 +94,7 @@ class ResponseTest {
     }
 
     @Test
-    fun `ResponseBuilder copy constructor copies all fields`() {
+    fun `Response Builder copy constructor copies all fields`() {
         val body = simpleBody()
         val source =
             Response.builder()
@@ -106,7 +106,7 @@ class ResponseTest {
                 .body(body)
                 .build()
 
-        val rebuilt = Response.ResponseBuilder(source).build()
+        val rebuilt = Response.Builder(source).build()
 
         assertEquals(source.request, rebuilt.request)
         assertEquals(source.protocol, rebuilt.protocol)

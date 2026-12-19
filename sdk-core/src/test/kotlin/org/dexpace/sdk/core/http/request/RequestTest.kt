@@ -70,7 +70,7 @@ class RequestTest {
     }
 
     @Test
-    fun `RequestBuilder copy constructor copies all fields`() {
+    fun `Request Builder copy constructor copies all fields`() {
         val source =
             Request.builder()
                 .url("https://api.example.test/path")
@@ -79,7 +79,7 @@ class RequestTest {
                 .body(RequestBody.create("body", null))
                 .build()
 
-        val rebuilt = Request.RequestBuilder(source).build()
+        val rebuilt = Request.Builder(source).build()
 
         assertEquals(source.method, rebuilt.method)
         assertEquals(source.url, rebuilt.url)

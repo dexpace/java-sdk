@@ -25,7 +25,7 @@ class ConfigurationTest {
     @Test
     fun `override wins over env and sysprop`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .put("MAX_RETRY_ATTEMPTS", "9")
                 .envSource { "5" }
                 .propsSource { "3" }
@@ -36,7 +36,7 @@ class ConfigurationTest {
     @Test
     fun `env wins over sysprop when env is non-empty`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name -> if (name == "MAX_RETRY_ATTEMPTS") "5" else null }
                 .propsSource { name -> if (name == "max.retry.attempts") "3" else null }
                 .build()
@@ -46,7 +46,7 @@ class ConfigurationTest {
     @Test
     fun `sysprop wins over default when env is absent`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name -> if (name == "max.retry.attempts") "3" else null }
                 .build()
@@ -56,7 +56,7 @@ class ConfigurationTest {
     @Test
     fun `default is returned when no layer matches`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { null }
                 .build()
@@ -66,7 +66,7 @@ class ConfigurationTest {
     @Test
     fun `missing key returns null without default`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { null }
                 .build()
@@ -76,7 +76,7 @@ class ConfigurationTest {
     @Test
     fun `empty env var falls through to sysprop`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { "" } // shell-set-but-empty: present but empty
                 .propsSource { name -> if (name == "max.retry.attempts") "7" else null }
                 .build()
@@ -86,7 +86,7 @@ class ConfigurationTest {
     @Test
     fun `empty env var falls through to default when sysprop also missing`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { "" }
                 .propsSource { null }
                 .build()
@@ -97,20 +97,20 @@ class ConfigurationTest {
 
     @Test
     fun `getInt parses numeric value`() {
-        val cfg = ConfigurationBuilder().put("ATTEMPTS", "42").build()
+        val cfg = Configuration.Builder().put("ATTEMPTS", "42").build()
         assertEquals(42, cfg.getInt("ATTEMPTS", 1))
     }
 
     @Test
     fun `getInt returns default on non-numeric input`() {
-        val cfg = ConfigurationBuilder().put("ATTEMPTS", "not-a-number").build()
+        val cfg = Configuration.Builder().put("ATTEMPTS", "not-a-number").build()
         assertEquals(7, cfg.getInt("ATTEMPTS", 7))
     }
 
     @Test
     fun `getInt returns default when missing`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { null }
                 .build()
@@ -119,7 +119,7 @@ class ConfigurationTest {
 
     @Test
     fun `getInt handles negative numbers`() {
-        val cfg = ConfigurationBuilder().put("N", "-5").build()
+        val cfg = Configuration.Builder().put("N", "-5").build()
         assertEquals(-5, cfg.getInt("N", 0))
     }
 
@@ -127,51 +127,51 @@ class ConfigurationTest {
 
     @Test
     fun `getBoolean accepts true lowercase`() {
-        val cfg = ConfigurationBuilder().put("FLAG", "true").build()
+        val cfg = Configuration.Builder().put("FLAG", "true").build()
         assertTrue(cfg.getBoolean("FLAG", false))
     }
 
     @Test
     fun `getBoolean accepts false lowercase`() {
-        val cfg = ConfigurationBuilder().put("FLAG", "false").build()
+        val cfg = Configuration.Builder().put("FLAG", "false").build()
         assertFalse(cfg.getBoolean("FLAG", true))
     }
 
     @Test
     fun `getBoolean accepts TRUE uppercase`() {
-        val cfg = ConfigurationBuilder().put("FLAG", "TRUE").build()
+        val cfg = Configuration.Builder().put("FLAG", "TRUE").build()
         assertTrue(cfg.getBoolean("FLAG", false))
     }
 
     @Test
     fun `getBoolean accepts mixed case False`() {
-        val cfg = ConfigurationBuilder().put("FLAG", "False").build()
+        val cfg = Configuration.Builder().put("FLAG", "False").build()
         assertFalse(cfg.getBoolean("FLAG", true))
     }
 
     @Test
     fun `getBoolean rejects 1`() {
-        val cfg = ConfigurationBuilder().put("FLAG", "1").build()
+        val cfg = Configuration.Builder().put("FLAG", "1").build()
         assertFalse(cfg.getBoolean("FLAG", false))
         assertTrue(cfg.getBoolean("FLAG", true))
     }
 
     @Test
     fun `getBoolean rejects yes`() {
-        val cfg = ConfigurationBuilder().put("FLAG", "yes").build()
+        val cfg = Configuration.Builder().put("FLAG", "yes").build()
         assertFalse(cfg.getBoolean("FLAG", false))
     }
 
     @Test
     fun `getBoolean rejects on`() {
-        val cfg = ConfigurationBuilder().put("FLAG", "on").build()
+        val cfg = Configuration.Builder().put("FLAG", "on").build()
         assertFalse(cfg.getBoolean("FLAG", false))
     }
 
     @Test
     fun `getBoolean returns default when missing`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { null }
                 .build()
@@ -183,75 +183,75 @@ class ConfigurationTest {
 
     @Test
     fun `getDuration parses ISO-8601 seconds`() {
-        val cfg = ConfigurationBuilder().put("T", "PT5S").build()
+        val cfg = Configuration.Builder().put("T", "PT5S").build()
         assertEquals(Duration.ofSeconds(5), cfg.getDuration("T", Duration.ZERO))
     }
 
     @Test
     fun `getDuration parses ISO-8601 day`() {
-        val cfg = ConfigurationBuilder().put("T", "P1D").build()
+        val cfg = Configuration.Builder().put("T", "P1D").build()
         assertEquals(Duration.ofDays(1), cfg.getDuration("T", Duration.ZERO))
     }
 
     @Test
     fun `getDuration parses shorthand milliseconds`() {
-        val cfg = ConfigurationBuilder().put("T", "500ms").build()
+        val cfg = Configuration.Builder().put("T", "500ms").build()
         assertEquals(Duration.ofMillis(500), cfg.getDuration("T", Duration.ZERO))
     }
 
     @Test
     fun `getDuration parses shorthand seconds`() {
-        val cfg = ConfigurationBuilder().put("T", "5s").build()
+        val cfg = Configuration.Builder().put("T", "5s").build()
         assertEquals(Duration.ofSeconds(5), cfg.getDuration("T", Duration.ZERO))
     }
 
     @Test
     fun `getDuration parses shorthand minutes`() {
-        val cfg = ConfigurationBuilder().put("T", "1m").build()
+        val cfg = Configuration.Builder().put("T", "1m").build()
         assertEquals(Duration.ofMinutes(1), cfg.getDuration("T", Duration.ZERO))
     }
 
     @Test
     fun `getDuration parses shorthand hours`() {
-        val cfg = ConfigurationBuilder().put("T", "2h").build()
+        val cfg = Configuration.Builder().put("T", "2h").build()
         assertEquals(Duration.ofHours(2), cfg.getDuration("T", Duration.ZERO))
     }
 
     @Test
     fun `getDuration parses shorthand days`() {
-        val cfg = ConfigurationBuilder().put("T", "1d").build()
+        val cfg = Configuration.Builder().put("T", "1d").build()
         assertEquals(Duration.ofDays(1), cfg.getDuration("T", Duration.ZERO))
     }
 
     @Test
     fun `getDuration parses bare number as milliseconds`() {
-        val cfg = ConfigurationBuilder().put("T", "1000").build()
+        val cfg = Configuration.Builder().put("T", "1000").build()
         assertEquals(Duration.ofMillis(1000), cfg.getDuration("T", Duration.ZERO))
         assertEquals(Duration.ofSeconds(1), cfg.getDuration("T", Duration.ZERO))
     }
 
     @Test
     fun `getDuration returns default on parse failure`() {
-        val cfg = ConfigurationBuilder().put("T", "nonsense").build()
+        val cfg = Configuration.Builder().put("T", "nonsense").build()
         assertEquals(Duration.ofSeconds(42), cfg.getDuration("T", Duration.ofSeconds(42)))
     }
 
     @Test
     fun `getDuration returns default on unknown unit`() {
-        val cfg = ConfigurationBuilder().put("T", "5z").build()
+        val cfg = Configuration.Builder().put("T", "5z").build()
         assertEquals(Duration.ofSeconds(99), cfg.getDuration("T", Duration.ofSeconds(99)))
     }
 
     @Test
     fun `getDuration returns default on invalid ISO-8601`() {
-        val cfg = ConfigurationBuilder().put("T", "PTnope").build()
+        val cfg = Configuration.Builder().put("T", "PTnope").build()
         assertEquals(Duration.ofSeconds(11), cfg.getDuration("T", Duration.ofSeconds(11)))
     }
 
     @Test
     fun `getDuration returns default when missing`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { null }
                 .build()
@@ -296,7 +296,7 @@ class ConfigurationTest {
     @AfterTest
     fun resetGlobal() {
         // Restore a fresh, empty Configuration so per-test mutations don't leak.
-        Configuration.setGlobalConfiguration(ConfigurationBuilder().build())
+        Configuration.setGlobalConfiguration(Configuration.Builder().build())
     }
 
     @Test
@@ -307,7 +307,7 @@ class ConfigurationTest {
 
     @Test
     fun `setGlobalConfiguration round-trips`() {
-        val custom = ConfigurationBuilder().put("X", "y").build()
+        val custom = Configuration.Builder().put("X", "y").build()
         Configuration.setGlobalConfiguration(custom)
         assertSame(custom, Configuration.getGlobalConfiguration())
         assertEquals("y", Configuration.getGlobalConfiguration().get("X"))
@@ -329,11 +329,11 @@ class ConfigurationTest {
         assertTrue(ex.targetException is NullPointerException, "Expected NPE, got ${ex.targetException}")
     }
 
-    // ----- ConfigurationBuilder behaviors -----
+    // ----- Configuration.Builder behaviors -----
 
     @Test
     fun `builder factory returns a fresh empty builder each call`() {
-        // Java-friendly factory: equivalent to `new ConfigurationBuilder()`, distinct each call.
+        // Java-friendly factory: equivalent to `new Configuration.Builder()`, distinct each call.
         val first = Configuration.builder()
         val second = Configuration.builder()
         assertFalse(first === second)
@@ -345,14 +345,14 @@ class ConfigurationTest {
     @Test
     fun `builder put null name throws NullPointerException`() {
         val method =
-            ConfigurationBuilder::class.java.getMethod(
+            Configuration.Builder::class.java.getMethod(
                 "put",
                 String::class.java,
                 String::class.java,
             )
         val ex =
             assertFailsWith<java.lang.reflect.InvocationTargetException> {
-                method.invoke(ConfigurationBuilder(), null as String?, "v")
+                method.invoke(Configuration.Builder(), null as String?, "v")
             }
         assertTrue(ex.targetException is NullPointerException, "Expected NPE, got ${ex.targetException}")
     }
@@ -360,14 +360,14 @@ class ConfigurationTest {
     @Test
     fun `builder put null value throws NullPointerException`() {
         val method =
-            ConfigurationBuilder::class.java.getMethod(
+            Configuration.Builder::class.java.getMethod(
                 "put",
                 String::class.java,
                 String::class.java,
             )
         val ex =
             assertFailsWith<java.lang.reflect.InvocationTargetException> {
-                method.invoke(ConfigurationBuilder(), "k", null as String?)
+                method.invoke(Configuration.Builder(), "k", null as String?)
             }
         assertTrue(ex.targetException is NullPointerException, "Expected NPE, got ${ex.targetException}")
     }
@@ -376,7 +376,7 @@ class ConfigurationTest {
     fun `builder remove deletes an existing override`() {
         // Seams pinned absent, so a removed override leaves nothing to fall back to: get -> null.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .put("MAX_RETRY_ATTEMPTS", "3")
                 .remove("MAX_RETRY_ATTEMPTS")
                 .envSource { null }
@@ -389,7 +389,7 @@ class ConfigurationTest {
     fun `builder remove of an absent key is a no-op`() {
         // Removing a key that was never overridden must not throw and must not disturb other keys.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .put("A", "1")
                 .remove("NEVER_SET")
                 .envSource { null }
@@ -404,7 +404,7 @@ class ConfigurationTest {
         // remove un-pins the explicit override; it does NOT suppress the inherited env seam for
         // that key. The key must still resolve via env after the override is gone.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .put("MAX_RETRY_ATTEMPTS", "3")
                 .envSource { name -> if (name == "MAX_RETRY_ATTEMPTS") "5" else null }
                 .propsSource { null }
@@ -419,7 +419,7 @@ class ConfigurationTest {
         // get(): env is pinned absent, so the removed override falls through to the envToProp-
         // normalized property lookup (MAX_RETRY_ATTEMPTS -> max.retry.attempts).
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .put("MAX_RETRY_ATTEMPTS", "3")
                 .envSource { null }
                 .propsSource { name -> if (name == "max.retry.attempts") "9" else null }
@@ -430,20 +430,20 @@ class ConfigurationTest {
 
     @Test
     fun `builder remove returns same instance for chaining`() {
-        val b = ConfigurationBuilder()
+        val b = Configuration.Builder()
         assertSame(b, b.remove("anything"))
     }
 
     @Test
     fun `builder remove null name throws NullPointerException`() {
         val method =
-            ConfigurationBuilder::class.java.getMethod(
+            Configuration.Builder::class.java.getMethod(
                 "remove",
                 String::class.java,
             )
         val ex =
             assertFailsWith<java.lang.reflect.InvocationTargetException> {
-                method.invoke(ConfigurationBuilder(), null as String?)
+                method.invoke(Configuration.Builder(), null as String?)
             }
         assertTrue(ex.targetException is NullPointerException, "Expected NPE, got ${ex.targetException}")
     }
@@ -452,7 +452,7 @@ class ConfigurationTest {
     fun `builder test seams isolate from process env and sysprops`() {
         // Hermetic: neither the real env nor real sysprops should be touched.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name -> if (name == "K") "from-env" else null }
                 .propsSource { name -> if (name == "k") "from-props" else null }
                 .build()
@@ -463,7 +463,7 @@ class ConfigurationTest {
 
     @Test
     fun `builder put returns same instance for chaining`() {
-        val b = ConfigurationBuilder()
+        val b = Configuration.Builder()
         assertSame(b, b.put("a", "1"))
         assertSame(b, b.envSource { null })
         assertSame(b, b.propsSource { null })
@@ -471,9 +471,9 @@ class ConfigurationTest {
 
     @Test
     fun `overrides survive builder snapshot - later builder mutation does not leak`() {
-        // ConfigurationBuilder.build copies overrides into a Configuration. Verify subsequent
+        // Configuration.Builder.build copies overrides into a Configuration. Verify subsequent
         // builder mutations do not affect an already-built Configuration.
-        val b = ConfigurationBuilder().put("A", "1")
+        val b = Configuration.Builder().put("A", "1")
         val cfg = b.build()
         b.put("A", "2")
         assertEquals("1", cfg.get("A"))
@@ -484,7 +484,7 @@ class ConfigurationTest {
     @Test
     fun `get with empty default returns empty string`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { null }
                 .build()
@@ -497,7 +497,7 @@ class ConfigurationTest {
     fun `getProperty returns the raw system property value without normalization`() {
         // The propsSource gets the exact name passed in — no UPPER_SNAKE → lower.dot translation.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name -> if (name == "https.proxyHost") "secure.example.com" else null }
                 .build()
@@ -507,7 +507,7 @@ class ConfigurationTest {
     @Test
     fun `getProperty returns null when the property is unset`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { null }
                 .build()
@@ -519,7 +519,7 @@ class ConfigurationTest {
         // get() would lowercase MAX_RETRY_ATTEMPTS → max.retry.attempts before hitting propsSource.
         // getProperty must NOT do that — verify by responding only to the exact UPPER_SNAKE name.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name -> if (name == "MAX_RETRY_ATTEMPTS") "42" else null }
                 .build()
@@ -531,7 +531,7 @@ class ConfigurationTest {
     fun `getProperty ignores envSource entirely`() {
         // getProperty is a pure system-property accessor — env-var fallback does not apply.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name -> if (name == "https.proxyHost") "from-env" else null }
                 .propsSource { null }
                 .build()
@@ -543,14 +543,14 @@ class ConfigurationTest {
     @Test
     fun `getDuration with empty string override returns default`() {
         // The override value is empty → parseDuration early-returns null at the `isEmpty` check.
-        val cfg = ConfigurationBuilder().put("T", "").build()
+        val cfg = Configuration.Builder().put("T", "").build()
         assertEquals(Duration.ofSeconds(5), cfg.getDuration("T", Duration.ofSeconds(5)))
     }
 
     @Test
     fun `getDuration with negative shorthand returns default`() {
         // `-5s` → numPart is `-5`, parses to -5 → rejected by the `n < 0` guard.
-        val cfg = ConfigurationBuilder().put("T", "-5s").build()
+        val cfg = Configuration.Builder().put("T", "-5s").build()
         assertEquals(Duration.ofSeconds(9), cfg.getDuration("T", Duration.ofSeconds(9)))
     }
 
@@ -582,7 +582,7 @@ class ConfigurationTest {
 
     @Test
     fun `getDuration with negative ISO-8601 override returns default`() {
-        val cfg = ConfigurationBuilder().put("T", "PT-5S").build()
+        val cfg = Configuration.Builder().put("T", "PT-5S").build()
         assertEquals(Duration.ofSeconds(9), cfg.getDuration("T", Duration.ofSeconds(9)))
     }
 
@@ -608,7 +608,7 @@ class ConfigurationTest {
     fun `static bridge for setGlobalConfiguration accepts non-null value via reflection`() {
         // Pairs with the existing null-throws test: the bridge with a valid argument forwards
         // to the companion successfully. Hits the static-bridge body lines.
-        val custom = ConfigurationBuilder().put("BRIDGE", "hit").build()
+        val custom = Configuration.Builder().put("BRIDGE", "hit").build()
         val method =
             Configuration::class.java.getMethod(
                 "setGlobalConfiguration",
@@ -622,7 +622,7 @@ class ConfigurationTest {
 
     @Test
     fun `derive adds a new override on the derived configuration`() {
-        val base = ConfigurationBuilder().put("MAX_RETRY_ATTEMPTS", "3").build()
+        val base = Configuration.Builder().put("MAX_RETRY_ATTEMPTS", "3").build()
         val derived = base.derive { it.put("LOG_LEVEL", "DEBUG") }
         assertEquals("3", derived.get("MAX_RETRY_ATTEMPTS"))
         assertEquals("DEBUG", derived.get("LOG_LEVEL"))
@@ -630,7 +630,7 @@ class ConfigurationTest {
 
     @Test
     fun `derive leaves the original configuration unchanged`() {
-        val base = ConfigurationBuilder().put("MAX_RETRY_ATTEMPTS", "3").build()
+        val base = Configuration.Builder().put("MAX_RETRY_ATTEMPTS", "3").build()
         val derived = base.derive { it.put("LOG_LEVEL", "DEBUG") }
         // The override added to the derived copy must not leak back into the receiver.
         assertNull(base.get("LOG_LEVEL"))
@@ -641,7 +641,7 @@ class ConfigurationTest {
 
     @Test
     fun `derive can override an existing key without mutating the original`() {
-        val base = ConfigurationBuilder().put("MAX_RETRY_ATTEMPTS", "3").build()
+        val base = Configuration.Builder().put("MAX_RETRY_ATTEMPTS", "3").build()
         val derived = base.derive { it.put("MAX_RETRY_ATTEMPTS", "9") }
         assertEquals("9", derived.get("MAX_RETRY_ATTEMPTS"))
         assertEquals("3", base.get("MAX_RETRY_ATTEMPTS"))
@@ -650,7 +650,7 @@ class ConfigurationTest {
     @Test
     fun `derive inherits the env and property lookup seams`() {
         val base =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name -> if (name == "MAX_RETRY_ATTEMPTS") "5" else null }
                 .propsSource { name -> if (name == "log.level") "INFO" else null }
                 .build()
@@ -666,7 +666,7 @@ class ConfigurationTest {
     @Test
     fun `derive override wins over the inherited env seam on the derived copy`() {
         val base =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name -> if (name == "MAX_RETRY_ATTEMPTS") "5" else null }
                 .propsSource { null }
                 .build()
@@ -682,7 +682,7 @@ class ConfigurationTest {
     fun `derive inherits the env and property seams by reference, not by copy`() {
         val env = Function<String, String?> { null }
         val props = Function<String, String?> { null }
-        val base = ConfigurationBuilder().envSource(env).propsSource(props).build()
+        val base = Configuration.Builder().envSource(env).propsSource(props).build()
         val derived = base.derive { it.put("LOG_LEVEL", "DEBUG") }
         // The pure read seams are inherited by reference; the override map is the only copied state.
         assertSame(base.envSource, derived.envSource)
@@ -693,7 +693,7 @@ class ConfigurationTest {
     fun `derive replacing a source detaches only the derived copy from the shared seam`() {
         val baseEnv = Function<String, String?> { null }
         val newEnv = Function<String, String?> { name -> if (name == "MAX_RETRY_ATTEMPTS") "9" else null }
-        val base = ConfigurationBuilder().envSource(baseEnv).propsSource { null }.build()
+        val base = Configuration.Builder().envSource(baseEnv).propsSource { null }.build()
         val derived = base.derive { it.envSource(newEnv) }
         // The derived copy swaps in the new seam...
         assertSame(newEnv, derived.envSource)
@@ -707,7 +707,7 @@ class ConfigurationTest {
     @Test
     fun `derive preserves the empty-env skip-to-sysprop semantics on the derived copy`() {
         val base =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { "" } // present-but-empty: must be treated as absent
                 .propsSource { name -> if (name == "max.retry.attempts") "7" else null }
                 .build()
@@ -721,7 +721,7 @@ class ConfigurationTest {
     fun `derive on a configuration with no overrides yields an override-only copy`() {
         // Empty override map + pinned-absent seams: exercises the prefilled constructor's
         // putAll(emptyMap) path hermetically, without touching the real process environment.
-        val base = ConfigurationBuilder().envSource { null }.propsSource { null }.build()
+        val base = Configuration.Builder().envSource { null }.propsSource { null }.build()
         val derived = base.derive { it.put("LOG_LEVEL", "DEBUG") }
         assertEquals("DEBUG", derived.get("LOG_LEVEL"))
         assertNull(base.get("LOG_LEVEL"))
@@ -731,7 +731,7 @@ class ConfigurationTest {
     @Test
     fun `derive chained twice accumulates overrides and leaves each level independent`() {
         val base =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .put("A", "1")
                 .envSource { null }
                 .propsSource { null }
@@ -758,7 +758,7 @@ class ConfigurationTest {
 
     @Test
     fun `derive with an empty mutator yields an equivalent independent configuration`() {
-        val base = ConfigurationBuilder().put("MAX_RETRY_ATTEMPTS", "3").build()
+        val base = Configuration.Builder().put("MAX_RETRY_ATTEMPTS", "3").build()
         val derived = base.derive { /* no-op */ }
         assertFalse(base === derived)
         assertEquals("3", derived.get("MAX_RETRY_ATTEMPTS"))
@@ -773,17 +773,17 @@ class ConfigurationTest {
                 "derive",
                 java.util.function.Consumer::class.java,
             )
-        val base = ConfigurationBuilder().put("MAX_RETRY_ATTEMPTS", "3").build()
+        val base = Configuration.Builder().put("MAX_RETRY_ATTEMPTS", "3").build()
         val ex =
             assertFailsWith<java.lang.reflect.InvocationTargetException> {
-                method.invoke(base, null as java.util.function.Consumer<ConfigurationBuilder>?)
+                method.invoke(base, null as java.util.function.Consumer<Configuration.Builder>?)
             }
         assertTrue(ex.targetException is NullPointerException, "Expected NPE, got ${ex.targetException}")
     }
 
     @Test
     fun `newBuilder prefills overrides and sources and is independent of the source`() {
-        val base = ConfigurationBuilder().put("MAX_RETRY_ATTEMPTS", "3").build()
+        val base = Configuration.Builder().put("MAX_RETRY_ATTEMPTS", "3").build()
         val builder = base.newBuilder()
         builder.put("LOG_LEVEL", "DEBUG")
         val derived = builder.build()
@@ -799,7 +799,7 @@ class ConfigurationTest {
 
     @Test
     fun `prefilled builder constructor copies the override map defensively`() {
-        val base = ConfigurationBuilder().put("MAX_RETRY_ATTEMPTS", "3").build()
+        val base = Configuration.Builder().put("MAX_RETRY_ATTEMPTS", "3").build()
         val first = base.newBuilder().put("A", "1").build()
         val second = base.newBuilder().put("B", "2").build()
         // Two independent derivations from the same base do not see each other's overrides.
@@ -812,7 +812,7 @@ class ConfigurationTest {
     @Test
     fun `derive removing an inherited override un-pins it without mutating the original`() {
         val base =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .put("LOG_LEVEL", "DEBUG")
                 .envSource { null }
                 .propsSource { null }
@@ -830,7 +830,7 @@ class ConfigurationTest {
         // the explicit value but does NOT suppress the inherited env seam for that key. The base
         // forces "3"; the derived copy removes the override and so falls back to the env seam's "5".
         val base =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .put("MAX_RETRY_ATTEMPTS", "3")
                 .envSource { name -> if (name == "MAX_RETRY_ATTEMPTS") "5" else null }
                 .propsSource { null }
@@ -847,7 +847,7 @@ class ConfigurationTest {
         // inherited override on the derived copy lets the key resolve via the inherited,
         // envToProp-normalized system-property seam (MAX_RETRY_ATTEMPTS -> max.retry.attempts).
         val base =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .put("MAX_RETRY_ATTEMPTS", "3")
                 .envSource { null }
                 .propsSource { name -> if (name == "max.retry.attempts") "9" else null }
@@ -860,7 +860,7 @@ class ConfigurationTest {
 
     @Test
     fun `derive remove of an absent override is a harmless no-op`() {
-        val base = ConfigurationBuilder().put("A", "1").envSource { null }.propsSource { null }.build()
+        val base = Configuration.Builder().put("A", "1").envSource { null }.propsSource { null }.build()
         val derived = base.derive { it.remove("NEVER_SET") }
         assertEquals("1", derived.get("A"))
         assertNull(derived.get("NEVER_SET"))

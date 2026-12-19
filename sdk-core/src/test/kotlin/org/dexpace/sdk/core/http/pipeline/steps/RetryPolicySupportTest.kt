@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class RetryPolicySupportTest {
-    private val logger = ClientLogger(RetryPolicySupportTest::class)
+    private val logger = ClientLogger(RetryPolicySupportTest::class.java)
 
     private fun support(configuredMaxRetries: Int): RetryPolicySupport =
         RetryPolicySupport(HttpRetryOptions(maxRetries = configuredMaxRetries), logger)

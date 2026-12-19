@@ -11,12 +11,12 @@ import org.dexpace.sdk.core.auth.AuthenticateChallenge
 import org.dexpace.sdk.core.auth.AuthorizationHeader
 import org.dexpace.sdk.core.auth.ChallengeHandler
 import org.dexpace.sdk.core.config.Configuration
-import org.dexpace.sdk.core.config.ConfigurationBuilder
 import org.dexpace.sdk.core.http.request.Method
 import java.net.InetSocketAddress
 import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -28,7 +28,7 @@ class ProxyOptionsTest {
 
     @Test
     fun `direct constructor with type and address only`() {
-        val po = ProxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
+        val po = proxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
         assertEquals(ProxyOptions.Type.HTTP, po.type)
         assertEquals("proxy", po.address.hostString)
         assertEquals(8080, po.address.port)
@@ -40,8 +40,8 @@ class ProxyOptionsTest {
 
     @Test
     fun `direct constructor accepts SOCKS4 and SOCKS5 types`() {
-        val s4 = ProxyOptions(ProxyOptions.Type.SOCKS4, InetSocketAddress("p", 1080))
-        val s5 = ProxyOptions(ProxyOptions.Type.SOCKS5, InetSocketAddress("p", 1080))
+        val s4 = proxyOptions(ProxyOptions.Type.SOCKS4, InetSocketAddress("p", 1080))
+        val s5 = proxyOptions(ProxyOptions.Type.SOCKS5, InetSocketAddress("p", 1080))
         assertEquals(ProxyOptions.Type.SOCKS4, s4.type)
         assertEquals(ProxyOptions.Type.SOCKS5, s5.type)
     }
@@ -51,7 +51,7 @@ class ProxyOptionsTest {
     @Test
     fun `bypassesProxy matches subdomain wildcard`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.example.com"),
@@ -63,7 +63,7 @@ class ProxyOptionsTest {
     @Test
     fun `bypassesProxy does not match unrelated hosts`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.example.com"),
@@ -77,7 +77,7 @@ class ProxyOptionsTest {
     @Test
     fun `bypassesProxy matches prefix wildcard like 127 dot star`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("127.*"),
@@ -90,7 +90,7 @@ class ProxyOptionsTest {
     @Test
     fun `bypassesProxy matches exact literal host`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("localhost"),
@@ -102,7 +102,7 @@ class ProxyOptionsTest {
     @Test
     fun `bypassesProxy handles multiple wildcards`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.internal.*"),
@@ -115,7 +115,7 @@ class ProxyOptionsTest {
     @Test
     fun `bypassesProxy is case-insensitive`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.example.com"),
@@ -126,7 +126,7 @@ class ProxyOptionsTest {
 
     @Test
     fun `bypassesProxy with empty list never bypasses`() {
-        val po = ProxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
+        val po = proxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
         assertFalse(po.bypassesProxy("anywhere.com"))
         assertFalse(po.bypassesProxy("localhost"))
     }
@@ -134,7 +134,7 @@ class ProxyOptionsTest {
     @Test
     fun `bypassesProxy escapes regex metacharacters in glob literal`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 // Literal `.` should not match `a` or `?` — without escaping it would.
@@ -147,7 +147,7 @@ class ProxyOptionsTest {
     @Test
     fun `bypassesProxy multiple patterns linear scan`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.example.com", "localhost", "127.*"),
@@ -163,7 +163,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration reads https proxyHost and proxyPort sysprops`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -183,7 +183,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration reads https proxyUser and proxyPassword sysprops`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -204,7 +204,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration falls back from https to http proxyHost`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -223,7 +223,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration https proxyHost wins over http proxyHost`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -244,7 +244,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration system property wins over env var`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     if (name == "HTTPS_PROXY") "http://env.proxy:9000" else null
                 }
@@ -267,7 +267,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration parses HTTPS_PROXY with embedded credentials`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     if (name == "HTTPS_PROXY") "http://user:pass@proxy.example.com:8080" else null
                 }
@@ -284,7 +284,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration parses HTTPS_PROXY without credentials`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     if (name == "HTTPS_PROXY") "http://proxy.example.com:8080" else null
                 }
@@ -301,7 +301,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration parses env-var URL with username only (no colon, no password)`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     if (name == "HTTPS_PROXY") "http://justuser@proxy.example.com:8080" else null
                 }
@@ -316,7 +316,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration falls back from HTTPS_PROXY to HTTP_PROXY env var`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     if (name == "HTTP_PROXY") "http://only.http.proxy:3128" else null
                 }
@@ -331,7 +331,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration returns null when no proxy is configured`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { null }
                 .build()
@@ -341,7 +341,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration returns null on empty env var URL`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name -> if (name == "HTTPS_PROXY") "" else null }
                 .propsSource { null }
                 .build()
@@ -353,7 +353,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration returns null on non-numeric port sysprop`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -369,7 +369,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration returns null on negative port sysprop`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -385,7 +385,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration returns null on out-of-range port sysprop`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -401,7 +401,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration returns null when sysprop has host but no port`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name -> if (name == "https.proxyHost") "proxy" else null }
                 .build()
@@ -411,7 +411,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration returns null on malformed env var URL`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name -> if (name == "HTTPS_PROXY") "::::::not-a-url" else null }
                 .propsSource { null }
                 .build()
@@ -421,7 +421,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration returns null when env var URL is missing host`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name -> if (name == "HTTPS_PROXY") "http://:8080" else null }
                 .propsSource { null }
                 .build()
@@ -432,7 +432,7 @@ class ProxyOptionsTest {
     fun `fromConfiguration returns null when env var URL has no port`() {
         // URI.getPort() returns -1 when absent → rejected.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name -> if (name == "HTTPS_PROXY") "http://proxy.example.com" else null }
                 .propsSource { null }
                 .build()
@@ -444,7 +444,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration reads http nonProxyHosts sysprop with pipe separator`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -466,7 +466,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration reads NO_PROXY env var with comma separator`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     when (name) {
                         "HTTPS_PROXY" -> "http://proxy:8080"
@@ -484,7 +484,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration sysprop nonProxyHosts wins over env var NO_PROXY`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     when (name) {
                         "HTTPS_PROXY" -> "http://proxy:8080"
@@ -504,7 +504,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration NO_PROXY equals star returns null bypass everything`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     when (name) {
                         "HTTPS_PROXY" -> "http://proxy:8080"
@@ -520,7 +520,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration sysprop nonProxyHosts equals star returns null bypass everything`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -538,7 +538,7 @@ class ProxyOptionsTest {
     fun `fromConfiguration NO_PROXY honors backslash escape on comma`() {
         // `a\,b,c` → ["a,b", "c"] — first element contains a literal comma.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     when (name) {
                         "HTTPS_PROXY" -> "http://proxy:8080"
@@ -557,7 +557,7 @@ class ProxyOptionsTest {
     fun `fromConfiguration http nonProxyHosts honors backslash escape on pipe`() {
         // `a\|b|c` → ["a|b", "c"]
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -578,7 +578,7 @@ class ProxyOptionsTest {
     @Test
     fun `direct constructor accepts IPv6 address`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("::1", 8080),
             )
@@ -591,7 +591,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration parses IPv6 bracketed proxy URL`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name -> if (name == "HTTPS_PROXY") "http://[::1]:8080" else null }
                 .propsSource { null }
                 .build()
@@ -611,7 +611,7 @@ class ProxyOptionsTest {
     @Test
     fun `username and password without challengeHandler implies Basic auth`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 username = "u",
@@ -626,7 +626,7 @@ class ProxyOptionsTest {
     fun `challengeHandler can be supplied directly`() {
         val handler = StubChallengeHandler()
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 challengeHandler = handler,
@@ -643,7 +643,7 @@ class ProxyOptionsTest {
         // enforcing any precedence; this test pins that both fields survive construction.
         val handler = StubChallengeHandler()
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 username = "u",
@@ -706,7 +706,7 @@ class ProxyOptionsTest {
         // Userinfo `user@host:port` (no `:password`) — exercises the `colon < 0` branch
         // of the userinfo split in parseProxyUrl.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     if (name == "HTTPS_PROXY") "http://alice@proxy.example.com:8080" else null
                 }
@@ -722,7 +722,7 @@ class ProxyOptionsTest {
     fun `fromConfiguration env URL with password containing colon retains colons in pass`() {
         // Password may itself contain colons. The split-at-first-colon behaviour preserves them.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     if (name == "HTTPS_PROXY") "http://user:p:a:s:s@proxy:8080" else null
                 }
@@ -739,7 +739,7 @@ class ProxyOptionsTest {
         // `"foo,,bar"` → ["foo", "bar"] — exercises the `filter { it.isNotEmpty() }`
         // branch in splitAndUnescape where some splits ARE empty.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     when (name) {
                         "HTTPS_PROXY" -> "http://proxy:8080"
@@ -760,7 +760,7 @@ class ProxyOptionsTest {
         // Verifies the AND-branch where the first conjunct (size==1) is true but the
         // second (parts[0]=="*") is false.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -781,7 +781,7 @@ class ProxyOptionsTest {
         // env-var path mirror of the previous test: size==1 but != "*" — exercises the
         // env-var branch's size==1 && != "*" predicate.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     when (name) {
                         "HTTPS_PROXY" -> "http://proxy:8080"
@@ -801,7 +801,7 @@ class ProxyOptionsTest {
     @Test
     fun `toString masks both username and password when present`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 username = "alice",
@@ -817,7 +817,7 @@ class ProxyOptionsTest {
 
     @Test
     fun `toString renders null credentials as the literal null token`() {
-        val po = ProxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
+        val po = proxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
         val s = po.toString()
         // Both fields are absent → JVM `null` representation in the rendered output.
         assertTrue(s.contains("username=null"), "expected username=null, got: $s")
@@ -827,7 +827,7 @@ class ProxyOptionsTest {
     @Test
     fun `toString includes type, address, and nonProxyHosts`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.SOCKS5,
                 InetSocketAddress("p.example", 1080),
                 nonProxyHosts = listOf("*.internal"),
@@ -840,7 +840,7 @@ class ProxyOptionsTest {
     @Test
     fun `toString masks username when only username present`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 username = "u",
@@ -856,7 +856,7 @@ class ProxyOptionsTest {
     @Test
     fun `bypassAllHosts=true makes bypassesProxy return true for any host`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 bypassAllHosts = true,
@@ -870,7 +870,7 @@ class ProxyOptionsTest {
     @Test
     fun `bypassAllHosts=false defers to nonProxyHosts list`() {
         val po =
-            ProxyOptions(
+            proxyOptions(
                 ProxyOptions.Type.HTTP,
                 InetSocketAddress("proxy", 8080),
                 nonProxyHosts = listOf("*.internal.com"),
@@ -882,7 +882,7 @@ class ProxyOptionsTest {
 
     @Test
     fun `bypassAllHosts defaults to false`() {
-        val po = ProxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
+        val po = proxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
         assertFalse(po.bypassAllHosts)
         assertFalse(po.bypassesProxy("any.host"))
     }
@@ -890,7 +890,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration NO_PROXY=star sets bypassAllHosts and returns null`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     when (name) {
                         "HTTPS_PROXY" -> "http://proxy:8080"
@@ -907,7 +907,7 @@ class ProxyOptionsTest {
     @Test
     fun `fromConfiguration normal nonProxyHosts does not set bypassAllHosts`() {
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { name ->
                     when (name) {
                         "HTTPS_PROXY" -> "http://proxy:8080"
@@ -943,7 +943,7 @@ class ProxyOptionsTest {
         // Kotlin call sites go to the Companion; only reflective or Java-side calls exercise
         // the static-bridge body line, so cover it explicitly here.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name ->
                     when (name) {
@@ -1037,6 +1037,91 @@ class ProxyOptionsTest {
             Configuration.setGlobalConfiguration(previous)
         }
     }
+
+    // ----- Builder validation, newBuilder, and defensive copy -----
+
+    @Test
+    fun `builder requires type and address`() {
+        assertFailsWith<IllegalStateException> {
+            ProxyOptions.builder()
+                .address(InetSocketAddress("proxy", 8080))
+                .build()
+        }
+        assertFailsWith<IllegalStateException> {
+            ProxyOptions.builder()
+                .type(ProxyOptions.Type.HTTP)
+                .build()
+        }
+    }
+
+    @Test
+    fun `newBuilder copies all fields and leaves original unchanged`() {
+        val handler = StubChallengeHandler()
+        val original =
+            ProxyOptions.builder()
+                .type(ProxyOptions.Type.SOCKS5)
+                .address(InetSocketAddress("proxy", 1080))
+                .nonProxyHosts(listOf("*.internal.example.com"))
+                .username("alice")
+                .password("secret")
+                .challengeHandler(handler)
+                .bypassAllHosts(false)
+                .build()
+
+        val derived =
+            original.newBuilder()
+                .type(ProxyOptions.Type.HTTP)
+                .bypassAllHosts(true)
+                .build()
+
+        assertEquals(ProxyOptions.Type.SOCKS5, original.type)
+        assertFalse(original.bypassAllHosts)
+        assertEquals(ProxyOptions.Type.HTTP, derived.type)
+        assertEquals(original.address, derived.address)
+        assertEquals(original.nonProxyHosts, derived.nonProxyHosts)
+        assertEquals("alice", derived.username)
+        assertEquals("secret", derived.password)
+        assertSame(handler, derived.challengeHandler)
+        assertTrue(derived.bypassAllHosts)
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `nonProxyHosts is defensively copied and unmodifiable`() {
+        val input = mutableListOf("*.internal.example.com")
+        val po =
+            ProxyOptions.builder()
+                .type(ProxyOptions.Type.HTTP)
+                .address(InetSocketAddress("proxy", 8080))
+                .nonProxyHosts(input)
+                .build()
+
+        input.add("*.evil.example.com")
+        assertEquals(listOf("*.internal.example.com"), po.nonProxyHosts)
+        assertFalse(po.bypassesProxy("a.evil.example.com"))
+        assertFailsWith<UnsupportedOperationException> {
+            (po.nonProxyHosts as MutableList<String>).add("*.mutated.example.com")
+        }
+    }
+
+    private fun proxyOptions(
+        type: ProxyOptions.Type,
+        address: InetSocketAddress,
+        nonProxyHosts: List<String> = emptyList(),
+        username: String? = null,
+        password: String? = null,
+        challengeHandler: ChallengeHandler? = null,
+        bypassAllHosts: Boolean = false,
+    ): ProxyOptions =
+        ProxyOptions.builder()
+            .type(type)
+            .address(address)
+            .nonProxyHosts(nonProxyHosts)
+            .username(username)
+            .password(password)
+            .challengeHandler(challengeHandler)
+            .bypassAllHosts(bypassAllHosts)
+            .build()
 
     // ----- Stub ChallengeHandler for tests -----
 

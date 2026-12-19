@@ -50,7 +50,7 @@ public enum class HttpLogLevel {
          * The SDK is a toolkit, not a product, so it deliberately bakes in **no** default key —
          * the caller (e.g. a generated client) supplies its own product's variable name, and
          * [source] supplies the lookup. Pass a [Configuration] built with
-         * [org.dexpace.sdk.core.config.ConfigurationBuilder.envSource] to inject a hermetic env
+         * [org.dexpace.sdk.core.config.Configuration.Builder.envSource] to inject a hermetic env
          * in tests; in production a [Configuration] backed by `System.getenv` is the natural fit.
          *
          * Parsing is tolerant: the resolved value is matched against the enum names

@@ -7,14 +7,14 @@
 
 package org.dexpace.sdk.core.http.pipeline.steps
 
-import org.dexpace.sdk.core.config.ConfigurationBuilder
+import org.dexpace.sdk.core.config.Configuration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class HttpLogLevelTest {
     /** Builds a [org.dexpace.sdk.core.config.Configuration] whose env layer returns [entries] and nothing else. */
     private fun configWithEnv(vararg entries: Pair<String, String>) =
-        ConfigurationBuilder()
+        Configuration.Builder()
             .envSource { name -> entries.firstOrNull { it.first == name }?.second }
             .propsSource { null }
             .build()
@@ -63,7 +63,7 @@ class HttpLogLevelTest {
         // Env unset; the property is looked up under the normalized name (MY_PRODUCT_LOG_LEVEL
         // -> my.product.log.level). The resolved value must still feed the level parsing.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .envSource { null }
                 .propsSource { name -> if (name == "my.product.log.level") "HEADERS" else null }
                 .build()
@@ -77,7 +77,7 @@ class HttpLogLevelTest {
     fun `explicit override wins over a conflicting env value`() {
         // Override is the top layer; it must take precedence over the env entry for the same key.
         val cfg =
-            ConfigurationBuilder()
+            Configuration.Builder()
                 .put("MY_PRODUCT_LOG_LEVEL", "BODY_AND_HEADERS")
                 .envSource { name -> if (name == "MY_PRODUCT_LOG_LEVEL") "HEADERS" else null }
                 .propsSource { null }

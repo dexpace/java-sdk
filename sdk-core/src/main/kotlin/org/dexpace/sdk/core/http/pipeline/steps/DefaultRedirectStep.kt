@@ -108,7 +108,7 @@ public open class DefaultRedirectStep
     @JvmOverloads
     constructor(
         private val options: HttpRedirectOptions = HttpRedirectOptions(),
-        internal val logger: ClientLogger = ClientLogger(DefaultRedirectStep::class),
+        internal val logger: ClientLogger = ClientLogger(DefaultRedirectStep::class.java),
     ) : RedirectStep() {
         // Each branch (not-a-redirect, opted-out, recreate-returned-null, cycle-detected,
         // max-hops-reached) is a distinct semantic outcome with its own log/close discipline;

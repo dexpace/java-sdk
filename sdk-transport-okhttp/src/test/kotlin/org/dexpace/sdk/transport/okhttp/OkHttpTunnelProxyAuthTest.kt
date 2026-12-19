@@ -57,12 +57,12 @@ class OkHttpTunnelProxyAuthTest {
         proxy: MockWebServer,
         withCredentials: Boolean = true,
     ): ProxyOptions =
-        ProxyOptions(
-            type = ProxyOptions.Type.HTTP,
-            address = InetSocketAddress(proxy.hostName, proxy.port),
-            username = if (withCredentials) "proxy-user" else null,
-            password = if (withCredentials) "proxy-password" else null,
-        )
+        ProxyOptions.builder()
+            .type(ProxyOptions.Type.HTTP)
+            .address(InetSocketAddress(proxy.hostName, proxy.port))
+            .username(if (withCredentials) "proxy-user" else null)
+            .password(if (withCredentials) "proxy-password" else null)
+            .build()
 
     private fun httpProxy(proxy: MockWebServer): Proxy =
         Proxy(

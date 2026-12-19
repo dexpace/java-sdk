@@ -100,7 +100,7 @@ public open class DefaultAsyncRetryStep
         private val scheduler: ScheduledExecutorService,
         options: HttpRetryOptions = HttpRetryOptions(),
         private val clock: Clock = Clock.SYSTEM,
-        internal val logger: ClientLogger = ClientLogger(DefaultAsyncRetryStep::class),
+        internal val logger: ClientLogger = ClientLogger(DefaultAsyncRetryStep::class.java),
     ) : AsyncRetryStep() {
         /**
          * The stateless retry policy shared with [DefaultRetryStep]: the clamped [HttpRetryOptions]

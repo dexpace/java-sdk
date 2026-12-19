@@ -187,7 +187,7 @@ internal class RequestAdapter(
      *
      *  - `GET` / `HEAD` / `TRACE` — no body. [Method.permitsRequestBody] is `false` for these (and
      *    for `CONNECT`, which is rejected outright in its own branch below), so
-     *    `Request.RequestBuilder.build` rejects a body on them at construction; an SDK request can
+     *    `Request.Builder.build` rejects a body on them at construction; an SDK request can
      *    never carry one here. The adapter sends `noBody()` unconditionally rather than adapting
      *    `request.body` — there is nothing to adapt, and `noBody()` consumes nothing (the previous
      *    code adapted then discarded the publisher, which for a small body drained a consume-once

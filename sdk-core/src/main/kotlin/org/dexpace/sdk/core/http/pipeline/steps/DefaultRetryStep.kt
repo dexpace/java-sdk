@@ -141,7 +141,7 @@ public open class DefaultRetryStep
     constructor(
         options: HttpRetryOptions = HttpRetryOptions(),
         private val clock: Clock = Clock.SYSTEM,
-        internal val logger: ClientLogger = ClientLogger(DefaultRetryStep::class),
+        internal val logger: ClientLogger = ClientLogger(DefaultRetryStep::class.java),
     ) : RetryStep() {
         /**
          * The stateless retry policy shared with [DefaultAsyncRetryStep]: the clamped

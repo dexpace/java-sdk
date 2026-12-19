@@ -65,7 +65,7 @@ public class DefaultInstrumentationStep
     constructor(
         private val options: HttpInstrumentationOptions = HttpInstrumentationOptions(),
         private val clock: Clock = Clock.SYSTEM,
-        internal val logger: ClientLogger = ClientLogger(DefaultInstrumentationStep::class),
+        internal val logger: ClientLogger = ClientLogger(DefaultInstrumentationStep::class.java),
     ) : InstrumentationStep() {
         private val emitter = InstrumentationEmitter(options, clock, logger)
 

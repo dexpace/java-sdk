@@ -76,7 +76,7 @@ public open class AsyncBearerTokenAuthStep
         private val scopes: List<String>,
         private val refreshMargin: Duration = Duration.ofSeconds(DEFAULT_REFRESH_MARGIN_SECONDS),
         private val clock: Clock = Clock.SYSTEM,
-        private val logger: ClientLogger = ClientLogger(AsyncBearerTokenAuthStep::class),
+        private val logger: ClientLogger = ClientLogger(AsyncBearerTokenAuthStep::class.java),
     ) : AsyncAuthStep() {
         private val lock = ReentrantLock()
 
