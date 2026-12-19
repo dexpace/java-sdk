@@ -58,7 +58,7 @@ internal class RegionTable(
         }
 
     // Bound child calls (nested pipelines, call.send, inline token fetches) that receive cascaded aborts.
-    var boundCalls: MutableList<Call>? = null
+    var boundCalls: MutableList<BoundCallEntry>? = null
 
     // Registered forks owned by the call or an interceptor scope.
     var forks: MutableList<RegisteredFork>? = null
@@ -70,6 +70,11 @@ internal class RegionTable(
     class ThreadEntry(
         val thread: Thread,
         var deliveredInterrupt: Boolean = false,
+    )
+
+    class BoundCallEntry(
+        val child: Call,
+        val forkOwner: Any?,
     )
 
     fun findThread(thread: Thread): ThreadEntry? {
@@ -91,6 +96,16 @@ internal class RegionTable(
         return null
     }
 
+    fun removeBoundCall(child: Call) {
+        val list = boundCalls ?: return
+        for (i in 0 until list.size) {
+            if (list[i].child === child) {
+                list.removeAt(i)
+                return
+            }
+        }
+    }
+
     fun isOwnerReturned(owner: Any): Boolean {
         val list = returnedOwners ?: return false
         for (i in 0 until list.size) {
@@ -99,6 +114,38 @@ internal class RegionTable(
             }
         }
         return false
+    }
+
+    fun drainForksForOwner(owner: Any): List<RegisteredFork>? {
+        val list = forks ?: return null
+        var drained: MutableList<RegisteredFork>? = null
+        var i = list.size - 1
+        while (i >= 0) {
+            val fork = list[i]
+            if (fork.owner === owner) {
+                list.removeAt(i)
+                val target = drained ?: ArrayList<RegisteredFork>(2).also { drained = it }
+                target.add(fork)
+            }
+            i -= 1
+        }
+        return drained
+    }
+
+    fun drainBoundCallsForOwner(owner: Any): List<Call>? {
+        val list = boundCalls ?: return null
+        var drained: MutableList<Call>? = null
+        var i = list.size - 1
+        while (i >= 0) {
+            val entry = list[i]
+            if (entry.forkOwner === owner) {
+                list.removeAt(i)
+                val target = drained ?: ArrayList<Call>(2).also { drained = it }
+                target.add(entry.child)
+            }
+            i -= 1
+        }
+        return drained
     }
 }
 

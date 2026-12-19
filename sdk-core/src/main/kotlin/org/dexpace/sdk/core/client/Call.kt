@@ -9,11 +9,13 @@ package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.pipeline.CallPlan
+import org.dexpace.sdk.core.http.pipeline.SidePipeline
 import org.dexpace.sdk.core.http.pipeline.events.CallPhase
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
@@ -24,8 +26,11 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
 import java.time.Duration
+import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -39,7 +44,8 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
  *
  * Each live call carries a process-unique positive [id], its merged [options], current [hop] and
  * [attempt] counters, cancellation state ([isCancelled]), active deadlines ([remaining]),
- * deadline-aware blocking waits ([sleep], [await], [awaitUntil]), and per-attempt abort hooks
+ * deadline-aware blocking waits ([sleep], [await], [awaitUntil]), structured concurrent subtasks
+ * ([fork]), bound and unbound side requests ([send], [sideSender]), and per-attempt abort hooks
  * ([onAbort]).
  *
  * Use [NONE] when calling [HttpTransport.execute] directly outside a pipeline.
@@ -65,6 +71,8 @@ public class Call internal constructor(
      * thread via [CapturedContext.restore] (SD-47, CALL-11). Empty on blocking `send` and [NONE].
      */
     public val context: CapturedContext = CapturedContext.EMPTY,
+    internal val callExecutor: Executor? = null,
+    internal val hasCapturedContext: Boolean = false,
 ) {
     /** Current redirect hop count (starts at `0` and increments on each followed redirect). */
     @Volatile
@@ -82,6 +90,10 @@ public class Call internal constructor(
     /** Call-level tracing span set by the Logging plugin when a tracer is configured (SD-62). */
     @Volatile
     internal var callSpan: Span? = null
+
+    /** Innermost running interceptor invocation on the main path, or `null` when outside one. */
+    @Volatile
+    internal var currentForkOwner: Any? = null
 
     /** True when the current transport send is an auth challenge replay inside the active attempt. */
     @Volatile
@@ -116,7 +128,7 @@ public class Call internal constructor(
     @JvmField
     internal var activeLeaf: Any? = null
 
-    // Call deadline computed once at construction (saturating); absent when no timeout or overflow.
+    // Call deadline computed once at construction (saturating); absent when bound, no timeout, or overflow.
     internal val hasCallDeadline: Boolean
     internal val callDeadlineNanos: Long
 
@@ -132,7 +144,7 @@ public class Call internal constructor(
     internal var hasStartNanos: Boolean = false
 
     init {
-        val timeout = options.timeout
+        val timeout = if (parent != null) null else options.timeout
         if (timeout == null) {
             hasCallDeadline = false
             callDeadlineNanos = 0L
@@ -159,6 +171,21 @@ public class Call internal constructor(
     /** `true` once this call has been cancelled (never `true` for a call-deadline abort or [NONE]). */
     public val isCancelled: Boolean
         get() = (flags and FLAG_CANCELLED) != 0
+
+    /**
+     * Unbound [Sender] running through this pipeline's lazily built side pipeline (no Auth and no
+     * handlers) with this call's trusted origin set and independent per-call options (SD-52,
+     * CALL-14, TRUST-8).
+     *
+     * Use for side work shared across calls (such as token fetches) that should outlive this call.
+     *
+     * @throws IllegalStateException if read on [NONE].
+     */
+    public val sideSender: Sender
+        get() {
+            check(this !== NONE) { "Call.NONE does not belong to a pipeline and has no sideSender" }
+            return SidePipeline.createSideSender(this)
+        }
 
     /**
      * Returns the time remaining until the earliest active deadline (call deadline or active
@@ -248,6 +275,58 @@ public class Call internal constructor(
     }
 
     /**
+     * Submits [task] as a structured concurrent subtask of this call on the call's executor
+     * (per-call executor when set, else the pipeline's), carrying this call's context, deadlines,
+     * and cancellation as a blocking region of this call (SD-51, SD-26, CALL-12).
+     *
+     * If the task has not yet started when a caller blocks on the returned future via
+     * [CompletableFuture.get], timed `get`, [CompletableFuture.join], [await], or a synchronous
+     * engine driver about to park on it, the waiting thread claims and runs [task] inline so a
+     * bounded or single-threaded executor never deadlocks a call on its own fork. With no executor
+     * configured (or on [NONE]), [task] runs inline only when awaited.
+     *
+     * **Compositions do not claim:** combinators such as [CompletableFuture.allOf] and
+     * [CompletableFuture.thenCombine] do not claim unstarted forks and can starve on a saturated
+     * executor; await each fork directly instead.
+     *
+     * Calling [org.dexpace.sdk.core.http.pipeline.Chain.proceed] inside a fork throws
+     * [IllegalStateException], including when the fork is claimed inline on the interceptor's own
+     * thread.
+     *
+     * Each fork is owned by the innermost running interceptor invocation on the main path when
+     * created, else by this call; a fork created inside a fork inherits its parent's owner. When
+     * its owner returns, unfinished owned forks are cancelled and abandoned, late [AutoCloseable]
+     * results are closed, and new forks for that owner are refused.
+     *
+     * @throws IllegalStateException if this call has already ended or been aborted, or if the
+     *   fork's owner has already returned.
+     */
+    public fun <T> fork(task: Callable<T>): CompletableFuture<T> = forkInternal(task)
+
+    /**
+     * Executes a bound side [request] through this pipeline's lazily built side pipeline (no Auth
+     * and no handlers) (SD-21, SD-27, SD-52, CALL-13, CALL-14, TRUST-8).
+     *
+     * The side call inherits this call's trusted origin set (and is never its own trust root),
+     * takes this call's deadlines directly (so an active attempt deadline ends it as a retryable
+     * [NetworkException] and the call deadline as [DeadlineExceededException]), cancels when this
+     * call cancels, and emits events with `isSideCall = true`.
+     *
+     * If the initial side request carries any registered secret header, registered secret query
+     * parameter, or URL userinfo to an untrusted origin, throws [IllegalStateException] before
+     * sending.
+     *
+     * @throws IllegalStateException if called on [NONE], or if the initial request carries a
+     *   registered secret to an untrusted origin.
+     * @throws IOException on transport, deadline, or cancellation failure.
+     */
+    @Throws(IOException::class)
+    public fun send(request: Request): Response {
+        check(this !== NONE) { "Call.NONE does not belong to a pipeline and cannot send side requests" }
+        return SidePipeline.sendBound(this, request)
+    }
+
+    /**
      * Registers a non-blocking [hook] to be invoked if the current attempt or the whole call is
      * aborted.
      *
@@ -313,6 +392,9 @@ public class Call internal constructor(
     }
 
     internal fun startAttemptDeadline() {
+        if (parent != null) {
+            return
+        }
         val attemptTimeout = options.attemptTimeout ?: return
         val nanos = toNanosOrNull(attemptTimeout) ?: return
         val now = clock.monotonic()
@@ -369,14 +451,22 @@ public class Call internal constructor(
     }
 
     internal fun isCallDeadlineExceededNow(): Boolean {
-        if (isCallDeadlineFlagSet()) {
-            return true
+        var anyDeadline = false
+        var cur: Call? = this
+        while (cur != null) {
+            if (cur.isCallDeadlineFlagSet()) {
+                return true
+            }
+            if (cur.hasCallDeadline) {
+                anyDeadline = true
+            }
+            cur = cur.parent
         }
-        if (!hasAnyCallDeadline()) {
+        if (!anyDeadline) {
             return false
         }
         val now = clock.monotonic()
-        var cur: Call? = this
+        cur = this
         while (cur != null) {
             if (cur.hasCallDeadline && now >= cur.callDeadlineNanos) {
                 return true
@@ -493,6 +583,7 @@ public class Call internal constructor(
                 return true
             }
             if (FLAGS_UPDATER.compareAndSet(this, cur, cur or FLAG_DONE)) {
+                cancelRemainingOnCallEnd()
                 return true
             }
         }
@@ -524,66 +615,13 @@ public class Call internal constructor(
                 break
             }
         }
-        performCancelActions(byDeadline)
+        performCancelActionsInternal(byDeadline)
         return true
     }
 
     /** Convenience entry point for SD-33 sync-interrupt detection at region exit. */
     internal fun cancelByInterrupt() {
         cancel(byDeadline = false)
-    }
-
-    private fun performCancelActions(byDeadline: Boolean) {
-        val current = Thread.currentThread()
-        val table = BlockingRegions.ensureTable(this)
-        val forksToCancel: List<RegisteredFork>?
-        val boundToCancel: List<Call>?
-        table.lock.lockYielding()
-        try {
-            for (i in 0 until table.threads.size) {
-                val entry = table.threads[i]
-                val t = entry.thread
-                // Never interrupt the thread running cancel; record delivered ONLY when flag was clear.
-                if (t !== current && !t.isInterrupted) {
-                    t.interrupt()
-                    entry.deliveredInterrupt = true
-                }
-            }
-            forksToCancel =
-                table.forks?.let { list ->
-                    if (list.isEmpty()) {
-                        null
-                    } else {
-                        ArrayList(list).also { list.clear() }
-                    }
-                }
-            boundToCancel =
-                table.boundCalls?.let { list ->
-                    if (list.isEmpty()) {
-                        null
-                    } else {
-                        ArrayList(list).also { list.clear() }
-                    }
-                }
-        } finally {
-            table.lock.unlock()
-        }
-
-        if (forksToCancel != null) {
-            for (i in 0 until forksToCancel.size) {
-                forksToCancel[i].cancelFork()
-            }
-        }
-        if (boundToCancel != null) {
-            for (i in 0 until boundToCancel.size) {
-                boundToCancel[i].cancel(byDeadline)
-            }
-        }
-        fireAbortHooks(finalAbort = true)
-        val leaf = activeLeaf as? AbortableLeaf
-        if (leaf != null) {
-            leaf.abort(byDeadline)
-        }
     }
 
     internal fun fireAbortHooks(finalAbort: Boolean) {
@@ -692,8 +730,8 @@ public class Call internal constructor(
         fallbackMessage: String,
     ): IOException {
         Thread.currentThread().interrupt()
-        return if (isAborted()) {
-            abortException(e)
+        return if (isSelfOrAncestorAborted()) {
+            selfOrAncestorAbortException(e)
         } else {
             InterruptedIOException(fallbackMessage).apply { initCause(e) }
         }
@@ -737,16 +775,16 @@ public class Call internal constructor(
             is TimeoutException -> deadlineException(e)
             is InterruptedException -> {
                 Thread.currentThread().interrupt()
-                if (bounded && isAborted()) {
-                    abortException(e)
+                if (bounded && isSelfOrAncestorAborted()) {
+                    selfOrAncestorAbortException(e)
                 } else {
                     InterruptedIOException("Await interrupted").apply { initCause(e) }
                 }
             }
             is ExecutionException -> unwrapExecutionException(e)
             is CancellationException ->
-                if (bounded && isAborted()) {
-                    abortException(e)
+                if (bounded && isSelfOrAncestorAborted()) {
+                    selfOrAncestorAbortException(e)
                 } else {
                     IOException("Awaited future was cancelled", e)
                 }

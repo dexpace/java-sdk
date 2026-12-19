@@ -13,6 +13,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
 /**
@@ -25,12 +26,14 @@ import java.util.concurrent.locks.ReentrantLock
  *   interrupt this task delivered when the worker exits so pre-existing flags survive).
  * - If the task produces an [AutoCloseable] result after the future was externally completed,
  *   the result is closed best-effort via [closeQuietly].
- * - A waiter that would block on an unstarted fork or fetch can claim and run the task inline
- *   via [claimAndRunInline] to prevent starvation on saturated or single-threaded executors.
+ * - When [claimable] is `true`, a waiter that blocks via [get], timed [get], [join], or
+ *   [claimAndRunInline] claims and runs an unstarted task inline to prevent starvation on
+ *   saturated or single-threaded executors (SD-26, SD-51).
  */
-internal class SdkTask<T>(
+internal open class SdkTask<T>(
     private val task: Callable<T>,
     private val onFinish: (() -> Unit)? = null,
+    private val claimable: Boolean = false,
 ) : CompletableFuture<T>(), Runnable {
     private val lock = ReentrantLock()
     private var state: Int = STATE_NEW
@@ -46,6 +49,30 @@ internal class SdkTask<T>(
      * on the calling thread if claimed. Returns `true` if this call ran the task.
      */
     internal fun claimAndRunInline(): Boolean = executeIfClaimed()
+
+    override fun get(): T {
+        if (claimable && !isDone) {
+            claimAndRunInline()
+        }
+        return super.get()
+    }
+
+    override fun get(
+        timeout: Long,
+        unit: TimeUnit,
+    ): T {
+        if (claimable && !isDone) {
+            claimAndRunInline()
+        }
+        return super.get(timeout, unit)
+    }
+
+    override fun join(): T {
+        if (claimable && !isDone) {
+            claimAndRunInline()
+        }
+        return super.join()
+    }
 
     private fun executeIfClaimed(): Boolean {
         val current = Thread.currentThread()
@@ -83,6 +110,14 @@ internal class SdkTask<T>(
             onFinish?.invoke()
         }
 
+        completeFromExecution(result, failure)
+        return true
+    }
+
+    private fun completeFromExecution(
+        result: T?,
+        failure: Throwable?,
+    ) {
         if (failure != null) {
             val mapped =
                 if (failure is CancellationException) {
@@ -101,7 +136,6 @@ internal class SdkTask<T>(
                 closeQuietly(value)
             }
         }
-        return true
     }
 
     override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
@@ -181,5 +215,19 @@ internal class SdkTask<T>(
             }
             return future
         }
+    }
+}
+
+/**
+ * Claimable [SdkTask] created by [Call.fork] that also acts as its own [RegisteredFork] handle
+ * so no extra wrapper object is allocated per fork (SD-51, SD-27).
+ */
+internal class ForkTask<T>(
+    override val owner: Any,
+    task: Callable<T>,
+    onFinish: () -> Unit,
+) : SdkTask<T>(task = task, onFinish = onFinish, claimable = true), RegisteredFork {
+    override fun cancelFork() {
+        cancel(true)
     }
 }

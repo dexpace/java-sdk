@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.isCurrentThreadInsideFork
 import org.dexpace.sdk.core.http.request.AttributeKey
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
@@ -23,8 +24,9 @@ import java.io.IOException
  *   position's hooks and downstream stages.
  * - [with] returns a new `Chain` carrying an additional scoped attribute visible only to
  *   downstream interceptors and slots (never upstream).
- * - Using a `Chain` after its interceptor invocation or call has finished, or calling [proceed]
- *   from another thread, throws [IllegalStateException].
+ * - Using a `Chain` after its interceptor invocation or call has finished, calling [proceed]
+ *   from another thread, or calling [proceed] from inside [Call.fork] (even when claimed inline)
+ *   throws [IllegalStateException].
  */
 public class Chain internal constructor(
     /** Active [Call] for this pipeline execution. */
@@ -40,8 +42,8 @@ public class Chain internal constructor(
      * Calling [proceed] again within the same interceptor invocation closes the [Response]
      * returned by the previous invocation before dispatching [request] (PIPE-51).
      *
-     * @throws IllegalStateException if this chain is no longer active or called from a thread
-     *   other than the one running its interceptor.
+     * @throws IllegalStateException if this chain is no longer active, called from a thread
+     *   other than the one running its interceptor, or called from inside [Call.fork].
      * @throws IOException on transport, deadline, cancellation, or hook failure.
      */
     @Throws(IOException::class)
@@ -123,6 +125,9 @@ internal class ChainInvocation(
         checkActive(call)
         check(Thread.currentThread() === ownerThread) {
             "Chain.proceed() must be called on the thread running its interceptor"
+        }
+        check(!call.isCurrentThreadInsideFork()) {
+            "Chain.proceed() cannot be called from inside Call.fork()"
         }
     }
 

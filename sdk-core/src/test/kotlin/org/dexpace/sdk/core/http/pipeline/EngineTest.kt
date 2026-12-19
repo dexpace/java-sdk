@@ -368,8 +368,8 @@ class EngineTest {
             // describe() reports non-blocking vs blocking transport (SD-33)
             val blockingDesc = HttpPipeline.builder(HttpTransport { r, _ -> okResponse(r) }).build().describe()
             val asyncDesc = HttpPipeline.builder(FakeHttpTransport(asyncMode = true)).build().describe()
-            assertTrue(blockingDesc.contains("transport blocking"), blockingDesc)
-            assertTrue(asyncDesc.contains("transport non-blocking"), asyncDesc)
+            assertTrue(blockingDesc.contains("(blocking)"), blockingDesc)
+            assertTrue(asyncDesc.contains("(non-blocking)"), asyncDesc)
         } finally {
             pool.shutdownNow()
             ioPool.shutdownNow()

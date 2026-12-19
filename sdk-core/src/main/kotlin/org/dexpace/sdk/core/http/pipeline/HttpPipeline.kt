@@ -49,6 +49,11 @@ public class HttpPipeline private constructor(
     /**
      * Executes [request] synchronously with per-call [options] merged on top of pipeline defaults.
      *
+     * **No re-entrant sends (`PIPE-61`):** a handler (`RequestHook`, `ResponseHook`, `FailureHook`,
+     * or `Interceptor`) MUST NOT call its own pipeline's `send` or `sendAsync`; re-entering runs
+     * every plugin again (including `Auth`, which may be awaiting the handler's result). Use
+     * [Call.send], [Call.sideSender], or [Call.fork] for side work instead.
+     *
      * @throws IOException on transport, deadline, cancellation, or hook failure.
      */
     @Throws(IOException::class)
@@ -62,6 +67,9 @@ public class HttpPipeline private constructor(
      * thread across non-blocking transport stages or scheduled waits, capturing context once on the
      * calling thread through every registered [ContextPropagator] (SD-26, SD-47, SD-53, ASYNC-2,
      * CALL-10, PIPE-42).
+     *
+     * **No re-entrant sends (`PIPE-61`):** a handler MUST NOT call its own pipeline's `send` or
+     * `sendAsync`; use [Call.send], [Call.sideSender], or [Call.fork] for side work instead.
      *
      * When a direct executor (`Runnable::run`) is supplied, resumptions run on the thread that
      * completed the stage or ran the scheduled task while still passing through [Executor.execute].
@@ -91,6 +99,8 @@ public class HttpPipeline private constructor(
                 plan = plan,
                 initialRequest = request,
                 context = captured,
+                callExecutor = executor,
+                hasCapturedContext = true,
             )
         return AsyncDriver.start(call, executor)
     }
@@ -113,21 +123,42 @@ public class HttpPipeline private constructor(
      * Exposes this pipeline as an [HttpTransport] for nesting inside another pipeline (SD-15,
      * SD-45, PIPE-44, TRANSPORT-38).
      *
-     * Calls made through the returned transport inherit the outer [Call]'s deadlines and trusted
-     * origins (never trusting the received request's own origin when invoked under a parent call)
-     * and report [HttpTransport.canSend] identically to this pipeline's underlying transport.
+     * Calls made through the returned transport inherit the outer [Call]'s deadlines, cancellation,
+     * and trusted origins (never trusting the received request's own origin when invoked under a
+     * parent call) and report [HttpTransport.canSend] identically to this pipeline's underlying
+     * transport. Once the nested call commits and returns a response, an abort hook is registered
+     * on the outer attempt holding the nested call so an outer abort or delivered-response handle
+     * still aborts the nested exchange (SD-45).
      */
     public fun asTransport(): HttpTransport =
         object : HttpTransport {
             override fun execute(
                 request: Request,
                 call: Call,
-            ): Response =
-                sendInternal(
-                    request = request,
-                    options = RequestOptions.EMPTY,
-                    parent = if (call === Call.NONE) null else call,
-                )
+            ): Response {
+                if (call === Call.NONE) {
+                    return sendInternal(request, RequestOptions.EMPTY, parent = null)
+                }
+                val merged = plan.mergedDefaults
+                val nestedCall =
+                    Call(
+                        id = Call.nextId(),
+                        options = merged,
+                        clock = plan.clock,
+                        trustRoot = call.trustRoot,
+                        parent = call,
+                        plan = plan,
+                        initialRequest = request,
+                        context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.EMPTY,
+                        callExecutor = call.callExecutor ?: plan.executor,
+                    )
+                val response = SyncDriver(nestedCall).runCall()
+                // SD-45: register one onAbort hook on the outer attempt holding nestedCall directly
+                // (never reading response.abortHandle when firing, since the outer engine overwrites
+                // response.abortHandle with the outer call before delivering).
+                call.onAbort { nestedCall.fireAbortHooks(finalAbort = true) }
+                return response
+            }
 
             override fun canSend(url: URL): Boolean = plan.transport.canSend(url)
         }
@@ -165,6 +196,7 @@ public class HttpPipeline private constructor(
                 plan = plan,
                 initialRequest = request,
                 context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.EMPTY,
+                callExecutor = parent?.callExecutor ?: plan.executor,
             )
         return SyncDriver(call).runCall()
     }

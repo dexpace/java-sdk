@@ -15,7 +15,9 @@ import java.io.IOException
 /**
  * Inline request-transforming hook executed before downstream stages at its [Position] (PLUG-3).
  *
- * Hooks run inline without allocating a blocking frame and MUST NOT block.
+ * Hooks run inline without allocating a blocking frame and MUST NOT block. A handler MUST NOT
+ * call its own pipeline's `send` or `sendAsync` (`PIPE-61`); side work goes through [Call.send],
+ * [Call.sideSender], or [Call.fork].
  */
 public fun interface RequestHook {
     /** Inspects or transforms [request] for [call], returning the request to send downstream. */
@@ -30,7 +32,8 @@ public fun interface RequestHook {
  * Inline response-transforming hook executed after downstream stages return at its [Position]
  * (PLUG-3).
  *
- * Hooks run inline and MUST NOT block.
+ * Hooks run inline and MUST NOT block. A handler MUST NOT call its own pipeline's `send` or
+ * `sendAsync` (`PIPE-61`); side work goes through [Call.send], [Call.sideSender], or [Call.fork].
  */
 public fun interface ResponseHook {
     /** Inspects or transforms [response] for [call], returning the response to propagate upstream. */
@@ -48,6 +51,9 @@ public fun interface ResponseHook {
  * Multiple `FailureHook`s at one position fold in resolved order; throwing an [IOException]
  * replaces the error (attaching the previous error as suppressed) and continues the fold.
  * Unchecked exceptions skip `onFailure` and propagate immediately.
+ *
+ * A handler MUST NOT call its own pipeline's `send` or `sendAsync` (`PIPE-61`); side work goes
+ * through [Call.send], [Call.sideSender], or [Call.fork].
  */
 public fun interface FailureHook {
     /** Observes or replaces [error] for [call], returning the [IOException] to propagate. */
@@ -64,6 +70,9 @@ public fun interface FailureHook {
  * Unlike hooks, an `Interceptor` may block (holding its thread for downstream execution),
  * short-circuit by returning a response without calling [Chain.proceed], or call [Chain.proceed]
  * multiple times (each re-proceed closes the previous response and re-runs the position's hooks).
+ *
+ * A handler MUST NOT call its own pipeline's `send` or `sendAsync` (`PIPE-61`); side work goes
+ * through [Call.send], [Call.sideSender], or [Call.fork].
  */
 public fun interface Interceptor {
     /** Handles [request] by invoking [Chain.proceed] zero or more times and returning a [Response]. */

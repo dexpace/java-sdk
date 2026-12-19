@@ -244,7 +244,8 @@ internal object PipelineCompiler {
             hasCallSpan = hasCallSpan,
             callSpanLifecycle = buildSlots.callSpanLifecycle,
             propagators = compiledPropagators,
-            canUseFastPath = !hasHandlers && !hasSlots && !hasCallSpan && !nonBlockingTransport,
+            canUseFastPath =
+                !hasHandlers && !hasSlots && !hasCallSpan && !nonBlockingTransport && compiledTrustedOrigins.isEmpty(),
             describeText = describeText,
             snapshot = snapshot,
             eventSinks = compiledSinks,

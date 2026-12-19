@@ -114,4 +114,40 @@ final class PipelineJavaCallerTest {
                 };
         assertNotNull(hook);
     }
+
+    @Test
+    void exercisesCallForkSendAndSideSenderFromJava() throws Exception {
+        Executor direct = Runnable::run;
+        HttpTransport transport =
+                (req, call) ->
+                        Response.builder()
+                                .request(req)
+                                .status(Status.OK)
+                                .protocol(Protocol.HTTP_1_1)
+                                .build();
+        Request request = Request.builder().method(Method.GET).url(new URL("https://api.example/j")).build();
+        Request sideReq = Request.builder().method(Method.GET).url(new URL("https://api.example/j-side")).build();
+        HttpPipeline pipeline =
+                HttpPipeline.builder(transport)
+                        .executor(direct)
+                        .intercept(
+                                Position.CALL,
+                                (req, chain) -> {
+                                    String forked = chain.getCall().await(chain.getCall().fork(() -> "ok"));
+                                    assertEquals("ok", forked);
+                                    assertEquals("joined", chain.getCall().fork(() -> "joined").join());
+                                    try (Response side = chain.getCall().send(sideReq)) {
+                                        assertEquals(Status.OK, side.getStatus());
+                                    }
+                                    Sender sideSender = chain.getCall().getSideSender();
+                                    try (Response unbound = sideSender.send(sideReq)) {
+                                        assertEquals(Status.OK, unbound.getStatus());
+                                    }
+                                    return chain.proceed(req);
+                                })
+                        .build();
+        try (Response resp = pipeline.send(request)) {
+            assertEquals(Status.OK, resp.getStatus());
+        }
+    }
 }

@@ -100,6 +100,17 @@ public data class Response private constructor(
     }
 
     /**
+     * Fires the delivered response's abort handle, if any, without clearing the response body
+     * (used by cross-thread SSE close, SD-83, and nested-pipeline abort tests, SD-45).
+     */
+    internal fun fireAbortHandle() {
+        when (val handle = abortHandle) {
+            is Call -> handle.fireAbortHooks(finalAbort = true)
+            is Runnable -> handle.run()
+        }
+    }
+
+    /**
      * Mutable builder for [Response]. Implements the generic [SdkBuilder] contract so it can be
      * driven by builder-folding pipeline steps.
      */

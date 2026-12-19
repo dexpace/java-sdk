@@ -10,6 +10,10 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.RegisteredFork
+import org.dexpace.sdk.core.client.onForkOwnerReturn
+import org.dexpace.sdk.core.client.registerBoundCall
+import org.dexpace.sdk.core.client.registerFork
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -20,6 +24,7 @@ import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.jetbrains.lincheck.Lincheck
 import org.junit.jupiter.api.BeforeEach
+import java.io.IOException
 import java.io.InterruptedIOException
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -372,7 +377,190 @@ class CallStateInterleavingTest {
         }
     }
 
-    // ---- Ordered tests (§10.9 non-fork / single-call seam-ordered rows) -----------------------
+    @Test
+    fun `lincheck 9 - fork registering against cancel is either refused or cancelled`() {
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val cancelled = AtomicBoolean(false)
+            val refused = AtomicBoolean(false)
+            val fork =
+                object : RegisteredFork {
+                    override val owner: Any = call
+
+                    override fun cancelFork() {
+                        cancelled.set(true)
+                    }
+                }
+
+            val t1 =
+                Thread {
+                    try {
+                        call.registerFork(fork)
+                    } catch (_: IllegalStateException) {
+                        refused.set(true)
+                    }
+                }
+            val t2 = Thread { call.cancel(byDeadline = false) }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertTrue(refused.get() || cancelled.get(), "fork racing cancel must be refused or cancelled")
+        }
+    }
+
+    @Test
+    fun `lincheck 10 - fork registering against owner return is either refused or cancelled`() {
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val ownerToken = Any()
+            val cancelled = AtomicBoolean(false)
+            val refused = AtomicBoolean(false)
+            val fork =
+                object : RegisteredFork {
+                    override val owner: Any = ownerToken
+
+                    override fun cancelFork() {
+                        cancelled.set(true)
+                    }
+                }
+
+            val t1 =
+                Thread {
+                    try {
+                        call.registerFork(fork)
+                    } catch (_: IllegalStateException) {
+                        refused.set(true)
+                    }
+                }
+            val t2 = Thread { call.onForkOwnerReturn(ownerToken) }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertTrue(refused.get() || cancelled.get(), "fork racing owner return must be refused or cancelled")
+        }
+    }
+
+    @Test
+    fun `lincheck 11 - prior interrupt survives entering second call region against first cancel`() {
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            val call1 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val call2 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            BlockingRegions.ensureTable(call2)
+            val flagAfterExit = AtomicBoolean(false)
+            val fork =
+                object : RegisteredFork {
+                    override val owner: Any = call2
+
+                    override fun cancelFork() {}
+                }
+
+            val t1 =
+                Thread {
+                    Thread.currentThread().interrupt()
+                    try {
+                        BlockingRegions.run(call1, checkSyncInterrupt = false) {
+                            try {
+                                BlockingRegions.run(call2, checkSyncInterrupt = false) {}
+                            } catch (_: IOException) {
+                                // Expected if call2 aborted.
+                            }
+                        }
+                    } catch (_: IOException) {
+                        // Expected if call1 cancelled before entry.
+                    }
+                    flagAfterExit.set(Thread.currentThread().isInterrupted)
+                    Thread.interrupted()
+                }
+            val t2 =
+                Thread {
+                    try {
+                        call2.registerFork(fork)
+                    } catch (_: IllegalStateException) {
+                        // Expected if call2 closed.
+                    }
+                }
+            val t3 = Thread { call1.cancel(byDeadline = false) }
+            t1.start()
+            t2.start()
+            t3.start()
+            t1.join()
+            t2.join()
+            t3.join()
+
+            assertTrue(
+                flagAfterExit.get(),
+                "prior interrupt flag must survive nested call2 region entry against call1 cancel",
+            )
+        }
+    }
+
+    @Test
+    fun `lincheck 12 - call bound two levels down ends with DeadlineExceededException on ancestor deadline cancel`() {
+        var stage = CompletableFuture<Response>()
+        val pipeline = HttpPipeline.builder(asyncTransport { _, _ -> stage }).build()
+        Lincheck.runConcurrentTest(TWO_LEVEL_INVOCATIONS) {
+            stage = CompletableFuture()
+            val clock = FixedClock()
+            val outer = Call(Call.nextId(), RequestOptions.EMPTY, clock)
+            val middle = Call(Call.nextId(), RequestOptions.EMPTY, clock, parent = outer)
+            val inner =
+                Call(
+                    id = Call.nextId(),
+                    options = RequestOptions.EMPTY,
+                    clock = clock,
+                    trustRoot = sampleReq.url,
+                    parent = middle,
+                    plan = pipeline.plan,
+                    initialRequest = sampleReq,
+                )
+            assertTrue(outer.registerBoundCall(middle))
+            val innerError = AtomicReference<Throwable?>()
+
+            val t1 =
+                Thread {
+                    try {
+                        BlockingRegions.run(outer, checkSyncInterrupt = false) {
+                            try {
+                                BlockingRegions.run(inner, checkSyncInterrupt = true) {}
+                            } catch (_: IOException) {
+                                // Expected if cascade already reached inner.
+                            }
+                            try {
+                                SyncDriver(inner).runCall()
+                            } catch (t: Throwable) {
+                                innerError.set(t)
+                            }
+                        }
+                    } catch (_: IOException) {
+                        // Expected if outer aborted before outer region entry.
+                    }
+                    Thread.interrupted()
+                }
+            val t2 = Thread { outer.cancel(byDeadline = true) }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertFalse(
+                inner.isCancelled,
+                "bound call aborted by grandparent call deadline must never be marked cancelled",
+            )
+            val err = innerError.get()
+            if (err != null) {
+                assertIs<DeadlineExceededException>(
+                    err,
+                    "bound call aborted by grandparent deadline must throw DeadlineExceededException, got $err",
+                )
+            }
+        }
+    }
+
+    // ---- Ordered tests (§10.9 seam-ordered rows) ----------------------------------------------
 
     @Test
     fun `ordered - rejecting executor unwinds responses, completes future, and resumes once`() {
@@ -569,6 +757,210 @@ class CallStateInterleavingTest {
         assertFalse(heldLockDuringHook.get(), "no abort hook may run under the region table lock")
     }
 
+    @Test
+    fun `ordered - prior interrupt survives contended entry into second call region against first cancel`() {
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            repeat(20) { run ->
+                val call1 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+                val call2 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+                val table2 = BlockingRegions.ensureTable(call2)
+                val lockHeld = CountDownLatch(1)
+                val releaseLock = CountDownLatch(1)
+                val enteringCall2 = CountDownLatch(1)
+                val t1Ref = AtomicReference<Thread>()
+                val flagAfterExit = AtomicBoolean(false)
+
+                val holder =
+                    pool.submit {
+                        table2.lock.lock()
+                        try {
+                            lockHeld.countDown()
+                            releaseLock.await(5, TimeUnit.SECONDS)
+                        } finally {
+                            table2.lock.unlock()
+                        }
+                    }
+                assertTrue(lockHeld.await(5, TimeUnit.SECONDS))
+
+                val worker =
+                    pool.submit {
+                        t1Ref.set(Thread.currentThread())
+                        Thread.currentThread().interrupt()
+                        try {
+                            BlockingRegions.run(call1, checkSyncInterrupt = false) {
+                                enteringCall2.countDown()
+                                BlockingRegions.run(call2, checkSyncInterrupt = false) {}
+                            }
+                        } catch (_: IOException) {
+                            // Expected if call aborted.
+                        }
+                        flagAfterExit.set(Thread.currentThread().isInterrupted)
+                        Thread.interrupted()
+                    }
+                assertTrue(enteringCall2.await(5, TimeUnit.SECONDS))
+                val t1 = t1Ref.get()
+                val waitDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(25)
+                while (t1.state != Thread.State.WAITING && System.nanoTime() < waitDeadline) {
+                    Thread.sleep(1L)
+                }
+                call1.cancel(byDeadline = false)
+                releaseLock.countDown()
+                holder.get(5, TimeUnit.SECONDS)
+                worker.get(5, TimeUnit.SECONDS)
+                assertTrue(
+                    flagAfterExit.get(),
+                    "run $run: prior interrupt must survive contended entry into call2 against call1 cancel",
+                )
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `ordered - nested pipeline cancel, post-commit abort, and delivered handle each fire inner abort once`() {
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            verifyNestedInFlightCancel(pool)
+            verifyNestedPostCommitOuterCancel(pool)
+            verifyNestedDeliveredAbortHandle()
+            verifyNestedLateCancelNoOp(pool)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun verifyNestedInFlightCancel(pool: Executor) {
+        val inFlightEntered = CountDownLatch(1)
+        val inFlightAbortRelease = CountDownLatch(1)
+        val inFlightAborts = AtomicInteger(0)
+        val ignoreInterruptTransport =
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response {
+                    call.onAbort {
+                        inFlightAborts.incrementAndGet()
+                        inFlightAbortRelease.countDown()
+                    }
+                    inFlightEntered.countDown()
+                    awaitUninterruptibly(inFlightAbortRelease)
+                    throw IOException("aborted-by-hook")
+                }
+            }
+        val innerInFlight = HttpPipeline.builder(ignoreInterruptTransport).build()
+        val outerInFlight =
+            HttpPipeline.builder(innerInFlight.asTransport())
+                .executor(pool)
+                .build()
+        val inFlightFuture = outerInFlight.sendAsync(sampleReq)
+        assertTrue(inFlightEntered.await(5, TimeUnit.SECONDS))
+        assertTrue(inFlightFuture.cancel(false))
+        assertTrue(
+            inFlightAbortRelease.await(5, TimeUnit.SECONDS),
+            "outer cancel must cascade through bound-call registration to nested transport onAbort",
+        )
+        assertEquals(1, inFlightAborts.get(), "in-flight nested transport onAbort must fire once")
+    }
+
+    private fun awaitUninterruptibly(latch: CountDownLatch) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            try {
+                if (latch.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                    return
+                }
+                return
+            } catch (_: InterruptedException) {
+                // Ignore interrupt like OkHttp over HTTP/1.1 once connected.
+            }
+        }
+    }
+
+    private fun verifyNestedPostCommitOuterCancel(pool: Executor) {
+        val postCommitAborts = AtomicInteger(0)
+        val heldByOuter = CountDownLatch(1)
+        val releaseOuterInterceptor = CountDownLatch(1)
+        val postCommitInner = HttpPipeline.builder(recordingAbortTransport(postCommitAborts)).build()
+        val postCommitOuter =
+            HttpPipeline.builder(postCommitInner.asTransport())
+                .executor(pool)
+                .intercept(Position.CALL) { req, chain ->
+                    val resp = chain.proceed(req)
+                    heldByOuter.countDown()
+                    try {
+                        releaseOuterInterceptor.await(5, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                    resp
+                }
+                .build()
+        val postCommitFuture = postCommitOuter.sendAsync(sampleReq)
+        assertTrue(heldByOuter.await(5, TimeUnit.SECONDS))
+        assertTrue(postCommitFuture.cancel(false))
+        releaseOuterInterceptor.countDown()
+        assertEquals(
+            1,
+            postCommitAborts.get(),
+            "outer cancel while holding nested response must fire nested transport onAbort once (SD-45)",
+        )
+    }
+
+    private fun verifyNestedDeliveredAbortHandle() {
+        val handleAborts = AtomicInteger(0)
+        val handleInner = HttpPipeline.builder(recordingAbortTransport(handleAborts)).build()
+        val handleOuter =
+            HttpPipeline.builder(handleInner.asTransport())
+                .onRequest(Position.CALL) { req, _ -> req }
+                .build()
+        val delivered = handleOuter.send(sampleReq)
+        try {
+            delivered.fireAbortHandle()
+            assertEquals(
+                1,
+                handleAborts.get(),
+                "delivered outer response abortHandle must reach nested transport onAbort once (SD-45)",
+            )
+        } finally {
+            delivered.close()
+        }
+    }
+
+    private fun verifyNestedLateCancelNoOp(pool: Executor) {
+        val lateCancelAborts = AtomicInteger(0)
+        val lateInner = HttpPipeline.builder(recordingAbortTransport(lateCancelAborts)).build()
+        val lateOuter =
+            HttpPipeline.builder(lateInner.asTransport())
+                .executor(pool)
+                .build()
+        val lateFuture = lateOuter.sendAsync(sampleReq)
+        val lateDelivered = lateFuture.get(5, TimeUnit.SECONDS)
+        try {
+            lateFuture.cancel(true)
+            assertEquals(
+                0,
+                lateCancelAborts.get(),
+                "late cancel after outer delivery must never fire nested transport onAbort",
+            )
+        } finally {
+            lateDelivered.close()
+        }
+    }
+
+    private fun recordingAbortTransport(counter: AtomicInteger): HttpTransport =
+        object : HttpTransport {
+            override fun execute(
+                request: Request,
+                call: Call,
+            ): Response {
+                call.onAbort { counter.incrementAndGet() }
+                return TestExecutors.okResponse(request)
+            }
+        }
+
     // ---- Helpers ------------------------------------------------------------------------------
 
     private fun newCall(
@@ -724,6 +1116,7 @@ class CallStateInterleavingTest {
 
     companion object {
         private const val INVOCATIONS = 200
+        private const val TWO_LEVEL_INVOCATIONS = 350
         private val DIRECT = Executor { it.run() }
     }
 }

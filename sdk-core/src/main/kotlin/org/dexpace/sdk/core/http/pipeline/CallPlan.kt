@@ -17,6 +17,7 @@ import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Immutable compiled representation of an [HttpPipeline] built once in [HttpPipeline.Builder.build]
@@ -47,6 +48,51 @@ internal class CallPlan(
     val trustedOrigins: Array<Origin> = EMPTY_ORIGINS,
     val secretHeaders: Array<HttpHeaderName> = EMPTY_SECRET_HEADERS,
 ) {
+    private val sidePlanRef: AtomicReference<CallPlan?> = AtomicReference(null)
+
+    /**
+     * Returns the lazily built side-pipeline [CallPlan], published via lock-free `compareAndSet`
+     * without monitors so virtual-thread carriers are never pinned (SD-52).
+     */
+    internal fun sidePlan(): CallPlan {
+        val existing = sidePlanRef.get()
+        if (existing != null) {
+            return existing
+        }
+        val created = SidePipeline.compileSidePlan(this)
+        return if (sidePlanRef.compareAndSet(null, created)) {
+            created
+        } else {
+            sidePlanRef.get()!!
+        }
+    }
+
+    internal fun hasCompiledSidePlan(): Boolean = sidePlanRef.get() != null
+
+    internal fun withTrustedOrigins(origins: Array<Origin>): CallPlan =
+        CallPlan(
+            transport = transport,
+            executor = executor,
+            scheduler = scheduler,
+            clock = clock,
+            mergedDefaults = mergedDefaults,
+            stages = stages,
+            hasRetrySlot = hasRetrySlot,
+            hasCallSpan = hasCallSpan,
+            callSpanLifecycle = callSpanLifecycle,
+            propagators = propagators,
+            canUseFastPath = canUseFastPath,
+            describeText = describeText,
+            snapshot = snapshot,
+            eventSinks = eventSinks,
+            allowedHeaderNames = allowedHeaderNames,
+            allowedQueryParamNames = allowedQueryParamNames,
+            secretHeaderNames = secretHeaderNames,
+            secretQueryParamNames = secretQueryParamNames,
+            trustedOrigins = origins,
+            secretHeaders = secretHeaders,
+        )
+
     companion object {
         val EMPTY_EVENT_SINKS: Array<EventSink> = emptyArray()
         val EMPTY_ORIGINS: Array<Origin> = emptyArray()

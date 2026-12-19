@@ -276,15 +276,18 @@ public final class org/dexpace/sdk/core/client/Call {
 	public final fun await (Ljava/util/concurrent/Future;)Ljava/lang/Object;
 	public final fun awaitUntil (Lorg/dexpace/sdk/core/client/TimedWait;)V
 	public final fun emit (Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;Ljava/lang/Object;)V
+	public final fun fork (Ljava/util/concurrent/Callable;)Ljava/util/concurrent/CompletableFuture;
 	public final fun getAttempt ()I
 	public final fun getContext ()Lorg/dexpace/sdk/core/instrumentation/CapturedContext;
 	public final fun getHop ()I
 	public final fun getId ()J
 	public final fun getOptions ()Lorg/dexpace/sdk/core/http/request/RequestOptions;
+	public final fun getSideSender ()Lorg/dexpace/sdk/core/client/Sender;
 	public final fun isCancelled ()Z
 	public final fun isObserved (Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;)Z
 	public final fun onAbort (Ljava/lang/Runnable;)V
 	public final fun remaining ()Ljava/time/Duration;
+	public final fun send (Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/http/response/Response;
 	public final fun sleep (Ljava/time/Duration;)V
 	public fun toString ()Ljava/lang/String;
 }

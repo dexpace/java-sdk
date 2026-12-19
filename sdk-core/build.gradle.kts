@@ -75,6 +75,8 @@ val testOnJdk21 =
             includeTestsMatching("org.dexpace.sdk.core.http.pipeline.EngineTest")
             includeTestsMatching("org.dexpace.sdk.core.http.pipeline.DispatchTest")
             includeTestsMatching("org.dexpace.sdk.core.http.pipeline.PoisoningTest")
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.ForkTest")
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SidePipelineTest")
             includeTestsMatching("org.dexpace.sdk.core.client.WaitsTest")
             includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")
             includeTestsMatching("org.dexpace.sdk.core.instrumentation.PropagationTest")

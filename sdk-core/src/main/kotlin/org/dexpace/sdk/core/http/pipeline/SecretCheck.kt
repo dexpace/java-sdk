@@ -60,12 +60,106 @@ internal object SecretCheck {
         if (Origin.isTrusted(call, request.url)) {
             return request
         }
+        if (call.isSideCall && call.hop == 0) {
+            rejectUntrustedSideRequest(
+                request = request,
+                secretHeaders = plan.secretHeaders,
+                secretQueryParamsNormalized = plan.secretQueryParamNames,
+            )
+            return request
+        }
         return stripUntrusted(
             request = request,
             call = call,
             secretHeaders = plan.secretHeaders,
             secretQueryParamsNormalized = plan.secretQueryParamNames,
         )
+    }
+
+    /**
+     * Enforces SD-52 rule (1) on a side call's first hop: if an untrusted [request] carries any
+     * registered secret header, registered secret query parameter, or URL userinfo, throws
+     * [IllegalStateException] naming the secret(s) and redacted origin (never secret values) and
+     * stating either that `trustOrigin(...)` allows it or, for origin-less URLs, that no setting
+     * does.
+     */
+    private fun rejectUntrustedSideRequest(
+        request: Request,
+        secretHeaders: Array<HttpHeaderName>,
+        secretQueryParamsNormalized: Set<String>,
+    ) {
+        val presentHeaders = findPresentSecretHeaders(request, secretHeaders)
+        val url = request.url
+        val hasUserinfo = UrlParts.userinfoEndIndex(url.authority) >= 0
+        val rawQuery = url.query
+        val presentQueryNames =
+            if (secretQueryParamsNormalized.isNotEmpty() && !rawQuery.isNullOrEmpty()) {
+                findPresentSecretQueryParams(rawQuery, secretQueryParamsNormalized)
+            } else {
+                null
+            }
+        if (presentHeaders == null && !hasUserinfo && presentQueryNames == null) {
+            return
+        }
+        val secretNames = formatSecretDescriptions(presentHeaders, presentQueryNames, hasUserinfo)
+        val validOrigin = Origin.of(url)
+        val message =
+            if (validOrigin != null) {
+                val originStr = validOrigin.toOriginString()
+                "Side request carries registered secret ($secretNames) to untrusted origin '$originStr'; " +
+                    "configure trustOrigin(\"$originStr\") on HttpPipeline.Builder to allow it."
+            } else {
+                val redacted = Origin.redactedTargetOrigin(url)
+                "Side request carries registered secret ($secretNames) to untrusted URL '$redacted' " +
+                    "which has no valid origin; no trustOrigin setting can allow it."
+            }
+        throw IllegalStateException(message)
+    }
+
+    private fun formatSecretDescriptions(
+        headers: Set<String>?,
+        queryNames: Set<String>?,
+        hasUserinfo: Boolean,
+    ): String {
+        val parts = ArrayList<String>()
+        if (headers != null) {
+            for (name in headers) {
+                parts.add("header '$name'")
+            }
+        }
+        if (queryNames != null) {
+            for (name in queryNames) {
+                parts.add("query parameter '$name'")
+            }
+        }
+        if (hasUserinfo) {
+            parts.add("URL userinfo")
+        }
+        return parts.joinToString(", ")
+    }
+
+    private fun findPresentSecretQueryParams(
+        rawQuery: String,
+        secretNormalized: Set<String>,
+    ): LinkedHashSet<String>? {
+        var found: LinkedHashSet<String>? = null
+        var cursor = 0
+        val length = rawQuery.length
+        while (cursor < length) {
+            val end = nextQuerySeparator(rawQuery, cursor)
+            if (end > cursor) {
+                val segment = rawQuery.substring(cursor, end)
+                val eq = segment.indexOf('=')
+                val encodedName = if (eq < 0) segment else segment.substring(0, eq)
+                val normalized = UrlParts.normalizeQueryParamName(encodedName)
+                if (normalized in secretNormalized) {
+                    val set = found ?: LinkedHashSet<String>().also { found = it }
+                    set.add(normalized)
+                }
+            }
+            cursor = end + 1
+        }
+        return found
     }
 
     /**

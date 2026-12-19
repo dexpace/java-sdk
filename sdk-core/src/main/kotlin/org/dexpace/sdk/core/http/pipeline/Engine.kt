@@ -10,8 +10,13 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.RegionTable
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.hasEventSinks
+import org.dexpace.sdk.core.client.onForkOwnerReturn
+import org.dexpace.sdk.core.client.registerBoundCall
+import org.dexpace.sdk.core.client.selfOrAncestorAbortException
+import org.dexpace.sdk.core.client.unregisterBoundCall
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -37,11 +42,19 @@ internal suspend fun Call.runCall(): Response {
     if (span != null) {
         attachCallSpan(span)
     }
+    val boundParent = parent
+    var registeredWithParent = false
     val managesAttemptDeadline = !activePlan.hasRetrySlot
     var delivered: Response? = null
     var failure: Throwable? = null
     try {
+        if (boundParent != null) {
+            registeredWithParent = boundParent.registerBoundCall(this)
+        }
         onCallStart(this, request)
+        if (isAborted()) {
+            throw abortException()
+        }
         if (managesAttemptDeadline) {
             startAttemptDeadline()
         }
@@ -53,6 +66,9 @@ internal suspend fun Call.runCall(): Response {
         failure = mapped
         throw mapped
     } finally {
+        if (registeredWithParent) {
+            boundParent!!.unregisterBoundCall(this)
+        }
         if (managesAttemptDeadline) {
             stopAttemptDeadline()
         }
@@ -244,6 +260,8 @@ private fun invokeInterceptorAt(
                 SyncDriver(call).runNested(stage, nextStage, nextReq, nextAttrs)
             }
         }
+    val prevOwner = call.currentForkOwner
+    call.currentForkOwner = invocation
     var returned: Response? = null
     try {
         returned =
@@ -254,6 +272,11 @@ private fun invokeInterceptorAt(
     } catch (t: Throwable) {
         invocation.finishAbnormally()
         throw t
+    } finally {
+        call.currentForkOwner = prevOwner
+        if (call.regionState is RegionTable) {
+            call.onForkOwnerReturn(invocation)
+        }
     }
     if (call.isAborted()) {
         closeQuietly(returned)
@@ -422,8 +445,8 @@ private fun executeBlockingBodyNoEvents(
 
 @Throws(IOException::class)
 private fun checkUnabortedAfterTransport(call: Call) {
-    if (call.isAborted()) {
-        throw call.abortException()
+    if (call.isSelfOrAncestorAborted()) {
+        throw call.selfOrAncestorAbortException()
     }
 }
 
