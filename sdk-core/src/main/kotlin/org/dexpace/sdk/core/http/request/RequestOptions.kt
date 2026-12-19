@@ -123,7 +123,7 @@ public class RequestOptions private constructor(
             operationName = override.operationName ?: this.operationName,
             attributes = mergedAttributes,
             tags = mergedTags,
-            trustAnchor = override.trustAnchor,
+            trustAnchor = override.trustAnchor ?: this.trustAnchor,
         )
     }
 

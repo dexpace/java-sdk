@@ -54,16 +54,16 @@ class SecretCheckTest {
         }
 
     @Test
-    fun `BUILT_IN_HEADERS contains exactly Authorization, Proxy-Authorization, and Cookie`() {
+    fun `builtInHeaders contains exactly Authorization, Proxy-Authorization, and Cookie`() {
         assertEquals(
             setOf(
                 HttpHeaderName.AUTHORIZATION,
                 HttpHeaderName.PROXY_AUTHORIZATION,
                 HttpHeaderName.COOKIE,
             ),
-            SecretCheck.BUILT_IN_HEADERS,
+            SecretCheck.builtInHeaders,
         )
-        assertFalse(xApiKey in SecretCheck.BUILT_IN_HEADERS)
+        assertFalse(xApiKey in SecretCheck.builtInHeaders)
     }
 
     @Test

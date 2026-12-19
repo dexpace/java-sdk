@@ -277,8 +277,8 @@ internal object PipelineCompiler {
         if (registered.isEmpty()) {
             return CallPlan.emptySecretHeaders
         }
-        val all = LinkedHashSet<HttpHeaderName>(SecretCheck.BUILT_IN_HEADERS.size + registered.size)
-        all.addAll(SecretCheck.BUILT_IN_HEADERS)
+        val all = LinkedHashSet<HttpHeaderName>(SecretCheck.builtInHeaders.size + registered.size)
+        all.addAll(SecretCheck.builtInHeaders)
         all.addAll(registered)
         return all.toTypedArray()
     }

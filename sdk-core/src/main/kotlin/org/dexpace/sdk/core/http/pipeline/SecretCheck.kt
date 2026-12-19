@@ -35,7 +35,7 @@ internal object SecretCheck {
      * Built-in secret header names stripped from untrusted requests and shared with `Paginator`
      * (SD-41, SD-44, S4 Provisions).
      */
-    internal val BUILT_IN_HEADERS: Set<HttpHeaderName> =
+    internal val builtInHeaders: Set<HttpHeaderName> =
         Collections.unmodifiableSet(
             LinkedHashSet(
                 listOf(

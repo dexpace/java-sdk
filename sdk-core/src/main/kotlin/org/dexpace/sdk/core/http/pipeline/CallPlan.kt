@@ -96,7 +96,7 @@ internal class CallPlan(
     companion object {
         val emptyEventSinks: Array<EventSink> = emptyArray()
         val emptyOrigins: Array<Origin> = emptyArray()
-        val emptySecretHeaders: Array<HttpHeaderName> = SecretCheck.BUILT_IN_HEADERS.toTypedArray()
+        val emptySecretHeaders: Array<HttpHeaderName> = SecretCheck.builtInHeaders.toTypedArray()
     }
 }
 
