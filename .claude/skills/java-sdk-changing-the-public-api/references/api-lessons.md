@@ -1,7 +1,8 @@
 # Public API lessons
 
 What a change to a published module's API meets that `apiCheck` does not say: breaks its dump shows
-that no Breaking list named, breaks its dump cannot show, and how Java reaches a Kotlin member.
+that no Breaking list named, breaks its dump cannot show, a security fix's behaviour changes, of
+which only a changed exception type breaks, and how Java reaches a Kotlin member.
 
 ## List each signature the dump loses under Breaking, with what a caller writes instead
 `dump-removals-listed-as-breaking`
@@ -64,19 +65,87 @@ that no Breaking list named, breaks its dump cannot show, and how Java reaches a
   lists each abstract member added, a new type's included, each header with supertypes to check,
   and each `protected` member removed, which may be widened; on `a78a693`, `getCallKey` among them.
 
-## A published member that newly rejects, throws or fails is a break the dump misses
+## A published member newly rejecting, throwing, failing or sending differently is a break the dump misses
 `behaviour-break-needs-bang`
 
-- **Rule.** A change making a published member reject input it accepted, throw where it returned,
-  or fail a call that succeeded breaks callers with no signature change, which `apiCheck` passes.
-  The title takes `!`; the Breaking section names the input and what a caller does instead.
+- **Rule.** A change making a published member reject input it accepted, throw where it returned or
+  another type (`references/api-lessons.md#exception-type-change-needs-bang`), fail where it
+  succeeded, or change its request (`references/api-lessons.md#request-change-is-a-break`) breaks
+  callers with no signature change, which `apiCheck` passes, bar a security fix
+  (`references/api-lessons.md#security-fix-is-a-fix`). The title takes `!`; the Breaking section
+  names the input and what a caller does instead.
 - **Why.** #207 made `Headers.Builder` and `HttpHeaderName.fromString` reject non-ASCII names and
   values by widening a predicate an existing `require` calls, "no public signatures change in
-  `sdk-core`", and took `fix!`. #208 listed a second pillar step throwing under Breaking.
-- **Probe.** `git diff origin/main...HEAD -- '*/src/test/*' | grep -E '^-[^-]'` lists the test
-  lines a branch removes, each an input or result a caller may rely on: on `b015fd3`, the
-  transports' non-ASCII `addHeader` calls, while
-  `git show b015fd3 -- sdk-core/api/sdk-core.api | grep -E '^-[^-]'` prints nothing.
+  `sdk-core`", and took `fix!`.
+- **Probe.** `git diff origin/main...HEAD -- '*/src/test/*' | grep -E '^-[^-]'` lists removed test
+  lines, each an input or result a caller may rely on: on `b015fd3`, the transports' non-ASCII
+  `addHeader` calls, while `git show b015fd3 -- sdk-core/api/sdk-core.api | grep -E '^-[^-]'`
+  prints nothing.
+
+## A request changing what a caller or requirement sets is a break a server shows
+`request-change-is-a-break`
+
+- **Rule.** A request lacking or altering, for the same input, its method or URL or a header,
+  cookie, credential or body the caller set or a `docs/product-spec.md` requirement names is a
+  behaviour break (`references/api-lessons.md#behaviour-break-needs-bang`), though each call
+  returns a `Response`. A test shows it, sending the input through the changed path to a
+  `mockwebserver3` server in worktrees of `origin/main` and the head, comparing what
+  `takeRequest()` records.
+- **Why.** No rule placed #574's `Proxy-Authorization` no longer sent into a tunnel, a change
+  removing no test line (#596). Azure.Core 1.23.0 listed cookies no longer sent under Breaking
+  Changes.
+- **Probe.** After `git fetch origin pull/574/head`, #574's `OkHttpTunnelProxyAuthHeaderTest` from
+  its `efa3e88`, run by `./gradlew :sdk-transport-okhttp:test --tests '*OkHttpTunnelProxyAuthHeaderTest' --rerun -i`
+  in a worktree of its `71b7c43`, fails, printing the origin's `Bearer secret-proxy-token`; at
+  `efa3e88` it passes.
+
+## A changed exception type a caller's `catch` misses is a break, in a security fix too
+`exception-type-change-needs-bang`
+
+- **Rule.** A change making an input that threw before throw a type neither the earlier one nor
+  its subclass breaks a caller's `catch`: it takes `!` and a Breaking entry, security fixes too,
+  as a lost signature or `@Throws` change does. Throw such a subclass where
+  `.claude/skills/java-sdk-designing-code/references/design-rules.md#failures-surface-as-the-declared-type`
+  allows the earlier type.
+- **Why.** #572, a security fix, made `JdkHttpTransport.execute` throw `IllegalArgumentException`
+  for a URL `java.net.URI` rejects, where it threw `URISyntaxException`, with no `!`. .NET's
+  breaking-change rules allow "a more derived exception"; requests 2.27.0's `JSONDecodeError`
+  "inherits from previously thrown exceptions".
+- **Probe.** `git diff origin/main...HEAD -- '*/src/main/*' | grep -E '^\+.*(\bthrow |(^|[^.[:alnum:]_])(require|check|error)(NotNull)?\()'`
+  lists explicit throws a branch adds, read against `origin/main`'s type for its input. On
+  `2ad7fd6` it lists two `IllegalArgumentException`s, where `b7051bd` threw `URISyntaxException`
+  for a query holding a raw space.
+
+## A security fix is a fix, the weakness it closes named in its Summary
+`security-fix-is-a-fix`
+
+- **Rule.** A change closing a security weakness, such as a credential or secret reaching a party
+  it should not, a smuggling or injection vector, a lookalike-host or authority-confusion bypass,
+  is a security fix. Its behaviour changes take `fix`, not `!`, even where a call that succeeded
+  now fails, bar `references/api-lessons.md#exception-type-change-needs-bang`. Its Summary names
+  the weakness, what an attacker could do before and on which input, and what a caller now sees or
+  does instead (`references/api-lessons.md#refusal-names-an-opt-out`).
+- **Why.** Azure's release policy files "any security fixes" under Bugs Fixed, as
+  azure-core-http-okhttp 1.14.0, Azure.Core 1.59.0 and Azure.Core 1.66.0-beta.1's CR and LF
+  header-value refusal did. Leak fixes took `fix` on #571, `fix!` on #574, a question on #575
+  (#596).
+- **Probe.** A test shows the attack the Summary names succeeding on `origin/main`, not at the
+  head (`references/api-lessons.md#request-change-is-a-break`).
+
+## Name the opt-out for input a change refuses or a caller's setting it drops
+`refusal-names-an-opt-out`
+
+- **Rule.** A PR newly refusing input or redirects, or dropping what a caller set on purpose,
+  names the opt-out restoring the old behaviour, or what such a caller does instead and why none
+  is given: in a security fix's Summary, otherwise under Breaking.
+- **Why.** Azure JS's `allowCrossOriginRedirects`, azure-core Python's `disable_redirect_cleanup`
+  and curl's `--location-trusted` restore what such fixes refused or dropped; Azure.Core 1.59.0
+  named a separate client, and #573 a caller's own `PaginationStrategy`. #574 and #575 drop headers
+  callers set or rely on (#596).
+- **Probe.** The body names an opt-out or alternative for each input
+  `.claude/skills/java-sdk-reviewing-prs/references/contract.md#refusal-regression` finds refused
+  and each header, cookie or credential `references/api-lessons.md#request-change-is-a-break`
+  finds dropped.
 
 ## A @Throws added or dropped breaks Java callers' source, and the dump records none
 `throws-change-breaks-java-source`

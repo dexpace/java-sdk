@@ -22,8 +22,11 @@ JVM target. Each changes on purpose or not at all. It loads `java-sdk-changing-t
    (`@JvmOverloads`), statics (`@JvmStatic`), names an `internal` mangles (`@JvmSynthetic`),
    nullability, and the checked exceptions a Java caller must catch.
 4. Run each input the change newly refuses on `$main`
-   (`references/contract.md#refusal-regression`), and give a new entry point each combination its
-   sibling refuses: the sync and async forms, the two transports, a builder and its `newBuilder()`.
+   (`references/contract.md#refusal-regression`), send each input whose request it can alter to a
+   `mockwebserver3` server on both trees
+   (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#request-change-is-a-break`),
+   and give a new entry point each combination its sibling refuses: the sync and async forms, the
+   two transports, a builder and its `newBuilder()`.
 5. Read a Java-8 module's class files for major version 52 (`javap -v <class> | grep major`), and a
    module whose target moved for all three overrides `CLAUDE.md` names.
 6. Hold each service registration the change adds or moves
@@ -40,7 +43,9 @@ The matrix is each surface with its diff on both trees and where the PR states i
 - **Rule.** Run every input a change newly refuses, such as a header value, a URL or a builder
   option a validation now throws on, on `$main`. Accepted there and refused on the head is a
   regression unless the PR states it as a break
-  (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#behaviour-break-needs-bang`).
+  (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#behaviour-break-needs-bang`)
+  or, for a security fix, in its Summary with an opt-out or alternative
+  (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#refusal-names-an-opt-out`).
 - **Why.** An over-broad refusal was pinned by the PR's own unit test and passed several rounds
   (dexpace/morphic#763).
 - **Probe.** For each newly refused input, the report gives `$main`'s result beside the head's, and
