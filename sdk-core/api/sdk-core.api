@@ -275,12 +275,14 @@ public final class org/dexpace/sdk/core/client/Call {
 	public static final field NONE Lorg/dexpace/sdk/core/client/Call;
 	public final fun await (Ljava/util/concurrent/Future;)Ljava/lang/Object;
 	public final fun awaitUntil (Lorg/dexpace/sdk/core/client/TimedWait;)V
+	public final fun emit (Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;Ljava/lang/Object;)V
 	public final fun getAttempt ()I
 	public final fun getContext ()Lorg/dexpace/sdk/core/instrumentation/CapturedContext;
 	public final fun getHop ()I
 	public final fun getId ()J
 	public final fun getOptions ()Lorg/dexpace/sdk/core/http/request/RequestOptions;
 	public final fun isCancelled ()Z
+	public final fun isObserved (Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;)Z
 	public final fun onAbort (Ljava/lang/Runnable;)V
 	public final fun remaining ()Ljava/time/Duration;
 	public final fun sleep (Ljava/time/Duration;)V
@@ -855,6 +857,7 @@ public final class org/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder : org
 	public fun build ()Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline;
 	public final fun clock (Lorg/dexpace/sdk/core/config/Clock;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun defaults (Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
+	public final fun eventSink (Lorg/dexpace/sdk/core/http/pipeline/events/EventSink;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun executor (Ljava/util/concurrent/Executor;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun intercept (Lorg/dexpace/sdk/core/http/pipeline/Position;Lorg/dexpace/sdk/core/http/pipeline/Interceptor;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun intercept (Lorg/dexpace/sdk/core/http/pipeline/Position;Lorg/dexpace/sdk/core/http/pipeline/Order;Lorg/dexpace/sdk/core/http/pipeline/Interceptor;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
@@ -912,6 +915,182 @@ public abstract interface class org/dexpace/sdk/core/http/pipeline/RequestHook {
 
 public abstract interface class org/dexpace/sdk/core/http/pipeline/ResponseHook {
 	public abstract fun onResponse (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;)Lorg/dexpace/sdk/core/http/response/Response;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/AttemptFinished {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAttempt ()I
+	public final fun getCallId ()J
+	public final fun getErrorType ()Ljava/lang/String;
+	public final fun getHeaders ()Lorg/dexpace/sdk/core/http/common/Headers;
+	public final fun getHop ()I
+	public final fun getStatus ()Ljava/lang/Integer;
+	public final fun getTimeToHeadersNanos ()J
+	public fun hashCode ()I
+	public final fun isReplay ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/AttemptStarted {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAttempt ()I
+	public final fun getCallId ()J
+	public final fun getHop ()I
+	public final fun getUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isReplay ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/AuthChallenged {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallId ()J
+	public final fun getReason ()Ljava/lang/String;
+	public final fun getScheme ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isReplayed ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/CallCancelled {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallId ()J
+	public final fun getElapsedNanos ()J
+	public final fun getPhase ()Lorg/dexpace/sdk/core/http/pipeline/events/CallPhase;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/CallFinished {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAttempts ()I
+	public final fun getCallId ()J
+	public final fun getDurationNanos ()J
+	public final fun getErrorType ()Ljava/lang/String;
+	public final fun getHops ()I
+	public final fun getMethod ()Lorg/dexpace/sdk/core/http/request/Method;
+	public final fun getOperationName ()Ljava/lang/String;
+	public final fun getOutcome ()Lorg/dexpace/sdk/core/http/pipeline/events/CallFinished$Outcome;
+	public final fun getStatus ()Ljava/lang/Integer;
+	public final fun getUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isSideCall ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/CallFinished$Outcome : java/lang/Enum {
+	public static final field CANCELLED Lorg/dexpace/sdk/core/http/pipeline/events/CallFinished$Outcome;
+	public static final field DEADLINE_EXCEEDED Lorg/dexpace/sdk/core/http/pipeline/events/CallFinished$Outcome;
+	public static final field FAILURE Lorg/dexpace/sdk/core/http/pipeline/events/CallFinished$Outcome;
+	public static final field SUCCESS Lorg/dexpace/sdk/core/http/pipeline/events/CallFinished$Outcome;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/events/CallFinished$Outcome;
+	public static fun values ()[Lorg/dexpace/sdk/core/http/pipeline/events/CallFinished$Outcome;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/CallPhase : java/lang/Enum {
+	public static final field HANDLER Lorg/dexpace/sdk/core/http/pipeline/events/CallPhase;
+	public static final field QUEUED Lorg/dexpace/sdk/core/http/pipeline/events/CallPhase;
+	public static final field TRANSPORT Lorg/dexpace/sdk/core/http/pipeline/events/CallPhase;
+	public static final field WAIT Lorg/dexpace/sdk/core/http/pipeline/events/CallPhase;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/events/CallPhase;
+	public static fun values ()[Lorg/dexpace/sdk/core/http/pipeline/events/CallPhase;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/CallStarted {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallId ()J
+	public final fun getMethod ()Lorg/dexpace/sdk/core/http/request/Method;
+	public final fun getOperationName ()Ljava/lang/String;
+	public final fun getUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isSideCall ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/CoreEvents {
+	public static final field ATTEMPT_FINISHED Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+	public static final field ATTEMPT_STARTED Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+	public static final field AUTH_CHALLENGED Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+	public static final field CALL_CANCELLED Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+	public static final field CALL_FINISHED Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+	public static final field CALL_STARTED Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+	public static final field CREDENTIAL_REFRESHED Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+	public static final field DEADLINE_EXCEEDED Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+	public static final field INSTANCE Lorg/dexpace/sdk/core/http/pipeline/events/CoreEvents;
+	public static final field REDIRECT_FOLLOWED Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+	public static final field RETRY_SCHEDULED Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+	public static final field SECRET_STRIPPED Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/CredentialRefreshed {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallId ()J
+	public final fun getScheme ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isAheadOfExpiry ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/DeadlineExceeded {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallId ()J
+	public final fun getElapsedNanos ()J
+	public final fun getPhase ()Lorg/dexpace/sdk/core/http/pipeline/events/CallPhase;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/EventDefinition {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Class;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPayloadType ()Ljava/lang/Class;
+	public static final fun of (Ljava/lang/String;Ljava/lang/Class;)Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/EventDefinition$Companion {
+	public final fun of (Ljava/lang/String;Ljava/lang/Class;)Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;
+}
+
+public abstract interface class org/dexpace/sdk/core/http/pipeline/events/EventSink {
+	public abstract fun accept (Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;Ljava/lang/Object;J)V
+	public abstract fun observes (Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;)Z
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/RedirectFollowed {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallId ()J
+	public final fun getFrom ()Ljava/lang/String;
+	public final fun getRemovedHeaders ()Ljava/util/Set;
+	public final fun getStatus ()I
+	public final fun getTo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isCrossOrigin ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/RetryScheduled {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallId ()J
+	public final fun getDelay ()Ljava/time/Duration;
+	public final fun getNextAttempt ()I
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isRetryAfterUsed ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/events/SecretStripped {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallId ()J
+	public final fun getHeaderNames ()Ljava/util/Set;
+	public final fun getQueryParameterNames ()Ljava/util/Set;
+	public final fun getTargetOrigin ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/legacy/AsyncHttpPipeline : org/dexpace/sdk/core/client/AsyncHttpClient {

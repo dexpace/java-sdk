@@ -8,6 +8,8 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
+import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.testing.FakeHttpTransport
@@ -228,6 +230,19 @@ class DispatchTest {
         return HttpPipeline.builder(transport)
             .executor(pool)
             .scheduler(scheduler)
+            .eventSink(
+                object : EventSink {
+                    override fun observes(definition: EventDefinition<*>): Boolean = true
+
+                    override fun <T : Any> accept(
+                        definition: EventDefinition<T>,
+                        payload: T,
+                        callId: Long,
+                    ) {
+                        recorded.add("event:${definition.name}:" + Thread.currentThread().name)
+                    }
+                },
+            )
             .configureRetrySlot(
                 delaySlot(Duration.ofMillis(10)) { recorded.add("delay:" + Thread.currentThread().name) },
             )

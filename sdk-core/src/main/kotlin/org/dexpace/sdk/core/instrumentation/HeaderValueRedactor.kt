@@ -27,6 +27,9 @@ internal object HeaderValueRedactor {
     internal val URL_VALUED_HEADERS: Set<HttpHeaderName> =
         setOf(HttpHeaderName.LOCATION, HttpHeaderName.CONTENT_LOCATION)
 
+    internal val URL_VALUED_LOWER_NAMES: Set<String> =
+        URL_VALUED_HEADERS.mapTo(HashSet()) { it.caseInsensitiveName }
+
     /**
      * Joins [values] into a single loggable string. When [name] is a URL-valued header, each value
      * is redacted through [UrlRedactor.redactUrlValue] (using [allowedQueryParams] to gate which

@@ -11,12 +11,16 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
+import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.CompletableFuture
@@ -137,7 +141,7 @@ public class HttpPipeline private constructor(
     ): Response {
         val merged = plan.mergedDefaults.merge(options)
         if (plan.canUseFastPath && parent == null) {
-            if (merged.timeout == null && merged.attemptTimeout == null) {
+            if (plan.eventSinks.isEmpty() && merged.timeout == null && merged.attemptTimeout == null) {
                 return sendFastPath1(plan.transport, request)
             }
             return sendFastPath2(plan, request, merged, parent = null)
@@ -166,6 +170,7 @@ public class HttpPipeline private constructor(
     ) : SdkBuilder<HttpPipeline> {
         private val entries = ArrayList<HandlerEntry>()
         private val propagators = ArrayList<ContextPropagator>()
+        private val eventSinks = ArrayList<EventSink>()
         private var defaults: RequestOptions = RequestOptions.EMPTY
         private var executor: Executor? = null
         private var scheduler: ScheduledExecutorService? = null
@@ -175,11 +180,14 @@ public class HttpPipeline private constructor(
         private var authSlot: SlotStage? = null
         private var loggingSlot: SlotStage? = null
         private var callSpanLifecycle: CallSpanLifecycle? = null
+        private var allowedHeaderNames: Set<String> = EventRedactor.DEFAULT_ALLOWED_HEADER_NAMES
+        private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
         private var anonymousSeq: Int = 0
 
         internal constructor(snapshot: BuilderSnapshot) : this(snapshot.transport) {
             entries.addAll(snapshot.entries)
             propagators.addAll(snapshot.propagators)
+            eventSinks.addAll(snapshot.eventSinks)
             defaults = snapshot.defaults
             executor = snapshot.executor
             scheduler = snapshot.scheduler
@@ -189,6 +197,8 @@ public class HttpPipeline private constructor(
             authSlot = snapshot.authSlot
             loggingSlot = snapshot.loggingSlot
             callSpanLifecycle = snapshot.callSpanLifecycle
+            allowedHeaderNames = snapshot.allowedHeaderNames
+            allowedQueryParamNames = snapshot.allowedQueryParamNames
         }
 
         /** Registers an inline [RequestHook] at [position] with optional ordering [order]. */
@@ -284,6 +294,15 @@ public class HttpPipeline private constructor(
             return this
         }
 
+        /**
+         * Registers an [EventSink] to receive observed pipeline events in registration order
+         * (SD-70, EVT-3).
+         */
+        public fun eventSink(sink: EventSink): Builder {
+            eventSinks.add(sink)
+            return this
+        }
+
         // ---- Internal slot configuration methods (SD-36, S4 Provisions) -----------------------
 
         @JvmSynthetic
@@ -313,6 +332,16 @@ public class HttpPipeline private constructor(
         @JvmSynthetic
         internal fun configureCallSpan(lifecycle: CallSpanLifecycle?): Builder {
             callSpanLifecycle = lifecycle
+            return this
+        }
+
+        @JvmSynthetic
+        internal fun configureEventRedaction(
+            allowedHeaders: Set<HttpHeaderName>,
+            allowedQueryParams: Set<String>,
+        ): Builder {
+            allowedHeaderNames = allowedHeaders.mapTo(HashSet(allowedHeaders.size)) { it.caseInsensitiveName }
+            allowedQueryParamNames = LinkedHashSet(allowedQueryParams)
             return this
         }
 
@@ -365,7 +394,12 @@ public class HttpPipeline private constructor(
                     loggingSlot = loggingSlot,
                     callSpanLifecycle = callSpanLifecycle,
                     propagators = ArrayList(propagators),
+                    eventSinks = ArrayList(eventSinks),
+                    allowedHeaderNames = allowedHeaderNames,
+                    allowedQueryParamNames = allowedQueryParamNames,
                 )
+            val compiledSinks =
+                if (eventSinks.isEmpty()) CallPlan.EMPTY_EVENT_SINKS else eventSinks.toTypedArray()
             val plan =
                 CallPlan(
                     transport = transport,
@@ -381,6 +415,9 @@ public class HttpPipeline private constructor(
                     canUseFastPath = !hasHandlers && !hasSlots && !hasCallSpan && !nonBlockingTransport,
                     describeText = description.toString(),
                     snapshot = snapshot,
+                    eventSinks = compiledSinks,
+                    allowedHeaderNames = allowedHeaderNames,
+                    allowedQueryParamNames = allowedQueryParamNames,
                 )
             return HttpPipeline(plan)
         }

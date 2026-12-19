@@ -9,6 +9,9 @@ package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.pipeline.CallPlan
+import org.dexpace.sdk.core.http.pipeline.events.CallPhase
+import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
+import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
@@ -87,6 +90,10 @@ public class Call internal constructor(
     /** Current lifecycle phase encoded as one of `PHASE_*` for event reporting. */
     @Volatile
     internal var phase: Int = PHASE_HANDLER
+
+    // First lifecycle phase observed when aborting (cancel or call-deadline expiry), or -1 if unset.
+    @Volatile
+    internal var abortPhase: Int = -1
 
     // Flags word: FLAG_CANCELLED (1), FLAG_CALL_DEADLINE (2), FLAG_DONE (4).
     // Updated exclusively via FLAGS_UPDATER compare-and-set loops (Lincheck-safe).
@@ -189,14 +196,8 @@ public class Call internal constructor(
         if (duration.isZero || duration.isNegative) {
             return
         }
-        val prevPhase = phase
-        phase = PHASE_WAIT
-        try {
-            BlockingRegions.run(this) {
-                sleepInsideRegion(duration)
-            }
-        } finally {
-            phase = prevPhase
+        runWaitRegion {
+            sleepInsideRegion(duration)
         }
     }
 
@@ -220,14 +221,8 @@ public class Call internal constructor(
             return awaitUnbounded(future)
         }
         checkFlagsAndDeadlines()
-        val prevPhase = phase
-        phase = PHASE_WAIT
-        try {
-            return BlockingRegions.run(this) {
-                awaitInsideRegion(future)
-            }
-        } finally {
-            phase = prevPhase
+        return runWaitRegion {
+            awaitInsideRegion(future)
         }
     }
 
@@ -247,14 +242,8 @@ public class Call internal constructor(
             return
         }
         checkFlagsAndDeadlines()
-        val prevPhase = phase
-        phase = PHASE_WAIT
-        try {
-            BlockingRegions.run(this) {
-                awaitUntilInsideRegion(wait)
-            }
-        } finally {
-            phase = prevPhase
+        runWaitRegion {
+            awaitUntilInsideRegion(wait)
         }
     }
 
@@ -289,6 +278,31 @@ public class Call internal constructor(
                     else -> true
                 }
         }
+    }
+
+    /**
+     * Returns `true` if at least one [EventSink] registered on this call's pipeline currently
+     * observes [event] (SD-70, EVT-2).
+     *
+     * Always returns `false` on [NONE] or when no sinks are registered. Guard payload construction
+     * with this check before calling [emit] so unobserved events allocate no payload.
+     */
+    public fun isObserved(event: EventDefinition<*>): Boolean = isEventObserved(plan, event)
+
+    /**
+     * Delivers [payload] for [event] synchronously to each registered [EventSink] that observes
+     * [event], in registration order (SD-70, EVT-3, EVT-14).
+     *
+     * Callers should check [isObserved] before constructing [payload] so unobserved events allocate
+     * nothing. Calling `emit` without guarding pays the payload allocation and nothing else — no
+     * unobserved sink receives it. Any non-fatal exception thrown by a sink is caught and logged at
+     * `WARN` so the call continues. No-op on [NONE].
+     */
+    public fun <T : Any> emit(
+        event: EventDefinition<T>,
+        payload: T,
+    ) {
+        deliverEvent(plan, event, payload, id)
     }
 
     // ---- Internal deadline & slot lifecycle helpers -------------------------------------------
@@ -506,6 +520,7 @@ public class Call internal constructor(
                 return false
             }
             if (FLAGS_UPDATER.compareAndSet(this, cur, cur or bit)) {
+                recordAbortPhaseIfUnset(phase)
                 break
             }
         }
@@ -860,5 +875,126 @@ private object CallAbortLogger {
             .event("http.call.abort_hook_failed")
             .cause(error)
             .log("Call.onAbort hook threw; continuing with remaining hooks")
+    }
+
+    fun logEventSinkFailure(
+        eventName: String,
+        message: String,
+        error: Throwable,
+    ) {
+        logger.atWarning()
+            .event("http.event.sink_failed")
+            .field("event.name", eventName)
+            .cause(error)
+            .log(message)
+    }
+}
+
+internal fun Call.hasEventSinks(): Boolean {
+    val sinks = plan?.eventSinks
+    return sinks != null && sinks.isNotEmpty()
+}
+
+internal fun Call.recordAbortPhaseIfUnset(phaseAtAbort: Int) {
+    if (abortPhase < 0) {
+        abortPhase = phaseAtAbort
+    }
+}
+
+internal fun Call.resolveAbortPhase(): CallPhase = phaseCodeToCallPhase(if (abortPhase >= 0) abortPhase else phase)
+
+private inline fun <R> Call.runWaitRegion(block: () -> R): R {
+    val prevPhase = phase
+    phase = Call.PHASE_WAIT
+    try {
+        return BlockingRegions.run(this) {
+            block()
+        }
+    } catch (io: IOException) {
+        recordWaitAbortPhaseIfNeeded(io)
+        throw io
+    } finally {
+        phase = prevPhase
+    }
+}
+
+private fun Call.recordWaitAbortPhaseIfNeeded(io: IOException) {
+    if (isAborted() || io is DeadlineExceededException || io is InterruptedIOException) {
+        recordAbortPhaseIfUnset(Call.PHASE_WAIT)
+    }
+}
+
+private fun isEventObserved(
+    plan: CallPlan?,
+    event: EventDefinition<*>,
+): Boolean {
+    val sinks = plan?.eventSinks
+    if (sinks == null || sinks.isEmpty()) {
+        return false
+    }
+    for (i in sinks.indices) {
+        if (safeObserves(sinks[i], event)) {
+            return true
+        }
+    }
+    return false
+}
+
+private fun <T : Any> deliverEvent(
+    plan: CallPlan?,
+    event: EventDefinition<T>,
+    payload: T,
+    callId: Long,
+) {
+    val sinks = plan?.eventSinks
+    if (sinks == null || sinks.isEmpty()) {
+        return
+    }
+    for (i in sinks.indices) {
+        val sink = sinks[i]
+        if (safeObserves(sink, event)) {
+            safeAccept(sink, event, payload, callId)
+        }
+    }
+}
+
+private fun phaseCodeToCallPhase(code: Int): CallPhase =
+    when (code) {
+        Call.PHASE_QUEUED -> CallPhase.QUEUED
+        Call.PHASE_HANDLER -> CallPhase.HANDLER
+        Call.PHASE_TRANSPORT -> CallPhase.TRANSPORT
+        Call.PHASE_WAIT -> CallPhase.WAIT
+        else -> CallPhase.HANDLER
+    }
+
+private fun safeObserves(
+    sink: EventSink,
+    event: EventDefinition<*>,
+): Boolean =
+    try {
+        sink.observes(event)
+    } catch (e: VirtualMachineError) {
+        throw e
+    } catch (t: Throwable) {
+        CallAbortLogger.logEventSinkFailure(
+            event.name,
+            "EventSink.observes threw; treating event as unobserved for this sink",
+            t,
+        )
+        false
+    }
+
+private fun <T : Any> safeAccept(
+    sink: EventSink,
+    event: EventDefinition<T>,
+    payload: T,
+    callId: Long,
+) {
+    try {
+        sink.accept(event, payload, callId)
+    } catch (e: VirtualMachineError) {
+        throw e
+    } catch (t: Throwable) {
+        CallAbortLogger.logEventSinkFailure(event.name, "EventSink.accept threw; continuing call", t)
     }
 }

@@ -9,8 +9,11 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
+import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
 
@@ -35,7 +38,16 @@ internal class CallPlan(
     val canUseFastPath: Boolean,
     val describeText: String,
     val snapshot: BuilderSnapshot,
-)
+    val eventSinks: Array<EventSink> = EMPTY_EVENT_SINKS,
+    val allowedHeaderNames: Set<String> = EventRedactor.DEFAULT_ALLOWED_HEADER_NAMES,
+    val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
+    val secretHeaderNames: Set<String> = EventRedactor.DEFAULT_SECRET_HEADER_NAMES,
+    val secretQueryParamNames: Set<String> = emptySet(),
+) {
+    companion object {
+        val EMPTY_EVENT_SINKS: Array<EventSink> = emptyArray()
+    }
+}
 
 /**
  * Immutable snapshot of builder entries and settings captured at `build()` so
@@ -55,6 +67,9 @@ internal class BuilderSnapshot(
     val loggingSlot: SlotStage?,
     val callSpanLifecycle: CallSpanLifecycle?,
     val propagators: List<ContextPropagator>,
+    val eventSinks: List<EventSink> = emptyList(),
+    val allowedHeaderNames: Set<String> = EventRedactor.DEFAULT_ALLOWED_HEADER_NAMES,
+    val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
 )
 
 /** Handler registration entry recorded on [HttpPipeline.Builder]. */

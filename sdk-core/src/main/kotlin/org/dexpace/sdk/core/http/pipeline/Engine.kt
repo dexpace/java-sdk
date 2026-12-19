@@ -11,6 +11,8 @@ import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.client.hasEventSinks
+import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -39,6 +41,7 @@ internal suspend fun Call.runCall(): Response {
     var delivered: Response? = null
     var failure: Throwable? = null
     try {
+        onCallStart(this, request)
         if (managesAttemptDeadline) {
             startAttemptDeadline()
         }
@@ -56,6 +59,7 @@ internal suspend fun Call.runCall(): Response {
         if (delivered == null) {
             tryMarkDone()
         }
+        onCallFinish(this, request, delivered, failure)
         if (span != null) {
             spanLifecycle.finish(span, delivered, failure)
         }
@@ -266,25 +270,64 @@ internal suspend fun executeTransportStage(
     call: Call,
     request: Request,
 ): Response {
+    if (call.hasEventSinks()) {
+        return executeTransportStageWithEvents(call, request)
+    }
     val transport = call.plan!!.transport
     TransportFailures.checkBeforeSend(call)
     call.totalAttempts += 1
     val prevPhase = call.phase
     call.phase = Call.PHASE_TRANSPORT
-    val stage =
-        try {
-            transport.executeAsync(request, call)
-        } catch (io: IOException) {
-            call.phase = prevPhase
-            throw mapTransportIo(call, TransportFailures.classify(io, call))
-        } catch (t: Throwable) {
-            call.phase = prevPhase
-            throw t
-        }
+    val stage = startAsyncStageOrNull(transport, request, call, prevPhase)
     if (stage != null) {
         return Suspensions.awaitStage(call, stage, isTransportStage = true, restorePhase = prevPhase)
     }
-    return executeBlockingTransportBody(transport, call, request, prevPhase)
+    return executeBlockingBodyNoEvents(transport, call, request, prevPhase)
+}
+
+@Throws(IOException::class)
+private suspend fun executeTransportStageWithEvents(
+    call: Call,
+    request: Request,
+): Response {
+    val transport = call.plan!!.transport
+    TransportFailures.checkBeforeSend(call)
+    call.totalAttempts += 1
+    val attemptNum = call.attempt
+    val hopNum = call.hop
+    val isReplay = call.isReplay
+    emitAttemptStarted(call, attemptNum, hopNum, isReplay, request)
+    val measureAttempt = call.isObserved(CoreEvents.ATTEMPT_FINISHED)
+    val attemptStartNanos = if (measureAttempt) call.clock.monotonic() else 0L
+    val prevPhase = call.phase
+    call.phase = Call.PHASE_TRANSPORT
+    var response: Response? = null
+    try {
+        val stage = startAsyncStageOrNull(transport, request, call, prevPhase)
+        val raw =
+            if (stage != null) {
+                Suspensions.awaitStage(call, stage, isTransportStage = true, restorePhase = prevPhase)
+            } else {
+                BlockingRegions.run(call) { runTransportExecute(transport, request, call) }
+            }
+        response = raw
+        checkUnabortedAfterTransport(call)
+        emitAttemptFinished(call, attemptNum, hopNum, isReplay, raw, null, measureAttempt, attemptStartNanos)
+        return raw
+    } catch (io: IOException) {
+        closeIfHeld(response)
+        val mapped = mapTransportIo(call, io)
+        recordTransportAbortPhaseIfNeeded(call, mapped)
+        emitAttemptFinished(call, attemptNum, hopNum, isReplay, null, mapped, measureAttempt, attemptStartNanos)
+        throw mapped
+    } catch (t: Throwable) {
+        closeIfHeld(response)
+        recordTransportAbortPhaseIfNeeded(call, t)
+        emitAttemptFinished(call, attemptNum, hopNum, isReplay, null, t, measureAttempt, attemptStartNanos)
+        throw t
+    } finally {
+        call.phase = prevPhase
+    }
 }
 
 @Throws(IOException::class)
@@ -296,12 +339,58 @@ internal fun executeBlockingTransport(
     TransportFailures.checkBeforeSend(call)
     call.totalAttempts += 1
     val prevPhase = call.phase
+    if (!call.hasEventSinks()) {
+        call.phase = Call.PHASE_TRANSPORT
+        return executeBlockingBodyNoEvents(transport, call, request, prevPhase)
+    }
+    val attemptNum = call.attempt
+    val hopNum = call.hop
+    val isReplay = call.isReplay
+    emitAttemptStarted(call, attemptNum, hopNum, isReplay, request)
+    val measureAttempt = call.isObserved(CoreEvents.ATTEMPT_FINISHED)
+    val attemptStartNanos = if (measureAttempt) call.clock.monotonic() else 0L
     call.phase = Call.PHASE_TRANSPORT
-    return executeBlockingTransportBody(transport, call, request, prevPhase)
+    var response: Response? = null
+    try {
+        val raw = BlockingRegions.run(call) { runTransportExecute(transport, request, call) }
+        response = raw
+        checkUnabortedAfterTransport(call)
+        emitAttemptFinished(call, attemptNum, hopNum, isReplay, raw, null, measureAttempt, attemptStartNanos)
+        return raw
+    } catch (io: IOException) {
+        closeIfHeld(response)
+        val mapped = mapTransportIo(call, io)
+        recordTransportAbortPhaseIfNeeded(call, mapped)
+        emitAttemptFinished(call, attemptNum, hopNum, isReplay, null, mapped, measureAttempt, attemptStartNanos)
+        throw mapped
+    } catch (t: Throwable) {
+        closeIfHeld(response)
+        recordTransportAbortPhaseIfNeeded(call, t)
+        emitAttemptFinished(call, attemptNum, hopNum, isReplay, null, t, measureAttempt, attemptStartNanos)
+        throw t
+    } finally {
+        call.phase = prevPhase
+    }
 }
 
 @Throws(IOException::class)
-private fun executeBlockingTransportBody(
+private fun startAsyncStageOrNull(
+    transport: HttpTransport,
+    request: Request,
+    call: Call,
+    prevPhase: Int,
+) = try {
+    transport.executeAsync(request, call)
+} catch (io: IOException) {
+    call.phase = prevPhase
+    throw mapTransportIo(call, TransportFailures.classify(io, call))
+} catch (t: Throwable) {
+    call.phase = prevPhase
+    throw t
+}
+
+@Throws(IOException::class)
+private fun executeBlockingBodyNoEvents(
     transport: HttpTransport,
     call: Call,
     request: Request,
@@ -309,20 +398,29 @@ private fun executeBlockingTransportBody(
 ): Response {
     var response: Response? = null
     try {
-        response =
-            BlockingRegions.run(call) {
-                runTransportExecute(transport, request, call)
-            }
+        val raw = BlockingRegions.run(call) { runTransportExecute(transport, request, call) }
+        response = raw
+        checkUnabortedAfterTransport(call)
+        return raw
     } catch (io: IOException) {
         closeIfHeld(response)
-        throw mapTransportIo(call, io)
+        val mapped = mapTransportIo(call, io)
+        recordTransportAbortPhaseIfNeeded(call, mapped)
+        throw mapped
     } catch (t: Throwable) {
         closeIfHeld(response)
+        recordTransportAbortPhaseIfNeeded(call, t)
         throw t
     } finally {
         call.phase = prevPhase
     }
-    return verifyUnabortedResponse(call, response)
+}
+
+@Throws(IOException::class)
+private fun checkUnabortedAfterTransport(call: Call) {
+    if (call.isAborted()) {
+        throw call.abortException()
+    }
 }
 
 @Throws(IOException::class)
@@ -347,18 +445,6 @@ private fun mapTransportIo(
         io
     }
 
-@Throws(IOException::class)
-private fun verifyUnabortedResponse(
-    call: Call,
-    response: Response,
-): Response {
-    if (call.isAborted()) {
-        closeQuietly(response)
-        throw call.abortException()
-    }
-    return response
-}
-
 /**
  * Fast path 1: empty pipeline with no timeout, no handlers, no slots, no call span, and no event
  * sink (SD-18, SD-33). Zero allocations beyond the transport itself.
@@ -378,8 +464,9 @@ internal fun sendFastPath1(
 
 /**
  * Fast path 2: no handlers, slots, or call span, with a timeout or event sink (SD-18).
- * Reuses the exact same [executeBlockingTransport], [commitCallResponse], and [normalizeCallFailure]
- * helpers as [runCall] so fast path 2 and the engine cannot diverge.
+ * Reuses the exact same [onCallStart], [executeBlockingTransport], [commitCallResponse],
+ * [normalizeCallFailure], and [onCallFinish] helpers as [runCall] so fast path 2 and the engine
+ * cannot diverge.
  */
 @Throws(IOException::class)
 internal fun sendFastPath2(
@@ -396,20 +483,26 @@ internal fun sendFastPath2(
             trustRoot = request.url,
             parent = parent,
             plan = plan,
+            initialRequest = request,
         )
     var delivered: Response? = null
+    var failure: Throwable? = null
     try {
+        onCallStart(call, request)
         call.startAttemptDeadline()
         val raw = executeBlockingTransport(plan.transport, call, request)
         delivered = commitCallResponse(call, raw)
         return delivered
     } catch (t: Throwable) {
-        throw normalizeCallFailure(call, t)
+        val mapped = normalizeCallFailure(call, t)
+        failure = mapped
+        throw mapped
     } finally {
         call.stopAttemptDeadline()
         if (delivered == null) {
             call.tryMarkDone()
         }
+        onCallFinish(call, request, delivered, failure)
     }
 }
 
