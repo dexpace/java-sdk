@@ -255,16 +255,36 @@ private fun invokeInterceptorAt(
 }
 
 /**
- * Shared transport execution invoked by both [Engine.descend] and fast path 2 (SD-18, SD-29,
- * SD-33).
+ * Shared transport execution invoked by [Engine.descend] (SD-29, SD-33, §6.2.3).
+ *
+ * Checks `transport.executeAsync(request, call)` first in both sync and async mode and tail-calls
+ * [Suspensions.awaitStage] when non-null so this function allocates zero coroutine frames. Falls
+ * back to [executeBlockingTransportBody] inside a blocking region when `executeAsync` returns null.
  */
 @Throws(IOException::class)
-internal fun executeTransportStage(
+internal suspend fun executeTransportStage(
     call: Call,
     request: Request,
 ): Response {
     val transport = call.plan!!.transport
-    return executeBlockingTransport(transport, call, request)
+    TransportFailures.checkBeforeSend(call)
+    call.totalAttempts += 1
+    val prevPhase = call.phase
+    call.phase = Call.PHASE_TRANSPORT
+    val stage =
+        try {
+            transport.executeAsync(request, call)
+        } catch (io: IOException) {
+            call.phase = prevPhase
+            throw mapTransportIo(call, TransportFailures.classify(io, call))
+        } catch (t: Throwable) {
+            call.phase = prevPhase
+            throw t
+        }
+    if (stage != null) {
+        return Suspensions.awaitStage(call, stage, isTransportStage = true, restorePhase = prevPhase)
+    }
+    return executeBlockingTransportBody(transport, call, request, prevPhase)
 }
 
 @Throws(IOException::class)
@@ -277,6 +297,16 @@ internal fun executeBlockingTransport(
     call.totalAttempts += 1
     val prevPhase = call.phase
     call.phase = Call.PHASE_TRANSPORT
+    return executeBlockingTransportBody(transport, call, request, prevPhase)
+}
+
+@Throws(IOException::class)
+private fun executeBlockingTransportBody(
+    transport: HttpTransport,
+    call: Call,
+    request: Request,
+    prevPhase: Int,
+): Response {
     var response: Response? = null
     try {
         response =
@@ -384,8 +414,10 @@ internal fun sendFastPath2(
 }
 
 /**
- * Atomically marks [call] done before delivering [response] to the caller (SD-27).
- * If cancellation or the call deadline beat delivery, closes [response] and throws the abort error.
+ * Atomically marks [call] done and attaches [call] as [response]'s internal abort handle before
+ * delivering [response] to the caller (SD-27). If cancellation or the call deadline beat delivery,
+ * closes [response] (leaving [call]'s abort hooks intact for the cancelling thread) and throws the
+ * abort error.
  */
 @Throws(IOException::class)
 internal fun commitCallResponse(
@@ -396,6 +428,7 @@ internal fun commitCallResponse(
         closeQuietly(response)
         throw call.abortException()
     }
+    response.abortHandle = call
     return response
 }
 

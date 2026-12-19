@@ -27,7 +27,9 @@
 -keep class org.dexpace.sdk.core.io.IoProvider { *; }
 
 # Transport SPIs. Concrete transports (e.g. OkHttpTransport) are reached only through these
-# interfaces, so the methods a caller invokes must survive.
+# interfaces, and HttpPipeline.describe() inspects HttpTransport.executeAsync by reflection,
+# so their member names must survive.
+-keep class org.dexpace.sdk.core.client.HttpTransport { *; }
 -keep class org.dexpace.sdk.core.client.HttpClient { *; }
 -keep class org.dexpace.sdk.core.client.AsyncHttpClient { *; }
 

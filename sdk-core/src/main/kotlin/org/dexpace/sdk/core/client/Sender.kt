@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.client
 
+import org.dexpace.sdk.core.http.pipeline.EventLoopCheck
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -61,12 +62,26 @@ public fun interface Sender {
      * External completion of the returned future (including `cancel(false)`, `cancel(true)`,
      * `complete`, `completeExceptionally`, and `obtrude*`) aborts the in-flight work and closes
      * any response produced after completion.
+     *
+     * Event-loop executors implementing Netty's `EventExecutorGroup` are rejected synchronously
+     * with [IllegalStateException] (SD-53).
+     *
+     * @throws IllegalStateException synchronously if [executor] is a rejected event-loop executor.
      */
     public fun sendAsync(
         request: Request,
         options: RequestOptions,
         executor: Executor,
-    ): CompletableFuture<Response> = SdkTask.submit(executor, { send(request, options) })
+    ): CompletableFuture<Response> {
+        EventLoopCheck.checkExecutor(executor)
+        return SdkTask.submit(
+            executor,
+            {
+                EventLoopCheck.checkCurrentThread()
+                send(request, options)
+            },
+        )
+    }
 
     /**
      * Executes [request] asynchronously on [executor] with per-call [options].

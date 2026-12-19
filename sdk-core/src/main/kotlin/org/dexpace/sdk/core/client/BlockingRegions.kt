@@ -18,6 +18,9 @@ import java.util.concurrent.locks.ReentrantLock
 internal interface AbortableLeaf {
     /** Resumes this leaf due to call cancellation or call-deadline expiry. */
     fun abort(byDeadline: Boolean)
+
+    /** Resumes this leaf due to attempt-deadline expiry while call time remains. */
+    fun abortAttemptDeadline()
 }
 
 /**

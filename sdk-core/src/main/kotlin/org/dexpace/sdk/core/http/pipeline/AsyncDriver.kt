@@ -1,0 +1,193 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.http.pipeline
+
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.internal.closeQuietly
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
+
+/**
+ * Asynchronous engine entry point (SD-26, §6.2.3).
+ *
+ * Allocates only the [CallFuture] itself, which simultaneously serves as the returned
+ * [CompletableFuture], the coroutine's terminal continuation, its [EngineDriver], and the first
+ * executor [Runnable] task.
+ */
+internal object AsyncDriver {
+    internal fun start(
+        call: Call,
+        executor: Executor,
+    ): CallFuture {
+        call.phase = Call.PHASE_QUEUED
+        val future = CallFuture(call, executor)
+        try {
+            executor.execute(future)
+        } catch (vm: VirtualMachineError) {
+            call.tryMarkDone()
+            future.completeFailureFromStart(vm)
+            throw vm
+        } catch (t: Throwable) {
+            call.tryMarkDone()
+            future.completeFailureFromStart(t)
+        }
+        return future
+    }
+}
+
+/**
+ * Combined [CompletableFuture], [EngineDriver], coroutine completion, and first executor [Runnable]
+ * for a single asynchronous [Call] (SD-26, SD-27, §6.2.3 rule 2).
+ *
+ * - Every external completion (`cancel`, `complete`, `completeExceptionally`, `obtrudeValue`,
+ *   `obtrudeException`, `orTimeout`) aborts the in-flight call unless the engine has already
+ *   committed via `Call.tryMarkDone()`.
+ * - If the engine produces a [Response] whose delivery loses to an external completion, the
+ *   response is closed immediately (ASYNC-5).
+ * - If [executor] rejects a resumption task, the carried response is closed, the call is cancelled,
+ *   and the coroutine unwinds on the rejecting thread so held responses close and `FailureHook`s
+ *   run; the future fails with the [RejectedExecutionException] (SD-26).
+ */
+internal class CallFuture(
+    private val call: Call,
+    private val executor: Executor,
+) : CompletableFuture<Response>(), EngineDriver, Runnable {
+    @Volatile
+    private var rejectionError: Throwable? = null
+
+    override val context: CoroutineContext
+        get() = this
+
+    override val isAsync: Boolean
+        get() = true
+
+    override fun recordRejection(cause: Throwable) {
+        if (rejectionError == null) {
+            rejectionError = cause
+        }
+    }
+
+    override fun run() {
+        if (call.isAborted() || call.isDone()) {
+            return
+        }
+        call.phase = Call.PHASE_HANDLER
+        try {
+            EventLoopCheck.checkCurrentThread()
+            val outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
+            if (outcome !== COROUTINE_SUSPENDED) {
+                deliverResponse(outcome as Response)
+            }
+        } catch (t: Throwable) {
+            deliverFailure(t)
+        }
+    }
+
+    override fun dispatch(task: Runnable) {
+        try {
+            executor.execute(task)
+        } catch (re: RejectedExecutionException) {
+            unwindOnRejection(task, re)
+        } catch (vm: VirtualMachineError) {
+            if (task is ResumptionTask && !task.hasStarted()) {
+                unwindOnRejection(task, vm)
+            }
+            throw vm
+        } catch (t: Throwable) {
+            if (task is ResumptionTask && !task.hasStarted()) {
+                unwindOnRejection(task, t)
+            } else {
+                deliverFailure(t)
+            }
+        }
+    }
+
+    override fun resumeWith(result: Result<Response>) {
+        val error = result.exceptionOrNull()
+        if (error != null) {
+            deliverFailure(error)
+        } else {
+            deliverResponse(result.getOrThrow())
+        }
+    }
+
+    override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
+        val changed = super.cancel(mayInterruptIfRunning)
+        if (changed) {
+            call.cancel(byDeadline = false)
+        }
+        return changed
+    }
+
+    override fun complete(value: Response): Boolean {
+        val changed = super.complete(value)
+        if (changed) {
+            call.cancel(byDeadline = false)
+        }
+        return changed
+    }
+
+    override fun completeExceptionally(ex: Throwable): Boolean {
+        val changed = super.completeExceptionally(ex)
+        if (changed) {
+            call.cancel(byDeadline = false)
+        }
+        return changed
+    }
+
+    override fun obtrudeValue(value: Response) {
+        super.obtrudeValue(value)
+        call.cancel(byDeadline = false)
+    }
+
+    override fun obtrudeException(ex: Throwable) {
+        super.obtrudeException(ex)
+        call.cancel(byDeadline = false)
+    }
+
+    internal fun completeFailureFromStart(error: Throwable) {
+        super.completeExceptionally(error)
+    }
+
+    private fun deliverResponse(response: Response) {
+        if (!super.complete(response)) {
+            closeQuietly(response)
+        }
+    }
+
+    private fun deliverFailure(error: Throwable) {
+        val mapped = normalizeCallFailure(call, error)
+        call.tryMarkDone()
+        val reported = if (mapped is VirtualMachineError) mapped else (rejectionError ?: mapped)
+        super.completeExceptionally(reported)
+        if (mapped is VirtualMachineError) {
+            throw mapped
+        }
+    }
+
+    private fun unwindOnRejection(
+        task: Runnable,
+        rejection: Throwable,
+    ) {
+        if (task is ResumptionTask && !task.hasStarted()) {
+            task.closeCarriedResponse()
+            recordRejection(rejection)
+            call.cancel(byDeadline = false)
+            task.unwindRejected(rejection)
+        } else {
+            recordRejection(rejection)
+            call.cancel(byDeadline = false)
+            deliverFailure(rejection)
+        }
+    }
+}

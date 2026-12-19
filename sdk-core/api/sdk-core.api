@@ -846,6 +846,7 @@ public final class org/dexpace/sdk/core/http/pipeline/HttpPipeline : org/dexpace
 	public fun executor ()Ljava/util/concurrent/Executor;
 	public final fun newBuilder ()Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public fun send (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lorg/dexpace/sdk/core/http/response/Response;
+	public fun sendAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder : org/dexpace/sdk/core/Builder {

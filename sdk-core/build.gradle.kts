@@ -42,8 +42,69 @@ dependencies {
     // Test-only oracle for `UrlCorpusTest` comparing SDK URL parsing/redaction against OkHttp's
     // `HttpUrl`. Never enters main or published dependencies.
     testImplementation(libs.okhttp)
+
+    // Model-checking concurrency verifier for `CallStateInterleavingTest` (design §10.9).
+    testImplementation(libs.lincheck)
 }
 
 tasks.test {
     useJUnitPlatform()
+    filter {
+        excludeTestsMatching("org.dexpace.sdk.core.http.pipeline.CallStateInterleavingTest")
+    }
+}
+
+val testOnJdk21 =
+    tasks.register<Test>("testOnJdk21") {
+        description = "Runs engine, wait, and URL corpus suites on JDK 21 with a single virtual-thread carrier."
+        group = "verification"
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().runtimeClasspath
+        javaLauncher.set(
+            javaToolchains.launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(21))
+            },
+        )
+        jvmArgs(
+            "-Djdk.virtualThreadScheduler.parallelism=1",
+            "-Djdk.virtualThreadScheduler.maxPoolSize=1",
+        )
+        useJUnitPlatform()
+        filter {
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.EngineTest")
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.DispatchTest")
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.PoisoningTest")
+            includeTestsMatching("org.dexpace.sdk.core.client.WaitsTest")
+            includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")
+        }
+    }
+
+val interleavingTest =
+    tasks.register<Test>("interleavingTest") {
+        description = "Runs Lincheck model-checking interleaving tests on JDK 8 without Kover instrumentation."
+        group = "verification"
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().runtimeClasspath
+        javaLauncher.set(
+            javaToolchains.launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(8))
+            },
+        )
+        useJUnitPlatform()
+        filter {
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.CallStateInterleavingTest")
+        }
+    }
+
+kover {
+    currentProject {
+        instrumentation {
+            // Lincheck cannot instrument classes under Kover's agent (design §10.9).
+            disabledForTestTasks.add("interleavingTest")
+        }
+    }
+}
+
+tasks.named("check") {
+    dependsOn(testOnJdk21, interleavingTest)
 }

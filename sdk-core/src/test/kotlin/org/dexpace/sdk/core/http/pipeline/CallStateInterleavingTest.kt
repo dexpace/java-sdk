@@ -1,0 +1,677 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.http.pipeline
+
+import org.dexpace.sdk.core.client.BlockingRegions
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
+import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.testing.CloseCountingResponseBody
+import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualScheduler
+import org.jetbrains.lincheck.Lincheck
+import org.junit.jupiter.api.BeforeEach
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.time.Duration
+import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Delayed
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Lincheck model-checking and ordered interleaving suite for SD-25–SD-27 per-call state
+ * (design §10.9). Runs exclusively under the JDK 8 `interleavingTest` task without Kover
+ * instrumentation.
+ */
+class CallStateInterleavingTest {
+    private val sampleReq = TestExecutors.sampleRequest("/interleave")
+
+    @BeforeEach
+    fun requireJdk8Launcher() {
+        assertEquals(
+            "1.8",
+            System.getProperty("java.specification.version"),
+            "CallStateInterleavingTest must run on the JDK 8 launcher (design §10.9)",
+        )
+    }
+
+    // ---- Lincheck scenarios (200 invocations each, §10.9 non-fork single-call set) ------------
+
+    @Test
+    fun `lincheck 1 - stage that never completes against cancel always ends and resumes at most once`() {
+        var stage = CompletableFuture<Response>()
+        var resumes = AtomicInteger(0)
+        val pipeline =
+            HttpPipeline.builder(asyncTransport { _, _ -> stage })
+                .configureRetrySlot(countingResumeSlot { resumes.incrementAndGet() })
+                .build()
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            stage = CompletableFuture()
+            resumes = AtomicInteger(0)
+            val call = newCall(pipeline.plan, RequestOptions.EMPTY)
+            val future = CallFuture(call, DIRECT)
+
+            val t1 = Thread { future.run() }
+            val t2 = Thread { future.cancel(false) }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertTrue(future.isDone, "call must end on cancel")
+            assertTrue(resumes.get() <= 1, "continuation resumed ${resumes.get()} times")
+        }
+    }
+
+    @Test
+    fun `lincheck 2 - stage completed with Response by third thread against cancel closes or delivers once`() {
+        var stage = CompletableFuture<Response>()
+        var resumes = AtomicInteger(0)
+        var transportCalled = AtomicBoolean(false)
+        val pipeline =
+            HttpPipeline.builder(
+                asyncTransport { _, _ ->
+                    transportCalled.set(true)
+                    stage
+                },
+            )
+                .configureRetrySlot(countingResumeSlot { resumes.incrementAndGet() })
+                .build()
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            stage = CompletableFuture()
+            resumes = AtomicInteger(0)
+            transportCalled = AtomicBoolean(false)
+            val body = CloseCountingResponseBody.ofText("lc2")
+            val resp = TestExecutors.okResponse(sampleReq, body)
+            val call = newCall(pipeline.plan, RequestOptions.EMPTY)
+            val future = CallFuture(call, DIRECT)
+
+            val t1 = Thread { future.run() }
+            val t2 = Thread { future.cancel(false) }
+            val t3 = Thread { stage.complete(resp) }
+            t1.start()
+            t2.start()
+            t3.start()
+            t1.join()
+            t2.join()
+            t3.join()
+
+            assertTrue(future.isDone, "future must complete")
+            assertTrue(resumes.get() <= 1, "continuation resumed ${resumes.get()} times")
+            if (transportCalled.get()) {
+                if (!future.isCancelled && future.getNow(null) != null) {
+                    assertEquals(0, body.closeCount, "delivered response must stay open")
+                } else {
+                    assertEquals(1, body.closeCount, "undelivered response must close exactly once")
+                }
+            } else {
+                assertTrue(future.isCancelled, "unstarted call must have been cancelled")
+            }
+        }
+    }
+
+    @Test
+    fun `lincheck 3 - leaf arming deadline timer against cancel leaves no timer holding its leaf`() {
+        var stage = CompletableFuture<Response>()
+        var scheduler = MinimalRecordingScheduler()
+        val clock = FixedClock()
+        val delegatingScheduler =
+            object : MinimalRecordingScheduler() {
+                override fun schedule(
+                    command: Runnable,
+                    delay: Long,
+                    unit: TimeUnit,
+                ): ScheduledFuture<*> = scheduler.schedule(command, delay, unit)
+            }
+        val pipeline =
+            HttpPipeline.builder(asyncTransport { _, _ -> stage })
+                .clock(clock)
+                .scheduler(delegatingScheduler)
+                .build()
+        val opts = RequestOptions.builder().timeout(Duration.ofSeconds(30)).build()
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            stage = CompletableFuture()
+            scheduler = MinimalRecordingScheduler()
+            val call = newCall(pipeline.plan, opts)
+            val future = CallFuture(call, DIRECT)
+
+            val t1 = Thread { future.run() }
+            val t2 = Thread { future.cancel(false) }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertTrue(future.isDone, "future must complete")
+            val task = scheduler.lastTask.get()
+            if (task != null) {
+                assertNull(task.leaf, "timer task must not retain its leaf after call ends")
+                assertTrue(scheduler.lastCancelled.get(), "armed timer future must be cancelled")
+            }
+        }
+    }
+
+    @Test
+    fun `lincheck 4 - engine delivery against cancel fires no hook on delivered response`() {
+        var stage = CompletableFuture<Response>()
+        var abortCount = AtomicInteger(0)
+        val pipeline =
+            HttpPipeline.builder(
+                asyncTransport { _, call ->
+                    call.onAbort { abortCount.incrementAndGet() }
+                    stage
+                },
+            ).build()
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            stage = CompletableFuture()
+            abortCount = AtomicInteger(0)
+            val body = CloseCountingResponseBody.ofText("lc4")
+            val resp = TestExecutors.okResponse(sampleReq, body)
+            val call = newCall(pipeline.plan, RequestOptions.EMPTY)
+            val future = CallFuture(call, DIRECT)
+            future.run()
+
+            val t1 = Thread { stage.complete(resp) }
+            val t2 = Thread { future.cancel(false) }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertTrue(future.isDone, "future must complete")
+            if (!future.isCancelled && future.getNow(null) != null) {
+                assertEquals(0, abortCount.get(), "no abort hook may run on delivered response")
+                assertEquals(0, body.closeCount, "delivered response must stay open")
+            } else {
+                assertEquals(1, body.closeCount, "undelivered response must close once")
+            }
+        }
+    }
+
+    @Test
+    fun `lincheck 5 - onAbort registration against cancel runs hook exactly once`() {
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val ran = AtomicInteger(0)
+
+            val t1 = Thread { call.onAbort { ran.incrementAndGet() } }
+            val t2 = Thread { call.cancel(byDeadline = false) }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertEquals(1, ran.get(), "onAbort hook must run exactly once")
+        }
+    }
+
+    @Test
+    fun `lincheck 6 - attempt hook with leaf ending at re-read against cancel runs hook once`() {
+        var stage = CompletableFuture<Response>()
+        var hookRegistered = AtomicBoolean(false)
+        var abortCount = AtomicInteger(0)
+        val pipeline =
+            HttpPipeline.builder(
+                asyncTransport { _, call ->
+                    call.onAbort { abortCount.incrementAndGet() }
+                    hookRegistered.set(true)
+                    stage
+                },
+            ).build()
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            stage = CompletableFuture()
+            hookRegistered = AtomicBoolean(false)
+            abortCount = AtomicInteger(0)
+            val call = newCall(pipeline.plan, RequestOptions.EMPTY)
+            val future = CallFuture(call, DIRECT)
+
+            val t1 = Thread { future.run() }
+            val t2 = Thread { future.cancel(false) }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertTrue(future.isDone, "future must complete")
+            if (hookRegistered.get()) {
+                assertEquals(1, abortCount.get(), "registered attempt hook must run once on abort")
+            }
+        }
+    }
+
+    @Test
+    fun `lincheck 7 - thread entering and leaving region against cancel leaves flag clear`() {
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val flagAfterExit = AtomicBoolean(false)
+
+            val t1 =
+                Thread {
+                    try {
+                        BlockingRegions.run(call, checkSyncInterrupt = false) {}
+                    } catch (_: IOException) {
+                        // Expected if cancel ran before region entry.
+                    }
+                    flagAfterExit.set(Thread.currentThread().isInterrupted)
+                    Thread.interrupted()
+                }
+            val t2 = Thread { call.cancel(byDeadline = false) }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertFalse(flagAfterExit.get(), "cancel interrupt must not poison thread after leaving region")
+        }
+    }
+
+    @Test
+    fun `lincheck 8 - thread with prior interrupt flag entering and leaving region against cancel keeps flag`() {
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val flagAfterExit = AtomicBoolean(false)
+
+            val t1 =
+                Thread {
+                    Thread.currentThread().interrupt()
+                    try {
+                        BlockingRegions.run(call, checkSyncInterrupt = false) {}
+                    } catch (_: IOException) {
+                        // Expected if cancel ran before region entry.
+                    }
+                    flagAfterExit.set(Thread.currentThread().isInterrupted)
+                    Thread.interrupted()
+                }
+            val t2 = Thread { call.cancel(byDeadline = false) }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertTrue(flagAfterExit.get(), "prior interrupt flag must survive region exit")
+        }
+    }
+
+    // ---- Ordered tests (§10.9 non-fork / single-call seam-ordered rows) -----------------------
+
+    @Test
+    fun `ordered - rejecting executor unwinds responses, completes future, and resumes once`() {
+        val submits = AtomicInteger(0)
+        val rejectSecond =
+            Executor { task ->
+                if (submits.incrementAndGet() == 1) {
+                    task.run()
+                } else {
+                    throw RejectedExecutionException("reject-2")
+                }
+            }
+        val stage = CompletableFuture<Response>()
+        val resumes = AtomicInteger(0)
+        val pipeline =
+            HttpPipeline.builder(asyncTransport { _, _ -> stage })
+                .executor(rejectSecond)
+                .configureRetrySlot(countingResumeSlot(resumes))
+                .build()
+        val future = pipeline.sendAsync(sampleReq)
+        val body = CloseCountingResponseBody.ofText("rej")
+        stage.complete(TestExecutors.okResponse(sampleReq, body))
+
+        assertTrue(future.isDone)
+        val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertIs<RejectedExecutionException>(ex.cause)
+        assertEquals(1, body.closeCount)
+        assertEquals(1, resumes.get(), "continuation must resume once on rejection unwind")
+    }
+
+    @Test
+    fun `ordered - rejecting scheduler resumes continuation once and closes late Response`() {
+        val closedScheduler = ManualScheduler().apply { shutdown() }
+        val stage = CompletableFuture<Response>()
+        val resumes = AtomicInteger(0)
+        val pipeline =
+            HttpPipeline.builder(asyncTransport { _, _ -> stage })
+                .executor(DIRECT)
+                .scheduler(closedScheduler)
+                .configureRetrySlot(countingResumeSlot(resumes))
+                .build()
+        val opts = RequestOptions.builder().timeout(Duration.ofSeconds(5)).build()
+        val future = pipeline.sendAsync(sampleReq, opts)
+
+        val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertIs<RejectedExecutionException>(ex.cause)
+        assertEquals(1, resumes.get(), "rejected schedule must resume continuation exactly once")
+        val lateBody = CloseCountingResponseBody.ofText("late")
+        stage.complete(TestExecutors.okResponse(sampleReq, lateBody))
+        assertEquals(1, lateBody.closeCount)
+    }
+
+    @Test
+    fun `ordered - attempt deadline fires attempt 1 hook before attempt 2 starts and call deadline ends call`() {
+        val clock = FixedClock()
+        val scheduler = ManualScheduler(clock)
+        val attempt1Abort = AtomicInteger(0)
+        val attempt2Abort = AtomicInteger(0)
+        val attemptNum = AtomicInteger(0)
+        val stage1 = CompletableFuture<Response>()
+        val stage2 = CompletableFuture<Response>()
+        val transport =
+            asyncTransport { _, call ->
+                if (attemptNum.incrementAndGet() == 1) {
+                    call.onAbort { attempt1Abort.incrementAndGet() }
+                    stage1
+                } else {
+                    call.onAbort { attempt2Abort.incrementAndGet() }
+                    stage2
+                }
+            }
+        val twoAttemptSlot =
+            object : SlotStage {
+                override val description: String = "two-attempt"
+
+                override suspend fun execute(
+                    call: Call,
+                    request: Request,
+                    chainAttributes: ChainAttributes?,
+                    nextStage: Int,
+                ): Response {
+                    call.startAttemptDeadline()
+                    try {
+                        return call.descend(nextStage, request, chainAttributes)
+                    } catch (e: NetworkException) {
+                        if (call.isAborted()) {
+                            throw e
+                        }
+                        call.stopAttemptDeadline()
+                        call.resetAttemptAbortHooks()
+                        call.attempt = 2
+                        call.startAttemptDeadline()
+                        return call.descend(nextStage, request, chainAttributes)
+                    } finally {
+                        call.stopAttemptDeadline()
+                    }
+                }
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .executor(DIRECT)
+                .scheduler(scheduler)
+                .configureRetrySlot(twoAttemptSlot)
+                .build()
+        val opts =
+            RequestOptions.builder()
+                .timeout(Duration.ofSeconds(10))
+                .attemptTimeout(Duration.ofSeconds(2))
+                .build()
+
+        val future = pipeline.sendAsync(sampleReq, opts)
+        clock.advance(Duration.ofSeconds(2))
+        scheduler.runDue()
+
+        assertEquals(2, attemptNum.get(), "attempt 2 must have started after attempt 1 deadline")
+        assertEquals(1, attempt1Abort.get(), "attempt 1 hook must have fired once")
+        assertEquals(0, attempt2Abort.get(), "attempt 1 deadline must never fire attempt 2 hook")
+
+        // Advance past call deadline -> DeadlineExceededException + attempt 2 hook fires once
+        clock.advance(Duration.ofSeconds(9))
+        scheduler.runDue()
+        val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertIs<DeadlineExceededException>(ex.cause)
+        assertEquals(1, attempt2Abort.get(), "call deadline must fire attempt 2 hook once")
+    }
+
+    @Test
+    fun `ordered - nested driver parked before call deadline keeps flag clear and before interrupt keeps flag set`() {
+        val interceptorFlagOnDeadline = AtomicBoolean(true)
+        val pipeline =
+            HttpPipeline.builder(asyncTransport { _, _ -> CompletableFuture() })
+                .intercept(Position.CALL) { req, chain ->
+                    try {
+                        chain.proceed(req)
+                    } catch (e: DeadlineExceededException) {
+                        interceptorFlagOnDeadline.set(Thread.currentThread().isInterrupted)
+                        throw e
+                    }
+                }
+                .build()
+        val opts = RequestOptions.builder().timeout(Duration.ofMillis(100)).build()
+        assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
+        assertFalse(interceptorFlagOnDeadline.get(), "call deadline must never interrupt thread running cancel")
+        assertFalse(Thread.currentThread().isInterrupted)
+
+        // Caller interrupt keeps flag set
+        val parked = CountDownLatch(1)
+        val intPipeline =
+            HttpPipeline.builder(
+                asyncTransport { _, _ ->
+                    parked.countDown()
+                    CompletableFuture()
+                },
+            )
+                .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
+                .build()
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val threadRef = AtomicReference<Thread>()
+            val flagSet = AtomicBoolean(false)
+            val errRef = AtomicReference<Throwable?>()
+            val f =
+                pool.submit {
+                    threadRef.set(Thread.currentThread())
+                    try {
+                        intPipeline.send(sampleReq)
+                    } catch (t: Throwable) {
+                        errRef.set(t)
+                        flagSet.set(Thread.currentThread().isInterrupted)
+                    } finally {
+                        Thread.interrupted()
+                    }
+                }
+            assertTrue(parked.await(5, TimeUnit.SECONDS))
+            threadRef.get().interrupt()
+            f.get(5, TimeUnit.SECONDS)
+            assertIs<InterruptedIOException>(errRef.get())
+            assertTrue(flagSet.get())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `ordered - onAbort hook never runs while holding the region table lock`() {
+        val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val table = BlockingRegions.ensureTable(call)
+        val heldLockDuringHook = AtomicBoolean(true)
+        call.onAbort {
+            heldLockDuringHook.set(table.lock.isHeldByCurrentThread)
+        }
+        assertTrue(call.cancel(byDeadline = false))
+        assertFalse(heldLockDuringHook.get(), "no abort hook may run under the region table lock")
+    }
+
+    // ---- Helpers ------------------------------------------------------------------------------
+
+    private fun newCall(
+        plan: CallPlan,
+        options: RequestOptions,
+    ): Call =
+        Call(
+            id = Call.nextId(),
+            options = options,
+            clock = plan.clock,
+            trustRoot = sampleReq.url,
+            parent = null,
+            plan = plan,
+            initialRequest = sampleReq,
+        )
+
+    private fun asyncTransport(handler: (Request, Call) -> CompletionStage<Response>): HttpTransport =
+        object : HttpTransport {
+            override fun execute(
+                request: Request,
+                call: Call,
+            ): Response = error("unexpected blocking execute")
+
+            override fun executeAsync(
+                request: Request,
+                call: Call,
+            ): CompletionStage<Response> = handler(request, call)
+        }
+
+    private fun countingResumeSlot(counter: AtomicInteger): SlotStage = countingResumeSlot { counter.incrementAndGet() }
+
+    private fun countingResumeSlot(onResume: () -> Unit): SlotStage =
+        object : SlotStage {
+            override val description: String = "count-resume"
+
+            override suspend fun execute(
+                call: Call,
+                request: Request,
+                chainAttributes: ChainAttributes?,
+                nextStage: Int,
+            ): Response =
+                try {
+                    val r = call.descend(nextStage, request, chainAttributes)
+                    onResume()
+                    r
+                } catch (t: Throwable) {
+                    onResume()
+                    throw t
+                }
+        }
+
+    private open class MinimalRecordingScheduler : ScheduledExecutorService {
+        val lastTask = AtomicReference<LeafTimerTask?>()
+        val lastCancelled = AtomicBoolean(false)
+
+        override fun schedule(
+            command: Runnable,
+            delay: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<*> {
+            if (command is LeafTimerTask) {
+                lastTask.set(command)
+            }
+            return object : ScheduledFuture<Any?> {
+                override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
+                    lastCancelled.set(true)
+                    return true
+                }
+
+                override fun isCancelled(): Boolean = lastCancelled.get()
+
+                override fun isDone(): Boolean = lastCancelled.get()
+
+                override fun get(): Any? = null
+
+                override fun get(
+                    timeout: Long,
+                    unit: TimeUnit,
+                ): Any? = null
+
+                override fun getDelay(unit: TimeUnit): Long = 0L
+
+                override fun compareTo(other: Delayed): Int = 0
+            }
+        }
+
+        override fun <V : Any?> schedule(
+            callable: Callable<V>,
+            delay: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<V> = throw UnsupportedOperationException()
+
+        override fun scheduleAtFixedRate(
+            command: Runnable,
+            initialDelay: Long,
+            period: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<*> = throw UnsupportedOperationException()
+
+        override fun scheduleWithFixedDelay(
+            command: Runnable,
+            initialDelay: Long,
+            delay: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<*> = throw UnsupportedOperationException()
+
+        override fun shutdown() {}
+
+        override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
+
+        override fun isShutdown(): Boolean = false
+
+        override fun isTerminated(): Boolean = false
+
+        override fun awaitTermination(
+            timeout: Long,
+            unit: TimeUnit,
+        ): Boolean = true
+
+        override fun <T : Any?> submit(task: Callable<T>): java.util.concurrent.Future<T> =
+            throw UnsupportedOperationException()
+
+        override fun <T : Any?> submit(
+            task: Runnable,
+            result: T,
+        ): java.util.concurrent.Future<T> = throw UnsupportedOperationException()
+
+        override fun submit(task: Runnable): java.util.concurrent.Future<*> = throw UnsupportedOperationException()
+
+        override fun <T : Any?> invokeAll(
+            tasks: MutableCollection<out Callable<T>>,
+        ): MutableList<java.util.concurrent.Future<T>> = throw UnsupportedOperationException()
+
+        override fun <T : Any?> invokeAll(
+            tasks: MutableCollection<out Callable<T>>,
+            timeout: Long,
+            unit: TimeUnit,
+        ): MutableList<java.util.concurrent.Future<T>> = throw UnsupportedOperationException()
+
+        override fun <T : Any?> invokeAny(tasks: MutableCollection<out Callable<T>>): T =
+            throw UnsupportedOperationException()
+
+        override fun <T : Any?> invokeAny(
+            tasks: MutableCollection<out Callable<T>>,
+            timeout: Long,
+            unit: TimeUnit,
+        ): T = throw UnsupportedOperationException()
+
+        override fun execute(command: Runnable) {
+            command.run()
+        }
+    }
+
+    companion object {
+        private const val INVOCATIONS = 200
+        private val DIRECT = Executor { it.run() }
+    }
+}

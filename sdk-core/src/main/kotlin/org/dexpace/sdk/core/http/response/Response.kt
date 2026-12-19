@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.response
 
+import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
@@ -47,6 +48,14 @@ public data class Response private constructor(
     val headers: Headers,
     val body: ResponseBody?,
 ) : Closeable {
+    /**
+     * Internal abort handle attached before delivery (the owning [Call] on a pipeline call, or a
+     * transport [Runnable] on `Call.NONE`). Declared in the class body so it stays outside
+     * `equals`, `hashCode`, `toString`, and `copy` (SD-27).
+     */
+    @Volatile
+    internal var abortHandle: Any? = null
+
     /** True when [status] is in the 1xx informational range. */
     public val isInformational: Boolean get() = status.isInformational
 
@@ -77,7 +86,17 @@ public data class Response private constructor(
      */
     @Throws(IOException::class)
     override fun close() {
-        body?.close()
+        try {
+            body?.close()
+        } finally {
+            val handle = abortHandle
+            if (handle != null) {
+                abortHandle = null
+                if (handle is Call) {
+                    handle.clearDeliveredAbortHooks()
+                }
+            }
+        }
     }
 
     /**

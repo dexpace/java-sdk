@@ -51,10 +51,6 @@ internal class SyncDriver(
         get() = false
 
     override fun dispatch(task: Runnable) {
-        if (Thread.currentThread() === ownerThread && !completed) {
-            task.run()
-            return
-        }
         while (!PENDING_UPDATER.compareAndSet(this, null, task)) {
             Thread.yield()
         }
@@ -143,7 +139,7 @@ internal class SyncDriver(
         } else {
             val leaf = call.activeLeaf as? AbortableLeaf
             if (leaf != null) {
-                leaf.abort(byDeadline = false)
+                leaf.abortAttemptDeadline()
             }
         }
     }

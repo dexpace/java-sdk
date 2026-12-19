@@ -7,6 +7,8 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
+import io.netty.util.concurrent.EventExecutorGroup
+import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.config.Clock
@@ -19,6 +21,10 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualScheduler
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import reactor.core.scheduler.NonBlocking
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
@@ -26,15 +32,29 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -336,5 +356,773 @@ class EngineTest {
         assertEquals(listOf("derived-only"), derivedTrace)
     }
 
+    @Test
+    fun `sendAsync runs across direct, pool, and blocking or async transports and attaches abortHandle`() {
+        val pool = Executors.newFixedThreadPool(2)
+        val ioPool = Executors.newSingleThreadExecutor()
+        try {
+            val direct = Executor { it.run() }
+            for (exec in listOf(direct, pool)) {
+                runAsyncTransportGrid(exec, ioPool)
+            }
+            // describe() reports non-blocking vs blocking transport (SD-33)
+            val blockingDesc = HttpPipeline.builder(HttpTransport { r, _ -> okResponse(r) }).build().describe()
+            val asyncDesc = HttpPipeline.builder(FakeHttpTransport(asyncMode = true)).build().describe()
+            assertTrue(blockingDesc.contains("transport blocking"), blockingDesc)
+            assertTrue(asyncDesc.contains("transport non-blocking"), asyncDesc)
+        } finally {
+            pool.shutdownNow()
+            ioPool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `sendAsync runs across blocking and async transports on virtual thread executor`() {
+        val vt = TestExecutors.virtualThreadExecutorOrNull()
+        assumeTrue(vt != null, "Virtual threads require JDK 21+")
+        val ioPool = Executors.newSingleThreadExecutor()
+        try {
+            runAsyncTransportGrid(vt!!, ioPool)
+        } finally {
+            vt?.shutdownNow()
+            ioPool.shutdownNow()
+        }
+    }
+
+    private fun runAsyncTransportGrid(
+        executor: Executor,
+        ioPool: Executor,
+    ) {
+        val transports =
+            listOf(
+                FakeHttpTransport(asyncMode = false).respond { r, _ -> okResponse(r) },
+                FakeHttpTransport(asyncMode = true).respond { r, _ -> okResponse(r) },
+                FakeHttpTransport(asyncMode = true).enqueueHandler { r, call ->
+                    call.onAbort {}
+                    val stage = CompletableFuture<Response>()
+                    ioPool.execute { stage.complete(okResponse(r)) }
+                    stage
+                },
+            )
+        for (transport in transports) {
+            val seenCalls = CopyOnWriteArrayList<Call>()
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(executor)
+                    .onRequest(Position.CALL) { req, call ->
+                        seenCalls.add(call)
+                        req
+                    }
+                    .onResponse(Position.CALL) { resp, call ->
+                        seenCalls.add(call)
+                        resp
+                    }
+                    .build()
+            val response = pipeline.sendAsync(sampleReq).get(5, TimeUnit.SECONDS)
+            assertEquals(2, seenCalls.size)
+            assertSame(seenCalls[0], seenCalls[1], "every handler in one call must see the same Call (CALL-1)")
+            assertSame(seenCalls[0], response.abortHandle, "delivered response must carry its Call abortHandle")
+            // abortHandle stays outside equals/hashCode/toString
+            val plainCopy = response.newBuilder().build()
+            assertEquals(plainCopy, response)
+            assertEquals(plainCopy.hashCode(), response.hashCode())
+            assertEquals(plainCopy.toString(), response.toString())
+            response.close()
+            assertNull(response.abortHandle, "Response.close must clear abortHandle")
+            assertNull(seenCalls[0].abortHooks, "Response.close must clear delivered Call abort hooks")
+        }
+    }
+
+    @Test
+    fun `completion vs cancel race closes every Response once or delivers it unclosed (1000 x 10)`() {
+        val pool = Executors.newSingleThreadExecutor()
+        val racer = Executors.newSingleThreadExecutor()
+        try {
+            repeat(TEN_RUNS) { run ->
+                repeat(THOUSAND_RACES) { idx ->
+                    val stage = CompletableFuture<Response>()
+                    val body = CloseCountingResponseBody.ofText("r-$run-$idx")
+                    val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+                    val pipeline = HttpPipeline.builder(transport).executor(pool).build()
+                    val future = pipeline.sendAsync(sampleReq)
+                    // Ensure the worker has entered awaitStage and registered whenComplete on stage.
+                    flushExecutor(pool)
+                    val barrier = CyclicBarrier(2)
+                    val resp = okResponse(sampleReq, body)
+                    val f =
+                        racer.submit {
+                            barrier.await()
+                            stage.complete(resp)
+                        }
+                    barrier.await()
+                    future.cancel(false)
+                    f.get(5, TimeUnit.SECONDS)
+                    val delivered = runCatching { future.get(5, TimeUnit.SECONDS) }.getOrNull()
+                    if (delivered != null) {
+                        assertEquals(0, body.closeCount, "run=$run idx=$idx delivered response must be open")
+                        delivered.close()
+                    } else {
+                        flushExecutor(pool)
+                    }
+                    assertEquals(1, body.closeCount, "run=$run idx=$idx response must be closed once")
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+            racer.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `delivery vs cancel race delivers readable response with no abort or cancels with closed response (100000)`() {
+        val direct = Executor { it.run() }
+        val racer = Executors.newSingleThreadExecutor()
+        try {
+            for (i in 0 until HUNDRED_THOUSAND_RACES) {
+                val stage = CompletableFuture<Response>()
+                val body = CloseCountingResponseBody.ofText("del-$i")
+                val abortCount = AtomicInteger(0)
+                val transport =
+                    FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+                        call.onAbort { abortCount.incrementAndGet() }
+                        stage
+                    }
+                val pipeline = HttpPipeline.builder(transport).executor(direct).build()
+                val future = pipeline.sendAsync(sampleReq)
+                val barrier = CyclicBarrier(2)
+                val completeTask =
+                    racer.submit {
+                        barrier.await()
+                        stage.complete(okResponse(sampleReq, body))
+                    }
+                barrier.await()
+                future.cancel(false)
+                completeTask.get(5, TimeUnit.SECONDS)
+                val delivered = runCatching { future.get(5, TimeUnit.SECONDS) }.getOrNull()
+                if (delivered != null) {
+                    assertEquals(0, abortCount.get(), "delivered response must fire no onAbort at race $i")
+                    assertEquals(0, body.closeCount, "delivered response must stay open at race $i")
+                    delivered.close()
+                } else {
+                    assertEquals(1, body.closeCount, "cancelled call must close response once at race $i")
+                }
+            }
+        } finally {
+            racer.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `leaf entry race ends cancelled with no pending scheduler task for awaitStage and delay (1000 x 10)`() {
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            repeat(TEN_RUNS) { run ->
+                repeat(THOUSAND_RACES) { idx ->
+                    val clock = FixedClock()
+                    val scheduler = ManualScheduler(clock)
+                    val barrier = CyclicBarrier(2)
+                    val useDelay = (idx % 2) == 1
+                    val never = CompletableFuture<Response>()
+                    val transport =
+                        FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                            if (!useDelay) {
+                                barrier.await()
+                            }
+                            never
+                        }
+                    val builder = HttpPipeline.builder(transport).executor(pool).clock(clock).scheduler(scheduler)
+                    if (useDelay) {
+                        builder.configureRetrySlot(oneHourDelaySlot(barrier))
+                    }
+                    val pipeline = builder.build()
+                    val future =
+                        pipeline.sendAsync(
+                            sampleReq,
+                            RequestOptions.builder().timeout(Duration.ofHours(1)).build(),
+                        )
+                    barrier.await()
+                    future.cancel(false)
+                    assertFailsWith<CancellationException> { future.get(5, TimeUnit.SECONDS) }
+                    flushExecutor(pool)
+                    assertEquals(0, scheduler.pendingCount, "run=$run idx=$idx scheduler must hold no task")
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun flushExecutor(executor: Executor) {
+        val flush = CountDownLatch(1)
+        executor.execute { flush.countDown() }
+        assertTrue(flush.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `external completion kinds abort in-flight call, skip queued call, and leave delivered response intact`() {
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            // 1. Queued cancel never starts the call
+            val blocker = CountDownLatch(1)
+            val blockerStarted = CountDownLatch(1)
+            pool.execute {
+                blockerStarted.countDown()
+                blocker.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue(blockerStarted.await(5, TimeUnit.SECONDS))
+            val started = AtomicBoolean(false)
+            val queuedTransport = FakeHttpTransport().respond { r, _ -> okResponse(r) }
+            val queuedPipeline =
+                HttpPipeline.builder(queuedTransport)
+                    .executor(pool)
+                    .onRequest(Position.CALL) { r, _ ->
+                        started.set(true)
+                        r
+                    }
+                    .build()
+            val queuedFuture = queuedPipeline.sendAsync(sampleReq)
+            assertTrue(queuedFuture.cancel(false))
+            blocker.countDown()
+            val flush = CountDownLatch(1)
+            pool.execute { flush.countDown() }
+            assertTrue(flush.await(5, TimeUnit.SECONDS))
+            assertFalse(started.get(), "cancelled queued call must never start")
+
+            // 2. Every external completion kind aborts an in-flight async transport call
+            val kinds = listOf("cancelTrue", "cancelFalse", "complete", "completeEx", "obtrudeVal", "obtrudeEx")
+            for (kind in kinds) {
+                verifyExternalCompletionAborts(pool, kind)
+            }
+            verifyOrTimeoutAbortsIfSupported(pool)
+
+            // 3. Late external completion after delivery does not fire onAbort or close body (ASYNC-20)
+            val abortAfterDelivery = AtomicInteger(0)
+            val deliveredBody = CloseCountingResponseBody.ofText("delivered")
+            val doneTransport =
+                FakeHttpTransport(asyncMode = true).enqueueHandler { r, call ->
+                    call.onAbort { abortAfterDelivery.incrementAndGet() }
+                    CompletableFuture.completedFuture(okResponse(r, deliveredBody))
+                }
+            val deliveredFuture = HttpPipeline.builder(doneTransport).executor(pool).build().sendAsync(sampleReq)
+            val delivered = deliveredFuture.get(5, TimeUnit.SECONDS)
+            deliveredFuture.obtrudeException(IOException("late-obtrude"))
+            assertEquals(0, abortAfterDelivery.get(), "late obtrude must not fire onAbort")
+            assertEquals(0, deliveredBody.closeCount, "late obtrude must not close delivered response")
+            delivered.close()
+            assertEquals(1, deliveredBody.closeCount)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun verifyExternalCompletionAborts(
+        pool: Executor,
+        kind: String,
+    ) {
+        val abortCount = AtomicInteger(0)
+        val stage = CompletableFuture<Response>()
+        val stageRegistered = CountDownLatch(1)
+        val transport =
+            FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+                call.onAbort { abortCount.incrementAndGet() }
+                stageRegistered.countDown()
+                stage
+            }
+        val pipeline = HttpPipeline.builder(transport).executor(pool).build()
+        val future = pipeline.sendAsync(sampleReq)
+        assertTrue(stageRegistered.await(5, TimeUnit.SECONDS))
+        flushExecutor(pool)
+        when (kind) {
+            "cancelTrue" -> assertTrue(future.cancel(true))
+            "cancelFalse" -> assertTrue(future.cancel(false))
+            "complete" -> assertTrue(future.complete(okResponse(sampleReq)))
+            "completeEx" -> assertTrue(future.completeExceptionally(IOException("ext")))
+            "obtrudeVal" -> future.obtrudeValue(okResponse(sampleReq))
+            "obtrudeEx" -> future.obtrudeException(IOException("obtrude"))
+        }
+        assertEquals(1, abortCount.get(), "$kind must fire onAbort once")
+        val lateBody = CloseCountingResponseBody.ofText("late-$kind")
+        stage.complete(okResponse(sampleReq, lateBody))
+        flushExecutor(pool)
+        assertEquals(1, lateBody.closeCount, "$kind must close late Response once")
+    }
+
+    private fun verifyOrTimeoutAbortsIfSupported(pool: Executor) {
+        val abortCount = AtomicInteger(0)
+        val abortFired = CountDownLatch(1)
+        val stage = CompletableFuture<Response>()
+        val registered = CountDownLatch(1)
+        val transport =
+            FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+                call.onAbort {
+                    abortCount.incrementAndGet()
+                    abortFired.countDown()
+                }
+                registered.countDown()
+                stage
+            }
+        val future = HttpPipeline.builder(transport).executor(pool).build().sendAsync(sampleReq)
+        assertTrue(registered.await(5, TimeUnit.SECONDS))
+        flushExecutor(pool)
+        if (TestExecutors.invokeOrTimeoutIfSupported(future, 20L, TimeUnit.MILLISECONDS)) {
+            val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+            assertIs<java.util.concurrent.TimeoutException>(ex.cause)
+            assertTrue(abortFired.await(5, TimeUnit.SECONDS), "orTimeout must fire onAbort")
+            assertEquals(1, abortCount.get(), "orTimeout must fire onAbort once")
+            val lateBody = CloseCountingResponseBody.ofText("late-orTimeout")
+            stage.complete(okResponse(sampleReq, lateBody))
+            flushExecutor(pool)
+            assertEquals(1, lateBody.closeCount)
+        } else {
+            future.cancel(false)
+        }
+    }
+
+    @Test
+    fun `executor and scheduler rejections unwind held responses, cancel call, and fail future`() {
+        // 1. First task rejected -> future fails with RejectedExecutionException, nothing thrown synchronously
+        val rejectingAll = Executor { throw RejectedExecutionException("first-rejected") }
+        val p1 = HttpPipeline.builder(FakeHttpTransport().respond { r, _ -> okResponse(r) }).build()
+        val f1 = p1.sendAsync(sampleReq, RequestOptions.EMPTY, rejectingAll)
+        val ex1 = assertFailsWith<ExecutionException> { f1.get(5, TimeUnit.SECONDS) }
+        assertIs<RejectedExecutionException>(ex1.cause)
+
+        // 2. Resumption rejected carrying a Response -> closes response, cancels call, runs FailureHook, no retry
+        val submits = AtomicInteger(0)
+        val rejectSecond =
+            Executor { task ->
+                if (submits.incrementAndGet() == 1) {
+                    task.run()
+                } else {
+                    throw RejectedExecutionException("resumption-rejected")
+                }
+            }
+        val stage = CompletableFuture<Response>()
+        val attempts = AtomicInteger(0)
+        val failureHookCount = AtomicInteger(0)
+        val abortHookCount = AtomicInteger(0)
+        val transport =
+            FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+                attempts.incrementAndGet()
+                call.onAbort { abortHookCount.incrementAndGet() }
+                stage
+            }
+        val retryLikeSlot =
+            object : SlotStage {
+                override val description: String = "retry-check"
+
+                override suspend fun execute(
+                    call: Call,
+                    request: Request,
+                    chainAttributes: ChainAttributes?,
+                    nextStage: Int,
+                ): Response =
+                    try {
+                        call.descend(nextStage, request, chainAttributes)
+                    } catch (e: IOException) {
+                        if (!call.isCancelled) {
+                            call.descend(nextStage, request, chainAttributes)
+                        } else {
+                            throw e
+                        }
+                    }
+            }
+        val p2 =
+            HttpPipeline.builder(transport)
+                .executor(rejectSecond)
+                .configureRetrySlot(retryLikeSlot)
+                .onFailure(Position.CALL) { err, _ ->
+                    failureHookCount.incrementAndGet()
+                    err
+                }
+                .build()
+        val f2 = p2.sendAsync(sampleReq)
+        val carriedBody = CloseCountingResponseBody.ofText("carried")
+        stage.complete(okResponse(sampleReq, carriedBody))
+        val ex2 = assertFailsWith<ExecutionException> { f2.get(5, TimeUnit.SECONDS) }
+        assertIs<RejectedExecutionException>(ex2.cause)
+        assertEquals(1, carriedBody.closeCount, "carried Response must close on rejected resumption")
+        assertEquals(1, failureHookCount.get(), "FailureHook must run once during rejection unwind")
+        assertEquals(1, abortHookCount.get(), "call.cancel must fire onAbort during rejection unwind")
+        assertEquals(1, attempts.get(), "cancelled call must not re-send on rejecting thread")
+
+        // 3. Scheduler rejecting deadline timer cancels call and closes late Response (SD-26)
+        verifySchedulerRejectionClosesLateResponse()
+    }
+
+    private fun verifySchedulerRejectionClosesLateResponse() {
+        val direct = Executor { it.run() }
+        val closedScheduler = ManualScheduler().apply { shutdown() }
+        val stage = CompletableFuture<Response>()
+        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .executor(direct)
+                .scheduler(closedScheduler)
+                .build()
+        val future =
+            pipeline.sendAsync(
+                sampleReq,
+                RequestOptions.builder().timeout(Duration.ofSeconds(10)).build(),
+            )
+        val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertIs<RejectedExecutionException>(ex.cause)
+        val lateBody = CloseCountingResponseBody.ofText("late-after-sched-reject")
+        stage.complete(okResponse(sampleReq, lateBody))
+        assertEquals(1, lateBody.closeCount, "late Response after rejected timer must close once")
+
+        // Scheduler rejecting delay task also fails future with RejectedExecutionException
+        val delayPipeline =
+            HttpPipeline.builder(FakeHttpTransport(asyncMode = true).respond { r, _ -> okResponse(r) })
+                .executor(direct)
+                .scheduler(closedScheduler)
+                .configureRetrySlot(oneHourDelaySlot())
+                .build()
+        val delayEx =
+            assertFailsWith<ExecutionException> {
+                delayPipeline.sendAsync(sampleReq).get(5, TimeUnit.SECONDS)
+            }
+        assertIs<RejectedExecutionException>(delayEx.cause)
+    }
+
+    @Test
+    fun `10000 calls resolving before deadline cancel every timer and clear its leaf reference`() {
+        val recordedTasks = CopyOnWriteArrayList<LeafTimerTask>()
+        val recordedFutures = CopyOnWriteArrayList<ScheduledFuture<*>>()
+        val delegate = ScheduledThreadPoolExecutor(1)
+        val recordingScheduler =
+            object : ScheduledThreadPoolExecutor(1) {
+                override fun schedule(
+                    command: Runnable,
+                    delay: Long,
+                    unit: TimeUnit,
+                ): ScheduledFuture<*> {
+                    if (command is LeafTimerTask) {
+                        recordedTasks.add(command)
+                    }
+                    val f = delegate.schedule(command, delay, unit)
+                    recordedFutures.add(f)
+                    return f
+                }
+            }
+        val direct = Executor { it.run() }
+        try {
+            val opts = RequestOptions.builder().timeout(Duration.ofSeconds(30)).build()
+            repeat(TEN_THOUSAND_CALLS) {
+                val stage = CompletableFuture<Response>()
+                val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+                val pipeline =
+                    HttpPipeline.builder(transport)
+                        .executor(direct)
+                        .scheduler(recordingScheduler)
+                        .build()
+                val future = pipeline.sendAsync(sampleReq, opts)
+                stage.complete(okResponse(sampleReq))
+                future.get(5, TimeUnit.SECONDS).close()
+            }
+            assertEquals(TEN_THOUSAND_CALLS, recordedTasks.size)
+            assertEquals(TEN_THOUSAND_CALLS, recordedFutures.size)
+            for (i in 0 until TEN_THOUSAND_CALLS) {
+                assertTrue(recordedFutures[i].isCancelled, "timer $i must be cancelled")
+                assertNull(recordedTasks[i].leaf, "timer $i must clear its leaf reference")
+            }
+        } finally {
+            recordingScheduler.shutdownNow()
+            delegate.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `foreign CancellationException fails async future with isCancelled false and VME rethrows on pool`() {
+        val direct = Executor { it.run() }
+        val foreign = CancellationException("foreign-hook-cancel")
+        val pForeign =
+            HttpPipeline.builder(FakeHttpTransport().respond { r, _ -> okResponse(r) })
+                .executor(direct)
+                .onRequest(Position.CALL) { _, _ -> throw foreign }
+                .build()
+        val fForeign = pForeign.sendAsync(sampleReq)
+        assertFalse(fForeign.isCancelled, "foreign CancellationException must leave future.isCancelled() == false")
+        val ex = assertFailsWith<ExecutionException> { fForeign.get(5, TimeUnit.SECONDS) }
+        assertIs<IOException>(ex.cause)
+        assertSame(foreign, ex.cause?.cause)
+
+        // VirtualMachineError completes future AND is rethrown out of the executor task (PIPE-57)
+        val rethrownOnWorker = AtomicReference<Throwable?>()
+        val taskFinished = CountDownLatch(1)
+        val catchingExecutor =
+            Executor { task ->
+                val t =
+                    Thread {
+                        try {
+                            task.run()
+                        } catch (e: Throwable) {
+                            rethrownOnWorker.set(e)
+                        } finally {
+                            taskFinished.countDown()
+                        }
+                    }
+                t.isDaemon = true
+                t.start()
+            }
+        val soe = StackOverflowError("synthetic-vme")
+        val pVme =
+            HttpPipeline.builder(FakeHttpTransport().respond { r, _ -> okResponse(r) })
+                .executor(catchingExecutor)
+                .onRequest(Position.CALL) { _, _ -> throw soe }
+                .build()
+        val fVme = pVme.sendAsync(sampleReq)
+        assertTrue(taskFinished.await(5, TimeUnit.SECONDS))
+        assertSame(soe, rethrownOnWorker.get(), "VirtualMachineError must be rethrown on executor thread")
+        val vmeEx = assertFailsWith<ExecutionException> { fVme.get(5, TimeUnit.SECONDS) }
+        assertSame(soe, vmeEx.cause)
+    }
+
+    @Test
+    fun `nested park enforces call deadline with flag clear and preserves caller interrupt flag`() {
+        // 1. Nested park call deadline (200ms real clock): interceptor and caller see DeadlineExceededException, flag clear
+        val interceptorSawFlag = AtomicBoolean(true)
+        val interceptorSawDeadline = AtomicBoolean(false)
+        val never = CompletableFuture<Response>()
+        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> never }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .intercept(Position.CALL) { req, chain ->
+                    try {
+                        chain.proceed(req)
+                    } catch (e: DeadlineExceededException) {
+                        interceptorSawDeadline.set(true)
+                        interceptorSawFlag.set(Thread.currentThread().isInterrupted)
+                        throw e
+                    }
+                }
+                .build()
+        val opts = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
+        val start = System.nanoTime()
+        assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+        assertTrue(elapsedMs >= 150L, "expected ~200ms wait, elapsed=${elapsedMs}ms")
+        assertTrue(interceptorSawDeadline.get(), "interceptor must see DeadlineExceededException")
+        assertFalse(interceptorSawFlag.get(), "cancel running on caller thread must leave flag clear")
+        assertFalse(Thread.currentThread().isInterrupted, "caller flag must be clear after call deadline")
+
+        // 2. Sync caller interrupted while parked inside CALL interceptor's proceed -> InterruptedIOException, flag set
+        val parked = CountDownLatch(1)
+        val interruptPipeline =
+            HttpPipeline.builder(
+                FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                    parked.countDown()
+                    CompletableFuture()
+                },
+            )
+                .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
+                .build()
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val callerThread = AtomicReference<Thread>()
+            val resultFlag = AtomicBoolean(false)
+            val resultEx = AtomicReference<Throwable?>()
+            val f =
+                worker.submit {
+                    callerThread.set(Thread.currentThread())
+                    try {
+                        interruptPipeline.send(sampleReq)
+                    } catch (t: Throwable) {
+                        resultEx.set(t)
+                        resultFlag.set(Thread.currentThread().isInterrupted)
+                    } finally {
+                        Thread.interrupted()
+                    }
+                }
+            assertTrue(parked.await(5, TimeUnit.SECONDS))
+            callerThread.get().interrupt()
+            f.get(5, TimeUnit.SECONDS)
+            assertIs<InterruptedIOException>(resultEx.get())
+            assertTrue(resultFlag.get(), "sync caller interrupt flag must remain set")
+        } finally {
+            worker.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `async without scheduler blocks non-transport stage inside region for deadline and cancel`() {
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            // 1. Deadline expiry (200ms system clock, CALL-18)
+            val never1 = CompletableFuture<String>()
+            val deadlinePipeline =
+                HttpPipeline.builder(FakeHttpTransport(asyncMode = true).respond { r, _ -> okResponse(r) })
+                    .executor(pool)
+                    .configureAuthSlot(nonTransportAwaitSlot(never1))
+                    .build()
+            val start = System.nanoTime()
+            val ex =
+                assertFailsWith<ExecutionException> {
+                    deadlinePipeline.sendAsync(
+                        sampleReq,
+                        RequestOptions.builder().timeout(Duration.ofMillis(200)).build(),
+                    ).get(5, TimeUnit.SECONDS)
+                }
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            assertIs<DeadlineExceededException>(ex.cause)
+            assertTrue(elapsedMs >= 150L, "expected >= 150ms wait, elapsed=${elapsedMs}ms")
+
+            // 2. Cancel interrupts SD-21 blocking await region immediately (plant: SD-21's blocking await is a region)
+            val never2 = CompletableFuture<String>()
+            val entered = CountDownLatch(1)
+            val cancelPipeline =
+                HttpPipeline.builder(FakeHttpTransport(asyncMode = true).respond { r, _ -> okResponse(r) })
+                    .executor(pool)
+                    .configureAuthSlot(nonTransportAwaitSlot(never2) { entered.countDown() })
+                    .build()
+            val future =
+                cancelPipeline.sendAsync(
+                    sampleReq,
+                    RequestOptions.builder().timeout(Duration.ofSeconds(30)).build(),
+                )
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(future.cancel(false))
+            val flush = CountDownLatch(1)
+            pool.execute { flush.countDown() }
+            assertTrue(flush.await(5, TimeUnit.SECONDS), "pool worker must unblock immediately on cancel")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `single carrier virtual thread yields while awaiting cancel resumption`() {
+        val vt = TestExecutors.virtualThreadExecutorOrNull()
+        assumeTrue(vt != null, "Virtual threads require JDK 21+")
+        val hookLock = ReentrantLock()
+        val stageStarted = CountDownLatch(1)
+        val hookEntered = CountDownLatch(1)
+        val proceedThrew = CountDownLatch(1)
+        val transport =
+            FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+                call.onAbort {
+                    hookEntered.countDown()
+                    hookLock.lock()
+                    hookLock.unlock()
+                }
+                stageStarted.countDown()
+                CompletableFuture()
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .executor(vt!!)
+                .intercept(Position.CALL) { req, chain ->
+                    try {
+                        chain.proceed(req)
+                    } catch (e: IOException) {
+                        proceedThrew.countDown()
+                        throw e
+                    }
+                }
+                .build()
+        try {
+            hookLock.lock()
+            val callFuture = pipeline.sendAsync(sampleReq)
+            assertTrue(stageStarted.await(5, TimeUnit.SECONDS))
+            val cancelDone = CountDownLatch(1)
+            vt.execute {
+                callFuture.cancel(false)
+                cancelDone.countDown()
+            }
+            assertTrue(hookEntered.await(5, TimeUnit.SECONDS))
+            // Wait briefly until the cancelling virtual thread parks on hookLock, then release it.
+            while (!hookLock.hasQueuedThreads()) {
+                Thread.yield()
+            }
+            hookLock.unlock()
+            assertTrue(cancelDone.await(5, TimeUnit.SECONDS), "cancel must finish on 1-carrier VT pool")
+            assertTrue(proceedThrew.await(5, TimeUnit.SECONDS), "nested proceed must unwind on 1-carrier VT pool")
+        } finally {
+            if (hookLock.isHeldByCurrentThread) {
+                hookLock.unlock()
+            }
+            vt.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `event loop executors and Reactor NonBlocking threads are rejected per SD-53`() {
+        val calls = AtomicInteger(0)
+        val transport =
+            FakeHttpTransport().respond { r, _ ->
+                calls.incrementAndGet()
+                okResponse(r)
+            }
+        val pipeline = HttpPipeline.builder(transport).build()
+
+        // 1. Netty EventExecutorGroup rejected synchronously at sendAsync call site
+        val fakeNettyGroup =
+            object : EventExecutorGroup {
+                override fun execute(command: Runnable) {
+                    command.run()
+                }
+            }
+        assertFailsWith<IllegalStateException> {
+            pipeline.sendAsync(sampleReq, RequestOptions.EMPTY, fakeNettyGroup)
+        }
+        assertEquals(0, calls.get(), "rejected Netty executor must send nothing")
+
+        // 2. Reactor NonBlocking thread fails returned future when first task runs
+        val nonBlockingExecutor =
+            Executor { task ->
+                val t = NonBlockingTestThread(task)
+                t.isDaemon = true
+                t.start()
+            }
+        val future = pipeline.sendAsync(sampleReq, RequestOptions.EMPTY, nonBlockingExecutor)
+        val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertIs<IllegalStateException>(ex.cause)
+        assertEquals(0, calls.get(), "rejected Reactor NonBlocking thread must send nothing")
+    }
+
+    private fun oneHourDelaySlot(barrier: CyclicBarrier? = null): SlotStage =
+        object : SlotStage {
+            override val description: String = "delay-1h"
+
+            override suspend fun execute(
+                call: Call,
+                request: Request,
+                chainAttributes: ChainAttributes?,
+                nextStage: Int,
+            ): Response {
+                barrier?.await()
+                Suspensions.delay(call, Duration.ofHours(1))
+                return call.descend(nextStage, request, chainAttributes)
+            }
+        }
+
+    private fun nonTransportAwaitSlot(
+        stage: CompletionStage<String>,
+        onEnter: () -> Unit = {},
+    ): SlotStage =
+        object : SlotStage {
+            override val description: String = "non-transport-await"
+
+            override suspend fun execute(
+                call: Call,
+                request: Request,
+                chainAttributes: ChainAttributes?,
+                nextStage: Int,
+            ): Response {
+                onEnter()
+                Suspensions.awaitStage(call, stage, isTransportStage = false)
+                return call.descend(nextStage, request, chainAttributes)
+            }
+        }
+
+    private class NonBlockingTestThread(task: Runnable) : Thread(task, "reactor-nonblocking"), NonBlocking
+
     private class MappedIOException(message: String) : IOException(message)
+
+    companion object {
+        private const val TEN_RUNS = 10
+        private const val THOUSAND_RACES = 1_000
+        private const val TEN_THOUSAND_CALLS = 10_000
+        private const val HUNDRED_THOUSAND_RACES = 100_000
+    }
 }

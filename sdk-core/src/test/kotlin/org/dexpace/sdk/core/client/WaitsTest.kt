@@ -219,4 +219,103 @@ class WaitsTest {
             true
         }
     }
+
+    @Test
+    fun `sendAsync waits work on pool and direct executors with deadlines and cancellation`() {
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            verifyAsyncWaitsOnExecutor(pool, testExternalCancel = true)
+            verifyAsyncWaitsOnExecutor(java.util.concurrent.Executor { it.run() }, testExternalCancel = false)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `sendAsync waits work on virtual thread executor with deadlines and cancellation`() {
+        val vt = org.dexpace.sdk.core.http.pipeline.TestExecutors.virtualThreadExecutorOrNull()
+        org.junit.jupiter.api.Assumptions.assumeTrue(vt != null, "Virtual threads require JDK 21+")
+        try {
+            verifyAsyncWaitsOnExecutor(vt!!, testExternalCancel = true)
+        } finally {
+            vt?.shutdownNow()
+        }
+    }
+
+    private fun verifyAsyncWaitsOnExecutor(
+        executor: java.util.concurrent.Executor,
+        testExternalCancel: Boolean,
+    ) {
+        val req = org.dexpace.sdk.core.http.pipeline.TestExecutors.sampleRequest("/waits-async")
+        val transport =
+            org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
+                org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
+            }
+        // Normal sleep + await + awaitUntil inside an async pipeline call
+        val clock = FixedClock()
+        val pipeline =
+            org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(transport)
+                .clock(clock)
+                .executor(executor)
+                .intercept(org.dexpace.sdk.core.http.pipeline.Position.CALL) { r, chain ->
+                    chain.call.sleep(Duration.ofMillis(10))
+                    val v = chain.call.await(CompletableFuture.completedFuture("ok"))
+                    assertEquals("ok", v)
+                    chain.call.awaitUntil { true }
+                    chain.proceed(r)
+                }
+                .build()
+        pipeline.sendAsync(req).get(5, TimeUnit.SECONDS).close()
+        assertEquals(Duration.ofMillis(10).toNanos(), clock.monotonic())
+
+        // Deadline exceeded during call.sleep inside sendAsync -> DeadlineExceededException
+        val deadlineOpts = RequestOptions.builder().timeout(Duration.ofMillis(5)).build()
+        val deadlineEx =
+            assertFailsWith<java.util.concurrent.ExecutionException> {
+                pipeline.sendAsync(req, deadlineOpts).get(5, TimeUnit.SECONDS)
+            }
+        assertTrue(
+            deadlineEx.cause is DeadlineExceededException,
+            "expected DeadlineExceededException, got ${deadlineEx.cause}",
+        )
+
+        if (testExternalCancel) {
+            verifyAsyncWaitExternalCancel(req, executor)
+        }
+    }
+
+    private fun verifyAsyncWaitExternalCancel(
+        req: org.dexpace.sdk.core.http.request.Request,
+        executor: java.util.concurrent.Executor,
+    ) {
+        val entered = CountDownLatch(1)
+        val sawInterrupted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val never = CompletableFuture<String>()
+        val transport =
+            org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
+                org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
+            }
+        val pipeline =
+            org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(transport)
+                .executor(executor)
+                .intercept(org.dexpace.sdk.core.http.pipeline.Position.CALL) { r, chain ->
+                    entered.countDown()
+                    try {
+                        chain.call.await(never)
+                    } catch (e: InterruptedIOException) {
+                        sawInterrupted.set(true)
+                        throw e
+                    }
+                    chain.proceed(r)
+                }
+                .build()
+        val future = pipeline.sendAsync(req)
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        assertTrue(future.cancel(false))
+        val done = CountDownLatch(1)
+        executor.execute { done.countDown() }
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertTrue(sawInterrupted.get(), "cancelling async future must interrupt call.await")
+        assertFalse(never.isCancelled, "cancelling call must not cancel foreign future")
+    }
 }

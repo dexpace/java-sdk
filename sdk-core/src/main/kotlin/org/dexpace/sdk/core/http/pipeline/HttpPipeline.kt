@@ -16,6 +16,7 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import java.io.IOException
 import java.net.URL
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
 import org.dexpace.sdk.core.Builder as SdkBuilder
@@ -47,6 +48,41 @@ public class HttpPipeline private constructor(
         request: Request,
         options: RequestOptions,
     ): Response = sendInternal(request, options, parent = null)
+
+    /**
+     * Executes [request] asynchronously on [executor] through the suspend engine without holding a
+     * thread across non-blocking transport stages or scheduled waits (SD-26, SD-53, ASYNC-2,
+     * PIPE-42).
+     *
+     * When a direct executor (`Runnable::run`) is supplied, resumptions run on the thread that
+     * completed the stage or ran the scheduled task while still passing through [Executor.execute].
+     *
+     * Event-loop executors implementing Netty's `EventExecutorGroup` are rejected synchronously
+     * with [IllegalStateException]; Reactor `NonBlocking` threads fail the returned future when the
+     * first task executes. Note that a consumer shrinker renaming those third-party types, or a
+     * custom wrapper forwarding to a Netty event loop, bypasses these class-name checks (SD-53).
+     *
+     * @throws IllegalStateException synchronously if [executor] is a rejected event-loop executor.
+     */
+    override fun sendAsync(
+        request: Request,
+        options: RequestOptions,
+        executor: Executor,
+    ): CompletableFuture<Response> {
+        EventLoopCheck.checkExecutor(executor)
+        val merged = plan.mergedDefaults.merge(options)
+        val call =
+            Call(
+                id = Call.nextId(),
+                options = merged,
+                clock = plan.clock,
+                trustRoot = request.url,
+                parent = null,
+                plan = plan,
+                initialRequest = request,
+            )
+        return AsyncDriver.start(call, executor)
+    }
 
     /**
      * Returns the default [Executor] configured on this pipeline, or `null` if none was set.
@@ -270,9 +306,12 @@ public class HttpPipeline private constructor(
         override fun build(): HttpPipeline {
             val problems = ArrayList<String>()
             val unmatched = ArrayList<String>()
+            val nonBlockingTransport = isNonBlockingTransport(transport)
             val description = StringBuilder()
             description.append("HttpPipeline\n")
-            description.append("  transport: ").append(transport.javaClass.simpleName).append('\n')
+            description.append("  transport: ").append(transport.javaClass.simpleName)
+                .append(if (nonBlockingTransport) " (transport non-blocking)" else " (transport blocking)")
+                .append('\n')
             description.append("  executor: ").append(if (executor != null) "configured" else "none").append('\n')
             description.append("  scheduler: ").append(if (scheduler != null) "configured" else "none").append('\n')
 
@@ -317,12 +356,21 @@ public class HttpPipeline private constructor(
                     hasRetrySlot = retrySlot != null,
                     hasCallSpan = hasCallSpan,
                     callSpanLifecycle = callSpanLifecycle,
-                    canUseFastPath = !hasHandlers && !hasSlots && !hasCallSpan,
+                    canUseFastPath = !hasHandlers && !hasSlots && !hasCallSpan && !nonBlockingTransport,
                     describeText = description.toString(),
                     snapshot = snapshot,
                 )
             return HttpPipeline(plan)
         }
+
+        private fun isNonBlockingTransport(transport: HttpTransport): Boolean =
+            try {
+                transport.javaClass
+                    .getMethod("executeAsync", Request::class.java, Call::class.java)
+                    .declaringClass != HttpTransport::class.java
+            } catch (_: NoSuchMethodException) {
+                false
+            }
 
         private fun resolvePosition(
             position: Position,
