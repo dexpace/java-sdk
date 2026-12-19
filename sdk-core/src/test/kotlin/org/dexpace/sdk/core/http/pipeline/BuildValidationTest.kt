@@ -355,4 +355,30 @@ class BuildValidationTest {
         assertTrue(problemLines.any { it.contains("acme.badVer") && it.contains("1.x") })
         assertTrue(problemLines.any { it.contains("dexpace.spoofed") && it.contains("reserved") })
     }
+
+    @Test
+    fun `mutating HttpPlugin requires set after build does not alter built pipeline`() {
+        val mutableReqs = mutableSetOf("acme.dep")
+        val dep =
+            object : HttpPlugin {
+                override val id: String = "acme.dep"
+
+                override fun install(builder: HttpPipeline.Builder) = Unit
+            }
+        val consumer =
+            object : HttpPlugin {
+                override val id: String = "acme.consumer"
+                override val requires: Set<String> = mutableReqs
+
+                override fun install(builder: HttpPipeline.Builder) = Unit
+            }
+        val pipeline =
+            HttpPipeline.builder(FakeHttpTransport())
+                .install(dep)
+                .install(consumer)
+                .build()
+        val before = pipeline.describe()
+        mutableReqs.add("acme.nonexistent")
+        assertEquals(before, pipeline.describe())
+    }
 }

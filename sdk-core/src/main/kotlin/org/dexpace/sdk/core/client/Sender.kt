@@ -166,7 +166,7 @@ private fun <T> sendAsyncWithHandler(
     val outer = HandlerFuture<T>(inner)
     inner.whenComplete { response, error ->
         if (error != null) {
-            outer.finishExceptionally(unwrapCompletionError(error))
+            outer.finishExceptionally(normalizeHandlerError(unwrapCompletionError(error)))
         } else if (response != null) {
             if (outer.isDone) {
                 closeQuietly(response)
@@ -178,7 +178,7 @@ private fun <T> sendAsyncWithHandler(
                     outer.finishExceptionally(vm)
                     throw vm
                 } catch (t: Throwable) {
-                    outer.finishExceptionally(t)
+                    outer.finishExceptionally(normalizeHandlerError(t))
                 }
             }
         } else {
@@ -187,6 +187,13 @@ private fun <T> sendAsyncWithHandler(
     }
     return outer
 }
+
+private fun normalizeHandlerError(error: Throwable): Throwable =
+    if (error is java.util.concurrent.CancellationException) {
+        IOException("Response handler or call failed with cancellation", error)
+    } else {
+        error
+    }
 
 private fun unwrapCompletionError(error: Throwable): Throwable {
     var cur = error

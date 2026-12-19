@@ -270,4 +270,62 @@ class SenderTest {
         val ioEx = assertFailsWith<ExecutionException> { ioFuture.get() }
         assertIs<InterruptedIOException>(ioEx.cause)
     }
+
+    @Test
+    fun `sendAsync with handler wraps foreign CancellationException as IOException with isCancelled false`() {
+        val direct = Executor { it.run() }
+
+        // 1. ResponseHandler throws CancellationException
+        val handlerCancel = java.util.concurrent.CancellationException("foreign-handler-cancel")
+        val handlerBody = CloseCountingResponseBody.ofText("handler-cancel")
+        val handlerFuture =
+            Sender { req, _ -> okResponse(req, handlerBody) }
+                .sendAsync<String>(
+                    sampleReq,
+                    ResponseHandler { throw handlerCancel },
+                    RequestOptions.EMPTY,
+                    direct,
+                )
+        assertFalse(
+            handlerFuture.isCancelled,
+            "foreign CancellationException from handler must not mark future cancelled",
+        )
+        val handlerEx = assertFailsWith<ExecutionException> { handlerFuture.get() }
+        assertIs<IOException>(handlerEx.cause)
+        assertEquals(handlerCancel, handlerEx.cause?.cause)
+        assertEquals(1, handlerBody.closeCount, "response must be closed when handler throws CancellationException")
+
+        // 2. Underlying sendAsync completes with a foreign CancellationException
+        val innerCancel = java.util.concurrent.CancellationException("foreign-inner-cancel")
+        val customSender =
+            object : Sender {
+                override fun send(
+                    request: Request,
+                    options: RequestOptions,
+                ): Response = okResponse(request)
+
+                override fun sendAsync(
+                    request: Request,
+                    options: RequestOptions,
+                    executor: Executor,
+                ): java.util.concurrent.CompletableFuture<Response> =
+                    java.util.concurrent.CompletableFuture<Response>().apply {
+                        completeExceptionally(innerCancel)
+                    }
+            }
+        val innerFuture =
+            customSender.sendAsync(
+                sampleReq,
+                ResponseHandler { it.status.code },
+                RequestOptions.EMPTY,
+                direct,
+            )
+        assertFalse(
+            innerFuture.isCancelled,
+            "foreign CancellationException from inner future must not mark outer cancelled",
+        )
+        val innerEx = assertFailsWith<ExecutionException> { innerFuture.get() }
+        assertIs<IOException>(innerEx.cause)
+        assertEquals(innerCancel, innerEx.cause?.cause)
+    }
 }

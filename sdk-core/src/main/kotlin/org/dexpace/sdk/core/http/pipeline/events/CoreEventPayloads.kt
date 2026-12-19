@@ -57,8 +57,8 @@ public class CallStarted internal constructor(
  *
  * @property callId Unique identifier of the call.
  * @property operationName Logical operation name from request options, or `null` when unset.
- * @property method HTTP method of the final request.
- * @property url Redacted URL of the final request.
+ * @property method HTTP method of the initial request.
+ * @property url Redacted URL of the initial request.
  * @property outcome Terminal outcome category of the call.
  * @property status HTTP status code of the final response, or `null` if no response arrived.
  * @property errorType Fully-qualified class name of the terminal error, or `null` on success.

@@ -121,6 +121,14 @@ class RedactedToStringTest {
             .request(req)
             .status(Status.OK)
             .protocol(Protocol.HTTP_1_1)
+            .headers(
+                org.dexpace.sdk.core.http.common.Headers.builder()
+                    .add(HttpHeaderName.SET_COOKIE, "sid=$PLANTED_COOKIE")
+                    .add(HttpHeaderName.AUTHORIZATION, "Bearer $PLANTED_AUTH")
+                    .add("X-Api-Key", PLANTED_API_KEY)
+                    .add(HttpHeaderName.LOCATION, "https://api.example/next?api_key=$PLANTED_QUERY")
+                    .build(),
+            )
             .body(CloseCountingResponseBody.ofText(bodyText))
             .build()
 

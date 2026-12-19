@@ -297,5 +297,26 @@ class RequestOptionsTest {
         assertFailsWith<IllegalArgumentException> {
             SecurityRequirement.builder().alternative(mapOf("" to emptyList()))
         }
+
+        // SD-75 / HTTP-5: returned alternatives, inner maps, and scope lists are unmodifiable copies
+        val callerScopes = mutableListOf("read")
+        val callerAlt = mutableMapOf<String, List<String>>("oauth" to callerScopes)
+        val built = SecurityRequirement.builder().alternative(callerAlt).build()
+        callerScopes.add("admin")
+        callerAlt["injected"] = listOf("all")
+        assertEquals(listOf(mapOf("oauth" to listOf("read"))), built.alternatives)
+
+        assertFailsWith<UnsupportedOperationException> {
+            @Suppress("UNCHECKED_CAST")
+            (built.alternatives as MutableList<Map<String, List<String>>>).add(emptyMap())
+        }
+        assertFailsWith<UnsupportedOperationException> {
+            @Suppress("UNCHECKED_CAST")
+            (built.alternatives[0] as MutableMap<String, List<String>>)["x"] = emptyList()
+        }
+        assertFailsWith<UnsupportedOperationException> {
+            @Suppress("UNCHECKED_CAST")
+            (built.alternatives[0]["oauth"] as MutableList<String>).add("write")
+        }
     }
 }
