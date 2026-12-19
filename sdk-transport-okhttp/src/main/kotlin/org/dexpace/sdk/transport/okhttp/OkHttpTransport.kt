@@ -57,6 +57,9 @@ import org.dexpace.sdk.core.generics.Builder as SdkBuilder
  *   transport is built this way it owns the underlying client, so [close] shuts down its
  *   dispatcher executor, evicts its connection pool, and closes its cache (if any).
  *
+ * Either way, a `Proxy-Authorization` header set on a request reaches OkHttp unaltered; [create]
+ * says where OkHttp sends it.
+ *
  * The default for `followRedirects` is `false` because the SDK pipeline already has
  * `DefaultRedirectStep`; letting OkHttp follow redirects underneath would double-handle
  * them. For the same reason an SDK-managed client disables OkHttp's
@@ -399,11 +402,11 @@ public class OkHttpTransport private constructor(
          * }
          * ```
          *
-         * A `Proxy-Authorization` header set on a request is sent as OkHttp sends it: to the
-         * origin inside a tunnel, and never on the `CONNECT`, which OkHttp builds from the route
-         * alone, so it authenticates no tunnel. Give the proxy its credentials through the
-         * `proxyAuthenticator` instead. (The JDK transport's `java.net.http` client sends that
-         * header to no origin.)
+         * A `Proxy-Authorization` header set on a request reaches OkHttp unaltered, and OkHttp
+         * sends it to the origin inside a tunnel and never on the `CONNECT`, which it builds from
+         * the route alone: such a header authenticates no tunnel. Give the proxy its credentials
+         * through the `proxyAuthenticator` instead. (The JDK transport's `java.net.http` client
+         * sends that header to no origin.)
          *
          * @param droppedHeaderLogging how the transport logs a model-valid header OkHttp cannot
          *   encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].

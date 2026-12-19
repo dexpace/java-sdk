@@ -999,8 +999,8 @@ configures: the derived BYO client keeps the caller's `proxyAuthenticator` as it
 says that OkHttp hands it an origin's in-tunnel 407 too and shows the check that declines one (§1.4). Peers on OkHttp
 closed the same path for their own proxy credentials alone: Azure's `azure-core-http-okhttp` 1.14.0 declines a 407 to
 an `https` request that is not a `CONNECT`, and fabric8's `httpclient-okhttp` (8.0.0, 7.9.1) no longer answers an API
-server's 407; of the Java SDKs read on 2026-12-19 that take a caller's `OkHttpClient`, only OpenAI Java (4.94.0) wraps
-its authenticator. Wrapping it would cost the transport the caller's pooled connections, since OkHttp pools a
+server's 407; of the Java SDKs read on 2026-12-19 that take a caller's `OkHttpClient`, only OpenAI Java wraps its
+authenticator. Wrapping it would cost the transport the caller's pooled connections, since OkHttp pools a
 connection under an address that compares the proxy authenticator, and would leave the caller's own calls on that
 client unguarded. The JDK client asks its
 authenticator about an origin's in-tunnel 407 as a `PROXY` request naming the proxy's host and port, so the managed

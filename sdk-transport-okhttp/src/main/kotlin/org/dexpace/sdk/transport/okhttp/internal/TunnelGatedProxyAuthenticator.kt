@@ -17,8 +17,8 @@ import okhttp3.Route
  * An OkHttp `proxyAuthenticator` that passes [delegate] only the `407` challenges a proxy sent,
  * and answers every other `407` with `null`, so that OkHttp returns it to the caller unanswered.
  * `OkHttpTransport.Builder` wraps the authenticator that answers with the proxy credentials of
- * its `ProxyOptions` in one; a client handed to `OkHttpTransport.create` keeps its own
- * `proxyAuthenticator`, whose `create` documentation shows the same check.
+ * its `ProxyOptions` in one. A client handed to `OkHttpTransport.create` keeps its own
+ * `proxyAuthenticator`, and the KDoc of `create` shows a caller the same check.
  *
  * OkHttp hands the proxy authenticator two kinds of `407`: the proxy's answer to the `CONNECT`
  * that opens a tunnel (preceded by a synthetic challenge, for preemptive credentials), and any
