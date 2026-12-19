@@ -25,14 +25,21 @@ import java.net.Proxy
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
+/**
+ * Proxy authentication through a `mockwebserver3` server acting as the proxy, and as the origin
+ * behind it once a `CONNECT` is answered `inTunnel()`. The SDK-managed client's authenticator
+ * answers only the proxy's own challenge; a caller's client is used as is, its authenticator and
+ * the headers a request carries reaching OkHttp unchanged, as `OkHttpTransport.create` documents.
+ */
 class OkHttpTunnelProxyAuthTest {
     @BeforeTest
     fun setUp() {
         Io.installProvider(OkioIoProvider)
     }
+
+    private val proxyCredential: String = Credentials.basic("proxy-user", "proxy-password")
 
     private fun localhostCerts(): Pair<HandshakeCertificates, HandshakeCertificates> {
         val held =
@@ -45,294 +52,34 @@ class OkHttpTunnelProxyAuthTest {
         return serverCerts to clientCerts
     }
 
-    @Test
-    fun `BYO proxyAuthenticator does not answer origin 407 inside HTTPS tunnel`() {
-        val (serverCerts, clientCerts) = localhostCerts()
-        MockWebServer().use { proxy ->
-            proxy.useHttps(serverCerts.sslSocketFactory())
-            proxy.start()
+    private fun proxyOptions(
+        proxy: MockWebServer,
+        withCredentials: Boolean = true,
+    ): ProxyOptions =
+        ProxyOptions(
+            type = ProxyOptions.Type.HTTP,
+            address = InetSocketAddress(proxy.hostName, proxy.port),
+            username = if (withCredentials) "proxy-user" else null,
+            password = if (withCredentials) "proxy-password" else null,
+        )
 
-            // CONNECT succeeds and establishes TLS tunnel; inside the tunnel, the origin answers
-            // 407 Proxy Authentication Required. A leaked proxyAuthenticator would replay with
-            // Proxy-Authorization and receive the 200 below.
-            proxy.enqueue(MockResponse.Builder().inTunnel().build())
-            proxy.enqueue(
-                MockResponse.Builder()
-                    .code(407)
-                    .addHeader("Proxy-Authenticate", "Basic realm=\"origin\"")
-                    .body("origin-407")
-                    .build(),
-            )
-            proxy.enqueue(MockResponse.Builder().code(200).body("leaked").build())
+    private fun httpProxy(proxy: MockWebServer): Proxy =
+        Proxy(
+            Proxy.Type.HTTP,
+            InetSocketAddress(proxy.hostName, proxy.port),
+        )
 
-            val authCallMethods = mutableListOf<String>()
-            val byo =
-                OkHttpClient.Builder()
-                    .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
-                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
-                    .proxyAuthenticator(
-                        Authenticator { _, response ->
-                            authCallMethods += response.request.method
-                            response.request.newBuilder()
-                                .header("Proxy-Authorization", Credentials.basic("proxy-user", "proxy-password"))
-                                .build()
-                        },
-                    )
-                    .build()
-
-            try {
-                OkHttpTransport.create(byo).use { transport ->
-                    val req = Request.builder().method(Method.GET).url("https://localhost:4443/secret").build()
-                    transport.execute(req).use { response ->
-                        assertEquals(407, response.status.code, "origin 407 inside tunnel must be returned unanswered")
-                    }
-                }
-                assertFalse(
-                    byo.dispatcher.executorService.isShutdown,
-                    "closing a transport wrapping a derived BYO client must not shut down the caller's client",
-                )
-            } finally {
-                byo.dispatcher.executorService.shutdown()
-            }
-
-            assertEquals(
-                listOf("CONNECT"),
-                authCallMethods,
-                "BYO proxyAuthenticator must only be invoked for CONNECT, got: $authCallMethods",
-            )
-            assertEquals(2, proxy.requestCount, "expected only CONNECT and one in-tunnel GET")
-            val connectReq = proxy.takeRequest()
-            assertEquals("CONNECT", connectReq.method)
-            val originReq = proxy.takeRequest()
-            assertEquals("GET", originReq.method)
-            assertNull(
-                originReq.headers["Proxy-Authorization"],
-                "origin inside tunnel must not receive Proxy-Authorization",
-            )
-        }
-    }
-
-    @Test
-    fun `BYO proxyAuthenticator does not answer origin 407 to in-tunnel CONNECT request`() {
-        val (serverCerts, clientCerts) = localhostCerts()
-        MockWebServer().use { proxy ->
-            proxy.useHttps(serverCerts.sslSocketFactory())
-            proxy.start()
-
-            proxy.enqueue(MockResponse.Builder().inTunnel().build())
-            proxy.enqueue(
-                MockResponse.Builder()
-                    .code(407)
-                    .addHeader("Proxy-Authenticate", "Basic realm=\"origin\"")
-                    .body("origin-407")
-                    .build(),
-            )
-            proxy.enqueue(MockResponse.Builder().code(200).body("leaked").build())
-
-            val authCallHandshakes = mutableListOf<Boolean>()
-            val byo =
-                OkHttpClient.Builder()
-                    .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
-                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
-                    .proxyAuthenticator(
-                        Authenticator { _, response ->
-                            authCallHandshakes += (response.handshake != null)
-                            response.request.newBuilder()
-                                .header("Proxy-Authorization", Credentials.basic("proxy-user", "proxy-password"))
-                                .build()
-                        },
-                    )
-                    .build()
-
-            try {
-                OkHttpTransport.create(byo).use { transport ->
-                    val req = Request.builder().method(Method.CONNECT).url("https://localhost:4443/secret").build()
-                    transport.execute(req).use { response ->
-                        assertEquals(
-                            407,
-                            response.status.code,
-                            "origin 407 to in-tunnel CONNECT must be returned unanswered",
-                        )
-                    }
-                }
-            } finally {
-                byo.dispatcher.executorService.shutdown()
-            }
-
-            assertEquals(
-                listOf(false),
-                authCallHandshakes,
-                "proxyAuthenticator must only run on the pre-TLS proxy CONNECT handshake",
-            )
-            assertEquals(2, proxy.requestCount, "expected only proxy CONNECT and one in-tunnel CONNECT")
-            val tunnelConnect = proxy.takeRequest()
-            assertEquals("CONNECT", tunnelConnect.method)
-            val originConnect = proxy.takeRequest()
-            assertEquals("CONNECT", originConnect.method)
-            assertNull(
-                originConnect.headers["Proxy-Authorization"],
-                "origin inside tunnel must not receive Proxy-Authorization even on a CONNECT request",
-            )
-        }
-    }
-
-    @Test
-    fun `BYO proxyAuthenticator does not answer origin 407 to CONNECT inside an h2c tunnel`() {
-        MockWebServer().use { proxy ->
-            proxy.protocols = listOf(Protocol.H2_PRIOR_KNOWLEDGE)
-            proxy.start()
-
-            // A cleartext HTTP/2 (prior knowledge) connection is tunnelled through the proxy too, but
-            // carries no TLS handshake: only its protocol tells the origin's answer to an in-tunnel
-            // CONNECT from the proxy's answer to the tunnel's own CONNECT.
-            proxy.enqueue(MockResponse.Builder().inTunnel().build())
-            proxy.enqueue(
-                MockResponse.Builder()
-                    .code(407)
-                    .addHeader("Proxy-Authenticate", "Basic realm=\"origin\"")
-                    .body("origin-407")
-                    .build(),
-            )
-            proxy.enqueue(MockResponse.Builder().code(200).body("leaked").build())
-
-            val authCalls = mutableListOf<Pair<String, Protocol>>()
-            val byo =
-                OkHttpClient.Builder()
-                    .protocols(listOf(Protocol.H2_PRIOR_KNOWLEDGE))
-                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
-                    .proxyAuthenticator(
-                        Authenticator { _, response ->
-                            authCalls += response.request.method to response.protocol
-                            response.request.newBuilder()
-                                .header("Proxy-Authorization", Credentials.basic("proxy-user", "proxy-password"))
-                                .build()
-                        },
-                    )
-                    .build()
-
-            try {
-                OkHttpTransport.create(byo).use { transport ->
-                    val req = Request.builder().method(Method.CONNECT).url("http://localhost:4443/secret").build()
-                    transport.execute(req).use { response ->
-                        assertEquals(407, response.status.code, "origin 407 inside an h2c tunnel must be returned")
-                    }
-                }
-            } finally {
-                byo.dispatcher.executorService.shutdown()
-            }
-
-            assertEquals(
-                listOf("CONNECT" to Protocol.HTTP_1_1),
-                authCalls,
-                "proxyAuthenticator must only run on the proxy's HTTP/1.1 CONNECT exchange",
-            )
-            assertEquals(2, proxy.requestCount, "expected only the proxy CONNECT and one in-tunnel CONNECT")
-            assertEquals("CONNECT", proxy.takeRequest().method)
-            val originConnect = proxy.takeRequest()
-            assertEquals("CONNECT", originConnect.method)
-            assertNull(
-                originConnect.headers["Proxy-Authorization"],
-                "origin inside an h2c tunnel must not receive Proxy-Authorization",
-            )
-        }
-    }
-
-    @Test
-    fun `BYO proxyAuthenticator still answers CONNECT 407 from the proxy`() {
-        val (serverCerts, clientCerts) = localhostCerts()
-        MockWebServer().use { proxy ->
-            proxy.useHttps(serverCerts.sslSocketFactory())
-            proxy.start()
-
-            proxy.enqueue(
-                MockResponse.Builder()
-                    .code(407)
-                    .addHeader("Proxy-Authenticate", "Basic realm=\"proxy\"")
-                    .inTunnel()
-                    .build(),
-            )
-            proxy.enqueue(MockResponse.Builder().inTunnel().build())
-            proxy.enqueue(MockResponse.Builder().code(200).body("ok").build())
-
-            val byo =
-                OkHttpClient.Builder()
-                    .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
-                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
-                    .proxyAuthenticator(
-                        Authenticator { _, response ->
-                            // Skip OkHttp's synthetic preemptive challenge so the proxy's real
-                            // 407 on CONNECT is exercised on the wire.
-                            if (response.message == "Preemptive Authenticate") {
-                                null
-                            } else if (response.request.header("Proxy-Authorization") != null) {
-                                null
-                            } else {
-                                response.request.newBuilder()
-                                    .header("Proxy-Authorization", Credentials.basic("proxy-user", "proxy-password"))
-                                    .build()
-                            }
-                        },
-                    )
-                    .build()
-
-            try {
-                OkHttpTransport.create(byo).use { transport ->
-                    val req = Request.builder().method(Method.GET).url("https://localhost:4443/ok").build()
-                    transport.execute(req).use { response ->
-                        assertEquals(200, response.status.code)
-                        assertEquals("ok", response.body?.source()?.readUtf8())
-                    }
-                }
-            } finally {
-                byo.dispatcher.executorService.shutdown()
-            }
-
-            val connect1 = proxy.takeRequest()
-            assertEquals("CONNECT", connect1.method)
-            assertNull(connect1.headers["Proxy-Authorization"])
-            val connect2 = proxy.takeRequest()
-            assertEquals("CONNECT", connect2.method)
-            assertEquals(Credentials.basic("proxy-user", "proxy-password"), connect2.headers["Proxy-Authorization"])
-            val originReq = proxy.takeRequest()
-            assertEquals("GET", originReq.method)
-            assertNull(originReq.headers["Proxy-Authorization"])
-        }
-    }
-
-    @Test
-    fun `BYO transports created from one client reuse each other's pooled connections`() {
-        MockWebServer().use { proxy ->
-            proxy.start()
-            proxy.enqueue(MockResponse.Builder().code(200).body("first").build())
-            proxy.enqueue(MockResponse.Builder().code(200).body("second").build())
-
-            val byo =
-                OkHttpClient.Builder()
-                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
-                    .proxyAuthenticator(Authenticator { _, _ -> null })
-                    .build()
-
-            try {
-                val req = Request.builder().method(Method.GET).url("http://origin.invalid/data").build()
-                val bodies =
-                    List(2) {
-                        OkHttpTransport.create(byo).use { transport ->
-                            transport.execute(req).use { response -> response.body?.source()?.readUtf8() }
-                        }
-                    }
-                assertEquals(listOf("first", "second"), bodies)
-            } finally {
-                byo.dispatcher.executorService.shutdown()
-            }
-
-            assertEquals(2, proxy.requestCount, "expected one request per transport")
-            val connectionIndexes = List(2) { proxy.takeRequest().connectionIndex }
-            assertEquals(
-                listOf(0, 0),
-                connectionIndexes,
-                "the second transport must reuse the first transport's pooled connection",
-            )
-        }
+    /** Queues a tunnel, then the origin's 407 inside it, then the 200 a re-sent request would get. */
+    private fun enqueueOrigin407InTunnel(proxy: MockWebServer) {
+        proxy.enqueue(MockResponse.Builder().inTunnel().build())
+        proxy.enqueue(
+            MockResponse.Builder()
+                .code(407)
+                .addHeader("Proxy-Authenticate", "Basic realm=\"origin\"")
+                .body("origin-407")
+                .build(),
+        )
+        proxy.enqueue(MockResponse.Builder().code(200).body("leaked").build())
     }
 
     @Test
@@ -347,14 +94,7 @@ class OkHttpTunnelProxyAuthTest {
             )
             proxy.enqueue(MockResponse.Builder().code(200).body("plain-ok").build())
 
-            val proxyOptions =
-                ProxyOptions(
-                    type = ProxyOptions.Type.HTTP,
-                    address = InetSocketAddress(proxy.hostName, proxy.port),
-                    username = "proxy-user",
-                    password = "proxy-password",
-                )
-            OkHttpTransport.builder().proxy(proxyOptions).build().use { transport ->
+            OkHttpTransport.builder().proxy(proxyOptions(proxy)).build().use { transport ->
                 val req = Request.builder().method(Method.GET).url("http://origin.invalid/data").build()
                 transport.execute(req).use { response ->
                     assertEquals(200, response.status.code)
@@ -366,7 +106,7 @@ class OkHttpTunnelProxyAuthTest {
             assertNull(first.headers["Proxy-Authorization"])
             val second = proxy.takeRequest()
             assertEquals(
-                Credentials.basic("proxy-user", "proxy-password"),
+                proxyCredential,
                 second.headers["Proxy-Authorization"],
                 "plain HTTP proxy 407 must be answered with proxy credentials",
             )
@@ -379,28 +119,12 @@ class OkHttpTunnelProxyAuthTest {
         MockWebServer().use { proxy ->
             proxy.useHttps(serverCerts.sslSocketFactory())
             proxy.start()
+            enqueueOrigin407InTunnel(proxy)
 
-            proxy.enqueue(MockResponse.Builder().inTunnel().build())
-            proxy.enqueue(
-                MockResponse.Builder()
-                    .code(407)
-                    .addHeader("Proxy-Authenticate", "Basic realm=\"origin\"")
-                    .body("origin-407")
-                    .build(),
-            )
-            proxy.enqueue(MockResponse.Builder().code(200).body("leaked").build())
-
-            val proxyOptions =
-                ProxyOptions(
-                    type = ProxyOptions.Type.HTTP,
-                    address = InetSocketAddress(proxy.hostName, proxy.port),
-                    username = "proxy-user",
-                    password = "proxy-password",
-                )
             val baseBuilder =
                 OkHttpClient.Builder()
                     .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
-            OkHttpTransport.builder().proxy(proxyOptions).buildWith(baseBuilder).use { transport ->
+            OkHttpTransport.builder().proxy(proxyOptions(proxy)).buildWith(baseBuilder).use { transport ->
                 val req = Request.builder().method(Method.GET).url("https://localhost:4443/secret").build()
                 transport.execute(req).use { response ->
                     assertEquals(407, response.status.code, "origin 407 inside tunnel must be returned unanswered")
@@ -411,7 +135,7 @@ class OkHttpTunnelProxyAuthTest {
             val connectReq = proxy.takeRequest()
             assertEquals("CONNECT", connectReq.method)
             assertEquals(
-                Credentials.basic("proxy-user", "proxy-password"),
+                proxyCredential,
                 connectReq.headers["Proxy-Authorization"],
                 "managed proxyAuthenticator must still authenticate the CONNECT tunnel",
             )
@@ -421,6 +145,206 @@ class OkHttpTunnelProxyAuthTest {
                 originReq.headers["Proxy-Authorization"],
                 "origin inside tunnel must not receive managed proxy credentials",
             )
+        }
+    }
+
+    @Test
+    fun `managed proxyAuthenticator does not answer origin 407 to in-tunnel CONNECT request`() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        MockWebServer().use { proxy ->
+            proxy.useHttps(serverCerts.sslSocketFactory())
+            proxy.start()
+            enqueueOrigin407InTunnel(proxy)
+
+            val baseBuilder =
+                OkHttpClient.Builder()
+                    .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+            OkHttpTransport.builder().proxy(proxyOptions(proxy)).buildWith(baseBuilder).use { transport ->
+                // A CONNECT sent through the tunnel, like the tunnel's own, but answered by the
+                // origin over TLS.
+                val req = Request.builder().method(Method.CONNECT).url("https://localhost:4443/secret").build()
+                transport.execute(req).use { response ->
+                    assertEquals(407, response.status.code, "origin 407 to in-tunnel CONNECT must be returned")
+                }
+            }
+
+            assertEquals(2, proxy.requestCount, "expected only the proxy CONNECT and one in-tunnel CONNECT")
+            val tunnelConnect = proxy.takeRequest()
+            assertEquals("CONNECT", tunnelConnect.method)
+            assertEquals(proxyCredential, tunnelConnect.headers["Proxy-Authorization"])
+            val originConnect = proxy.takeRequest()
+            assertEquals("CONNECT", originConnect.method)
+            assertNull(
+                originConnect.headers["Proxy-Authorization"],
+                "origin inside tunnel must not receive Proxy-Authorization even on a CONNECT request",
+            )
+        }
+    }
+
+    @Test
+    fun `managed proxyAuthenticator does not answer origin 407 to CONNECT inside an h2c tunnel`() {
+        MockWebServer().use { proxy ->
+            proxy.protocols = listOf(Protocol.H2_PRIOR_KNOWLEDGE)
+            proxy.start()
+            // A cleartext HTTP/2 (prior knowledge) connection is tunnelled through the proxy too, but
+            // carries no TLS handshake: only its protocol tells the origin's answer to an in-tunnel
+            // CONNECT from the proxy's answer to the tunnel's own CONNECT. `Builder` sets no
+            // protocols, so only this seam gives the managed client an h2c tunnel.
+            enqueueOrigin407InTunnel(proxy)
+
+            val baseBuilder = OkHttpClient.Builder().protocols(listOf(Protocol.H2_PRIOR_KNOWLEDGE))
+            OkHttpTransport.builder().proxy(proxyOptions(proxy)).buildWith(baseBuilder).use { transport ->
+                val req = Request.builder().method(Method.CONNECT).url("http://localhost:4443/secret").build()
+                transport.execute(req).use { response ->
+                    assertEquals(407, response.status.code, "origin 407 inside an h2c tunnel must be returned")
+                }
+            }
+
+            assertEquals(2, proxy.requestCount, "expected only the proxy CONNECT and one in-tunnel CONNECT")
+            val tunnelConnect = proxy.takeRequest()
+            assertEquals("CONNECT", tunnelConnect.method)
+            assertEquals(proxyCredential, tunnelConnect.headers["Proxy-Authorization"])
+            val originConnect = proxy.takeRequest()
+            assertEquals("CONNECT", originConnect.method)
+            assertNull(
+                originConnect.headers["Proxy-Authorization"],
+                "origin inside an h2c tunnel must not receive Proxy-Authorization",
+            )
+        }
+    }
+
+    @Test
+    fun `create uses the caller's client as is, sharing its pooled connections`() {
+        MockWebServer().use { proxy ->
+            proxy.start()
+            proxy.enqueue(MockResponse.Builder().code(200).body("direct").build())
+            proxy.enqueue(MockResponse.Builder().code(200).body("transport").build())
+
+            // A proxyAuthenticator other than Authenticator.NONE: OkHttp pools a connection under
+            // an address that compares it, so a client derived with any other authenticator
+            // would open a connection of its own.
+            val byo =
+                OkHttpClient.Builder()
+                    .proxy(httpProxy(proxy))
+                    .proxyAuthenticator(Authenticator { _, _ -> null })
+                    .build()
+
+            try {
+                val direct =
+                    byo.newCall(okhttp3.Request.Builder().url("http://origin.invalid/data").build()).execute().use {
+                        it.body.string()
+                    }
+                val throughTransport =
+                    OkHttpTransport.create(byo).use { transport ->
+                        val req = Request.builder().method(Method.GET).url("http://origin.invalid/data").build()
+                        transport.execute(req).use { response -> response.body?.source()?.readUtf8() }
+                    }
+                assertEquals(listOf("direct", "transport"), listOf(direct, throughTransport))
+            } finally {
+                byo.dispatcher.executorService.shutdown()
+            }
+
+            assertEquals(
+                listOf(0, 0),
+                List(2) { proxy.takeRequest().connectionIndex },
+                "the transport's call must reuse the connection the caller's own call pooled",
+            )
+        }
+    }
+
+    @Test
+    fun `create hands a caller's proxyAuthenticator the origin's 407 inside a tunnel, as its KDoc says`() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        MockWebServer().use { proxy ->
+            proxy.useHttps(serverCerts.sslSocketFactory())
+            proxy.start()
+            enqueueOrigin407InTunnel(proxy)
+
+            // Answers every 407 it is asked about, the hazard create's KDoc names.
+            val askedAbout = mutableListOf<String>()
+            val byo =
+                OkHttpClient.Builder()
+                    .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+                    .proxy(httpProxy(proxy))
+                    .proxyAuthenticator(
+                        Authenticator { _, response ->
+                            askedAbout += response.request.method
+                            response.request.newBuilder().header("Proxy-Authorization", proxyCredential).build()
+                        },
+                    )
+                    .build()
+
+            try {
+                OkHttpTransport.create(byo).use { transport ->
+                    val req = Request.builder().method(Method.GET).url("https://localhost:4443/secret").build()
+                    transport.execute(req).use { response ->
+                        assertEquals(200, response.status.code, "the caller's authenticator answered the origin")
+                    }
+                }
+            } finally {
+                byo.dispatcher.executorService.shutdown()
+            }
+
+            assertEquals(listOf("CONNECT", "GET"), askedAbout, "asked about the CONNECT, then the origin's 407")
+            assertEquals("CONNECT", proxy.takeRequest().method)
+            assertNull(proxy.takeRequest().headers["Proxy-Authorization"], "the origin's first request")
+            assertEquals(
+                proxyCredential,
+                proxy.takeRequest().headers["Proxy-Authorization"],
+                "the re-sent in-tunnel request carries what the caller's authenticator answered",
+            )
+        }
+    }
+
+    @Test
+    fun `a caller-set Proxy-Authorization reaches the origin inside a tunnel and not the CONNECT`() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        val callerHeader = "Bearer caller-token"
+        val transports: List<Pair<String, (MockWebServer) -> OkHttpTransport>> =
+            listOf(
+                "managed" to { proxy ->
+                    OkHttpTransport.builder()
+                        .proxy(proxyOptions(proxy, withCredentials = false))
+                        .buildWith(
+                            OkHttpClient.Builder()
+                                .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager),
+                        )
+                },
+                "create" to { proxy ->
+                    OkHttpTransport.create(
+                        OkHttpClient.Builder()
+                            .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+                            .proxy(httpProxy(proxy))
+                            .build(),
+                    )
+                },
+            )
+        for ((label, transportFor) in transports) {
+            MockWebServer().use { proxy ->
+                proxy.useHttps(serverCerts.sslSocketFactory())
+                proxy.start()
+                proxy.enqueue(MockResponse.Builder().inTunnel().build())
+                proxy.enqueue(MockResponse.Builder().code(200).body("ok").build())
+
+                transportFor(proxy).use { transport ->
+                    val req =
+                        Request.builder()
+                            .method(Method.GET)
+                            .url("https://localhost:4443/data")
+                            .setHeader("Proxy-Authorization", callerHeader)
+                            .build()
+                    transport.execute(req).use { response -> assertEquals(200, response.status.code, label) }
+                }
+
+                val connect = proxy.takeRequest()
+                assertEquals("CONNECT", connect.method, label)
+                assertNull(connect.headers["Proxy-Authorization"], "$label: OkHttp builds the CONNECT from the route")
+                assertEquals(
+                    callerHeader,
+                    proxy.takeRequest().headers["Proxy-Authorization"],
+                    "$label: the caller's header is sent to the origin inside the tunnel",
+                )
+            }
         }
     }
 }

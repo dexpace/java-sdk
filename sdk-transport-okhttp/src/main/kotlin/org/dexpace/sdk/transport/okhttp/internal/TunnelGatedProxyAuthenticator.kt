@@ -16,6 +16,9 @@ import okhttp3.Route
 /**
  * An OkHttp `proxyAuthenticator` that passes [delegate] only the `407` challenges a proxy sent,
  * and answers every other `407` with `null`, so that OkHttp returns it to the caller unanswered.
+ * `OkHttpTransport.Builder` wraps the authenticator that answers with the proxy credentials of
+ * its `ProxyOptions` in one; a client handed to `OkHttpTransport.create` keeps its own
+ * `proxyAuthenticator`, whose `create` documentation shows the same check.
  *
  * OkHttp hands the proxy authenticator two kinds of `407`: the proxy's answer to the `CONNECT`
  * that opens a tunnel (preceded by a synthetic challenge, for preemptive credentials), and any
@@ -30,15 +33,8 @@ import okhttp3.Route
  *   tunnel is answered by the origin.
  * - Its route does not tunnel, so the proxy itself received the request. With no route, whether
  *   the request tunnelled is unknown, and only a tunnel's `CONNECT` challenge is passed on.
- *
- * Equality is [delegate]'s: OkHttp pools a connection under an address that compares the proxy
- * authenticator, so transports whose clients gate the same authenticator reuse each other's
- * connections.
- *
- * Caller-set `Proxy-Authorization` headers forwarded on an in-tunnel request are out of scope
- * here and tracked separately in #558.
  */
-internal data class TunnelGatedProxyAuthenticator(
+internal class TunnelGatedProxyAuthenticator(
     private val delegate: Authenticator,
 ) : Authenticator {
     override fun authenticate(
@@ -48,6 +44,9 @@ internal data class TunnelGatedProxyAuthenticator(
         val isTunnelHandshake =
             response.request.method == "CONNECT" &&
                 response.handshake == null &&
+                // `OkHttpTransport.Builder.build` keeps OkHttp's default protocols, so its client
+                // never opens an h2c tunnel; this keeps the check right for any protocol list,
+                // which `TunnelGatedProxyAuthenticatorTest` pins by direct call.
                 response.protocol != Protocol.H2_PRIOR_KNOWLEDGE
         val isProxyChallenge = isTunnelHandshake || (route != null && !route.requiresTunnel())
         return if (isProxyChallenge) delegate.authenticate(route, response) else null

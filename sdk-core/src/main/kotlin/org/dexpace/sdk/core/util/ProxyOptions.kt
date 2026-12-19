@@ -30,7 +30,8 @@ import java.util.regex.Pattern
  * Proxy auth is driven by [username] / [password]. **Both shipped transports authenticate the
  * proxy with the Basic scheme only,** but they differ over HTTPS CONNECT tunnels:
  * - OkHttp transport: its `proxyAuthenticator` emits `Proxy-Authorization: Basic …` from
- *   [username] / [password], including on the HTTPS CONNECT tunnel.
+ *   [username] / [password], including on the HTTPS CONNECT tunnel, and answers only the
+ *   proxy's own challenge, never a `407` the origin returns inside the tunnel.
  * - JDK transport: installs a `java.net.Authenticator` on the `java.net.http` client. That
  *   built-in integration answers Basic proxy challenges only; it does not implement Digest
  *   proxy auth. **Caveat:** for an HTTPS origin the `java.net.http` client refuses to send Basic
@@ -42,9 +43,10 @@ import java.util.regex.Pattern
  * Neither transport performs Digest (or any other non-Basic scheme) proxy authentication. To
  * authenticate against a Digest-only proxy, supply your own pre-configured client — a
  * `java.net.http.HttpClient` or `OkHttpClient` carrying your own authenticator — through the
- * transport's `create(...)` entry point; the SDK preserves the caller's authentication scheme
- * (the OkHttp transport wraps the client's `proxyAuthenticator` only to gate out an origin's `407`
- * inside a `CONNECT` tunnel, whether the tunnel carries TLS or cleartext HTTP/2).
+ * transport's `create(...)` entry point; the SDK uses such a client as-is and does not override
+ * its proxy authentication. OkHttp also asks a client's `proxyAuthenticator` about a `407` the
+ * origin returns inside a tunnel, so that authenticator should decline it: the KDoc of
+ * `OkHttpTransport.create` shows the check.
  *
  * [challengeHandler] is **currently not honoured by any shipped transport** — it is reserved for
  * a future pluggable proxy-auth mechanism. Setting it has no effect today (the transports ignore

@@ -12,6 +12,7 @@ import okhttp3.Authenticator
 import okhttp3.CertificatePinner
 import okhttp3.CipherSuite
 import okhttp3.ConnectionSpec
+import okhttp3.Credentials
 import okhttp3.Dns
 import okhttp3.Handshake
 import okhttp3.Protocol
@@ -28,7 +29,6 @@ import javax.net.ssl.SSLSocketFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -37,7 +37,8 @@ import kotlin.test.assertTrue
  * Drives [TunnelGatedProxyAuthenticator] directly with each kind of `407` OkHttp hands a proxy
  * authenticator, and with two inputs no wire exchange produces: a response without a handshake
  * on a TLS tunnel route, and no route at all. Each condition of the gate decides at least one
- * row. `OkHttpTunnelProxyAuthTest` holds the same decisions against real OkHttp exchanges.
+ * row. `OkHttpTunnelProxyAuthTest` holds the same decisions against real OkHttp exchanges, and the
+ * check `OkHttpTransport.create`'s KDoc shows a caller is held to the same rows here.
  */
 class TunnelGatedProxyAuthenticatorTest {
     private val proxyAddress: InetSocketAddress = InetSocketAddress.createUnresolved("proxy.invalid", 3128)
@@ -161,13 +162,47 @@ class TunnelGatedProxyAuthenticatorTest {
         }
     }
 
-    @Test
-    fun `gates over one authenticator are equal, and over two are not`() {
-        val first = RecordingAuthenticator()
-        val second = RecordingAuthenticator()
+    /**
+     * The `proxyAuthenticator` the KDoc of `OkHttpTransport.create` shows a caller, copied from
+     * there with `user` and `password` bound, its condition laid out as ktlint requires.
+     */
+    private val documentedCheck: Authenticator =
+        run {
+            val user = "proxy-user"
+            val password = "proxy-password"
+            Authenticator { route, response ->
+                val request = response.request
+                // The proxy reads a request on a route that does not tunnel, and the tunnel's own
+                // CONNECT, which OkHttp sends before any TLS handshake and not over HTTP/2 prior
+                // knowledge. Any other 407 comes from the origin, through the tunnel.
+                val fromProxy =
+                    route?.requiresTunnel() == false ||
+                        (
+                            request.method == "CONNECT" && response.handshake == null &&
+                                response.protocol != Protocol.H2_PRIOR_KNOWLEDGE
+                        )
+                if (!fromProxy || request.header("Proxy-Authorization") != null) {
+                    null
+                } else {
+                    request.newBuilder().header("Proxy-Authorization", Credentials.basic(user, password)).build()
+                }
+            }
+        }
 
-        assertEquals(TunnelGatedProxyAuthenticator(first), TunnelGatedProxyAuthenticator(first))
-        assertEquals(TunnelGatedProxyAuthenticator(first).hashCode(), TunnelGatedProxyAuthenticator(first).hashCode())
-        assertNotEquals(TunnelGatedProxyAuthenticator(first), TunnelGatedProxyAuthenticator(second))
+    @Test
+    fun `the check create's KDoc shows answers exactly the 407s the gate passes on`() {
+        for (case in cases) {
+            val answer = documentedCheck.authenticate(case.route, challenge(case.method, case.protocol, case.handshake))
+
+            if (case.passedOn) {
+                assertEquals(
+                    Credentials.basic("proxy-user", "proxy-password"),
+                    answer?.header("Proxy-Authorization"),
+                    "${case.name}: answered with the proxy credentials",
+                )
+            } else {
+                assertNull(answer, "${case.name}: declined")
+            }
+        }
     }
 }
