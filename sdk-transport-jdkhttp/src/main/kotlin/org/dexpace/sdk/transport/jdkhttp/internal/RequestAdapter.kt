@@ -11,6 +11,10 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.instrumentation.LogLevel
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
+import java.net.URI
+import java.net.URISyntaxException
+import java.net.URL
 import java.net.http.HttpRequest
 import java.time.Duration
 import java.util.Locale
@@ -21,8 +25,10 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
  * Adapts an SDK [SdkRequest] into a JDK [HttpRequest].
  *
  * Adaptation steps:
- *  1. URL: `request.url.toURI()` → `HttpRequest.Builder.uri(URI)`. The SDK already normalises
- *     the URL on construction, so the JDK receives a known-good [java.net.URI].
+ *  1. URL: `request.url` is converted to a [java.net.URI] and passed to `HttpRequest.Builder.uri(URI)`.
+ *     A URL `java.net.URI` rejects, or one the builder refuses (a scheme other than http or https, or
+ *     no host), fails with an [IllegalArgumentException] naming the reason and the URL only as
+ *     [safeRedactUrl] writes it, and with no native cause, whose message can quote the raw URL.
  *  2. Method + body: the body is adapted via [BodyPublishers] then attached with the
  *     appropriate method call on the JDK builder. `GET` / `HEAD` cannot carry a body in
  *     the JDK contract; the adapter forces `BodyPublishers.noBody()` for those.
@@ -71,23 +77,71 @@ internal class RequestAdapter(
      * Adapts [request] into a JDK [HttpRequest]. [responseTimeout] is applied per-request via
      * `HttpRequest.Builder.timeout(...)` when non-null.
      *
-     * @throws IllegalArgumentException if [request.method] is [Method.CONNECT] — the JDK
-     *         client reserves `CONNECT` for internal tunneling and rejects user-driven
-     *         CONNECT exchanges. The SDK pipeline should not be issuing CONNECT requests
-     *         directly; if proxy tunneling is required, configure a proxy on the underlying
-     *         [java.net.http.HttpClient] instead.
+     * @throws IllegalArgumentException if [request.method] is [Method.CONNECT] (the JDK client
+     *         reserves `CONNECT` for internal tunneling and rejects user-driven CONNECT exchanges;
+     *         configure a proxy on the underlying [java.net.http.HttpClient] instead), or if
+     *         [request.url] fails URI conversion or `HttpRequest.Builder.uri(URI)` refuses it; the
+     *         message names the reason and the URL only as [safeRedactUrl] writes it, with no native
+     *         cause (request-time URL validation at `Request.Builder.url` is tracked in #256).
      */
     fun adapt(
         request: SdkRequest,
         responseTimeout: Duration?,
     ): HttpRequest {
-        val builder = HttpRequest.newBuilder().uri(request.url.toURI())
+        val uri = adaptUri(request.url)
+        val builder =
+            try {
+                HttpRequest.newBuilder().uri(uri)
+            } catch (_: IllegalArgumentException) {
+                // Intentionally omit the native cause: its message can quote the raw URI (XCUT-19).
+                throw IllegalArgumentException(
+                    "Unsupported request URI (${refusalReason(uri)}): ${safeRedactUrl(request.url)}",
+                )
+            }
         attachMethod(builder, request)
         attachHeaders(builder, request)
         attachDerivedContentType(builder, request)
         responseTimeout?.let { builder.timeout(it) }
         return builder.build()
     }
+
+    private fun adaptUri(url: URL): URI =
+        try {
+            url.toURI()
+        } catch (e: URISyntaxException) {
+            // The index counts into the raw URL, which the message does not print.
+            val indexPart = if (e.index >= 0) " at index ${e.index} of the unredacted URL" else ""
+            // Intentionally omit the native cause: URISyntaxException.message quotes the raw URL (XCUT-19).
+            throw IllegalArgumentException(
+                "Invalid request URI (${e.reason}$indexPart): ${safeRedactUrl(url)}",
+            )
+        }
+
+    /**
+     * Why `HttpRequest.Builder.uri` refused [uri]. On JDK 11 and 21 it checks the scheme, ignoring
+     * case, and then the host, so a URI it refuses whose scheme is http or https has no host.
+     */
+    private fun refusalReason(uri: URI): String =
+        if (uri.scheme.equals("http", ignoreCase = true) || uri.scheme.equals("https", ignoreCase = true)) {
+            "missing host"
+        } else {
+            "scheme '${uri.scheme}' is not http or https"
+        }
+
+    /**
+     * Writes [url] for an exception message through [UrlRedactor], or as `"[malformed url]"` when its
+     * host is empty. `java.net.URL` reads an empty host and no userinfo both for a URL with no
+     * authority, whose path then holds any userinfo, and for an authority with two `@`, and at
+     * `b7051bd` `UrlRedactor.redact` can return the userinfo of either (#559, #230); drop the
+     * fallback once it masks both. A `;` pair after an allow-listed query parameter reaches the
+     * message as it reaches every `UrlRedactor` output (#313).
+     */
+    private fun safeRedactUrl(url: URL): String =
+        if (url.host.isNullOrEmpty()) {
+            "[malformed url]"
+        } else {
+            UrlRedactor.redact(url)
+        }
 
     /**
      * Emits a `Content-Type` derived from the request body's media type when — and only when — the

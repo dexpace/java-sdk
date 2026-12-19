@@ -291,7 +291,10 @@ public open class DefaultRedirectStep
         /**
          * Resolves [location] against [base]. Absolute URLs are returned as-is (with
          * userinfo stripped); relative URLs are resolved via [URI.resolve]. Returns null
-         * for malformed inputs (logged at warning).
+         * for malformed inputs (logged at warning with [UrlRedactor.redactUrlValue]).
+         *
+         * RFC 3986 link resolution (e.g. query-only references and empty-host targets) is
+         * deliberately out of scope here and tracked in #565.
          */
         private fun resolveLocation(
             base: URL,
@@ -319,7 +322,10 @@ public open class DefaultRedirectStep
         ) {
             logger.atWarning()
                 .event("http.redirect.malformed_location")
-                .field("location.raw", location)
+                // Only as safe as the redactor, whose bypasses this record inherits (#515). Of a value
+                // it cannot parse it keeps whatever precedes the first `?` or `#` (OBS-16), userinfo
+                // included (#230).
+                .field("location.raw", UrlRedactor.redactUrlValue(location))
                 .field("error.type", cause::class.java.simpleName ?: "Throwable")
                 .log()
         }

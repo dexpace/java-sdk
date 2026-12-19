@@ -1,6 +1,7 @@
 # Pipeline plugins — system design for the single redesign pull request
 
-**Date:** 2026-12-16 · **Checked against:** `a204323` · **Status:** draft for maintainer approval ·
+**Date:** 2026-12-16 · **Checked against:** `a204323` · **Status:** confirmed by maintainer 2026-12-17 (every
+recommended answer confirmed; route A for #555–#561) ·
 **Tracking:** #552 (refactoring existing code) and #524 (pipeline plugins redesign) · **Refines:**
 `docs/superpowers/specs/2026-12-14-pipeline-plugins-design.md` (the *approved design*, approved 2026-12-14, written
 against `941cb74`)
@@ -12,18 +13,19 @@ document: `2026-12-16-pipeline-plugins-issue-ledger.md` (every issue's verdict) 
 `2026-12-16-pipeline-plugins-spec-ledger.md` (every requirement's verdict and amended text). This document keeps only
 the summaries and the decisions those ledgers derive from.
 
-Decisions are numbered `SD-1` onward (§4). A decision marked **needs maintainer confirmation** is still made, with the
-recommended answer; the build of the part it governs waits for the confirmation. These are so marked: SD-3 (the spike
-folded into the foundation slice), SD-6 (the 160 B margin, and the calls that exceed it: over a non-blocking
-transport, through an interceptor, through a nested pipeline), SD-31 (BYO clients' native redirects, retries and origin
-authenticator), SD-47 (`CapturedContext.restore()` in place of the approved `run { }`), SD-52 (side requests never
-their own trust root), SD-58 (`HttpTracer` deleted), SD-60 (the auth descriptor ladder deleted), SD-69 (the metrics SPI
-deleted), SD-80 (the SSE adapter function named `serverSentEvents`, not the approved `events`), SD-82 (Reactor
-`Context` not mapped), SD-94 (the credential leaks are filed as public issues #555–#561; fix route A on `main` first vs
-route B in this pull request still awaits confirmation) and SD-98 (the process-wide `Configuration` slot deleted). A
-builder who
-finds a decision wrong on real input stops that part and reports the input, the observed and the expected result and
-the options; the decision is changed here before the part is built on
+Decisions are numbered `SD-1` onward (§4). These needed the maintainer's confirmation: SD-3 (the spike folded into the
+foundation slice), SD-6 (the 160 B margin, and the calls that exceed it: over a non-blocking transport, through an
+interceptor, through a nested pipeline), SD-31 (BYO clients' native redirects, retries and origin authenticator), SD-47
+(`CapturedContext.restore()` in place of the approved `run { }`), SD-52 (side requests never their own trust root),
+SD-58 (`HttpTracer` deleted), SD-60 (the auth descriptor ladder deleted), SD-69 (the metrics SPI deleted), SD-80 (the
+SSE adapter function named `serverSentEvents`, not the approved `events`), SD-82 (Reactor `Context` not mapped; move to
+#567 recorded on #540), SD-94 (the credential leaks #555–#561 fixed via route A: standalone PRs on `main` before S1)
+and SD-98 (the process-wide `Configuration` slot deleted). The maintainer confirmed each with its recommended answer on
+2026-12-17, as #524's and #552's bodies record, so a **needs maintainer confirmation** below marks a decision confirmed.
+Single-PR scope (#524 + #552) is recorded on #552 and #524, and the `CLAUDE.md`/`AGENTS.md`/`.claude/skills/` edits of
+implementation plan §1.2 (SD-91) are authorised, as #552's body records. A builder who finds a decision wrong on real
+input stops that part and reports the input, the observed and the expected result and the options; the decision is
+changed here before the part is built on
 (`.claude/skills/java-sdk-planning-work/references/large-changes.md#decisions-made-before-the-build`).
 
 Revision facts: `git log --oneline 941cb74..a204323 | wc -l` → 10 commits separate the approved design's base from this
@@ -2085,13 +2087,14 @@ whole request URL (#560, M16; SD-29), Redirect's raw log of an unresolvable `Loc
 `authenticator()` (#562, M18; §1.4), the JDK transport's `NullPointerException` on a `CONNECT` 407 (#563, M18; SD-31),
 the raw `InterruptedException` OkHttp's connect throws out of `OkHttpTransport.execute` (#564, SD-30), Redirect and the
 paginator resolving links by RFC 2396 (#565, SD-59), RETRY-5's and RETRY-12's departures from RFC 9110 §9.2.2 (#566,
-SD-55), and the deferred-features tracking issue (#567, SD-92); SD-91's precondition stays conditional on
-implementation plan §1.2. The issue ledger names each one's outcome. The seven credential leaks (#555–#561) were filed
-as public issues by `CLAUDE.md`'s "Filing issues" (`bug`, `security`, the severity each probe shows), each with an
-issue-ledger row and SD-92's outcome: a private report would keep nothing private, since the repository and the branch
-carrying this design's probes are public, this design reaches `main` before S1 (SD-96), nothing is released, and
-private vulnerability reporting is off (implementation plan §1.3 gives each fact's command). The fix route for #555–#561
-(route A on `main` first vs route B in this pull request, implementation plan §1.3) **needs maintainer confirmation**.
+SD-55), and the deferred-features tracking issue (#567, SD-92); SD-91's precondition (implementation plan §1.2) was
+authorised directly by the maintainer on 2026-12-17, as #552's body records. The issue ledger names each one's outcome.
+The seven credential leaks (#555–#561) were filed as public issues by `CLAUDE.md`'s "Filing issues" (`bug`, `security`,
+the severity each probe shows), each with an issue-ledger row and SD-92's outcome: a private report would keep nothing
+private, since the repository and the branch carrying this design's probes are public, this design reaches `main` before
+S1 (SD-96), nothing is released, and private vulnerability reporting is off (implementation plan §1.3 gives each fact's
+command). On 2026-12-17 the maintainer confirmed **route A** (fix #555–#561 on `main` first via standalone pull requests
+before S1).
 
 **SD-95 — "Companion spec"** in the approved design §11 and #548 means `docs/product-spec.md` §15 (instrumentation) and
 §18 (async adapters); no other file exists.
@@ -3784,8 +3787,8 @@ read hit by hit, as `HttpClient` is below. SD-103's old name has no command that
 also names the JDK's client, which `sdk-transport-jdkhttp` imports, and third-party clients in `docs/http.md`: at the
 head, `git grep -nw HttpClient -- <the exclusions above> ':!*/api/*.api' |
 grep -vE 'java\.net\.http|AsyncHttpClient'` is read hit by hit, and no line it prints names the SDK's transport SPI,
-in a KDoc link (`[HttpClient]`) or a `.pro` comment included. The `CLAUDE.md` and
-`.claude/skills` part of the sweep is blocked on SD-91's precondition. The skills lint holds backticked paths to the
+in a KDoc link (`[HttpClient]`) or a `.pro` comment included. The `CLAUDE.md` and `.claude/skills` part of the sweep
+runs under SD-91's precondition, met on 2026-12-17 (#552's body). The skills lint holds backticked paths to the
 tree and ids to the spec (`python3.14 .claude/skills/java-sdk-curating-skills/scripts/skills_lint.py`), but it reads an
 Appendix D row (`| PIPE-29 | … |`) as a definition, so it passes the stale `PIPE-29` citations in
 `java-sdk-checking-style/references/departures.md` and `java-sdk-designing-code/SKILL.md` once PIPE-29 is retired
@@ -4576,7 +4579,7 @@ counted as checked):
 | Virtual-thread pinning in plugin or engine code | no monitors; `ReentrantLock`, `LockSupport` | the kit's launcher-session listener fails a `testOnJdk21` task on a pinned-thread trace (§10.2) → the monitor the trace names is replaced; the flag alone fails nothing, since the trace a Gradle `Test` task's virtual thread printed on 21.0.13 reached neither the task's output nor its JUnit XML (probed at `a204323`) |
 | Hooks adoption: most third-party plugins need interceptors (approved design §15) | `describe()` names thread-holding interceptors | none in this PR; recorded for #547's publication |
 | Review scale (whole-diff readers) | ten slices reviewed as built; the foundation before others | a slice review round finds an `issue:` in an earlier slice's mechanism → that slice is re-reviewed |
-| A decision marked "needs maintainer confirmation" is refused | each names its alternative; the build of the part it governs waits for the answer (header, SD-92 (4)) | the alternative is written into the decision before that part is built, so nothing is built twice |
+| A decision marked "needs maintainer confirmation" is refused (none was: header) | each names its alternative; the build of the part it governs waits for the answer (SD-92 (4)) | the alternative is written into the decision before that part is built, so nothing is built twice |
 | The JDK transport's 10 s default read timeout cuts a quiet stream (SD-104) | the default is OkHttp's, so both transports cut the same streams; the KDoc and `README.md` name `readTimeout(Duration.ZERO)` for SSE | an SSE test in the adapters' suites idling 15 s fails on the JDK transport only → that suite sets zero, and the docs say so where SSE is introduced |
 | Scope: #552's cleanups ride in one pull request (§1.1) and widen every slice's diff | each sits in the slice whose files it touches (SD-1) and is reviewed there | a slice review finds an `issue:` in a #552 cleanup → that cleanup's SD entry is re-reviewed before the next slice |
 
