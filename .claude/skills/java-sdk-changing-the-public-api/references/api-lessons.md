@@ -99,12 +99,12 @@ reaches a Kotlin member.
   in a worktree of its `71b7c43`, fails, printing the origin's `Bearer secret-proxy-token`; at
   `efa3e88` it passes.
 
-## An exception type a caller's `catch` misses is a break, in a leak fix too
+## A changed exception type a caller's `catch` misses is a break, in a leak fix too
 `exception-type-change-needs-bang`
 
 - **Rule.** A change making an input that threw before throw a type neither the earlier one nor
-  its subclass breaks a caller's `catch`: it takes `!` and a Breaking entry, a leak fix included,
-  as a lost signature or `@Throws` change does. Throw such a subclass where
+  its subclass breaks a caller's `catch`: it takes `!` and a Breaking entry, leak fixes too, as a
+  lost signature or `@Throws` change does. Throw such a subclass where
   `.claude/skills/java-sdk-designing-code/references/design-rules.md#failures-surface-as-the-declared-type`
   allows the earlier type.
 - **Why.** #572, a leak fix, made `JdkHttpTransport.execute` throw `IllegalArgumentException` for a
@@ -112,7 +112,7 @@ reaches a Kotlin member.
   breaking-change rules allow "a more derived exception"; requests 2.27.0's `JSONDecodeError`
   "inherits from previously thrown exceptions".
 - **Probe.** `git diff origin/main...HEAD -- '*/src/main/*' | grep -E '^\+.*(\bthrow |(^|[^.[:alnum:]_])(require|check|error)(NotNull)?\()'`
-  lists each throw a branch adds, read against `origin/main`'s type for its input. On
+  lists explicit throws a branch adds, read against `origin/main`'s type for its input. On
   `2ad7fd6` it lists two `IllegalArgumentException`s, where `b7051bd` threw `URISyntaxException`
   for a query holding a raw space.
 
