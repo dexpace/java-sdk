@@ -12,11 +12,11 @@ import org.dexpace.sdk.core.http.pipeline.HttpPipelineBuilder
 import org.dexpace.sdk.core.http.pipeline.Stage
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.internal.DateTimeRfc1123
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpClient
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.util.Clock
-import org.dexpace.sdk.core.util.DateTimeRfc1123
 import org.dexpace.sdk.io.OkioIoProvider
 import java.time.Duration
 import java.time.Instant

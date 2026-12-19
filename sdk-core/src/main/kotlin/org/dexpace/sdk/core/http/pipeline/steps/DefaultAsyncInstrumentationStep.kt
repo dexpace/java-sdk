@@ -18,8 +18,8 @@ import org.dexpace.sdk.core.instrumentation.MdcSnapshot
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.instrumentation.makeCurrentWithLoggingContext
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.util.Clock
-import org.dexpace.sdk.core.util.Futures
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 

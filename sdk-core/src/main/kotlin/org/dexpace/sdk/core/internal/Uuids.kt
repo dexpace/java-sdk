@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-package org.dexpace.sdk.core.util
+package org.dexpace.sdk.core.internal
 
 import java.util.UUID
 import java.util.concurrent.ThreadLocalRandom

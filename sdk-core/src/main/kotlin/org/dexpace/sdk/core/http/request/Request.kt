@@ -8,10 +8,10 @@
 package org.dexpace.sdk.core.http.request
 
 import org.dexpace.sdk.core.generics.Builder
-import org.dexpace.sdk.core.generics.checkRequired
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.internal.checkRequired
 import java.net.MalformedURLException
 import java.net.URI
 import java.net.URL

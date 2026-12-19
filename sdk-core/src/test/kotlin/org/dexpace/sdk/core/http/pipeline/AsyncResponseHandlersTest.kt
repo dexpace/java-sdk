@@ -17,9 +17,9 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.util.Futures
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
 import java.util.concurrent.CompletableFuture

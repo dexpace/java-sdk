@@ -21,11 +21,11 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.util.Clock
-import org.dexpace.sdk.core.util.Futures
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException

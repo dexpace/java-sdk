@@ -20,9 +20,9 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.core.util.Futures
 import org.dexpace.sdk.io.OkioIoProvider
 import java.time.Duration
 import java.time.Instant

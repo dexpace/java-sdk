@@ -9,8 +9,8 @@ package org.dexpace.sdk.core.http.pipeline.steps
 
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.internal.RetryUtils
 import org.dexpace.sdk.core.pipeline.step.retry.RetrySettings
-import org.dexpace.sdk.core.util.RetryUtils
 import java.time.Duration
 
 /**

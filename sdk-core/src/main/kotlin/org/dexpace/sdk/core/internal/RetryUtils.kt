@@ -5,8 +5,9 @@
  * SPDX-License-Identifier: MIT
  */
 
-package org.dexpace.sdk.core.util
+package org.dexpace.sdk.core.internal
 
+import org.dexpace.sdk.core.InternalDexpaceApi
 import java.io.IOException
 import java.util.concurrent.TimeoutException
 
@@ -23,7 +24,11 @@ import java.util.concurrent.TimeoutException
  *
  * 501 and 505 are explicitly excluded because they indicate the server cannot or will not
  * fulfill the request regardless of retry; see the Azure SDK comparison report §2.3.
+ *
+ * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
+ * for both Kotlin and Java callers.
  */
+@InternalDexpaceApi
 public object RetryUtils {
     // HTTP status codes participating in the retry classification. Spelled out as named
     // constants per the project's MagicNumber discipline; the values themselves are RFC

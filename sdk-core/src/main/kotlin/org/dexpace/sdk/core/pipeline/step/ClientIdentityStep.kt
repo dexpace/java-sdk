@@ -10,7 +10,7 @@ package org.dexpace.sdk.core.pipeline.step
 import org.dexpace.sdk.core.generics.Builder
 import org.dexpace.sdk.core.http.context.DispatchContext
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.util.SdkInfo
+import org.dexpace.sdk.core.internal.SdkInfo
 
 /**
  * [RequestPipelineStep] that emits a composite client-identity token line onto an outgoing

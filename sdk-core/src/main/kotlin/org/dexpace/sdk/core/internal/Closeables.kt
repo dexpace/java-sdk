@@ -5,7 +5,11 @@
  * SPDX-License-Identifier: MIT
  */
 
-package org.dexpace.sdk.core.util
+@file:JvmName("Closeables")
+
+package org.dexpace.sdk.core.internal
+
+import org.dexpace.sdk.core.InternalDexpaceApi
 
 /**
  * Best-effort close that swallows any failure. Use on a discard path — where the value is already
@@ -14,12 +18,18 @@ package org.dexpace.sdk.core.util
  *
  * This is the shared silent-drop helper; call sites that need to *log* a dropped close error, or to
  * attach it as suppressed onto a primary throwable, deliberately keep their own local variant.
+ *
+ * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
+ * for both Kotlin and Java callers.
  */
-internal fun closeQuietly(closeable: AutoCloseable?) {
-    if (closeable == null) return
+@InternalDexpaceApi
+public fun closeQuietly(closeable: AutoCloseable?) {
+    if (closeable == null) {
+        return
+    }
     try {
         closeable.close()
-    } catch (ignored: Throwable) {
+    } catch (_: Throwable) {
         // Intentionally ignored: the value is already being discarded.
     }
 }

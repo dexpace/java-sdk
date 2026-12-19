@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
 plugins {
     kotlin("jvm")
     `java-test-fixtures`
@@ -15,6 +17,12 @@ plugins {
 }
 
 // repositories and shared compileOnly/implementation deps come from the root build.gradle.kts.
+
+tasks.withType<KotlinCompile>().configureEach {
+    compilerOptions {
+        optIn.add("org.dexpace.sdk.core.InternalDexpaceApi")
+    }
+}
 
 dependencies {
     // kotlin-reflect is used by ClientLogger (KClass constructor) and is not needed in other modules.

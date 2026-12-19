@@ -16,9 +16,9 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.NotFoundException
 import org.dexpace.sdk.core.http.response.exception.ServerErrorException
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.MockResponse
-import org.dexpace.sdk.core.util.Futures
 import org.dexpace.sdk.io.OkioIoProvider
 import java.util.concurrent.CompletableFuture
 import kotlin.test.BeforeTest

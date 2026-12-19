@@ -282,7 +282,7 @@ public class RetrySettings
              *
              * This is the recovery-aware step's allow-list; [RetryRecovery] intersects it with
              * [HttpException.isRetryable][org.dexpace.sdk.core.http.response.exception.HttpException.isRetryable]
-             * (which is itself derived from [RetryUtils.isRetryable][org.dexpace.sdk.core.util.RetryUtils.isRetryable]).
+             * (which is itself derived from [RetryUtils.isRetryable][org.dexpace.sdk.core.internal.RetryUtils.isRetryable]).
              * With this default set the recovery-aware step retries the same common statuses the
              * stage-based [DefaultRetryStep][org.dexpace.sdk.core.http.pipeline.steps.DefaultRetryStep]
              * does via `RetryUtils` — `408` included, so the two stacks agree on the 408 stance.

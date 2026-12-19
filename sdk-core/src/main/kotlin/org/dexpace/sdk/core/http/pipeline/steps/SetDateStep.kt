@@ -13,8 +13,8 @@ import org.dexpace.sdk.core.http.pipeline.PipelineNext
 import org.dexpace.sdk.core.http.pipeline.Stage
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.internal.DateTimeRfc1123
 import org.dexpace.sdk.core.util.Clock
-import org.dexpace.sdk.core.util.DateTimeRfc1123
 import java.io.IOException
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

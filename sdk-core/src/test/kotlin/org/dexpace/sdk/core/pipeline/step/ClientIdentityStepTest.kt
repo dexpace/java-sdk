@@ -10,7 +10,7 @@ package org.dexpace.sdk.core.pipeline.step
 import org.dexpace.sdk.core.http.context.DispatchContext
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.util.SdkInfo
+import org.dexpace.sdk.core.internal.SdkInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

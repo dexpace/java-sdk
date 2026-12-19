@@ -24,12 +24,12 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
+import org.dexpace.sdk.core.internal.DateTimeRfc1123
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpClient
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.util.Clock
-import org.dexpace.sdk.core.util.DateTimeRfc1123
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.ByteArrayInputStream
 import java.io.IOException

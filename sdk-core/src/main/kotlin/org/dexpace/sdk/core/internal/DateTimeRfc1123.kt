@@ -5,8 +5,9 @@
  * SPDX-License-Identifier: MIT
  */
 
-package org.dexpace.sdk.core.util
+package org.dexpace.sdk.core.internal
 
+import org.dexpace.sdk.core.InternalDexpaceApi
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -27,7 +28,11 @@ import java.util.Locale
  * says the weekday "is redundant with, and may be inconsistent with, the date," so a header
  * whose weekday disagrees with the actual date (`Mon, 06 Nov 1994 …` — 06 Nov 1994 is a
  * Sunday) is accepted rather than rejected. Robust HTTP clients ignore the weekday entirely.
+ *
+ * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
+ * for both Kotlin and Java callers.
  */
+@InternalDexpaceApi
 public object DateTimeRfc1123 {
     /**
      * RFC 7231 §7.1.1.1 mandates a two-digit day-of-month (`06`, not `6`), whereas the

@@ -36,11 +36,11 @@ import org.dexpace.sdk.core.instrumentation.installBasicMdcAdapter
 import org.dexpace.sdk.core.instrumentation.metrics.DoubleHistogram
 import org.dexpace.sdk.core.instrumentation.metrics.LongCounter
 import org.dexpace.sdk.core.instrumentation.metrics.Meter
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpClient
 import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.core.util.Futures
 import org.dexpace.sdk.io.OkioIoProvider
 import org.slf4j.MDC
 import java.io.IOException

@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
  * (async retry backoff) without real sleeps or background threads.
  *
  * Only the `schedule(Runnable, delay, unit)` overload used by
- * [org.dexpace.sdk.core.util.Futures.delay] is implemented; every other method throws
+ * [org.dexpace.sdk.core.internal.Futures.delay] is implemented; every other method throws
  * [UnsupportedOperationException]. Scheduled tasks are NOT run automatically — the test drives
  * them explicitly via [runAll] (or [runNext]), so the test thread controls exactly when each
  * delayed continuation fires. Each scheduled delay is recorded in [recordedDelays] so a test can

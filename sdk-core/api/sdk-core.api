@@ -1,3 +1,6 @@
+public abstract interface annotation class org/dexpace/sdk/core/InternalDexpaceApi : java/lang/annotation/Annotation {
+}
+
 public final class org/dexpace/sdk/core/auth/AuthChallengeParser {
 	public static final field INSTANCE Lorg/dexpace/sdk/core/auth/AuthChallengeParser;
 	public static final fun parse (Ljava/lang/String;)Ljava/util/List;
@@ -298,10 +301,6 @@ public final class org/dexpace/sdk/core/config/ConfigurationBuilder : org/dexpac
 
 public abstract interface class org/dexpace/sdk/core/generics/Builder {
 	public abstract fun build ()Ljava/lang/Object;
-}
-
-public final class org/dexpace/sdk/core/generics/BuilderChecksKt {
-	public static final fun checkRequired (Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class org/dexpace/sdk/core/http/common/CommonMediaTypes {
@@ -2979,19 +2978,6 @@ public abstract interface class org/dexpace/sdk/core/util/Clock {
 public final class org/dexpace/sdk/core/util/Clock$Companion {
 }
 
-public final class org/dexpace/sdk/core/util/DateTimeRfc1123 {
-	public static final field INSTANCE Lorg/dexpace/sdk/core/util/DateTimeRfc1123;
-	public static final fun format (Ljava/time/Instant;)Ljava/lang/String;
-	public static final fun parse (Ljava/lang/String;)Ljava/time/Instant;
-}
-
-public final class org/dexpace/sdk/core/util/Futures {
-	public static final field INSTANCE Lorg/dexpace/sdk/core/util/Futures;
-	public static final fun delay (Ljava/util/concurrent/ScheduledExecutorService;Ljava/time/Duration;)Ljava/util/concurrent/CompletableFuture;
-	public static final fun failed (Ljava/lang/Throwable;)Ljava/util/concurrent/CompletableFuture;
-	public static final fun unwrap (Ljava/lang/Throwable;)Ljava/lang/Throwable;
-}
-
 public final class org/dexpace/sdk/core/util/ProxyOptions {
 	public static final field Companion Lorg/dexpace/sdk/core/util/ProxyOptions$Companion;
 	public fun <init> (Lorg/dexpace/sdk/core/util/ProxyOptions$Type;Ljava/net/InetSocketAddress;)V
@@ -3026,26 +3012,5 @@ public final class org/dexpace/sdk/core/util/ProxyOptions$Type : java/lang/Enum 
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/util/ProxyOptions$Type;
 	public static fun values ()[Lorg/dexpace/sdk/core/util/ProxyOptions$Type;
-}
-
-public final class org/dexpace/sdk/core/util/RetryUtils {
-	public static final field INSTANCE Lorg/dexpace/sdk/core/util/RetryUtils;
-	public static final fun isRetryable (I)Z
-	public static final fun isRetryable (Ljava/lang/Throwable;)Z
-}
-
-public final class org/dexpace/sdk/core/util/SdkInfo {
-	public static final field INSTANCE Lorg/dexpace/sdk/core/util/SdkInfo;
-	public final fun defaultTokens ()Ljava/util/List;
-	public final fun getJavaVendor ()Ljava/lang/String;
-	public final fun getJavaVersion ()Ljava/lang/String;
-	public final fun getOsName ()Ljava/lang/String;
-	public final fun getSdkVersion ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/util/ValueEquality {
-	public static final field INSTANCE Lorg/dexpace/sdk/core/util/ValueEquality;
-	public static final fun contentEquals (Ljava/lang/Object;Ljava/lang/Object;)Z
-	public static final fun contentHashCode (Ljava/lang/Object;)I
 }
 

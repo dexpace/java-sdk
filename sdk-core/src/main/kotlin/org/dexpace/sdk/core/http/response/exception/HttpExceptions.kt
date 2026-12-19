@@ -244,7 +244,7 @@ public open class GatewayTimeoutException
 /**
  * Fallback for 4xx statuses without a dedicated subclass (402, 406, 411, 414, 416, 417, 418,
  * 421, 423–428, 431, 451). The baked `retryable` flag mirrors
- * [RetryUtils.isRetryable][org.dexpace.sdk.core.util.RetryUtils.isRetryable] for the exact
+ * [RetryUtils.isRetryable][org.dexpace.sdk.core.internal.RetryUtils.isRetryable] for the exact
  * status code, so these client errors are not retryable. (408 is *not* routed here — it has
  * its own [RequestTimeoutException] so its `retryable = true` is never lost to this fallback.)
  */
@@ -259,7 +259,7 @@ public open class ClientErrorException
 
 /**
  * Fallback for 5xx statuses without a dedicated subclass (501, 505–511). The baked `retryable`
- * flag mirrors [RetryUtils.isRetryable][org.dexpace.sdk.core.util.RetryUtils.isRetryable] for
+ * flag mirrors [RetryUtils.isRetryable][org.dexpace.sdk.core.internal.RetryUtils.isRetryable] for
  * the exact status code: most 5xx codes are retryable, but **501** (Not Implemented) and
  * **505** (HTTP Version Not Supported) are not — the field agrees with the live retry policy
  * for those codes instead of contradicting it.

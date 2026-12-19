@@ -11,7 +11,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
-import org.dexpace.sdk.core.util.Futures
+import org.dexpace.sdk.core.internal.Futures
 import java.util.concurrent.CompletableFuture
 
 /**

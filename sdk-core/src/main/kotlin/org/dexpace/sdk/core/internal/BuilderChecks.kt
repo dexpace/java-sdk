@@ -5,7 +5,10 @@
  * SPDX-License-Identifier: MIT
  */
 
-package org.dexpace.sdk.core.generics
+package org.dexpace.sdk.core.internal
+
+import org.dexpace.sdk.core.InternalDexpaceApi
+import org.dexpace.sdk.core.generics.Builder
 
 /**
  * Asserts that a required builder field [value] has been set, returning it non-null.
@@ -30,9 +33,13 @@ package org.dexpace.sdk.core.generics
  * across builders with this helper keeps the missing-field diagnostics identical, which
  * matters most once builders are emitted by codegen.
  *
+ * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
+ * for both Kotlin and Java callers.
+ *
  * @return [value], guaranteed non-null.
  * @throws IllegalStateException If [value] is `null`.
  */
+@InternalDexpaceApi
 public fun <T : Any> checkRequired(
     name: String,
     value: T?,

@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-package org.dexpace.sdk.core.generics
+package org.dexpace.sdk.core.internal
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

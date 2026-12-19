@@ -84,7 +84,7 @@ design rules.
   the shape).
 - **Why.** The dropped-header warning dedup, its cap and its test were copied into both transports
   (#390); private `closeQuietly` copies sit beside the one in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Closeables.kt` (#396); both transports
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/internal/Closeables.kt` (#396); both transports
   declare the same private `NonProxyHostSelector` (#392).
 - **Probe.** `git grep -nE 'fun (<T> )?(closeQuietly|failed|failedFuture)\b|class NonProxyHostSelector' -- '*/src/main/*.kt'`
   lists each copy beside the shared `closeQuietly` and `Futures.failed`.

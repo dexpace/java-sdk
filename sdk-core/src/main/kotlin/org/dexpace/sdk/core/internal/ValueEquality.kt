@@ -5,8 +5,9 @@
  * SPDX-License-Identifier: MIT
  */
 
-package org.dexpace.sdk.core.util
+package org.dexpace.sdk.core.internal
 
+import org.dexpace.sdk.core.InternalDexpaceApi
 import java.util.Arrays
 import java.util.Objects
 
@@ -40,10 +41,6 @@ import java.util.Objects
  * }
  * ```
  *
- * No `sdk-core` type depends on these helpers today: they are published as a deliberately public,
- * forward-looking primitive that a hand-written value type — or, later, a DTO generator — targets
- * directly for its array-typed fields. The public surface is intentional, not incidental.
- *
  * Kotlin's unsigned arrays (`UByteArray`, `UShortArray`, `UIntArray`, `ULongArray`) are **not**
  * recognized as arrays: boxed to `Any?` they are value-class boxes, not JVM primitive arrays, so
  * they fall through to identity-based `equals`/`hashCode` and will not compare by content. Convert
@@ -51,7 +48,11 @@ import java.util.Objects
  * semantics.
  *
  * Both methods are null-safe: two `null` references are equal and hash to `0`.
+ *
+ * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
+ * for both Kotlin and Java callers.
  */
+@InternalDexpaceApi
 public object ValueEquality {
     /**
      * Returns `true` if [a] and [b] are equal by content.

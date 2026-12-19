@@ -100,6 +100,8 @@ apiValidation {
     ignoredProjects += "sdk-shrink-test"
     ignoredProjects += "sdk-example"
     ignoredProjects += "sdk-benchmarks"
+    nonPublicMarkers += "org.dexpace.sdk.core.InternalDexpaceApi"
+    ignoredPackages += "org.dexpace.sdk.core.internal"
 }
 
 allprojects {

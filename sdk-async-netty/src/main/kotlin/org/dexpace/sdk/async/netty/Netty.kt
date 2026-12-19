@@ -18,7 +18,7 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.MdcSnapshot
-import org.dexpace.sdk.core.util.Futures
+import org.dexpace.sdk.core.internal.Futures
 import java.util.concurrent.CompletableFuture
 
 private val log = ClientLogger("org.dexpace.sdk.async.netty.Netty")

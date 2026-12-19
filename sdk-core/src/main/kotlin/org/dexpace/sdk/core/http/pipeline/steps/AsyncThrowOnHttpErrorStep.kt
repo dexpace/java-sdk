@@ -26,7 +26,7 @@ import java.util.concurrent.CompletableFuture
  * exceptionally — wrapped in a [java.util.concurrent.CompletionException] per `CompletableFuture`
  * semantics, with the mapped exception as its cause. Callers using `join()` / `get()` observe the
  * mapped exception through that wrapper (or directly via
- * [org.dexpace.sdk.core.util.Futures.unwrap]).
+ * [org.dexpace.sdk.core.internal.Futures.unwrap]).
  *
  * Placement is identical to the synchronous step — [Stage.PRE_REDIRECT], outermost — so it only
  * evaluates the terminal response after async redirect/retry have run. See [ThrowOnHttpErrorStep]

@@ -5,8 +5,9 @@
  * SPDX-License-Identifier: MIT
  */
 
-package org.dexpace.sdk.core.util
+package org.dexpace.sdk.core.internal
 
+import org.dexpace.sdk.core.InternalDexpaceApi
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.Executor
@@ -17,10 +18,13 @@ import java.util.concurrent.atomic.AtomicReference
 import java.time.Duration as JDuration
 
 /**
- * Small helpers for [CompletableFuture] that the SDK uses repeatedly. Kept in `util/` so the
- * adapter modules (`sdk-async-coroutines`, `-reactor`, `-netty`, `-virtualthreads`) can lean
- * on them without duplicating.
+ * Small helpers for [CompletableFuture] that the SDK uses repeatedly. Kept in `internal/` so
+ * sibling SDK modules can share them without duplicating.
+ *
+ * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
+ * for both Kotlin and Java callers.
  */
+@InternalDexpaceApi
 public object Futures {
     /**
      * Returns a future already completed exceptionally with [t]. Equivalent to JDK 9's

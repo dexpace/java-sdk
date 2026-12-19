@@ -283,7 +283,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Probe.** In `sdk-core` at `941cb74`, `cancel(true)` on
   `interruptibleFuture(executor) { latch.await() }` interrupts the task; with
   `result.thenApply { it }` returned from `interruptibleFuture` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Futures.kt`, the returned future is
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/internal/Futures.kt`, the returned future is
   cancelled and the task keeps waiting.
 
 ## Bound every process-lived map whose keys a server or caller chooses

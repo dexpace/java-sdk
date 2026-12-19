@@ -18,7 +18,7 @@ package org.dexpace.sdk.core.http.response.exception
  *
  * Two SDK exceptions implement it today:
  *  - [HttpException] — a response was received; [isRetryable] is derived once at construction
- *    from the status code via [org.dexpace.sdk.core.util.RetryUtils.isRetryable].
+ *    from the status code via [org.dexpace.sdk.core.internal.RetryUtils.isRetryable].
  *  - [NetworkException] — the transport failed before any response arrived; [isRetryable] is
  *    always `true` (nothing reached the server, so a fresh attempt is safe at the SDK level).
  *
