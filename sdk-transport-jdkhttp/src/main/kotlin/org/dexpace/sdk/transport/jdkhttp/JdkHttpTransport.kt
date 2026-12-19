@@ -339,34 +339,34 @@ public class JdkHttpTransport private constructor(
 
     public companion object {
         /**
-         * BYO factory: wrap a fully-configured [java.net.http.HttpClient]. The supplied
-         * client is used verbatim — the SDK does not override connect timeout, redirect
-         * policy, version, or executor, and [close] will NOT shut down this client (the
-         * caller owns its lifecycle).
+         * BYO factory: wrap a caller-supplied [java.net.http.HttpClient]. [close] will NOT shut
+         * down this client (the caller owns its lifecycle).
+         *
+         * Because a `java.net.http.HttpClient` cannot be derived after construction, [client] MUST
+         * have [java.net.http.HttpClient.Redirect.NEVER]; a client that follows redirects is
+         * rejected with [IllegalArgumentException] so the SDK's Redirect slot and secret check see
+         * every hop (TRANSPORT-1, TRANSPORT-35).
          *
          * [responseTimeout], when non-`null`, is applied to every outgoing request via
-         * [java.net.http.HttpRequest.Builder.timeout] — the JDK client does not expose a
-         * global response-timeout knob. Defaults to `null` (no per-request timeout).
-         *
-         * If the client's redirect policy is not `NEVER`, or it has its own
-         * [java.net.Authenticator], the JDK may resend a request by itself: on a redirect that keeps
-         * the method, or on a 401/407 its authenticator answers. A one-shot request body above the
-         * copy threshold or of unknown length cannot be resent, so such a call fails with a
-         * [NetworkException]; supply a replayable body (see the class documentation).
+         * [java.net.http.HttpRequest.Builder.timeout] — the JDK client does not expose a global
+         * response-timeout knob. Defaults to `null` (no per-request timeout).
          *
          * **Proxy authentication stays the caller's.** The client asks its own
-         * [java.net.Authenticator] about the 401s and 407s it receives, so one holding proxy
+         * [java.net.Authenticator] about every 401 and 407 it receives, so one holding proxy
          * credentials should return them only when `getRequestorType()` is `PROXY`, as the one
-         * [Builder.proxy] installs does: one that answers a `SERVER` request too sends them to any
-         * origin that answers 401, as `Authorization`. With any authenticator, the client also
-         * fails a Basic 401 it leaves unanswered and, on JDK 17 and 21, drops the request's own
-         * `Authorization` (#562). The client sends `Proxy-Authorization` to no origin: not for a
-         * 407 an origin returns inside a tunnel, which it asks the authenticator about as a `PROXY`
-         * request and then re-sends without the header, nor when a request carries the header
-         * itself, which the client puts on the tunnel's `CONNECT` (in a scheme
-         * `jdk.http.auth.tunneling.disabledSchemes` allows) or on the request a plain proxy
-         * forwards.
+         * [Builder.proxy] installs does: one that answers `SERVER` challenges sends credentials to
+         * every host that challenges (untrusted redirect targets included, beneath the secret
+         * check). With any authenticator, a Basic 401 left unanswered fails the attempt with a
+         * retryable [NetworkException], and on JDK 17 and 21 the client drops the request's own
+         * `Authorization` header (#562). An unanswered `CONNECT` 407 is returned as a `407`
+         * [Response] with an empty body and its `Proxy-Authenticate` header intact (#563).
          *
+         * `java.net.http` also natively re-sends an idempotent request (such as `GET`) when a
+         * pooled connection closes before any response byte arrives, and re-sends after a 407 an
+         * origin returns inside a tunnel when an authenticator is installed; neither is controlled
+         * by a client setting.
+         *
+         * @throws IllegalArgumentException if [client] follows redirects (`followRedirects() != NEVER`).
          * @param droppedHeaderLogging how the transport logs a model-valid header the JDK client
          *   cannot encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
          */
@@ -376,14 +376,19 @@ public class JdkHttpTransport private constructor(
             client: java.net.http.HttpClient,
             responseTimeout: Duration? = null,
             droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
-        ): JdkHttpTransport =
-            JdkHttpTransport(
+        ): JdkHttpTransport {
+            require(client.followRedirects() == java.net.http.HttpClient.Redirect.NEVER) {
+                "JdkHttpTransport.create requires HttpClient.Redirect.NEVER so the SDK pipeline owns redirects " +
+                    "(got ${client.followRedirects()})"
+            }
+            return JdkHttpTransport(
                 client,
                 responseTimeout,
                 owned = false,
                 ownedExecutor = null,
                 droppedHeaderLogging = droppedHeaderLogging,
             )
+        }
 
         /** Returns a fresh [Builder] for SDK-managed [java.net.http.HttpClient] construction. */
         @JvmStatic
@@ -470,15 +475,16 @@ public class JdkHttpTransport private constructor(
      *    `connectTimeout(null)` to disable and fall back to the JDK platform default.
      *  - `responseTimeout`: 30 seconds (applied per-request).
      *  - `proxy`: none.
-     *  - `followRedirects`: `false` (SDK has `DefaultRedirectStep`).
      *  - `httpVersion`: [HttpVersion.HTTP_2].
+     *
+     * Native redirect following is always disabled (`Redirect.NEVER`) so the SDK pipeline owns
+     * redirect handling (TRANSPORT-1).
      */
     public class Builder internal constructor() : SdkBuilder<JdkHttpTransport> {
         private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport.Builder")
         private var connectTimeout: Duration? = Duration.ofSeconds(DEFAULT_CONNECT_TIMEOUT_SECONDS)
         private var responseTimeout: Duration? = Duration.ofSeconds(DEFAULT_RESPONSE_TIMEOUT_SECONDS)
         private var proxy: ProxyOptions? = null
-        private var followRedirects: Boolean = false
         private var httpVersion: HttpVersion = HttpVersion.HTTP_2
         private var droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER
 
@@ -536,23 +542,6 @@ public class JdkHttpTransport private constructor(
             }
 
         /**
-         * Whether the JDK should follow 3xx redirects automatically. `true` →
-         * [java.net.http.HttpClient.Redirect.NORMAL]; `false` (default) →
-         * [java.net.http.HttpClient.Redirect.NEVER]. Defaults to `false` because the SDK
-         * pipeline owns redirect handling via `DefaultRedirectStep`.
-         *
-         * With `true`, a redirect that keeps the method (307/308, and 301/302 for methods other
-         * than POST) makes the JDK re-send the request body itself. A one-shot request body above
-         * the copy threshold or of unknown length cannot be re-sent, so such a call fails with a
-         * [NetworkException]. Supply a replayable body, or leave redirects to the SDK's
-         * `DefaultRedirectStep` (see the class documentation).
-         */
-        public fun followRedirects(enabled: Boolean): Builder =
-            apply {
-                this.followRedirects = enabled
-            }
-
-        /**
          * Selects the HTTP protocol version for outgoing exchanges. Defaults to
          * [HttpVersion.HTTP_2]; falls back to HTTP/1.1 automatically when ALPN negotiation
          * with the server fails.
@@ -584,13 +573,7 @@ public class JdkHttpTransport private constructor(
         override fun build(): JdkHttpTransport {
             val clientBuilder = java.net.http.HttpClient.newBuilder()
             connectTimeout?.let { clientBuilder.connectTimeout(it) }
-            clientBuilder.followRedirects(
-                if (followRedirects) {
-                    java.net.http.HttpClient.Redirect.NORMAL
-                } else {
-                    java.net.http.HttpClient.Redirect.NEVER
-                },
-            )
+            clientBuilder.followRedirects(java.net.http.HttpClient.Redirect.NEVER)
             clientBuilder.version(
                 when (httpVersion) {
                     HttpVersion.HTTP_2 -> java.net.http.HttpClient.Version.HTTP_2

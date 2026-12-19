@@ -12,6 +12,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockResponseBody
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import okio.BufferedSink
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
@@ -669,26 +670,89 @@ public abstract class HttpTransportContract {
     }
 
     /**
-     * A 302 response from the server is returned as-is by the managed transport without following
-     * redirects natively (TRANSPORT-1, §10.3).
+     * A 302 response from the server is returned as-is by both the managed and BYO transports
+     * without following redirects natively (TRANSPORT-1, TRANSPORT-35, §10.3).
      */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
     public fun managedTransportDoesNotFollowRedirects() {
-        server.enqueue(
-            MockResponse.Builder()
-                .code(302)
-                .addHeader("Location", server.url("/redirected").toString())
-                .body("moved")
-                .build(),
-        )
-        managedTransport().use { transport ->
-            transport.execute(getRequest("/start"), Call.NONE).use { response ->
-                assertEquals(302, response.status.code)
-                assertEquals("moved", response.body?.string())
+        for (factory in listOf({ managedTransport() }, { byoTransport() })) {
+            val before = server.requestCount
+            server.enqueue(
+                MockResponse.Builder()
+                    .code(302)
+                    .addHeader("Location", server.url("/redirected").toString())
+                    .body("moved")
+                    .build(),
+            )
+            factory().use { transport ->
+                transport.execute(getRequest("/start"), Call.NONE).use { response ->
+                    assertEquals(302, response.status.code)
+                    assertEquals("moved", response.body?.string())
+                }
+            }
+            assertEquals(before + 1, server.requestCount, "transport must not follow redirects natively")
+        }
+    }
+
+    /**
+     * When a pooled connection closes after reading a request and before writing any response
+     * byte, the server sees [deliveriesOnDroppedConnection] requests for each method on managed
+     * and BYO transports alike (TRANSPORT-2, TRANSPORT-35, SD-31, §10.3).
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    public fun pooledConnectionDroppedBeforeResponseByteMatchesDeliveries() {
+        for (factory in listOf({ managedTransport() }, { byoTransport() })) {
+            for (method in listOf(Method.GET, Method.POST)) {
+                val expected = deliveriesOnDroppedConnection(method)
+                factory().use { transport ->
+                    // Warm the keep-alive connection pool with one clean exchange.
+                    server.enqueue(MockResponse.Builder().code(200).body("warm").build())
+                    transport.execute(getRequest("/warm-$method"), Call.NONE).use { warm ->
+                        assertEquals(200, warm.status.code)
+                        warm.body?.string()
+                    }
+                    val before = server.requestCount
+                    server.enqueue(
+                        MockResponse.Builder()
+                            .onResponseStart(SocketEffect.CloseSocket())
+                            .build(),
+                    )
+                    if (expected > 1) {
+                        server.enqueue(MockResponse.Builder().code(200).body("resent").build())
+                    }
+                    val req =
+                        Request.builder()
+                            .method(method)
+                            .url(server.url("/drop-$method").toUrl())
+                            .apply {
+                                if (method == Method.POST) {
+                                    body(RequestBody.create("payload", MediaType.parse("text/plain")))
+                                }
+                            }
+                            .build()
+                    if (expected == 1) {
+                        val failure = catchFailure { transport.execute(req, Call.NONE).close() }
+                        assertInstanceOf(
+                            NetworkException::class.java,
+                            failure,
+                            "dropped pooled connection for $method must fail with NetworkException, got $failure",
+                        )
+                        assertTrue((failure as NetworkException).isRetryable)
+                    } else {
+                        transport.execute(req, Call.NONE).use { resp ->
+                            assertEquals(200, resp.status.code)
+                        }
+                    }
+                    assertEquals(
+                        expected,
+                        server.requestCount - before,
+                        "unexpected delivery count for $method on dropped pooled connection",
+                    )
+                }
             }
         }
-        assertEquals(1, server.requestCount, "managed transport must not follow redirects")
     }
 
     /**

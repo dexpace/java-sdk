@@ -237,10 +237,16 @@ class OkHttpTunnelProxyAuthTest {
                     }
                 val throughTransport =
                     OkHttpTransport.create(byo).use { transport ->
+                        val derived = underlyingClient(transport)
                         assertSame(
-                            byo,
-                            underlyingClient(transport),
-                            "the transport must call through the caller's own client",
+                            byo.connectionPool,
+                            derived.connectionPool,
+                            "derived BYO client must share the caller's connection pool",
+                        )
+                        assertSame(
+                            byo.proxyAuthenticator,
+                            derived.proxyAuthenticator,
+                            "derived BYO client must keep the caller's proxyAuthenticator",
                         )
                         val req = Request.builder().method(Method.GET).url("http://origin.invalid/data").build()
                         transport.execute(req).use { response -> response.body?.source()?.readUtf8() }

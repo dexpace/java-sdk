@@ -389,10 +389,19 @@ public class OkHttpTransport private constructor(
         private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.okhttp.OkHttpTransport")
 
         /**
-         * BYO factory: wrap a fully-configured [OkHttpClient]. The supplied client is used
-         * verbatim — the SDK does not override `followRedirects`, timeouts, interceptors or
-         * authenticators, and [close] will NOT shut down this client (the caller owns its
-         * lifecycle).
+         * BYO factory: wrap a caller-supplied [OkHttpClient].
+         *
+         * Derives a client via `client.newBuilder()` sharing the caller's connection pool,
+         * dispatcher, interceptors, TLS configuration, proxy selector, and `proxyAuthenticator`,
+         * with `followRedirects(false)`, `followSslRedirects(false)`,
+         * `retryOnConnectionFailure(false)`, and `authenticator(Authenticator.NONE)` so the SDK
+         * pipeline's Redirect, Retry, and Auth slots and its secret check see every hop
+         * (TRANSPORT-1, TRANSPORT-35). [close] will NOT shut down the caller's client (the caller
+         * owns its lifecycle).
+         *
+         * Interceptors installed on [client] run beneath the SDK's secret check on every request
+         * the pipeline sends. OkHttp's own follow-up on a `503` response carrying `Retry-After: 0`
+         * (#274) is not controlled by any client setting and remains OkHttp's native behaviour.
          *
          * **Proxy authentication stays the caller's.** OkHttp hands the client's
          * `proxyAuthenticator` every 407 a call receives on a route through an HTTP proxy, a 407
@@ -432,7 +441,16 @@ public class OkHttpTransport private constructor(
         public fun create(
             client: OkHttpClient,
             droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
-        ): OkHttpTransport = OkHttpTransport(client, owned = false, droppedHeaderLogging = droppedHeaderLogging)
+        ): OkHttpTransport {
+            val derived =
+                client.newBuilder()
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .retryOnConnectionFailure(false)
+                    .authenticator(Authenticator.NONE)
+                    .build()
+            return OkHttpTransport(derived, owned = false, droppedHeaderLogging = droppedHeaderLogging)
+        }
 
         /** Returns a fresh [Builder] for SDK-managed [OkHttpClient] construction. */
         @JvmStatic
@@ -489,19 +507,8 @@ public class OkHttpTransport private constructor(
      * interceptors, dispatcher tuning, TLS configuration, connection pool sizing) construct
      * an [OkHttpClient] directly and pass it to [OkHttpTransport.create].
      *
-     * Note: `followRedirects` defaults to `false` because the SDK has `DefaultRedirectStep`
-     * — letting OkHttp follow redirects underneath would double-handle them.
-     *
-     * ## Timeout defaults differ from the JDK transport
-     *
-     * When no timeout is configured here, the underlying [OkHttpClient] keeps OkHttp's own
-     * library defaults — notably a ~10 s socket read timeout. A default-built
-     * `JdkHttpTransport`, by contrast, applies a 30 s per-request response timeout. The same
-     * pipeline code therefore has a materially different response budget depending on which
-     * transport backs it. If you rely on default construction, set [readTimeout] (and, if you
-     * want a single overall budget, [callTimeout]) explicitly to get parity with the JDK
-     * transport. Runtime defaults are intentionally left as OkHttp's; only this documentation
-     * calls out the divergence.
+     * Native redirect following, connection-failure retries, and origin authentication are always
+     * disabled so the SDK pipeline owns Redirect, Retry, and Auth (TRANSPORT-1, TRANSPORT-2).
      */
     public class Builder internal constructor() : SdkBuilder<OkHttpTransport> {
         private var connectTimeout: Duration? = null
@@ -509,7 +516,6 @@ public class OkHttpTransport private constructor(
         private var writeTimeout: Duration? = null
         private var callTimeout: Duration? = null
         private var proxy: ProxyOptions? = null
-        private var followRedirects: Boolean = false
         private var droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER
 
         /** Sets the connect timeout (TCP handshake + TLS handshake). */
@@ -519,10 +525,8 @@ public class OkHttpTransport private constructor(
             }
 
         /**
-         * Sets the socket read timeout (longest gap between bytes arriving). Left unset, OkHttp's
-         * ~10 s library default applies — shorter than the JDK transport's 30 s default response
-         * timeout, so set this explicitly for a consistent response budget across transports (see
-         * the [Builder] class KDoc).
+         * Sets the socket read timeout (longest gap between bytes arriving). Defaults to OkHttp's
+         * 10 s idle read timeout; `Duration.ZERO` disables the read timeout for quiet streams.
          */
         public fun readTimeout(d: Duration): Builder =
             apply {
@@ -564,15 +568,6 @@ public class OkHttpTransport private constructor(
             }
 
         /**
-         * Whether OkHttp should follow 3xx redirects automatically. Defaults to `false`
-         * because the SDK pipeline owns redirect handling via `DefaultRedirectStep`.
-         */
-        public fun followRedirects(enabled: Boolean): Builder =
-            apply {
-                this.followRedirects = enabled
-            }
-
-        /**
          * How the transport logs a model-valid header OkHttp cannot encode and therefore drops
          * (e.g. a name with an interior space). Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER]
          * — one `WARN` the first time each such header is seen, the rest at verbose.
@@ -603,15 +598,10 @@ public class OkHttpTransport private constructor(
             writeTimeout?.let { okBuilder.writeTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
             callTimeout?.let { okBuilder.callTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
             proxy?.let { applyProxy(okBuilder, it) }
-            okBuilder.followRedirects(followRedirects)
-            okBuilder.followSslRedirects(followRedirects)
-            // The SDK pipeline is the single retry authority (DefaultRetryStep / RetryStep).
-            // OkHttp's built-in connection-failure retry would re-attempt the call underneath
-            // it — the same double-handling the followRedirects(false) decision avoids — and,
-            // because it re-writes the request body, would trip a non-replayable body's
-            // consume-guard. Disable it on SDK-managed clients only; BYO clients keep their
-            // own configuration.
+            okBuilder.followRedirects(false)
+            okBuilder.followSslRedirects(false)
             okBuilder.retryOnConnectionFailure(false)
+            okBuilder.authenticator(Authenticator.NONE)
             return OkHttpTransport(okBuilder.build(), owned = true, droppedHeaderLogging = droppedHeaderLogging)
         }
 

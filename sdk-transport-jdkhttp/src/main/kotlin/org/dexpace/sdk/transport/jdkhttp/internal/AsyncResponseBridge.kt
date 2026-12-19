@@ -42,7 +42,8 @@ internal fun bridgeAsyncResponse(
         } else if (jdkResponse == null) {
             result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
         } else if (call.isCancelled || result.isDone) {
-            closeQuietly(jdkResponse.body())
+            val stream: InputStream? = jdkResponse.body()
+            closeQuietly(stream)
             result.completeExceptionally(TransportFailures.classify(java.io.IOException("Call cancelled"), call))
         } else {
             val adapted =

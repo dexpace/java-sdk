@@ -32,8 +32,9 @@ internal class ResponseAdapter(
         sdkRequest: SdkRequest,
         jdkResponse: HttpResponse<InputStream>,
     ): SdkResponse {
-        val body: InputStream = jdkResponse.body()
-        return ResponseAssembly.adaptOrClose(body) { trackBody ->
+        // java.net.http returns a null body on an unanswered CONNECT 407 (#563, M18).
+        val rawBody: InputStream? = jdkResponse.body()
+        return ResponseAssembly.adaptOrClose(rawBody) { trackBody ->
             val headersBuilder = Headers.Builder()
             jdkResponse.headers().map().forEach { (name, values) ->
                 for (value in values) {
@@ -48,8 +49,13 @@ internal class ResponseAdapter(
             }
             val headers = headersBuilder.build()
             val mediaType = ResponseAssembly.parseContentType(headers.get("Content-Type"))
-            val contentLength = ResponseAssembly.parseContentLength(headers.get("Content-Length"))
-            val bufferedSource = Io.provider.source(body)
+            val contentLength =
+                if (rawBody == null) {
+                    0L
+                } else {
+                    ResponseAssembly.parseContentLength(headers.get("Content-Length"))
+                }
+            val bufferedSource = Io.provider.source(rawBody ?: InputStream.nullInputStream())
             val created = SdkResponseBody.create(bufferedSource, mediaType, contentLength)
             trackBody(created)
             SdkResponse.builder()

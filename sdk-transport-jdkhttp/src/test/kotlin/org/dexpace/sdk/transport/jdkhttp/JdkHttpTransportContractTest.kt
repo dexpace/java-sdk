@@ -8,6 +8,7 @@
 package org.dexpace.sdk.transport.jdkhttp
 
 import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
@@ -29,6 +30,7 @@ import java.net.CookieHandler
 import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
 import java.net.ProxySelector
+import java.net.URL
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
@@ -43,7 +45,14 @@ import javax.net.ssl.SSLParameters
 
 /**
  * Runs [HttpTransportContract] against [JdkHttpTransport] on JDK 11 (`test`) and JDK 21
- * (`testOnJdk21`), plus JDK-specific TRANSPORT-21 and M18 authenticator pins (§10.3).
+ * (`testOnJdk21`), plus JDK-specific TRANSPORT-21, SD-31 (#563), and M18 authenticator pins (§10.3).
+ *
+ * Disposition of retired test removed in S5 Commit 4:
+ * - `JdkHttpTransportTest.jdkFollowedRedirectReplaysOrRefusesTheBody` → deleted because
+ *   `JdkHttpTransport.Builder.followRedirects(Boolean)` was removed and BYO redirecting clients
+ *   are now rejected by [JdkHttpTransport.create] under SD-31 (`byoClientWithRedirectsIsRejected`
+ *   below); `BodyPublishers` replay/one-shot refusal remains covered by the 407 proxy-auth tests
+ *   in `JdkHttpTransportTest`.
  */
 class JdkHttpTransportContractTest : HttpTransportContract() {
     @BeforeEach
@@ -255,6 +264,83 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             assertNull(firstManaged.headers["Authorization"])
         } else {
             assertEquals(bearer, firstManaged.headers["Authorization"])
+        }
+    }
+
+    /**
+     * [JdkHttpTransport.create] rejects any BYO [HttpClient] whose redirect policy is not
+     * [HttpClient.Redirect.NEVER] (TRANSPORT-35, SD-31, §10.3).
+     */
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    fun byoClientWithRedirectsIsRejected() {
+        for (policy in listOf(HttpClient.Redirect.NORMAL, HttpClient.Redirect.ALWAYS)) {
+            val redirecting = HttpClient.newBuilder().followRedirects(policy).build()
+            val failure = catchFailure { JdkHttpTransport.create(redirecting) }
+            assertInstanceOf(
+                IllegalArgumentException::class.java,
+                failure,
+                "BYO HttpClient with Redirect.$policy must be rejected with IAE, got $failure",
+            )
+        }
+    }
+
+    /**
+     * An unanswered `CONNECT` 407 from an HTTPS-tunnelling proxy returns `407` with an empty body
+     * and its `Proxy-Authenticate` header intact instead of throwing `NullPointerException`
+     * (#563, SD-31, M18, §10.3).
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    fun unansweredConnect407ReturnsEmptyBodyResponse() {
+        MockWebServer().use { proxy ->
+            proxy.start()
+            val proxyAddr = InetSocketAddress(proxy.hostName, proxy.port)
+            val transports =
+                listOf(
+                    "managed without credentials" to {
+                        managedTransportWithProxy(
+                            ProxyOptions.builder()
+                                .type(ProxyOptions.Type.HTTP)
+                                .address(proxyAddr)
+                                .build(),
+                        )
+                    },
+                    "managed with credentials under default disabled Basic tunneling" to {
+                        managedTransportWithProxy(
+                            ProxyOptions.builder()
+                                .type(ProxyOptions.Type.HTTP)
+                                .address(proxyAddr)
+                                .username("proxy-user")
+                                .password("proxy-pass")
+                                .build(),
+                        )
+                    },
+                    "BYO without authenticator" to {
+                        JdkHttpTransport.create(
+                            HttpClient.newBuilder()
+                                .followRedirects(HttpClient.Redirect.NEVER)
+                                .proxy(ProxySelector.of(proxyAddr))
+                                .build(),
+                        )
+                    },
+                )
+            for ((label, factory) in transports) {
+                proxy.enqueue(
+                    MockResponse.Builder()
+                        .code(407)
+                        .addHeader("Proxy-Authenticate", "Basic realm=\"proxy\"")
+                        .build(),
+                )
+                factory().use { transport ->
+                    val req = Request.builder().method(Method.GET).url(URL("https://origin.invalid/secret")).build()
+                    transport.execute(req, Call.NONE).use { resp ->
+                        assertEquals(407, resp.status.code, label)
+                        assertEquals("", resp.body?.string(), "$label: body must be empty, not NPE")
+                        assertEquals("Basic realm=\"proxy\"", resp.headers.get("Proxy-Authenticate"), label)
+                    }
+                }
+            }
         }
     }
 
