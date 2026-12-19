@@ -61,6 +61,10 @@ internal class TeeSink(
     /** Bytes mirrored into [tap] so far; mirroring stops once this reaches [tapLimit]. */
     private var mirrored: Long = 0L
 
+    /** Total bytes written through this tee into [primary], regardless of [tapLimit]. */
+    internal var totalBytesWritten: Long = 0L
+        private set
+
     /**
      * Direct buffer access is unsupported on a `TeeSink`: writes into the buffer would only
      * reach the tap, never the primary sink, silently corrupting the wire body. Use the
@@ -80,6 +84,7 @@ internal class TeeSink(
         // Mirror up to the remaining tap budget (non-destructive), then drain the FULL count into
         // primary (destructive) — the wire body is never truncated.
         mirrorPrefix(source, byteCount)
+        totalBytesWritten += byteCount
         primary.write(source, byteCount)
     }
 
@@ -187,6 +192,7 @@ internal class TeeSink(
                     tapStream.write(b)
                     mirrored += 1L
                 }
+                totalBytesWritten += 1L
                 primaryStream.write(b)
             }
 
@@ -203,6 +209,7 @@ internal class TeeSink(
                     tapStream.write(b, off, copy.toInt())
                     mirrored += copy
                 }
+                totalBytesWritten += len.toLong()
                 primaryStream.write(b, off, len)
             }
 
@@ -239,6 +246,7 @@ internal class TeeSink(
         if (staged == 0L) return
         try {
             mirrorPrefix(scratch, staged)
+            totalBytesWritten += staged
             primary.write(scratch, staged)
         } finally {
             // Ensure scratch is empty even if the copy/write threw, otherwise the next

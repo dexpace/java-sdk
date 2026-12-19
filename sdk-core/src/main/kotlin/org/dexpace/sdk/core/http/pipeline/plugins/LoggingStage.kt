@@ -10,6 +10,8 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
+import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.CallPlan
 import org.dexpace.sdk.core.http.pipeline.CallSpanLifecycle
 import org.dexpace.sdk.core.http.pipeline.ChainAttributes
@@ -17,6 +19,8 @@ import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.descend
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.ResponseBody
+import org.dexpace.sdk.core.http.response.peek
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.HeaderValueRedactor
 import org.dexpace.sdk.core.instrumentation.LoggingEvent
@@ -25,11 +29,13 @@ import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.io.Buffer
 import java.io.IOException
 
 private const val NANOS_PER_MILLI_DOUBLE: Double = 1_000_000.0
 private const val HTTP_ERROR_STATUS_THRESHOLD: Int = 400
 private const val REDACTED_HEADER_VALUE: String = "REDACTED"
+private const val ATTEMPT_SPAN_ATTR_CAPACITY: Int = 6
 
 /**
  * Call-span lifecycle registered by [Logging] when a [Tracer] is configured (SD-62, OBS-20,
@@ -67,9 +73,15 @@ internal class LoggingCallSpanLifecycle(
     }
 }
 
+private class PreparedResponse(
+    val response: Response,
+    val readAheadObservation: BodyObservation?,
+    val mediaType: MediaType?,
+)
+
 /**
- * Runtime slot stage installed by [Logging] (SD-62, SD-64, OBS-17, OBS-18, OBS-20, OBS-34,
- * OBS-39, OBS-45, OBS-46, TRUST-5).
+ * Runtime slot stage installed by [Logging] (SD-62, SD-63, SD-64, OBS-17, OBS-18, OBS-20, OBS-34,
+ * OBS-36, OBS-37, OBS-39, OBS-45, OBS-46, BODY-17, BODY-34, BODY-38, BODY-41, TRUST-5).
  */
 internal class LoggingStage(
     private val plugin: Logging,
@@ -94,64 +106,157 @@ internal class LoggingStage(
         chainAttributes: ChainAttributes?,
         nextStage: Int,
     ): Response {
-        val effectiveLevel = resolveEffectiveLevel(plugin.level, call, chainAttributes)
+        val level = resolveEffectiveLevel(plugin.level, call, chainAttributes)
         val plan = call.requirePlan()
         val logger = plugin.effectiveLogger()
+        val maxPreview = minOf(plugin.bodyPreviewMaxBytes, Buffer.MAX_BYTE_ARRAY_SIZE)
         val redactedUrl = UrlRedactor.redact(request.url, plugin.allowedQueryParamNames, plan.secretQueryParamNames)
-        val attemptSpan = plugin.tracer?.let { startAttemptSpan(it, request, call, redactedUrl) }
-        val startNanos = if (effectiveLevel != HttpLogLevel.NONE) call.clock.monotonic() else 0L
+        val span = plugin.tracer?.let { startAttemptSpan(it, request, call, redactedUrl) }
+        val startNanos = if (level != HttpLogLevel.NONE) call.clock.monotonic() else 0L
+        val preparedReq = prepareRequestForLogging(request, level, maxPreview, logger)
         var spanEnded = false
-        var receivedResponse: Response? = null
+        var received: Response? = null
         var downstreamFailed = false
         try {
-            if (effectiveLevel != HttpLogLevel.NONE && logger != null) {
-                withOptionalSpanScope(attemptSpan) {
-                    emitRequestEvent(logger, request, redactedUrl, plan, plugin)
+            if (level != HttpLogLevel.NONE && logger != null) {
+                withOptionalSpanScope(span) {
+                    emitRequestEvent(logger, preparedReq.outgoing, redactedUrl, plan, plugin)
                 }
             }
-            val response =
+            val preparedResp =
                 try {
-                    call.descend(nextStage, request, chainAttributes)
+                    val raw = call.descend(nextStage, preparedReq.outgoing, chainAttributes)
+                    received = raw
+                    prepareResponseForLogging(raw, preparedReq.outgoing, redactedUrl, level, maxPreview, logger)
                 } catch (t: Throwable) {
                     downstreamFailed = true
                     throw t
                 }
-            receivedResponse = response
-            if (effectiveLevel != HttpLogLevel.NONE && logger != null) {
-                val elapsedMs = elapsedMillis(call.clock, startNanos)
-                withOptionalSpanScope(attemptSpan) {
-                    emitResponseEvent(logger, request, response, redactedUrl, elapsedMs, plan, plugin)
-                }
-            }
-            if (attemptSpan != null) {
+            received = preparedResp.response
+            emitSuccessLogs(
+                level,
+                logger,
+                span,
+                call.clock,
+                startNanos,
+                preparedReq,
+                preparedResp,
+                redactedUrl,
+                maxPreview,
+                plan,
+            )
+            if (span != null) {
                 spanEnded = true
-                finishAttemptSpan(attemptSpan, response)
+                finishAttemptSpan(span, preparedResp.response)
             }
-            return response
+            return preparedResp.response
         } catch (t: Throwable) {
             handleAttemptFailure(
-                call = call,
-                request = request,
-                redactedUrl = redactedUrl,
-                effectiveLevel = effectiveLevel,
-                logger = logger,
-                startNanos = startNanos,
-                receivedResponse = receivedResponse,
-                downstreamFailed = downstreamFailed,
-                attemptSpan = attemptSpan,
-                spanEnded = spanEnded,
-                error = t,
+                call,
+                preparedReq,
+                redactedUrl,
+                level,
+                maxPreview,
+                logger,
+                startNanos,
+                received,
+                downstreamFailed,
+                span,
+                spanEnded,
+                t,
             )
             throw t
         }
     }
 
     @Suppress("LongParameterList")
-    private fun handleAttemptFailure(
-        call: Call,
+    private fun emitSuccessLogs(
+        effectiveLevel: HttpLogLevel,
+        logger: ClientLogger?,
+        attemptSpan: Span?,
+        clock: Clock,
+        startNanos: Long,
+        preparedReq: PreparedRequest,
+        preparedResp: PreparedResponse,
+        redactedUrl: String,
+        maxPreview: Int,
+        plan: CallPlan,
+    ) {
+        if (effectiveLevel == HttpLogLevel.NONE || logger == null) {
+            return
+        }
+        val request = preparedReq.outgoing
+        val elapsedMs = elapsedMillis(clock, startNanos)
+        val capturedReq = resolveCapturedRequestBody(preparedReq, maxPreview)
+        withOptionalSpanScope(attemptSpan) {
+            emitResponseEvent(logger, request, preparedResp.response, redactedUrl, elapsedMs, capturedReq, plan, plugin)
+            val readAhead = preparedResp.readAheadObservation
+            if (readAhead != null) {
+                emitResponseBodyEvent(
+                    logger = logger,
+                    request = request,
+                    response = preparedResp.response,
+                    redactedUrl = redactedUrl,
+                    mediaType = preparedResp.mediaType,
+                    observation = readAhead,
+                )
+            }
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun prepareResponseForLogging(
+        raw: Response,
         request: Request,
         redactedUrl: String,
         effectiveLevel: HttpLogLevel,
+        maxPreview: Int,
+        logger: ClientLogger?,
+    ): PreparedResponse {
+        val body = raw.body
+        if (effectiveLevel != HttpLogLevel.BODY_AND_HEADERS || body == null) {
+            return PreparedResponse(raw, readAheadObservation = null, mediaType = null)
+        }
+        val mediaType = effectiveMediaType(body, raw)
+        val declaredLength = body.contentLength()
+        val canReadAhead =
+            plugin.readAheadPreview &&
+                declaredLength in 0L..maxPreview.toLong() &&
+                !isEventStream(mediaType)
+        if (canReadAhead) {
+            val peeked = raw.peek(maxPreview.toLong())
+            val bytes = peeked.preview()
+            val obs =
+                BodyObservation(
+                    preview = bytes,
+                    totalBytes = bytes.size.toLong(),
+                    truncated = false,
+                    error = null,
+                )
+            return PreparedResponse(peeked.response, readAheadObservation = obs, mediaType = mediaType)
+        }
+        val observedBody =
+            ObservedResponseBody(body, maxPreview) { observation ->
+                if (logger != null) {
+                    emitResponseBodyEvent(logger, request, raw, redactedUrl, mediaType, observation)
+                }
+            }
+        val wrapped = raw.newBuilder().body(observedBody).build()
+        val handle = raw.abortHandle
+        if (handle != null) {
+            wrapped.abortHandle = handle
+            raw.abortHandle = null
+        }
+        return PreparedResponse(wrapped, readAheadObservation = null, mediaType = mediaType)
+    }
+
+    @Suppress("LongParameterList")
+    private fun handleAttemptFailure(
+        call: Call,
+        preparedReq: PreparedRequest,
+        redactedUrl: String,
+        effectiveLevel: HttpLogLevel,
+        maxPreview: Int,
         logger: ClientLogger?,
         startNanos: Long,
         receivedResponse: Response?,
@@ -165,8 +270,9 @@ internal class LoggingStage(
         }
         if (downstreamFailed && effectiveLevel != HttpLogLevel.NONE && logger != null) {
             val elapsedMs = elapsedMillis(call.clock, startNanos)
+            val capturedReq = resolveCapturedRequestBody(preparedReq, maxPreview)
             withOptionalSpanScope(attemptSpan) {
-                emitFailureEvent(logger, request, redactedUrl, error, elapsedMs)
+                emitFailureEvent(logger, preparedReq.outgoing, redactedUrl, error, elapsedMs, capturedReq)
             }
         }
         if (attemptSpan != null && !spanEnded) {
@@ -202,7 +308,21 @@ internal fun resolveEffectiveLevel(
     return effective
 }
 
-private const val ATTEMPT_SPAN_ATTR_CAPACITY: Int = 6
+private fun effectiveMediaType(
+    body: ResponseBody,
+    response: Response,
+): MediaType? {
+    body.mediaType()?.let { return it }
+    val raw = response.headers.get(HttpHeaderName.CONTENT_TYPE) ?: return null
+    return try {
+        MediaType.parse(raw)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
+private fun isEventStream(mediaType: MediaType?): Boolean =
+    mediaType != null && mediaType.type == "text" && mediaType.subtype == "event-stream"
 
 private fun startAttemptSpan(
     tracer: Tracer,
@@ -280,6 +400,7 @@ private fun emitResponseEvent(
     response: Response,
     redactedUrl: String,
     elapsedMs: Double,
+    capturedRequest: CapturedRequestBody?,
     plan: CallPlan,
     plugin: Logging,
 ) {
@@ -293,31 +414,76 @@ private fun emitResponseEvent(
                 .field("http.response.duration_ms", elapsedMs)
                 .field("response.content.length", response.body?.contentLength() ?: -1L)
         appendRedactedHeaders(ev, response.headers, "http.response.header.", plan, plugin)
+        appendRequestBodyFields(ev, capturedRequest)
         ev.log()
     } catch (t: Throwable) {
         emitInstrumentationError(logger, "http.instrumentation.emit_response_failed", "response_event", t)
     }
 }
 
+@Suppress("LongParameterList")
 private fun emitFailureEvent(
     logger: ClientLogger,
     request: Request,
     redactedUrl: String,
     cause: Throwable,
     elapsedMs: Double,
+    capturedRequest: CapturedRequestBody?,
 ) {
     try {
-        logger.atWarning()
-            .event("http.response")
-            .field("http.request.method", request.method.name)
-            .field("url.full", redactedUrl)
-            .field("error.type", errorTypeOf(cause))
-            .field("http.response.duration_ms", elapsedMs)
-            .cause(cause)
-            .log()
+        val ev =
+            logger.atWarning()
+                .event("http.response")
+                .field("http.request.method", request.method.name)
+                .field("url.full", redactedUrl)
+                .field("error.type", errorTypeOf(cause))
+                .field("http.response.duration_ms", elapsedMs)
+                .cause(cause)
+        appendRequestBodyFields(ev, capturedRequest)
+        ev.log()
     } catch (t: Throwable) {
         emitInstrumentationError(logger, "http.instrumentation.emit_failure_failed", "failure_event", t)
     }
+}
+
+@Suppress("LongParameterList")
+private fun emitResponseBodyEvent(
+    logger: ClientLogger,
+    request: Request,
+    response: Response,
+    redactedUrl: String,
+    mediaType: MediaType?,
+    observation: BodyObservation,
+) {
+    try {
+        val err = observation.error
+        val ev = if (err != null) logger.atWarning() else logger.atInfo()
+        ev.event("http.response.body")
+            .field("http.request.method", request.method.name)
+            .field("url.full", redactedUrl)
+            .field("http.response.status_code", response.status.code.toLong())
+            .field("response.body.size", observation.totalBytes)
+            .field("response.body.preview", BodyPreview.render(observation.preview, mediaType))
+            .field("response.body.truncated", observation.truncated)
+        if (err != null) {
+            ev.field("error.type", errorTypeOf(err)).cause(err)
+        }
+        ev.log()
+    } catch (t: Throwable) {
+        emitInstrumentationError(logger, "http.instrumentation.emit_response_body_failed", "response_body_event", t)
+    }
+}
+
+private fun appendRequestBodyFields(
+    ev: LoggingEvent,
+    captured: CapturedRequestBody?,
+) {
+    if (captured == null) {
+        return
+    }
+    ev.field("request.body.size", captured.totalBytes)
+        .field("request.body.preview", BodyPreview.render(captured.preview, captured.mediaType))
+        .field("request.body.truncated", captured.truncated)
 }
 
 private fun appendRedactedHeaders(

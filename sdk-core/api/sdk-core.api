@@ -1670,19 +1670,6 @@ public final class org/dexpace/sdk/core/http/request/FileRequestBody : org/dexpa
 	public fun writeTo (Lorg/dexpace/sdk/core/io/BufferedSink;)V
 }
 
-public final class org/dexpace/sdk/core/http/request/LoggableRequestBody : org/dexpace/sdk/core/http/request/RequestBody {
-	public fun <init> (Lorg/dexpace/sdk/core/http/request/RequestBody;)V
-	public fun <init> (Lorg/dexpace/sdk/core/http/request/RequestBody;Lorg/dexpace/sdk/core/io/IoProvider;)V
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/request/RequestBody;Lorg/dexpace/sdk/core/io/IoProvider;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun contentLength ()J
-	public fun isReplayable ()Z
-	public fun mediaType ()Lorg/dexpace/sdk/core/http/common/MediaType;
-	public final fun snapshot ()[B
-	public final fun snapshot (I)[B
-	public fun toReplayable (Lorg/dexpace/sdk/core/io/IoProvider;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public fun writeTo (Lorg/dexpace/sdk/core/io/BufferedSink;)V
-}
-
 public final class org/dexpace/sdk/core/http/request/Method : java/lang/Enum {
 	public static final field CONNECT Lorg/dexpace/sdk/core/http/request/Method;
 	public static final field DELETE Lorg/dexpace/sdk/core/http/request/Method;

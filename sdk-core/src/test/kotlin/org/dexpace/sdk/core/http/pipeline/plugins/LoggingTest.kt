@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
@@ -19,9 +20,12 @@ import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.request.FileRequestBody
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
@@ -30,20 +34,30 @@ import org.dexpace.sdk.core.instrumentation.NoopInstrumentationContext
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.TracingScope
+import org.dexpace.sdk.core.io.Buffer
+import org.dexpace.sdk.core.io.BufferedSink
+import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.io.OkioIoProvider
+import org.junit.jupiter.api.Timeout
 import org.slf4j.event.Level
 import java.io.IOException
+import java.nio.file.Files
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Function
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -52,11 +66,11 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Conformance tests for [Logging] and [HttpLogLevel] (SD-62, SD-64, OBS-17, OBS-18, OBS-20,
- * OBS-30, OBS-34, OBS-35, OBS-39, OBS-45, OBS-46, TRUST-5).
+ * Conformance tests for [Logging] and [HttpLogLevel] (SD-62, SD-63, SD-64, OBS-17, OBS-18,
+ * OBS-20, OBS-30, OBS-34..39, OBS-45, OBS-46, BODY-17, BODY-24, BODY-26, BODY-34, BODY-38,
+ * BODY-41, TRUST-5).
  *
- * Replaces `InstrumentationStepTest` and `AsyncInstrumentationStepTest` (level, redaction, span,
- * and failure-containment rows; body rows are added in L2).
+ * Replaces `InstrumentationStepTest`, `AsyncInstrumentationStepTest`, and `BodyPreviewTest`.
  */
 class LoggingTest {
     private enum class Driver {
@@ -909,6 +923,531 @@ class LoggingTest {
             )
         }
     }
+
+    // ---- SD-63 / BODY-17, 24, 26, 34, 38, 41 / OBS-36, 37, 38, 39: Body logging ----------------
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    fun `SSE response with server withholding event 2 delivers event 1 first under readAhead off and on`() =
+        runBothDrivers { driver ->
+            for (readAhead in listOf(false, true)) {
+                val fake = FakeSlf4jLogger()
+                val releaseEvent2 = CountDownLatch(1)
+                val sseSource =
+                    object : Source {
+                        private var step = 0
+
+                        override fun read(
+                            sink: Buffer,
+                            byteCount: Long,
+                        ): Long =
+                            when (step) {
+                                0 -> {
+                                    step = 1
+                                    val ev1 = "data: event-1\n\n".toByteArray()
+                                    sink.write(ev1)
+                                    ev1.size.toLong()
+                                }
+                                1 -> {
+                                    step = 2
+                                    releaseEvent2.await(5, TimeUnit.SECONDS)
+                                    val ev2 = "data: event-2\n\n".toByteArray()
+                                    sink.write(ev2)
+                                    ev2.size.toLong()
+                                }
+                                else -> -1L
+                            }
+
+                        override fun close() {
+                            releaseEvent2.countDown()
+                        }
+                    }
+                val sseMedia = MediaType.parse("text/event-stream; charset=utf-8")
+                val pipeline =
+                    HttpPipeline.builder(
+                        makeTransport(driver) { req, _ ->
+                            Response.builder()
+                                .request(req)
+                                .status(Status.OK)
+                                .protocol(Protocol.HTTP_1_1)
+                                .addHeader("Content-Type", "text/event-stream; charset=utf-8")
+                                .body(ResponseBody.create(OkioIoProvider.bufferedSource(sseSource), sseMedia, 30L))
+                                .build()
+                        },
+                    )
+                        .install(
+                            Logging.builder()
+                                .level(HttpLogLevel.BODY_AND_HEADERS)
+                                .readAheadPreview(readAhead)
+                                .logger(ClientLogger.forTesting(fake))
+                                .build(),
+                        )
+                        .build()
+
+                val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/events").build())
+                try {
+                    // Must return without draining ahead; no http.response.body logged yet.
+                    assertTrue(
+                        eventsNamed(fake, "http.response.body").isEmpty(),
+                        "SSE body must not be logged before read (readAhead=$readAhead, driver=$driver)",
+                    )
+                    val src = resp.body!!.source()
+                    assertEquals("data: event-1", src.readUtf8Line())
+                    assertEquals("", src.readUtf8Line())
+                } finally {
+                    resp.close()
+                    releaseEvent2.countDown()
+                }
+
+                val bodyEv = kvMap(eventsNamed(fake, "http.response.body").single())
+                assertEquals("data: event-1\n\n", bodyEv["response.body.preview"])
+                assertEquals(15L, bodyEv["response.body.size"])
+                assertEquals(false, bodyEv["response.body.truncated"])
+            }
+        }
+
+    @Test
+    fun `readAheadPreview on previews short known-length body via peek before returning`() =
+        runBothDrivers { driver ->
+            val fake = FakeSlf4jLogger()
+            val pipeline =
+                HttpPipeline.builder(
+                    makeTransport(driver) { req, _ ->
+                        Response.builder()
+                            .request(req)
+                            .status(Status.OK)
+                            .protocol(Protocol.HTTP_1_1)
+                            .body(ResponseBody.create(OkioIoProvider.source("12345678".toByteArray()), null, 8L))
+                            .build()
+                    },
+                )
+                    .install(
+                        Logging.builder()
+                            .level(HttpLogLevel.BODY_AND_HEADERS)
+                            .bodyPreviewMaxBytes(8)
+                            .readAheadPreview(true)
+                            .logger(ClientLogger.forTesting(fake))
+                            .build(),
+                    )
+                    .build()
+
+            val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/short").build())
+            val bodyEv = kvMap(eventsNamed(fake, "http.response.body").single())
+            assertEquals("12345678", bodyEv["response.body.preview"])
+            assertEquals(8L, bodyEv["response.body.size"])
+            assertEquals(false, bodyEv["response.body.truncated"])
+            assertEquals("12345678", resp.body!!.string())
+            assertEquals(1, eventsNamed(fake, "http.response.body").size)
+        }
+
+    @Test
+    fun `readAheadPreview on skips unknown-length and over-cap bodies before returning`() =
+        runBothDrivers { driver ->
+            val cap = 8
+            for (declaredLength in listOf(-1L, (cap + 1).toLong())) {
+                val fake = FakeSlf4jLogger()
+                val readsBeforeReturn = AtomicInteger(0)
+                val payload = "0123456789".toByteArray()
+                val countingSource = countingByteSource(payload, readsBeforeReturn)
+                val pipeline =
+                    HttpPipeline.builder(
+                        makeTransport(driver) { req, _ ->
+                            Response.builder()
+                                .request(req)
+                                .status(Status.OK)
+                                .protocol(Protocol.HTTP_1_1)
+                                .body(
+                                    ResponseBody.create(
+                                        OkioIoProvider.bufferedSource(countingSource),
+                                        MediaType.parse("text/plain"),
+                                        declaredLength,
+                                    ),
+                                )
+                                .build()
+                        },
+                    )
+                        .install(
+                            Logging.builder()
+                                .level(HttpLogLevel.BODY_AND_HEADERS)
+                                .bodyPreviewMaxBytes(cap)
+                                .readAheadPreview(true)
+                                .logger(ClientLogger.forTesting(fake))
+                                .build(),
+                        )
+                        .build()
+
+                val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/long").build())
+                assertEquals(
+                    0,
+                    readsBeforeReturn.get(),
+                    "must not read before returning for declaredLength=$declaredLength on $driver",
+                )
+                assertTrue(eventsNamed(fake, "http.response.body").isEmpty())
+                assertEquals("0123456789", resp.body!!.string())
+
+                val bodyEv = kvMap(eventsNamed(fake, "http.response.body").single())
+                assertEquals("01234567", bodyEv["response.body.preview"])
+                assertEquals(10L, bodyEv["response.body.size"])
+                assertEquals(true, bodyEv["response.body.truncated"])
+            }
+        }
+
+    @Test
+    fun `FileRequestBody reaches transport unwrapped while its bounded preview is logged`() =
+        runBothDrivers { driver ->
+            val tmp = Files.createTempFile("dexpace-logging-file-", ".txt")
+            try {
+                Files.write(tmp, "file-payload-exceeds-cap".toByteArray())
+                val fileBody = FileRequestBody(tmp, MediaType.parse("text/plain"))
+                val fake = FakeSlf4jLogger()
+                var seenBody: RequestBody? = null
+                val pipeline =
+                    HttpPipeline.builder(
+                        makeTransport(driver) { req, _ ->
+                            seenBody = req.body
+                            simpleResponse(req)
+                        },
+                    )
+                        .install(
+                            Logging.builder()
+                                .level(HttpLogLevel.BODY_AND_HEADERS)
+                                .bodyPreviewMaxBytes(12)
+                                .logger(ClientLogger.forTesting(fake))
+                                .build(),
+                        )
+                        .build()
+
+                val req = Request.builder().post(fileBody).url("https://api.example/upload").build()
+                execute(driver, pipeline, req).close()
+
+                assertSame(fileBody, seenBody, "FileRequestBody must reach transport unwrapped on $driver")
+                val respKv = kvMap(eventsNamed(fake, "http.response").single())
+                assertEquals("file-payload", respKv["request.body.preview"])
+                assertEquals(24L, respKv["request.body.size"])
+                assertEquals(true, respKv["request.body.truncated"])
+            } finally {
+                Files.deleteIfExists(tmp)
+            }
+        }
+
+    @Test
+    fun `replayable request body previews cap minus-1 exact and plus-1 and stays unwrapped`() =
+        runBothDrivers { driver ->
+            val cap = 8
+            for (len in listOf(cap - 1, cap, cap + 1)) {
+                val payload = "r".repeat(len)
+                val body = RequestBody.create(payload, MediaType.parse("text/plain"))
+                val fake = FakeSlf4jLogger()
+                var seenBody: RequestBody? = null
+                val pipeline =
+                    HttpPipeline.builder(
+                        makeTransport(driver) { req, _ ->
+                            seenBody = req.body
+                            simpleResponse(req)
+                        },
+                    )
+                        .install(
+                            Logging.builder()
+                                .level(HttpLogLevel.BODY_AND_HEADERS)
+                                .bodyPreviewMaxBytes(cap)
+                                .logger(ClientLogger.forTesting(fake))
+                                .build(),
+                        )
+                        .build()
+
+                val req = Request.builder().post(body).url("https://api.example/replayable").build()
+                execute(driver, pipeline, req).close()
+
+                assertSame(body, seenBody, "replayable body must reach transport unwrapped")
+                val respKv = kvMap(eventsNamed(fake, "http.response").single())
+                assertEquals(payload.take(cap), respKv["request.body.preview"])
+                assertEquals(len.toLong(), respKv["request.body.size"])
+                assertEquals(len > cap, respKv["request.body.truncated"])
+            }
+        }
+
+    @Test
+    fun `one-shot request body is written once and still logged if transport calls toReplayable`() =
+        runBothDrivers { driver ->
+            for (callToReplayable in listOf(false, true)) {
+                val fake = FakeSlf4jLogger()
+                val writeCalls = AtomicInteger(0)
+                val payload = "one-shot-body-data".toByteArray()
+                val oneShot =
+                    object : RequestBody() {
+                        override fun mediaType(): MediaType = MediaType.parse("text/plain")
+
+                        override fun isReplayable(): Boolean = false
+
+                        override fun writeTo(sink: BufferedSink) {
+                            writeCalls.incrementAndGet()
+                            sink.write(payload)
+                        }
+                    }
+                val transportReceived = CopyOnWriteArrayList<ByteArray>()
+                val pipeline =
+                    HttpPipeline.builder(
+                        makeTransport(driver) { req, _ ->
+                            val rawBody = req.body!!
+                            val bodyToWrite = if (callToReplayable) rawBody.toReplayable() else rawBody
+                            val buf = OkioIoProvider.buffer()
+                            bodyToWrite.writeTo(buf)
+                            transportReceived.add(buf.snapshot())
+                            simpleResponse(req)
+                        },
+                    )
+                        .install(
+                            Logging.builder()
+                                .level(HttpLogLevel.BODY_AND_HEADERS)
+                                .bodyPreviewMaxBytes(8)
+                                .logger(ClientLogger.forTesting(fake))
+                                .build(),
+                        )
+                        .build()
+
+                val req = Request.builder().post(oneShot).url("https://api.example/oneshot").build()
+                execute(driver, pipeline, req).close()
+
+                assertEquals(1, writeCalls.get(), "one-shot body must be written once (toReplayable=$callToReplayable)")
+                assertContentEquals(payload, transportReceived.single())
+                val respKv = kvMap(eventsNamed(fake, "http.response").single())
+                assertEquals("one-shot", respKv["request.body.preview"])
+                assertEquals(payload.size.toLong(), respKv["request.body.size"])
+                assertEquals(true, respKv["request.body.truncated"])
+            }
+        }
+
+    @Test
+    fun `superseded response logs http_response_body before original body is closed`() =
+        runBothDrivers { driver ->
+            val fake = FakeSlf4jLogger()
+            val timeline = CopyOnWriteArrayList<String>()
+            val bodyWithHook =
+                object : ResponseBody() {
+                    private val src = OkioIoProvider.source("retry-me".toByteArray())
+
+                    override fun mediaType(): MediaType = MediaType.parse("text/plain")
+
+                    override fun contentLength(): Long = 8L
+
+                    override fun source(): BufferedSource = src
+
+                    override fun close() {
+                        timeline.add("original.close:${eventsNamed(fake, "http.response.body").size}")
+                        src.close()
+                    }
+                }
+            val pipeline =
+                HttpPipeline.builder(
+                    makeTransport(driver) { req, _ ->
+                        Response.builder()
+                            .request(req)
+                            .status(Status.SERVICE_UNAVAILABLE)
+                            .protocol(Protocol.HTTP_1_1)
+                            .body(bodyWithHook)
+                            .build()
+                    },
+                )
+                    .install(
+                        Logging.builder()
+                            .level(HttpLogLevel.BODY_AND_HEADERS)
+                            .logger(ClientLogger.forTesting(fake))
+                            .build(),
+                    )
+                    .build()
+
+            val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/503").build())
+            resp.close()
+
+            assertEquals(listOf("original.close:1"), timeline, "http.response.body must log before close on $driver")
+            val bodyEv = kvMap(eventsNamed(fake, "http.response.body").single())
+            assertEquals(503L, bodyEv["http.response.status_code"])
+            assertEquals(0L, bodyEv["response.body.size"])
+            assertEquals("", bodyEv["response.body.preview"])
+        }
+
+    @Test
+    fun `response body preview renders ISO-8859-1, undeclared UTF-8, UTF-16, empty, and binary payloads`() =
+        runBothDrivers { driver ->
+            val cases =
+                listOf(
+                    Triple(
+                        "caf\u00e9".toByteArray(Charsets.ISO_8859_1),
+                        MediaType.parse("text/plain; charset=ISO-8859-1"),
+                        "caf\u00e9",
+                    ),
+                    Triple("caf\u00e9".toByteArray(Charsets.UTF_8), null, "caf\u00e9"),
+                    Triple(ByteArray(0), MediaType.parse("text/plain"), ""),
+                    Triple(
+                        byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x00, 0x01),
+                        MediaType.parse("application/octet-stream"),
+                        "[binary 6 bytes captured]",
+                    ),
+                    Triple(
+                        "Hi!".toByteArray(Charsets.UTF_16BE),
+                        MediaType.parse("text/plain; charset=UTF-16BE"),
+                        "Hi!",
+                    ),
+                )
+            for ((bytes, mediaType, expectedPreview) in cases) {
+                val fake = FakeSlf4jLogger()
+                val pipeline =
+                    HttpPipeline.builder(
+                        makeTransport(driver) { req, _ ->
+                            Response.builder()
+                                .request(req)
+                                .status(Status.OK)
+                                .protocol(Protocol.HTTP_1_1)
+                                .body(ResponseBody.create(OkioIoProvider.source(bytes), mediaType, bytes.size.toLong()))
+                                .build()
+                        },
+                    )
+                        .install(
+                            Logging.builder()
+                                .level(HttpLogLevel.BODY_AND_HEADERS)
+                                .logger(ClientLogger.forTesting(fake))
+                                .build(),
+                        )
+                        .build()
+                val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/kind").build())
+                assertContentEquals(bytes, resp.body!!.bytes())
+                val kv = kvMap(eventsNamed(fake, "http.response.body").single())
+                assertEquals(expectedPreview, kv["response.body.preview"])
+            }
+        }
+
+    @Test
+    fun `response body partial read and mid-read error log observed bytes and error type`() =
+        runBothDrivers { driver ->
+            // Partial read then close.
+            run {
+                val fake = FakeSlf4jLogger()
+                val chunked = chunkedSource("abcd", "efghij")
+                val pipeline =
+                    HttpPipeline.builder(
+                        makeTransport(driver) { req, _ ->
+                            Response.builder()
+                                .request(req)
+                                .status(Status.OK)
+                                .protocol(Protocol.HTTP_1_1)
+                                .body(ResponseBody.create(OkioIoProvider.bufferedSource(chunked), null, 10L))
+                                .build()
+                        },
+                    )
+                        .install(
+                            Logging.builder()
+                                .level(HttpLogLevel.BODY_AND_HEADERS)
+                                .logger(ClientLogger.forTesting(fake))
+                                .build(),
+                        )
+                        .build()
+                val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/part").build())
+                resp.use { assertEquals("abcd", it.body!!.source().readUtf8(4L)) }
+                val kv = kvMap(eventsNamed(fake, "http.response.body").single())
+                assertEquals("abcd", kv["response.body.preview"])
+                assertEquals(4L, kv["response.body.size"])
+                assertEquals(false, kv["response.body.truncated"])
+            }
+
+            // Read error mid-stream.
+            run {
+                val fake = FakeSlf4jLogger()
+                val boom = IOException("mid-read-err")
+                val errSource = failingAfterChunkSource("ok-", boom)
+                val pipeline =
+                    HttpPipeline.builder(
+                        makeTransport(driver) { req, _ ->
+                            Response.builder()
+                                .request(req)
+                                .status(Status.OK)
+                                .protocol(Protocol.HTTP_1_1)
+                                .body(ResponseBody.create(OkioIoProvider.bufferedSource(errSource)))
+                                .build()
+                        },
+                    )
+                        .install(
+                            Logging.builder()
+                                .level(HttpLogLevel.BODY_AND_HEADERS)
+                                .logger(ClientLogger.forTesting(fake))
+                                .build(),
+                        )
+                        .build()
+                val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/err").build())
+                val caught = assertFailsWith<IOException> { resp.body!!.string() }
+                assertSame(boom, caught)
+                val record = eventsNamed(fake, "http.response.body").single()
+                assertEquals(Level.WARN, record.level)
+                assertEquals("ok-", kvMap(record)["response.body.preview"])
+                assertEquals(3L, kvMap(record)["response.body.size"])
+                assertEquals("IOException", kvMap(record)["error.type"])
+                assertSame(boom, record.cause)
+            }
+        }
+
+    private fun countingByteSource(
+        payload: ByteArray,
+        reads: AtomicInteger,
+    ): Source =
+        object : Source {
+            private var offset = 0
+
+            override fun read(
+                sink: Buffer,
+                byteCount: Long,
+            ): Long {
+                reads.incrementAndGet()
+                if (offset >= payload.size) {
+                    return -1L
+                }
+                val n = minOf(byteCount.toInt(), payload.size - offset)
+                sink.write(payload, offset, n)
+                offset += n
+                return n.toLong()
+            }
+
+            override fun close() {}
+        }
+
+    private fun failingAfterChunkSource(
+        chunk: String,
+        error: IOException,
+    ): Source =
+        object : Source {
+            private var sent = false
+
+            override fun read(
+                sink: Buffer,
+                byteCount: Long,
+            ): Long {
+                if (!sent) {
+                    sent = true
+                    sink.writeUtf8(chunk)
+                    return chunk.length.toLong()
+                }
+                throw error
+            }
+
+            override fun close() {}
+        }
+
+    private fun chunkedSource(vararg chunks: String): Source =
+        object : Source {
+            private var index = 0
+
+            override fun read(
+                sink: Buffer,
+                byteCount: Long,
+            ): Long {
+                if (index >= chunks.size) {
+                    return -1L
+                }
+                val next = chunks[index++]
+                sink.writeUtf8(next)
+                return next.length.toLong()
+            }
+
+            override fun close() {}
+        }
 
     // ---- Test fake Tracer / Span ---------------------------------------------------------------
 
