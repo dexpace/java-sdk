@@ -41,30 +41,31 @@ internal object CrossOriginRedirectMarker {
     const val MARKER_VALUE: String = "1"
 
     /**
-     * Returns `true` when [a] or [b] has no origin, or when they differ in scheme, host, or
-     * effective port (the RFC 6454 origin tuple), as `REDIR-8` in `docs/product-spec.md` judges
-     * a redirect.
+     * Returns `true` when a redirect from the seed [a] to [b] is cross-origin, as `REDIR-8` in
+     * `docs/product-spec.md` judges it. [b] is same-origin when its scheme matches [a]'s and
+     * either its authority is identical to [a]'s non-empty authority, character for character,
+     * whatever characters it holds, or both authorities are plain ([UrlAuthority.isPlain]) and
+     * name the same host and effective port (the RFC 6454 origin tuple).
      *
-     * A URL has no origin when its authority is not plain ([UrlAuthority.isPlain]): `java.net.URL`
-     * and a transport can read different hosts from such an authority, so the host compared here
-     * would not be the one the request reaches. That check is what makes a host spelled with a
-     * non-ASCII letter (`ı`, `İ`, `ſ`, `K`) cross-origin: it refuses every non-ASCII authority,
-     * so such a URL is cross-origin to every URL, one spelled alike included, and no IDNA
-     * conversion is attempted.
+     * Each transport parses a URL from its external form, which holds the authority verbatim, so
+     * one authority reaches one server under any one deterministic parser: a redirect from
+     * `https://bücher.example` to the same authority keeps its credentials. Two authorities that
+     * differ are compared by host and port only when both are plain, as `java.net.URL` and a
+     * transport can read different hosts from any other ([UrlAuthority.isPlain] says how). That is
+     * what makes a host spelled with a non-ASCII letter (`ı`, `İ`, `ſ`, `K`) cross-origin to its
+     * ASCII lookalike and to every other spelling, with no IDNA conversion attempted.
      *
      * Scheme and host are compared folding ASCII `A`–`Z` alone. That fold changes no verdict
-     * today, as `java.net.URL` lowercases the scheme and the authority check admits only ASCII,
-     * but `String.equals(ignoreCase = true)` folds `ı`, `İ`, `ſ` and `K` onto ASCII letters, so
-     * it would trust a lookalike host were that check ever relaxed.
+     * today, as `java.net.URL` lowercases the scheme and a plain authority is ASCII, but
+     * `String.equals(ignoreCase = true)` folds `ı`, `İ`, `ſ` and `K` onto ASCII letters, so it
+     * would trust a lookalike host were the plain-authority check ever relaxed.
      */
     fun isCrossOrigin(
         a: URL,
         b: URL,
     ): Boolean {
-        if (!UrlAuthority.isPlain(a) || !UrlAuthority.isPlain(b)) return true
         if (!asciiEqualsIgnoreCase(a.protocol, b.protocol)) return true
-        if (!asciiEqualsIgnoreCase(a.host, b.host)) return true
-        return effectivePort(a) != effectivePort(b)
+        return !hasIdenticalAuthority(a, b) && !hasSameHostAndPort(a, b)
     }
 
     /** Returns `true` when [request] carries the cross-origin marker header. */
@@ -72,6 +73,27 @@ internal object CrossOriginRedirectMarker {
 
     /** Returns a copy of [headers] with the marker header removed. */
     fun strip(headers: Headers): Headers = headers.newBuilder().remove(MARKER_HEADER).build()
+
+    /**
+     * An absent or empty authority is never identical to another: OkHttp reads the host of
+     * `https:/evil.example/p`, which has none, from its path.
+     */
+    private fun hasIdenticalAuthority(
+        a: URL,
+        b: URL,
+    ): Boolean {
+        val authority = a.authority
+        return !authority.isNullOrEmpty() && authority == b.authority
+    }
+
+    private fun hasSameHostAndPort(
+        a: URL,
+        b: URL,
+    ): Boolean =
+        UrlAuthority.isPlain(a) &&
+            UrlAuthority.isPlain(b) &&
+            asciiEqualsIgnoreCase(a.host, b.host) &&
+            effectivePort(a) == effectivePort(b)
 
     private fun asciiEqualsIgnoreCase(
         a: String,

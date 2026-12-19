@@ -34,8 +34,9 @@ import java.util.Locale
  *
  * Because the AUTH stage runs *inside* the redirect loop, it would otherwise re-stamp the
  * caller's credential onto whatever host the redirect targets. To prevent a credential leak
- * to a server-chosen foreign origin, a **cross-origin** re-issue — one whose scheme, host, or
- * port differs from the **original** request's origin, or where either URL has no origin (see
+ * to a server-chosen foreign origin, a **cross-origin** re-issue — one whose scheme differs from
+ * the **original** request's, or whose authority differs from the original's and either names
+ * another host or port or is one parsers can split differently (see
  * [CrossOriginRedirectMarker.isCrossOrigin]) — is tagged with an internal marker (see
  * [CrossOriginRedirectMarker]); the shipped [AuthStep] implementations skip stamping when
  * the marker is present and strip it before the request reaches the wire. The comparison is
