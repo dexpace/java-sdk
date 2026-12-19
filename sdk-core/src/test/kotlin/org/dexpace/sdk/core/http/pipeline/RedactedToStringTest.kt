@@ -105,6 +105,8 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.events.RedirectFollowed",
                 "org.dexpace.sdk.core.http.pipeline.events.RetryScheduled",
                 "org.dexpace.sdk.core.http.pipeline.events.SecretStripped",
+                "org.dexpace.sdk.core.http.pipeline.plugins.Idempotency",
+                "org.dexpace.sdk.core.http.pipeline.plugins.UserAgent",
             )
     }
 
@@ -210,6 +212,10 @@ class RedactedToStringTest {
                     "ProxyOptions" to proxy.toString(),
                     "EventDefinition" to
                         org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED.toString(),
+                    "Idempotency" to
+                        org.dexpace.sdk.core.http.pipeline.plugins.Idempotency.builder().build().toString(),
+                    "UserAgent" to
+                        org.dexpace.sdk.core.http.pipeline.plugins.UserAgent.builder().build().toString(),
                 )
             samples.addAll(coreEventSamples)
             for (event in capturedEvents) {
