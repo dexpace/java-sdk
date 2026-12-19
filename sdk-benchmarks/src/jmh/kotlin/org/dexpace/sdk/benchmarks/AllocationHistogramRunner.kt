@@ -114,13 +114,16 @@ public object AllocationHistogramRunner {
         val result = HashMap<String, Pair<Long, Long>>()
         for (line in raw.lineSequence()) {
             val match = histogramLineRegex.matchEntire(line) ?: continue
-            val instances = match.groupValues[1].toLong()
-            val bytes = match.groupValues[2].toLong()
-            val className = match.groupValues[3]
+            val instances = match.groupValues[GROUP_INSTANCES].toLong()
+            val bytes = match.groupValues[GROUP_BYTES].toLong()
+            val className = match.groupValues[GROUP_CLASS_NAME]
             result[className] = instances to bytes
         }
         return result
     }
 
+    private const val GROUP_INSTANCES: Int = 1
+    private const val GROUP_BYTES: Int = 2
+    private const val GROUP_CLASS_NAME: Int = 3
     private const val MIN_PRINTED_BYTES_PER_CALL: Double = 0.01
 }
