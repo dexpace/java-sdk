@@ -477,6 +477,7 @@ public final class org/dexpace/sdk/core/http/common/HttpHeaderName {
 	public static final field FORWARDED Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
 	public static final field FROM Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
 	public static final field HOST Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
+	public static final field IDEMPOTENCY_KEY Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
 	public static final field IF_MATCH Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
 	public static final field IF_MODIFIED_SINCE Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
 	public static final field IF_NONE_MATCH Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
@@ -517,6 +518,7 @@ public final class org/dexpace/sdk/core/http/common/HttpHeaderName {
 	public static final field X_MS_REQUEST_ID Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
 	public static final field X_MS_RETRY_AFTER_MS Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
 	public static final field X_REQUEST_ID Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
+	public static final field X_SHOULD_RETRY Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
 	public static final field X_XSS_PROTECTION Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
