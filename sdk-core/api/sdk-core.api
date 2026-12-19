@@ -1610,6 +1610,11 @@ public final class org/dexpace/sdk/core/http/response/ParsedResponseKt {
 	public static final fun parsedWith (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/http/response/ResponseHandler;)Lorg/dexpace/sdk/core/http/response/ParsedResponse;
 }
 
+public final class org/dexpace/sdk/core/http/response/PeekedResponse {
+	public final fun getResponse ()Lorg/dexpace/sdk/core/http/response/Response;
+	public final fun preview ()[B
+}
+
 public final class org/dexpace/sdk/core/http/response/Response : java/io/Closeable {
 	public static final field Companion Lorg/dexpace/sdk/core/http/response/Response$Companion;
 	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/common/Protocol;Lorg/dexpace/sdk/core/http/response/Status;Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/Headers;Lorg/dexpace/sdk/core/http/response/ResponseBody;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -1687,8 +1692,10 @@ public final class org/dexpace/sdk/core/http/response/ResponseBody$Companion {
 
 public final class org/dexpace/sdk/core/http/response/ResponseExtensions {
 	public static final fun bodyAs (Lorg/dexpace/sdk/core/http/response/exception/HttpException;Lorg/dexpace/sdk/core/serde/Deserializer;Ljava/lang/Class;)Ljava/lang/Object;
+	public static final fun buffered (Lorg/dexpace/sdk/core/http/response/Response;J)Lorg/dexpace/sdk/core/http/response/Response;
 	public static final fun deserialize (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/serde/Serde;Ljava/lang/Class;)Ljava/lang/Object;
 	public static final fun deserialize (Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/serde/Serde;Lorg/dexpace/sdk/core/serde/TypeRef;)Ljava/lang/Object;
+	public static final fun peek (Lorg/dexpace/sdk/core/http/response/Response;J)Lorg/dexpace/sdk/core/http/response/PeekedResponse;
 	public static final fun throwOnError (Lorg/dexpace/sdk/core/http/response/Response;)Lorg/dexpace/sdk/core/http/response/Response;
 }
 

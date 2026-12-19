@@ -13,12 +13,17 @@ import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.response.exception.HttpException
 import org.dexpace.sdk.core.http.response.exception.HttpExceptionFactory
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.Source
+import org.dexpace.sdk.core.io.readNonZero
 import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.TypeRef
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val logger = ClientLogger("org.dexpace.sdk.core.http.response.ResponseExtensions")
 
@@ -27,6 +32,179 @@ private val logger = ClientLogger("org.dexpace.sdk.core.http.response.ResponseEx
  * recovery so the two share one bound. Bodies exceeding this limit are truncated.
  */
 internal const val MAX_BUFFERED_ERROR_BODY_BYTES: Long = 1L * 1024 * 1024
+
+/** Largest byte-array size safely allocatable on the JVM (`Int.MAX_VALUE - 8`). */
+private const val MAX_BUFFER_BYTES: Long = (Int.MAX_VALUE - 8).toLong()
+
+/** Chunk size for incremental reads so buffers grow with what arrives, never the declared length. */
+private const val READ_CHUNK_BYTES: Long = 8192L
+
+/**
+ * Reads the entire response body into memory (up to [maxBytes]), closes the original response
+ * body, and returns a copy whose body is an untracked, replayable in-memory [ResponseBody].
+ *
+ * Unlike [throwOnError]'s diagnostic buffer, this function NEVER silently truncates: if the body
+ * contains more than [maxBytes] bytes, the original body is closed and an [IOException] is thrown.
+ * Buffers grow incrementally with arriving bytes rather than pre-allocating to the declared
+ * `Content-Length`. Returns this response unchanged when it has no body.
+ *
+ * @param maxBytes maximum permitted body size, in `0..(Int.MAX_VALUE - 8)`.
+ * @throws IllegalArgumentException if [maxBytes] is outside `0..(Int.MAX_VALUE - 8)`.
+ * @throws IOException if reading fails, the body exceeds [maxBytes], or the source returns `0`
+ *   bytes for a positive read request.
+ */
+@Throws(IOException::class)
+public fun Response.buffered(maxBytes: Long): Response {
+    requireValidMaxBytes(maxBytes)
+    val original = body ?: return this
+    val mediaType = original.mediaType()
+    val bytes =
+        original.use { b ->
+            val buffer = Io.provider.buffer()
+            val src = b.source()
+            var total = 0L
+            val limit = maxBytes + 1L
+            while (total < limit) {
+                val toRead = minOf(READ_CHUNK_BYTES, limit - total)
+                val n = src.readNonZero(buffer, toRead)
+                if (n < 0L) {
+                    break
+                }
+                total += n
+                if (total > maxBytes) {
+                    throw IOException("Response body exceeded maxBytes limit of $maxBytes")
+                }
+            }
+            buffer.readByteArray()
+        }
+    val replayable = ReplayableBytesResponseBody(mediaType, bytes)
+    return newBuilder().body(replayable).build()
+}
+
+/**
+ * Reads up to [maxBytes] bytes ahead from this response's body without consuming the rest of the
+ * stream, returning a [PeekedResponse] that exposes a copy of the prefix alongside a single-use
+ * response whose body replays the prefix before continuing from the live tail.
+ *
+ * Buffers grow incrementally with arriving bytes rather than pre-allocating to the declared
+ * `Content-Length`. If an error occurs while reading the prefix, the original body is closed and
+ * the error propagates. If this response has no body, returns an empty preview with this response.
+ *
+ * @param maxBytes maximum number of prefix bytes to read ahead, in `0..(Int.MAX_VALUE - 8)`.
+ * @throws IllegalArgumentException if [maxBytes] is outside `0..(Int.MAX_VALUE - 8)`.
+ * @throws IOException if reading fails or the source returns `0` bytes for a positive read request.
+ */
+@Throws(IOException::class)
+public fun Response.peek(maxBytes: Long): PeekedResponse {
+    requireValidMaxBytes(maxBytes)
+    val original = body ?: return PeekedResponse(this, ByteArray(0))
+    val src: BufferedSource
+    val prefix: ByteArray
+    try {
+        src = original.source()
+        if (maxBytes == 0L) {
+            prefix = ByteArray(0)
+        } else {
+            val buffer = Io.provider.buffer()
+            var remaining = maxBytes
+            while (remaining > 0L) {
+                val toRead = minOf(READ_CHUNK_BYTES, remaining)
+                val n = src.readNonZero(buffer, toRead)
+                if (n < 0L) {
+                    break
+                }
+                remaining -= n
+            }
+            prefix = buffer.readByteArray()
+        }
+    } catch (t: Throwable) {
+        try {
+            original.close()
+        } catch (closeErr: Throwable) {
+            t.addSuppressed(closeErr)
+        }
+        throw t
+    }
+    val peekedBody = PeekedResponseBody(original, src, prefix)
+    return PeekedResponse(newBuilder().body(peekedBody).build(), prefix)
+}
+
+private fun requireValidMaxBytes(maxBytes: Long) {
+    require(maxBytes in 0L..MAX_BUFFER_BYTES) {
+        "maxBytes must be in 0..$MAX_BUFFER_BYTES, was $maxBytes"
+    }
+}
+
+private class ReplayableBytesResponseBody(
+    private val type: MediaType?,
+    private val bytes: ByteArray,
+) : ResponseBody() {
+    override fun mediaType(): MediaType? = type
+
+    override fun contentLength(): Long = bytes.size.toLong()
+
+    override fun source(): BufferedSource = Io.provider.source(bytes)
+
+    override fun close() {
+        // Untracked in-memory copy; no transport resource to release.
+    }
+}
+
+private class PeekedResponseBody(
+    private val original: ResponseBody,
+    private val tail: BufferedSource,
+    private val prefix: ByteArray,
+) : ResponseBody() {
+    private val sourceClaimed = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
+
+    override fun mediaType(): MediaType? = original.mediaType()
+
+    override fun contentLength(): Long = original.contentLength()
+
+    override fun source(): BufferedSource {
+        check(sourceClaimed.compareAndSet(false, true)) {
+            "Peeked response body can only be consumed once"
+        }
+        return Io.provider.bufferedSource(PrefixThenTailSource(prefix, tail, ::close))
+    }
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) {
+            original.close()
+        }
+    }
+}
+
+private class PrefixThenTailSource(
+    private val prefix: ByteArray,
+    private val tail: BufferedSource,
+    private val onClose: () -> Unit,
+) : Source {
+    private var offset: Int = 0
+
+    override fun read(
+        sink: Buffer,
+        byteCount: Long,
+    ): Long {
+        require(byteCount >= 0L) { "byteCount < 0: $byteCount" }
+        if (byteCount == 0L) {
+            return 0L
+        }
+        if (offset < prefix.size) {
+            val avail = prefix.size - offset
+            val toWrite = minOf(byteCount, avail.toLong()).toInt()
+            sink.write(prefix, offset, toWrite)
+            offset += toWrite
+            return toWrite.toLong()
+        }
+        return tail.read(sink, byteCount)
+    }
+
+    override fun close() {
+        onClose()
+    }
+}
 
 /**
  * Returns this response unchanged when its status is not an error ([Status.isError] is `false` —
@@ -79,18 +257,7 @@ internal fun bufferErrorBody(
             }
             buffer.readByteArray()
         }
-    val replayable =
-        object : ResponseBody() {
-            override fun mediaType(): MediaType? = mediaType
-
-            override fun contentLength(): Long = bytes.size.toLong()
-
-            override fun source(): BufferedSource = Io.provider.source(bytes)
-
-            override fun close() {
-                // In-memory copy; no transport resource to release.
-            }
-        }
+    val replayable = ReplayableBytesResponseBody(mediaType, bytes)
     return response.newBuilder().body(replayable).build()
 }
 
