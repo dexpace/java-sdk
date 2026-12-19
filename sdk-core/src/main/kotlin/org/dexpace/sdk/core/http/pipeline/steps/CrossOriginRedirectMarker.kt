@@ -47,13 +47,14 @@ internal object CrossOriginRedirectMarker {
      * whatever characters it holds, or both authorities are plain ([UrlAuthority.isPlain]) and
      * name the same host and effective port (the RFC 6454 origin tuple).
      *
-     * Each transport parses a URL from its external form, which holds the authority verbatim, so
-     * one authority reaches one server under any one deterministic parser: a redirect from
-     * `https://bücher.example` to the same authority keeps its credentials. Two authorities that
-     * differ are compared by host and port only when both are plain, as `java.net.URL` and a
-     * transport can read different hosts from any other ([UrlAuthority.isPlain] says how). That is
-     * what makes a host spelled with a non-ASCII letter (`ı`, `İ`, `ſ`, `K`) cross-origin to its
-     * ASCII lookalike and to every other spelling, with no IDNA conversion attempted.
+     * Both shipped transports parse a URL from its external form, which holds the authority
+     * verbatim, and one authority reaches one server under any one deterministic parser: a
+     * redirect from `https://bücher.example` to the same authority keeps its credentials. Two
+     * authorities that differ are compared by host and port only when both are plain, as
+     * `java.net.URL` and a transport can read different hosts from any other
+     * ([UrlAuthority.isPlain] says how). That is what makes a host spelled with a non-ASCII letter
+     * (`ı`, `İ`, `ſ`, `K`) cross-origin to its ASCII lookalike and to every other spelling, with
+     * no IDNA conversion attempted.
      *
      * Scheme and host are compared folding ASCII `A`–`Z` alone. That fold changes no verdict
      * today, as `java.net.URL` lowercases the scheme and a plain authority is ASCII, but

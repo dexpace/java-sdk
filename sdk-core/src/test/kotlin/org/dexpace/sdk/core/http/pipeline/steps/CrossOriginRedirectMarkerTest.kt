@@ -182,7 +182,7 @@ class CrossOriginRedirectMarkerTest {
     }
 
     @Test
-    fun `an empty host is not plain even when the authority holds no at-sign`() {
+    fun `differing authorities with an empty host are cross-origin even with no at-sign`() {
         // No '@' to count, and both ports read 443: only the empty-host test refuses these
         // differing authorities.
         val seed = URL("https://:443/a")

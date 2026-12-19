@@ -41,8 +41,9 @@ internal object JdkUrlParsing {
     fun refusedInUserInfo(ch: Char): Boolean = ch.code < SPACE || ch.code == DEL || ch in "\\[]"
 
     /**
-     * Whether a JDK that [refusesAtConstruction] refuses the printable ASCII [ch] in a URL's host,
-     * as 21.0.13 does every one outside letters, digits and `-._~%!$&'()*+,;=`.
+     * Whether a JDK that [refusesAtConstruction] refuses the printable ASCII [ch], other than `:`,
+     * `/`, `?`, `#` and `@`, which end or split a host, in a URL's host, as 21.0.13 does each one
+     * outside letters, digits and `-._~%!$&'()*+,;=`.
      */
     fun refusedInHost(ch: Char): Boolean =
         !(ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch in "-._~%!$&'()*+,;=")
