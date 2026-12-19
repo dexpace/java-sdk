@@ -645,7 +645,8 @@ private class DelayLeaf(
         scheduler: ScheduledExecutorService,
         duration: Duration,
     ) {
-        val targetNanos = Call.toNanosOrNull(duration) ?: Long.MAX_VALUE
+        val rawNanos = Call.toNanosOrMinValue(duration)
+        val targetNanos = if (rawNanos == Long.MIN_VALUE) Long.MAX_VALUE else rawNanos
         var delayNanos = targetNanos
         var isDeadlineExpiry = false
         var isCallDeadline = false

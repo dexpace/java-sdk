@@ -38,8 +38,7 @@ internal fun onCallStart(
         return
     }
     if (!call.hasStartNanos && isAnyCallTimingEventObserved(call)) {
-        call.startNanos = call.clock.monotonic()
-        call.hasStartNanos = true
+        call.recordStartNanos(call.clock.monotonic())
     }
     call.emitIfObserved(CoreEvents.CALL_STARTED) {
         CallStarted(

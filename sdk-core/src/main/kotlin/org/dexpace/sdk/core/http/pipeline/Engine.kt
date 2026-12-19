@@ -21,7 +21,6 @@ import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -35,50 +34,72 @@ import java.util.concurrent.CancellationException
  */
 @Throws(IOException::class)
 internal suspend fun Call.runCall(): Response {
-    val activePlan = plan!!
-    val request = initialRequest!!
-    val spanLifecycle = activePlan.callSpanLifecycle
-    val span: Span? = spanLifecycle?.start(this, request)
-    if (span != null) {
-        attachCallSpan(span)
-    }
-    val boundParent = parent
-    var registeredWithParent = false
-    val managesAttemptDeadline = !activePlan.hasRetrySlot
-    var delivered: Response? = null
-    var failure: Throwable? = null
+    startCallSpan(this)
     try {
-        if (boundParent != null) {
-            registeredWithParent = boundParent.registerBoundCall(this)
-        }
-        onCallStart(this, request)
-        if (isAborted()) {
-            throw abortException()
-        }
-        if (managesAttemptDeadline) {
-            startAttemptDeadline()
-        }
-        val raw = descend(0, request, null)
-        delivered = commitCallResponse(this, raw)
-        return delivered
+        prepareRunCall(this)
+        val raw = descend(0, initialRequest!!, null)
+        return finishRunCallSuccess(this, raw)
     } catch (t: Throwable) {
-        val mapped = normalizeCallFailure(this, t)
-        failure = mapped
-        throw mapped
-    } finally {
-        if (registeredWithParent) {
-            boundParent!!.unregisterBoundCall(this)
-        }
-        if (managesAttemptDeadline) {
-            stopAttemptDeadline()
-        }
-        if (delivered == null) {
-            tryMarkDone()
-        }
-        onCallFinish(this, request, delivered, failure)
-        if (span != null) {
-            spanLifecycle.finish(span, delivered, failure)
-        }
+        throw finishRunCallFailure(this, t)
+    }
+}
+
+private fun startCallSpan(call: Call) {
+    val span = call.plan!!.callSpanLifecycle?.start(call, call.initialRequest!!) ?: return
+    call.attachCallSpan(span)
+}
+
+@Throws(IOException::class)
+private fun prepareRunCall(call: Call) {
+    val boundParent = call.parent
+    if (boundParent != null) {
+        boundParent.registerBoundCall(call)
+    }
+    onCallStart(call, call.initialRequest!!)
+    if (call.isAborted()) {
+        throw call.abortException()
+    }
+    if (!call.plan!!.hasRetrySlot) {
+        call.startAttemptDeadline()
+    }
+}
+
+@Throws(IOException::class)
+private fun finishRunCallSuccess(
+    call: Call,
+    raw: Response,
+): Response {
+    val delivered = commitCallResponse(call, raw)
+    completeRunCallFinally(call, delivered = delivered, failure = null)
+    return delivered
+}
+
+private fun finishRunCallFailure(
+    call: Call,
+    error: Throwable,
+): Throwable {
+    val mapped = normalizeCallFailure(call, error)
+    completeRunCallFinally(call, delivered = null, failure = mapped)
+    return mapped
+}
+
+private fun completeRunCallFinally(
+    call: Call,
+    delivered: Response?,
+    failure: Throwable?,
+) {
+    call.parent?.unregisterBoundCall(call)
+    val activePlan = call.plan!!
+    if (!activePlan.hasRetrySlot) {
+        call.stopAttemptDeadline()
+    }
+    if (delivered == null) {
+        call.tryMarkDone()
+    }
+    onCallFinish(call, call.initialRequest!!, delivered, failure)
+    val span = call.callSpan
+    if (span != null) {
+        activePlan.callSpanLifecycle?.finish(span, delivered, failure)
     }
 }
 
@@ -95,7 +116,8 @@ internal suspend fun Call.descend(
     initialRequest: Request,
     chainAttributes: ChainAttributes?,
 ): Response {
-    val stages = plan!!.stages
+    val activePlan = plan!!
+    val stages = activePlan.stages
     var idx = startIndex
     var req = initialRequest
     while (true) {
@@ -118,7 +140,7 @@ internal suspend fun Call.descend(
                 }
             }
             Stage.SecretCheckStage -> {
-                req = SecretCheck.check(req, this, plan)
+                req = SecretCheck.check(req, this, activePlan)
                 idx += 1
             }
             Stage.TransportStage -> {

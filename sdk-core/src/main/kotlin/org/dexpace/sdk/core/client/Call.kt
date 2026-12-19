@@ -60,11 +60,11 @@ public class Call internal constructor(
     public val id: Long,
     /** Effective merged [RequestOptions] for this call. */
     public val options: RequestOptions,
-    internal val clock: Clock,
-    internal val trustRoot: URL? = null,
+    clock: Clock,
+    trustRoot: URL? = null,
     internal val parent: Call? = null,
-    internal val isSideCall: Boolean = false,
-    internal val plan: CallPlan? = null,
+    isSideCall: Boolean = false,
+    plan: CallPlan? = null,
     internal val initialRequest: Request? = null,
     /**
      * Thread-bound context captured at `sendAsync` (and any active call span), restorable on any
@@ -72,8 +72,19 @@ public class Call internal constructor(
      */
     public val context: CapturedContext = CapturedContext.EMPTY,
     internal val callExecutor: Executor? = null,
-    internal val hasCapturedContext: Boolean = false,
+    hasCapturedContext: Boolean = false,
 ) {
+    // Holds `plan` directly on normal pipeline calls, `clock` on plan-less test calls, or a tiny
+    // wrapper carrying an explicit trust root (only used by unbound `sideSender` calls).
+    private val clockOrPlan: Any
+
+    internal val plan: CallPlan? get() = resolvePlan(clockOrPlan)
+    internal val clock: Clock get() = resolveClock(clockOrPlan)
+    internal val trustRoot: URL? get() = resolveTrustRoot(clockOrPlan, parent, options, initialRequest)
+    internal val isSideCall: Boolean get() = (flags and FLAG_SIDE_CALL) != 0
+    internal val hasCapturedContext: Boolean get() = (flags and FLAG_CAPTURED_CONTEXT) != 0
+    internal val callSpan: Span? get() = context.callSpan
+
     /** Current redirect hop count (starts at `0` and increments on each followed redirect). */
     @Volatile
     public var hop: Int = 0
@@ -87,10 +98,6 @@ public class Call internal constructor(
     /** Total transport attempts dispatched across all hops of this call (for events). */
     internal var totalAttempts: Int = 0
 
-    /** Call-level tracing span set by the Logging plugin when a tracer is configured (SD-62). */
-    @Volatile
-    internal var callSpan: Span? = null
-
     /** Innermost running interceptor invocation on the main path, or `null` when outside one. */
     @Volatile
     internal var currentForkOwner: Any? = null
@@ -99,16 +106,29 @@ public class Call internal constructor(
     @Volatile
     internal var isReplay: Boolean = false
 
-    /** Current lifecycle phase encoded as one of `PHASE_*` for event reporting. */
     @Volatile
-    internal var phase: Int = PHASE_HANDLER
+    private var phaseByte: Byte = PHASE_HANDLER.toByte()
+
+    @Volatile
+    private var abortPhaseByte: Byte = -1
+
+    /** Current lifecycle phase encoded as one of `PHASE_*` for event reporting. */
+    internal var phase: Int
+        get() = phaseByte.toInt()
+        set(value) {
+            phaseByte = value.toByte()
+        }
 
     // First lifecycle phase observed when aborting (cancel or call-deadline expiry), or -1 if unset.
-    @Volatile
-    internal var abortPhase: Int = -1
+    internal var abortPhase: Int
+        get() = abortPhaseByte.toInt()
+        set(value) {
+            abortPhaseByte = value.toByte()
+        }
 
-    // Flags word: FLAG_CANCELLED (1), FLAG_CALL_DEADLINE (2), FLAG_DONE (4).
-    // Updated exclusively via FLAGS_UPDATER compare-and-set loops (Lincheck-safe).
+    // Flags word: FLAG_CANCELLED (1), FLAG_CALL_DEADLINE (2), FLAG_DONE (4), plus immutable
+    // construction bits FLAG_HAS_CALL_DEADLINE (8), FLAG_SIDE_CALL (16), FLAG_CAPTURED_CONTEXT (32).
+    // Updated after construction exclusively via FLAGS_UPDATER compare-and-set loops (Lincheck-safe).
     @Volatile
     @JvmField
     internal var flags: Int = 0
@@ -130,6 +150,7 @@ public class Call internal constructor(
 
     // Call deadline computed once at construction (saturating); absent when bound, no timeout, or overflow.
     internal val hasCallDeadline: Boolean
+        get() = (flags and FLAG_HAS_CALL_DEADLINE) != 0
     internal val callDeadlineNanos: Long
 
     // Attempt deadline managed by Retry (or the engine when Retry is absent).
@@ -140,32 +161,57 @@ public class Call internal constructor(
     internal var attemptDeadlineNanos: Long = 0L
 
     // Call start timestamp (monotonic nanos), recorded only when needed (deadline or observed event).
-    internal var startNanos: Long = 0L
-    internal var hasStartNanos: Boolean = false
+    internal var startNanos: Long = UNSET_START_NANOS
+
+    internal val hasStartNanos: Boolean
+        get() = startNanos != UNSET_START_NANOS
+
+    internal fun recordStartNanos(now: Long) {
+        startNanos = if (now == UNSET_START_NANOS) UNSET_START_NANOS + 1L else now
+    }
 
     init {
+        val defaultRoot = parent?.trustRoot ?: options.trustAnchor ?: initialRequest?.url
+        clockOrPlan =
+            if (plan != null) {
+                if (trustRoot != null && trustRoot !== defaultRoot) {
+                    PlanWithTrustRoot(plan, trustRoot)
+                } else {
+                    plan
+                }
+            } else {
+                if (trustRoot != null && trustRoot !== defaultRoot) {
+                    ClockWithTrustRoot(clock, trustRoot)
+                } else {
+                    clock
+                }
+            }
+        var initFlags = 0
+        if (isSideCall) {
+            initFlags = initFlags or FLAG_SIDE_CALL
+        }
+        if (hasCapturedContext) {
+            initFlags = initFlags or FLAG_CAPTURED_CONTEXT
+        }
         val timeout = if (parent != null) null else options.timeout
         if (timeout == null) {
-            hasCallDeadline = false
             callDeadlineNanos = 0L
         } else {
-            val nanos = toNanosOrNull(timeout)
-            if (nanos == null) {
-                hasCallDeadline = false
+            val nanos = toNanosOrMinValue(timeout)
+            if (nanos == Long.MIN_VALUE) {
                 callDeadlineNanos = 0L
             } else {
                 val now = clock.monotonic()
-                startNanos = now
-                hasStartNanos = true
+                recordStartNanos(now)
                 if (now > Long.MAX_VALUE - nanos) {
-                    hasCallDeadline = false
                     callDeadlineNanos = 0L
                 } else {
-                    hasCallDeadline = true
+                    initFlags = initFlags or FLAG_HAS_CALL_DEADLINE
                     callDeadlineNanos = now + nanos
                 }
             }
         }
+        flags = initFlags
     }
 
     /** `true` once this call has been cancelled (never `true` for a call-deadline abort or [NONE]). */
@@ -387,7 +433,6 @@ public class Call internal constructor(
     // ---- Internal deadline & slot lifecycle helpers -------------------------------------------
 
     internal fun attachCallSpan(span: Span) {
-        callSpan = span
         context.attachCallSpan(span)
     }
 
@@ -396,7 +441,10 @@ public class Call internal constructor(
             return
         }
         val attemptTimeout = options.attemptTimeout ?: return
-        val nanos = toNanosOrNull(attemptTimeout) ?: return
+        val nanos = toNanosOrMinValue(attemptTimeout)
+        if (nanos == Long.MIN_VALUE) {
+            return
+        }
         val now = clock.monotonic()
         if (now > Long.MAX_VALUE - nanos) {
             hasAttemptDeadline = false
@@ -683,8 +731,8 @@ public class Call internal constructor(
         if (remNanos <= 0L) {
             throw deadlineException()
         }
-        val targetNanos = toNanosOrNull(duration)
-        if (targetNanos != null && targetNanos <= remNanos) {
+        val targetNanos = toNanosOrMinValue(duration)
+        if (targetNanos != Long.MIN_VALUE && targetNanos <= remNanos) {
             sleepClockInterruptibly(duration)
             throwIfAborted()
         } else {
@@ -855,12 +903,17 @@ public class Call internal constructor(
         internal const val FLAG_CANCELLED: Int = 1
         internal const val FLAG_CALL_DEADLINE: Int = 2
         internal const val FLAG_DONE: Int = 4
+        internal const val FLAG_HAS_CALL_DEADLINE: Int = 8
+        internal const val FLAG_SIDE_CALL: Int = 16
+        internal const val FLAG_CAPTURED_CONTEXT: Int = 32
         internal const val ABORT_MASK: Int = FLAG_CANCELLED or FLAG_CALL_DEADLINE
 
         internal const val PHASE_QUEUED: Int = 0
         internal const val PHASE_HANDLER: Int = 1
         internal const val PHASE_TRANSPORT: Int = 2
         internal const val PHASE_WAIT: Int = 3
+
+        private const val UNSET_START_NANOS: Long = Long.MIN_VALUE
 
         private val CALL_ID_SEQ: AtomicLong = AtomicLong(0L)
         private val MAX_SLEEP_SLICE: Duration = Duration.ofDays(365)
@@ -886,11 +939,11 @@ public class Call internal constructor(
 
         internal fun nextId(): Long = CALL_ID_SEQ.incrementAndGet()
 
-        internal fun toNanosOrNull(duration: Duration): Long? =
+        internal fun toNanosOrMinValue(duration: Duration): Long =
             try {
                 duration.toNanos()
             } catch (_: ArithmeticException) {
-                null
+                Long.MIN_VALUE
             }
 
         private fun runHookSafely(hook: Runnable) {
@@ -906,6 +959,43 @@ public class Call internal constructor(
         }
     }
 }
+
+private class PlanWithTrustRoot(
+    val plan: CallPlan,
+    val trustRoot: URL,
+)
+
+private class ClockWithTrustRoot(
+    val clock: Clock,
+    val trustRoot: URL,
+)
+
+private fun resolvePlan(clockOrPlan: Any): CallPlan? =
+    when (clockOrPlan) {
+        is CallPlan -> clockOrPlan
+        is PlanWithTrustRoot -> clockOrPlan.plan
+        else -> null
+    }
+
+private fun resolveClock(clockOrPlan: Any): Clock =
+    when (clockOrPlan) {
+        is CallPlan -> clockOrPlan.clock
+        is PlanWithTrustRoot -> clockOrPlan.plan.clock
+        is ClockWithTrustRoot -> clockOrPlan.clock
+        else -> clockOrPlan as Clock
+    }
+
+private fun resolveTrustRoot(
+    clockOrPlan: Any,
+    parent: Call?,
+    options: RequestOptions,
+    initialRequest: Request?,
+): URL? =
+    when (clockOrPlan) {
+        is PlanWithTrustRoot -> clockOrPlan.trustRoot
+        is ClockWithTrustRoot -> clockOrPlan.trustRoot
+        else -> parent?.trustRoot ?: options.trustAnchor ?: initialRequest?.url
+    }
 
 private object CallAbortLogger {
     private val logger: ClientLogger = ClientLogger(Call::class.java)

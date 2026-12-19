@@ -39,10 +39,7 @@ internal class SyncDriver(
     internal var pendingTask: Runnable? = null
 
     @Volatile
-    private var completed: Boolean = false
-
-    private var resultValue: Response? = null
-    private var resultError: Throwable? = null
+    private var terminalResult: Any? = null
 
     override val context: CoroutineContext
         get() = this
@@ -58,11 +55,7 @@ internal class SyncDriver(
     }
 
     override fun resumeWith(result: Result<Response>) {
-        result.fold(
-            onSuccess = { response -> resultValue = response },
-            onFailure = { error -> resultError = error },
-        )
-        completed = true
+        terminalResult = result.fold(onSuccess = { it }, onFailure = { it })
         LockSupport.unpark(ownerThread)
     }
 
@@ -100,15 +93,15 @@ internal class SyncDriver(
             return outcome as Response
         }
         parkLoop()
-        val error = resultError
-        if (error != null) {
-            throw error
+        val res = terminalResult
+        if (res is Throwable) {
+            throw res
         }
-        return resultValue!!
+        return res as Response
     }
 
     private fun parkLoop() {
-        while (!completed) {
+        while (terminalResult == null) {
             val task = PENDING_UPDATER.getAndSet(this, null)
             if (task != null) {
                 if (task is ResumptionTask) {
@@ -121,7 +114,7 @@ internal class SyncDriver(
                         scope.close()
                     }
                 }
-            } else if (!completed) {
+            } else if (terminalResult == null) {
                 parkOrYieldOnce()
             }
         }
