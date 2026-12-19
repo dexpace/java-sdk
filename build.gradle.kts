@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import java.net.URI
@@ -139,6 +140,7 @@ allprojects {
         tasks.withType<KotlinCompile>().configureEach {
             compilerOptions {
                 jvmTarget.set(JvmTarget.JVM_1_8)
+                jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)
                 allWarningsAsErrors.set(true)
             }
         }

@@ -148,7 +148,6 @@ public final class org/dexpace/sdk/core/auth/AuthorizationHeader {
 public final class org/dexpace/sdk/core/auth/BasicChallengeHandler : org/dexpace/sdk/core/auth/ChallengeHandler {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
 	public fun canHandle (Ljava/util/List;)Z
-	public fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
 	public fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;Z)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
 }
 
@@ -175,12 +174,6 @@ public abstract interface class org/dexpace/sdk/core/auth/BearerTokenProvider {
 	public fun fetchAsync (Ljava/util/List;Ljava/util/Map;)Ljava/util/concurrent/CompletableFuture;
 }
 
-public final class org/dexpace/sdk/core/auth/BearerTokenProvider$DefaultImpls {
-	public static fun fetch (Lorg/dexpace/sdk/core/auth/BearerTokenProvider;Ljava/util/List;)Lorg/dexpace/sdk/core/auth/BearerToken;
-	public static fun fetchAsync (Lorg/dexpace/sdk/core/auth/BearerTokenProvider;Ljava/util/List;)Ljava/util/concurrent/CompletableFuture;
-	public static fun fetchAsync (Lorg/dexpace/sdk/core/auth/BearerTokenProvider;Ljava/util/List;Ljava/util/Map;)Ljava/util/concurrent/CompletableFuture;
-}
-
 public abstract interface class org/dexpace/sdk/core/auth/ChallengeHandler {
 	public static final field Companion Lorg/dexpace/sdk/core/auth/ChallengeHandler$Companion;
 	public abstract fun canHandle (Ljava/util/List;)Z
@@ -192,11 +185,6 @@ public abstract interface class org/dexpace/sdk/core/auth/ChallengeHandler {
 
 public final class org/dexpace/sdk/core/auth/ChallengeHandler$Companion {
 	public final fun of ([Lorg/dexpace/sdk/core/auth/ChallengeHandler;)Lorg/dexpace/sdk/core/auth/ChallengeHandler;
-}
-
-public final class org/dexpace/sdk/core/auth/ChallengeHandler$DefaultImpls {
-	public static fun handleChallenges (Lorg/dexpace/sdk/core/auth/ChallengeHandler;Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
-	public static synthetic fun handleChallenges$default (Lorg/dexpace/sdk/core/auth/ChallengeHandler;Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;ZILjava/lang/Object;)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
 }
 
 public abstract interface class org/dexpace/sdk/core/auth/Credential {
@@ -227,7 +215,6 @@ public final class org/dexpace/sdk/core/auth/DigestChallengeHandler : org/dexpac
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun canHandle (Ljava/util/List;)Z
-	public fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
 	public fun handleChallenges (Lorg/dexpace/sdk/core/http/request/Method;Ljava/net/URI;Ljava/util/List;Z)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
 }
 
@@ -258,11 +245,6 @@ public abstract interface class org/dexpace/sdk/core/client/AsyncHttpClient : ja
 	public fun executeAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Ljava/util/concurrent/CompletableFuture;
 }
 
-public final class org/dexpace/sdk/core/client/AsyncHttpClient$DefaultImpls {
-	public static fun close (Lorg/dexpace/sdk/core/client/AsyncHttpClient;)V
-	public static fun executeAsync (Lorg/dexpace/sdk/core/client/AsyncHttpClient;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Ljava/util/concurrent/CompletableFuture;
-}
-
 public final class org/dexpace/sdk/core/client/AsyncHttpClients {
 	public static final fun asAsync (Lorg/dexpace/sdk/core/client/HttpClient;Ljava/util/concurrent/Executor;)Lorg/dexpace/sdk/core/client/AsyncHttpClient;
 	public static final fun asBlocking (Lorg/dexpace/sdk/core/client/AsyncHttpClient;)Lorg/dexpace/sdk/core/client/HttpClient;
@@ -272,11 +254,6 @@ public abstract interface class org/dexpace/sdk/core/client/HttpClient : java/la
 	public fun close ()V
 	public abstract fun execute (Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/http/response/Response;
 	public fun execute (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lorg/dexpace/sdk/core/http/response/Response;
-}
-
-public final class org/dexpace/sdk/core/client/HttpClient$DefaultImpls {
-	public static fun close (Lorg/dexpace/sdk/core/client/HttpClient;)V
-	public static fun execute (Lorg/dexpace/sdk/core/client/HttpClient;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lorg/dexpace/sdk/core/http/response/Response;
 }
 
 public final class org/dexpace/sdk/core/config/Configuration {
@@ -654,10 +631,6 @@ public abstract interface class org/dexpace/sdk/core/http/context/CallContext : 
 	public abstract fun getInstrumentationContext ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
 }
 
-public final class org/dexpace/sdk/core/http/context/CallContext$DefaultImpls {
-	public static fun close (Lorg/dexpace/sdk/core/http/context/CallContext;)V
-}
-
 public final class org/dexpace/sdk/core/http/context/ContextStore {
 	public static final field INSTANCE Lorg/dexpace/sdk/core/http/context/ContextStore;
 	public final fun get (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/context/CallContext;
@@ -671,7 +644,6 @@ public final class org/dexpace/sdk/core/http/context/DispatchContext : org/dexpa
 	public static final field Companion Lorg/dexpace/sdk/core/http/context/DispatchContext$Companion;
 	public fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Ljava/lang/String;)V
 	public synthetic fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun close ()V
 	public final fun component1 ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun copy (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/context/DispatchContext;
@@ -693,7 +665,6 @@ public final class org/dexpace/sdk/core/http/context/DispatchContext$Companion {
 public final class org/dexpace/sdk/core/http/context/ExchangeContext : org/dexpace/sdk/core/http/context/CallContext {
 	public fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Ljava/lang/String;Ljava/lang/String;)V
 	public synthetic fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun close ()V
 	public final fun component1 ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
 	public final fun component2 ()Lorg/dexpace/sdk/core/http/request/Request;
 	public final fun component3 ()Lorg/dexpace/sdk/core/http/response/Response;
@@ -714,7 +685,6 @@ public final class org/dexpace/sdk/core/http/context/ExchangeContext : org/dexpa
 public final class org/dexpace/sdk/core/http/context/RequestContext : org/dexpace/sdk/core/http/context/CallContext {
 	public fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Ljava/lang/String;Ljava/lang/String;)V
 	public synthetic fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun close ()V
 	public final fun component1 ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
 	public final fun component2 ()Lorg/dexpace/sdk/core/http/request/Request;
 	public final fun component3 ()Ljava/lang/String;
@@ -1913,12 +1883,6 @@ public abstract interface class org/dexpace/sdk/core/http/sse/ServerSentEventLis
 	public fun onRetry (Ljava/time/Duration;)V
 }
 
-public final class org/dexpace/sdk/core/http/sse/ServerSentEventListener$DefaultImpls {
-	public static fun onClose (Lorg/dexpace/sdk/core/http/sse/ServerSentEventListener;)V
-	public static fun onError (Lorg/dexpace/sdk/core/http/sse/ServerSentEventListener;Ljava/lang/Throwable;)V
-	public static fun onRetry (Lorg/dexpace/sdk/core/http/sse/ServerSentEventListener;Ljava/time/Duration;)V
-}
-
 public final class org/dexpace/sdk/core/http/sse/ServerSentEventReader {
 	public fun <init> (Lorg/dexpace/sdk/core/io/BufferedSource;)V
 	public final fun next ()Lorg/dexpace/sdk/core/http/sse/ServerSentEvent;
@@ -2030,20 +1994,6 @@ public abstract interface class org/dexpace/sdk/core/instrumentation/HttpTracer 
 	public fun responseReceived (Ljava/lang/Long;)V
 }
 
-public final class org/dexpace/sdk/core/instrumentation/HttpTracer$DefaultImpls {
-	public static fun attemptFailed (Lorg/dexpace/sdk/core/instrumentation/HttpTracer;Ljava/lang/Throwable;Ljava/lang/Long;)V
-	public static fun attemptRetriesExhausted (Lorg/dexpace/sdk/core/instrumentation/HttpTracer;Ljava/lang/Throwable;)V
-	public static fun attemptStarted (Lorg/dexpace/sdk/core/instrumentation/HttpTracer;I)V
-	public static fun connectionAcquired (Lorg/dexpace/sdk/core/instrumentation/HttpTracer;Ljava/lang/String;I)V
-	public static fun operationFailed (Lorg/dexpace/sdk/core/instrumentation/HttpTracer;Ljava/lang/Throwable;)V
-	public static fun operationStarted (Lorg/dexpace/sdk/core/instrumentation/HttpTracer;Ljava/lang/String;)V
-	public static fun operationSucceeded (Lorg/dexpace/sdk/core/instrumentation/HttpTracer;)V
-	public static fun requestSent (Lorg/dexpace/sdk/core/instrumentation/HttpTracer;Ljava/lang/Long;)V
-	public static fun requestUrlResolved (Lorg/dexpace/sdk/core/instrumentation/HttpTracer;Ljava/lang/String;)V
-	public static fun responseHeadersReceived (Lorg/dexpace/sdk/core/instrumentation/HttpTracer;ILorg/dexpace/sdk/core/http/common/Headers;)V
-	public static fun responseReceived (Lorg/dexpace/sdk/core/instrumentation/HttpTracer;Ljava/lang/Long;)V
-}
-
 public abstract interface class org/dexpace/sdk/core/instrumentation/HttpTracerFactory {
 	public abstract fun newTracer (Ljava/lang/String;Ljava/util/Map;)Lorg/dexpace/sdk/core/instrumentation/HttpTracer;
 }
@@ -2058,10 +2008,6 @@ public abstract interface class org/dexpace/sdk/core/instrumentation/Instrumenta
 	public abstract fun getTraceState-0Ay6N4s ()Ljava/lang/String;
 	public abstract fun isRemote ()Z
 	public abstract fun isValid ()Z
-}
-
-public final class org/dexpace/sdk/core/instrumentation/InstrumentationContext$DefaultImpls {
-	public static fun getHttpTracerFactory (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;)Lorg/dexpace/sdk/core/instrumentation/HttpTracerFactory;
 }
 
 public final class org/dexpace/sdk/core/instrumentation/LogLevel : java/lang/Enum {
@@ -2109,17 +2055,6 @@ public final class org/dexpace/sdk/core/instrumentation/MdcSnapshot$Companion {
 
 public final class org/dexpace/sdk/core/instrumentation/NoopHttpTracer : org/dexpace/sdk/core/instrumentation/HttpTracer {
 	public static final field INSTANCE Lorg/dexpace/sdk/core/instrumentation/NoopHttpTracer;
-	public fun attemptFailed (Ljava/lang/Throwable;Ljava/lang/Long;)V
-	public fun attemptRetriesExhausted (Ljava/lang/Throwable;)V
-	public fun attemptStarted (I)V
-	public fun connectionAcquired (Ljava/lang/String;I)V
-	public fun operationFailed (Ljava/lang/Throwable;)V
-	public fun operationStarted (Ljava/lang/String;)V
-	public fun operationSucceeded ()V
-	public fun requestSent (Ljava/lang/Long;)V
-	public fun requestUrlResolved (Ljava/lang/String;)V
-	public fun responseHeadersReceived (ILorg/dexpace/sdk/core/http/common/Headers;)V
-	public fun responseReceived (Ljava/lang/Long;)V
 }
 
 public final class org/dexpace/sdk/core/instrumentation/NoopHttpTracerFactory : org/dexpace/sdk/core/instrumentation/HttpTracerFactory {
@@ -2276,10 +2211,6 @@ public final class org/dexpace/sdk/core/instrumentation/Tracer$Companion {
 	public final fun startSpan (Lorg/dexpace/sdk/core/instrumentation/Tracer;Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/Span;
 }
 
-public final class org/dexpace/sdk/core/instrumentation/Tracer$DefaultImpls {
-	public static synthetic fun startSpan$default (Lorg/dexpace/sdk/core/instrumentation/Tracer;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lorg/dexpace/sdk/core/instrumentation/Span;
-}
-
 public abstract interface class org/dexpace/sdk/core/instrumentation/TracingScope : java/lang/AutoCloseable {
 	public abstract fun close ()V
 }
@@ -2306,10 +2237,6 @@ public final class org/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram$
 	public final fun record (Lorg/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram;D)V
 }
 
-public final class org/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram$DefaultImpls {
-	public static synthetic fun record$default (Lorg/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram;DLjava/util/Map;ILjava/lang/Object;)V
-}
-
 public abstract interface class org/dexpace/sdk/core/instrumentation/metrics/LongCounter {
 	public static final field Companion Lorg/dexpace/sdk/core/instrumentation/metrics/LongCounter$Companion;
 	public abstract fun add (JLjava/util/Map;)V
@@ -2319,10 +2246,6 @@ public abstract interface class org/dexpace/sdk/core/instrumentation/metrics/Lon
 
 public final class org/dexpace/sdk/core/instrumentation/metrics/LongCounter$Companion {
 	public final fun add (Lorg/dexpace/sdk/core/instrumentation/metrics/LongCounter;J)V
-}
-
-public final class org/dexpace/sdk/core/instrumentation/metrics/LongCounter$DefaultImpls {
-	public static synthetic fun add$default (Lorg/dexpace/sdk/core/instrumentation/metrics/LongCounter;JLjava/util/Map;ILjava/lang/Object;)V
 }
 
 public abstract interface class org/dexpace/sdk/core/instrumentation/metrics/Meter {
@@ -2349,11 +2272,6 @@ public abstract interface class org/dexpace/sdk/core/io/Buffer : org/dexpace/sdk
 
 public final class org/dexpace/sdk/core/io/Buffer$Companion {
 	public static final field MAX_BYTE_ARRAY_SIZE I
-}
-
-public final class org/dexpace/sdk/core/io/Buffer$DefaultImpls {
-	public static synthetic fun copyTo$default (Lorg/dexpace/sdk/core/io/Buffer;Lorg/dexpace/sdk/core/io/Buffer;JJILjava/lang/Object;)Lorg/dexpace/sdk/core/io/Buffer;
-	public static fun getBuffer (Lorg/dexpace/sdk/core/io/Buffer;)Lorg/dexpace/sdk/core/io/Buffer;
 }
 
 public abstract interface class org/dexpace/sdk/core/io/BufferedSink : org/dexpace/sdk/core/io/Sink {
@@ -2400,10 +2318,6 @@ public abstract interface class org/dexpace/sdk/core/io/IoProvider {
 	public abstract fun source ([B)Lorg/dexpace/sdk/core/io/BufferedSource;
 }
 
-public final class org/dexpace/sdk/core/io/IoProvider$DefaultImpls {
-	public static fun getUnderlying (Lorg/dexpace/sdk/core/io/IoProvider;)Lorg/dexpace/sdk/core/io/IoProvider;
-}
-
 public abstract interface class org/dexpace/sdk/core/io/Sink : java/io/Closeable {
 	public abstract fun flush ()V
 	public abstract fun write (Lorg/dexpace/sdk/core/io/Buffer;J)V
@@ -2423,16 +2337,6 @@ public abstract interface class org/dexpace/sdk/core/operation/OperationParams {
 	public fun queryParams ()Lorg/dexpace/sdk/core/http/common/QueryParams;
 	public fun toRequest (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/Request;
 	public fun toRequestContext (Ljava/lang/String;Lorg/dexpace/sdk/core/http/context/DispatchContext;)Lorg/dexpace/sdk/core/http/context/RequestContext;
-}
-
-public final class org/dexpace/sdk/core/operation/OperationParams$DefaultImpls {
-	public static fun body (Lorg/dexpace/sdk/core/operation/OperationParams;)Lorg/dexpace/sdk/core/http/request/RequestBody;
-	public static fun getOperationName (Lorg/dexpace/sdk/core/operation/OperationParams;)Ljava/lang/String;
-	public static fun headers (Lorg/dexpace/sdk/core/operation/OperationParams;)Lorg/dexpace/sdk/core/http/common/Headers;
-	public static fun pathParams (Lorg/dexpace/sdk/core/operation/OperationParams;)Ljava/util/Map;
-	public static fun queryParams (Lorg/dexpace/sdk/core/operation/OperationParams;)Lorg/dexpace/sdk/core/http/common/QueryParams;
-	public static fun toRequest (Lorg/dexpace/sdk/core/operation/OperationParams;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/Request;
-	public static fun toRequestContext (Lorg/dexpace/sdk/core/operation/OperationParams;Ljava/lang/String;Lorg/dexpace/sdk/core/http/context/DispatchContext;)Lorg/dexpace/sdk/core/http/context/RequestContext;
 }
 
 public final class org/dexpace/sdk/core/pagination/AsyncPaginator {
@@ -2820,12 +2724,6 @@ public abstract interface class org/dexpace/sdk/core/serde/Deserializer {
 	public fun deserialize ([BLorg/dexpace/sdk/core/serde/TypeRef;)Ljava/lang/Object;
 }
 
-public final class org/dexpace/sdk/core/serde/Deserializer$DefaultImpls {
-	public static fun deserialize (Lorg/dexpace/sdk/core/serde/Deserializer;Ljava/io/InputStream;Lorg/dexpace/sdk/core/serde/TypeRef;)Ljava/lang/Object;
-	public static fun deserialize (Lorg/dexpace/sdk/core/serde/Deserializer;Ljava/lang/String;Lorg/dexpace/sdk/core/serde/TypeRef;)Ljava/lang/Object;
-	public static fun deserialize (Lorg/dexpace/sdk/core/serde/Deserializer;[BLorg/dexpace/sdk/core/serde/TypeRef;)Ljava/lang/Object;
-}
-
 public abstract class org/dexpace/sdk/core/serde/JsonField {
 	public static final field Companion Lorg/dexpace/sdk/core/serde/JsonField$Companion;
 	public final fun fold (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
@@ -3021,10 +2919,6 @@ public abstract interface class org/dexpace/sdk/core/serde/Serializer {
 	public abstract fun serialize (Ljava/lang/Object;[BI)I
 	public static synthetic fun serialize$default (Lorg/dexpace/sdk/core/serde/Serializer;Ljava/lang/Object;[BIILjava/lang/Object;)I
 	public abstract fun serializeToByteArray (Ljava/lang/Object;)[B
-}
-
-public final class org/dexpace/sdk/core/serde/Serializer$DefaultImpls {
-	public static synthetic fun serialize$default (Lorg/dexpace/sdk/core/serde/Serializer;Ljava/lang/Object;[BIILjava/lang/Object;)I
 }
 
 public abstract class org/dexpace/sdk/core/serde/Tristate {
