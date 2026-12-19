@@ -31,6 +31,9 @@ public object AllocationHistogramRunner {
     @Volatile
     private var sink: Any? = null
 
+    /**
+     * Runs the named benchmark scenario under Epsilon GC and prints per-class allocation deltas.
+     */
     @JvmStatic
     public fun main(args: Array<String>) {
         val scenario =
@@ -59,7 +62,9 @@ public object AllocationHistogramRunner {
             after.entries.mapNotNull { (className, afterCounts) ->
                 // Exclude HotSpot's internal TLAB-padding filler arrays emitted when Epsilon GC
                 // retires TLAB tails; they are JVM allocator padding, not application allocations.
-                if (className.contains("jdk.internal.vm.Filler")) return@mapNotNull null
+                if (className.contains("jdk.internal.vm.Filler")) {
+                    return@mapNotNull null
+                }
                 val beforeCounts = before[className]
                 val deltaInstances = afterCounts.first - (beforeCounts?.first ?: 0L)
                 val deltaBytes = afterCounts.second - (beforeCounts?.second ?: 0L)

@@ -59,6 +59,9 @@ public open class PipelineAllocationBenchmark {
     private lateinit var oneHookPipeline: HttpPipeline
     private lateinit var asyncPipeline: AsyncHttpPipeline
 
+    /**
+     * Initializes the shared zero-allocation request, response, transport, and pipeline instances.
+     */
     @Setup(Level.Trial)
     public open fun setUp() {
         request =
@@ -119,30 +122,39 @@ public open class PipelineAllocationBenchmark {
         asyncPipeline = HttpPipeline.of(transport).toAsync(directExecutor)
     }
 
+    /** Executes directly against the zero-allocation transport with no pipeline. */
     @Benchmark
     public open fun bare(): Response = transport.execute(request)
 
+    /** Executes through a pipeline with no steps installed. */
     @Benchmark
     public open fun empty(): Response = emptyPipeline.execute(request)
 
+    /** Executes through a pipeline with default redirect and retry steps. */
     @Benchmark
     public open fun redirectRetry(): Response = redirectRetryPipeline.execute(request)
 
+    /** Executes through the SDK's standard pipeline. */
     @Benchmark
     public open fun standard(): Response = standardPipeline.execute(request)
 
+    /** Executes through redirect, retry, and API-key authentication steps. */
     @Benchmark
     public open fun apiKey(): Response = apiKeyPipeline.execute(request)
 
+    /** Executes through redirect, retry, and headers-level HTTP logging. */
     @Benchmark
     public open fun logHeaders(): Response = logHeadersPipeline.execute(request)
 
+    /** Executes through a pipeline with a single pass-through step. */
     @Benchmark
     public open fun oneHook(): Response = oneHookPipeline.execute(request)
 
+    /** Executes through an empty pipeline with a per-call timeout option. */
     @Benchmark
     public open fun timeout(): Response = emptyPipeline.execute(request, timeoutOptions)
 
+    /** Executes asynchronously through an empty pipeline on a direct executor. */
     @Benchmark
     public open fun async(): Response = asyncPipeline.sendAsync(request).join()
 
