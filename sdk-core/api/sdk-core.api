@@ -128,10 +128,6 @@ public final class org/dexpace/sdk/core/auth/AuthScheme : java/lang/Enum {
 
 public final class org/dexpace/sdk/core/auth/AuthenticateChallenge {
 	public fun <init> (Ljava/lang/String;Ljava/util/Map;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/util/Map;
-	public final fun copy (Ljava/lang/String;Ljava/util/Map;)Lorg/dexpace/sdk/core/auth/AuthenticateChallenge;
-	public static synthetic fun copy$default (Lorg/dexpace/sdk/core/auth/AuthenticateChallenge;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lorg/dexpace/sdk/core/auth/AuthenticateChallenge;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getParameters ()Ljava/util/Map;
 	public final fun getScheme ()Ljava/lang/String;
@@ -141,10 +137,6 @@ public final class org/dexpace/sdk/core/auth/AuthenticateChallenge {
 
 public final class org/dexpace/sdk/core/auth/AuthorizationHeader {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
-	public static synthetic fun copy$default (Lorg/dexpace/sdk/core/auth/AuthorizationHeader;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lorg/dexpace/sdk/core/auth/AuthorizationHeader;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getName ()Ljava/lang/String;
 	public final fun getValue ()Ljava/lang/String;
@@ -160,10 +152,6 @@ public final class org/dexpace/sdk/core/auth/BasicChallengeHandler : org/dexpace
 
 public final class org/dexpace/sdk/core/auth/BearerToken : org/dexpace/sdk/core/auth/Credential {
 	public fun <init> (Ljava/lang/String;Ljava/time/Instant;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/time/Instant;
-	public final fun copy (Ljava/lang/String;Ljava/time/Instant;)Lorg/dexpace/sdk/core/auth/BearerToken;
-	public static synthetic fun copy$default (Lorg/dexpace/sdk/core/auth/BearerToken;Ljava/lang/String;Ljava/time/Instant;ILjava/lang/Object;)Lorg/dexpace/sdk/core/auth/BearerToken;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getExpiresAt ()Ljava/time/Instant;
 	public final fun getToken ()Ljava/lang/String;
@@ -2422,10 +2410,6 @@ public final class org/dexpace/sdk/core/pagination/CursorPaginationStrategy : or
 
 public final class org/dexpace/sdk/core/pagination/CursorResult {
 	public fun <init> (Ljava/util/List;Ljava/lang/String;)V
-	public final fun component1 ()Ljava/util/List;
-	public final fun component2 ()Ljava/lang/String;
-	public final fun copy (Ljava/util/List;Ljava/lang/String;)Lorg/dexpace/sdk/core/pagination/CursorResult;
-	public static synthetic fun copy$default (Lorg/dexpace/sdk/core/pagination/CursorResult;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lorg/dexpace/sdk/core/pagination/CursorResult;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getItems ()Ljava/util/List;
 	public final fun getNextCursor ()Ljava/lang/String;

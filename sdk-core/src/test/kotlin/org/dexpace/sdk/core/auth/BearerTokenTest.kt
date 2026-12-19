@@ -18,18 +18,22 @@ import kotlin.test.assertTrue
 
 class BearerTokenTest {
     @Test
-    fun `data class round-trips token and expiresAt for equality`() {
+    fun `equality and hashCode compare token and expiresAt`() {
         val expiry = Instant.parse("2030-01-01T00:00:00Z")
         val a = BearerToken("tk", expiry)
         val b = BearerToken("tk", expiry)
+        assertEquals(a, a)
         assertEquals(a, b)
         assertEquals(a.hashCode(), b.hashCode())
+        assertFalse(a.equals("not-a-token"))
     }
 
     @Test
-    fun `data class inequality on token mismatch`() {
+    fun `inequality on token or expiresAt mismatch`() {
         val expiry = Instant.parse("2030-01-01T00:00:00Z")
         assertNotEquals(BearerToken("a", expiry), BearerToken("b", expiry))
+        assertNotEquals(BearerToken("a", expiry), BearerToken("a", expiry.plusSeconds(1)))
+        assertNotEquals(BearerToken("a", expiry), BearerToken("a", null))
     }
 
     @Test
