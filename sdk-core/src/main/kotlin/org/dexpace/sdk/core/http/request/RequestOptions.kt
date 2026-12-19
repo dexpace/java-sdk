@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.request
 
 import org.dexpace.sdk.core.auth.SecurityRequirement
+import org.dexpace.sdk.core.config.Configuration
 import java.net.URL
 import java.time.Duration
 import java.util.Collections
@@ -258,6 +259,61 @@ public class RequestOptions private constructor(
             apply {
                 this.trustAnchor = anchor
             }
+
+        /**
+         * Reads a whole-call timeout from [source] under [key] and sets [timeout] when the value
+         * parses as a positive duration that fits `Duration.toNanos()`. Unset or unusable values
+         * leave [timeout] unchanged and never throw.
+         */
+        public fun timeoutFrom(
+            source: Configuration,
+            key: String,
+        ): Builder =
+            apply {
+                parsePositiveNanosDuration(source.get(key))?.let { this.timeout = it }
+            }
+
+        /**
+         * Reads a per-attempt timeout from [source] under [key] and sets [attemptTimeout] when the
+         * value parses as a positive duration that fits `Duration.toNanos()`. Unset or unusable
+         * values leave [attemptTimeout] unchanged and never throw.
+         */
+        public fun attemptTimeoutFrom(
+            source: Configuration,
+            key: String,
+        ): Builder =
+            apply {
+                parsePositiveNanosDuration(source.get(key))?.let { this.attemptTimeout = it }
+            }
+
+        /**
+         * Reads a retry count from [source] under [key] and sets [maxRetries] when the value
+         * parses as a non-negative `Int`. Unset or unusable values leave [maxRetries] unchanged
+         * and never throw.
+         */
+        public fun maxRetriesFrom(
+            source: Configuration,
+            key: String,
+        ): Builder =
+            apply {
+                val parsed = source.get(key)?.toIntOrNull()
+                if (parsed != null && parsed >= 0) {
+                    this.maxRetries = parsed
+                }
+            }
+
+        private fun parsePositiveNanosDuration(raw: String?): Duration? {
+            val parsed = raw?.let { Configuration.parseDuration(it) } ?: return null
+            if (parsed.isZero || parsed.isNegative) {
+                return null
+            }
+            return try {
+                parsed.toNanos()
+                parsed
+            } catch (_: ArithmeticException) {
+                null
+            }
+        }
 
         /** Builds an immutable [RequestOptions] with defensive copies of attributes and tags. */
         override fun build(): RequestOptions {

@@ -1522,14 +1522,17 @@ public final class org/dexpace/sdk/core/http/request/RequestOptions$Builder : or
 	public fun <init> ()V
 	public fun <init> (Lorg/dexpace/sdk/core/http/request/RequestOptions;)V
 	public final fun attemptTimeout (Ljava/time/Duration;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
+	public final fun attemptTimeoutFrom (Lorg/dexpace/sdk/core/config/Configuration;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 	public final fun attribute (Lorg/dexpace/sdk/core/http/request/AttributeKey;Ljava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 	public synthetic fun build ()Ljava/lang/Object;
 	public fun build ()Lorg/dexpace/sdk/core/http/request/RequestOptions;
 	public final fun maxRetries (Ljava/lang/Integer;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
+	public final fun maxRetriesFrom (Lorg/dexpace/sdk/core/config/Configuration;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 	public final fun operationName (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 	public final fun security (Lorg/dexpace/sdk/core/auth/SecurityRequirement;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 	public final fun tag (Ljava/lang/String;Ljava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 	public final fun timeout (Ljava/time/Duration;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
+	public final fun timeoutFrom (Lorg/dexpace/sdk/core/config/Configuration;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 }
 
 public final class org/dexpace/sdk/core/http/request/RequestOptions$Companion {
