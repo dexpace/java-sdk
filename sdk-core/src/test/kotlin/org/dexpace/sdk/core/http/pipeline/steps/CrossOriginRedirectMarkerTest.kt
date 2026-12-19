@@ -212,15 +212,23 @@ class CrossOriginRedirectMarkerTest {
 
     @Test
     fun `a differing authority outside RFC 3986's characters or with a signed port is cross-origin`() {
-        val target = URL("https://api.example/b")
-        // java.net.URL accepts a '|' in the userinfo on every JDK measured (8u514, 11.0.33, 21.0.13).
-        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(URL("https://u|x@api.example/a"), target))
+        val plain = URL("https://api.example/b")
+        // java.net.URL accepts a '|' in the userinfo on every JDK measured (8u514, 11.0.33, 21.0.13),
+        // and reads port 443 from ':+443', as OkHttp does, though the port is not RFC 3986's. Each
+        // is judged as the seed and as the server-chosen target, as both authorities must be plain.
+        for (other in listOf(URL("https://u|x@api.example/a"), URL("https://api.example:+443/a"))) {
+            assertTrue(CrossOriginRedirectMarker.isCrossOrigin(other, plain), "$other -> $plain")
+            assertTrue(CrossOriginRedirectMarker.isCrossOrigin(plain, other), "$plain -> $other")
+        }
+        val subDelimiter = URL("https://u!x@api.example/a")
         assertFalse(
-            CrossOriginRedirectMarker.isCrossOrigin(URL("https://u!x@api.example/a"), target),
+            CrossOriginRedirectMarker.isCrossOrigin(subDelimiter, plain),
             "a sub-delimiter in the userinfo keeps the authority plain",
         )
-        // java.net.URL reads port 443, as OkHttp does, but the port is not RFC 3986's.
-        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(URL("https://api.example:+443/a"), target))
+        assertFalse(
+            CrossOriginRedirectMarker.isCrossOrigin(plain, subDelimiter),
+            "a sub-delimiter in the userinfo keeps the authority plain",
+        )
     }
 
     @Test
