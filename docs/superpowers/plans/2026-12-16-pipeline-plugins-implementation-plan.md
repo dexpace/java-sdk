@@ -1,6 +1,7 @@
 # Pipeline plugins — implementation plan for the single redesign pull request
 
-**Date:** 2026-12-16 · **Base:** `a204323` · **Status:** draft for maintainer approval · **Implements:**
+**Date:** 2026-12-16 · **Base:** `a204323` · **Status:** confirmed by maintainer 2026-12-17 (every recommended answer
+confirmed; route A for #555–#561; the edits of §1.2 authorised) · **Implements:**
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md` (the *design*; `SD-n` and `§n` below are its),
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-issue-ledger.md` (the *issue ledger*),
 `docs/superpowers/specs/2026-12-16-pipeline-plugins-spec-ledger.md` (the *spec ledger*) and the approved architecture
@@ -22,9 +23,9 @@ Nothing below S1 starts until every row of this table is done, except where a ro
 
 | # | Precondition | Who acts | Unblocks | Done when |
 |---|---|---|---|---|
-| P1 | The maintainer answers every decision the design's header marks **needs maintainer confirmation** (§1.1 below) | maintainer | the part each decision governs; all answers before the pull request is marked ready (SD-92 item 4) | each answer is recorded in the design and the ledgers on `main`, a refused decision rewritten to its alternative before that part is built (large-changes.md#decisions-made-before-the-build); and the one-pull-request scope, which departs from `CLAUDE.md`'s one-logical-change rule (design §1.1, item 2), is recorded by the maintainer on #552, where the pull request body cites it (§2.3) |
-| P2 | Authorisation for the `CLAUDE.md`, `AGENTS.md` and `.claude/skills` edits (§1.2) | maintainer | S1 (SD-91: the build does not start without it), and every commit that edits `CLAUDE.md` or a skill (§2.2) | the maintainer's own message names the edits, or an issue listing them was filed by the maintainer or is named in such a message (§1.2) |
-| P3 | The credential leaks the design records are filed as public issues #555–#561 (SD-94), and their fix route is chosen (§1.3) | maintainer (the fix route: A on `main` first vs B in this pull request); builder (issues #555–#561 and their probes, filed) | P5 (filing #555–#561, done); S1 (fix route and, under route A, fixes on `main`) | #555–#561 are filed as public issues with their probes and written into the design and the issue ledger (done); under route A each fix lands on `main` before S1; the chosen route is recorded in the design and the issue ledger |
+| P1 | The maintainer answers every decision the design's header marks **needs maintainer confirmation** (§1.1 below) | maintainer | the part each decision governs; all answers before the pull request is marked ready (SD-92 item 4) | each answer is recorded in the design and the ledgers on `main`, a refused decision rewritten to its alternative before that part is built (large-changes.md#decisions-made-before-the-build); and the one-pull-request scope, which departs from `CLAUDE.md`'s one-logical-change rule (design §1.1, item 2), is recorded by the maintainer on #552, where the pull request body cites it (§2.3) (done: the design and the ledgers record each answer, given on 2026-12-17, and #552's body the scope) |
+| P2 | Authorisation for the `CLAUDE.md`, `AGENTS.md` and `.claude/skills` edits (§1.2) | maintainer | S1 (SD-91: the build does not start without it), and every commit that edits `CLAUDE.md` or a skill (§2.2) | the maintainer's own message names the edits, or an issue listing them was filed by the maintainer or is named in such a message (§1.2) (done on 2026-12-17: #552's body) |
+| P3 | The credential leaks the design records are filed as public issues #555–#561 (SD-94), and their fix route is chosen (§1.3) | maintainer (the fix route: A on `main` first vs B in this pull request); builder (issues #555–#561 and their probes, filed) | P5 (filing #555–#561, done); S1 (fix route and, under route A, fixes on `main`) | #555–#561 are filed as public issues with their probes and written into the design and the issue ledger (done); under route A each fix lands on `main` before S1; the chosen route is recorded in the design and the issue ledger (done: route A, chosen on 2026-12-17) |
 | P4 | The other issues the design files before S1 are filed as #562–#567 (§1.4) | builder (filed) | S1 (SD-94 searches after them); the KDoc lines that cite them | #562–#567 are filed and written into the design and the issue ledger in place of their descriptions (done) |
 | P5 | The design, both ledgers and this plan reach `main` through the draft pull request #553, which holds them (branch `claude/festive-volta-g6jd3q`), squash-merged under its title `docs: add the pipeline plugins system design and build plan`; SD-96 names the first three, and the plan lands with them, since the decisions §8 lists are recorded nowhere else | builder (body, review, marking it ready by §2.3's route); maintainer merges | S1 | #553's body states two departures: its branch name, assigned when the work began, does not follow `type/short-desc` (`CLAUDE.md`, "Repository rules"); and its pushed subjects over the cap, each named (`git log --format=%s origin/main..origin/claude/festive-volta-g6jd3q \| perl -CS -nle 'print if length > 72'` printed `eaee5f7`'s, 73 characters, and `89ee3e6`'s, 74, at `d32af9c`), the branch never rewritten (`CLAUDE.md`, "Never rewrite a pushed PR branch"); its title measured by `subjects.py` (66 characters with ` (#553)`); `pr-553-evidence/`, the review evidence the branch carries, deleted by a commit before the review's last round, so that round reads the head that merges (#553's Test plan: `git ls-files pr-553-evidence \| wc -l` prints 0 there); its review run until clean (`CLAUDE.md`, "Review a PR as soon as it opens"); the squash body set at merge time, without the over-cap subjects or the evidence folder's commits, which the default would paste (`gh api repos/dexpace/java-sdk --jq .squash_merge_commit_message` → `COMMIT_MESSAGES`); after merge, `git ls-tree -r --name-only origin/main -- docs/superpowers \| grep -c 2026-12-16` prints 4 and `git ls-tree -r --name-only origin/main -- pr-553-evidence` prints nothing; #524's and #552's bodies name the design as their current plan, edited in place (large-changes.md#tracking-issue-state-in-its-body) |
 | P6 | Toolchains, network and tools (§1.5) | builder | every slice; `r8Run` in S2, S8 and the finish | each check of §1.5 passes on the build machine, or, for Google's Maven repository, the fallback its row gives is taken and named in the Test plan |
@@ -37,9 +38,9 @@ fix route (and any route-A fixes on `main`) and P6–P9 finish on the merged `ma
 
 ### 1.1 Maintainer confirmations
 
-The design's header lists twelve decisions. Each blocks only the step named; the builder builds the rest meanwhile, in
-slice order. The answer is needed no later than that step; asking all twelve at once, before S1, is the recommended
-course, since a refusal can change work an earlier slice does for a later one.
+The design's header lists the decisions that needed the maintainer's confirmation, each blocking only the step named
+here. The maintainer confirmed each with its recommended answer on 2026-12-17, as #524's and #552's bodies record, so
+none blocks a step now; the table keeps the step each governed and the alternative a refusal would have built.
 
 | Decision | Blocks (step of §3) | Meanwhile | If refused |
 |---|---|---|---|
@@ -115,7 +116,7 @@ findings are two, M16, M19 and the raw `Location` record are one each), filed wi
 `security`, `sdk-core` where the code is core's, the `severity:` the probe shows), each with its issue-ledger row and
 its line in the ledger §16's block (SD-92).
 
-The fix route for #555–#561 still awaits maintainer confirmation (§1.1):
+The fix route for #555–#561 was confirmed on 2026-12-17 as **route A** (§1.1):
 
 - **Route A (recommended): fix on `main` first**, since the leaks are live and each fix is small at its `a204323` site
   (an ASCII-only host fold in the redirect step's origin comparison; the RFC 3986 authority scan where pages and hops
@@ -1134,8 +1135,8 @@ Corrections made to the design with this plan, each a small edit at the named pl
 - **SD-5's `bare` row.** It read "reference only", while design §10.6's row "The fake transport allocates nothing"
   needs a bound on `bare`; it now reads "≤ 1 B".
 - **The leak channel.** SD-94 and the issue ledger's "Issues the design files before S1" record the seven credential
-  leaks as public issues #555–#561, each with a row and an outcome like any defect; their fix route (route A on `main`
-  first vs route B in this pull request, §1.3) still awaits maintainer confirmation.
+  leaks as public issues #555–#561, each with a row and an outcome like any defect; on 2026-12-17 the maintainer
+  confirmed route A (standalone fixes on `main` before S1, §1.3).
 - **The skills lint and retired ids.** SD-89, §7.3 and Appendix A.1's row 42 said the lint reports a citation of a
   retired `PIPE` id; it reads an Appendix D row as a definition and reports none, so §7.3 now sends every retired id to
   the grep of §5 step 4. The spec ledger's Appendix C count line now counts within Appendix C, since a whole-file

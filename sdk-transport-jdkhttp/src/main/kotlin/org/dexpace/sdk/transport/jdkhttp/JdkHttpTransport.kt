@@ -133,6 +133,11 @@ public class JdkHttpTransport private constructor(
      * JDK client surfaces a thread-interrupt mid-call as a wrapped [InterruptedException]; the
      * adapter unwraps that, re-asserts the thread interrupt status, and rethrows as
      * [InterruptedIOException] so callers see a consistent interrupt surface.
+     *
+     * Throws [IllegalArgumentException], before anything is sent, for a request the JDK client
+     * cannot carry: a `CONNECT` request, or a URL that `java.net.URI` rejects or that has a scheme
+     * other than http or https or no host. The message names such a URL only redacted, and no
+     * native cause is attached.
      */
     @Throws(IOException::class)
     override fun execute(
@@ -182,8 +187,9 @@ public class JdkHttpTransport private constructor(
     /**
      * Asynchronously executes [request]. Returns a [CompletableFuture] that completes with
      * the [Response] on success or completes exceptionally with the transport failure on
-     * error — including a request-adaptation failure, which runs on the calling thread but is
-     * delivered through the future rather than thrown synchronously.
+     * error — including a request-adaptation failure (the [IllegalArgumentException] `execute`
+     * throws), which runs on the calling thread but is delivered through the future rather than
+     * thrown synchronously.
      *
      * Cancelling the returned future cancels the underlying JDK exchange, and a response that
      * arrives in the cancellation race window is closed so its connection is not leaked (see

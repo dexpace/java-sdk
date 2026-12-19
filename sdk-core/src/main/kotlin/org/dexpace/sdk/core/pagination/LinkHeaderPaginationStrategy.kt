@@ -10,6 +10,8 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import java.net.MalformedURLException
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URL
 
 /**
@@ -28,8 +30,12 @@ import java.net.URL
  * Per RFC 8288 a `rel="next"` target may be a relative reference (e.g.
  * `</things?page=2>; rel="next"`). The strategy resolves such targets against the
  * originating page's response URL, so both absolute and relative `next` links paginate
- * correctly. A target that cannot be resolved into a valid URL is treated as end-of-stream
- * rather than aborting iteration.
+ * correctly. A target is followed only when `java.net.URI` parses both it and the URL it
+ * resolves to, so a raw space, `|` or `\` ends the stream; when an absolute target names its own
+ * authority, which `https:/host/p` does not; and when the resolved authority has a non-empty
+ * host, at most one `@`, only RFC 3986 authority characters and a port of digits. Any other
+ * target, or one `java.net.URL` cannot resolve, such as one with an unknown scheme, is treated as
+ * end-of-stream rather than aborting iteration.
  *
  * The parser implements the subset of RFC 5988 that REST APIs actually use:
  *
@@ -60,8 +66,8 @@ public class LinkHeaderPaginationStrategy<T>
             // extractNextUrl already maps to null (no `rel="next"`).
             val nextUrlString: String? =
                 extractNextUrl(response.headers.values(linkHeader).joinToString(separator = ","))
-            // A `rel="next"` target that cannot be parsed into a valid URL ends the stream (null)
-            // rather than aborting iteration with a MalformedURLException from resolveNextUrl.
+            // A `rel="next"` target resolveNextUrl refuses ends the stream (null) rather than
+            // aborting iteration.
             val nextUrl: URL? =
                 if (nextUrlString.isNullOrEmpty()) null else resolveNextUrl(response, nextUrlString)
             val nextRequest: Request? =
@@ -72,7 +78,10 @@ public class LinkHeaderPaginationStrategy<T>
         /**
          * Resolves [nextUrlString] (which may be an absolute or relative reference per
          * RFC 8288) against the originating page's response URL. Returns `null` — signalling
-         * end-of-stream — when the target cannot be resolved into a valid URL.
+         * end-of-stream — when `java.net.URI` refuses the target or the URL it resolves to, when
+         * an absolute target has no authority of its own, when `java.net.URL` cannot resolve it
+         * (such as an unknown scheme), or when the resolved authority fails
+         * [hasValidRfc3986Authority].
          */
         private fun resolveNextUrl(
             response: Response,
@@ -81,21 +90,72 @@ public class LinkHeaderPaginationStrategy<T>
             try {
                 val base = response.request.url
                 val ref = nextUrlString.trim()
-                if (ref.startsWith("?")) {
-                    // RFC 3986 query-only reference: keep the base's FULL path and replace only the
-                    // query. Both URL(base, ref) and URI.resolve follow the older RFC 2396 here and
-                    // drop the base's last path segment (".../repo/?page=2" instead of
-                    // ".../repo/issues?page=2"), pointing the next page at the wrong resource. Splice
-                    // the already-encoded base components directly so nothing is re-encoded.
-                    URL("${base.protocol}://${base.authority}${base.path}$ref")
-                } else {
-                    URL(base, nextUrlString)
-                }
+                val refUri = URI(ref)
+                if (refUri.isAbsolute && refUri.rawAuthority.isNullOrEmpty()) return null
+                val resolved =
+                    if (ref.startsWith("?")) {
+                        // RFC 3986 query-only reference: keep the base's FULL path and replace only the
+                        // query. Both URL(base, ref) and URI.resolve follow the older RFC 2396 here and
+                        // drop the base's last path segment (".../repo/?page=2" instead of
+                        // ".../repo/issues?page=2"), pointing the next page at the wrong resource. Splice
+                        // the already-encoded base components directly so nothing is re-encoded.
+                        URL("${base.protocol}://${base.authority}${base.path}$ref")
+                    } else {
+                        // Full RFC 3986 dot-segment normalization and transport-unaddressable
+                        // host/port checks remain tracked in #565.
+                        URL(base, ref)
+                    }
+                // Validate the resolved URL with java.net.URI and RFC 3986 §3.2's authority
+                // grammar: '\' in userinfo, a second '@', an empty host or a non-ASCII authority
+                // makes java.net.URL read a host other than the one OkHttp connects to. A
+                // percent-encoded host, which OkHttp decodes, is left to #565; a link to another
+                // origin is followed with the initial request's headers, as #268 records.
+                URI(resolved.toExternalForm())
+                if (hasValidRfc3986Authority(resolved)) resolved else null
             } catch (ignored: MalformedURLException) {
                 // Unresolvable next link (e.g. unknown scheme): stop paginating rather than letting
                 // the exception abort iteration.
                 null
+            } catch (ignored: URISyntaxException) {
+                // Invalid RFC 3986 URI syntax (e.g. backslash or whitespace): stop paginating.
+                null
             }
+
+        private fun hasValidRfc3986Authority(url: URL): Boolean {
+            val authority = url.authority
+            if (authority.isNullOrEmpty() || url.host.isNullOrEmpty()) return false
+            var atCount = 0
+            for (ch in authority) {
+                if (ch == '@') {
+                    atCount++
+                    // Parsing clears url.host on a second '@' from JDK 8u121 on, but JDK 8
+                    // updates before it keep an '@' in the host, as URL(protocol, host, port,
+                    // file) does on JDK 8 and 11; OkHttp splits such an authority at its last '@'.
+                    if (atCount > 1) return false
+                } else if (!isRfc3986AuthorityChar(ch)) {
+                    return false
+                }
+            }
+            return hasValidRfc3986Port(authority)
+        }
+
+        /**
+         * Returns whether the port of [authority], which may be absent or empty, is RFC 3986
+         * §3.2.3's `port = *DIGIT`. `java.net.URL` reads a signed port (`:+443` as 443, `:-1` as
+         * no port), which the character scan admits, as `-` and `+` are authority characters,
+         * while OkHttp refuses `-1` and `java.net.URI` finds no host in either.
+         */
+        private fun hasValidRfc3986Port(authority: String): Boolean {
+            // After the userinfo and past an IP literal's ']', the port is what follows a ':'.
+            val afterHost = authority.substringAfter('@').substringAfterLast(']')
+            return afterHost.substringAfter(':', missingDelimiterValue = "").all { it in '0'..'9' }
+        }
+
+        private fun isRfc3986AuthorityChar(ch: Char): Boolean =
+            ch in 'a'..'z' ||
+                ch in 'A'..'Z' ||
+                ch in '0'..'9' ||
+                ch in "-._~%!$&'()*+,;=:[]"
 
         /**
          * Parses an RFC 5988 `Link` header value (possibly the concatenation of multiple
