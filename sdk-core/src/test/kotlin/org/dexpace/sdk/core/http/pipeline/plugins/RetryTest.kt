@@ -1,0 +1,1608 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.http.pipeline.plugins
+
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.common.Headers
+import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
+import org.dexpace.sdk.core.http.pipeline.events.AttemptStarted
+import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
+import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
+import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.events.RetryScheduled
+import org.dexpace.sdk.core.http.request.Method
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestBody
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
+import org.dexpace.sdk.core.http.response.exception.HttpExceptionFactory
+import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.http.response.exception.Retryable
+import org.dexpace.sdk.core.internal.RetryUtils
+import org.dexpace.sdk.core.io.BufferedSink
+import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.testing.CloseCountingResponseBody
+import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.io.OkioIoProvider
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/**
+ * Table-driven tests for the [Retry] plugin, [RetryStage], [RetryBackoff], and
+ * [ServerOverrideRetryPredicate] on both blocking (`send`) and asynchronous (`sendAsync`) drivers
+ * (SD-54, SD-55, RETRY-1..50, CALL-4, CALL-6, XCUT-1, 3, 5..7, 10, BODY-5, HTTP-9).
+ *
+ * Legacy test dispositions (replaces `RetryStepTest`, `DefaultAsyncRetryStepTest`,
+ * `RetryRecoveryTest`, `BackoffCalculatorTest`, `RetrySettingsTest`,
+ * `RetryDefaultsReconciliationTest`, `HttpRetryOptionsBuilderTest`, `RetryPolicySupportTest`):
+ * - Status, exception, `Retryable` capability, body replayability, method idempotency,
+ *   `idempotencyHeader`, per-call `maxRetries`, sequential reuse, `attemptHeader`, `fixedDelay`,
+ *   exponential backoff + jitter, `Retry-After` precedence, `ServerOverrideRetryPredicate`,
+ *   close-before-backoff, close-throws resilience, suppressed trail with skip-self, scheduler
+ *   rejection, cancel-during-backoff, real multi-threaded scheduler, and stack-safe zero-delay
+ *   iteration cases: ported below across both drivers.
+ * - `RetryStepTest` "negative maxRetries is clamped to the default retry count": *changed* by
+ *   SD-54 — `Retry.builder().maxRetries(-1).build()` throws `IllegalArgumentException`.
+ * - `RetryStepTest` / `DefaultAsyncRetryStepTest` "throwing predicate wrapped in
+ *   IllegalStateException" and "throwing delayFromCondition falls back to default delay": *changed*
+ *   by SD-23 — exceptions from `retryIf` and `delay` propagate unchanged after closing any held
+ *   response and attaching the suppressed trail.
+ * - `RetryRecoveryTest` "totalTimeout clamping hint and waiting": *changed* by SD-55 / RETRY-46 —
+ *   Retry gives up without waiting when the chosen delay exceeds `maxWait` or is not shorter than
+ *   the call deadline's remaining time.
+ * - `RetryStepTest` "RuntimeException wrapping IOException is retried" / `RetryRecoveryTest`
+ *   "Retryable RuntimeException is retried": *changed* by SD-23 / XCUT-6 — non-`IOException`
+ *   exceptions propagate unchanged after one attempt.
+ * - `RetryStepTest` "InterruptedIOException from transport is never retried regardless of flag":
+ *   *changed* by SD-55 / RETRY-24 — `InterruptedIOException` on an uninterrrupted, uncancelled
+ *   thread (e.g. OkHttp timeout) is retried; any I/O failure on an interrupted thread is not.
+ */
+class RetryTest {
+    private enum class DriverMode {
+        SYNC,
+        ASYNC_SCHEDULER,
+    }
+
+    private val drivers: List<DriverMode> = listOf(DriverMode.SYNC, DriverMode.ASYNC_SCHEDULER)
+    private val directExecutor = java.util.concurrent.Executor { it.run() }
+
+    @BeforeTest
+    fun installIo() {
+        Io.installProvider(OkioIoProvider)
+    }
+
+    // ---- Helpers ----
+
+    private fun request(
+        method: Method = Method.GET,
+        path: String = "/items",
+        body: RequestBody? = null,
+        headers: Map<HttpHeaderName, String> = emptyMap(),
+    ): Request {
+        val builder = Request.builder().method(method).url(URL("https://api.example$path"))
+        if (body != null) {
+            builder.body(body)
+        }
+        for ((k, v) in headers) {
+            builder.setHeader(k, v)
+        }
+        return builder.build()
+    }
+
+    private fun response(
+        req: Request,
+        status: Status,
+        headers: Map<String, String> = emptyMap(),
+        body: CloseCountingResponseBody = CloseCountingResponseBody.ofText("body"),
+    ): Response {
+        val hb = Headers.builder()
+        for ((k, v) in headers) {
+            hb.set(k, v)
+        }
+        return Response.builder()
+            .request(req)
+            .status(status)
+            .protocol(Protocol.HTTP_1_1)
+            .headers(hb.build())
+            .body(body)
+            .build()
+    }
+
+    private fun replayableBody(content: String = "payload"): RequestBody =
+        RequestBody.create(content.toByteArray(Charsets.UTF_8))
+
+    private fun oneShotBody(content: String = "one-shot"): RequestBody {
+        val consumed = AtomicBoolean(false)
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        return object : RequestBody() {
+            override fun mediaType() = null
+
+            override fun isReplayable(): Boolean = false
+
+            override fun contentLength(): Long = bytes.size.toLong()
+
+            override fun writeTo(sink: BufferedSink) {
+                check(consumed.compareAndSet(false, true)) { "One-shot request body already consumed" }
+                sink.write(bytes)
+            }
+        }
+    }
+
+    private fun runCall(
+        mode: DriverMode,
+        transport: HttpTransport,
+        retry: Retry = Retry.builder().build(),
+        request: Request = request(),
+        options: RequestOptions = RequestOptions.EMPTY,
+        clock: FixedClock = FixedClock(Instant.parse("2026-12-16T00:00:00Z")),
+        scheduler: ManualScheduler = ManualScheduler(clock),
+        configure: HttpPipeline.Builder.() -> Unit = {},
+    ): Response {
+        val builder =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .install(retry)
+        if (mode == DriverMode.ASYNC_SCHEDULER) {
+            builder.executor(directExecutor).scheduler(scheduler)
+        }
+        builder.configure()
+        val pipeline = builder.build()
+        return when (mode) {
+            DriverMode.SYNC -> pipeline.send(request, options)
+            DriverMode.ASYNC_SCHEDULER -> {
+                val future = pipeline.sendAsync(request, options)
+                scheduler.runAll()
+                unwrapFuture(future)
+            }
+        }
+    }
+
+    private fun unwrapFuture(future: CompletableFuture<Response>): Response =
+        try {
+            future.get(5, TimeUnit.SECONDS)
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+
+    // ---- Defaults & Builder validation ----
+
+    @Test
+    fun `default Retry plugin exposes SD-54 defaults and newBuilder copies independently`() {
+        val defaults = Retry.builder().build()
+        assertEquals(Retry.ID, defaults.id)
+        assertEquals("dexpace.retry", defaults.id)
+        assertEquals(2, defaults.maxRetries)
+        assertEquals(Duration.ofMillis(200), defaults.baseDelay)
+        assertEquals(Duration.ofSeconds(8), defaults.maxDelay)
+        assertEquals(Duration.ofSeconds(60), defaults.maxWait)
+        assertNull(defaults.fixedDelay)
+        assertEquals(
+            listOf(HttpHeaderName.RETRY_AFTER, HttpHeaderName.RETRY_AFTER_MS, HttpHeaderName.X_MS_RETRY_AFTER_MS),
+            defaults.retryAfterHeaders,
+        )
+        assertSame(Retry.defaultRetryIf(), defaults.retryIf)
+        assertNull(defaults.delay)
+        assertEquals(HttpHeaderName.IDEMPOTENCY_KEY, defaults.idempotencyHeader)
+        assertNull(defaults.attemptHeader)
+
+        val derived =
+            defaults.newBuilder()
+                .maxRetries(4)
+                .baseDelay(Duration.ofMillis(50))
+                .maxDelay(Duration.ofSeconds(2))
+                .maxWait(Duration.ofSeconds(10))
+                .fixedDelay(Duration.ofMillis(100))
+                .idempotencyHeader(HttpHeaderName.fromString("X-Idempotency-Key"))
+                .attemptHeader(HttpHeaderName.fromString("X-Attempt"))
+                .build()
+        assertEquals(2, defaults.maxRetries)
+        assertEquals(4, derived.maxRetries)
+        assertEquals(Duration.ofMillis(100), derived.fixedDelay)
+        assertEquals(HttpHeaderName.fromString("X-Attempt"), derived.attemptHeader)
+    }
+
+    @Test
+    fun `builder rejects negative maxRetries and negative durations and accepts zero for each`() {
+        assertFailsWith<IllegalArgumentException> { Retry.builder().maxRetries(-1).build() }
+        assertFailsWith<IllegalArgumentException> { Retry.builder().baseDelay(Duration.ofMillis(-1)).build() }
+        assertFailsWith<IllegalArgumentException> { Retry.builder().maxDelay(Duration.ofMillis(-1)).build() }
+        assertFailsWith<IllegalArgumentException> { Retry.builder().maxWait(Duration.ofNanos(-1)).build() }
+        assertFailsWith<IllegalArgumentException> { Retry.builder().fixedDelay(Duration.ofMillis(-1)).build() }
+
+        val zeroed =
+            Retry.builder()
+                .maxRetries(0)
+                .baseDelay(Duration.ZERO)
+                .maxDelay(Duration.ZERO)
+                .maxWait(Duration.ZERO)
+                .fixedDelay(Duration.ZERO)
+                .retryAfterHeaders(emptyList())
+                .build()
+        assertEquals(0, zeroed.maxRetries)
+        assertEquals(Duration.ZERO, zeroed.baseDelay)
+        assertEquals(Duration.ZERO, zeroed.maxDelay)
+        assertEquals(Duration.ZERO, zeroed.maxWait)
+        assertEquals(Duration.ZERO, zeroed.fixedDelay)
+        assertTrue(zeroed.retryAfterHeaders.isEmpty())
+    }
+
+    // ---- Status axis ----
+
+    @Test
+    fun `default status classifier, HttpException flag, and defaultRetryIf agree across all statuses 100 to 599`() {
+        val req = request()
+        val retryableCodes = setOf(408, 429) + (500..599).filter { it != 501 && it != 505 }.toSet()
+        for (code in 100..599) {
+            val expected = code in retryableCodes
+            assertEquals(expected, RetryUtils.isRetryable(code), "RetryUtils mismatch for $code")
+            val resp = response(req, Status.fromCode(code))
+            val ctx = RetryContext(req, Call.NONE, resp, null, null)
+            assertEquals(expected, Retry.defaultRetryIf().shouldRetry(ctx), "defaultRetryIf mismatch for $code")
+            if (code >= 400) {
+                val ex = HttpExceptionFactory.fromResponse(resp)
+                assertEquals(expected, ex.isRetryable, "HttpException.isRetryable mismatch for $code")
+            }
+            resp.close()
+        }
+    }
+
+    @Test
+    fun `status axis retries retryable codes and skips 200, 404, 501, 505 on both drivers`() {
+        val cases =
+            listOf(
+                408 to true,
+                429 to true,
+                500 to true,
+                501 to false,
+                502 to true,
+                503 to true,
+                504 to true,
+                505 to false,
+                507 to true,
+                200 to false,
+                404 to false,
+            )
+        val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).build()
+        for (mode in drivers) {
+            for ((code, shouldRetry) in cases) {
+                val transport =
+                    FakeHttpTransport()
+                        .enqueueSync { r, _ -> response(r, Status.fromCode(code)) }
+                        .enqueueSync { r, _ -> response(r, Status.OK) }
+                val res = runCall(mode, transport, retry)
+                try {
+                    if (shouldRetry) {
+                        assertEquals(200, res.status.code, "[$mode] expected $code to retry to 200")
+                        assertEquals(2, transport.callCount, "[$mode] expected 2 attempts for $code")
+                    } else {
+                        assertEquals(code, res.status.code, "[$mode] expected $code not to retry")
+                        assertEquals(1, transport.callCount, "[$mode] expected 1 attempt for $code")
+                    }
+                } finally {
+                    res.close()
+                }
+            }
+        }
+    }
+
+    // ---- Exception & Retryable capability axis ----
+
+    private class CustomRetryableIo(
+        override val isRetryable: Boolean,
+        message: String = "custom",
+        cause: Throwable? = null,
+    ) : IOException(message, cause), Retryable
+
+    private class RetryableRuntimeException : RuntimeException("retryable runtime"), Retryable {
+        override val isRetryable: Boolean = true
+    }
+
+    @Test
+    fun `exception axis retries IOException, timeouts, and Retryable(true) errors on both drivers`() {
+        val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).build()
+        for (mode in drivers) {
+            val retryableErrors: List<() -> Throwable> =
+                listOf(
+                    { IOException("plain io") },
+                    { NetworkException("network") },
+                    { SocketTimeoutException("read timed out") },
+                    { InterruptedIOException("timeout") },
+                    { CustomRetryableIo(isRetryable = true) },
+                    { IOException("wrapped", CustomRetryableIo(isRetryable = true)) },
+                    { IOException("wrapped timeout", TimeoutException("timed out")) },
+                )
+            for (factory in retryableErrors) {
+                val err = factory()
+                val transport =
+                    FakeHttpTransport()
+                        .enqueueFailure(err)
+                        .enqueueSync { r, _ -> response(r, Status.OK) }
+                val res = runCall(mode, transport, retry)
+                res.close()
+                assertEquals(200, res.status.code, "[$mode] expected ${err.javaClass.simpleName} to retry")
+                assertEquals(2, transport.callCount)
+            }
+        }
+    }
+
+    @Test
+    fun `exception axis refuses Retryable(false) IOs, DeadlineExceededException, and RuntimeExceptions`() {
+        val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).build()
+        for (mode in drivers) {
+            // Raised in an ATTEMPT hook (inside Retry, bypassing TransportFailures.classify) so Retry
+            // directly evaluates Retryable on the exception and its cause chain (XCUT-6).
+            val nonRetryableIos: List<() -> IOException> =
+                listOf(
+                    { CustomRetryableIo(isRetryable = false) },
+                    { IOException("wrapped false", CustomRetryableIo(isRetryable = false)) },
+                    { DeadlineExceededException("deadline") },
+                )
+            for (factory in nonRetryableIos) {
+                val err = factory()
+                assertFalse(
+                    Retry.defaultRetryIf().shouldRetry(RetryContext(request(), Call.NONE, null, err, null)),
+                    "defaultRetryIf must return false for ${err.javaClass.simpleName}",
+                )
+                val hookCalls = AtomicInteger(0)
+                val transport = FakeHttpTransport().enqueueSync { r, _ -> response(r, Status.OK) }
+                val thrown =
+                    assertFailsWith<IOException> {
+                        runCall(mode, transport, retry) {
+                            onRequest(Position.ATTEMPT) { _, _ ->
+                                hookCalls.incrementAndGet()
+                                throw err
+                            }
+                        }
+                    }
+                assertSame(err, thrown, "[$mode] non-retryable IO must propagate unchanged")
+                assertEquals(1, hookCalls.get(), "[$mode] non-retryable IO must not retry")
+                assertEquals(0, transport.callCount)
+            }
+
+            val retryableRt = RetryableRuntimeException()
+            val rtTransport = FakeHttpTransport().enqueueFailure(retryableRt)
+            assertSame(retryableRt, assertFailsWith<RetryableRuntimeException> { runCall(mode, rtTransport, retry) })
+            assertEquals(1, rtTransport.callCount)
+
+            val httpEx = HttpExceptionFactory.fromResponse(response(request(), Status.SERVICE_UNAVAILABLE))
+            assertTrue(httpEx.isRetryable)
+            val httpExTransport = FakeHttpTransport().enqueueFailure(httpEx)
+            assertSame(httpEx, assertFailsWith<RuntimeException> { runCall(mode, httpExTransport, retry) })
+            assertEquals(1, httpExTransport.callCount)
+        }
+    }
+
+    @Test
+    fun `Error propagates unchanged with no retry and no suppressed trail`() {
+        val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build()
+        val io1 = IOException("attempt 1")
+        val fatal = AssertionError("boom")
+        val transport =
+            FakeHttpTransport()
+                .enqueueFailure(io1)
+                .enqueueFailure(fatal)
+        val thrown = assertFailsWith<AssertionError> { runCall(DriverMode.SYNC, transport, retry) }
+        assertSame(fatal, thrown)
+        assertEquals(0, thrown.suppressed.size, "Error must carry no suppressed trail (RETRY-25)")
+        assertEquals(2, transport.callCount)
+    }
+
+    @Test
+    fun `cyclic cause chain terminates cleanly in defaultRetryIf`() {
+        val e1 = IOException("e1")
+        val e2 = IOException("e2", e1)
+        val nonRetryable = CustomRetryableIo(false, "root", e2)
+        // Self-cycle via reflection / initCause on a plain IOException without Retryable
+        val a = RuntimeException("a")
+        val b = RuntimeException("b", a)
+        a.initCause(b)
+        assertFalse(DefaultRetryPredicate.classifyRetryableError(a))
+        assertFalse(DefaultRetryPredicate.classifyRetryableError(nonRetryable))
+        // Chain of depth > 2 with Retryable(false) at depth 3
+        val deep = IOException("l1", IOException("l2", CustomRetryableIo(false, "l3")))
+        assertFalse(DefaultRetryPredicate.classifyRetryableError(deep))
+    }
+
+    // ---- Interrupt flag before retryability (mutation plant!) ----
+
+    @Test
+    fun `interrupted thread prevents retry regardless of Retryable or IOException type`() {
+        val req = request()
+        val retryableErrors =
+            listOf(
+                SocketTimeoutException("read timeout"),
+                InterruptedIOException("timeout"),
+                NetworkException("network"),
+                IOException("plain io"),
+                CustomRetryableIo(true),
+            )
+        // Direct defaultRetryIf check so a mutation swapping Rule 2 and Rule 4 is always killed
+        for (err in retryableErrors) {
+            val ctx = RetryContext(req, Call.NONE, null, err, null)
+            assertTrue(
+                Retry.defaultRetryIf().shouldRetry(ctx),
+                "uninterrupted ${err.javaClass.simpleName} should retry",
+            )
+            Thread.currentThread().interrupt()
+            try {
+                assertFalse(
+                    Retry.defaultRetryIf().shouldRetry(ctx),
+                    "interrupted thread must return false for ${err.javaClass.simpleName}",
+                )
+            } finally {
+                Thread.interrupted()
+            }
+        }
+
+        // End-to-end sync check: transport throws SocketTimeoutException while thread is interrupted
+        val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build()
+        val transport =
+            object : HttpTransport {
+                val calls = AtomicInteger(0)
+
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response {
+                    calls.incrementAndGet()
+                    Thread.currentThread().interrupt()
+                    throw SocketTimeoutException("read timed out during interrupt")
+                }
+            }
+        val pipeline = HttpPipeline.builder(transport).install(retry).build()
+        try {
+            assertFailsWith<InterruptedIOException> { pipeline.send(req) }
+            assertEquals(1, transport.calls.get(), "Interrupted failure must not be retried")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `interrupt during blocking backoff restores flag and attaches prior attempt exception as suppressed`() {
+        val io1 = NetworkException("attempt 1 failed")
+        val interruptClock =
+            object : Clock {
+                override fun now(): Instant = Instant.EPOCH
+
+                override fun monotonic(): Long = 0L
+
+                override fun sleep(duration: Duration) {
+                    throw InterruptedException("interrupted during backoff")
+                }
+            }
+        val transport =
+            FakeHttpTransport()
+                .enqueueFailure(io1)
+                .enqueueSync { r, _ -> response(r, Status.OK) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(interruptClock)
+                .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ofSeconds(1)).build())
+                .build()
+        try {
+            val thrown = assertFailsWith<InterruptedIOException> { pipeline.send(request()) }
+            assertTrue(Thread.currentThread().isInterrupted, "Interrupt flag must be restored")
+            assertEquals(1, transport.callCount)
+            assertTrue(thrown.suppressed.any { it === io1 }, "Prior failure must be attached as suppressed")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    // ---- Retry-safety: method arm / replayable arm / header arm (3 mutation plants!) ----
+
+    private class SafetyCase(
+        val label: String,
+        val req: Request,
+        val expectedRetries: Boolean,
+        val plugin: Retry,
+    )
+
+    private fun buildSafetyCases(): List<SafetyCase> {
+        val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).build()
+        val customKey = HttpHeaderName.fromString("X-Custom-Idempotency")
+        val customRetry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).idempotencyHeader(customKey).build()
+        return listOf(
+            SafetyCase("body-less GET", request(Method.GET), true, retry),
+            SafetyCase("body-less HEAD", request(Method.HEAD), true, retry),
+            SafetyCase("body-less OPTIONS", request(Method.OPTIONS), true, retry),
+            SafetyCase("body-less PUT", request(Method.PUT), true, retry),
+            SafetyCase("body-less DELETE", request(Method.DELETE), true, retry),
+            SafetyCase("body-less POST", request(Method.POST), false, retry),
+            SafetyCase("body-less PATCH", request(Method.PATCH), false, retry),
+            SafetyCase("body-less TRACE", request(Method.TRACE), false, retry),
+            SafetyCase(
+                "body-less POST with Idempotency-Key",
+                request(Method.POST, headers = mapOf(HttpHeaderName.IDEMPOTENCY_KEY to "k-1")),
+                true,
+                retry,
+            ),
+            SafetyCase(
+                "body-less PATCH with Idempotency-Key",
+                request(Method.PATCH, headers = mapOf(HttpHeaderName.IDEMPOTENCY_KEY to "k-2")),
+                true,
+                retry,
+            ),
+            SafetyCase(
+                "body-less POST with custom idempotencyHeader",
+                request(Method.POST, headers = mapOf(customKey to "k-3")),
+                true,
+                customRetry,
+            ),
+            SafetyCase(
+                "body-less POST with default key when custom header configured",
+                request(Method.POST, headers = mapOf(HttpHeaderName.IDEMPOTENCY_KEY to "k-4")),
+                false,
+                customRetry,
+            ),
+            SafetyCase("POST with replayable body", request(Method.POST, body = replayableBody()), true, retry),
+            SafetyCase("PUT with replayable body", request(Method.PUT, body = replayableBody()), true, retry),
+            SafetyCase("PUT with one-shot body", request(Method.PUT, body = oneShotBody()), false, retry),
+            SafetyCase("POST with one-shot body", request(Method.POST, body = oneShotBody()), false, retry),
+            SafetyCase(
+                "POST with one-shot body AND Idempotency-Key",
+                request(
+                    Method.POST,
+                    body = oneShotBody(),
+                    headers = mapOf(HttpHeaderName.IDEMPOTENCY_KEY to "k-5"),
+                ),
+                false,
+                retry,
+            ),
+        )
+    }
+
+    @Test
+    fun `retry-safety enforces method, replayable body, and idempotency header arms across responses and errors`() {
+        val cases = buildSafetyCases()
+        for (mode in drivers) {
+            for (c in cases) {
+                val respTransport =
+                    FakeHttpTransport()
+                        .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                        .enqueueSync { r, _ -> response(r, Status.OK) }
+                val res = runCall(mode, respTransport, c.plugin, c.req)
+                res.close()
+                if (c.expectedRetries) {
+                    assertEquals(200, res.status.code, "[$mode] ${c.label} should retry on 503")
+                    assertEquals(2, respTransport.callCount, "[$mode] ${c.label} attempt count on 503")
+                } else {
+                    assertEquals(503, res.status.code, "[$mode] ${c.label} must not retry on 503")
+                    assertEquals(1, respTransport.callCount, "[$mode] ${c.label} must run 1 attempt on 503")
+                }
+
+                val freshReq =
+                    if (c.req.body != null && !c.req.body.isReplayable()) {
+                        c.req.newBuilder().body(oneShotBody()).build()
+                    } else {
+                        c.req
+                    }
+                val ioTransport =
+                    FakeHttpTransport()
+                        .enqueueFailure(NetworkException("boom"))
+                        .enqueueSync { r, _ -> response(r, Status.OK) }
+                if (c.expectedRetries) {
+                    val ok = runCall(mode, ioTransport, c.plugin, freshReq)
+                    ok.close()
+                    assertEquals(200, ok.status.code, "[$mode] ${c.label} should retry on IOException")
+                    assertEquals(2, ioTransport.callCount)
+                } else {
+                    assertFailsWith<NetworkException>("[$mode] ${c.label} must not retry on IOException") {
+                        runCall(mode, ioTransport, c.plugin, freshReq)
+                    }
+                    assertEquals(1, ioTransport.callCount)
+                }
+            }
+        }
+    }
+
+    // ---- Budgets, per-call maxRetries, sequential reuse, and 503->503->200 ----
+
+    @Test
+    fun `maxRetries budget boundaries and per-call overrides work on both drivers`() {
+        for (mode in drivers) {
+            val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build()
+
+            val t1 =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, t1, retry).use { assertEquals(200, it.status.code) }
+            assertEquals(2, t1.callCount)
+
+            val t2 =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, t2, retry).use { assertEquals(200, it.status.code) }
+            assertEquals(3, t2.callCount)
+
+            val lastBody = CloseCountingResponseBody.ofText("final-503")
+            val t3 =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE, body = lastBody) }
+            val exhausted = runCall(mode, t3, retry)
+            assertEquals(503, exhausted.status.code)
+            assertEquals(0, lastBody.closeCount, "Returned exhausted response must be left OPEN")
+            exhausted.close()
+            assertEquals(3, t3.callCount)
+
+            val tZero =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val opts0 = RequestOptions.builder().maxRetries(0).build()
+            runCall(mode, tZero, retry, options = opts0).use { assertEquals(503, it.status.code) }
+            assertEquals(1, tZero.callCount)
+
+            val tFour = FakeHttpTransport()
+            repeat(4) { tFour.enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) } }
+            tFour.enqueueSync { r, _ -> response(r, Status.OK) }
+            val opts4 = RequestOptions.builder().maxRetries(4).build()
+            runCall(mode, tFour, retry, options = opts4).use { assertEquals(200, it.status.code) }
+            assertEquals(5, tFour.callCount)
+        }
+    }
+
+    @Test
+    fun `reused pipeline gives each sequential call the full retry budget`() {
+        val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build()
+        for (mode in drivers) {
+            val clock = FixedClock(Instant.parse("2026-12-16T00:00:00Z"))
+            val scheduler = ManualScheduler(clock)
+            val sharedTransport = FakeHttpTransport()
+            repeat(2) {
+                sharedTransport.enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                sharedTransport.enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                sharedTransport.enqueueSync { r, _ -> response(r, Status.OK) }
+            }
+            val pipelineBuilder = HttpPipeline.builder(sharedTransport).clock(clock).install(retry)
+            if (mode == DriverMode.ASYNC_SCHEDULER) {
+                pipelineBuilder.executor(directExecutor).scheduler(scheduler)
+            }
+            val sharedPipeline = pipelineBuilder.build()
+            repeat(2) {
+                val res =
+                    if (mode == DriverMode.SYNC) {
+                        sharedPipeline.send(request())
+                    } else {
+                        val f = sharedPipeline.sendAsync(request())
+                        scheduler.runAll()
+                        unwrapFuture(f)
+                    }
+                res.close()
+                assertEquals(200, res.status.code)
+            }
+            assertEquals(6, sharedTransport.callCount)
+        }
+    }
+
+    // ---- Delay precedence, backoff, jitter ----
+
+    @Test
+    fun `delay precedence gives custom RetryDelay then pacing header priority over fixedDelay`() {
+        val start = Instant.parse("2026-12-16T00:00:00Z")
+        for (mode in drivers) {
+            val clock1 = FixedClock(start)
+            val sched1 = ManualScheduler(clock1)
+            val retry1 = Retry.builder().maxRetries(1).fixedDelay(Duration.ofSeconds(1)).build()
+            val t1 =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        response(r, Status.TOO_MANY_REQUESTS, headers = mapOf("Retry-After" to "5"))
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, t1, retry1, clock = clock1, scheduler = sched1).close()
+            assertEquals(Duration.ofSeconds(5), Duration.between(start, clock1.now()))
+
+            val clock2 = FixedClock(start)
+            val sched2 = ManualScheduler(clock2)
+            val seenHint = AtomicReference<Duration?>()
+            val retry2 =
+                Retry.builder()
+                    .maxRetries(1)
+                    .fixedDelay(Duration.ofSeconds(1))
+                    .delay { ctx ->
+                        seenHint.set(ctx.retryAfter)
+                        Duration.ofMillis(750)
+                    }
+                    .build()
+            val t2 =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        response(r, Status.TOO_MANY_REQUESTS, headers = mapOf("Retry-After" to "5"))
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, t2, retry2, clock = clock2, scheduler = sched2).close()
+            assertEquals(Duration.ofSeconds(5), seenHint.get())
+            assertEquals(Duration.ofMillis(750), Duration.between(start, clock2.now()))
+        }
+    }
+
+    @Test
+    fun `null RetryDelay falls through to pacing header and exception path uses fixedDelay`() {
+        val start = Instant.parse("2026-12-16T00:00:00Z")
+        for (mode in drivers) {
+            val clock3 = FixedClock(start)
+            val sched3 = ManualScheduler(clock3)
+            val retry3 = Retry.builder().maxRetries(1).fixedDelay(Duration.ofSeconds(1)).delay { null }.build()
+            val t3 =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("retry-after-ms" to "3200"))
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, t3, retry3, clock = clock3, scheduler = sched3).close()
+            assertEquals(Duration.ofMillis(3200), Duration.between(start, clock3.now()))
+
+            val clock4 = FixedClock(start)
+            val sched4 = ManualScheduler(clock4)
+            val retry4 = Retry.builder().maxRetries(1).fixedDelay(Duration.ofMillis(400)).build()
+            val t4 =
+                FakeHttpTransport()
+                    .enqueueFailure(NetworkException("conn reset"))
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, t4, retry4, clock = clock4, scheduler = sched4).close()
+            assertEquals(Duration.ofMillis(400), Duration.between(start, clock4.now()))
+        }
+    }
+
+    @Test
+    fun `exponential backoff caps at maxDelay, saturates past shift limit, and jitters within 20 percent`() {
+        assertFailsWith<IllegalArgumentException> {
+            RetryBackoff.computeDelay(0, Duration.ofMillis(200), Duration.ofSeconds(8))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            RetryBackoff.computeDelay(-1, Duration.ofMillis(200), Duration.ofSeconds(8))
+        }
+
+        // Unjittered progression: 200ms, 400ms, 800ms, 1600ms, 3200ms, 6400ms, 8000ms (cap)
+        val base = Duration.ofMillis(200)
+        val cap = Duration.ofSeconds(8)
+        val expectedMs = listOf(200L, 400L, 800L, 1600L, 3200L, 6400L, 8000L, 8000L)
+        for (i in expectedMs.indices) {
+            assertEquals(
+                Duration.ofMillis(expectedMs[i]),
+                RetryBackoff.computeDelay(i + 1, base, cap, jitter = 0.0),
+                "attempt ${i + 1}",
+            )
+        }
+
+        // Past shift limit (attempt 1000) saturates cleanly to maxDelay without overflow
+        assertEquals(cap, RetryBackoff.computeDelay(1000, base, cap, jitter = 0.0))
+
+        // Jitter bounds over 1,000 draws: every draw in [0.9 * base, 1.1 * base] (j = 0.2)
+        val baseNanos = Duration.ofSeconds(1).toNanos()
+        val low = (baseNanos * 0.9).toLong()
+        val high = (baseNanos * 1.1).toLong()
+        val distinct = HashSet<Long>()
+        repeat(1_000) {
+            val draw = RetryBackoff.computeDelay(1, Duration.ofSeconds(1), cap).toNanos()
+            assertTrue(draw in low..high, "jitter draw $draw outside [$low, $high]")
+            distinct.add(draw)
+        }
+        assertTrue(distinct.size > 10, "expected jitter variation across 1,000 draws")
+    }
+
+    // ---- maxWait give-up (mutation plant!) ----
+
+    @Test
+    fun `maxWait gives up without waiting when chosen delay exceeds maxWait and waits when equal`() {
+        for (mode in drivers) {
+            val start = Instant.parse("2026-12-16T00:00:00Z")
+            val clock = FixedClock(start)
+            val scheduler = ManualScheduler(clock)
+            val events = CopyOnWriteArrayList<RetryScheduled>()
+            val body = CloseCountingResponseBody.ofText("retry-after-61")
+            val transport =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        response(
+                            r,
+                            Status.SERVICE_UNAVAILABLE,
+                            headers = mapOf("Retry-After" to "61"),
+                            body = body,
+                        )
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+
+            val res =
+                runCall(
+                    mode = mode,
+                    transport = transport,
+                    // default maxWait = 60s
+                    retry = Retry.builder().maxRetries(2).build(),
+                    clock = clock,
+                    scheduler = scheduler,
+                ) {
+                    eventSink(retryScheduledSink(events))
+                }
+            assertEquals(503, res.status.code, "[$mode] Retry-After: 61 must give up under 60s maxWait")
+            assertEquals(1, transport.callCount)
+            assertEquals(0, body.closeCount, "[$mode] Given-up response must stay OPEN")
+            assertEquals(start, clock.now(), "[$mode] Must not sleep/advance clock when giving up")
+            assertTrue(scheduler.recordedDelays.isEmpty(), "[$mode] Must not schedule task when giving up")
+            assertTrue(events.isEmpty(), "[$mode] Must not emit RetryScheduled when giving up")
+            res.close()
+        }
+    }
+
+    @Test
+    fun `maxWait gives up on oversized retry-after-ms and waits when delay equals maxWait`() {
+        val start = Instant.parse("2026-12-16T00:00:00Z")
+        for (mode in drivers) {
+            val clockHuge = FixedClock(start)
+            val schedHuge = ManualScheduler(clockHuge)
+            val tHuge =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("retry-after-ms" to "9223372036855"))
+                    }
+            runCall(mode, tHuge, Retry.builder().maxRetries(2).build(), clock = clockHuge, scheduler = schedHuge).use {
+                assertEquals(503, it.status.code)
+            }
+            assertEquals(1, tHuge.callCount)
+
+            val clockEq = FixedClock(start)
+            val schedEq = ManualScheduler(clockEq)
+            val tEq =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("Retry-After" to "60"))
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, tEq, Retry.builder().maxRetries(1).build(), clock = clockEq, scheduler = schedEq).use {
+                assertEquals(200, it.status.code)
+            }
+            assertEquals(2, tEq.callCount)
+            assertEquals(Duration.ofSeconds(60), Duration.between(start, clockEq.now()))
+        }
+    }
+
+    @Test
+    fun `maxWait ZERO gives up on positive delay and re-sends on zero delay`() {
+        for (mode in drivers) {
+            val tZeroWaitGiveUp =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+            runCall(
+                mode,
+                tZeroWaitGiveUp,
+                Retry.builder().maxRetries(1).maxWait(Duration.ZERO).fixedDelay(Duration.ofMillis(1)).build(),
+            ).use { assertEquals(503, it.status.code) }
+            assertEquals(1, tZeroWaitGiveUp.callCount)
+
+            val tZeroWaitImmediate =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(
+                mode,
+                tZeroWaitImmediate,
+                Retry.builder().maxRetries(1).maxWait(Duration.ZERO).fixedDelay(Duration.ZERO).build(),
+            ).use { assertEquals(200, it.status.code) }
+            assertEquals(2, tZeroWaitImmediate.callCount)
+        }
+    }
+
+    // ---- Deadlines: call deadline vs attemptTimeout (SD-21 mutation plant!) ----
+
+    @Test
+    fun `Retry judges waits by call deadline and not attemptTimeout, and gives up when delay reaches call deadline`() {
+        for (mode in drivers) {
+            val start = Instant.parse("2026-12-16T00:00:00Z")
+
+            // SD-21 deciding input: timeout 60s, attemptTimeout 2s, 503 with Retry-After: 5 at t=0.5s
+            // Attempt deadline is NOT in force during backoff, so Retry waits 5s and re-sends!
+            val clock1 = FixedClock(start)
+            val sched1 = ManualScheduler(clock1)
+            val t1 =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        clock1.advance(Duration.ofMillis(500))
+                        response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("Retry-After" to "5"))
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val opts1 =
+                RequestOptions.builder()
+                    .timeout(Duration.ofSeconds(60))
+                    .attemptTimeout(Duration.ofSeconds(2))
+                    .build()
+            runCall(
+                mode,
+                t1,
+                Retry.builder().maxRetries(1).build(),
+                options = opts1,
+                clock = clock1,
+                scheduler = sched1,
+            ).use { assertEquals(200, it.status.code, "[$mode] Retry must wait 5s past 2s attemptTimeout") }
+            assertEquals(2, t1.callCount)
+            assertEquals(Duration.ofMillis(5500), Duration.between(start, clock1.now()))
+
+            // Delay equal to remaining call time -> gives up without waiting, response left OPEN
+            val clock2 = FixedClock(start)
+            val sched2 = ManualScheduler(clock2)
+            val body2 = CloseCountingResponseBody.ofText("equal-deadline")
+            val t2 =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("Retry-After" to "5"), body = body2)
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val opts2 = RequestOptions.builder().timeout(Duration.ofSeconds(5)).build()
+            val res2 =
+                runCall(
+                    mode,
+                    t2,
+                    Retry.builder().maxRetries(1).build(),
+                    options = opts2,
+                    clock = clock2,
+                    scheduler = sched2,
+                )
+            assertEquals(503, res2.status.code, "[$mode] Delay == remaining must give up without waiting")
+            assertEquals(1, t2.callCount)
+            assertEquals(0, body2.closeCount)
+            assertEquals(start, clock2.now())
+            res2.close()
+        }
+    }
+
+    @Test
+    fun `attemptTimeout failure retries when call time remains while call deadline failure is terminal`() {
+        for (mode in drivers) {
+            val start = Instant.parse("2026-12-16T00:00:00Z")
+
+            val clock3 = FixedClock(start)
+            val sched3 = ManualScheduler(clock3)
+            val t3 =
+                FakeHttpTransport()
+                    .enqueueSync { _, call ->
+                        clock3.advance(Duration.ofSeconds(3))
+                        call.checkFlagsAndDeadlines()
+                        error("unreachable")
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val opts3 =
+                RequestOptions.builder()
+                    .timeout(Duration.ofSeconds(60))
+                    .attemptTimeout(Duration.ofSeconds(2))
+                    .build()
+            runCall(
+                mode,
+                t3,
+                Retry.builder().maxRetries(1).fixedDelay(Duration.ofSeconds(1)).build(),
+                options = opts3,
+                clock = clock3,
+                scheduler = sched3,
+            ).use { assertEquals(200, it.status.code) }
+            assertEquals(2, t3.callCount)
+
+            val clock4 = FixedClock(start)
+            val sched4 = ManualScheduler(clock4)
+            val t4 =
+                FakeHttpTransport()
+                    .enqueueSync { _, call ->
+                        clock4.advance(Duration.ofSeconds(10))
+                        call.checkFlagsAndDeadlines()
+                        error("unreachable")
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val opts4 = RequestOptions.builder().timeout(Duration.ofSeconds(5)).build()
+            assertFailsWith<DeadlineExceededException> {
+                runCall(
+                    mode,
+                    t4,
+                    Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build(),
+                    options = opts4,
+                    clock = clock4,
+                    scheduler = sched4,
+                )
+            }
+            assertEquals(1, t4.callCount)
+        }
+    }
+
+    // ---- Close before backoff & close-throws resilience (mutation plant!) ----
+
+    @Test
+    fun `retryable response is closed before backoff wait on both sync and async drivers`() {
+        // Async: inspect closeCount when ManualScheduler has the pending backoff task BEFORE running it
+        val start = Instant.parse("2026-12-16T00:00:00Z")
+        val clock = FixedClock(start)
+        val scheduler = ManualScheduler(clock)
+        val body503 = CloseCountingResponseBody.ofText("503-async")
+        val transport =
+            FakeHttpTransport()
+                .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE, body = body503) }
+                .enqueueSync { r, _ -> response(r, Status.OK) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .executor(directExecutor)
+                .scheduler(scheduler)
+                .install(Retry.builder().maxRetries(1).fixedDelay(Duration.ofSeconds(2)).build())
+                .build()
+
+        val future = pipeline.sendAsync(request())
+        assertFalse(future.isDone, "Future must be pending while backoff is scheduled")
+        assertEquals(1, scheduler.pendingCount, "Backoff task must be scheduled")
+        assertEquals(1, transport.callCount, "Only attempt 1 should have run before scheduler fires")
+        assertEquals(1, body503.closeCount, "503 response body must be closed BEFORE backoff wait")
+
+        scheduler.runNext()
+        unwrapFuture(future).use { assertEquals(200, it.status.code) }
+        assertEquals(2, transport.callCount)
+        assertEquals(1, body503.closeCount)
+
+        // Sync: verify closeCount inside Clock.sleep
+        val syncBody = CloseCountingResponseBody.ofText("503-sync")
+        val closeCountDuringSleep = AtomicInteger(-1)
+        val probingClock =
+            object : Clock {
+                override fun now(): Instant = start
+
+                override fun monotonic(): Long = 0L
+
+                override fun sleep(duration: Duration) {
+                    closeCountDuringSleep.set(syncBody.closeCount)
+                }
+            }
+        val syncTransport =
+            FakeHttpTransport()
+                .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE, body = syncBody) }
+                .enqueueSync { r, _ -> response(r, Status.OK) }
+        val syncPipeline =
+            HttpPipeline.builder(syncTransport)
+                .clock(probingClock)
+                .install(Retry.builder().maxRetries(1).fixedDelay(Duration.ofSeconds(1)).build())
+                .build()
+        syncPipeline.send(request()).close()
+        assertEquals(1, closeCountDuringSleep.get(), "Sync 503 body must be closed before Clock.sleep")
+    }
+
+    @Test
+    fun `retryable response whose close throws does not strand the retry on either driver`() {
+        val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ofMillis(10)).build()
+        for (mode in drivers) {
+            val failingCloseBody =
+                object : org.dexpace.sdk.core.http.response.ResponseBody() {
+                    override fun mediaType() = null
+
+                    override fun contentLength(): Long = 0L
+
+                    override fun source() = throw UnsupportedOperationException()
+
+                    override fun close() {
+                        throw IOException("close failed")
+                    }
+                }
+            val transport =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        Response.builder()
+                            .request(r)
+                            .status(Status.SERVICE_UNAVAILABLE)
+                            .protocol(Protocol.HTTP_1_1)
+                            .body(failingCloseBody)
+                            .build()
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, transport, retry).use { assertEquals(200, it.status.code) }
+            assertEquals(2, transport.callCount)
+        }
+    }
+
+    // ---- Suppressed trail & skip-self (#222, #284) ----
+
+    @Test
+    fun `suppressed trail records prior failures in order, skips reused self, and discards on success`() {
+        val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build()
+        for (mode in drivers) {
+            // Distinct failures across 3 attempts
+            val e1 = NetworkException("e1")
+            val e2 = NetworkException("e2")
+            val e3 = NetworkException("e3")
+            val t1 = FakeHttpTransport().enqueueFailure(e1).enqueueFailure(e2).enqueueFailure(e3)
+            val thrown = assertFailsWith<NetworkException> { runCall(mode, t1, retry) }
+            assertSame(e3, thrown)
+            assertEquals(listOf<Throwable>(e1, e2), thrown.suppressed.toList())
+
+            // Same exception instance reused on every attempt: no IllegalArgumentException self-suppression
+            val shared = NetworkException("shared-instance")
+            val t2 = FakeHttpTransport().enqueueFailure(shared).enqueueFailure(shared).enqueueFailure(shared)
+            val thrownShared = assertFailsWith<NetworkException> { runCall(mode, t2, retry) }
+            assertSame(shared, thrownShared)
+            assertEquals(0, thrownShared.suppressed.size)
+
+            // Eventual success discards trail
+            val t3 =
+                FakeHttpTransport()
+                    .enqueueFailure(NetworkException("transient"))
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, t3, retry).use { assertEquals(200, it.status.code) }
+        }
+    }
+
+    // ---- Throwing retryIf and RetryDelay (SD-23, RETRY-40, #284) ----
+
+    @Test
+    fun `throwing retryIf or RetryDelay on response path closes response and propagates unchanged`() {
+        for (mode in drivers) {
+            val body1 = CloseCountingResponseBody.ofText("503")
+            val boom1 = IllegalStateException("predicate boom")
+            val t1 = FakeHttpTransport().enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE, body = body1) }
+            val r1 = Retry.builder().maxRetries(2).retryIf { throw boom1 }.build()
+            val thrown1 = assertFailsWith<IllegalStateException> { runCall(mode, t1, r1) }
+            assertSame(boom1, thrown1)
+            assertEquals(1, body1.closeCount, "[$mode] Throwing retryIf must close response")
+
+            val body2 = CloseCountingResponseBody.ofText("503")
+            val boom2 = IllegalArgumentException("delay boom")
+            val t2 = FakeHttpTransport().enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE, body = body2) }
+            val r2 = Retry.builder().maxRetries(2).delay { throw boom2 }.build()
+            val thrown2 = assertFailsWith<IllegalArgumentException> { runCall(mode, t2, r2) }
+            assertSame(boom2, thrown2)
+            assertEquals(1, body2.closeCount, "[$mode] Throwing RetryDelay must close response")
+        }
+    }
+
+    @Test
+    fun `throwing retryIf or RetryDelay on exception path propagates unchanged with suppressed trail`() {
+        for (mode in drivers) {
+            val io1 = NetworkException("io1")
+            val io2 = NetworkException("io2")
+            val boom3 = IllegalStateException("predicate boom on attempt 2")
+            val t3 = FakeHttpTransport().enqueueFailure(io1).enqueueFailure(io2)
+            val r3 =
+                Retry.builder()
+                    .maxRetries(2)
+                    .fixedDelay(Duration.ZERO)
+                    .retryIf { ctx ->
+                        if (ctx.call.attempt == 2) {
+                            throw boom3
+                        }
+                        true
+                    }
+                    .build()
+            val thrown3 = assertFailsWith<IllegalStateException> { runCall(mode, t3, r3) }
+            assertSame(boom3, thrown3)
+            assertEquals(listOf<Throwable>(io1, io2), thrown3.suppressed.toList())
+
+            val io4 = NetworkException("io4")
+            val boom4 = IllegalStateException("delay boom on io")
+            val t4 = FakeHttpTransport().enqueueFailure(io4)
+            val r4 = Retry.builder().maxRetries(2).delay { throw boom4 }.build()
+            val thrown4 = assertFailsWith<IllegalStateException> { runCall(mode, t4, r4) }
+            assertSame(boom4, thrown4)
+            assertEquals(listOf<Throwable>(io4), thrown4.suppressed.toList())
+        }
+    }
+
+    // ---- ServerOverrideRetryPredicate ----
+
+    @Test
+    fun `ServerOverrideRetryPredicate handles truthy, falsy, unrecognized, and exception paths`() {
+        for (mode in drivers) {
+            val predicate = ServerOverrideRetryPredicate()
+            val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).retryIf(predicate).build()
+
+            for (token in listOf("true", "TRUE", " 1 ", "yes", "RETRY")) {
+                val t =
+                    FakeHttpTransport()
+                        .enqueueSync { r, _ ->
+                            response(r, Status.CONFLICT, headers = mapOf("X-Should-Retry" to token))
+                        }
+                        .enqueueSync { r, _ -> response(r, Status.OK) }
+                runCall(mode, t, retry).use { assertEquals(200, it.status.code, "token '$token'") }
+                assertEquals(2, t.callCount)
+            }
+
+            for (token in listOf("false", "FALSE", " 0 ", "no", "STOP")) {
+                val t =
+                    FakeHttpTransport()
+                        .enqueueSync { r, _ ->
+                            response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("X-Should-Retry" to token))
+                        }
+                        .enqueueSync { r, _ -> response(r, Status.OK) }
+                runCall(mode, t, retry).use { assertEquals(503, it.status.code, "token '$token'") }
+                assertEquals(1, t.callCount)
+            }
+
+            val tUnrec =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("X-Should-Retry" to "maybe"))
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, tUnrec, retry).use { assertEquals(200, it.status.code) }
+
+            val tErr =
+                FakeHttpTransport()
+                    .enqueueFailure(NetworkException("io"))
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, tErr, retry).use { assertEquals(200, it.status.code) }
+        }
+    }
+
+    @Test
+    fun `ServerOverrideRetryPredicate honors custom header name and respects safety gate`() {
+        for (mode in drivers) {
+            val customHeader = HttpHeaderName.fromString("X-Retry-Me")
+            val customRetry =
+                Retry.builder()
+                    .maxRetries(1)
+                    .fixedDelay(Duration.ZERO)
+                    .retryIf(ServerOverrideRetryPredicate(customHeader))
+                    .build()
+            val tCustom =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ -> response(r, Status.CONFLICT, headers = mapOf("X-Retry-Me" to "true")) }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, tCustom, customRetry).use { assertEquals(200, it.status.code) }
+
+            val defaultRetry =
+                Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).retryIf(ServerOverrideRetryPredicate()).build()
+            val tUnsafe =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("X-Should-Retry" to "true"))
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, tUnsafe, defaultRetry, request(Method.POST, body = oneShotBody())).use {
+                assertEquals(503, it.status.code)
+            }
+            assertEquals(1, tUnsafe.callCount)
+        }
+    }
+
+    // ---- Per-attempt header (RETRY-38, closed #44) ----
+
+    @Test
+    fun `attemptHeader stamps 1-based attempt ordinal on fresh copies without mutating template request`() {
+        val attemptHeader = HttpHeaderName.fromString("X-Retry-Attempt")
+        val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).attemptHeader(attemptHeader).build()
+        for (mode in drivers) {
+            val template =
+                request(
+                    Method.POST,
+                    headers = mapOf(HttpHeaderName.IDEMPOTENCY_KEY to "idem-42"),
+                )
+            val transport =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            runCall(mode, transport, retry, template).use { assertEquals(200, it.status.code) }
+
+            assertNull(template.headers.get(attemptHeader), "Template request must never be mutated")
+            assertEquals(listOf("1", "2", "3"), transport.requests.map { it.headers.get(attemptHeader) })
+            assertEquals(
+                listOf("idem-42", "idem-42", "idem-42"),
+                transport.requests.map { it.headers.get(HttpHeaderName.IDEMPOTENCY_KEY) },
+            )
+        }
+    }
+
+    // ---- Events (RETRY-48) & downstream re-execution (RETRY-44) ----
+
+    @Test
+    fun `Retry emits RetryScheduled between attempt events and re-runs ATTEMPT hooks on each attempt`() {
+        for (mode in drivers) {
+            val events = CopyOnWriteArrayList<Any>()
+            val seenAttemptsInHook = CopyOnWriteArrayList<Int>()
+            val transport =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("Retry-After" to "2"))
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val res =
+                runCall(
+                    mode = mode,
+                    transport = transport,
+                    retry = Retry.builder().maxRetries(1).build(),
+                ) {
+                    onRequest(Position.ATTEMPT) { req, call ->
+                        seenAttemptsInHook.add(call.attempt)
+                        req.newBuilder().setHeader("X-Hook-Attempt", call.attempt.toString()).build()
+                    }
+                    eventSink(
+                        object : EventSink {
+                            override fun observes(definition: EventDefinition<*>): Boolean =
+                                definition === CoreEvents.ATTEMPT_STARTED ||
+                                    definition === CoreEvents.ATTEMPT_FINISHED ||
+                                    definition === CoreEvents.RETRY_SCHEDULED
+
+                            override fun <T : Any> accept(
+                                definition: EventDefinition<T>,
+                                payload: T,
+                                callId: Long,
+                            ) {
+                                events.add(payload)
+                            }
+                        },
+                    )
+                }
+            res.close()
+            assertEquals(listOf(1, 2), seenAttemptsInHook)
+            assertEquals(listOf("1", "2"), transport.requests.map { it.headers.get("X-Hook-Attempt") })
+
+            assertEquals(
+                5,
+                events.size,
+                "Expected AttemptStarted, AttemptFinished, RetryScheduled, AttemptStarted, AttemptFinished",
+            )
+            assertIs<AttemptStarted>(events[0])
+            assertIs<AttemptFinished>(events[1])
+            val scheduled = assertIs<RetryScheduled>(events[2])
+            assertEquals("status:503", scheduled.reason)
+            assertEquals(Duration.ofSeconds(2), scheduled.delay)
+            assertTrue(scheduled.isRetryAfterUsed)
+            assertEquals(2, scheduled.nextAttempt)
+            assertIs<AttemptStarted>(events[3])
+            assertIs<AttemptFinished>(events[4])
+        }
+    }
+
+    // ---- Async-specific: cancel during backoff, scheduler rejection, real scheduler, no scheduler, stack safety ----
+
+    @Test
+    fun `cancelling async call during backoff cancels scheduled task and prevents second attempt`() {
+        val clock = FixedClock(Instant.parse("2026-12-16T00:00:00Z"))
+        val scheduler = ManualScheduler(clock)
+        val transport =
+            FakeHttpTransport()
+                .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                .enqueueSync { r, _ -> response(r, Status.OK) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .executor(directExecutor)
+                .scheduler(scheduler)
+                .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ofSeconds(10)).build())
+                .build()
+
+        val future = pipeline.sendAsync(request())
+        assertEquals(1, scheduler.pendingCount)
+        assertTrue(future.cancel(false))
+        assertEquals(0, scheduler.pendingCount, "Cancelling future must cancel scheduled backoff task")
+        scheduler.runAll()
+        assertEquals(1, transport.callCount, "No second attempt may run after cancellation")
+    }
+
+    @Test
+    fun `scheduler rejecting backoff fails async future with RejectedExecutionException and closes 503`() {
+        val clock = FixedClock(Instant.parse("2026-12-16T00:00:00Z"))
+        val scheduler = ManualScheduler(clock)
+        scheduler.close() // rejects schedule() with RejectedExecutionException
+        val body503 = CloseCountingResponseBody.ofText("503")
+        val transport =
+            FakeHttpTransport().enqueueSync { r, _ ->
+                response(r, Status.SERVICE_UNAVAILABLE, body = body503)
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .executor(directExecutor)
+                .scheduler(scheduler)
+                .install(Retry.builder().maxRetries(1).fixedDelay(Duration.ofSeconds(1)).build())
+                .build()
+
+        val future = pipeline.sendAsync(request())
+        assertTrue(future.isCompletedExceptionally)
+        assertFailsWith<RejectedExecutionException> { unwrapFuture(future) }
+        assertEquals(1, body503.closeCount, "503 response must be closed before scheduler rejection")
+    }
+
+    @Test
+    fun `async call without scheduler falls back to interruptible clock sleep and completes retries`() {
+        val clock = FixedClock(Instant.parse("2026-12-16T00:00:00Z"))
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val transport =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .clock(clock)
+                    .executor(pool)
+                    .install(Retry.builder().maxRetries(1).fixedDelay(Duration.ofMillis(250)).build())
+                    .build()
+            val res = unwrapFuture(pipeline.sendAsync(request()))
+            res.close()
+            assertEquals(200, res.status.code)
+            assertEquals(2, transport.callCount)
+            assertEquals(
+                Duration.ofMillis(250),
+                Duration.between(Instant.parse("2026-12-16T00:00:00Z"), clock.now()),
+            )
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `retries on a real multi-threaded scheduler complete without stranding and never shut down caller scheduler`() {
+        val executor = Executors.newFixedThreadPool(2)
+        val scheduler: ScheduledExecutorService = Executors.newScheduledThreadPool(2)
+        try {
+            val transport =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(executor)
+                    .scheduler(scheduler)
+                    .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ofMillis(5)).build())
+                    .build()
+            val res = pipeline.sendAsync(request()).get(5, TimeUnit.SECONDS)
+            res.close()
+            assertEquals(200, res.status.code)
+            assertEquals(3, transport.callCount)
+            assertFalse(scheduler.isShutdown, "SDK must never shut down caller-supplied scheduler (RETRY-45)")
+            assertFalse(executor.isShutdown, "SDK must never shut down caller-supplied executor (RETRY-45)")
+        } finally {
+            executor.shutdownNow()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `long zero-delay retry sequence is iterative and does not overflow the stack`() {
+        val retries = 10_000
+        val retry = Retry.builder().maxRetries(retries).fixedDelay(Duration.ZERO).build()
+        for (mode in drivers) {
+            val attempts = AtomicInteger(0)
+            val transport =
+                object : HttpTransport {
+                    override fun execute(
+                        request: Request,
+                        call: Call,
+                    ): Response =
+                        if (attempts.incrementAndGet() <= retries) {
+                            response(request, Status.SERVICE_UNAVAILABLE)
+                        } else {
+                            response(request, Status.OK)
+                        }
+
+                    override fun executeAsync(
+                        request: Request,
+                        call: Call,
+                    ): CompletionStage<Response> = CompletableFuture.completedFuture(execute(request, call))
+                }
+            runCall(mode, transport, retry).use { assertEquals(200, it.status.code) }
+            assertEquals(retries + 1, attempts.get())
+        }
+    }
+
+    @Test
+    fun `Retry installs, replaces by id, removes cleanly, and appears in pipeline describe`() {
+        val transport = FakeHttpTransport().respond { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+        val p1 =
+            HttpPipeline.builder(transport)
+                .install(Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).build())
+                .build()
+        assertTrue(p1.describe().contains("dexpace.retry"))
+        assertTrue(p1.describe().contains("Retry(maxRetries=1"))
+
+        val pReplaced =
+            p1.newBuilder()
+                .install(Retry.builder().maxRetries(3).fixedDelay(Duration.ZERO).build())
+                .build()
+        assertTrue(pReplaced.describe().contains("Retry(maxRetries=3"))
+
+        val pRemoved = pReplaced.newBuilder().remove(Retry.ID).build()
+        assertFalse(pRemoved.describe().contains("dexpace.retry"))
+        pRemoved.send(request()).close()
+        assertEquals(1, transport.callCount)
+    }
+
+    @Test
+    fun `concurrent calls sharing one Retry plugin have zero cross-call state`() {
+        val threads = 16
+        val pool = Executors.newFixedThreadPool(threads)
+        val latch = CountDownLatch(threads)
+        try {
+            val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build()
+            val perMarkerCount = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
+            val transport =
+                object : HttpTransport {
+                    override fun execute(
+                        request: Request,
+                        call: Call,
+                    ): Response {
+                        val marker = request.headers.get("X-Marker") ?: ""
+                        val n = perMarkerCount.computeIfAbsent(marker) { AtomicInteger(0) }.incrementAndGet()
+                        return if (n < 3) {
+                            response(request, Status.SERVICE_UNAVAILABLE, headers = mapOf("X-Echo" to marker))
+                        } else {
+                            response(request, Status.OK, headers = mapOf("X-Echo" to marker))
+                        }
+                    }
+                }
+            val pipeline = HttpPipeline.builder(transport).install(retry).build()
+            val futures =
+                (1..threads).map { idx ->
+                    pool.submit {
+                        latch.countDown()
+                        latch.await(5, TimeUnit.SECONDS)
+                        val marker = "call-$idx"
+                        val req = request(headers = mapOf(HttpHeaderName.fromString("X-Marker") to marker))
+                        pipeline.send(req).use { res ->
+                            assertEquals(200, res.status.code)
+                            assertEquals(marker, res.headers.get("X-Echo"))
+                        }
+                    }
+                }
+            futures.forEach { it.get(5, TimeUnit.SECONDS) }
+            for (idx in 1..threads) {
+                assertEquals(3, perMarkerCount["call-$idx"]?.get())
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun retryScheduledSink(out: MutableList<RetryScheduled>): EventSink =
+        object : EventSink {
+            override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.RETRY_SCHEDULED
+
+            override fun <T : Any> accept(
+                definition: EventDefinition<T>,
+                payload: T,
+                callId: Long,
+            ) {
+                if (payload is RetryScheduled) {
+                    out.add(payload)
+                }
+            }
+        }
+}

@@ -105,6 +105,9 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.events.RedirectFollowed",
                 "org.dexpace.sdk.core.http.pipeline.events.RetryScheduled",
                 "org.dexpace.sdk.core.http.pipeline.events.SecretStripped",
+                "org.dexpace.sdk.core.http.pipeline.plugins.Retry",
+                "org.dexpace.sdk.core.http.pipeline.plugins.RetryContext",
+                "org.dexpace.sdk.core.http.pipeline.plugins.ServerOverrideRetryPredicate",
             )
     }
 
@@ -192,6 +195,7 @@ class RedactedToStringTest {
 
         val capturedContext = sampleCapturedContext()
         val coreEventSamples = sampleCoreEventPayloads(call, req)
+        val retrySamples = sampleRetryToStrings(call, req, peeked.response)
 
         try {
             val samples =
@@ -211,6 +215,7 @@ class RedactedToStringTest {
                     "EventDefinition" to
                         org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED.toString(),
                 )
+            samples.addAll(retrySamples)
             samples.addAll(coreEventSamples)
             for (event in capturedEvents) {
                 samples.add(event.javaClass.simpleName to event.toString())
@@ -222,6 +227,65 @@ class RedactedToStringTest {
             )
         } finally {
             peeked.response.close()
+        }
+    }
+
+    private fun sampleRetryToStrings(
+        call: Call,
+        req: Request,
+        resp: Response,
+    ): List<Pair<String, String>> {
+        val retryPlugin =
+            org.dexpace.sdk.core.http.pipeline.plugins.Retry.builder()
+                .retryIf { true }
+                .delay { java.time.Duration.ofMillis(10) }
+                .attemptHeader(HttpHeaderName.fromString("X-Attempt"))
+                .build()
+        val retryBuilder = retryPlugin.newBuilder()
+        val serverOverride = org.dexpace.sdk.core.http.pipeline.plugins.ServerOverrideRetryPredicate()
+        val retryContextResponse =
+            org.dexpace.sdk.core.http.pipeline.plugins.RetryContext(
+                request = req,
+                call = call,
+                response = resp,
+                error = null,
+                retryAfter = java.time.Duration.ofSeconds(1),
+            )
+        val retryContextError =
+            org.dexpace.sdk.core.http.pipeline.plugins.RetryContext(
+                request = req,
+                call = call,
+                response = null,
+                error =
+                    java.io.IOException(
+                        "failed Bearer $PLANTED_AUTH " +
+                            "https://$PLANTED_USERINFO_USER:$PLANTED_USERINFO_PASS@api.example" +
+                            "?api_key=$PLANTED_QUERY",
+                    ),
+                retryAfter = null,
+            )
+        return listOf(
+            "Retry" to retryPlugin.toString(),
+            "Retry.Builder" to retryBuilder.toString(),
+            "RetryContext(response)" to retryContextResponse.toString(),
+            "RetryContext(error)" to retryContextError.toString(),
+            "ServerOverrideRetryPredicate" to serverOverride.toString(),
+        )
+    }
+
+    @Test
+    fun `Retry returned retryAfterHeaders is an unmodifiable copy`() {
+        val input = mutableListOf(HttpHeaderName.RETRY_AFTER)
+        val retry =
+            org.dexpace.sdk.core.http.pipeline.plugins.Retry.builder()
+                .retryAfterHeaders(input)
+                .build()
+        input.add(HttpHeaderName.RETRY_AFTER_MS)
+        assertTrue(retry.retryAfterHeaders.size == 1, "Mutating input list must not mutate Retry")
+        @Suppress("UNCHECKED_CAST")
+        val asMutable = retry.retryAfterHeaders as MutableList<HttpHeaderName>
+        kotlin.test.assertFailsWith<UnsupportedOperationException> {
+            asMutable.add(HttpHeaderName.X_MS_RETRY_AFTER_MS)
         }
     }
 
