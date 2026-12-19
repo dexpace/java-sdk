@@ -11,7 +11,7 @@ import org.dexpace.sdk.core.http.common.HttpHeaderName
 
 /**
  * Static API key credential. The key value is stamped into [headerName] on every outbound
- * request by [org.dexpace.sdk.core.http.pipeline.steps.KeyCredentialAuthStep]; an optional
+ * request by [org.dexpace.sdk.core.http.pipeline.legacy.steps.KeyCredentialAuthStep]; an optional
  * [prefix] is prepended with a single space — useful for schemes like
  * `Authorization: SharedAccessKey <key>`.
  *

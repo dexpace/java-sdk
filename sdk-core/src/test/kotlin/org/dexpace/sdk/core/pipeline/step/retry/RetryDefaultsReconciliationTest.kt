@@ -11,9 +11,9 @@ import org.dexpace.sdk.core.client.HttpClient
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.Protocol
-import org.dexpace.sdk.core.http.pipeline.HttpPipelineBuilder
-import org.dexpace.sdk.core.http.pipeline.steps.DefaultRetryStep
-import org.dexpace.sdk.core.http.pipeline.steps.HttpRetryOptions
+import org.dexpace.sdk.core.http.pipeline.legacy.HttpPipelineBuilder
+import org.dexpace.sdk.core.http.pipeline.legacy.steps.DefaultRetryStep
+import org.dexpace.sdk.core.http.pipeline.legacy.steps.HttpRetryOptions
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response

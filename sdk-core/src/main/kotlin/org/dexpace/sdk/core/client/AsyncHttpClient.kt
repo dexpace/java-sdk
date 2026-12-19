@@ -113,7 +113,7 @@ public fun interface AsyncHttpClient : AutoCloseable {
  *
  * ## Cancellation
  * Cancelling the returned future with `cancel(true)` interrupts the worker thread running the
- * in-flight `execute(...)`, matching [HttpPipeline.toAsync][org.dexpace.sdk.core.http.pipeline.toAsync]'s
+ * in-flight `execute(...)`, matching [HttpPipeline.toAsync][org.dexpace.sdk.core.http.pipeline.legacy.toAsync]'s
  * cancellation semantics. The interrupt is delivered only while the send is actually executing — a
  * not-yet-started task (still queued on [executor]) is simply abandoned, and an already-completed
  * send is unaffected. `cancel(false)` completes the future as cancelled without interrupting the

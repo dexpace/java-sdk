@@ -31,8 +31,8 @@ during initial adoption" and saying to "Tighten incrementally".
 - **Rule.** Rules 9.9 and kotlin-jvm 2.9 allow `synchronized` around a short critical section that
   cannot suspend. Here no code holds a `synchronized` block or `@Synchronized`: a lock is a
   `ReentrantLock` taken by `withLock` (`CLAUDE.md`, "Conventions (enforced …)"), as `lock` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/BearerTokenAuthStep.kt` is.
-  #512 will forbid both.
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/legacy/steps/BearerTokenAuthStep.kt`
+  is. #512 will forbid both.
 - **Why.** On JDK 21, the target of `sdk-async-virtualthreads`, a virtual thread blocking inside a
   monitor pins its carrier thread, where one blocking under a `ReentrantLock` unmounts; #6 set the
   convention for that reason. #13 replaced the published `RequestRecorder` fixture's

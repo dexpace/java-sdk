@@ -151,7 +151,7 @@ private class InterruptibleFuture<T> : CompletableFuture<T>() {
  *
  * This is the single interrupting-future construction shared by the sync→async bridges
  * ([org.dexpace.sdk.core.client.asAsync] and
- * [HttpPipeline.toAsync][org.dexpace.sdk.core.http.pipeline.toAsync]), so both deliver identical
+ * [HttpPipeline.toAsync][org.dexpace.sdk.core.http.pipeline.legacy.toAsync]), so both deliver identical
  * cancellation semantics. For the interrupt to actually abort blocking I/O, [task] must honour
  * `Thread.interrupt()` (the shipped transports do — see the cancellation contract in
  * `docs/architecture.md`).

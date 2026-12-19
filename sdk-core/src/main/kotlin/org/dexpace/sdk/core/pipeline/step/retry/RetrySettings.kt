@@ -30,7 +30,7 @@ private val MAX_NANO_REPRESENTABLE_DELAY: Duration = Duration.ofNanos(Long.MAX_V
  * ## Defaults (Square + gax tuned)
  *
  * These are the canonical SDK retry defaults, shared with the stage-based
- * [DefaultRetryStep][org.dexpace.sdk.core.http.pipeline.steps.DefaultRetryStep] so both retry
+ * [DefaultRetryStep][org.dexpace.sdk.core.http.pipeline.legacy.steps.DefaultRetryStep] so both retry
  * stacks compute the same backoff schedule and honour the same retryable-status policy.
  *  - [totalTimeout] = 30 s — hard budget for all attempts combined.
  *  - [initialDelay] = 200 ms — first retry waits this long (subject to jitter).
@@ -242,7 +242,7 @@ public class RetrySettings
 
             /**
              * Canonical exponential-backoff multiplier shared by both retry stacks: each delay is
-             * `previous * 2.0`. Exposed so the stage-based [DefaultRetryStep][org.dexpace.sdk.core.http.pipeline.steps.DefaultRetryStep]
+             * `previous * 2.0`. Exposed so the stage-based [DefaultRetryStep][org.dexpace.sdk.core.http.pipeline.legacy.steps.DefaultRetryStep]
              * and the recovery-aware [RetryRecovery] compute the same schedule from one constant.
              */
             public const val DEFAULT_DELAY_MULTIPLIER: Double = 2.0
@@ -258,7 +258,7 @@ public class RetrySettings
              * Canonical retry budget shared by both stacks: **3 total attempts**, i.e. the initial
              * send plus 2 retries. The recovery-aware [RetryRecovery] counts total attempts directly
              * via [maxAttempts]; the stage-based step counts retries, so its equivalent default is
-             * [DefaultRetryStep.DEFAULT_MAX_RETRIES][org.dexpace.sdk.core.http.pipeline.steps.DefaultRetryStep.DEFAULT_MAX_RETRIES]
+             * [DefaultRetryStep.DEFAULT_MAX_RETRIES][org.dexpace.sdk.core.http.pipeline.legacy.steps.DefaultRetryStep.DEFAULT_MAX_RETRIES]
              * `= 2`. Both yield the same 3 sends.
              */
             public const val DEFAULT_MAX_ATTEMPTS: Int = 3
@@ -284,7 +284,7 @@ public class RetrySettings
              * [HttpException.isRetryable][org.dexpace.sdk.core.http.response.exception.HttpException.isRetryable]
              * (which is itself derived from [RetryUtils.isRetryable][org.dexpace.sdk.core.internal.RetryUtils.isRetryable]).
              * With this default set the recovery-aware step retries the same common statuses the
-             * stage-based [DefaultRetryStep][org.dexpace.sdk.core.http.pipeline.steps.DefaultRetryStep]
+             * stage-based [DefaultRetryStep][org.dexpace.sdk.core.http.pipeline.legacy.steps.DefaultRetryStep]
              * does via `RetryUtils` — `408` included, so the two stacks agree on the 408 stance.
              * Callers wanting a stricter posture can pass a tighter set to the builder.
              */
