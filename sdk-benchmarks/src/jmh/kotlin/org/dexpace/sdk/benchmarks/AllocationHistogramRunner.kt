@@ -22,6 +22,10 @@ import javax.management.ObjectName
 public object AllocationHistogramRunner {
     private const val WARMUP_CALLS: Int = 5_000
     private const val MEASURED_CALLS: Int = 1_000_000
+    private const val GROUP_INSTANCES: Int = 1
+    private const val GROUP_BYTES: Int = 2
+    private const val GROUP_CLASS_NAME: Int = 3
+    private const val MIN_PRINTED_BYTES_PER_CALL: Double = 0.01
     private val histogramLineRegex: Regex = Regex("""^\s*\d+:\s+(\d+)\s+(\d+)\s+(\S+).*$""")
 
     @Volatile
@@ -53,6 +57,9 @@ public object AllocationHistogramRunner {
 
         val deltas =
             after.entries.mapNotNull { (className, afterCounts) ->
+                // Exclude HotSpot's internal TLAB-padding filler arrays emitted when Epsilon GC
+                // retires TLAB tails; they are JVM allocator padding, not application allocations.
+                if (className.contains("jdk.internal.vm.Filler")) return@mapNotNull null
                 val beforeCounts = before[className]
                 val deltaInstances = afterCounts.first - (beforeCounts?.first ?: 0L)
                 val deltaBytes = afterCounts.second - (beforeCounts?.second ?: 0L)
@@ -117,13 +124,14 @@ public object AllocationHistogramRunner {
             val instances = match.groupValues[GROUP_INSTANCES].toLong()
             val bytes = match.groupValues[GROUP_BYTES].toLong()
             val className = match.groupValues[GROUP_CLASS_NAME]
-            result[className] = instances to bytes
+            val prev = result[className]
+            result[className] =
+                if (prev == null) {
+                    instances to bytes
+                } else {
+                    (prev.first + instances) to (prev.second + bytes)
+                }
         }
         return result
     }
-
-    private const val GROUP_INSTANCES: Int = 1
-    private const val GROUP_BYTES: Int = 2
-    private const val GROUP_CLASS_NAME: Int = 3
-    private const val MIN_PRINTED_BYTES_PER_CALL: Double = 0.01
 }

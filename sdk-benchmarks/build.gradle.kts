@@ -73,29 +73,50 @@ val verifyAllocations =
             propsFile.inputStream().use { props.load(it) }
 
             val marginBytes =
-                props.getProperty("margin.bytes")?.trim()?.toDoubleOrNull()
+                props.getProperty("margin.bytes")?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
                     ?: throw GradleException("Missing or invalid 'margin.bytes' in ${propsFile.name}")
 
             val gateRulesByScenario = linkedMapOf<String, List<String>>()
             val baselinesByScenario = linkedMapOf<String, Double>()
             for (rawKey in props.stringPropertyNames().sorted()) {
-                if (rawKey.startsWith("scenario.") && rawKey.endsWith(".gate")) {
-                    val id = rawKey.removePrefix("scenario.").removeSuffix(".gate")
-                    val rules =
-                        props.getProperty(rawKey)
-                            .split(',')
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() }
-                    if (rules.isEmpty()) {
-                        throw GradleException("Empty gate rule for scenario '$id' in ${propsFile.name}")
+                when {
+                    rawKey == "margin.bytes" -> Unit
+                    rawKey.startsWith("scenario.") && rawKey.endsWith(".gate") -> {
+                        val id = rawKey.removePrefix("scenario.").removeSuffix(".gate")
+                        if (id.isEmpty()) {
+                            throw GradleException("Empty scenario id in key '$rawKey' of ${propsFile.name}")
+                        }
+                        val rules =
+                            props.getProperty(rawKey)
+                                .split(',')
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                        if (rules.isEmpty()) {
+                            throw GradleException("Empty gate rule for scenario '$id' in ${propsFile.name}")
+                        }
+                        gateRulesByScenario[id] = rules
                     }
-                    gateRulesByScenario[id] = rules
-                } else if (rawKey.startsWith("scenario.") && rawKey.endsWith(".baseline")) {
-                    val id = rawKey.removePrefix("scenario.").removeSuffix(".baseline")
-                    baselinesByScenario[id] =
-                        props.getProperty(rawKey).trim().toDoubleOrNull()
-                            ?: throw GradleException("Invalid baseline value for scenario '$id' in ${propsFile.name}")
+                    rawKey.startsWith("scenario.") && rawKey.endsWith(".baseline") -> {
+                        val id = rawKey.removePrefix("scenario.").removeSuffix(".baseline")
+                        if (id.isEmpty()) {
+                            throw GradleException("Empty scenario id in key '$rawKey' of ${propsFile.name}")
+                        }
+                        baselinesByScenario[id] =
+                            props.getProperty(rawKey).trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+                                ?: throw GradleException(
+                                    "Invalid baseline value for scenario '$id' in ${propsFile.name}",
+                                )
+                    }
+                    else -> throw GradleException("Unknown property key '$rawKey' in ${propsFile.name}")
                 }
+            }
+
+            val orphanBaselines = baselinesByScenario.keys - gateRulesByScenario.keys
+            if (orphanBaselines.isNotEmpty()) {
+                throw GradleException(
+                    "Orphan baseline entries without a matching '.gate' rule in ${propsFile.name}: " +
+                        "${orphanBaselines.sorted()}",
+                )
             }
 
             @Suppress("UNCHECKED_CAST")
@@ -133,8 +154,13 @@ val verifyAllocations =
                 val scoreNumber = allocMetric?.get("score") as? Number
                 if (scoreNumber == null) {
                     breaches += "Scenario '$scenarioId' missing secondaryMetrics['gc.alloc.rate.norm'].score"
-                } else if (measured.put(scenarioId, scoreNumber.toDouble()) != null) {
-                    breaches += "Duplicate JMH result for scenario '$scenarioId'"
+                } else {
+                    val scoreValue = scoreNumber.toDouble()
+                    if (!scoreValue.isFinite() || scoreValue < 0.0) {
+                        breaches += "Scenario '$scenarioId' reported non-finite or negative score: $scoreValue"
+                    } else if (measured.put(scenarioId, scoreValue) != null) {
+                        breaches += "Duplicate JMH result for scenario '$scenarioId'"
+                    }
                 }
             }
 
@@ -189,7 +215,7 @@ val verifyAllocations =
                         }
                         rule.startsWith("max:") -> {
                             val maxVal =
-                                rule.removePrefix("max:").toDoubleOrNull()
+                                rule.removePrefix("max:").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
                                     ?: throw GradleException("Invalid max rule '$rule' for scenario '$scenarioId'")
                             if (actual > maxVal) {
                                 scenarioBreaches +=
@@ -252,18 +278,21 @@ tasks.named("check") {
 
 // Diagnostic class-histogram attribution task outside `check` (SD-9).
 // Run as: ./gradlew :sdk-benchmarks:allocationHistogram -Pscenario=oneHook
+// Heap defaults to 4g (overridable via -PhistogramXmx=<size>) so Epsilon GC (zero reclamation)
+// survives a failing ~2.5 KB/call scenario such as a regressed `logHeaders` over 1,000,000 calls.
 tasks.register<JavaExec>("allocationHistogram") {
     group = "verification"
     description = "Attributes per-call allocations by class using Epsilon GC and GC.class_histogram -all."
     javaLauncher.set(gateLauncher)
     classpath = sourceSets["jmh"].runtimeClasspath
     mainClass.set("org.dexpace.sdk.benchmarks.AllocationHistogramRunner")
+    val histogramXmx = (findProperty("histogramXmx") as? String)?.takeIf { it.isNotBlank() } ?: "4g"
     jvmArgs(
         requiredGateJvmFlags +
             listOf(
                 "-XX:+UnlockExperimentalVMOptions",
                 "-XX:+UseEpsilonGC",
-                "-Xmx2g",
+                "-Xmx$histogramXmx",
             ),
     )
     doFirst {

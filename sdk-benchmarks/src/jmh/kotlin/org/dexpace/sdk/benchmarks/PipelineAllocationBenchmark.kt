@@ -47,7 +47,7 @@ import java.util.concurrent.TimeUnit
 @State(Scope.Thread)
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
-open class PipelineAllocationBenchmark {
+public open class PipelineAllocationBenchmark {
     private lateinit var request: Request
     private lateinit var timeoutOptions: RequestOptions
     private lateinit var transport: ZeroAllocHttpClient
@@ -60,7 +60,7 @@ open class PipelineAllocationBenchmark {
     private lateinit var asyncPipeline: AsyncHttpPipeline
 
     @Setup(Level.Trial)
-    open fun setUp() {
+    public open fun setUp() {
         request =
             Request.builder()
                 .method(Method.GET)
@@ -120,31 +120,31 @@ open class PipelineAllocationBenchmark {
     }
 
     @Benchmark
-    open fun bare(): Response = transport.execute(request)
+    public open fun bare(): Response = transport.execute(request)
 
     @Benchmark
-    open fun empty(): Response = emptyPipeline.execute(request)
+    public open fun empty(): Response = emptyPipeline.execute(request)
 
     @Benchmark
-    open fun redirectRetry(): Response = redirectRetryPipeline.execute(request)
+    public open fun redirectRetry(): Response = redirectRetryPipeline.execute(request)
 
     @Benchmark
-    open fun standard(): Response = standardPipeline.execute(request)
+    public open fun standard(): Response = standardPipeline.execute(request)
 
     @Benchmark
-    open fun apiKey(): Response = apiKeyPipeline.execute(request)
+    public open fun apiKey(): Response = apiKeyPipeline.execute(request)
 
     @Benchmark
-    open fun logHeaders(): Response = logHeadersPipeline.execute(request)
+    public open fun logHeaders(): Response = logHeadersPipeline.execute(request)
 
     @Benchmark
-    open fun oneHook(): Response = oneHookPipeline.execute(request)
+    public open fun oneHook(): Response = oneHookPipeline.execute(request)
 
     @Benchmark
-    open fun timeout(): Response = emptyPipeline.execute(request, timeoutOptions)
+    public open fun timeout(): Response = emptyPipeline.execute(request, timeoutOptions)
 
     @Benchmark
-    open fun async(): Response = asyncPipeline.sendAsync(request).join()
+    public open fun async(): Response = asyncPipeline.sendAsync(request).join()
 
     private companion object {
         private const val TIMEOUT_SECONDS: Long = 30L
