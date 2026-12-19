@@ -93,8 +93,8 @@ body records (so no separate tracking issue is needed for SD-91).
 |---|---|---|---|---|---|---|
 | #555 | DefaultRedirectStep: non-ASCII lookalike host judged same-origin and sent credentials | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-40, SD-94 | `OriginTest` and `UrlCorpusTest` (M13; `a204323` sends credentials to `ıbm.example` lookalike) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
 | #556 | LinkHeaderPaginationStrategy: backslash in next-link authority sends credentials to foreign host | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-40, SD-44, SD-94 | `UrlCorpusTest` and §10.5's paginator `\` row on JDK 8 (M15; `a204323` sends credentials to `evil.example`) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
-| #557 | OkHttp: proxyAuthenticator sends proxy credentials to origin answering 407 inside HTTPS tunnel | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-31, SD-94 | `HttpTransportContract` in-tunnel 407 row on OkHttp (M17; `a204323` sends proxy credentials to origin) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
-| #558 | OkHttp: caller-set Proxy-Authorization forwarded to origin inside HTTPS tunnel | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-31, SD-94 | `HttpTransportContract` caller-set `Proxy-Authorization` in-tunnel row on OkHttp (M17; `a204323` forwards header to origin) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
+| #557 | OkHttp: proxyAuthenticator sends proxy credentials to origin answering 407 inside HTTPS tunnel | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-31, SD-94 | `HttpTransportContract` in-tunnel 407 row on OkHttp's managed builder (M17; `a204323` sends proxy credentials to origin) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92). A BYO client's `proxyAuthenticator` stays the caller's, `OkHttpTransport.create`'s KDoc showing the check that declines an origin's 407 (SD-31) |
+| #558 | OkHttp: caller-set Proxy-Authorization forwarded to origin inside HTTPS tunnel | followed | **Closed already** (as by design) | SD-31, SD-94 | `HttpTransportContract` caller-set `Proxy-Authorization` row pins OkHttp sending it to the origin inside a tunnel and the JDK transport to none (M17) | Each transport sends a caller-set `Proxy-Authorization` as its native client does, as most clients do; `OkHttpTransport.create`'s KDoc says where OkHttp sends it (SD-31) |
 | #559 | UrlRedactor: http(s) URL with no authority returned verbatim with userinfo | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-41, SD-70, SD-94 | `UrlRedactorTest` and `UrlCorpusTest` no-authority rows (M19; `a204323` returns `https:/u:secret@h/p` verbatim) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
 | #560 | JDK transport: URL failures quote full request URL with query secrets and userinfo | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-29, SD-94 | `HttpTransportContract` JDK URL-failure rows (M16; `a204323` quotes full URL in `URISyntaxException` or `IllegalArgumentException`) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
 | #561 | DefaultRedirectStep: unresolvable Location logged raw with query secrets | fixed | **Closes** (route B; **Closed already** under route A, implementation plan §1.3) | SD-59, REDIR-28, SD-94 | `RedirectTest` unresolvable-`Location` WARN rows (SD-59; `a204323` logs `location.raw` verbatim with query key) | Route A (recommended) fixes on `main` first, removing the `Closes` line (SD-92) |
@@ -611,8 +611,8 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # row
 | unaffected | 69 |
 | done | 66 |
 | moot | 54 |
-| fixed | 45 |
-| followed | 17 |
+| fixed | 44 |
+| followed | 18 |
 | partly done | 14 |
 | out of scope | 8 |
 | tracking | 4 |
@@ -621,26 +621,27 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # row
 
 | How it closes | Rows |
 |---|---|
-| **Closes** | 133 |
+| **Closes** | 132 |
 | **Referenced** | 98 |
 | **Untouched** | 69 |
-| **Closed already** | 44 |
+| **Closed already** | 45 |
 | **Not planned** | 8 |
 | **Comment** | 6 |
 
 6 rows change outcome if a confirmation is refused: #292, #356, #360, #460, #467, #468. Refused, #292, #356 and #360 are
 untouched, #460 is referenced, and #467 and #468 are closed after merge by a comment; the **Closes** count then falls by
-four and the **Not planned** count by two. Separately, each of the seven credential-leak issues #555–#561 fixed on
-`main` first under implementation plan §1.3's route A moves from **Closes** to **Closed already**.
+four and the **Not planned** count by two. Separately, each of the credential-leak issues #555–#557 and #559–#561 fixed
+on `main` first under implementation plan §1.3's route A moves from **Closes** to **Closed already**; #558 is closed
+already, as by design (SD-31).
 
 ## 16. The PR body's closing block
 
 As it should appear under the recommended answers, one keyword per issue (`closing-issues.md#closing-keywords`); each
 proving test is in the Test plan. The lines after the `Closes` lines use no closing keyword before a number, so they
 close nothing (`closing-issues.md#negated-keyword-still-closes`). SD-91's precondition was authorised directly by the
-maintainer (implementation plan §1.2; #552's body), so it takes no `Closes` line. The seven credential-leak lines
-(#555–#561) hold where this pull request fixes the leak (implementation plan §1.3's route B); one fixed on `main` first
-(route A) has no line, its issue closed by that fix (SD-92).
+maintainer (implementation plan §1.2; #552's body), so it takes no `Closes` line. The six credential-leak lines
+(#555–#557, #559–#561) hold where this pull request fixes the leak (implementation plan §1.3's route B); one fixed on
+`main` first (route A) has no line, its issue closed by that fix (SD-92). #558 has none, closed as by design (SD-31).
 
 ```text
 Closes #107
@@ -769,7 +770,6 @@ Closes #549 — the parser is internal (SD-83)
 Closes #555
 Closes #556
 Closes #557
-Closes #558
 Closes #559
 Closes #560
 Closes #561

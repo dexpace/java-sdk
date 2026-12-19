@@ -109,18 +109,7 @@ class OkHttpTransportCloseTest {
         assertTrue(executor.isShutdown, "use { } must invoke close() on exit")
     }
 
-    /**
-     * Reaches into the transport's underlying [OkHttpClient] to read its dispatcher
-     * executor. The transport stores the `OkHttpClient` in a `private val client` field,
-     * so reflection is the only way to observe it without changing the public API. The
-     * field name is stable — this test is one of the assertions on the OkHttp adapter's
-     * close contract and any rename would be a deliberate refactor that updates this
-     * helper too.
-     */
-    private fun extractDispatcherExecutor(transport: OkHttpTransport): java.util.concurrent.ExecutorService {
-        val field = OkHttpTransport::class.java.getDeclaredField("client")
-        field.isAccessible = true
-        val client = field.get(transport) as OkHttpClient
-        return client.dispatcher.executorService
-    }
+    /** Reads the dispatcher executor of the [OkHttpClient] the transport calls through. */
+    private fun extractDispatcherExecutor(transport: OkHttpTransport): java.util.concurrent.ExecutorService =
+        underlyingClient(transport).dispatcher.executorService
 }

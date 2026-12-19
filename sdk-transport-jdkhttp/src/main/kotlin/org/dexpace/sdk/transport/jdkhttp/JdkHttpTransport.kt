@@ -337,6 +337,19 @@ public class JdkHttpTransport private constructor(
          * copy threshold or of unknown length cannot be resent, so such a call fails with a
          * [NetworkException]; supply a replayable body (see the class documentation).
          *
+         * **Proxy authentication stays the caller's.** The client asks its own
+         * [java.net.Authenticator] about the 401s and 407s it receives, so one holding proxy
+         * credentials should return them only when `getRequestorType()` is `PROXY`, as the one
+         * [Builder.proxy] installs does: one that answers a `SERVER` request too sends them to any
+         * origin that answers 401, as `Authorization`. With any authenticator, the client also
+         * fails a Basic 401 it leaves unanswered and, on JDK 17 and 21, drops the request's own
+         * `Authorization` (#562). The client sends `Proxy-Authorization` to no origin: not for a
+         * 407 an origin returns inside a tunnel, which it asks the authenticator about as a `PROXY`
+         * request and then re-sends without the header, nor when a request carries the header
+         * itself, which the client puts on the tunnel's `CONNECT` (in a scheme
+         * `jdk.http.auth.tunneling.disabledSchemes` allows) or on the request a plain proxy
+         * forwards.
+         *
          * @param droppedHeaderLogging how the transport logs a model-valid header the JDK client
          *   cannot encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
          */

@@ -45,9 +45,10 @@ its requirement where one exists, and both trees' runs.
 - **Rule.** Where head and `main` differ, decide which is right on the specification's own terms,
   `docs/product-spec.md`'s requirement first. If `main` is right, fix the head. If neither is,
   build the right rule at its owner. A better behaviour that changes output is stated in the PR
-  body, whose Breaking section goes with a `!` in its title
-  (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#behaviour-break-needs-bang`).
-  A defect `main` shares is fixed or filed, never a reason to stop.
+  body: under Breaking, with a `!` title, where
+  `.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#behaviour-break-needs-bang`
+  makes it a break, else in its Summary. A defect `main` shares is fixed or filed, never a reason
+  to stop.
 - **Why.** A parity round copied a library defect and kept an order dependence "as on main"
   (dexpace/morphic#1016). Merged PRs tie the section to the `!`, so a `fix` changing an exit code
   states it in its Summary (dexpace/morphic#1181, dexpace/morphic#1186).

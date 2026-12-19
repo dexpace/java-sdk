@@ -23,6 +23,7 @@ import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.util.ProxyOptions
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
+import org.dexpace.sdk.transport.okhttp.internal.TunnelGatedProxyAuthenticator
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.Proxy
@@ -48,12 +49,16 @@ import org.dexpace.sdk.core.generics.Builder as SdkBuilder
  * Construction:
  * - [create] — BYO factory: hand the transport a fully-configured [OkHttpClient]
  *   (interceptors, dispatcher, SSL, connection pool, etc. are the caller's concern). The
- *   SDK does not clone or rebuild the supplied client. The transport's [close] is a no-op
- *   in this case — the caller owns the client's lifecycle.
+ *   SDK does not clone or rebuild the supplied client, so its `proxyAuthenticator` is the
+ *   caller's too ([create] says which 407s OkHttp hands it). The transport's [close] is a
+ *   no-op in this case — the caller owns the client's lifecycle.
  * - [builder] — SDK-managed config: only the knobs the SDK pipeline cares about
  *   (timeouts, proxy, followRedirects). Internally constructs an [OkHttpClient]. When the
  *   transport is built this way it owns the underlying client, so [close] shuts down its
  *   dispatcher executor, evicts its connection pool, and closes its cache (if any).
+ *
+ * Either way, a `Proxy-Authorization` header set on a request reaches OkHttp unaltered; [create]
+ * says where OkHttp sends it.
  *
  * The default for `followRedirects` is `false` because the SDK pipeline already has
  * `DefaultRedirectStep`; letting OkHttp follow redirects underneath would double-handle
@@ -370,8 +375,39 @@ public class OkHttpTransport private constructor(
 
         /**
          * BYO factory: wrap a fully-configured [OkHttpClient]. The supplied client is used
-         * verbatim — the SDK does not override `followRedirects`, timeouts, or interceptors,
-         * and [close] will NOT shut down this client (the caller owns its lifecycle).
+         * verbatim — the SDK does not override `followRedirects`, timeouts, interceptors or
+         * authenticators, and [close] will NOT shut down this client (the caller owns its
+         * lifecycle).
+         *
+         * **Proxy authentication stays the caller's.** OkHttp hands the client's
+         * `proxyAuthenticator` every 407 a call receives on a route through an HTTP proxy, a 407
+         * the origin server returns inside a `CONNECT` tunnel included, so an authenticator that
+         * adds the proxy's credentials whenever it is asked sends them to that origin. Have it
+         * answer only the proxy's own challenge, as the one [Builder.proxy] installs does:
+         *
+         * ```kotlin
+         * .proxyAuthenticator { route, response ->
+         *     val request = response.request
+         *     // The proxy reads a request on a route that does not tunnel, and the tunnel's own
+         *     // CONNECT, which OkHttp sends before any TLS handshake and not over HTTP/2 prior
+         *     // knowledge. Any other 407 comes from the origin, through the tunnel.
+         *     val fromProxy = route?.requiresTunnel() == false ||
+         *         (request.method == "CONNECT" && response.handshake == null &&
+         *             response.protocol != Protocol.H2_PRIOR_KNOWLEDGE)
+         *     if (!fromProxy || request.header("Proxy-Authorization") != null) {
+         *         null
+         *     } else {
+         *         request.newBuilder().header("Proxy-Authorization", Credentials.basic(user, password)).build()
+         *     }
+         * }
+         * ```
+         *
+         * A `Proxy-Authorization` header set on a request reaches OkHttp unaltered, and OkHttp
+         * sends it to the origin inside a tunnel and never on the `CONNECT`, which it builds from
+         * the route alone: such a header authenticates no tunnel. Give the proxy its credentials
+         * through the client's `proxyAuthenticator` instead, or, on a transport [builder] makes,
+         * through [Builder.proxy]. (The JDK transport's `java.net.http` client sends that header
+         * to no origin.)
          *
          * @param droppedHeaderLogging how the transport logs a model-valid header OkHttp cannot
          *   encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
@@ -493,8 +529,16 @@ public class OkHttpTransport private constructor(
          * defaults. The transport owns the resulting client, so [OkHttpTransport.close]
          * will shut down its dispatcher executor and evict its connection pool.
          */
-        override fun build(): OkHttpTransport {
-            val okBuilder = OkHttpClient.Builder()
+        override fun build(): OkHttpTransport = buildWith(OkHttpClient.Builder())
+
+        /**
+         * Builds the transport on [okBuilder] instead of a fresh `OkHttpClient.Builder`, applying
+         * the same settings [build] does. A test seam: it lets same-module tests give the
+         * SDK-managed client TLS trust material (such as `HandshakeCertificates`) this builder does
+         * not expose.
+         */
+        @JvmSynthetic
+        internal fun buildWith(okBuilder: OkHttpClient.Builder): OkHttpTransport {
             connectTimeout?.let { okBuilder.connectTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
             readTimeout?.let { okBuilder.readTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
             writeTimeout?.let { okBuilder.writeTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
@@ -518,7 +562,8 @@ public class OkHttpTransport private constructor(
          *  2. Non-proxy hosts are honoured via a [ProxySelector] that returns
          *     `Proxy.NO_PROXY` for matching hosts and the configured proxy otherwise.
          *  3. Credentials (when present) are wired through [Authenticator] —
-         *     a `Proxy-Authorization: Basic …` is added on 407 challenges.
+         *     a `Proxy-Authorization: Basic …` is added on a proxy's 407 challenge (to the
+         *     tunnel's `CONNECT`, or on a non-tunnelling proxy route), never on an origin's.
          *
          * This transport does **not** honour [ProxyOptions.challengeHandler]: a custom proxy
          * challenge handler (e.g. Digest) is not wired into OkHttp's `proxyAuthenticator`, which
@@ -562,20 +607,22 @@ public class OkHttpTransport private constructor(
             val pass = options.password
             if (user != null && pass != null) {
                 okBuilder.proxyAuthenticator(
-                    Authenticator { _, response ->
-                        // Basic auth challenge handler. Returns null when the credential
-                        // has already been supplied (avoids an infinite retry loop on a
-                        // wrong password) — the response itself carries the prior request.
-                        val priorRequest = response.request
-                        if (priorRequest.header("Proxy-Authorization") != null) {
-                            null
-                        } else {
-                            val credential = Credentials.basic(user, pass)
-                            priorRequest.newBuilder()
-                                .header("Proxy-Authorization", credential)
-                                .build()
-                        }
-                    },
+                    TunnelGatedProxyAuthenticator(
+                        Authenticator { _, response ->
+                            // Basic auth challenge handler. Returns null when the credential
+                            // has already been supplied (avoids an infinite retry loop on a
+                            // wrong password) — the response itself carries the prior request.
+                            val priorRequest = response.request
+                            if (priorRequest.header("Proxy-Authorization") != null) {
+                                null
+                            } else {
+                                val credential = Credentials.basic(user, pass)
+                                priorRequest.newBuilder()
+                                    .header("Proxy-Authorization", credential)
+                                    .build()
+                            }
+                        },
+                    ),
                 )
             }
         }
