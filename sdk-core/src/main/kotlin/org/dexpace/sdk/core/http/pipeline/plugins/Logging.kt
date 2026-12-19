@@ -117,7 +117,10 @@ public class Logging private constructor(
         private var readAheadPreview: Boolean = false
         private var configuredLogger: ClientLogger? = null
 
-        /** Sets the default [HttpLogLevel] applied when per-call options omit [LEVEL]. Defaults to [HttpLogLevel.NONE]. */
+        /**
+         * Sets the default [HttpLogLevel] applied when per-call options omit [LEVEL]. Defaults to
+         * [HttpLogLevel.NONE].
+         */
         public fun level(value: HttpLogLevel): Builder {
             this.level = value
             return this

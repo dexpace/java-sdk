@@ -52,7 +52,7 @@ internal fun prepareRequestForLogging(
     logger: ClientLogger?,
 ): PreparedRequest {
     val body = request.body
-    if (effectiveLevel != HttpLogLevel.BODY_AND_HEADERS || body == null) {
+    if (effectiveLevel != HttpLogLevel.BODY_AND_HEADERS || body == null || logger == null) {
         return PreparedRequest(request, replayablePreview = null, wrappedOneShot = null)
     }
     if (body.isReplayable()) {

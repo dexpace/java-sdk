@@ -246,85 +246,90 @@ class LoggingTest {
 
     // ---- SD-64 / OBS-46: Level precedence & narrowing ------------------------------------------
 
+    private fun textResponse(
+        request: Request,
+        text: String,
+    ): Response =
+        Response.builder()
+            .request(request)
+            .status(Status.OK)
+            .protocol(Protocol.HTTP_1_1)
+            .body(ResponseBody.create(OkioIoProvider.source(text.toByteArray()), null, text.length.toLong()))
+            .build()
+
+    private fun testLogging(
+        level: HttpLogLevel,
+        fake: FakeSlf4jLogger,
+    ): Logging = Logging.builder().level(level).logger(ClientLogger.forTesting(fake)).build()
+
     @Test
     fun `SD-64 deciding inputs - chain attribute can only lower level, never raise it`() =
         runBothDrivers { driver ->
-            // 1. Plugin HEADERS + interceptor chain attribute BODY_AND_HEADERS -> effective HEADERS
-            run {
-                val logging = Logging.builder().level(HttpLogLevel.HEADERS).build()
-                val req = Request.builder().get().url("https://api.example/v1/items").build()
-                var observedLevel: HttpLogLevel? = null
-                val pipeline =
-                    HttpPipeline.builder(makeTransport(driver) { r, _ -> simpleResponse(r) })
-                        .install(logging)
-                        .intercept(Position.ATTEMPT) { r, chain ->
-                            val derived = chain.with(Logging.LEVEL, HttpLogLevel.BODY_AND_HEADERS)
-                            observedLevel = resolveEffectiveLevel(logging.level, derived.call, derived.attributes)
-                            derived.proceed(r)
-                        }
-                        .build()
-                execute(driver, pipeline, req).close()
-                assertEquals(
-                    HttpLogLevel.HEADERS,
-                    observedLevel,
-                    "chain attribute must not raise HEADERS to BODY_AND_HEADERS on $driver",
-                )
-            }
+            val postReq =
+                Request.builder()
+                    .post(RequestBody.create("req-body".toByteArray()))
+                    .url("https://api.example/v1")
+                    .build()
+            val getReq = Request.builder().get().url("https://api.example/v1").build()
 
-            // 2. Plugin NONE + interceptor chain attribute HEADERS -> stays NONE (zero log events)
+            // 1. Plugin HEADERS + chain BODY_AND_HEADERS -> effective HEADERS (no body logs)
             run {
                 val fake = FakeSlf4jLogger()
-                val logging =
-                    Logging.builder()
-                        .level(HttpLogLevel.NONE)
-                        .logger(ClientLogger.forTesting(fake))
+                val pipeline =
+                    HttpPipeline.builder(makeTransport(driver) { r, _ -> textResponse(r, "resp-body") })
+                        .install(testLogging(HttpLogLevel.HEADERS, fake))
+                        .intercept(Position.ATTEMPT) { r, chain ->
+                            chain.with(Logging.LEVEL, HttpLogLevel.BODY_AND_HEADERS).proceed(r)
+                        }
                         .build()
+                assertEquals("resp-body", execute(driver, pipeline, postReq).body!!.string())
+                assertEquals(1, eventsNamed(fake, "http.request").size, "http.request on $driver")
+                val respKv = kvMap(eventsNamed(fake, "http.response").single())
+                assertFalse("request.body.preview" in respKv, "chain must not raise to request body on $driver")
+                assertTrue(eventsNamed(fake, "http.response.body").isEmpty(), "chain must not raise body on $driver")
+            }
+
+            // 2. Plugin NONE + chain HEADERS -> stays NONE (zero log events)
+            run {
+                val fake = FakeSlf4jLogger()
                 val pipeline =
                     HttpPipeline.builder(makeTransport(driver) { r, _ -> simpleResponse(r) })
-                        .install(logging)
+                        .install(testLogging(HttpLogLevel.NONE, fake))
                         .intercept(Position.ATTEMPT) { r, chain ->
                             chain.with(Logging.LEVEL, HttpLogLevel.HEADERS).proceed(r)
                         }
                         .build()
-                execute(driver, pipeline, Request.builder().get().url("https://api.example/v1").build()).close()
+                execute(driver, pipeline, getReq).close()
                 assertTrue(fake.records.isEmpty(), "chain attribute must not raise NONE to HEADERS on $driver")
             }
 
-            // 3. Options BODY_AND_HEADERS + no chain attribute -> BODY_AND_HEADERS
-            run {
-                val logging = Logging.builder().level(HttpLogLevel.HEADERS).build()
-                val req = Request.builder().get().url("https://api.example/v1/items").build()
-                val opts = RequestOptions.builder().attribute(Logging.LEVEL, HttpLogLevel.BODY_AND_HEADERS).build()
-                var observedLevel: HttpLogLevel? = null
-                val pipeline =
-                    HttpPipeline.builder(makeTransport(driver) { r, _ -> simpleResponse(r) })
-                        .install(logging)
-                        .intercept(Position.ATTEMPT) { r, chain ->
-                            observedLevel = resolveEffectiveLevel(logging.level, chain.call, chain.attributes)
-                            chain.proceed(r)
-                        }
-                        .build()
-                execute(driver, pipeline, req, opts).close()
-                assertEquals(HttpLogLevel.BODY_AND_HEADERS, observedLevel, "options must set base level on $driver")
-            }
-
-            // 4. Options BODY_AND_HEADERS + chain attribute NONE -> NONE (no logs emitted)
+            // 3. Options BODY_AND_HEADERS + no chain attribute -> BODY_AND_HEADERS (both body previews logged)
             run {
                 val fake = FakeSlf4jLogger()
-                val logging =
-                    Logging.builder()
-                        .level(HttpLogLevel.HEADERS)
-                        .logger(ClientLogger.forTesting(fake))
+                val opts = RequestOptions.builder().attribute(Logging.LEVEL, HttpLogLevel.BODY_AND_HEADERS).build()
+                val pipeline =
+                    HttpPipeline.builder(makeTransport(driver) { r, _ -> textResponse(r, "resp-body") })
+                        .install(testLogging(HttpLogLevel.HEADERS, fake))
                         .build()
+                assertEquals("resp-body", execute(driver, pipeline, postReq, opts).body!!.string())
+                val respKv = kvMap(eventsNamed(fake, "http.response").single())
+                assertEquals("req-body", respKv["request.body.preview"], "options must log request body on $driver")
+                val bodyKv = kvMap(eventsNamed(fake, "http.response.body").single())
+                assertEquals("resp-body", bodyKv["response.body.preview"], "options must log response body on $driver")
+            }
+
+            // 4. Options BODY_AND_HEADERS + chain NONE -> NONE (no logs emitted)
+            run {
+                val fake = FakeSlf4jLogger()
                 val opts = RequestOptions.builder().attribute(Logging.LEVEL, HttpLogLevel.BODY_AND_HEADERS).build()
                 val pipeline =
                     HttpPipeline.builder(makeTransport(driver) { r, _ -> simpleResponse(r) })
-                        .install(logging)
+                        .install(testLogging(HttpLogLevel.HEADERS, fake))
                         .intercept(Position.ATTEMPT) { r, chain ->
                             chain.with(Logging.LEVEL, HttpLogLevel.NONE).proceed(r)
                         }
                         .build()
-                execute(driver, pipeline, Request.builder().get().url("https://api.example/v1").build(), opts).close()
+                execute(driver, pipeline, getReq, opts).close()
                 assertTrue(fake.records.isEmpty(), "chain NONE must silence options BODY_AND_HEADERS on $driver")
             }
         }
@@ -1038,6 +1043,62 @@ class LoggingTest {
             assertEquals(false, bodyEv["response.body.truncated"])
             assertEquals("12345678", resp.body!!.string())
             assertEquals(1, eventsNamed(fake, "http.response.body").size)
+        }
+
+    @Test
+    fun `failing readAheadPreview peek closes original response body exactly once and logs failure`() =
+        runBothDrivers { driver ->
+            val fake = FakeSlf4jLogger()
+            val tracer = RecordingTracer()
+            val closeCalls = AtomicInteger(0)
+            val boom = IOException("peek read failed")
+            val failingBody =
+                object : ResponseBody() {
+                    private val src = OkioIoProvider.bufferedSource(failingAfterChunkSource("ab", boom))
+
+                    override fun mediaType(): MediaType = MediaType.parse("text/plain")
+
+                    override fun contentLength(): Long = 4L
+
+                    override fun source(): BufferedSource = src
+
+                    override fun close() {
+                        closeCalls.incrementAndGet()
+                        src.close()
+                    }
+                }
+            val pipeline =
+                HttpPipeline.builder(
+                    makeTransport(driver) { req, _ ->
+                        Response.builder()
+                            .request(req)
+                            .status(Status.OK)
+                            .protocol(Protocol.HTTP_1_1)
+                            .body(failingBody)
+                            .build()
+                    },
+                )
+                    .install(
+                        Logging.builder()
+                            .level(HttpLogLevel.BODY_AND_HEADERS)
+                            .bodyPreviewMaxBytes(8)
+                            .readAheadPreview(true)
+                            .tracer(tracer)
+                            .logger(ClientLogger.forTesting(fake))
+                            .build(),
+                    )
+                    .build()
+
+            val thrown =
+                assertFailsWith<IOException> {
+                    execute(driver, pipeline, Request.builder().get().url("https://api.example/peek-fail").build())
+                }
+            assertSame(boom, thrown)
+            assertEquals(1, closeCalls.get(), "original response body must be closed exactly once on peek throw")
+            val failureRecord = eventsNamed(fake, "http.response").single()
+            assertEquals(Level.WARN, failureRecord.level)
+            assertEquals("IOException", kvMap(failureRecord)["error.type"])
+            assertTrue(tracer.spans[1].ended, "attempt span must end on peek failure")
         }
 
     @Test

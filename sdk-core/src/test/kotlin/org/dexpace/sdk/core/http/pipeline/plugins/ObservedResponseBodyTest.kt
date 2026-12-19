@@ -432,7 +432,12 @@ class ObservedResponseBodyTest {
         override fun read(
             sink: Buffer,
             byteCount: Long,
-        ): Long = 0L
+        ): Long {
+            if (Thread.interrupted()) {
+                throw AssertionError("Read loop spun on 0-byte reads until interrupted by timeout")
+            }
+            return 0L
+        }
 
         override fun exhausted(): Boolean = false
 

@@ -86,8 +86,11 @@ internal class ObservedResponseBody(
                     original.source()
                 } catch (t: Throwable) {
                     recordReadError(t)
-                    emitOnce(t)
-                    closeOriginalWithSuppressed(t)
+                    try {
+                        emitOnce(t)
+                    } finally {
+                        closeOriginalWithSuppressed(t)
+                    }
                     throw t
                 }
             val wrapped = provider.bufferedSource(ObservedSource(delegateSource))
@@ -98,9 +101,12 @@ internal class ObservedResponseBody(
     override fun close() {
         // Emit BEFORE closing original so superseded responses (Retry/Redirect) log their body
         // line before the underlying transport body is closed (BODY-38).
-        emitOnce(error = null)
-        if (closed.compareAndSet(false, true)) {
-            original.close()
+        try {
+            emitOnce(error = null)
+        } finally {
+            if (closed.compareAndSet(false, true)) {
+                original.close()
+            }
         }
     }
 
@@ -195,13 +201,19 @@ internal class ObservedResponseBody(
                     delegateSource.readNonZero(sink, byteCount)
                 } catch (t: Throwable) {
                     recordReadError(t)
-                    emitOnce(t)
-                    closeOriginalWithSuppressed(t)
+                    try {
+                        emitOnce(t)
+                    } finally {
+                        closeOriginalWithSuppressed(t)
+                    }
                     throw t
                 }
             if (n < 0L) {
-                emitOnce(error = null)
-                closeOriginalQuietly()
+                try {
+                    emitOnce(error = null)
+                } finally {
+                    closeOriginalQuietly()
+                }
                 return -1L
             }
             captureReadSlice(sink, offsetBefore, n)
