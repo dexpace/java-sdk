@@ -8,8 +8,12 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
+import org.dexpace.sdk.core.auth.BearerToken
 import org.dexpace.sdk.core.auth.HttpBasicAuthenticator
+import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
+import org.dexpace.sdk.core.auth.TokenCredential
+import org.dexpace.sdk.core.auth.TokenRequest
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.config.Clock
@@ -93,7 +97,9 @@ class RedactedToStringTest {
             setOf(
                 "org.dexpace.sdk.core.auth.ApiKeyAuthenticator",
                 "org.dexpace.sdk.core.auth.HttpBasicAuthenticator",
+                "org.dexpace.sdk.core.auth.HttpBearerAuthenticator",
                 "org.dexpace.sdk.core.auth.SecurityRequirement",
+                "org.dexpace.sdk.core.auth.TokenRequest",
                 "org.dexpace.sdk.core.client.Call",
                 "org.dexpace.sdk.core.http.pipeline.Chain",
                 "org.dexpace.sdk.core.http.pipeline.HttpPipeline",
@@ -239,12 +245,19 @@ class RedactedToStringTest {
         val apiKeyQuery = ApiKeyAuthenticator.query("apiKeyQuery", "api_key", PLANTED_QUERY)
         val apiKeyCookie = ApiKeyAuthenticator.cookie("apiKeyCookie", "sid", PLANTED_COOKIE)
         val basicAuth = HttpBasicAuthenticator("basic", PLANTED_USERINFO_USER, PLANTED_USERINFO_PASS)
+        val bearerAuth =
+            HttpBearerAuthenticator(
+                "bearer",
+                TokenCredential { _, _ -> BearerToken(PLANTED_AUTH, null) },
+            )
+        val tokenRequest = TokenRequest.of(listOf("read", "write"))
         val authPlugin =
             Auth.builder()
                 .authenticator(apiKeyHeader)
                 .authenticator(apiKeyQuery)
                 .authenticator(apiKeyCookie)
                 .authenticator(basicAuth)
+                .authenticator(bearerAuth)
                 .defaultSecurity(SecurityRequirement.of("apiKeyHeader"))
                 .build()
         val authPipeline = HttpPipeline.builder(transport).install(authPlugin).build()
@@ -253,6 +266,8 @@ class RedactedToStringTest {
             "ApiKeyAuthenticator.query" to apiKeyQuery.toString(),
             "ApiKeyAuthenticator.cookie" to apiKeyCookie.toString(),
             "HttpBasicAuthenticator" to basicAuth.toString(),
+            "HttpBearerAuthenticator" to bearerAuth.toString(),
+            "TokenRequest" to tokenRequest.toString(),
             "Auth" to authPlugin.toString(),
             "AuthPipeline.describe" to authPipeline.describe(),
         )

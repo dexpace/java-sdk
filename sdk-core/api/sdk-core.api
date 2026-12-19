@@ -251,6 +251,17 @@ public final class org/dexpace/sdk/core/auth/HttpBasicAuthenticator : org/dexpac
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class org/dexpace/sdk/core/auth/HttpBearerAuthenticator : org/dexpace/sdk/core/auth/Authenticator {
+	public fun <init> (Ljava/lang/String;Lorg/dexpace/sdk/core/auth/TokenCredential;)V
+	public fun <init> (Ljava/lang/String;Lorg/dexpace/sdk/core/auth/TokenCredential;Ljava/time/Duration;)V
+	public synthetic fun <init> (Ljava/lang/String;Lorg/dexpace/sdk/core/auth/TokenCredential;Ljava/time/Duration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun authenticate (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+	public fun authenticateAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Ljava/util/concurrent/CompletionStage;
+	public fun getScheme ()Ljava/lang/String;
+	public fun onChallenge (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class org/dexpace/sdk/core/auth/KeyCredential : org/dexpace/sdk/core/auth/Credential {
 	public fun <init> (Ljava/lang/String;)V
 	public fun <init> (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/HttpHeaderName;)V
@@ -292,6 +303,25 @@ public final class org/dexpace/sdk/core/auth/SecurityRequirement$Builder : org/d
 public final class org/dexpace/sdk/core/auth/SecurityRequirement$Companion {
 	public final fun builder ()Lorg/dexpace/sdk/core/auth/SecurityRequirement$Builder;
 	public final fun of (Ljava/lang/String;[Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/SecurityRequirement;
+}
+
+public abstract interface class org/dexpace/sdk/core/auth/TokenCredential {
+	public abstract fun getToken (Lorg/dexpace/sdk/core/auth/TokenRequest;Lorg/dexpace/sdk/core/client/Sender;)Lorg/dexpace/sdk/core/auth/BearerToken;
+	public fun getTokenAsync (Lorg/dexpace/sdk/core/auth/TokenRequest;Lorg/dexpace/sdk/core/client/Sender;)Ljava/util/concurrent/CompletionStage;
+}
+
+public final class org/dexpace/sdk/core/auth/TokenRequest {
+	public static final field Companion Lorg/dexpace/sdk/core/auth/TokenRequest$Companion;
+	public synthetic fun <init> (Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getScopes ()Ljava/util/List;
+	public fun hashCode ()I
+	public static final fun of (Ljava/util/List;)Lorg/dexpace/sdk/core/auth/TokenRequest;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/auth/TokenRequest$Companion {
+	public final fun of (Ljava/util/List;)Lorg/dexpace/sdk/core/auth/TokenRequest;
 }
 
 public abstract interface class org/dexpace/sdk/core/client/AsyncHttpClient : java/lang/AutoCloseable {

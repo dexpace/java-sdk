@@ -101,4 +101,71 @@ final class AuthJavaInteropTest {
         }
         assertEquals("j-key", transport.getRequests().get(1).getHeaders().get("X-Api-Key"));
     }
+
+    @Test
+    void tokenCredentialLambdaAndBearerAuthenticatorWorkFromJava() throws Exception {
+        TokenRequest tokenRequest = TokenRequest.of(Collections.singletonList("items:read"));
+        assertEquals(Collections.singletonList("items:read"), tokenRequest.getScopes());
+
+        TokenCredential lambdaCredential =
+                (req, sender) -> new BearerToken("java-tok-" + req.getScopes().get(0), null);
+
+        HttpBearerAuthenticator bearer = new HttpBearerAuthenticator("oauth", lambdaCredential);
+        FakeHttpTransport transport =
+                new FakeHttpTransport()
+                        .respond(
+                                (r, c) ->
+                                        Response.builder()
+                                                .request(r)
+                                                .status(Status.OK)
+                                                .protocol(Protocol.HTTP_1_1)
+                                                .build());
+        HttpPipeline pipeline =
+                HttpPipeline.builder(transport)
+                        .install(
+                                Auth.builder()
+                                        .authenticator(bearer)
+                                        .defaultSecurity(
+                                                SecurityRequirement.of("oauth", "items:read"))
+                                        .build())
+                        .build();
+        assertNull(lambdaCredential.getTokenAsync(tokenRequest, pipeline));
+
+        Request request = Request.builder().get().url("https://api.example/items").build();
+        try (Response resp = pipeline.send(request)) {
+            assertEquals(200, resp.getStatus().getCode());
+        }
+        assertEquals(
+                "Bearer java-tok-items:read",
+                transport.getRequests().get(0).getHeaders().get(HttpHeaderName.AUTHORIZATION));
+    }
+
+    @Test
+    void nullReturningJavaTokenCredentialThrowsIllegalStateException() {
+        TokenCredential nullCredential = (req, sender) -> null;
+        HttpBearerAuthenticator bearer = new HttpBearerAuthenticator("oauth", nullCredential);
+        FakeHttpTransport transport =
+                new FakeHttpTransport()
+                        .respond(
+                                (r, c) ->
+                                        Response.builder()
+                                                .request(r)
+                                                .status(Status.OK)
+                                                .protocol(Protocol.HTTP_1_1)
+                                                .build());
+        HttpPipeline pipeline =
+                HttpPipeline.builder(transport)
+                        .install(
+                                Auth.builder()
+                                        .authenticator(bearer)
+                                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                                        .build())
+                        .build();
+
+        Request request = Request.builder().get().url("https://api.example/items").build();
+        IllegalStateException thrown =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        IllegalStateException.class, () -> pipeline.send(request));
+        assertTrue(thrown.getMessage().contains("null"));
+    }
 }
