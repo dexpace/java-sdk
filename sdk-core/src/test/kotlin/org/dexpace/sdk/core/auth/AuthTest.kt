@@ -2271,6 +2271,204 @@ class AuthTest {
             }
         }
 
+    @Test
+    fun `401 with WWW-Authenticate when onChallenge returns null leaves body open and emits declined event`() =
+        runBothDrivers { driver ->
+            val events = CopyOnWriteArrayList<Any>()
+            val body401 = CloseCountingResponseBody.ofText("declined-401")
+            val transport =
+                FakeHttpTransport().respond { req, _ ->
+                    unauthorizedResponse(req, listOf("Bearer realm=\"api\""), body401)
+                }
+            val decliningAuth =
+                object : Authenticator {
+                    override val scheme: String = "custom"
+
+                    override fun authenticate(
+                        request: Request,
+                        call: Call,
+                        scopes: List<String>,
+                    ): Request = request
+
+                    override fun onChallenge(
+                        rejected: Request,
+                        response: Response,
+                        call: Call,
+                        scopes: List<String>,
+                    ): Request? = null
+                }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .eventSink(recordingSink(events))
+                    .install(
+                        Auth.builder()
+                            .authenticator(decliningAuth)
+                            .defaultSecurity(SecurityRequirement.of("custom"))
+                            .build(),
+                    )
+                    .build()
+
+            val resp = execute(driver, pipeline, getRequest())
+            try {
+                assertEquals(401, resp.status.code)
+                assertEquals(0, body401.closeCount, "401 body must remain open when onChallenge declines")
+                val challenged = events.filterIsInstance<AuthChallenged>().single()
+                assertFalse(challenged.isReplayed)
+                assertEquals("declined", challenged.reason)
+            } finally {
+                resp.close()
+            }
+        }
+
+    @Test
+    fun `401 from untrusted origin after authenticator URL rewrite never reaches onChallenge`() =
+        runBothDrivers { driver ->
+            val challengeCalls = AtomicInteger(0)
+            val transport =
+                FakeHttpTransport().respond { req, _ ->
+                    unauthorizedResponse(req, listOf("Custom realm=\"evil\""))
+                }
+            val rewritingAuth =
+                object : Authenticator {
+                    override val scheme: String = "rewriter"
+
+                    override fun authenticate(
+                        request: Request,
+                        call: Call,
+                        scopes: List<String>,
+                    ): Request = request.newBuilder().url("https://untrusted.example/401").build()
+
+                    override fun onChallenge(
+                        rejected: Request,
+                        response: Response,
+                        call: Call,
+                        scopes: List<String>,
+                    ): Request? {
+                        challengeCalls.incrementAndGet()
+                        return rejected
+                    }
+                }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(
+                        Auth.builder()
+                            .authenticator(rewritingAuth)
+                            .defaultSecurity(SecurityRequirement.of("rewriter"))
+                            .build(),
+                    )
+                    .build()
+
+            execute(driver, pipeline, getRequest("https://trusted.example/start")).use { resp ->
+                assertEquals(401, resp.status.code)
+            }
+            assertEquals(0, challengeCalls.get())
+        }
+
+    @Test
+    fun `ATTEMPT onAbort hook stays live across a 401 challenge replay`() {
+        val attemptAborts = AtomicInteger(0)
+        val replayEntered = CountDownLatch(1)
+        val attemptNum = AtomicInteger(0)
+        val transport =
+            FakeHttpTransport().respond { req, call ->
+                if (attemptNum.getAndIncrement() == 0) {
+                    unauthorizedResponse(req, listOf("Custom realm=\"api\""))
+                } else {
+                    replayEntered.countDown()
+                    call.sleep(Duration.ofSeconds(10))
+                    okResponse(req)
+                }
+            }
+        val auth =
+            object : Authenticator {
+                override val scheme: String = "custom"
+
+                override fun authenticate(
+                    request: Request,
+                    call: Call,
+                    scopes: List<String>,
+                ): Request = request
+
+                override fun onChallenge(
+                    rejected: Request,
+                    response: Response,
+                    call: Call,
+                    scopes: List<String>,
+                ): Request = rejected.newBuilder().setHeader("X-Replayed", "1").build()
+            }
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(executor)
+                    .onRequest(Position.ATTEMPT) { req, call ->
+                        call.onAbort { attemptAborts.incrementAndGet() }
+                        req
+                    }
+                    .install(
+                        Auth.builder().authenticator(auth).defaultSecurity(SecurityRequirement.of("custom")).build(),
+                    )
+                    .build()
+
+            val future = pipeline.sendAsync(getRequest())
+            assertTrue(replayEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(future.cancel(false))
+            awaitCondition { attemptAborts.get() == 1 }
+            assertEquals(1, attemptAborts.get())
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `inline ahead-of-expiry refresh stamps fresh token on success and propagates caller deadline`() {
+        val clock = FixedClock(Instant.EPOCH)
+        val fetches = AtomicInteger(0)
+        val cred =
+            TokenCredential { _, sender ->
+                when (fetches.incrementAndGet()) {
+                    1 -> BearerToken("tok-1", clock.now().plusSeconds(60))
+                    2 -> BearerToken("tok-2-fresh", clock.now().plusSeconds(120))
+                    else -> {
+                        sender.send(Request.builder().get().url("https://api.example/slow-token").build()).use {
+                            BearerToken("tok-3", clock.now().plusSeconds(120))
+                        }
+                    }
+                }
+            }
+        val bearer = HttpBearerAuthenticator("oauth", cred, Duration.ofSeconds(30))
+        val transport =
+            FakeHttpTransport().respond { req, call ->
+                if (req.url.path == "/slow-token") {
+                    call.sleep(Duration.ofSeconds(5))
+                }
+                okResponse(req)
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .install(Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+                .build()
+
+        // Cold fetch -> tok-1 (expires at +60s).
+        pipeline.send(getRequest()).close()
+        assertEquals("Bearer tok-1", transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION))
+
+        // Inside refreshAhead (+45s): inline refresh succeeds -> caller stamps tok-2-fresh (expires at +165s)!
+        clock.advance(Duration.ofSeconds(45))
+        pipeline.send(getRequest()).close()
+        assertEquals("Bearer tok-2-fresh", transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION))
+
+        // Inside tok-2-fresh's refreshAhead (+150s): inline refresh hits caller's deadline -> propagates!
+        clock.advance(Duration.ofSeconds(105))
+        assertFailsWith<DeadlineExceededException> {
+            pipeline.send(
+                getRequest(),
+                RequestOptions.builder().timeout(Duration.ofMillis(100)).build(),
+            )
+        }
+    }
+
     private fun awaitCondition(
         timeoutMs: Long = 5_000L,
         condition: () -> Boolean,

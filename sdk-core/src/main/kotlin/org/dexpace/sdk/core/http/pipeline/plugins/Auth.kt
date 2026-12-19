@@ -213,7 +213,8 @@ internal class AuthSlotStage(
         val response = call.descend(nextStage, authorized, chainAttributes)
 
         if (response.status.code != HTTP_UNAUTHORIZED ||
-            response.headers.get(HttpHeaderName.WWW_AUTHENTICATE) == null
+            response.headers.get(HttpHeaderName.WWW_AUTHENTICATE) == null ||
+            !Origin.isTrusted(call, authorized.url)
         ) {
             return response
         }
@@ -388,7 +389,6 @@ internal class AuthSlotStage(
 
         emitAuthChallenged(call, scheme, isReplayed = true, reason = REASON_REPLAYED)
         closeQuietly(original401)
-        call.resetAttemptAbortHooks()
         val prevReplay = call.isReplay
         call.isReplay = true
         return try {

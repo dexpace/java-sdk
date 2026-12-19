@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.isCancellationIo
+import org.dexpace.sdk.core.client.lockYielding
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.FetchBoundSender
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
@@ -31,7 +32,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
@@ -76,7 +76,12 @@ internal class BearerTokenCache(
             return handleRefreshAheadBlocking(key, existing, cached, request, call, now)
         }
         val future = createWaiterFuture(key, request, call, now)
-        return call.await(future)
+        return try {
+            call.await(future)
+        } catch (t: Throwable) {
+            future.cancel(false)
+            throw t
+        }
     }
 
     /** Non-blocking authentication entry point (AUTH-37, AUTH-45). Never blocks the caller. */
@@ -474,7 +479,7 @@ internal class BearerTokenCache(
 
         override fun run() {
             val sender =
-                lock.withLock {
+                lock.withLockYielding {
                     if (state != STATE_NEW) {
                         return
                     }
@@ -487,7 +492,7 @@ internal class BearerTokenCache(
 
         internal fun tryClaimAndRunInline(runnerCall: Call): Boolean {
             val sender =
-                lock.withLock {
+                lock.withLockYielding {
                     if (state != STATE_NEW) {
                         return false
                     }
@@ -500,10 +505,10 @@ internal class BearerTokenCache(
             return true
         }
 
-        internal fun waiterCount(): Int = lock.withLock { activeWaiters }
+        internal fun waiterCount(): Int = lock.withLockYielding { activeWaiters }
 
         internal fun tryAddWaiter(): Boolean =
-            lock.withLock {
+            lock.withLockYielding {
                 if (state == STATE_CANCELLED || state == STATE_DONE) {
                     false
                 } else {
@@ -516,7 +521,7 @@ internal class BearerTokenCache(
             var senderToCancel: FetchBoundSender? = null
             var shouldCompleteCancelled = false
             val currentThread = Thread.currentThread()
-            lock.withLock {
+            lock.withLockYielding {
                 if (activeWaiters > 0) {
                     activeWaiters -= 1
                 }
@@ -550,7 +555,7 @@ internal class BearerTokenCache(
 
         internal fun failSubmission(error: Throwable) {
             val shouldFinish =
-                lock.withLock {
+                lock.withLockYielding {
                     if (state == STATE_NEW) {
                         state = STATE_DONE
                         true
@@ -605,7 +610,7 @@ internal class BearerTokenCache(
             try {
                 token =
                     if (runnerCall != null && runnerCall !== Call.NONE) {
-                        BlockingRegions.run(runnerCall, checkSyncInterrupt = false) {
+                        BlockingRegions.run(runnerCall) {
                             invokeGetTokenNullSafe(credential, key, sender)
                         }
                     } else {
@@ -628,7 +633,7 @@ internal class BearerTokenCache(
 
         private fun releaseRunnerThread() {
             var clearInterrupt = false
-            lock.withLock {
+            lock.withLockYielding {
                 runnerThread = null
                 clearInterrupt = deliveredInterrupt
             }
@@ -652,7 +657,7 @@ internal class BearerTokenCache(
                 return
             }
             val won =
-                lock.withLock {
+                lock.withLockYielding {
                     if (state == STATE_CANCELLED || state == STATE_DONE) {
                         false
                     } else {
@@ -672,7 +677,7 @@ internal class BearerTokenCache(
             runnerCall: Call?,
         ) {
             val won =
-                lock.withLock {
+                lock.withLockYielding {
                     if (state == STATE_CANCELLED || state == STATE_DONE) {
                         false
                     } else {
@@ -717,8 +722,11 @@ internal class BearerTokenCache(
         private val waiterCall: Call,
         initialFetch: InFlightFetch,
     ) {
-        private val mode = AtomicInteger(MODE_ASYNC)
-        private val currentFetch = AtomicReference<InFlightFetch?>(initialFetch)
+        private val stateLock = ReentrantLock()
+        private var mode: Int = MODE_ASYNC
+        private var currentFetch: InFlightFetch? = initialFetch
+        private var terminalStamped: Request? = null
+        private var terminalError: Throwable? = null
         private val futureRef = AtomicReference<BearerWaiterFuture?>(null)
 
         fun bind(future: BearerWaiterFuture) {
@@ -728,7 +736,7 @@ internal class BearerTokenCache(
                     detachOnExternalStop()
                 }
             }
-            val initial = currentFetch.get()
+            val initial = stateLock.withLockYielding { currentFetch }
             if (initial != null) {
                 attachAsyncListener(initial)
             }
@@ -736,36 +744,92 @@ internal class BearerTokenCache(
 
         @Throws(IOException::class)
         fun runSyncWaiter(): Request {
-            if (!mode.compareAndSet(MODE_ASYNC, MODE_SYNC_CLAIMED)) {
-                throw InterruptedIOException("Token wait cancelled")
+            val preResolved = claimSyncModeOrReturnTerminal()
+            if (preResolved != null) {
+                return preResolved
             }
-            try {
-                while (true) {
-                    val fetch =
-                        currentFetch.get()
-                            ?: run {
-                                val acquired = cache.acquireOrJoinFetch(key, waiterCall, waiterCall.clock.now())
-                                if (acquired.cachedToken != null) {
-                                    return stampBearer(request, acquired.cachedToken)
-                                }
-                                checkNotNull(acquired.fetch).also { currentFetch.set(it) }
-                            }
-                    fetch.tryClaimAndRunInline(waiterCall)
-                    val outcome = awaitOutcome(fetch)
-                    when (outcome) {
-                        is FetchOutcome.Success -> return stampBearer(request, outcome.token)
-                        is FetchOutcome.Failure -> {
-                            if (outcome.retryableByOtherWaiters && canSyncWaiterRetry(waiterCall)) {
-                                continue
-                            }
-                            throw outcome.error
-                        }
+            return try {
+                runSyncLoop()
+            } finally {
+                val leftover =
+                    stateLock.withLockYielding {
+                        mode = MODE_STOPPED
+                        currentFetch.also { currentFetch = null }
+                    }
+                leftover?.removeWaiter()
+            }
+        }
+
+        @Throws(IOException::class)
+        private fun claimSyncModeOrReturnTerminal(): Request? {
+            var alreadyStamped: Request? = null
+            var alreadyError: Throwable? = null
+            var canClaim = false
+            stateLock.withLockYielding {
+                when (mode) {
+                    MODE_ASYNC -> {
+                        mode = MODE_SYNC_CLAIMED
+                        canClaim = true
+                    }
+                    MODE_STOPPED -> {
+                        alreadyStamped = terminalStamped
+                        alreadyError = terminalError
                     }
                 }
-            } finally {
-                mode.set(MODE_STOPPED)
-                detachAnyFetch()
             }
+            if (canClaim) {
+                return null
+            }
+            val stamped = alreadyStamped
+            if (stamped != null) {
+                return stamped
+            }
+            throw alreadyError ?: InterruptedIOException("Token wait cancelled")
+        }
+
+        @Throws(IOException::class)
+        private fun runSyncLoop(): Request {
+            while (true) {
+                val fetch = nextSyncFetch()
+                if (fetch.cachedToken != null) {
+                    return stampBearer(request, fetch.cachedToken)
+                }
+                val active = checkNotNull(fetch.fetch)
+                active.tryClaimAndRunInline(waiterCall)
+                val outcome = awaitOutcome(active)
+                when (outcome) {
+                    is FetchOutcome.Success -> return stampBearer(request, outcome.token)
+                    is FetchOutcome.Failure -> {
+                        if (outcome.retryableByOtherWaiters && canSyncWaiterRetry(waiterCall)) {
+                            continue
+                        }
+                        throw outcome.error
+                    }
+                }
+            }
+        }
+
+        private fun nextSyncFetch(): AcquiredFetch {
+            val existing = stateLock.withLockYielding { currentFetch }
+            if (existing != null) {
+                return AcquiredFetch(cachedToken = null, fetch = existing)
+            }
+            val acquired = cache.acquireOrJoinFetch(key, waiterCall, waiterCall.clock.now())
+            val next = acquired.fetch ?: return acquired
+            val installed =
+                stateLock.withLockYielding {
+                    if (mode == MODE_SYNC_CLAIMED) {
+                        currentFetch = next
+                        true
+                    } else {
+                        false
+                    }
+                }
+            if (!installed) {
+                next.removeWaiter()
+                throw InterruptedIOException("Token wait cancelled")
+            }
+            return acquired
         }
 
         @Throws(IOException::class)
@@ -777,8 +841,15 @@ internal class BearerTokenCache(
             }
 
         fun detachOnExternalStop() {
-            val prevMode = mode.getAndSet(MODE_STOPPED)
-            detachAnyFetch()
+            var prevMode = MODE_STOPPED
+            var toDetach: InFlightFetch? = null
+            stateLock.withLockYielding {
+                prevMode = mode
+                mode = MODE_STOPPED
+                toDetach = currentFetch
+                currentFetch = null
+            }
+            toDetach?.removeWaiter()
             if (prevMode == MODE_ASYNC) {
                 futureRef.get()?.cancelAsyncOnly()
             }
@@ -786,20 +857,53 @@ internal class BearerTokenCache(
 
         private fun attachAsyncListener(fetch: InFlightFetch) {
             fetch.sharedOutcome.whenComplete { outcome, _ ->
-                if (mode.get() != MODE_ASYNC) {
-                    return@whenComplete
+                handleAsyncOutcome(fetch, outcome)
+            }
+        }
+
+        private fun handleAsyncOutcome(
+            fetch: InFlightFetch,
+            outcome: FetchOutcome,
+        ) {
+            var stampedToDeliver: Request? = null
+            var errorToDeliver: Throwable? = null
+            var shouldRetry = false
+            var detached = false
+            stateLock.withLockYielding {
+                if (mode != MODE_ASYNC || currentFetch !== fetch) {
+                    return
                 }
-                detachFetchIfSame(fetch)
-                if (outcome is FetchOutcome.Success) {
-                    completeAsync(stampBearer(request, outcome.token))
-                    return@whenComplete
+                currentFetch = null
+                detached = true
+                when (outcome) {
+                    is FetchOutcome.Success -> {
+                        val stamped = stampBearer(request, outcome.token)
+                        terminalStamped = stamped
+                        mode = MODE_STOPPED
+                        stampedToDeliver = stamped
+                    }
+                    is FetchOutcome.Failure -> {
+                        if (outcome.retryableByOtherWaiters && canAsyncWaiterRetry(waiterCall)) {
+                            shouldRetry = true
+                        } else {
+                            terminalError = outcome.error
+                            mode = MODE_STOPPED
+                            errorToDeliver = outcome.error
+                        }
+                    }
                 }
-                val failure = outcome as FetchOutcome.Failure
-                if (failure.retryableByOtherWaiters && canAsyncWaiterRetry(waiterCall) && mode.get() == MODE_ASYNC) {
-                    retryAsyncWaiter()
-                } else {
-                    failAsync(failure.error)
-                }
+            }
+            if (detached) {
+                fetch.removeWaiter()
+            }
+            val stamped = stampedToDeliver
+            val err = errorToDeliver
+            if (stamped != null) {
+                futureRef.get()?.completeFromAsync(stamped)
+            } else if (err != null) {
+                futureRef.get()?.failFromAsync(err)
+            } else if (shouldRetry) {
+                retryAsyncWaiter()
             }
         }
 
@@ -810,40 +914,53 @@ internal class BearerTokenCache(
                 return
             }
             val next = checkNotNull(acquired.fetch)
-            if (mode.get() != MODE_ASYNC) {
+            val installed =
+                stateLock.withLockYielding {
+                    if (mode == MODE_ASYNC) {
+                        currentFetch = next
+                        true
+                    } else {
+                        false
+                    }
+                }
+            if (!installed) {
                 next.removeWaiter()
-                return
-            }
-            currentFetch.set(next)
-            if (mode.get() != MODE_ASYNC) {
-                detachFetchIfSame(next)
                 return
             }
             attachAsyncListener(next)
         }
 
         private fun completeAsync(stamped: Request) {
-            if (mode.compareAndSet(MODE_ASYNC, MODE_STOPPED)) {
-                detachAnyFetch()
+            var won = false
+            var leftover: InFlightFetch? = null
+            stateLock.withLockYielding {
+                if (mode == MODE_ASYNC) {
+                    terminalStamped = stamped
+                    mode = MODE_STOPPED
+                    leftover = currentFetch
+                    currentFetch = null
+                    won = true
+                }
+            }
+            leftover?.removeWaiter()
+            if (won) {
                 futureRef.get()?.completeFromAsync(stamped)
             }
         }
 
-        private fun failAsync(error: Throwable) {
-            if (mode.compareAndSet(MODE_ASYNC, MODE_STOPPED)) {
-                detachAnyFetch()
-                futureRef.get()?.failFromAsync(error)
-            }
-        }
-
         private fun detachFetchIfSame(fetch: InFlightFetch) {
-            if (currentFetch.compareAndSet(fetch, null)) {
+            val detached =
+                stateLock.withLockYielding {
+                    if (currentFetch === fetch) {
+                        currentFetch = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+            if (detached) {
                 fetch.removeWaiter()
             }
-        }
-
-        private fun detachAnyFetch() {
-            currentFetch.getAndSet(null)?.removeWaiter()
         }
 
         private companion object {
@@ -949,6 +1066,15 @@ internal class BearerTokenCache(
 
         internal fun canSyncWaiterRetry(call: Call): Boolean =
             !Thread.currentThread().isInterrupted && canAsyncWaiterRetry(call)
+    }
+}
+
+private inline fun <T> ReentrantLock.withLockYielding(action: () -> T): T {
+    lockYielding()
+    return try {
+        action()
+    } finally {
+        unlock()
     }
 }
 

@@ -28,7 +28,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Verifies Java 8 ergonomics for {@link Authenticator}, {@link ApiKeyAuthenticator},
- * {@link HttpBasicAuthenticator}, and {@link Auth} (AUTH-39, PLUG-13, PLUG-14).
+ * {@link HttpBasicAuthenticator}, {@link TokenRequest}, {@link TokenCredential},
+ * {@link HttpBearerAuthenticator}, and {@link Auth} (AUTH-39, AUTH-42, AUTH-45, PLUG-13, PLUG-14).
  */
 final class AuthJavaInteropTest {
     private static final class MinimalJavaAuthenticator implements Authenticator {

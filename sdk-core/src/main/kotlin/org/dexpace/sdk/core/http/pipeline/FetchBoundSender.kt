@@ -202,27 +202,8 @@ internal class FetchBoundSender private constructor(
             FetchBoundSender(
                 mainPlan = starterCall.plan,
                 trustRoot = starterCall.trustRoot,
-                ancestorExtraOrigins = collectAncestorExtraOrigins(starterCall),
+                ancestorExtraOrigins = SidePipeline.collectAncestorExtraOrigins(starterCall),
                 boundCall = boundCall,
             )
-
-        private fun collectAncestorExtraOrigins(originCall: Call): Array<Origin>? {
-            var cur: Call? = originCall.parent ?: return null
-            var collected: LinkedHashSet<Origin>? = null
-            while (cur != null) {
-                val origins = cur.plan?.trustedOrigins
-                if (origins != null && origins.isNotEmpty()) {
-                    val target =
-                        collected
-                            ?: LinkedHashSet<Origin>().also { set ->
-                                originCall.plan?.trustedOrigins?.let { set.addAll(it) }
-                                collected = set
-                            }
-                    target.addAll(origins)
-                }
-                cur = cur.parent
-            }
-            return collected?.toTypedArray()
-        }
     }
 }
