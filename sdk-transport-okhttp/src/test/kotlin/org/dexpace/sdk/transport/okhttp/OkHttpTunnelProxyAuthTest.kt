@@ -31,8 +31,9 @@ import kotlin.test.assertSame
 /**
  * Proxy authentication through a `mockwebserver3` server acting as the proxy, and as the origin
  * behind it once a `CONNECT` is answered `inTunnel()`. The SDK-managed client's authenticator
- * answers only the proxy's own challenge; a caller's client is used as is, its authenticator and
- * the headers a request carries reaching OkHttp unchanged, as `OkHttpTransport.create` documents.
+ * answers only the proxy's own challenge; [OkHttpTransport.create] derives a client sharing the
+ * caller's connection pool and `proxyAuthenticator`, with the headers a request carries reaching
+ * OkHttp unchanged, as `OkHttpTransport.create` documents.
  */
 class OkHttpTunnelProxyAuthTest {
     @BeforeTest
@@ -215,7 +216,7 @@ class OkHttpTunnelProxyAuthTest {
     }
 
     @Test
-    fun `create uses the caller's client as is, sharing its pooled connections`() {
+    fun `create derives a client that shares the caller's pooled connections and proxyAuthenticator`() {
         MockWebServer().use { proxy ->
             proxy.start()
             proxy.enqueue(MockResponse.Builder().code(200).body("direct").build())
@@ -355,6 +356,96 @@ class OkHttpTunnelProxyAuthTest {
                     callerHeader,
                     proxy.takeRequest().headers["Proxy-Authorization"],
                     "$label: the caller's header is sent to the origin inside the tunnel",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a caller-set Proxy-Authorization reaches direct http, direct https, and plain HTTP proxy routes`() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        val callerHeader = "Bearer caller-token"
+        assertDirectRouteCarriesCallerProxyAuth(callerHeader, useHttps = false, serverCerts, clientCerts)
+        assertDirectRouteCarriesCallerProxyAuth(callerHeader, useHttps = true, serverCerts, clientCerts)
+        assertPlainProxyRouteCarriesCallerProxyAuth(callerHeader)
+    }
+
+    private fun assertDirectRouteCarriesCallerProxyAuth(
+        callerHeader: String,
+        useHttps: Boolean,
+        serverCerts: HandshakeCertificates,
+        clientCerts: HandshakeCertificates,
+    ) {
+        MockWebServer().use { origin ->
+            if (useHttps) {
+                origin.useHttps(serverCerts.sslSocketFactory())
+            }
+            origin.start()
+            val scheme = if (useHttps) "https" else "http"
+            val transports =
+                listOf(
+                    "managed-$scheme" to {
+                        val b = OkHttpClient.Builder()
+                        if (useHttps) {
+                            b.sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+                        }
+                        OkHttpTransport.builder().buildWith(b)
+                    },
+                    "create-$scheme" to {
+                        val b = OkHttpClient.Builder()
+                        if (useHttps) {
+                            b.sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+                        }
+                        OkHttpTransport.create(b.build())
+                    },
+                )
+            for ((label, factory) in transports) {
+                origin.enqueue(MockResponse.Builder().code(200).body("ok").build())
+                factory().use { transport ->
+                    val req =
+                        Request.builder()
+                            .method(Method.GET)
+                            .url(origin.url("/direct").toUrl())
+                            .setHeader("Proxy-Authorization", callerHeader)
+                            .build()
+                    transport.execute(req).use { assertEquals(200, it.status.code, label) }
+                }
+                assertEquals(
+                    callerHeader,
+                    origin.takeRequest().headers["Proxy-Authorization"],
+                    "$label: OkHttp sends caller Proxy-Authorization on direct $scheme requests",
+                )
+            }
+        }
+    }
+
+    private fun assertPlainProxyRouteCarriesCallerProxyAuth(callerHeader: String) {
+        MockWebServer().use { proxy ->
+            proxy.start()
+            val transports =
+                listOf(
+                    "managed-plain-proxy" to {
+                        OkHttpTransport.builder().proxy(proxyOptions(proxy, withCredentials = false)).build()
+                    },
+                    "create-plain-proxy" to {
+                        OkHttpTransport.create(OkHttpClient.Builder().proxy(httpProxy(proxy)).build())
+                    },
+                )
+            for ((label, factory) in transports) {
+                proxy.enqueue(MockResponse.Builder().code(200).body("ok").build())
+                factory().use { transport ->
+                    val req =
+                        Request.builder()
+                            .method(Method.GET)
+                            .url("http://origin.invalid/plain")
+                            .setHeader("Proxy-Authorization", callerHeader)
+                            .build()
+                    transport.execute(req).use { assertEquals(200, it.status.code, label) }
+                }
+                assertEquals(
+                    callerHeader,
+                    proxy.takeRequest().headers["Proxy-Authorization"],
+                    "$label: OkHttp sends caller Proxy-Authorization to a plain HTTP proxy",
                 )
             }
         }

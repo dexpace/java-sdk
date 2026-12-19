@@ -16,6 +16,7 @@ import org.dexpace.sdk.core.io.Io
 import java.io.InputStream
 import java.net.http.HttpClient
 import java.net.http.HttpResponse
+import java.util.concurrent.ScheduledExecutorService
 import org.dexpace.sdk.core.http.request.Request as SdkRequest
 import org.dexpace.sdk.core.http.response.Response as SdkResponse
 import org.dexpace.sdk.core.http.response.ResponseBody as SdkResponseBody
@@ -23,10 +24,13 @@ import org.dexpace.sdk.core.http.response.ResponseBody as SdkResponseBody
 /**
  * Adapts a JDK [HttpResponse]&lt;[InputStream]&gt; into the SDK's [SdkResponse], delegating
  * lenient inbound-header copying, `Content-Type` / `Content-Length` parsing, and close-on-failure
- * cleanup to [ResponseAssembly].
+ * cleanup to [ResponseAssembly], and optionally wrapping the body stream in
+ * [IdleTimeoutInputStream] when an idle read timeout is configured (SD-104, SD-105).
  */
 internal class ResponseAdapter(
     private val logger: ClientLogger,
+    private val readTimeoutNanos: Long = 0L,
+    private val readTimeoutScheduler: ScheduledExecutorService? = null,
 ) {
     fun adapt(
         sdkRequest: SdkRequest,
@@ -55,7 +59,14 @@ internal class ResponseAdapter(
                 } else {
                     ResponseAssembly.parseContentLength(headers.get("Content-Length"))
                 }
-            val bufferedSource = Io.provider.source(rawBody ?: InputStream.nullInputStream())
+            val bodyStream: InputStream =
+                when {
+                    rawBody == null -> InputStream.nullInputStream()
+                    readTimeoutNanos > 0L && readTimeoutScheduler != null ->
+                        IdleTimeoutInputStream(rawBody, readTimeoutNanos, readTimeoutScheduler)
+                    else -> rawBody
+                }
+            val bufferedSource = Io.provider.source(bodyStream)
             val created = SdkResponseBody.create(bufferedSource, mediaType, contentLength)
             trackBody(created)
             SdkResponse.builder()

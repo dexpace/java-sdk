@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.transport.jdkhttp.internal.NATIVE_CANCEL_MIN_JDK
@@ -38,7 +39,11 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
@@ -85,10 +90,13 @@ public class JdkHttpTransport private constructor(
      */
     private val ownedExecutor: ExecutorService?,
     droppedHeaderLogging: DroppedHeaderLogging,
+    readTimeoutNanos: Long,
 ) : HttpTransport, HttpClient, AsyncHttpClient {
     private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport")
     private val requestAdapter: RequestAdapter = RequestAdapter(log, droppedHeaderLogging)
-    private val responseAdapter: ResponseAdapter = ResponseAdapter(log)
+    private val readTimeoutScheduler: ScheduledThreadPoolExecutor? =
+        if (readTimeoutNanos > 0L) createReadTimeoutScheduler() else null
+    private val responseAdapter: ResponseAdapter = ResponseAdapter(log, readTimeoutNanos, readTimeoutScheduler)
     private val supportsNativeCancel: Boolean = Runtime.version().feature() >= NATIVE_CANCEL_MIN_JDK
 
     /**
@@ -235,7 +243,7 @@ public class JdkHttpTransport private constructor(
             abandonInFlight(inFlight)
             throw TransportFailures.classify(IOException("Request cancelled", e), call)
         } catch (e: ExecutionException) {
-            val classified = TransportFailures.classifyAsync(e, call)
+            val classified = Futures.unwrap(TransportFailures.classifyAsync(e, call))
             when (classified) {
                 is IOException -> throw classified
                 is RuntimeException -> throw classified
@@ -365,10 +373,12 @@ public class JdkHttpTransport private constructor(
          * pooled connection closes before any response byte arrives, and re-sends after a 407 an
          * origin returns inside a tunnel when an authenticator is installed; neither is controlled
          * by a client setting.
-         *
-         * @throws IllegalArgumentException if [client] follows redirects (`followRedirects() != NEVER`).
+         * @throws IllegalArgumentException if [client] follows redirects (`followRedirects() != NEVER`)
+         *   or [readTimeout] is negative.
          * @param droppedHeaderLogging how the transport logs a model-valid header the JDK client
          *   cannot encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
+         * @param readTimeout longest idle gap allowed between response-body bytes (default 10 s,
+         *   matching OkHttp; `Duration.ZERO` disables the bound for quiet streams; SD-104).
          */
         @JvmStatic
         @JvmOverloads
@@ -376,17 +386,20 @@ public class JdkHttpTransport private constructor(
             client: java.net.http.HttpClient,
             responseTimeout: Duration? = null,
             droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
+            readTimeout: Duration = Duration.ofSeconds(DEFAULT_READ_TIMEOUT_SECONDS),
         ): JdkHttpTransport {
             require(client.followRedirects() == java.net.http.HttpClient.Redirect.NEVER) {
                 "JdkHttpTransport.create requires HttpClient.Redirect.NEVER so the SDK pipeline owns redirects " +
                     "(got ${client.followRedirects()})"
             }
+            val readTimeoutNanos = toReadTimeoutNanos(readTimeout)
             return JdkHttpTransport(
                 client,
                 responseTimeout,
                 owned = false,
                 ownedExecutor = null,
                 droppedHeaderLogging = droppedHeaderLogging,
+                readTimeoutNanos = readTimeoutNanos,
             )
         }
 
@@ -416,7 +429,54 @@ public class JdkHttpTransport private constructor(
          */
         internal const val DEFAULT_CONNECT_TIMEOUT_SECONDS: Long = 10L
 
+        /**
+         * Default idle response-body read timeout in seconds (matches OkHttp's 10 s default;
+         * SD-104, #467).
+         */
+        internal const val DEFAULT_READ_TIMEOUT_SECONDS: Long = 10L
+
+        internal const val READ_TIMEOUT_THREAD_PREFIX: String = "dexpace-jdkhttp-read-timeout-"
+        private const val READ_TIMEOUT_THREAD_KEEP_ALIVE_SECONDS: Long = 1L
         private const val NANOS_PER_MILLI: Int = 1_000_000
+        private val readTimeoutThreadId: AtomicInteger = AtomicInteger(0)
+
+        /**
+         * Validates and converts [duration] to nanoseconds for `IdleTimeoutInputStream`: rejects
+         * negative values, maps `Duration.ZERO` and `toNanos()` overflow to `0L` (unbounded, per
+         * SD-21 / SD-104).
+         */
+        @JvmSynthetic
+        internal fun toReadTimeoutNanos(duration: Duration): Long {
+            require(!duration.isNegative) { "readTimeout must not be negative, got $duration" }
+            if (duration.isZero) {
+                return 0L
+            }
+            return try {
+                duration.toNanos()
+            } catch (_: ArithmeticException) {
+                0L
+            }
+        }
+
+        private fun createReadTimeoutScheduler(): ScheduledThreadPoolExecutor =
+            ScheduledThreadPoolExecutor(
+                1,
+                ReadTimeoutThreadFactory(JdkHttpTransport::class.java.classLoader),
+            ).apply {
+                removeOnCancelPolicy = true
+                setKeepAliveTime(READ_TIMEOUT_THREAD_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS)
+                allowCoreThreadTimeOut(true)
+            }
+
+        private class ReadTimeoutThreadFactory(
+            private val classLoader: ClassLoader?,
+        ) : ThreadFactory {
+            override fun newThread(r: Runnable): Thread =
+                Thread(r, "$READ_TIMEOUT_THREAD_PREFIX${readTimeoutThreadId.incrementAndGet()}").apply {
+                    isDaemon = true
+                    contextClassLoader = classLoader
+                }
+        }
 
         /**
          * Computes `min(remaining, responseTimeout)` rounded up to at least 1 ms (never zero or
@@ -474,6 +534,7 @@ public class JdkHttpTransport private constructor(
      *  - `connectTimeout`: 10 seconds (TCP + TLS handshake budget). Pass `null` to
      *    `connectTimeout(null)` to disable and fall back to the JDK platform default.
      *  - `responseTimeout`: 30 seconds (applied per-request).
+     *  - `readTimeout`: 10 seconds (idle gap between response-body bytes; `Duration.ZERO` disables).
      *  - `proxy`: none.
      *  - `httpVersion`: [HttpVersion.HTTP_2].
      *
@@ -484,6 +545,7 @@ public class JdkHttpTransport private constructor(
         private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport.Builder")
         private var connectTimeout: Duration? = Duration.ofSeconds(DEFAULT_CONNECT_TIMEOUT_SECONDS)
         private var responseTimeout: Duration? = Duration.ofSeconds(DEFAULT_RESPONSE_TIMEOUT_SECONDS)
+        private var readTimeoutNanos: Long = Duration.ofSeconds(DEFAULT_READ_TIMEOUT_SECONDS).toNanos()
         private var proxy: ProxyOptions? = null
         private var httpVersion: HttpVersion = HttpVersion.HTTP_2
         private var droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER
@@ -499,12 +561,23 @@ public class JdkHttpTransport private constructor(
 
         /**
          * Sets the per-request response timeout. Applied via
-         * [java.net.http.HttpRequest.Builder.timeout] on every outgoing request — the JDK
-         * client itself does not differentiate between connect/read/write timeouts.
+         * [java.net.http.HttpRequest.Builder.timeout] on every outgoing request — bounds the wait
+         * for response headers, not body reads (see [readTimeout]).
          */
         public fun responseTimeout(d: Duration): Builder =
             apply {
                 this.responseTimeout = d
+            }
+
+        /**
+         * Sets the idle read timeout (longest gap allowed between response-body bytes). Defaults
+         * to 10 s (matching OkHttp). Pass [Duration.ZERO] for no idle read timeout (e.g. a quiet
+         * SSE stream). Negative durations are rejected with [IllegalArgumentException]; durations
+         * overflowing nanosecond precision saturate to unbounded (SD-104, TRANSPORT-37).
+         */
+        public fun readTimeout(d: Duration): Builder =
+            apply {
+                this.readTimeoutNanos = toReadTimeoutNanos(d)
             }
 
         /**
@@ -570,8 +643,15 @@ public class JdkHttpTransport private constructor(
          * [AutoCloseable]) and is a no-op on JDK 11–20 (where the JDK client has no public
          * close hook).
          */
-        override fun build(): JdkHttpTransport {
-            val clientBuilder = java.net.http.HttpClient.newBuilder()
+        override fun build(): JdkHttpTransport = buildWith(java.net.http.HttpClient.newBuilder())
+
+        /**
+         * Builds the transport on [clientBuilder] instead of a fresh `HttpClient.Builder`,
+         * applying the same settings [build] does. A test seam for injecting custom TLS trust
+         * material (`HandshakeCertificates`) into SDK-managed clients.
+         */
+        @JvmSynthetic
+        internal fun buildWith(clientBuilder: java.net.http.HttpClient.Builder): JdkHttpTransport {
             connectTimeout?.let { clientBuilder.connectTimeout(it) }
             clientBuilder.followRedirects(java.net.http.HttpClient.Redirect.NEVER)
             clientBuilder.version(
@@ -591,6 +671,7 @@ public class JdkHttpTransport private constructor(
                 owned = true,
                 ownedExecutor = null,
                 droppedHeaderLogging = droppedHeaderLogging,
+                readTimeoutNanos = readTimeoutNanos,
             )
         }
 
@@ -603,7 +684,7 @@ public class JdkHttpTransport private constructor(
          *     leave [ProxyOptions.type] as HTTP from the SDK builder. This adapter silently
          *     returns without applying SOCKS — it does not throw, so callers who pass SOCKS
          *     via this builder see direct connections, not failures.
-         *  2. Non-proxy hosts are honoured via a [ProxySelector] subclass that returns
+         *  2. Non-proxy hosts are honoured via a [java.net.ProxySelector] subclass that returns
          *     `Proxy.NO_PROXY` for matching hosts and the configured proxy otherwise.
          *  3. Credentials (when present) are wired through a per-client
          *     [ProxyAuthenticator]. The JDK client picks up this authenticator at request

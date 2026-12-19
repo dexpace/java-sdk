@@ -608,7 +608,7 @@ public class OkHttpTransport private constructor(
         /**
          * Wires the SDK's [ProxyOptions] into OkHttp's builder. Three concerns:
          *  1. The proxy type maps onto [java.net.Proxy.Type] (HTTP / SOCKS).
-         *  2. Non-proxy hosts are honoured via a [ProxySelector] that returns
+         *  2. Non-proxy hosts are honoured via a [java.net.ProxySelector] that returns
          *     `Proxy.NO_PROXY` for matching hosts and the configured proxy otherwise.
          *  3. Credentials (when present) are wired through [Authenticator] —
          *     a `Proxy-Authorization: Basic …` is added on a proxy's 407 challenge (to the

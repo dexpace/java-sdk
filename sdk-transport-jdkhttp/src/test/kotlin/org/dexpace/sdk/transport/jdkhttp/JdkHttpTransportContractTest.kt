@@ -8,7 +8,11 @@
 package org.dexpace.sdk.transport.jdkhttp
 
 import mockwebserver3.MockResponse
+import mockwebserver3.MockResponseBody
 import mockwebserver3.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import okio.BufferedSink
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
@@ -20,7 +24,9 @@ import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -30,6 +36,7 @@ import java.net.CookieHandler
 import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
 import java.net.ProxySelector
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -37,6 +44,7 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -45,7 +53,7 @@ import javax.net.ssl.SSLParameters
 
 /**
  * Runs [HttpTransportContract] against [JdkHttpTransport] on JDK 11 (`test`) and JDK 21
- * (`testOnJdk21`), plus JDK-specific TRANSPORT-21, SD-31 (#563), and M18 authenticator pins (§10.3).
+ * (`testOnJdk21`), plus JDK-specific TRANSPORT-21, SD-31 (#563), SD-104, and M18 pins (§10.3).
  *
  * Disposition of retired test removed in S5 Commit 4:
  * - `JdkHttpTransportTest.jdkFollowedRedirectReplaysOrRefusesTheBody` → deleted because
@@ -66,7 +74,13 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
 
     override val supportsNativeAbortBeforeHeaders: Boolean = Runtime.version().feature() >= 16
 
-    override fun managedTransport(readTimeout: Duration?): HttpTransport = JdkHttpTransport.builder().build()
+    override fun managedTransport(readTimeout: Duration?): HttpTransport {
+        val builder = JdkHttpTransport.builder()
+        if (readTimeout != null) {
+            builder.readTimeout(readTimeout)
+        }
+        return builder.build()
+    }
 
     override fun byoTransport(): HttpTransport =
         JdkHttpTransport.create(
@@ -143,6 +157,60 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     }
 
     /**
+     * When `sendAsync`'s returned future completes with [java.util.concurrent.CancellationException]
+     * on JDK 16+ (as `CompletableFuture.cancel(true)` produces when `onAbort` fires), `execute`
+     * maps it to [java.io.InterruptedIOException] instead of leaking unchecked
+     * `CancellationException` (SD-32, TRANSPORT-3).
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    fun sendAsyncCancellationExceptionMapsToInterruptedIOException() {
+        if (!supportsNativeAbortBeforeHeaders) {
+            return
+        }
+        val dispatched = CountDownLatch(1)
+        val pendingFuture = CompletableFuture<HttpResponse<java.io.InputStream>>()
+        val stubClient = PendingSendAsyncHttpClient(dispatched, pendingFuture)
+        val observed = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val workerDone = CountDownLatch(1)
+        val exec = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            JdkHttpTransport.create(stubClient).use { transport ->
+                val delegating =
+                    HttpTransport { req, call ->
+                        val worker =
+                            Thread {
+                                try {
+                                    transport.execute(req, call).close()
+                                } catch (t: Throwable) {
+                                    observed.set(t)
+                                } finally {
+                                    workerDone.countDown()
+                                }
+                            }
+                        worker.start()
+                        workerDone.await(10, TimeUnit.SECONDS)
+                        throw (observed.get() as? java.io.IOException)
+                            ?: java.io.IOException("cancelled", observed.get())
+                    }
+                val pipeline =
+                    org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(delegating).executor(exec).build()
+                val future = pipeline.sendAsync(getRequest("/cancel-ce"))
+                assertTrue(dispatched.await(5, TimeUnit.SECONDS), "sendAsync must be invoked")
+                future.cancel(false)
+                assertTrue(workerDone.await(5, TimeUnit.SECONDS), "execute must unwind on abort")
+                assertInstanceOf(
+                    java.io.InterruptedIOException::class.java,
+                    observed.get(),
+                    "execute must map CancellationException to InterruptedIOException, got ${observed.get()}",
+                )
+            }
+        } finally {
+            exec.shutdownNow()
+        }
+    }
+
+    /**
      * Pins M18 across JDK 11 (`test`) and JDK 21 (`testOnJdk21`):
      * - a BYO client whose `Authenticator` answers every request re-sends with Basic auth and gets 200;
      * - a BYO client whose `Authenticator` answers only `PROXY` fails a Basic 401 with [NetworkException];
@@ -156,8 +224,15 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     fun jdkAuthenticatorBehaviourMatchesM18Pins() {
         val isJdk17OrNewer = Runtime.version().feature() >= 17
         val bearer = "Bearer caller-token"
+        verifyM18AnswerAll(isJdk17OrNewer, bearer)
+        verifyM18ProxyOnly(isJdk17OrNewer, bearer)
+        verifyM18ManagedWithBypass(isJdk17OrNewer, bearer)
+    }
 
-        // 1. BYO answering every challenge (SERVER + PROXY)
+    private fun verifyM18AnswerAll(
+        isJdk17OrNewer: Boolean,
+        bearer: String,
+    ) {
         val answerAll =
             HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -169,8 +244,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 )
                 .build()
         JdkHttpTransport.create(answerAll).use { transport ->
-            // 1a. Caller Authorization on a fresh client (before any Basic cache entry): dropped on
-            // JDK 17+, kept on JDK 11.
             server.enqueue(MockResponse.Builder().code(200).body("ok").build())
             val withAuthReq =
                 Request.builder()
@@ -179,17 +252,9 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     .addHeader("Authorization", bearer)
                     .build()
             transport.execute(withAuthReq, Call.NONE).close()
-            val bearerRecorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-            if (isJdk17OrNewer) {
-                assertNull(
-                    bearerRecorded.headers["Authorization"],
-                    "JDK 17+ drops caller Authorization when authenticator is set",
-                )
-            } else {
-                assertEquals(bearer, bearerRecorded.headers["Authorization"], "JDK 11 sends caller Authorization")
-            }
+            val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            assertJdkAuthorizationHeader(recorded, isJdk17OrNewer, bearer)
 
-            // 1b. No caller Authorization: authenticator answers 401 and re-sends with Basic on every JDK.
             server.enqueue(MockResponse.Builder().code(401).addHeader("WWW-Authenticate", "Basic realm=\"r\"").build())
             server.enqueue(MockResponse.Builder().code(200).body("authed").build())
             val noAuthReq = Request.builder().method(Method.GET).url(server.url("/m18-all-basic").toUrl()).build()
@@ -197,16 +262,19 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 assertEquals(200, resp.status.code)
                 assertEquals("authed", resp.body?.string())
             }
-            val firstNoAuth = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-            val secondNoAuth = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-            assertNull(firstNoAuth.headers["Authorization"])
+            assertNull(requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)).headers["Authorization"])
+            val second = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
             assertTrue(
-                secondNoAuth.headers["Authorization"].orEmpty().startsWith("Basic "),
-                "re-sent request must carry Basic credentials, got ${secondNoAuth.headers["Authorization"]}",
+                second.headers["Authorization"].orEmpty().startsWith("Basic "),
+                "re-sent request must carry Basic credentials, got ${second.headers["Authorization"]}",
             )
         }
+    }
 
-        // 2. BYO answering only PROXY
+    private fun verifyM18ProxyOnly(
+        isJdk17OrNewer: Boolean,
+        bearer: String,
+    ) {
         server.enqueue(MockResponse.Builder().code(401).addHeader("WWW-Authenticate", "Basic realm=\"r\"").build())
         val proxyOnly =
             HttpClient.newBuilder()
@@ -229,17 +297,15 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     .url(server.url("/m18-proxy-only").toUrl())
                     .addHeader("Authorization", bearer)
                     .build()
-            val failure = catchFailure { transport.execute(req, Call.NONE).close() }
-            assertInstanceOf(NetworkException::class.java, failure)
+            assertInstanceOf(NetworkException::class.java, catchFailure { transport.execute(req, Call.NONE).close() })
         }
-        val firstProxyOnly = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-        if (isJdk17OrNewer) {
-            assertNull(firstProxyOnly.headers["Authorization"])
-        } else {
-            assertEquals(bearer, firstProxyOnly.headers["Authorization"])
-        }
+        assertJdkAuthorizationHeader(requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)), isJdk17OrNewer, bearer)
+    }
 
-        // 3. Managed transport with proxy credentials and server bypassed
+    private fun verifyM18ManagedWithBypass(
+        isJdk17OrNewer: Boolean,
+        bearer: String,
+    ) {
         server.enqueue(MockResponse.Builder().code(401).addHeader("WWW-Authenticate", "Basic realm=\"r\"").build())
         val proxyOpts =
             ProxyOptions.builder()
@@ -256,14 +322,23 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                     .url(server.url("/m18-managed").toUrl())
                     .addHeader("Authorization", bearer)
                     .build()
-            val failure = catchFailure { transport.execute(req, Call.NONE).close() }
-            assertInstanceOf(NetworkException::class.java, failure)
+            assertInstanceOf(NetworkException::class.java, catchFailure { transport.execute(req, Call.NONE).close() })
         }
-        val firstManaged = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        assertJdkAuthorizationHeader(requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)), isJdk17OrNewer, bearer)
+    }
+
+    private fun assertJdkAuthorizationHeader(
+        recorded: mockwebserver3.RecordedRequest,
+        isJdk17OrNewer: Boolean,
+        bearer: String,
+    ) {
         if (isJdk17OrNewer) {
-            assertNull(firstManaged.headers["Authorization"])
+            assertNull(
+                recorded.headers["Authorization"],
+                "JDK 17+ drops caller Authorization when authenticator is set",
+            )
         } else {
-            assertEquals(bearer, firstManaged.headers["Authorization"])
+            assertEquals(bearer, recorded.headers["Authorization"], "JDK 11 sends caller Authorization")
         }
     }
 
@@ -344,6 +419,407 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         }
     }
 
+    /**
+     * Negative `readTimeout` (`-1 ns`) is rejected eagerly by both `Builder.readTimeout` and
+     * `JdkHttpTransport.create`, while an overflowing duration (`Duration.ofSeconds(Long.MAX_VALUE)`)
+     * saturates to unbounded and reads a body without throwing (SD-104, SD-21).
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    fun readTimeoutValidationRejectsNegativeAndSaturatesOverflow() {
+        val neg = Duration.ofNanos(-1L)
+        assertInstanceOf(
+            IllegalArgumentException::class.java,
+            catchFailure { JdkHttpTransport.builder().readTimeout(neg) },
+        )
+        val byo = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+        assertInstanceOf(
+            IllegalArgumentException::class.java,
+            catchFailure { JdkHttpTransport.create(byo, readTimeout = neg) },
+        )
+
+        server.enqueue(MockResponse.Builder().code(200).body("huge-timeout-ok").build())
+        JdkHttpTransport.builder()
+            .readTimeout(Duration.ofSeconds(Long.MAX_VALUE))
+            .build()
+            .use { transport ->
+                transport.execute(getRequest("/huge-rt"), Call.NONE).use { resp ->
+                    assertEquals(200, resp.status.code)
+                    assertEquals("huge-timeout-ok", resp.body?.string())
+                }
+            }
+    }
+
+    /**
+     * Verifies SD-104 watchdog thread lifecycle and `#487` class-loader safety:
+     * 1. On both a managed and a BYO transport (neither closed), the watchdog thread exits within
+     *    the 1 s keep-alive after the last read.
+     * 2. A watchdog thread started by a read on a thread carrying a sentinel context `ClassLoader`
+     *    holds `JdkHttpTransport`'s class loader instead of the sentinel (#487).
+     * 3. A stalled body read outliving `transport.close()` still fails with retryable
+     *    [NetworkException] (`SocketTimeoutException` cause), never `RejectedExecutionException`.
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    fun watchdogThreadExitsWhenIdleHoldsTransportClassLoaderAndSurvivesClose() {
+        val release = CountDownLatch(1)
+        val sentinelLoader = object : ClassLoader(null) {}
+        val byoClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+        val unclosedManaged = JdkHttpTransport.builder().readTimeout(Duration.ofSeconds(1)).build()
+        val unclosedByo = JdkHttpTransport.create(byoClient, readTimeout = Duration.ofSeconds(1))
+        try {
+            verifyWatchdogCclOnTransport(unclosedManaged, sentinelLoader)
+            verifyWatchdogCclOnTransport(unclosedByo, sentinelLoader)
+            assertTrue(
+                awaitNoLiveWatchdogThreads(timeoutMs = 5_000L),
+                "idle read-timeout watchdog thread must exit within keep-alive even on unclosed transports",
+            )
+
+            // Stalled body read after transport.close() still times out cleanly (BYO close() is
+            // non-blocking on JDK 11 and JDK 21 while leaving readTimeoutScheduler live; SD-104).
+            server.enqueue(
+                MockResponse.Builder()
+                    .code(200)
+                    .body(delayedOnceBody("late", delayMs = 3_000L, release = release))
+                    .build(),
+            )
+            val closedTransport = JdkHttpTransport.create(byoClient, readTimeout = Duration.ofSeconds(1))
+            val openResponse = closedTransport.execute(getRequest("/post-close-read"), Call.NONE)
+            closedTransport.close()
+            openResponse.use { resp ->
+                val failure = catchFailure { resp.body?.string() }
+                assertInstanceOf(
+                    NetworkException::class.java,
+                    failure,
+                    "post-close read timeout must fail with NetworkException, got $failure",
+                )
+                assertInstanceOf(SocketTimeoutException::class.java, failure.cause)
+            }
+        } finally {
+            release.countDown()
+            unclosedManaged.close()
+            unclosedByo.close()
+        }
+    }
+
+    private fun verifyWatchdogCclOnTransport(
+        transport: HttpTransport,
+        sentinelLoader: ClassLoader,
+    ) {
+        val slow = CountDownLatch(1)
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body(delayedOnceBody("hello", delayMs = 150L, release = slow))
+                .build(),
+        )
+        val previousCcl = Thread.currentThread().contextClassLoader
+        Thread.currentThread().contextClassLoader = sentinelLoader
+        try {
+            transport.execute(getRequest("/watchdog-ccl"), Call.NONE).use { resp ->
+                assertEquals("hello", resp.body?.string())
+            }
+        } finally {
+            Thread.currentThread().contextClassLoader = previousCcl
+            slow.countDown()
+        }
+        val liveWatchdogs = liveReadTimeoutThreads()
+        assertTrue(liveWatchdogs.isNotEmpty(), "expected at least one live read-timeout watchdog thread")
+        for (t in liveWatchdogs) {
+            assertNotSame(sentinelLoader, t.contextClassLoader, "watchdog must not pin caller CCL (#487)")
+            assertSame(
+                JdkHttpTransport::class.java.classLoader,
+                t.contextClassLoader,
+                "watchdog must hold JdkHttpTransport's class loader",
+            )
+        }
+    }
+
+    private fun liveReadTimeoutThreads(): List<Thread> =
+        Thread.getAllStackTraces().keys.filter {
+            it.isAlive && it.name.startsWith(JdkHttpTransport.READ_TIMEOUT_THREAD_PREFIX)
+        }
+
+    private fun awaitNoLiveWatchdogThreads(timeoutMs: Long): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        while (System.nanoTime() < deadline) {
+            if (liveReadTimeoutThreads().isEmpty()) {
+                return true
+            }
+            Thread.sleep(50L)
+        }
+        return liveReadTimeoutThreads().isEmpty()
+    }
+
+    private fun delayedOnceBody(
+        text: String,
+        delayMs: Long,
+        release: CountDownLatch,
+    ): MockResponseBody {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        return object : MockResponseBody {
+            override val contentLength: Long = bytes.size.toLong()
+
+            override fun writeTo(sink: BufferedSink) {
+                release.await(delayMs, TimeUnit.MILLISECONDS)
+                sink.write(bytes)
+                sink.flush()
+            }
+        }
+    }
+
+    /**
+     * When `sendAsync`'s returned future completes exceptionally with a [RuntimeException] or
+     * [Error], `execute` unwraps the `ExecutionException` and rethrows it directly rather than
+     * wrapping it in a retryable [NetworkException] (R1 Issue #2).
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    fun sendAsyncFailedFutureWithRuntimeExceptionAndErrorRethrowsDirectly() {
+        val ise = IllegalStateException("async runtime boom")
+        val runtimeClient =
+            PendingSendAsyncHttpClient(
+                CountDownLatch(1),
+                CompletableFuture.failedFuture(ise),
+            )
+        JdkHttpTransport.create(runtimeClient).use { transport ->
+            val thrown = catchFailure { transport.execute(getRequest("/ise"), Call.NONE).close() }
+            assertSame(ise, thrown, "RuntimeException from failed future must rethrow directly, got $thrown")
+        }
+
+        val err = AssertionError("async fatal boom")
+        val errorClient =
+            PendingSendAsyncHttpClient(
+                CountDownLatch(1),
+                CompletableFuture.failedFuture(err),
+            )
+        JdkHttpTransport.create(errorClient).use { transport ->
+            val thrown = catchFailure { transport.execute(getRequest("/err"), Call.NONE).close() }
+            assertSame(err, thrown, "Error from failed future must rethrow directly, got $thrown")
+        }
+    }
+
+    /**
+     * Through the JDK transport's managed builder with HTTPS proxy credentials, when the origin
+     * inside an `inTunnel()` tunnel answers `407 Proxy-Authenticate: Basic` then `200`, no
+     * in-tunnel request carries `Proxy-Authorization` and the client's one re-send returns `200`
+     * (SD-31, TRANSPORT-30, M17, §10.3).
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    fun managedProxyDoesNotSendCredentialsToOrigin407InsideTunnel() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        MockWebServer().use { proxy ->
+            proxy.useHttps(serverCerts.sslSocketFactory())
+            proxy.start()
+            proxy.enqueue(MockResponse.Builder().inTunnel().build())
+            proxy.enqueue(
+                MockResponse.Builder()
+                    .code(407)
+                    .addHeader("Proxy-Authenticate", "Basic realm=\"origin\"")
+                    .body("origin-407")
+                    .build(),
+            )
+            proxy.enqueue(MockResponse.Builder().code(200).body("tunnel-ok").build())
+
+            val opts =
+                ProxyOptions.builder()
+                    .type(ProxyOptions.Type.HTTP)
+                    .address(InetSocketAddress(proxy.hostName, proxy.port))
+                    .username("proxy-user")
+                    .password("proxy-password")
+                    .build()
+            val baseBuilder = HttpClient.newBuilder().sslContext(clientCerts.sslContext())
+            JdkHttpTransport.builder()
+                .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
+                .proxy(opts)
+                .buildWith(baseBuilder)
+                .use { transport ->
+                    val req = Request.builder().method(Method.GET).url(URL("https://localhost:4443/secret")).build()
+                    transport.execute(req, Call.NONE).use { resp ->
+                        assertEquals(200, resp.status.code)
+                        assertEquals("tunnel-ok", resp.body?.string())
+                    }
+                }
+
+            val connect = requireNotNull(proxy.takeRequest(5, TimeUnit.SECONDS))
+            assertEquals("CONNECT", connect.method)
+            val firstOrigin = requireNotNull(proxy.takeRequest(5, TimeUnit.SECONDS))
+            val secondOrigin = requireNotNull(proxy.takeRequest(5, TimeUnit.SECONDS))
+            assertEquals("GET", firstOrigin.method)
+            assertEquals("GET", secondOrigin.method)
+            assertNull(firstOrigin.headers["Proxy-Authorization"], "first in-tunnel GET must carry no Proxy-Auth")
+            assertNull(secondOrigin.headers["Proxy-Authorization"], "re-sent in-tunnel GET must carry no Proxy-Auth")
+        }
+    }
+
+    /**
+     * Pins JDK's handling of a caller-set `Proxy-Authorization: Bearer …` across all four routes
+     * (direct `http`, direct `https`, plain proxy `http`, HTTPS `inTunnel()`) on both managed and
+     * BYO transports (§10.3, SD-31, TRANSPORT-30, M17).
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    fun callerProxyAuthorizationRoutePinsMatchJdkBehaviour() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        val callerHeader = "Bearer caller-token"
+        assertJdkDirectRouteDropsCallerProxyAuth(callerHeader, useHttps = false, serverCerts, clientCerts)
+        assertJdkDirectRouteDropsCallerProxyAuth(callerHeader, useHttps = true, serverCerts, clientCerts)
+        assertJdkPlainProxyRouteCarriesCallerProxyAuth(callerHeader)
+        assertJdkTunnelRouteSendsCallerProxyAuthOnlyOnConnect(callerHeader, serverCerts, clientCerts)
+    }
+
+    private fun assertJdkDirectRouteDropsCallerProxyAuth(
+        callerHeader: String,
+        useHttps: Boolean,
+        serverCerts: HandshakeCertificates,
+        clientCerts: HandshakeCertificates,
+    ) {
+        MockWebServer().use { origin ->
+            if (useHttps) {
+                origin.useHttps(serverCerts.sslSocketFactory())
+            }
+            origin.start()
+            val scheme = if (useHttps) "https" else "http"
+            val transports =
+                listOf(
+                    "managed-$scheme" to {
+                        val b = HttpClient.newBuilder()
+                        if (useHttps) {
+                            b.sslContext(clientCerts.sslContext())
+                        }
+                        JdkHttpTransport.builder().buildWith(b)
+                    },
+                    "create-$scheme" to {
+                        val b = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
+                        if (useHttps) {
+                            b.sslContext(clientCerts.sslContext())
+                        }
+                        JdkHttpTransport.create(b.build())
+                    },
+                )
+            for ((label, factory) in transports) {
+                origin.enqueue(MockResponse.Builder().code(200).body("ok").build())
+                factory().use { transport ->
+                    val req =
+                        Request.builder()
+                            .method(Method.GET)
+                            .url(origin.url("/direct").toUrl())
+                            .setHeader("Proxy-Authorization", callerHeader)
+                            .build()
+                    transport.execute(req, Call.NONE).use { assertEquals(200, it.status.code, label) }
+                }
+                val recorded = requireNotNull(origin.takeRequest(5, TimeUnit.SECONDS))
+                assertNull(
+                    recorded.headers["Proxy-Authorization"],
+                    "$label: JDK must not send Proxy-Authorization on direct $scheme requests",
+                )
+            }
+        }
+    }
+
+    private fun assertJdkPlainProxyRouteCarriesCallerProxyAuth(callerHeader: String) {
+        MockWebServer().use { proxy ->
+            proxy.start()
+            val proxyAddr = InetSocketAddress(proxy.hostName, proxy.port)
+            val proxyOpts = ProxyOptions.builder().type(ProxyOptions.Type.HTTP).address(proxyAddr).build()
+            val transports =
+                listOf(
+                    "managed-plain-proxy" to { JdkHttpTransport.builder().proxy(proxyOpts).build() },
+                    "create-plain-proxy" to {
+                        JdkHttpTransport.create(
+                            HttpClient.newBuilder()
+                                .followRedirects(HttpClient.Redirect.NEVER)
+                                .proxy(ProxySelector.of(proxyAddr))
+                                .build(),
+                        )
+                    },
+                )
+            for ((label, factory) in transports) {
+                proxy.enqueue(MockResponse.Builder().code(200).body("ok").build())
+                factory().use { transport ->
+                    val req =
+                        Request.builder()
+                            .method(Method.GET)
+                            .url(URL("http://origin.invalid/plain"))
+                            .setHeader("Proxy-Authorization", callerHeader)
+                            .build()
+                    transport.execute(req, Call.NONE).use { assertEquals(200, it.status.code, label) }
+                }
+                val recorded = requireNotNull(proxy.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals(
+                    callerHeader,
+                    recorded.headers["Proxy-Authorization"],
+                    "$label: JDK must send caller Proxy-Authorization to a plain HTTP proxy",
+                )
+            }
+        }
+    }
+
+    private fun assertJdkTunnelRouteSendsCallerProxyAuthOnlyOnConnect(
+        callerHeader: String,
+        serverCerts: HandshakeCertificates,
+        clientCerts: HandshakeCertificates,
+    ) {
+        val transports: List<Pair<String, (MockWebServer) -> JdkHttpTransport>> =
+            listOf(
+                "managed-tunnel" to { proxy ->
+                    val opts =
+                        ProxyOptions.builder()
+                            .type(ProxyOptions.Type.HTTP)
+                            .address(InetSocketAddress(proxy.hostName, proxy.port))
+                            .build()
+                    JdkHttpTransport.builder()
+                        .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
+                        .proxy(opts)
+                        .buildWith(HttpClient.newBuilder().sslContext(clientCerts.sslContext()))
+                },
+                "create-tunnel" to { proxy ->
+                    JdkHttpTransport.create(
+                        HttpClient.newBuilder()
+                            .version(HttpClient.Version.HTTP_1_1)
+                            .followRedirects(HttpClient.Redirect.NEVER)
+                            .sslContext(clientCerts.sslContext())
+                            .proxy(ProxySelector.of(InetSocketAddress(proxy.hostName, proxy.port)))
+                            .build(),
+                    )
+                },
+            )
+        for ((label, factory) in transports) {
+            MockWebServer().use { proxy ->
+                proxy.useHttps(serverCerts.sslSocketFactory())
+                proxy.start()
+                proxy.enqueue(MockResponse.Builder().inTunnel().build())
+                proxy.enqueue(MockResponse.Builder().code(200).body("ok").build())
+                factory(proxy).use { transport ->
+                    val req =
+                        Request.builder()
+                            .method(Method.GET)
+                            .url(URL("https://localhost:4443/data"))
+                            .setHeader("Proxy-Authorization", callerHeader)
+                            .build()
+                    transport.execute(req, Call.NONE).use { assertEquals(200, it.status.code, label) }
+                }
+                val connect = requireNotNull(proxy.takeRequest(5, TimeUnit.SECONDS))
+                val origin = requireNotNull(proxy.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("CONNECT", connect.method, label)
+                assertEquals(callerHeader, connect.headers["Proxy-Authorization"], "$label: CONNECT carries header")
+                assertNull(origin.headers["Proxy-Authorization"], "$label: in-tunnel GET must not carry header")
+            }
+        }
+    }
+
+    private fun localhostCerts(): Pair<HandshakeCertificates, HandshakeCertificates> {
+        val held =
+            HeldCertificate.Builder()
+                .addSubjectAlternativeName("localhost")
+                .addSubjectAlternativeName("127.0.0.1")
+                .build()
+        val serverCerts = HandshakeCertificates.Builder().heldCertificate(held).build()
+        val clientCerts = HandshakeCertificates.Builder().addTrustedCertificate(held.certificate).build()
+        return serverCerts to clientCerts
+    }
+
     private class ThrowingSendAsyncHttpClient(
         private val failure: RuntimeException,
     ) : HttpClient() {
@@ -380,5 +856,52 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             responseBodyHandler: HttpResponse.BodyHandler<T>,
             pushPromiseHandler: HttpResponse.PushPromiseHandler<T>?,
         ): CompletableFuture<HttpResponse<T>> = throw failure
+    }
+
+    private class PendingSendAsyncHttpClient(
+        private val dispatched: CountDownLatch,
+        private val pending: CompletableFuture<HttpResponse<java.io.InputStream>>,
+    ) : HttpClient() {
+        override fun cookieHandler(): Optional<CookieHandler> = Optional.empty()
+
+        override fun connectTimeout(): Optional<Duration> = Optional.empty()
+
+        override fun followRedirects(): Redirect = Redirect.NEVER
+
+        override fun proxy(): Optional<ProxySelector> = Optional.empty()
+
+        override fun sslContext(): SSLContext = SSLContext.getDefault()
+
+        override fun sslParameters(): SSLParameters = SSLParameters()
+
+        override fun authenticator(): Optional<Authenticator> = Optional.empty()
+
+        override fun version(): Version = Version.HTTP_1_1
+
+        override fun executor(): Optional<Executor> = Optional.empty()
+
+        override fun <T : Any?> send(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+        ): HttpResponse<T> = throw UnsupportedOperationException()
+
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : Any?> sendAsync(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+        ): CompletableFuture<HttpResponse<T>> {
+            dispatched.countDown()
+            return pending as CompletableFuture<HttpResponse<T>>
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : Any?> sendAsync(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+            pushPromiseHandler: HttpResponse.PushPromiseHandler<T>?,
+        ): CompletableFuture<HttpResponse<T>> {
+            dispatched.countDown()
+            return pending as CompletableFuture<HttpResponse<T>>
+        }
     }
 }

@@ -229,26 +229,114 @@ public abstract class HttpTransportContract {
     }
 
     /**
-     * A call whose deadline has already passed before dispatch fails with
-     * [DeadlineExceededException] without hitting the server, through every member (TRANSPORT-32).
+     * A call whose deadline has already passed (or that is already cancelled) when entering the
+     * transport fails before sending any bytes, through both `execute` and `executeAsync`
+     * (CALL-5, TRANSPORT-32, §10.3).
      */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
     public fun expiredDeadlineBeforeSendFailsWithoutHittingServer() {
+        server.enqueue(MockResponse.Builder().code(200).body("must-not-send").build())
+        server.enqueue(MockResponse.Builder().code(200).body("must-not-send").build())
+        server.enqueue(MockResponse.Builder().code(200).body("must-not-send").build())
         managedTransport().use { transport ->
             val clock = StepAfterCallCreationClock(advanceBy = Duration.ofSeconds(5))
-            for (view in transportViews(transport)) {
-                val pipeline = HttpPipeline.builder(view).clock(clock).build()
-                val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
-                clock.reset()
-                val failure = catchFailure { pipeline.send(getRequest("/expired"), opts).close() }
-                assertInstanceOf(
-                    DeadlineExceededException::class.java,
-                    failure,
-                    "expired deadline must throw DeadlineExceededException, got $failure",
-                )
+            val advancingView =
+                object : HttpTransport {
+                    override fun execute(
+                        request: Request,
+                        call: Call,
+                    ): Response {
+                        clock.advanceNow()
+                        return transport.execute(request, call)
+                    }
+
+                    override fun executeAsync(
+                        request: Request,
+                        call: Call,
+                    ): CompletionStage<Response>? {
+                        if (!supportsNonBlockingAsync) {
+                            return null
+                        }
+                        clock.advanceNow()
+                        return transport.executeAsync(request, call)
+                    }
+                }
+            val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
+            clock.reset()
+            val syncPipeline = HttpPipeline.builder(syncOnlyView(advancingView)).clock(clock).build()
+            val syncFailure = catchFailure { syncPipeline.send(getRequest("/expired-sync"), opts).close() }
+            assertInstanceOf(
+                DeadlineExceededException::class.java,
+                syncFailure,
+                "expired sync deadline must throw DeadlineExceededException, got $syncFailure",
+            )
+            if (supportsNonBlockingAsync) {
+                verifyAsyncPreSendChecks(transport, advancingView, clock, opts)
             }
-            assertEquals(0, server.requestCount, "expired call must never hit the wire")
+            assertEquals(0, server.requestCount, "expired or cancelled call must never hit the wire")
+        }
+    }
+
+    private fun verifyAsyncPreSendChecks(
+        transport: HttpTransport,
+        advancingView: HttpTransport,
+        clock: StepAfterCallCreationClock,
+        opts: RequestOptions,
+    ) {
+        val asyncPool = Executors.newSingleThreadExecutor()
+        try {
+            // 1. Expired call deadline entering executeAsync.
+            clock.reset()
+            val expiredPipeline = HttpPipeline.builder(advancingView).clock(clock).executor(asyncPool).build()
+            val expiredFuture = expiredPipeline.sendAsync(getRequest("/expired-async"), opts)
+            val expiredFailure =
+                catchFailure {
+                    try {
+                        expiredFuture.get(5, TimeUnit.SECONDS).close()
+                    } catch (e: ExecutionException) {
+                        throw e.cause ?: e
+                    }
+                }
+            assertInstanceOf(DeadlineExceededException::class.java, expiredFailure)
+
+            // 2. Already-cancelled call with NO deadline entering executeAsync directly (kills
+            // skipping checkBeforeSendAsync, since no 1 ms request timeout masks a wire send).
+            val futureRef = AtomicReference<CompletableFuture<Response>>()
+            val futureReady = CountDownLatch(1)
+            val executeAsyncReturned = CountDownLatch(1)
+            val cancellingView =
+                object : HttpTransport {
+                    override fun execute(
+                        request: Request,
+                        call: Call,
+                    ): Response = transport.execute(request, call)
+
+                    override fun executeAsync(
+                        request: Request,
+                        call: Call,
+                    ): CompletionStage<Response>? {
+                        futureReady.await(5, TimeUnit.SECONDS)
+                        futureRef.get()?.cancel(false)
+                        awaitCondition(2_000L) { call.isCancelled }
+                        return try {
+                            transport.executeAsync(request, call)
+                        } finally {
+                            executeAsyncReturned.countDown()
+                        }
+                    }
+                }
+            val cancelPipeline = HttpPipeline.builder(cancellingView).executor(asyncPool).build()
+            val cancelFuture = cancelPipeline.sendAsync(getRequest("/cancelled-async"))
+            futureRef.set(cancelFuture)
+            futureReady.countDown()
+            assertTrue(executeAsyncReturned.await(5, TimeUnit.SECONDS), "executeAsync must run")
+            assertNull(
+                server.takeRequest(500, TimeUnit.MILLISECONDS),
+                "cancelled call must not dispatch a request over the wire",
+            )
+        } finally {
+            asyncPool.shutdownNow()
         }
     }
 
@@ -266,11 +354,39 @@ public abstract class HttpTransportContract {
             managedTransport().use { transport ->
                 for (view in transportViews(transport)) {
                     val timeout = Duration.ofMillis(500)
-                    // Tick 1: Call construction records startNanos (0).
-                    // Tick 2: checkBeforeSend reads monotonic() (< 500ms -> passes).
-                    // Tick 3+: transport calls remaining() -> clock is at 500ms -> remaining == 0!
-                    val clock = ReachDeadlineOnThirdReadClock(timeout)
-                    val pipeline = HttpPipeline.builder(view).clock(clock).build()
+                    val clock = ReachDeadlineAfterCheckBeforeSendClock(timeout)
+                    // Use sync-only triggering wrapper on the sync view and async-triggering on async view.
+                    val wrapped =
+                        if (view === transport && supportsNonBlockingAsync) {
+                            object : HttpTransport {
+                                override fun execute(
+                                    request: Request,
+                                    call: Call,
+                                ): Response {
+                                    clock.enterTransport()
+                                    return view.execute(request, call)
+                                }
+
+                                override fun executeAsync(
+                                    request: Request,
+                                    call: Call,
+                                ): CompletionStage<Response>? {
+                                    clock.enterTransport()
+                                    return view.executeAsync(request, call)
+                                }
+                            }
+                        } else {
+                            object : HttpTransport {
+                                override fun execute(
+                                    request: Request,
+                                    call: Call,
+                                ): Response {
+                                    clock.enterTransport()
+                                    return view.execute(request, call)
+                                }
+                            }
+                        }
+                    val pipeline = HttpPipeline.builder(wrapped).clock(clock).build()
                     val opts = RequestOptions.builder().timeout(timeout).build()
                     val startNanos = System.nanoTime()
                     val failure = catchFailure { pipeline.send(getRequest("/zero-arm"), opts).close() }
@@ -302,6 +418,11 @@ public abstract class HttpTransportContract {
         managedTransport().use { transport ->
             // 1. Cancel execute(request, call) by onAbort from another thread.
             verifyCancelByOnAbort(syncOnlyView(transport), expectNativeAbort = supportsNativeAbortBeforeHeaders)
+            // 1b. Cancel execute(request, call) purely via onAbort without interrupting the calling
+            // thread (exercises JDK 21's CancellationException -> InterruptedIOException mapping).
+            if (supportsNativeAbortBeforeHeaders) {
+                verifyCancelExecuteByAbortHookWithoutInterrupt(transport)
+            }
             // 2. Cancel executeAsync(request, call) by onAbort when supported.
             if (supportsNonBlockingAsync) {
                 verifyCancelByOnAbort(transport, expectNativeAbort = supportsNativeAbortBeforeHeaders)
@@ -617,6 +738,65 @@ public abstract class HttpTransportContract {
         val net = TransportFailures.classify(IOException("reset"), Call.NONE)
         assertInstanceOf(NetworkException::class.java, net)
         assertTrue((net as NetworkException).isRetryable)
+
+        // 5. Call aborted by its deadline (SD-27) -> DeadlineExceededException, not InterruptedIOException.
+        verifyDeadlineAbortedCallClassification()
+    }
+
+    private fun verifyDeadlineAbortedCallClassification() {
+        val abortedByDeadline = CountDownLatch(1)
+        val classifiedAfterAbort = AtomicReference<IOException?>()
+        val sched = Executors.newSingleThreadScheduledExecutor()
+        try {
+            val stub =
+                object : HttpTransport {
+                    override fun execute(
+                        request: Request,
+                        call: Call,
+                    ): Response = throw UnsupportedOperationException()
+
+                    override fun executeAsync(
+                        request: Request,
+                        call: Call,
+                    ): CompletionStage<Response> {
+                        val pending = CompletableFuture<Response>()
+                        call.onAbort {
+                            classifiedAfterAbort.set(
+                                TransportFailures.classify(IOException("aborted by deadline"), call),
+                            )
+                            abortedByDeadline.countDown()
+                            pending.completeExceptionally(IOException("aborted"))
+                        }
+                        return pending
+                    }
+                }
+            // Pre-warm the single scheduler thread so thread creation cannot consume the timeout.
+            sched.submit {}.get(5, TimeUnit.SECONDS)
+            val pipeline = HttpPipeline.builder(stub).executor(sched).scheduler(sched).build()
+            val opts = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
+            val future = pipeline.sendAsync(getRequest("/deadline-abort-classify"), opts)
+            val futureFailure =
+                catchFailure {
+                    try {
+                        future.get(5, TimeUnit.SECONDS).close()
+                    } catch (e: ExecutionException) {
+                        throw e.cause ?: e
+                    }
+                }
+            assertTrue(
+                abortedByDeadline.await(2, TimeUnit.SECONDS),
+                "deadline timer must abort call (future failed with: $futureFailure)",
+            )
+            val result = classifiedAfterAbort.get()
+            assertInstanceOf(
+                DeadlineExceededException::class.java,
+                result,
+                "call aborted by its deadline must classify as DeadlineExceededException, got $result",
+            )
+            assertFalse(result is InterruptedIOException)
+        } finally {
+            sched.shutdownNow()
+        }
     }
 
     /**
@@ -931,6 +1111,175 @@ public abstract class HttpTransportContract {
         }
     }
 
+    /**
+     * Headers arrive immediately and the body stalls 3 s under a 1 s read timeout: both transports
+     * fail with retryable [NetworkException] carrying a [SocketTimeoutException] cause in [1 s, 3 s)
+     * with the interrupt flag clear (TRANSPORT-37, SD-104, §10.3).
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    public fun bodyReadStalledPastReadTimeoutFailsPromptly() {
+        val release = CountDownLatch(1)
+        try {
+            server.enqueue(
+                MockResponse.Builder()
+                    .code(200)
+                    .body(stalledBody(initialBytes = "", stallMillis = 3_000L, tail = "late", release = release))
+                    .build(),
+            )
+            managedTransport(readTimeout = Duration.ofSeconds(1)).use { transport ->
+                transport.execute(getRequest("/read-stall"), Call.NONE).use { response ->
+                    assertEquals(200, response.status.code)
+                    val startNanos = System.nanoTime()
+                    val failure = catchFailure { response.body?.string() }
+                    val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+                    assertReadTimeoutFailure(failure)
+                    assertTrue(
+                        elapsedMs in 900L until 3_000L,
+                        "read timeout of 1 s must fire before 3 s stall ends (took $elapsedMs ms)",
+                    )
+                    assertFalse(Thread.currentThread().isInterrupted, "read timeout must not set interrupt flag")
+                }
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    /**
+     * Setting `readTimeout` to [Duration.ZERO] disables the idle read timeout so a quiet stream
+     * that pauses for 2 s still reads to completion (TRANSPORT-37, SD-104, §10.3).
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    public fun readTimeoutZeroAllowsQuietStream() {
+        val release = CountDownLatch(1)
+        try {
+            server.enqueue(
+                MockResponse.Builder()
+                    .code(200)
+                    .body(stalledBody(initialBytes = "", stallMillis = 2_100L, tail = "quiet-ok", release = release))
+                    .build(),
+            )
+            managedTransport(readTimeout = Duration.ZERO).use { transport ->
+                transport.execute(getRequest("/read-zero"), Call.NONE).use { response ->
+                    assertEquals(200, response.status.code)
+                    assertEquals("quiet-ok", response.body?.string())
+                }
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    /**
+     * Idle read timeout applies per gap between bursts (not total read duration): three 10-byte
+     * bursts spaced 600 ms apart all arrive cleanly under a 1 s read timeout, and only the
+     * subsequent 3 s stall fails with retryable [NetworkException] carrying a
+     * [SocketTimeoutException] cause (TRANSPORT-37, SD-104, §10.3).
+     */
+    @Test
+    @Timeout(value = 25, unit = TimeUnit.SECONDS)
+    public fun readTimeoutResetsAcrossBurstsAndCutsOnlyFinalStall() {
+        val release = CountDownLatch(1)
+        val bursts = listOf("0123456789", "abcdefghij", "ABCDEFGHIJ")
+        try {
+            server.enqueue(
+                MockResponse.Builder()
+                    .code(200)
+                    .body(burstsThenStallBody(bursts = bursts, gapMs = 600L, stallMs = 3_000L, release = release))
+                    .build(),
+            )
+            managedTransport(readTimeout = Duration.ofSeconds(1)).use { transport ->
+                transport.execute(getRequest("/read-bursts"), Call.NONE).use { response ->
+                    assertEquals(200, response.status.code)
+                    val source = requireNotNull(response.body?.source())
+                    val scratch = Io.provider.buffer()
+                    val received = StringBuilder()
+                    while (received.length < 30) {
+                        val n = source.read(scratch, 32L)
+                        assertTrue(n > 0L, "expected burst bytes before EOF, got $n")
+                        received.append(scratch.readUtf8())
+                    }
+                    assertEquals(bursts.joinToString(""), received.toString(), "all 30 burst bytes must arrive")
+                    val startNanos = System.nanoTime()
+                    val failure = catchFailure { source.read(scratch, 32L) }
+                    val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+                    assertReadTimeoutFailure(failure)
+                    assertTrue(
+                        elapsedMs in 900L until 3_000L,
+                        "stall after bursts must time out near 1 s (took $elapsedMs ms)",
+                    )
+                }
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    private fun assertReadTimeoutFailure(failure: Throwable) {
+        assertInstanceOf(
+            NetworkException::class.java,
+            failure,
+            "read timeout must fail with retryable NetworkException, got $failure",
+        )
+        assertTrue((failure as NetworkException).isRetryable, "read timeout NetworkException must be retryable")
+        assertInstanceOf(
+            SocketTimeoutException::class.java,
+            failure.cause,
+            "NetworkException read timeout must carry SocketTimeoutException cause, got ${failure.cause}",
+        )
+    }
+
+    private fun stalledBody(
+        initialBytes: String,
+        stallMillis: Long,
+        tail: String,
+        release: CountDownLatch,
+    ): MockResponseBody {
+        val head = initialBytes.toByteArray(Charsets.UTF_8)
+        val rest = tail.toByteArray(Charsets.UTF_8)
+        return object : MockResponseBody {
+            override val contentLength: Long = (head.size + rest.size).toLong()
+
+            override fun writeTo(sink: BufferedSink) {
+                if (head.isNotEmpty()) {
+                    sink.write(head)
+                    sink.flush()
+                }
+                release.await(stallMillis, TimeUnit.MILLISECONDS)
+                sink.write(rest)
+                sink.flush()
+            }
+        }
+    }
+
+    private fun burstsThenStallBody(
+        bursts: List<String>,
+        gapMs: Long,
+        stallMs: Long,
+        release: CountDownLatch,
+    ): MockResponseBody {
+        val tail = "late".toByteArray(Charsets.UTF_8)
+        val total = bursts.sumOf { it.toByteArray(Charsets.UTF_8).size } + tail.size
+        return object : MockResponseBody {
+            override val contentLength: Long = total.toLong()
+
+            override fun writeTo(sink: BufferedSink) {
+                for ((i, chunk) in bursts.withIndex()) {
+                    if (i > 0) {
+                        Thread.sleep(gapMs)
+                    }
+                    sink.write(chunk.toByteArray(Charsets.UTF_8))
+                    sink.flush()
+                }
+                release.await(stallMs, TimeUnit.MILLISECONDS)
+                sink.write(tail)
+                sink.flush()
+            }
+        }
+    }
+
     private fun assertNoPlantedSecretInCauseChain(
         error: Throwable,
         secret: String,
@@ -1019,6 +1368,62 @@ public abstract class HttpTransportContract {
                 assertFalse(failure is NetworkException, "cancelled exchange must never surface as NetworkException")
             }
         } finally {
+            exec.shutdownNow()
+        }
+    }
+
+    /**
+     * Runs `transport.execute(req, call)` on a thread outside the pipeline's blocking region and
+     * cancels [Call] via `sendAsync` future cancellation so `onAbort` cancels the native exchange
+     * without interrupting the executing thread (deterministically exercising JDK 21's
+     * `CancellationException` -> [InterruptedIOException] path).
+     */
+    private fun verifyCancelExecuteByAbortHookWithoutInterrupt(transport: HttpTransport) {
+        val observed = AtomicReference<Throwable?>()
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    arrived.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                    return MockResponse.Builder().code(200).body("late").build()
+                }
+            }
+        val exec = Executors.newSingleThreadExecutor()
+        try {
+            val workerDone = CountDownLatch(1)
+            val delegating =
+                HttpTransport { req, call ->
+                    val worker =
+                        Thread {
+                            try {
+                                transport.execute(req, call).close()
+                            } catch (t: Throwable) {
+                                observed.set(t)
+                            } finally {
+                                workerDone.countDown()
+                            }
+                        }
+                    worker.start()
+                    workerDone.await(10, TimeUnit.SECONDS)
+                    throw (observed.get() as? IOException) ?: IOException("cancelled", observed.get())
+                }
+            val pipeline = HttpPipeline.builder(delegating).executor(exec).build()
+            val future = pipeline.sendAsync(getRequest("/cancel-abort-no-int"))
+            assertTrue(arrived.await(5, TimeUnit.SECONDS), "request must reach server")
+            future.cancel(false)
+            assertTrue(workerDone.await(5, TimeUnit.SECONDS), "execute must unwind promptly via onAbort")
+            val failure = observed.get()
+            assertNotNull(failure, "execute must throw on abort")
+            assertInstanceOf(
+                InterruptedIOException::class.java,
+                failure,
+                "execute aborted via onAbort must throw InterruptedIOException, got $failure",
+            )
+            assertFalse(failure is NetworkException)
+        } finally {
+            release.countDown()
             exec.shutdownNow()
         }
     }
@@ -1164,19 +1569,23 @@ public abstract class HttpTransportContract {
         }
     }
 
-    /** Clock that returns `0` for call creation and advances by [advanceBy] on subsequent reads. */
+    /** Clock returning `0` until [advanceNow] is called inside the transport wrapper. */
     private class StepAfterCallCreationClock(
         private val advanceBy: Duration,
     ) : Clock {
-        private val reads = AtomicInteger(0)
+        private val advanced = AtomicBoolean(false)
+
+        fun advanceNow() {
+            advanced.set(true)
+        }
 
         fun reset() {
-            reads.set(0)
+            advanced.set(false)
         }
 
         override fun now(): Instant = Instant.EPOCH
 
-        override fun monotonic(): Long = if (reads.getAndIncrement() == 0) 0L else advanceBy.toNanos()
+        override fun monotonic(): Long = if (advanced.get()) advanceBy.toNanos() else 0L
 
         override fun sleep(duration: Duration) {
             // No-op test clock.
@@ -1184,19 +1593,28 @@ public abstract class HttpTransportContract {
     }
 
     /**
-     * Clock returning `0` on call construction and `checkBeforeSend`, then returning [deadline] on
-     * the third read when the transport calls `call.remaining()` to arm its timeout (SD-30).
+     * Clock returning `0` until [enterTransport] is called, returning `0` for `checkBeforeSend`'s
+     * first read inside the transport, and then returning [deadline] on the next read when the
+     * transport calls `call.remaining()` to arm its timeout (SD-30).
      */
-    private class ReachDeadlineOnThirdReadClock(
+    private class ReachDeadlineAfterCheckBeforeSendClock(
         private val deadline: Duration,
     ) : Clock {
-        private val reads = AtomicInteger(0)
+        private val inTransport = AtomicBoolean(false)
+        private val readsInTransport = AtomicInteger(0)
+
+        fun enterTransport() {
+            readsInTransport.set(0)
+            inTransport.set(true)
+        }
 
         override fun now(): Instant = Instant.EPOCH
 
         override fun monotonic(): Long {
-            val n = reads.getAndIncrement()
-            return if (n < 2) 0L else deadline.toNanos()
+            if (!inTransport.get()) {
+                return 0L
+            }
+            return if (readsInTransport.getAndIncrement() == 0) 0L else deadline.toNanos()
         }
 
         override fun sleep(duration: Duration) {
