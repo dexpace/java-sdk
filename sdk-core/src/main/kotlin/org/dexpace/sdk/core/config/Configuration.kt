@@ -318,13 +318,17 @@ public class Configuration internal constructor(
             val numPart = raw.substring(0, raw.length - unit.length).trim()
             val n = numPart.toLongOrNull() ?: return null
             if (n < 0) return null
-            return when (unit.lowercase(Locale.US).trim()) {
-                "", "ms" -> Duration.ofMillis(n)
-                "s" -> Duration.ofSeconds(n)
-                "m" -> Duration.ofMinutes(n)
-                "h" -> Duration.ofHours(n)
-                "d" -> Duration.ofDays(n)
-                else -> null
+            return try {
+                when (unit.lowercase(Locale.US).trim()) {
+                    "", "ms" -> Duration.ofMillis(n)
+                    "s" -> Duration.ofSeconds(n)
+                    "m" -> Duration.ofMinutes(n)
+                    "h" -> Duration.ofHours(n)
+                    "d" -> Duration.ofDays(n)
+                    else -> null
+                }
+            } catch (_: ArithmeticException) {
+                null
             }
         }
     }

@@ -592,6 +592,15 @@ class ConfigurationTest {
         assertEquals(Duration.ofSeconds(5), Configuration.parseDuration("pt5s"))
     }
 
+    @Test
+    fun `getDuration returns default when shorthand or ISO-8601 duration overflows`() {
+        val defaultDuration = Duration.ofSeconds(15)
+        for (raw in listOf("200000000000000d", "3000000000000000h", "200000000000000000m", "P200000000000000D")) {
+            val cfg = Configuration.Builder().put("T", raw).build()
+            assertEquals(defaultDuration, cfg.getDuration("T", defaultDuration), "overflowing $raw should use default")
+        }
+    }
+
     // ----- @JvmStatic bridge methods (static side of Configuration) -----
 
     @Test
