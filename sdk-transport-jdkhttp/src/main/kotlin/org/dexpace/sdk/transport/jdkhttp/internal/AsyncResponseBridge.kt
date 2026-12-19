@@ -7,6 +7,8 @@
 
 package org.dexpace.sdk.transport.jdkhttp.internal
 
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.InputStream
 import java.net.http.HttpResponse
@@ -15,54 +17,52 @@ import java.util.concurrent.CompletableFuture
 import org.dexpace.sdk.core.http.response.Response as SdkResponse
 
 /**
- * Bridges a JDK `sendAsync` future into the SDK's response future with two cancellation
- * guarantees that a bare `inFlight.thenApply { adapt(it) }` does not provide:
+ * Bridges a JDK `sendAsync` future into an SDK response future under [call] (SD-32, #394, #401):
  *
- *  1. **Propagation** — cancelling the returned future cancels the in-flight JDK exchange, so the
- *     connection is released eagerly instead of running to completion unobserved. A plain
- *     `thenApply` future does not propagate cancellation to its upstream.
- *  2. **No leaked body** — if the JDK delivers the response *after* the consumer has cancelled
- *     (the race window where `thenApply`'s mapping function is simply skipped, orphaning the live
- *     `InputStream`), the adapted response is closed so its connection returns to the pool.
- *
- * @param inFlight the future from `HttpClient.sendAsync(..., BodyHandlers.ofInputStream())`.
- * @param mapError maps a failure delivered through [inFlight] onto the exception the returned
- *   future should complete with — e.g. wrapping a transport [java.io.IOException] as the SDK's
- *   `NetworkException`. Defaults to identity (surface the failure verbatim).
- * @param adapt converts the JDK response into an SDK [SdkResponse]; it must close the response
- *   body itself if it throws (the SDK [ResponseAdapter] does).
+ *  1. **Unified classification** — failures delivered through [inFlight] route through
+ *     [TransportFailures.classifyAsync] with [call], never silently falling back to an identity
+ *     mapper (#401).
+ *  2. **Runtime-aware cancellation** — cancelling the returned future cancels [inFlight] only when
+ *     [supportsNativeCancel] is `true` (JDK 16+); on JDK 11–15, cancelling the native future first
+ *     would complete it with [CancellationException] and prevent `whenComplete` from closing a
+ *     late-arriving response (#243, TRANSPORT-36).
+ *  3. **No leaked body** — any response arriving after the returned future has already settled
+ *     (cancelled or completed) is closed immediately so its connection returns to the pool.
  */
 internal fun bridgeAsyncResponse(
     inFlight: CompletableFuture<HttpResponse<InputStream>>,
-    mapError: (Throwable) -> Throwable = { it },
+    call: Call,
+    supportsNativeCancel: Boolean = Runtime.version().feature() >= NATIVE_CANCEL_MIN_JDK,
     adapt: (HttpResponse<InputStream>) -> SdkResponse,
 ): CompletableFuture<SdkResponse> {
     val result = CompletableFuture<SdkResponse>()
     inFlight.whenComplete { jdkResponse, error ->
         if (error != null) {
-            result.completeExceptionally(mapError(error))
+            result.completeExceptionally(TransportFailures.classifyAsync(error, call))
+        } else if (jdkResponse == null) {
+            result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
+        } else if (call.isCancelled || result.isDone) {
+            closeQuietly(jdkResponse.body())
+            result.completeExceptionally(TransportFailures.classify(java.io.IOException("Call cancelled"), call))
         } else {
             val adapted =
                 try {
                     adapt(jdkResponse)
                 } catch (t: Throwable) {
-                    // adapt() closes the response body on its own failure; just surface the error.
                     result.completeExceptionally(t)
                     return@whenComplete
                 }
-            // The consumer may have cancelled `result` while the exchange was completing. In that
-            // race complete() returns false and nothing else will ever close `adapted`, so close it
-            // here to release the connection.
             if (!result.complete(adapted)) {
                 closeQuietly(adapted)
             }
         }
     }
-    // Propagate cancellation of the returned future to the in-flight JDK exchange.
     result.whenComplete { _, error ->
-        if (error is CancellationException) {
+        if (error is CancellationException && supportsNativeCancel) {
             inFlight.cancel(true)
         }
     }
     return result
 }
+
+internal const val NATIVE_CANCEL_MIN_JDK: Int = 16

@@ -22,7 +22,7 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
 /**
  * Adapts an SDK [SdkRequest] into a JDK [HttpRequest], delegating outbound header filtering,
  * rejected-header deduplication, and explicit-vs-derived `Content-Type` precedence to
- * [OutboundHeaderPolicy].
+ * [OutboundHeaderPolicy], and validating/redacting request URLs per SD-29 (#560, M16).
  */
 internal class RequestAdapter(
     private val logger: ClientLogger,
@@ -39,7 +39,9 @@ internal class RequestAdapter(
      * `HttpRequest.Builder.timeout(...)` when non-null.
      *
      * @throws IllegalArgumentException if [request.method] is [Method.CONNECT] or if
-     *         [request.url] fails URI conversion or `HttpRequest.Builder.uri(URI)` refuses it.
+     *         [request.url] fails URI conversion, has a non-HTTP(S) scheme, has no host, or has a
+     *         port above 65535. The message names the reason and the URL only through
+     *         [UrlRedactor.redact], with no native cause (SD-29, XCUT-19).
      */
     fun adapt(
         request: SdkRequest,
@@ -52,7 +54,7 @@ internal class RequestAdapter(
             } catch (_: IllegalArgumentException) {
                 // Intentionally omit the native cause: its message can quote the raw URI (XCUT-19).
                 throw IllegalArgumentException(
-                    "Unsupported request URI (${refusalReason(uri)}): ${safeRedactUrl(request.url)}",
+                    "Unsupported request URI (${refusalReason(uri)}): ${UrlRedactor.redact(request.url)}",
                 )
             }
         attachMethod(builder, request)
@@ -70,30 +72,41 @@ internal class RequestAdapter(
         return builder.build()
     }
 
-    private fun adaptUri(url: URL): URI =
-        try {
-            url.toURI()
-        } catch (e: URISyntaxException) {
-            // The index counts into the raw URL, which the message does not print.
-            val indexPart = if (e.index >= 0) " at index ${e.index} of the unredacted URL" else ""
-            // Intentionally omit the native cause: URISyntaxException.message quotes the raw URL (XCUT-19).
+    private fun adaptUri(url: URL): URI {
+        if (!isAsciiHttpScheme(url.protocol)) {
             throw IllegalArgumentException(
-                "Invalid request URI (${e.reason}$indexPart): ${safeRedactUrl(url)}",
+                "Unsupported request URI (scheme '${url.protocol}' is not http or https): ${UrlRedactor.redact(url)}",
             )
         }
+        val uri =
+            try {
+                url.toURI()
+            } catch (e: URISyntaxException) {
+                // The index counts into the raw URL, which the message does not print.
+                val indexPart = if (e.index >= 0) " at index ${e.index} of the unredacted URL" else ""
+                // Intentionally omit the native cause: URISyntaxException.message quotes the raw URL (XCUT-19).
+                throw IllegalArgumentException(
+                    "Invalid request URI (${e.reason}$indexPart): ${UrlRedactor.redact(url)}",
+                )
+            }
+        if (uri.host == null) {
+            throw IllegalArgumentException(
+                "Unsupported request URI (missing host): ${UrlRedactor.redact(url)}",
+            )
+        }
+        if (uri.port > MAX_PORT) {
+            throw IllegalArgumentException(
+                "Unsupported request URI (port ${uri.port} out of range): ${UrlRedactor.redact(url)}",
+            )
+        }
+        return uri
+    }
 
     private fun refusalReason(uri: URI): String =
-        if (uri.scheme.equals("http", ignoreCase = true) || uri.scheme.equals("https", ignoreCase = true)) {
+        if (isAsciiHttpScheme(uri.scheme)) {
             "missing host"
         } else {
             "scheme '${uri.scheme}' is not http or https"
-        }
-
-    private fun safeRedactUrl(url: URL): String =
-        if (url.host.isNullOrEmpty()) {
-            "[malformed url]"
-        } else {
-            UrlRedactor.redact(url)
         }
 
     private fun attachDerivedContentType(
@@ -133,6 +146,8 @@ internal class RequestAdapter(
     }
 
     internal companion object {
+        private const val MAX_PORT: Int = 65535
+
         // Headers the JDK client rejects (`DISALLOWED_HEADERS_SET`) or recomputes for framing.
         internal val restrictedHeaders: Set<String> =
             setOf(
@@ -143,5 +158,46 @@ internal class RequestAdapter(
                 "transfer-encoding",
                 "upgrade",
             )
+
+        /**
+         * Returns `true` when [url] has an ASCII `http` or `https` scheme, converts cleanly to
+         * [URI] with a non-null host, and carries a port of at most 65535 (SD-29, TRANSPORT-38).
+         */
+        internal fun canSend(url: URL): Boolean {
+            if (!isAsciiHttpScheme(url.protocol)) {
+                return false
+            }
+            val uri =
+                try {
+                    url.toURI()
+                } catch (_: URISyntaxException) {
+                    return false
+                }
+            return uri.host != null && uri.port <= MAX_PORT
+        }
+
+        private fun isAsciiHttpScheme(scheme: String?): Boolean {
+            if (scheme == null) {
+                return false
+            }
+            return asciiEqualsIgnoreCase(scheme, "http") || asciiEqualsIgnoreCase(scheme, "https")
+        }
+
+        private fun asciiEqualsIgnoreCase(
+            a: String,
+            b: String,
+        ): Boolean {
+            if (a.length != b.length) {
+                return false
+            }
+            for (i in 0 until a.length) {
+                val ca = a[i]
+                val lowered = if (ca in 'A'..'Z') (ca.code + ('a'.code - 'A'.code)).toChar() else ca
+                if (lowered != b[i]) {
+                    return false
+                }
+            }
+            return true
+        }
     }
 }

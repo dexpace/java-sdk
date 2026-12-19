@@ -39,7 +39,7 @@ import org.dexpace.sdk.core.http.request.Request as SdkRequest
  * Verifies that [ResponseAdapter.adapt] never leaks the response [InputStream] when adaptation
  * throws after the body has been acquired — the close-on-throw guard required for parity with
  * the OkHttp transport. Both the synchronous `execute` and the asynchronous
- * `sendAsync().thenApply` paths route through `adapt`, so closing in `adapt` covers both.
+ * `bridgeAsyncResponse` paths route through `adapt`, so closing in `adapt` covers both.
  */
 class ResponseAdapterLeakTest {
     private val logger = ClientLogger("test.ResponseAdapterLeakTest")

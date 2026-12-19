@@ -8,6 +8,7 @@
 package org.dexpace.sdk.plugin.testing
 
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
@@ -35,6 +36,8 @@ class HttpTransportContractSelfTest {
                 override fun managedTransport(readTimeout: Duration?): HttpTransport = FakeHttpTransport()
 
                 override fun byoTransport(): HttpTransport = FakeHttpTransport()
+
+                override fun managedTransportWithProxy(proxy: ProxyOptions): HttpTransport = FakeHttpTransport()
 
                 override fun deliveriesOnDroppedConnection(method: Method): Int = 1
 

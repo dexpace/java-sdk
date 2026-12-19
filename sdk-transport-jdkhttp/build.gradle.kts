@@ -52,17 +52,42 @@ dependencies {
     testImplementation(kotlin("test"))
     // `withProvider { ... }` and the other scoped test seams.
     testImplementation(testFixtures(project(":sdk-core")))
+    testImplementation(project(":sdk-plugin-testing"))
     testImplementation(project(":sdk-io-okio3"))
     // MockWebServer ships in the OkHttp project but is a generic HTTP test server — it works
     // with any HTTP client, including `java.net.http.HttpClient`. The transport module under
     // test does NOT depend on OkHttp itself; only the test harness does.
     testImplementation(libs.okhttp.mockwebserver.junit5)
+    testImplementation(libs.okhttp.tls)
     testImplementation(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 }
 
 tasks.test {
     useJUnitPlatform()
+}
+
+// Exercises the JDK >= 16 native-cancel branch and JDK 21 authenticator/close behaviour on a
+// JDK 21 toolchain while keeping the published module compiled to Java 11 bytecode (§10.3).
+val testOnJdk21 =
+    tasks.register<Test>("testOnJdk21") {
+        description = "Runs the JDK transport contract suite on a JDK 21 toolchain."
+        group = "verification"
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().runtimeClasspath
+        javaLauncher.set(
+            javaToolchains.launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(21))
+            },
+        )
+        useJUnitPlatform()
+        filter {
+            includeTestsMatching("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransportContractTest")
+        }
+    }
+
+tasks.named("check") {
+    dependsOn(testOnJdk21)
 }
 
 // Detekt analysis is disabled on this module because detekt 1.23.x (incl. 1.23.6 and 1.23.8)

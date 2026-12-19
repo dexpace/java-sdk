@@ -587,6 +587,25 @@ public class Call internal constructor(
         }
     }
 
+    /**
+     * Non-blocking pre-send check for `HttpTransport.executeAsync`: enforces call cancellation and
+     * call/attempt deadlines without rejecting an ambient interrupt on the submitting thread
+     * (async calls are cancelled via [Call], not the caller thread's interrupt flag).
+     */
+    @Throws(IOException::class)
+    internal fun checkFlagsAndDeadlinesAsync() {
+        val failure: IOException? =
+            when {
+                isCancelled -> InterruptedIOException("Call cancelled")
+                isCallDeadlineExceededNow() -> DeadlineExceededException("Call deadline exceeded")
+                isAttemptDeadlineExceededNow() -> NetworkException("Attempt deadline exceeded")
+                else -> null
+            }
+        if (failure != null) {
+            throw failure
+        }
+    }
+
     /** Returns the exception matching this call's current abort flag. */
     internal fun abortException(cause: Throwable? = null): IOException =
         if (isCallDeadlineFlagSet() && !isCancelled) {

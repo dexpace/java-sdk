@@ -15,6 +15,7 @@ import mockwebserver3.RecordedRequest
 import okio.BufferedSink
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.MediaType
@@ -27,7 +28,9 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.io.Io
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -41,6 +44,7 @@ import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -84,6 +88,9 @@ public abstract class HttpTransportContract {
     /** Builds an [HttpTransport] over a caller-supplied default native client. */
     protected abstract fun byoTransport(): HttpTransport
 
+    /** Builds an SDK-managed [HttpTransport] configured with [proxy]. */
+    protected abstract fun managedTransportWithProxy(proxy: ProxyOptions): HttpTransport
+
     /**
      * Expected number of times the server receives a request of [method] when a pooled connection
      * closes after reading the request and before writing any response byte.
@@ -92,6 +99,12 @@ public abstract class HttpTransportContract {
 
     /** Whether this transport implements a non-blocking [HttpTransport.executeAsync]. */
     protected open val supportsNonBlockingAsync: Boolean = false
+
+    /**
+     * Whether this transport rejects URLs that `java.net.URI` rejects or reads with no host
+     * (true for the JDK transport, false for OkHttp).
+     */
+    protected open val rejectsNonUriUrls: Boolean = false
 
     /**
      * Whether cancelling an in-flight call while awaiting headers aborts the native exchange
@@ -714,6 +727,158 @@ public abstract class HttpTransportContract {
         } finally {
             releaseBody.countDown()
             exec.shutdownNow()
+        }
+    }
+
+    /**
+     * `ProxyOptions.toProxySelector()` non-proxy-host bypass reaches the transport: requests to a
+     * bypassed host reach the test server directly while requests to another host route through
+     * the proxy server (SD-105, #392, §10.3).
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    public fun proxyOptionsNonProxyHostBypassReachesTransport() {
+        MockWebServer().use { proxyServer ->
+            proxyServer.start()
+            server.enqueue(MockResponse.Builder().code(200).body("direct").build())
+            proxyServer.enqueue(MockResponse.Builder().code(200).body("proxied").build())
+            val proxyOptions =
+                ProxyOptions.builder()
+                    .type(ProxyOptions.Type.HTTP)
+                    .address(InetSocketAddress(proxyServer.hostName, proxyServer.port))
+                    .nonProxyHosts(listOf(server.hostName))
+                    .build()
+            managedTransportWithProxy(proxyOptions).use { transport ->
+                transport.execute(getRequest("/bypass"), Call.NONE).use { directResp ->
+                    assertEquals(200, directResp.status.code)
+                    assertEquals("direct", directResp.body?.string())
+                }
+                assertEquals(1, server.requestCount, "bypassed host must hit origin directly")
+                assertEquals(0, proxyServer.requestCount, "bypassed host must not hit proxy")
+
+                val proxiedReq =
+                    Request.builder()
+                        .method(Method.GET)
+                        .url(URL("http://unresolvable.example/via-proxy"))
+                        .build()
+                transport.execute(proxiedReq, Call.NONE).use { proxiedResp ->
+                    assertEquals(200, proxiedResp.status.code)
+                    assertEquals("proxied", proxiedResp.body?.string())
+                }
+                assertEquals(1, proxyServer.requestCount, "non-bypassed host must route through proxy")
+            }
+        }
+    }
+
+    /**
+     * URLs `java.net.URL` accepts but `java.net.URI` rejects or reads with no host (`?q=a b`,
+     * two-`@`, and no-authority `http:/u:planted@...`) never leak `"planted"` in any exception
+     * message or cause chain, and on the JDK transport fail with [IllegalArgumentException] before
+     * sending anything (SD-29, #560, M16, §10.3).
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    public fun urlFailureMessagesNeverQuoteUnredactedSecrets() {
+        val port = server.port
+        val host = server.hostName
+        val urls =
+            listOf(
+                URL("http://$host:$port/space?q=a b&api_key=planted"),
+                URL("http://u@x:planted@$host:$port/two-at?api_key=planted"),
+                URL("http:/u:planted@$host:$port/no-auth?api_key=planted"),
+            )
+        managedTransport().use { transport ->
+            for (url in urls) {
+                if (rejectsNonUriUrls) {
+                    val failure =
+                        catchFailure {
+                            transport.execute(Request.builder().method(Method.GET).url(url).build(), Call.NONE).close()
+                        }
+                    assertInstanceOf(
+                        IllegalArgumentException::class.java,
+                        failure,
+                        "JDK transport must refuse $url with IAE, got $failure",
+                    )
+                    assertNoPlantedSecretInCauseChain(failure, "planted")
+                    assertNull(failure.cause, "URL adaptation failure must carry no native cause")
+                } else {
+                    server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+                    val req = Request.builder().method(Method.GET).url(url).build()
+                    transport.execute(req, Call.NONE).use { resp ->
+                        assertEquals(200, resp.status.code)
+                    }
+                    val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                    assertFalse(
+                        recorded.headers["Authorization"].orEmpty().contains("planted"),
+                        "no-authority/userinfo URL must not send planted secret in Authorization",
+                    )
+                }
+            }
+            if (rejectsNonUriUrls) {
+                assertEquals(0, server.requestCount, "refused URLs must never hit the wire")
+            }
+        }
+    }
+
+    /**
+     * Calling `executeAsync` on a thread whose interrupt flag is set sends 1 KiB and 10,000-byte
+     * bodies (replayable and one-shot) whole and leaves the caller's interrupt flag set (§10.3).
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    public fun executeAsyncOnInterruptedThreadSendsBodiesWholeAndKeepsInterruptFlag() {
+        if (!supportsNonBlockingAsync) {
+            return
+        }
+        managedTransport().use { transport ->
+            for (size in listOf(1024, 10_000)) {
+                for (replayable in listOf(true, false)) {
+                    val payload = ByteArray(size) { i -> ((i * 31 + size) and 0xFF).toByte() }
+                    val mediaType = MediaType.parse("application/octet-stream")
+                    val body =
+                        if (replayable) {
+                            RequestBody.create(payload, mediaType)
+                        } else {
+                            RequestBody.create(Io.provider.source(payload), mediaType, size.toLong())
+                        }
+                    server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+                    val req =
+                        Request.builder()
+                            .method(Method.POST)
+                            .url(server.url("/int-async-$size-$replayable").toUrl())
+                            .body(body)
+                            .build()
+                    var flagAfter = false
+                    Thread.currentThread().interrupt()
+                    val stage =
+                        try {
+                            requireNotNull(transport.executeAsync(req, Call.NONE))
+                        } finally {
+                            flagAfter = Thread.interrupted()
+                        }
+                    assertTrue(flagAfter, "executeAsync must leave caller interrupt flag set")
+                    stage.toCompletableFuture().get(10, TimeUnit.SECONDS).use { resp ->
+                        assertEquals(200, resp.status.code)
+                    }
+                    val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                    assertArrayEquals(payload, recorded.body?.toByteArray(), "body must arrive whole")
+                }
+            }
+        }
+    }
+
+    private fun assertNoPlantedSecretInCauseChain(
+        error: Throwable,
+        secret: String,
+    ) {
+        var cur: Throwable? = error
+        val seen = HashSet<Throwable>()
+        while (cur != null && seen.add(cur)) {
+            assertFalse(
+                cur.message.orEmpty().contains(secret),
+                "exception message must not leak '$secret', got: ${cur.message}",
+            )
+            cur = cur.cause
         }
     }
 

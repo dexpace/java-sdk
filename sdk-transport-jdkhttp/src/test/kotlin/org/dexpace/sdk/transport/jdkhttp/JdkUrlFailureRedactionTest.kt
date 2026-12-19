@@ -52,12 +52,12 @@ class JdkUrlFailureRedactionTest {
 
     @Test
     fun `a URL with an empty host is named by the malformed-url sentinel`() {
-        // java.net.URL reads an empty host, and no userinfo, for a URL with no authority and for an
-        // authority with two '@', so neither is passed to UrlRedactor.
+        // An http/https URL with no authority uses UrlRedactor's malformed-url sentinel; a two-'@'
+        // authority is masked by UrlRedactor directly without leaking any userinfo.
         assertRejected("http:/u:S3CR3T@localhost:1/p", "Unsupported request URI (missing host): [malformed url]")
         assertRejected(
             "https://bob@corp.com:S3CR3T@api.example/x",
-            "Unsupported request URI (missing host): [malformed url]",
+            "Unsupported request URI (missing host): https://***:***@api.example/x",
         )
     }
 
@@ -69,7 +69,7 @@ class JdkUrlFailureRedactionTest {
         )
         assertRejected(
             "file:/etc/passwd?api_key=planted",
-            "Unsupported request URI (scheme 'file' is not http or https): [malformed url]",
+            "Unsupported request URI (scheme 'file' is not http or https): file:/etc/passwd?api_key=***",
         )
     }
 

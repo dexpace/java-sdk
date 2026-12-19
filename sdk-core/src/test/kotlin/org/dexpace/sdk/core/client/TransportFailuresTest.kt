@@ -18,10 +18,15 @@ import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.io.UncheckedIOException
+import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.channels.ClosedByInterruptException
 import java.time.Duration
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletionException
+import java.util.concurrent.ExecutionException
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,6 +36,20 @@ import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+/**
+ * Unit tests for [TransportFailures] (SD-29, SD-32).
+ *
+ * Replaces `sdk-transport-jdkhttp/.../internal/TransportFailuresTest.kt` deleted in S5 Commit 3:
+ * - `a bare transport IOException is wrapped as a retryable NetworkException` → ported in `classifyAsync` test
+ * - `a CompletionException-wrapped IOException is unwrapped then mapped` → ported in `classifyAsync` test
+ * - `an interrupt-derived failure is returned untouched` → updated to SD-29 flag-based rules (kept on
+ *   cancelled call or interrupted thread; mapped to retryable `NetworkException` on clean call)
+ * - `an UncheckedIOException is wrapped as a retryable NetworkException` → ported in `classifyAsync` test
+ * - `an IOException that merely wraps an UncheckedIOException surfaces the inner message` → ported here
+ * - `a non-IO failure is returned untouched` → ported in `classifyAsync` test
+ * - `nested envelopes are stripped down to the root IOException` → ported in `classifyAsync` test
+ * - `an envelope with no cause is returned untouched` → ported in `classifyAsync` test
+ */
 class TransportFailuresTest {
     @BeforeTest
     fun setUp() {
@@ -181,5 +200,80 @@ class TransportFailuresTest {
         assertFalse(TransportFailures.isCancelledOrInterrupted(live))
         live.cancel()
         assertTrue(TransportFailures.isCancelledOrInterrupted(live))
+    }
+
+    @Test
+    fun `classifyAsync unwraps envelopes, normalizes UncheckedIOException messages, and respects call flags`() {
+        val bare = ConnectException("connection refused")
+        val bareMapped = TransportFailures.classifyAsync(bare, Call.NONE)
+        assertIs<NetworkException>(bareMapped)
+        assertSame(bare, bareMapped.cause)
+        assertTrue(bareMapped.isRetryable)
+
+        val wrappedIo = IOException("reset by peer")
+        val envMapped = TransportFailures.classifyAsync(CompletionException(wrappedIo), Call.NONE)
+        assertIs<NetworkException>(envMapped)
+        assertSame(wrappedIo, envMapped.cause)
+
+        val nestedRoot = IOException("tls handshake failure")
+        val nestedMapped =
+            TransportFailures.classifyAsync(CompletionException(ExecutionException("exec", nestedRoot)), Call.NONE)
+        assertIs<NetworkException>(nestedMapped)
+        assertSame(nestedRoot, nestedMapped.cause)
+
+        val unchecked = UncheckedIOException(IOException("request body write failed"))
+        val uncheckedMapped = TransportFailures.classifyAsync(CompletionException(unchecked), Call.NONE)
+        assertIs<NetworkException>(uncheckedMapped)
+        assertSame(unchecked, uncheckedMapped.cause)
+        assertTrue(uncheckedMapped.isRetryable)
+
+        val msg = "request body write failed; the body was not sent in full"
+        val uncheckedWithMsg = UncheckedIOException(msg, IOException(msg))
+        val wrapper = IOException(uncheckedWithMsg)
+        val wrapperMapped = TransportFailures.classifyAsync(CompletionException(wrapper), Call.NONE)
+        assertIs<NetworkException>(wrapperMapped)
+        assertEquals(msg, wrapperMapped.message)
+        assertSame(wrapper, wrapperMapped.cause)
+
+        val ownMsg = IOException("connection reset while sending the body", uncheckedWithMsg)
+        assertEquals(
+            "connection reset while sending the body",
+            TransportFailures.classifyAsync(ownMsg, Call.NONE).message,
+        )
+
+        val boom = IllegalStateException("not a transport failure")
+        assertSame(boom, TransportFailures.classifyAsync(boom, Call.NONE))
+
+        val emptyEnvelope = CompletionException("no cause", null)
+        assertSame(emptyEnvelope, TransportFailures.classifyAsync(emptyEnvelope, Call.NONE))
+
+        // Cancelled call classifies CancellationException and InterruptedIOException as InterruptedIOException
+        val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock()).apply { cancel() }
+        val cancelMapped = TransportFailures.classifyAsync(CancellationException("aborted"), cancelled)
+        assertIs<InterruptedIOException>(cancelMapped)
+        val iio = InterruptedIOException("interrupted")
+        assertSame(iio, TransportFailures.classifyAsync(CompletionException(iio), cancelled))
+    }
+
+    @Test
+    fun `checkBeforeSendAsync ignores caller thread interrupt flag while enforcing call deadlines and cancellation`() {
+        Thread.currentThread().interrupt()
+        try {
+            // Submitting thread interrupt does not fail non-blocking executeAsync
+            TransportFailures.checkBeforeSendAsync(Call.NONE)
+            val live = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            TransportFailures.checkBeforeSendAsync(live)
+            assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must remain set")
+        } finally {
+            Thread.interrupted()
+        }
+
+        val clock = FixedClock()
+        val expired = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(1)).build(), clock)
+        clock.advance(Duration.ofSeconds(2))
+        assertFailsWith<DeadlineExceededException> { TransportFailures.checkBeforeSendAsync(expired) }
+
+        val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock()).apply { cancel() }
+        assertFailsWith<InterruptedIOException> { TransportFailures.checkBeforeSendAsync(cancelled) }
     }
 }

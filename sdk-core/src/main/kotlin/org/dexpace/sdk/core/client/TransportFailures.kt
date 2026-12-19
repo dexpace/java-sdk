@@ -7,12 +7,16 @@
 
 package org.dexpace.sdk.core.client
 
+import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.internal.Futures
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.io.UncheckedIOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.CancellationException
 
 /**
  * Shared pre-send checks and failure classification for [HttpTransport] implementations.
@@ -45,6 +49,19 @@ public object TransportFailures {
     }
 
     /**
+     * Non-blocking pre-send check for [HttpTransport.executeAsync]: enforces [call]'s cancellation
+     * flag and call/attempt deadlines without inspecting the submitting thread's interrupt flag.
+     */
+    @InternalDexpaceApi
+    @Throws(IOException::class)
+    public fun checkBeforeSendAsync(call: Call) {
+        if (call === Call.NONE) {
+            return
+        }
+        call.checkFlagsAndDeadlinesAsync()
+    }
+
+    /**
      * Classifies a transport [IOException] against [call]'s state in strict priority order:
      * 1. [call] cancelled → [InterruptedIOException] (preserving [error] as cause).
      * 2. Call deadline passed → [DeadlineExceededException].
@@ -72,10 +89,34 @@ public object TransportFailures {
                 if (error is NetworkException) {
                     error
                 } else {
-                    NetworkException(error.message ?: "Attempt deadline exceeded", error)
+                    NetworkException(messageOf(error) ?: "Attempt deadline exceeded", error)
                 }
             error is NetworkException -> error
-            else -> NetworkException(error.message, error)
+            else -> NetworkException(messageOf(error), error)
+        }
+
+    /**
+     * Classifies an asynchronously delivered transport failure (potentially wrapped in
+     * `CompletionException` / `ExecutionException`, or arriving as [UncheckedIOException] or
+     * [CancellationException]) against [call]'s flags, returning non-I/O failures untouched.
+     */
+    @InternalDexpaceApi
+    public fun classifyAsync(
+        error: Throwable,
+        call: Call,
+    ): Throwable =
+        when (val cause = Futures.unwrap(error)) {
+            is IOException -> classify(cause, call)
+            is UncheckedIOException -> classifyUncheckedIo(cause, call)
+            is CancellationException ->
+                if (call.isCancelled) {
+                    InterruptedIOException("Call cancelled").apply { initCause(cause) }
+                } else if (call.isCallDeadlineExceededNow()) {
+                    DeadlineExceededException("Call deadline exceeded", cause)
+                } else {
+                    error
+                }
+            else -> error
         }
 
     /**
@@ -108,6 +149,27 @@ public object TransportFailures {
      */
     internal fun isCancelledOrInterrupted(call: Call): Boolean =
         call.isCancelled || Thread.currentThread().isInterrupted
+
+    private fun classifyUncheckedIo(
+        cause: UncheckedIOException,
+        call: Call,
+    ): IOException =
+        when {
+            call.isCancelled -> InterruptedIOException("Call cancelled").apply { initCause(cause) }
+            call.isCallDeadlineExceededNow() -> DeadlineExceededException("Call deadline exceeded", cause)
+            Thread.currentThread().isInterrupted ->
+                InterruptedIOException(cause.message ?: "Call interrupted").apply { initCause(cause) }
+            else -> NetworkException(cause.message, cause)
+        }
+
+    private fun messageOf(failure: IOException): String? {
+        val wrapped = failure.cause
+        return if (wrapped is UncheckedIOException && failure.message == wrapped.toString()) {
+            wrapped.message
+        } else {
+            failure.message
+        }
+    }
 
     private fun asCancellationException(
         error: IOException,

@@ -12,6 +12,7 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.exception.NetworkException
@@ -49,6 +50,9 @@ class OkHttpTransportContractTest : HttpTransportContract() {
     }
 
     override fun byoTransport(): HttpTransport = OkHttpTransport.create(OkHttpClient())
+
+    override fun managedTransportWithProxy(proxy: ProxyOptions): HttpTransport =
+        OkHttpTransport.builder().proxy(proxy).build()
 
     override fun deliveriesOnDroppedConnection(method: Method): Int = 1
 
