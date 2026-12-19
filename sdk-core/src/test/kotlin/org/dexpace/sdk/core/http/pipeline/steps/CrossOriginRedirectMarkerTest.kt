@@ -75,7 +75,8 @@ class CrossOriginRedirectMarkerTest {
         // One authority reaches one server under any one deterministic parser: OkHttp 5.0.0 sends
         // each pair below to one host (xn--bcher-kva.example, xn--bm-gpa.example, key.example,
         // sey.example, ibm.example, api.example and api.example; it refuses ':443' outright), as
-        // the JDK HttpClient's own redirect check, comparing raw authorities, judges such a pair.
+        // the JDK HttpClient's own redirect check, comparing raw authorities since 11.0.28,
+        // 17.0.16, 21.0.8 and 25, judges such a pair.
         val authorities =
             listOf(
                 "b\u00FCcher.example",
