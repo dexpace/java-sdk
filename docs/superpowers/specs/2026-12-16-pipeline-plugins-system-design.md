@@ -136,9 +136,9 @@ and #428 among them).
 | Deleting Digest, the `ChallengeHandler` family and `ProxyOptions.challengeHandler` (#464) | Undecided by the maintainer; not on the pipeline path. Basic is shipped (SD-57), and `README.md` stops advertising Digest as usable | PR body, #464 |
 | Reactor `Context` → thread-local mapping | Needs a key mapping the SDK cannot know (SD-82) | `ReactorAdapters` KDoc; #567 (SD-92) |
 | Body-borne secrets added by third-party handlers, and a caller's body re-sent on a method-preserving redirect the caller allowed (REDIR-3/4) | The secret check covers headers, query parameters and userinfo (SD-41); the side pipeline re-sends no body to an untrusted origin (SD-52) | `HttpPipeline.Builder.secretHeader` and `Redirect.Builder.allowedMethods` KDoc |
-| Code a BYO client runs beneath the secret check: OkHttp interceptors, a JDK client's `authenticator()` | The caller's own code, kept; OkHttp's origin `authenticator` is turned off, and its `proxyAuthenticator` answers only the proxy (SD-31) | `OkHttpTransport.create` and `JdkHttpTransport.create` KDoc |
+| Code a BYO client runs beneath the secret check: OkHttp interceptors and `proxyAuthenticator`, a JDK client's `authenticator()` | The caller's own code, kept; OkHttp's origin `authenticator` is turned off, and its `proxyAuthenticator`, which OkHttp also asks about an origin's 407 from inside a tunnel, is left as the caller wrote it, as Azure and fabric8 leave a caller's (SD-31) | `OkHttpTransport.create` KDoc (the check that answers only the proxy's 407) and `JdkHttpTransport.create` KDoc |
 | What the JDK client does when it has an `authenticator()`, the managed builder's proxy-credential one included (M18): a 401 with a Basic challenge it leaves unanswered fails as a `NetworkException` instead of reaching the Auth slot, and on JDK 17 and 21 (17.0.21 and 21.0.13; 11.0.33 sends it) it drops the request's own `Authorization`, so Auth's header credentials never reach the server; and, under the JDK's default `jdk.http.auth.tunneling.disabledSchemes=Basic`, the managed builder sends no Basic credentials on a `CONNECT`, so a proxy demanding them answers 407, which reaches the caller as a response (SD-31) | No client setting turns the first two off, and the fix (proxy credentials without a `java.net.Authenticator`) is its own design; the third is the JVM's process-wide setting, which the application owns. The first two, pre-existing at `a204323`, are filed as #562 with M18's probe (SD-94), and §10.3 pins them on JDK 11 and 21 so a JDK change shows (no task runs JDK 17) | `JdkHttpTransport.create` and `Builder.proxy` KDoc (#562), PR body |
-| A `Proxy-Authorization` header the caller sets to authenticate an OkHttp tunnel (M17); and one it addresses to a gateway in front of an origin, which reaches no origin inside a tunnel on either transport, nor on any route through the JDK transport | OkHttp builds the `CONNECT` from the route, so no request header reaches it (the JDK client puts the caller's there), and the transport removes the header from every request it writes inside a tunnel (SD-31); `java.net.http` removes it from every request to an origin, `jdk.httpclient.allowRestrictedHeaders` included (M17). §10.3 pins both | `OkHttpTransport` KDoc (proxy credentials go in `ProxyOptions` or the client's `proxyAuthenticator`; a tunnelled request loses the header); `JdkHttpTransport` KDoc (the header reaches no origin) |
+| A `Proxy-Authorization` header the caller sets to authenticate an OkHttp tunnel (M17), which OkHttp sends to the origin inside the tunnel instead; and one it addresses to a gateway in front of an origin, which reaches no origin on any route through the JDK transport | OkHttp builds the `CONNECT` from the route, so no request header reaches it (the JDK client puts the caller's there), and sends the header to the origin, as most clients do, so the transport leaves it on the request (SD-31); `java.net.http` removes it from every request to an origin, `jdk.httpclient.allowRestrictedHeaders` included (M17). §10.3 pins both | `OkHttpTransport.create` KDoc (proxy credentials go in the client's `proxyAuthenticator`, or `ProxyOptions` on the builder; the header reaches the origin inside a tunnel; the JDK transport sends it to no origin); `JdkHttpTransport` KDoc (the header reaches no origin) |
 | `Request`, `Response` and `Headers` `toString` printing header values (#303) | Those classes are not rewritten here; the types this PR adds print no header or query value (SD-57, SD-75), and `AuthorizationHeader`'s `toString`, which SD-101 writes by hand, redacts its value | #303 stays open, PR body |
 
 ---
@@ -280,7 +280,7 @@ Documents read for verdicts on the idea (rule `sweep-consumers-before-recommendi
 | 10 | §1, §12 (#446) | The six pillar bases exist "only" for `final override val stage` | `AuthStep` and `AsyncAuthStep` carry the HTTPS rule (AUTH-28), the cross-origin handling and the challenge replay (gated on replayability only in the sync base, `AuthStep.kt:115`); that logic moves into the Auth slot (SD-56) | `grep -rn "final override val stage" core` → 6; read |
 | 11 | §9, §12 | "`DefaultInstrumentationStep`'s metric code is removed" | Since `941cb74` the metric code lives mainly in the shared internal `InstrumentationEmitter` (#144); it is deleted with the steps, and the metrics SPI package goes too (SD-69) — the SPI's deletion **needs maintainer confirmation** | `git diff --stat 941cb74 a204323 -- sdk-core/src/main` |
 | 12 | §11, §6.1 | SEAM-18 "survives as 'async needs a caller-supplied executor, never a shared default pool'" | SEAM-18 forbids a shared *fork/join-style* pool for blocking work; the coroutines and Reactor adapters' defaults (`Dispatchers.IO`, `boundedElastic()`) are shared pools designated for blocking work. SEAM-18 is amended to "core has no default executor; adapters may default to their library's blocking-designated elastic pool, never a fork/join or event-loop pool" (SD-79) | SEAM-18 text; approved design §10.1 |
-| 13 | §7.5 (gap) | Trusted origins come from the request passed to `send()` | Transport-native redirects bypass the Redirect slot and the secret check: OkHttp's default `followRedirects = true` on a BYO client, both builders' `followRedirects(true)`. The builders lose the option; an OkHttp BYO client is derived with redirects, connection retries and its origin `authenticator` off (OkHttp asks it on every 401, an untrusted host's included); a JDK BYO client that follows redirects is rejected at `create()`; OkHttp's `proxyAuthenticator`, the managed builder's and a BYO client's, answers only the proxy's 407, since OkHttp also hands it an origin's 407 from inside an HTTPS tunnel (SD-31) — **needs maintainer confirmation** (#159 recorded "keeping every option for now") | M5; M17; `OkHttpTransport.kt:373` "used verbatim"; OkHttp 5.0.0 `RetryAndFollowUpInterceptor.followUpRequest` |
+| 13 | §7.5 (gap) | Trusted origins come from the request passed to `send()` | Transport-native redirects bypass the Redirect slot and the secret check: OkHttp's default `followRedirects = true` on a BYO client, both builders' `followRedirects(true)`. The builders lose the option; an OkHttp BYO client is derived with redirects, connection retries and its origin `authenticator` off (OkHttp asks it on every 401, an untrusted host's included); a JDK BYO client that follows redirects is rejected at `create()`; the managed builder's OkHttp `proxyAuthenticator` answers only the proxy's 407, since OkHttp also hands it an origin's 407 from inside an HTTPS tunnel, and a BYO client's stays the caller's, its KDoc showing that check (SD-31) — **needs maintainer confirmation** (#159 recorded "keeping every option for now") | M5; M17; `OkHttpTransport.kt:373` "used verbatim"; OkHttp 5.0.0 `RetryAndFollowUpInterceptor.followUpRequest` |
 | 14 | §7.5 (gap) | as row 13 | A paginator's next page is a fresh `send()`, so a server-supplied `Link` origin would become trusted and Auth would stamp it (#268). Paginators send every page with the first page's origin as the call's trust anchor (SD-44) | #268; `LinkHeaderPaginationStrategy` follows absolute targets |
 | 15 | §6.1 `asTransport()`, §7.4 side pipeline (gaps) | as row 13 | A nested pipeline inherits the outer call's trusted set rather than trusting the request it receives (SD-45); a side call inherits its parent call's trusted set, a side request carrying a registered secret to an untrusted origin throws before sending, its Logging is capped at HEADERS whatever the options, and its Redirect re-sends no body to an untrusted origin (SD-52) — the side call's trust rule **needs maintainer confirmation** | the inner pipeline otherwise trusts a redirect target the outer Redirect followed; a side request trusted as its own root carries whatever a handler copies into it, `response.request`'s stamped credentials included, to any host |
 | 16 | §7.5, §8 Auth (gap) | Secrets are header names; Auth places API keys in "header, query or cookie" | The secret registry also holds query-parameter names (`secretQueryParameter`, `Authenticator.secretQueryParameters`); and Redirect builds each hop from the request it sent downstream, never from `response.request`, so nothing an ATTEMPT handler or Auth added is carried to the next hop (SD-41, SD-42) | #228 root cause: `DefaultRedirectStep.kt:200` builds the hop from `response.request` |
@@ -986,32 +986,41 @@ and `exit()` returned true, `timeout(-1 ns)` threw `IllegalArgumentException: ti
 `close()` still never closes a BYO client's resources). Origin challenges are the Auth slot's (SD-56): OkHttp asks
 `client.authenticator` on every 401 whatever the redirect settings (`RetryAndFollowUpInterceptor.followUpRequest`,
 OkHttp 5.0.0), so a BYO authenticator would answer an untrusted redirect target's 401 with the caller's credentials.
-`proxyAuthenticator` is kept but answers only the proxy: `followUpRequest` also hands it a 407 the origin returns
-inside an HTTPS tunnel, and the managed builder's lambda answers that with the proxy credentials, which the origin then
-reads (M17; TRANSPORT-30: "only to a matching proxy (407) challenge"). So the managed builder's authenticator, and the
-derived BYO client's, which wraps the client's own, answer a 407 only when `response.request.method` is `CONNECT`
-(OkHttp's preemptive and tunnel challenges) or the route needs no tunnel (`Route.requiresTunnel()` false: the proxy
-forwards the request itself), and return `null` otherwise, so the origin's 407 reaches the SDK as a response; at
-`a204323` this is live and was unfiled (`… search/issues` for `proxyAuthenticator`, `tunnel` found only #397, #278,
-#215, #290 and the closed #109, none on it), now filed as #557 with M17's probe (SD-94). The JDK client asks its
+`proxyAuthenticator` is kept: `followUpRequest` also hands it a 407 the origin returns inside an HTTPS tunnel, and the
+managed builder's lambda answers that with the proxy credentials, which the origin then reads (M17; TRANSPORT-30:
+"only to a matching proxy (407) challenge"). So the managed builder's authenticator answers a 407
+only when the route needs no tunnel (`Route.requiresTunnel()` false: the proxy forwards the request itself) or the 407
+answers the tunnel's own `CONNECT` (`response.request.method` is `CONNECT`, with no TLS handshake and not over HTTP/2
+prior knowledge, which tell OkHttp's preemptive and tunnel challenges from an origin's answer to a `CONNECT` sent
+through the tunnel), and returns `null` otherwise, so the origin's 407 reaches the SDK as a response; at `a204323` this
+is live and was unfiled (`… search/issues` for `proxyAuthenticator`, `tunnel` found only #397, #278, #215, #290 and the
+closed #109, none on it), now filed as #557 with M17's probe (SD-94). The SDK guards only the proxy credentials it
+configures: the derived BYO client keeps the caller's `proxyAuthenticator` as it is, and the KDoc of `create(client)`
+says that OkHttp hands it an origin's in-tunnel 407 too and shows the check that declines one (§1.4). Peers on OkHttp
+closed the same path for their own proxy credentials alone: Azure's `azure-core-http-okhttp` 1.14.0 declines a 407 to
+an `https` request that is not a `CONNECT`, and fabric8's `httpclient-okhttp` (8.0.0, 7.9.1) no longer answers an API
+server's 407; of the Java SDKs read on 2026-12-19 that take a caller's `OkHttpClient`, only OpenAI Java wraps its
+authenticator. Wrapping it would cost the transport the caller's pooled connections, since OkHttp pools a
+connection under an address that compares the proxy authenticator, and would leave the caller's own calls on that
+client unguarded. The JDK client asks its
 authenticator about an origin's in-tunnel 407 as a `PROXY` request naming the proxy's host and port, so the managed
 `ProxyAuthenticator` cannot tell it from the proxy's and answers, but the client re-sends once inside the tunnel
 without `Proxy-Authorization` and the SDK sees the re-sent request's response: the origin reads nothing (M17). That
 re-send is native and not idempotence-gated (a POST is sent twice, its body from the transport's copy), another the JDK
 transport's KDoc names beside the one below. A
-`Proxy-Authorization` header, a caller-set one included, addresses the next inbound proxy (RFC 9110 §11.7.2). Inside a
-tunnel that is the proxy the route goes through, which reads only the `CONNECT`, so the header reaches the origin
-instead: OkHttp at `a204323` sends it there, while the JDK client puts it on the `CONNECT` (a Basic one only when Basic
-tunnelling is enabled) and sends it to no origin on any route (M17). So both OkHttp clients, managed and derived, end
-their network interceptors with one that removes `Proxy-Authorization` from a request whose connection's route tunnels
-(`route.requiresTunnel()`) (TRANSPORT-30; probed, M17). On any other route the header reaches the party it addresses:
-the plain proxy, or, with no HTTP proxy on the route, the origin the request is sent to, which a gateway in front of it
-may authenticate the caller by; the secret check has removed it unless that origin is trusted (SD-41), and a trusted
-request is never altered (TRUST-4), so OkHttp sends it. The JDK client removes it there too, with
-`jdk.httpclient.allowRestrictedHeaders=proxy-authorization` as well (M17), which §1.4 states and §10.3 pins. OkHttp
-builds the `CONNECT` from the route alone, so a caller's header authenticates no OkHttp tunnel; `OkHttpTransport`'s
-KDoc names `ProxyOptions` and the client's `proxyAuthenticator` as the ways to give a proxy credentials (§1.4). Live
-at `a204323`, the in-tunnel send is filed as #558 with M17's probe (SD-94). JDK `create(client)` throws
+`Proxy-Authorization` header the caller sets on a request is the caller's too, and each transport sends it as its
+native client does (TRANSPORT-30); the secret check has removed it unless the origin is trusted (SD-41), and a trusted
+request is never altered (TRUST-4). OkHttp sends it to the origin on a direct route and inside a tunnel, and to a plain
+proxy, but never on the `CONNECT`, which it builds from the route alone, so a caller's header authenticates no OkHttp
+tunnel; the JDK client puts it on the `CONNECT` (a Basic one only when Basic tunnelling is enabled) and on a plain
+proxy's request, and sends it to no origin on any route, with
+`jdk.httpclient.allowRestrictedHeaders=proxy-authorization` as well (M17). RFC 9110 §11.7.2 addresses the header to the next inbound proxy, which inside a tunnel reads only the
+`CONNECT`; but most clients probed on 2026-12-19 send a caller's header to the origin there (OkHttp, Apache
+HttpClient, Go, requests and curl, and the Azure and Google SDKs built on them), and only the JDK's clients and OpenAI
+Java keep it off the origin. So the SDK does not remove it: `OkHttpTransport.create`'s KDoc says where OkHttp sends it
+and names the client's `proxyAuthenticator` as the way to give a proxy credentials, beside `ProxyOptions` on the
+builder (§1.4), and §10.3 pins both clients' behaviour. Live at `a204323`, the in-tunnel send was filed as #558 with
+M17's probe (SD-94) and closed as by design. JDK `create(client)` throws
 `IllegalArgumentException` when `client.followRedirects() != NEVER` (a JDK client cannot be derived). A JDK client's
 `authenticator()` is asked for every 401 and 407 the client receives and cannot be split, so it is accepted, and the
 KDoc of `create(client)` states what it does, which §10.3 pins (M18): one that answers `RequestorType.SERVER` sends
@@ -1042,12 +1051,14 @@ recorded "for now we are keeping every option"). *Rejected:* documenting and tru
 bypasses the Redirect slot and the secret check, so a custom-header key reaches another host); deriving the JDK client
 (impossible); rejecting a JDK client with an `authenticator()` (it is also the client's proxy authenticator, the
 managed builder offers no `SSLContext` a caller may need beside one, and the managed builder's own authenticator shows
-the same JDK behaviours, so rejecting would not remove them from the module); a `proxyAuthenticator` that answers every
-407 (the origin behind a tunnel reads the proxy credentials, or, past the interceptor above, gets the request re-sent
-without them, M17); removing `Proxy-Authorization` from every `https` request in the request adapter (a direct one
-loses a header that addresses its origin, and only the connection's route says whether it would cross a tunnel);
-removing it from every request but one to a plain HTTP proxy (a gateway in front of a trusted origin, reached
-directly, loses a header the caller addressed to it, which the secret check leaves on that request, TRUST-4);
+the same JDK behaviours, so rejecting would not remove them from the module); a managed `proxyAuthenticator` that
+answers every 407 (the origin behind a tunnel reads the proxy credentials, M17); wrapping a BYO client's
+`proxyAuthenticator` in the managed builder's check (the transport's calls stop sharing the caller's pooled
+connections, and the caller's own calls on that client stay unguarded); removing a caller-set `Proxy-Authorization`
+from a request whose route tunnels, by a last network interceptor (a caller who addressed it to a gateway in front of
+the origin loses it with no replacement, where most clients send it); removing it from every `https` request, or from
+every request but one to a plain HTTP proxy (a direct request to a trusted origin also loses a header the caller
+addressed to it, which the secret check leaves on that request, TRUST-4);
 failing the JDK's null-body 407 as a `NetworkException`, OkHttp's outcome (the proxy's status and challenge are lost,
 and Retry re-sends a request the proxy refuses). *Evidence:* M5; M17; M18;
 `OkHttpTransport.kt:373`; TRANSPORT-30; anti-goal 1.
@@ -1298,7 +1309,8 @@ transports, stated where their authors read it. *Evidence:* §3 row 15.
 **SD-46 — Redirect and the secret check split credential hygiene.** Redirect keeps REDIR-7 (strips `Authorization` on
 every hop; Auth re-applies per hop) and REDIR-10 (same-origin keeps `Cookie`). REDIR-9's cross-origin stripping of
 `Cookie` and `Proxy-Authorization` moves to the secret check, so a `trustOrigin` host keeps them (a behaviour change
-listed under Breaking; on the wire `Proxy-Authorization` then crosses no tunnel, SD-31). *Evidence:* the spec
+listed under Breaking; through OkHttp such a host then receives a caller-set `Proxy-Authorization`, inside a tunnel
+too, SD-31). *Evidence:* the spec
 contradiction XCUT-17 (seed origin vs trusted set) is resolved by judging against the trusted set.
 
 ### 4.9 Context, waits, fork, side requests
@@ -2054,7 +2066,9 @@ The credential leaks (#555–#561: M13, M15, M17's two, M19, M16, SD-59's raw `L
 issues (SD-94) and take
 these outcomes as any defect does, by the route the implementation plan's §1.3 records: fixed here (route B), outcome 1;
 fixed on `main` first (route A, recommended), none, as the pull request that fixed it closes it and this one carries
-its tests as regression tests (`closing-issues.md#closing-issue-fixed-upstream`).
+its tests as regression tests (`closing-issues.md#closing-issue-fixed-upstream`). #558 is the exception: SD-31 now has
+each transport send a caller-set `Proxy-Authorization` as its native client does, so #558 was closed as by design, not
+fixed.
 
 Before the body lists an issue under outcome 1 or 2, the issue is read whole and each question it leaves open is
 carried to an open issue or the PR text (`closing-issues.md#closing-issue-read-whole`,
@@ -2837,7 +2851,8 @@ public object TransportFailures {
 **Behaviour.** SD-29–SD-33. SEAM-11/12/13/14/16/17 amended (SEAM-11: a delegating transport passes `call` unchanged,
 SD-45); TRANSPORT-1/3/4/5/7/9/12/17/20/21/23 amended (TRANSPORT-1: no follow-redirects option); TRANSPORT-8 deleted
 (its only implementer, OkHttp's async path, goes; TRANSPORT-32 classifies what it covered); TRANSPORT-30 amended
-(proxy credentials answer only the proxy's 407, never an origin's from inside a tunnel, SD-31); new TRANSPORT-31
+(proxy credentials answer only the proxy's 407, never an origin's from inside a tunnel; a caller's proxy authenticator
+and `Proxy-Authorization` header reach the native client unaltered, SD-31); new TRANSPORT-31
 (time to headers), TRANSPORT-32 (classification by flags), TRANSPORT-33 (`onAbort`, SHOULD), TRANSPORT-34
 (`executeAsync` only when non-blocking), TRANSPORT-35 (native redirects and retries off, and OkHttp's origin
 `authenticator`, BYO included; a JDK client's `authenticator()` stated, SD-31), TRANSPORT-36 (JDK 11–15: no native
@@ -2850,7 +2865,7 @@ quotes no request URL but through `UrlRedactor` (XCUT-19 amended, SD-29).
 | Time to headers | `okio.AsyncTimeout` per attempt, exited at headers | `HttpRequest.timeout(min(remaining, responseTimeout))`, ≥ 1 ms |
 | Abort | `call.onAbort { okCall.cancel() }` | one hook per attempt over `inFlight`: cancels it while incomplete (JDK ≥ 16 only), and once it holds a response closes that response's body stream (the delivered response's abort handle, SD-32); `execute`'s wait ends on the engine's interrupt; on every JDK an abandoned stage closes a late response on arrival |
 | Classification | `TransportFailures.classify`, watchdog fire on an un-expired call → retryable `NetworkException` | same; bridge takes `call` |
-| BYO client | derived with redirects, connection retries and the origin `authenticator` off; its `proxyAuthenticator` wrapped to answer only the proxy's 407; a last network interceptor, as in the managed client, that removes `Proxy-Authorization` from a request whose route tunnels (SD-31) | rejected when it follows redirects; its `authenticator()` kept and documented (answer only `PROXY`; M18's behaviours) |
+| BYO client | derived with redirects, connection retries and the origin `authenticator` off; its `proxyAuthenticator` and a caller-set `Proxy-Authorization` left as the caller's, the KDoc showing the check that answers only the proxy's 407 (SD-31) | rejected when it follows redirects; its `authenticator()` kept and documented (answer only `PROXY`; M18's behaviours) |
 | URL failures | OkHttp's own (they quote a host or a port at most) | `IllegalArgumentException` with the reason, index and redacted URL, no native cause (SD-29) |
 | `canSend` | `toHttpUrlOrNull()` of `toExternalForm()` non-null | `http` or `https` scheme (ASCII case-insensitive), the URL adaptation succeeds and the port is at most 65535 (SD-29) |
 | Deleted | `AsyncHttpClient` supertype, `executeAsync` ×2, `Callback`, `failedFuture`, `closeQuietly`, `asNetworkException`, 8 async tests | `AsyncHttpClient` supertype, the options overloads, `internal/TransportFailures.kt` (moved to core) |
@@ -3880,7 +3895,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | Secrets on untrusted origins | only `Authorization`, `Cookie`, `Proxy-Authorization` stripped cross-origin | every registered secret header and query parameter, and userinfo, stripped |
 | Origin of a host spelled with non-ASCII letters (`ıbm.example`, `bücher.example`) | same origin as its ASCII lookalike (`equals(ignoreCase = true)`); a call sent to it is stamped by Auth | no origin, as for any character outside RFC 3986's (SD-40): untrusted even as the call's own trust root, so Auth skips it and its secrets are stripped; its A-label (`xn--bcher-kva.example`, the host OkHttp connects to) is trusted |
 | A URL whose authority holds a character outside RFC 3986's (`https://evil.example\@api.example/`, which `URL` reads as host `api.example` on JDK 8, 11 and 17) | judged by `URL.host`; OkHttp connects to `evil.example` | no origin: untrusted, credentials stripped (SD-40); userinfo, with two `@` too, removed whole (SD-41), so the request reaches `api.example`; as a redirect or next-page link, the `\` one is unresolvable (`URI` refuses it: the 3xx returned, the walk ended, SD-59), and for a two-`@` one Redirect removes the userinfo first (REDIR-12) so its hop reaches `api.example` as its own, trusted URL, whereas the paginator judges its origin first (SD-44), sees no origin, drops `Authorization`, `Proxy-Authorization`, `Cookie` and the userinfo, and sends `api.example`'s URL (trusted for Auth and other registered secrets) |
-| `trustOrigin` hosts on redirect | `Cookie` and `Proxy-Authorization` stripped cross-origin | kept (SD-46), so a caller-set `Proxy-Authorization` reaches such a host through OkHttp on a route without an HTTP proxy (SD-31) |
+| `trustOrigin` hosts on redirect | `Cookie` and `Proxy-Authorization` stripped cross-origin | kept (SD-46), so a caller-set `Proxy-Authorization` reaches such a host through OkHttp, directly or inside a tunnel (SD-31) |
 | Paginator next page on another origin | the template's headers copied, Auth stamps it (#268) | `Authorization`, `Proxy-Authorization`, `Cookie` and userinfo dropped by the paginator; Auth skips it (SD-44) |
 | `Logging.LEVEL` set by an interceptor's chain attribute | — | lowers the level only (SD-64) |
 | Body-less POST with `Idempotency-Key` | not retried | retried |
@@ -3892,8 +3907,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | Spans, with a tracer configured | one `http <method>` span per attempt, parented to whatever span was current, with no status code, ended as a success whatever the status (#262) | the same attempt spans, now children of one call span named `operationName` or `HTTP <method>`, carrying `http.response.status_code` and ended as an error at a status of 400 or more (SD-62) |
 | JDK BYO client following redirects | used verbatim | rejected at `create()` |
 | OkHttp BYO client | used verbatim | derived with redirects, connection retries and the origin `authenticator` off |
-| OkHttp through an HTTPS proxy with credentials (managed, or a BYO `proxyAuthenticator`), the origin answering 407 inside the tunnel | re-sent to the origin with `Proxy-Authorization` carrying the proxy credentials (M17) | the 407 returned unanswered; the proxy's own 407 on `CONNECT` still answered (SD-31) |
-| A caller-set `Proxy-Authorization` through OkHttp, managed or BYO | sent to the origin on a direct request and inside a tunnel (M17) | removed from a request inside a tunnel, where it addressed the proxy; still sent on a direct route to the origin and to a plain HTTP proxy (SD-31). A caller who addressed it to a gateway in front of an origin reached through an HTTP proxy's tunnel loses it, with no replacement; through the JDK transport it reaches no origin on any route, as at `a204323` (M17) |
+| OkHttp's managed builder through an HTTPS proxy with credentials, the origin answering 407 inside the tunnel | re-sent to the origin with `Proxy-Authorization` carrying the proxy credentials (M17) | the 407 returned unanswered; the proxy's own 407 on `CONNECT` still answered (SD-31). A BYO client's `proxyAuthenticator` is asked as before (SD-31) |
 | A proxy's `CONNECT` 407 that the JDK client does not answer | `NullPointerException` (M18) | the 407 returned as a response with an empty body (SD-31) |
 | JDK transport, a URL `java.net.URI` rejects or reads with no host | checked `URISyntaxException` or `IllegalArgumentException` quoting the whole URL (M16) | `IllegalArgumentException` naming the reason and the redacted URL, no cause (SD-29) |
 | A logged or emitted `http(s)` URL with no authority (`https:/u:secret@h/p`), and a scheme-relative header value with userinfo (`//u:secret@h/x`) | verbatim, the secret included (M19) | OBS-15's sentinel `[malformed url]`; the userinfo masked (SD-70) |
@@ -4111,10 +4125,10 @@ shuts its server down before the transport is closed, and teardown's `close()` i
 | Connection closed by the server after reading the request, before any response byte, on a connection a first request (answered 200) left pooled | OkHttp: a GET and a POST each reach the server once (the derived client's `retryOnConnectionFailure(false)`; with it on, `RetryAndFollowUpInterceptor.recover` re-sends a request whose body is not one-shot after a failure that is not an `InterruptedIOException`, so the plant "leave it on" makes two). The pooled connection is what makes the plant show: OkHttp 5.0.0 re-sends only over a reused connection, so on a fresh one each request reached the server once with the setting on or off, and on a pooled one twice with it on (answered 200) and once with it off (probed at `a204323`, §B.19). JDK: a POST reaches the server once and a GET twice, because `java.net.http` re-sends an idempotent request once in this case and no client setting turns it off (§B.10); the row pins both counts, so a change in the JDK shows |
 | JDK BYO client with redirects | `create()` throws `IllegalArgumentException` |
 | OkHttp BYO client whose `authenticator` adds `Authorization: Basic …`; the server answers 401 with `WWW-Authenticate: Basic` | the 401 is returned, `requestCount == 1`, no recorded request carries `Authorization` (SD-31) |
-| OkHttp through a `mockwebserver3` HTTPS proxy (`inTunnel()`) with proxy credentials, managed and through a BYO client's `proxyAuthenticator`; the origin answers 407 with `Proxy-Authenticate: Basic` inside the tunnel | the 407 is returned; the `CONNECT` carries `Proxy-Authorization`, no in-tunnel request does, and the server records no second in-tunnel request (SD-31, TRANSPORT-30, M17). Through the JDK transport's managed builder with the same options, no in-tunnel request carries `Proxy-Authorization`, and the client's one re-send returns the 200 (M17) |
-| A caller-set `Proxy-Authorization: Bearer …` (a scheme the JDK's default `disabledSchemes` does not filter), no proxy credentials configured, through each transport's managed builder and a BYO client: a direct `http` and a direct `https` request; an `http` request through a `mockwebserver3` plain proxy; an `https` request through a `mockwebserver3` HTTPS proxy (`inTunnel()`) | no in-tunnel request carries it, and the plain proxy's does (SD-31, TRANSPORT-30); a direct request carries it on OkHttp and not on the JDK transport, and the `CONNECT` carries it on the JDK transport and not on OkHttp (§1.4), pinned so a change in either client shows (M17) |
+| OkHttp through a `mockwebserver3` HTTPS proxy (`inTunnel()`) with proxy credentials, through the managed builder; the origin answers 407 with `Proxy-Authenticate: Basic` inside the tunnel, to a `GET` and, separately, to a `CONNECT` sent through the tunnel | the 407 is returned; the `CONNECT` carries `Proxy-Authorization`, no in-tunnel request does, and the server records no second in-tunnel request (SD-31, TRANSPORT-30, M17). Through a BYO client whose `proxyAuthenticator` answers every 407, the origin's 407 is answered and the re-sent request carries the credential, the hazard `create(client)`'s KDoc names, pinned so a change in OkHttp shows (SD-31). Through the JDK transport's managed builder with the same options, no in-tunnel request carries `Proxy-Authorization`, and the client's one re-send returns the 200 (M17) |
+| A caller-set `Proxy-Authorization: Bearer …` (a scheme the JDK's default `disabledSchemes` does not filter), no proxy credentials configured, through each transport's managed builder and a BYO client: a direct `http` and a direct `https` request; an `http` request through a `mockwebserver3` plain proxy; an `https` request through a `mockwebserver3` HTTPS proxy (`inTunnel()`) | the in-tunnel request and a direct request carry it on OkHttp and not on the JDK transport, the `CONNECT` carries it on the JDK transport and not on OkHttp, and the plain proxy's request carries it on both (SD-31, TRANSPORT-30, §1.4), pinned so a change in either client shows (M17) |
 | A `mockwebserver3` HTTPS proxy answering every `CONNECT` with 407 `Proxy-Authenticate: Basic`, through OkHttp's managed builder with and without proxy credentials, the JDK transport's without them, and a BYO JDK client without an authenticator (inputs no setting of `jdk.http.auth.tunneling.disabledSchemes` changes) | the JDK transport returns a 407 response with an empty body and the proxy's `Proxy-Authenticate`; OkHttp throws a `NetworkException`; neither throws anything else (SD-31, M18) |
-| OkHttp, managed and through a BYO client's `proxyAuthenticator`, with proxy credentials: an `http` request through a `mockwebserver3` proxy (no tunnel) that answers 407 with `Proxy-Authenticate: Basic`, then 200 | the 200 is returned and the proxy's second request carries `Proxy-Authorization` (SD-31's second arm, TRANSPORT-30: a 407 from the proxy itself is answered; `a204323` answers it so, probed, §B.19) |
+| OkHttp's managed builder with proxy credentials: an `http` request through a `mockwebserver3` proxy (no tunnel) that answers 407 with `Proxy-Authenticate: Basic`, then 200 | the 200 is returned and the proxy's second request carries `Proxy-Authorization` (SD-31's second arm, TRANSPORT-30: a 407 from the proxy itself is answered; `a204323` answers it so, probed, §B.19) |
 | JDK client with an `authenticator()` (BYO answering every request; BYO answering only `PROXY`; the managed builder with proxy credentials and the server's host as a non-proxy host); a request carrying `Authorization: Bearer …`; the server answers 401 with `WWW-Authenticate: Basic`, then 200 | pins M18 on the JDK 11 `test` task and in `testOnJdk21`, so a JDK change shows: the first re-sends with `Authorization: Basic` and returns the 200 (the hazard the KDoc names), the other two fail with a `NetworkException`; on JDK 21 the server's first request carries no `Authorization`, on JDK 11 the caller's (SD-31; 17.0.21 behaves as 21.0.13, M18, and no task runs JDK 17) |
 | A URL `java.net.URL` accepts and `java.net.URI` rejects (`?q=a b`), one with two `@`, each with `&api_key=planted`, and one with no authority whose path OkHttp reads as userinfo (`http:/u:planted@localhost:<port>/p`) | OkHttp sends each (`requestCount` 1 per URL; the last with no `planted` on the wire, SD-41); the JDK transport throws `IllegalArgumentException`, `requestCount == 0`; no message in either transport's cause chain holds `planted` (SD-29, M16) |
 | A request carrying a `Host` header naming another host (TRANSPORT-11) | the recorded request's `Host` is the URL's authority, so a header cannot steer a request to another virtual host behind the trusted one |
@@ -4311,9 +4325,9 @@ scheduled detectors run ≥ 10 times.
 | Chain attribute only lowers the level | let it raise | `LoggingTest` SD-64 deciding input |
 | Event headers default-deny | redact registry names only | `EventsTest` `Set-Cookie` row |
 | OkHttp BYO origin authenticator off | keep it | §10.3 BYO-authenticator row: two requests, the second with the credential |
-| OkHttp proxy credentials answer only the proxy | answer every 407, in the managed builder and the BYO wrapper in turn | §10.3 in-tunnel 407 row: the server records a second in-tunnel request; the `Proxy-Authorization` interceptor sends it without the credentials, so the row's credential assertion alone does not fail (M17) |
-| A proxy forwarding without a tunnel is still answered (SD-31's second arm) | answer only a `CONNECT`'s 407, in the managed builder and the BYO wrapper in turn | §10.3 plain-`http` proxy row: the 407 is returned and the proxy records one request |
-| `Proxy-Authorization` crosses no tunnel to an origin (SD-31) | drop OkHttp's network interceptor, in the managed builder and the derived BYO client in turn; then let it remove the header from every request but a plain proxy's | §10.3 caller-set `Proxy-Authorization` row: the in-tunnel request carries it (first plant); the direct requests do not (second) |
+| OkHttp proxy credentials answer only the proxy | answer every 407 in the managed builder; separately, answer a `CONNECT`'s 407 whatever its TLS handshake | §10.3 in-tunnel 407 row: the server records a second in-tunnel request, carrying the proxy credentials, after the `GET` (first plant) and after the in-tunnel `CONNECT` (second) (M17) |
+| A proxy forwarding without a tunnel is still answered (SD-31's second arm) | answer only a `CONNECT`'s 407 in the managed builder | §10.3 plain-`http` proxy row: the 407 is returned and the proxy records one request |
+| A caller's `Proxy-Authorization` and `proxyAuthenticator` reach OkHttp unaltered (SD-31) | remove the header from a request whose route tunnels, in a network interceptor; separately, wrap a BYO client's `proxyAuthenticator` in the managed builder's check | §10.3 caller-set `Proxy-Authorization` row: the in-tunnel request lacks it (first plant); §10.3 in-tunnel 407 row: the BYO client's authenticator is not asked about the origin's 407 (second) |
 | A null JDK response body is an empty one (SD-31) | read `HttpResponse.body()` as non-null in the response adapter | §10.3 `CONNECT` 407 row: `NullPointerException` |
 | A transport failure quotes no URL | let the JDK transport throw its native `URISyntaxException` | §10.3 `?q=a b` row: the message holds `planted` |
 | A transport's `canSend` answers what its `execute` refuses (TRANSPORT-38) | return `true`, in each transport in turn; separately, drop the JDK transport's port check; separately, drop its scheme check | §10.3 `canSend` row: `true` for the JDK transport's `ftp:` URL and first three hosts (first plant) and OkHttp's `ftp:` URL and last three (second), for the JDK's port (third), and for the JDK's `ftp:` URL (fourth) |
@@ -4796,7 +4810,7 @@ offered, with the reason.
 | A paginator over a `Sender` with no secret check copying the template's credentials (#268) | SD-44 |
 | A delegating transport handing a nested pipeline `Call.NONE` | SD-45, SD-29 |
 | A BYO OkHttp client's origin `authenticator` answering an untrusted host's 401 | SD-31 |
-| OkHttp's `proxyAuthenticator`, managed and BYO, answering an origin's 407 from inside an HTTPS tunnel with the proxy credentials (M17, TRANSPORT-30) | SD-31 |
+| OkHttp's `proxyAuthenticator` answering an origin's 407 from inside an HTTPS tunnel with the proxy credentials, the managed builder's and a BYO client's alike (M17, TRANSPORT-30) | SD-31 |
 | A JDK client's `authenticator()`: answering any host's 401, failing an unanswered one as `IOException`, and dropping `Authorization` on JDK 17 and 21 (M18); the managed builder's Basic proxy credentials never sent on a `CONNECT` under the JDK's default (M18) | SD-31, §1.4 |
 | Every `CONNECT` 407 the JDK client does not answer failing as a `NullPointerException` from the response adapter (a null body; M18) | SD-31 |
 | A caller-set `Proxy-Authorization` that OkHttp sends to the origin inside a tunnel, where the JDK client puts it on the `CONNECT` (M17) | SD-31 |
