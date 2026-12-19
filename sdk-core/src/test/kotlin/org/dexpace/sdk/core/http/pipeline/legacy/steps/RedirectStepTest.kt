@@ -713,14 +713,11 @@ class RedirectStepTest {
     }
 
     @Test
-    fun `unresolvable Location the redactor cannot parse is logged with its userinfo`() {
-        // A known leak (#230), pinned so that fixing it fails here and the comment at
-        // logMalformedLocation changes with it: of a value java.net.URL cannot parse, the redactor
-        // keeps whatever precedes the first `?` or `#`, userinfo included.
+    fun `unresolvable scheme-relative Location is logged with its userinfo and query redacted`() {
         val record =
             malformedLocationRecord("https://api.example.com/v1", "//user:SECRET@h.example/a b?api_key=SECRET")
 
-        assertEquals("//user:SECRET@h.example/a b?***", record.field("location.raw"))
+        assertEquals("//***:***@h.example/a b?api_key=***", record.field("location.raw"))
         assertEquals("IllegalArgumentException", record.field("error.type"))
     }
 

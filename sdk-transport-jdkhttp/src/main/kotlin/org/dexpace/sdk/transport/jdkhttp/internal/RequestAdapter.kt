@@ -130,11 +130,8 @@ internal class RequestAdapter(
 
     /**
      * Writes [url] for an exception message through [UrlRedactor], or as `"[malformed url]"` when its
-     * host is empty. `java.net.URL` reads an empty host and no userinfo both for a URL with no
-     * authority, whose path then holds any userinfo, and for an authority with two `@`, and at
-     * `b7051bd` `UrlRedactor.redact` can return the userinfo of either (#559, #230); drop the
-     * fallback once it masks both. A `;` pair after an allow-listed query parameter reaches the
-     * message as it reaches every `UrlRedactor` output (#313).
+     * host is empty. `UrlRedactor.redact` now masks two-`@` authorities and `;`-joined query values;
+     * this fallback stays until the JDK transport moves onto the v2 SPI.
      */
     private fun safeRedactUrl(url: URL): String =
         if (url.host.isNullOrEmpty()) {

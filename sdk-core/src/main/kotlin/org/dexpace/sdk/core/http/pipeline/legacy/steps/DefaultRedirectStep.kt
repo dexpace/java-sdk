@@ -327,9 +327,9 @@ public open class DefaultRedirectStep
         ) {
             logger.atWarning()
                 .event("http.redirect.malformed_location")
-                // Only as safe as the redactor, whose bypasses this record inherits (#515). Of a value
-                // it cannot parse it keeps whatever precedes the first `?` or `#` (OBS-16), userinfo
-                // included (#230).
+                // Passes through UrlRedactor.redactUrlValue (OBS-16), which masks userinfo on
+                // absolute, scheme-relative, and unknown-scheme values and drops queries/fragments
+                // on unparseable or relative values.
                 .field("location.raw", UrlRedactor.redactUrlValue(location))
                 .field("error.type", cause::class.java.simpleName ?: "Throwable")
                 .log()

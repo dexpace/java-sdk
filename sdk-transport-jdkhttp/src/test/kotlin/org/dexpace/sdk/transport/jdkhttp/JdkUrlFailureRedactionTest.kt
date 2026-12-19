@@ -74,14 +74,11 @@ class JdkUrlFailureRedactionTest {
     }
 
     @Test
-    fun `a semicolon pair after an allow-listed parameter still reaches the message (#313)`() {
-        // Pins the limitation RequestAdapter.safeRedactUrl states: UrlRedactor splits the query on '&'
-        // alone, so a ';' pair rides an allow-listed value. Reddens once #313 is fixed.
+    fun `a semicolon pair after an allow-listed parameter is redacted in the message`() {
         assertRejected(
             "https://localhost:1/p?api-version=1;sig=S3CR3T&q=a b",
             "Invalid request URI (Illegal character in query at index 50 of the unredacted URL): " +
-                "https://localhost:1/p?api-version=1;sig=S3CR3T&q=***",
-            secrets = emptyList(),
+                "https://localhost:1/p?api-version=***&q=***",
         )
     }
 

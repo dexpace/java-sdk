@@ -38,6 +38,10 @@ dependencies {
     // install `OkioIoProvider` from `:sdk-io-okio3`. The Okio adapter depends on
     // `:sdk-core`'s main classes only, so there is no cycle.
     testImplementation(project(":sdk-io-okio3"))
+
+    // Test-only oracle for `UrlCorpusTest` comparing SDK URL parsing/redaction against OkHttp's
+    // `HttpUrl`. Never enters main or published dependencies.
+    testImplementation(libs.okhttp)
 }
 
 tasks.test {
