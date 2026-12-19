@@ -56,7 +56,8 @@ internal class CallPlan(
 @Suppress("LongParameterList")
 internal class BuilderSnapshot(
     val transport: HttpTransport,
-    val entries: List<HandlerEntry>,
+    val entries: List<BuilderEntry>,
+    val anonymousSeq: Int,
     val defaults: RequestOptions,
     val executor: Executor?,
     val scheduler: ScheduledExecutorService?,
@@ -72,15 +73,20 @@ internal class BuilderSnapshot(
     val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
 )
 
-/** Handler registration entry recorded on [HttpPipeline.Builder]. */
-internal class HandlerEntry(
-    val position: Position,
-    val kind: HandlerKind,
-    val order: Order,
-    val handler: Any,
-    val pluginId: String?,
-    val label: String,
-)
+/** Ordered entry recorded on [HttpPipeline.Builder] (SD-35). */
+internal sealed class BuilderEntry {
+    internal class PluginEntry(
+        val plugin: HttpPlugin,
+    ) : BuilderEntry()
+
+    internal class AnonymousHandlerEntry(
+        val position: Position,
+        val kind: HandlerKind,
+        val order: Order,
+        val handler: Any,
+        val label: String,
+    ) : BuilderEntry()
+}
 
 internal enum class HandlerKind(
     val displayName: String,

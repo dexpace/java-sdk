@@ -859,6 +859,7 @@ public final class org/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder : org
 	public final fun defaults (Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun eventSink (Lorg/dexpace/sdk/core/http/pipeline/events/EventSink;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun executor (Ljava/util/concurrent/Executor;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
+	public final fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPlugin;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun intercept (Lorg/dexpace/sdk/core/http/pipeline/Position;Lorg/dexpace/sdk/core/http/pipeline/Interceptor;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun intercept (Lorg/dexpace/sdk/core/http/pipeline/Position;Lorg/dexpace/sdk/core/http/pipeline/Order;Lorg/dexpace/sdk/core/http/pipeline/Interceptor;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public static synthetic fun intercept$default (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;Lorg/dexpace/sdk/core/http/pipeline/Position;Lorg/dexpace/sdk/core/http/pipeline/Order;Lorg/dexpace/sdk/core/http/pipeline/Interceptor;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
@@ -872,11 +873,20 @@ public final class org/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder : org
 	public final fun onResponse (Lorg/dexpace/sdk/core/http/pipeline/Position;Lorg/dexpace/sdk/core/http/pipeline/ResponseHook;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public static synthetic fun onResponse$default (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;Lorg/dexpace/sdk/core/http/pipeline/Position;Lorg/dexpace/sdk/core/http/pipeline/Order;Lorg/dexpace/sdk/core/http/pipeline/ResponseHook;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun propagate (Lorg/dexpace/sdk/core/instrumentation/ContextPropagator;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
+	public final fun remove (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun scheduler (Ljava/util/concurrent/ScheduledExecutorService;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/HttpPipeline$Companion {
 	public final fun builder (Lorg/dexpace/sdk/core/client/HttpTransport;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
+}
+
+public abstract interface class org/dexpace/sdk/core/http/pipeline/HttpPlugin {
+	public abstract fun getId ()Ljava/lang/String;
+	public fun getRequires ()Ljava/util/Set;
+	public fun getRequiresSdk ()Ljava/lang/String;
+	public fun getVersion ()Ljava/lang/String;
+	public abstract fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
 }
 
 public abstract interface class org/dexpace/sdk/core/http/pipeline/Interceptor {

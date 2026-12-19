@@ -134,4 +134,179 @@ class OrderResolverTest {
         assertEquals(Order.before("a").andAfter("b"), Order.after("b").andBefore("a"))
         assertEquals(Order.NONE, Order.before())
     }
+
+    @Test
+    fun `SD-38 deciding input 2 orders h1 before h2 when P1 requires P2 despite P2 installing first`() {
+        val installLog = ArrayList<String>()
+        val executionLog = ArrayList<String>()
+        val p1 =
+            object : HttpPlugin {
+                override val id: String = "acme.p1"
+                override val requires: Set<String> = setOf("acme.p2")
+
+                override fun install(builder: HttpPipeline.Builder) {
+                    installLog.add("P1")
+                    builder.onRequest(Position.CALL) { req, _ ->
+                        executionLog.add("h1")
+                        req
+                    }
+                }
+            }
+        val p2 =
+            object : HttpPlugin {
+                override val id: String = "acme.p2"
+
+                override fun install(builder: HttpPipeline.Builder) {
+                    installLog.add("P2")
+                    builder.onRequest(Position.CALL) { req, _ ->
+                        executionLog.add("h2")
+                        req
+                    }
+                }
+            }
+
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).build()
+            }
+        val pipeline = HttpPipeline.builder(transport).install(p1).install(p2).build()
+
+        // P2 installed first due to requires, yet h1 executes before h2 by (entryIndex, regSeq) key
+        assertEquals(listOf("P2", "P1"), installLog)
+
+        val req = Request.builder().method(Method.GET).url(URL("https://api.example/sd38")).build()
+        pipeline.send(req).use { assertEquals(Status.OK, it.status) }
+        assertEquals(listOf("h1", "h2"), executionLog)
+    }
+
+    @Test
+    fun `replacing a plugin by id keeps its entry position in execution and describe`() {
+        val log = ArrayList<String>()
+        val p1Original =
+            object : HttpPlugin {
+                override val id: String = "acme.first"
+
+                override fun install(builder: HttpPipeline.Builder) {
+                    builder.onRequest(Position.CALL) { req, _ ->
+                        log.add("first-v1")
+                        req
+                    }
+                }
+            }
+        val p1Replacement =
+            object : HttpPlugin {
+                override val id: String = "acme.first"
+
+                override fun install(builder: HttpPipeline.Builder) {
+                    builder.onRequest(Position.CALL) { req, _ ->
+                        log.add("first-v2")
+                        req
+                    }
+                }
+            }
+        val p2 =
+            object : HttpPlugin {
+                override val id: String = "acme.second"
+
+                override fun install(builder: HttpPipeline.Builder) {
+                    builder.onRequest(Position.CALL) { req, _ ->
+                        log.add("second")
+                        req
+                    }
+                }
+            }
+
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).build()
+            }
+        val beforeReplace =
+            HttpPipeline.builder(transport)
+                .install(p1Original)
+                .onRequest(Position.CALL) { req, _ ->
+                    log.add("anon")
+                    req
+                }
+                .install(p2)
+                .build()
+        val afterReplace =
+            HttpPipeline.builder(transport)
+                .install(p1Original)
+                .onRequest(Position.CALL) { req, _ ->
+                    log.add("anon")
+                    req
+                }
+                .install(p2)
+                .install(p1Replacement) // replaces p1Original in place at entry 0
+                .build()
+
+        assertEquals(beforeReplace.describe(), afterReplace.describe())
+
+        val req = Request.builder().method(Method.GET).url(URL("https://api.example/replace")).build()
+        afterReplace.send(req).use { assertEquals(Status.OK, it.status) }
+        assertEquals(listOf("first-v2", "anon", "second"), log)
+    }
+
+    @Test
+    fun `interceptors nest outermost-first while hooks follow resolved order and keep regSeq`() {
+        val events = ArrayList<String>()
+        val outer =
+            object : HttpPlugin {
+                override val id: String = "acme.outer"
+
+                override fun install(builder: HttpPipeline.Builder) {
+                    builder.intercept(Position.CALL, Order.before("acme.inner")) { req, chain ->
+                        events.add("outer.enter")
+                        val resp = chain.proceed(req)
+                        events.add("outer.exit")
+                        resp
+                    }
+                    builder.onRequest(Position.CALL) { req, _ ->
+                        events.add("outer.req1")
+                        req
+                    }
+                    builder.onRequest(Position.CALL) { req, _ ->
+                        events.add("outer.req2")
+                        req
+                    }
+                }
+            }
+        val inner =
+            object : HttpPlugin {
+                override val id: String = "acme.inner"
+
+                override fun install(builder: HttpPipeline.Builder) {
+                    builder.intercept(Position.CALL) { req, chain ->
+                        events.add("inner.enter")
+                        val resp = chain.proceed(req)
+                        events.add("inner.exit")
+                        resp
+                    }
+                }
+            }
+
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                events.add("transport")
+                Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).build()
+            }
+        val pipeline = HttpPipeline.builder(transport).install(inner).install(outer).build()
+        val req = Request.builder().method(Method.GET).url(URL("https://api.example/nest")).build()
+        pipeline.send(req).use { assertEquals(Status.OK, it.status) }
+
+        assertEquals(
+            listOf(
+                "outer.enter",
+                "inner.enter",
+                "outer.req1",
+                "outer.req2",
+                "transport",
+                "inner.exit",
+                "outer.exit",
+            ),
+            events,
+        )
+        assertTrue(pipeline.describe().contains("acme.outer#1"))
+        assertTrue(pipeline.describe().contains("acme.outer#2"))
+    }
 }

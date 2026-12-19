@@ -18,9 +18,10 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.CapturedContext
+import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
-import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
+import org.dexpace.sdk.core.internal.SdkInfo
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.CompletableFuture
@@ -100,8 +101,11 @@ public class HttpPipeline private constructor(
     override fun executor(): Executor? = plan.executor
 
     /**
-     * Returns a new [Builder] seeded with this pipeline's handlers, slots, defaults, and settings
-     * so callers can derive a variant without affecting this pipeline (PIPE-49).
+     * Returns a new [Builder] seeded with this pipeline's plugin entries, handlers, defaults, and
+     * settings so callers can derive a variant without affecting this pipeline (PIPE-49).
+     *
+     * Calling [Builder.build] on the derived builder shares the transport and plugin instances,
+     * re-runs every plugin's [HttpPlugin.install] with a fresh install scope, and re-validates.
      */
     public fun newBuilder(): Builder = Builder(plan.snapshot)
 
@@ -129,7 +133,8 @@ public class HttpPipeline private constructor(
 
     /**
      * Returns a deterministic multi-line description of this pipeline's transport, executors,
-     * resolved handler orders, unmatched constraints, interceptors, and slots (SD-39).
+     * installed plugins, resolved handler orders, interceptors, slots, unmatched constraints,
+     * trust policy, secret registry names, and side pipeline (SD-39).
      */
     public fun describe(): String = plan.describeText
 
@@ -164,11 +169,15 @@ public class HttpPipeline private constructor(
      * Mutable builder for constructing an [HttpPipeline].
      *
      * Not thread-safe; confine to a single thread until [build] returns an immutable pipeline.
+     * During [build], each installed [HttpPlugin.install] receives a dedicated install-scope
+     * instance of this class that rejects application-only methods and closes once `install()`
+     * returns (SD-35, PLUG-17).
      */
     public class Builder internal constructor(
         private val transport: HttpTransport,
+        private val installScope: InstallScopeState?,
     ) : SdkBuilder<HttpPipeline> {
-        private val entries = ArrayList<HandlerEntry>()
+        private val entries = ArrayList<BuilderEntry>()
         private val propagators = ArrayList<ContextPropagator>()
         private val eventSinks = ArrayList<EventSink>()
         private var defaults: RequestOptions = RequestOptions.EMPTY
@@ -184,10 +193,13 @@ public class HttpPipeline private constructor(
         private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
         private var anonymousSeq: Int = 0
 
-        internal constructor(snapshot: BuilderSnapshot) : this(snapshot.transport) {
+        internal constructor(transport: HttpTransport) : this(transport, installScope = null)
+
+        internal constructor(snapshot: BuilderSnapshot) : this(snapshot.transport, installScope = null) {
             entries.addAll(snapshot.entries)
             propagators.addAll(snapshot.propagators)
             eventSinks.addAll(snapshot.eventSinks)
+            anonymousSeq = snapshot.anonymousSeq
             defaults = snapshot.defaults
             executor = snapshot.executor
             scheduler = snapshot.scheduler
@@ -201,6 +213,40 @@ public class HttpPipeline private constructor(
             allowedQueryParamNames = snapshot.allowedQueryParamNames
         }
 
+        /**
+         * Installs [plugin] onto this builder (SD-35, PLUG-1).
+         *
+         * If a plugin with the same [HttpPlugin.id] is already present, it is replaced in place so
+         * its entry position is preserved; installing the same instance twice is idempotent and
+         * leaves one entry.
+         *
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
+         */
+        public fun install(plugin: HttpPlugin): Builder {
+            requireApplicationBuilder("install")
+            require(plugin.id.isNotBlank()) { "Plugin id must not be blank" }
+            val existingIdx =
+                entries.indexOfFirst { it is BuilderEntry.PluginEntry && it.plugin.id == plugin.id }
+            if (existingIdx >= 0) {
+                entries[existingIdx] = BuilderEntry.PluginEntry(plugin)
+            } else {
+                entries.add(BuilderEntry.PluginEntry(plugin))
+            }
+            return this
+        }
+
+        /**
+         * Removes any installed plugin whose [HttpPlugin.id] equals [pluginId] (SD-35, PLUG-1).
+         *
+         * Removing an absent id is a no-op. Application-only: throws [IllegalStateException] if
+         * called on a plugin install scope.
+         */
+        public fun remove(pluginId: String): Builder {
+            requireApplicationBuilder("remove")
+            entries.removeAll { it is BuilderEntry.PluginEntry && it.plugin.id == pluginId }
+            return this
+        }
+
         /** Registers an inline [RequestHook] at [position] with optional ordering [order]. */
         @JvmOverloads
         public fun onRequest(
@@ -208,8 +254,7 @@ public class HttpPipeline private constructor(
             order: Order = Order.NONE,
             hook: RequestHook,
         ): Builder {
-            anonymousSeq += 1
-            entries.add(HandlerEntry(position, HandlerKind.ON_REQUEST, order, hook, null, "anonymous#$anonymousSeq"))
+            recordHandler("onRequest", position, HandlerKind.ON_REQUEST, order, hook)
             return this
         }
 
@@ -220,8 +265,7 @@ public class HttpPipeline private constructor(
             order: Order = Order.NONE,
             hook: ResponseHook,
         ): Builder {
-            anonymousSeq += 1
-            entries.add(HandlerEntry(position, HandlerKind.ON_RESPONSE, order, hook, null, "anonymous#$anonymousSeq"))
+            recordHandler("onResponse", position, HandlerKind.ON_RESPONSE, order, hook)
             return this
         }
 
@@ -232,8 +276,7 @@ public class HttpPipeline private constructor(
             order: Order = Order.NONE,
             hook: FailureHook,
         ): Builder {
-            anonymousSeq += 1
-            entries.add(HandlerEntry(position, HandlerKind.ON_FAILURE, order, hook, null, "anonymous#$anonymousSeq"))
+            recordHandler("onFailure", position, HandlerKind.ON_FAILURE, order, hook)
             return this
         }
 
@@ -244,24 +287,29 @@ public class HttpPipeline private constructor(
             order: Order = Order.NONE,
             interceptor: Interceptor,
         ): Builder {
-            anonymousSeq += 1
-            entries.add(
-                HandlerEntry(position, HandlerKind.INTERCEPT, order, interceptor, null, "anonymous#$anonymousSeq"),
-            )
+            recordHandler("intercept", position, HandlerKind.INTERCEPT, order, interceptor)
             return this
         }
 
         /**
          * Merges [options] per field on top of any defaults already configured on this builder
          * (SD-16, PIPE-48).
+         *
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
          */
         public fun defaults(options: RequestOptions): Builder {
+            requireApplicationBuilder("defaults")
             defaults = defaults.merge(options)
             return this
         }
 
-        /** Configures the default [Executor] used by `sendAsync` overloads that omit one. */
+        /**
+         * Configures the default [Executor] used by `sendAsync` overloads that omit one.
+         *
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
+         */
         public fun executor(executor: Executor): Builder {
+            requireApplicationBuilder("executor")
             this.executor = executor
             return this
         }
@@ -272,14 +320,22 @@ public class HttpPipeline private constructor(
          *
          * Callers using a `ScheduledThreadPoolExecutor` are strongly encouraged to enable
          * `setRemoveOnCancelPolicy(true)` so cancelled timers are removed immediately.
+         *
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
          */
         public fun scheduler(scheduler: ScheduledExecutorService): Builder {
+            requireApplicationBuilder("scheduler")
             this.scheduler = scheduler
             return this
         }
 
-        /** Configures the [Clock] used for deadlines, sleeps, and timestamps. */
+        /**
+         * Configures the [Clock] used for deadlines, sleeps, and timestamps.
+         *
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
+         */
         public fun clock(clock: Clock): Builder {
+            requireApplicationBuilder("clock")
             this.clock = clock
             return this
         }
@@ -290,7 +346,12 @@ public class HttpPipeline private constructor(
          * call span (SD-47, CALL-10).
          */
         public fun propagate(propagator: ContextPropagator): Builder {
-            propagators.add(propagator)
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("propagate") { it.propagators.add(propagator) }
+            } else {
+                propagators.add(propagator)
+            }
             return this
         }
 
@@ -299,7 +360,12 @@ public class HttpPipeline private constructor(
          * (SD-70, EVT-3).
          */
         public fun eventSink(sink: EventSink): Builder {
-            eventSinks.add(sink)
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("eventSink") { it.eventSinks.add(sink) }
+            } else {
+                eventSinks.add(sink)
+            }
             return this
         }
 
@@ -307,31 +373,56 @@ public class HttpPipeline private constructor(
 
         @JvmSynthetic
         internal fun configureRedirectSlot(stage: SlotStage?): Builder {
-            redirectSlot = stage
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureRedirectSlot") { it.redirectSlot = stage }
+            } else {
+                redirectSlot = stage
+            }
             return this
         }
 
         @JvmSynthetic
         internal fun configureRetrySlot(stage: SlotStage?): Builder {
-            retrySlot = stage
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureRetrySlot") { it.retrySlot = stage }
+            } else {
+                retrySlot = stage
+            }
             return this
         }
 
         @JvmSynthetic
         internal fun configureAuthSlot(stage: SlotStage?): Builder {
-            authSlot = stage
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureAuthSlot") { it.authSlot = stage }
+            } else {
+                authSlot = stage
+            }
             return this
         }
 
         @JvmSynthetic
         internal fun configureLoggingSlot(stage: SlotStage?): Builder {
-            loggingSlot = stage
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureLoggingSlot") { it.loggingSlot = stage }
+            } else {
+                loggingSlot = stage
+            }
             return this
         }
 
         @JvmSynthetic
         internal fun configureCallSpan(lifecycle: CallSpanLifecycle?): Builder {
-            callSpanLifecycle = lifecycle
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureCallSpan") { it.callSpanLifecycle = lifecycle }
+            } else {
+                callSpanLifecycle = lifecycle
+            }
             return this
         }
 
@@ -340,50 +431,48 @@ public class HttpPipeline private constructor(
             allowedHeaders: Set<HttpHeaderName>,
             allowedQueryParams: Set<String>,
         ): Builder {
-            allowedHeaderNames = allowedHeaders.mapTo(HashSet(allowedHeaders.size)) { it.caseInsensitiveName }
-            allowedQueryParamNames = LinkedHashSet(allowedQueryParams)
+            val headers = allowedHeaders.mapTo(HashSet(allowedHeaders.size)) { it.caseInsensitiveName }
+            val queryParams = LinkedHashSet(allowedQueryParams)
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureEventRedaction") {
+                    it.allowedHeaderNames = headers
+                    it.allowedQueryParamNames = queryParams
+                }
+            } else {
+                allowedHeaderNames = headers
+                allowedQueryParamNames = queryParams
+            }
             return this
         }
 
         /**
-         * Validates ordering constraints, compiles the immutable [CallPlan], and returns the built
-         * [HttpPipeline].
+         * Validates plugin metadata, dependencies, SDK version constraints, and handler ordering,
+         * runs each plugin's [HttpPlugin.install] in `requires`-topological order with an isolated
+         * scope, compiles the immutable [CallPlan], and returns the built [HttpPipeline]
+         * (SD-35, SD-36, SD-38, SD-39, PLUG-7..9, PLUG-15, PLUG-17).
          *
-         * @throws IllegalStateException if any ordering cycle or configuration problem is detected.
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
+         *
+         * @throws IllegalStateException if any configuration, dependency, SDK version, reserved id,
+         * or ordering problem is detected (all collected and sorted in one exception).
          */
         override fun build(): HttpPipeline {
-            val problems = ArrayList<String>()
-            val unmatched = ArrayList<String>()
-            val nonBlockingTransport = isNonBlockingTransport(transport)
-            val description = StringBuilder()
-            description.append("HttpPipeline\n")
-            description.append("  transport: ").append(transport.javaClass.simpleName)
-                .append(if (nonBlockingTransport) " (transport non-blocking)" else " (transport blocking)")
-                .append('\n')
-            description.append("  executor: ").append(if (executor != null) "configured" else "none").append('\n')
-            description.append("  scheduler: ").append(if (scheduler != null) "configured" else "none").append('\n')
+            requireApplicationBuilder("build")
+            return buildWithVersion(SdkInfo.sdkVersion)
+        }
 
-            val callStage = resolvePosition(Position.CALL, problems, unmatched, description)
-            val attemptStage = resolvePosition(Position.ATTEMPT, problems, unmatched, description)
-
-            if (problems.isNotEmpty()) {
-                problems.sort()
-                throw IllegalStateException(
-                    "Invalid HttpPipeline configuration:\n" + problems.joinToString("\n"),
-                )
-            }
-
-            val stages = buildStageArray(callStage, attemptStage)
-            val compiledPropagators = buildPropagatorArray()
-            appendSlotsAndUnmatched(description, unmatched)
-
-            val hasHandlers = callStage != null || attemptStage != null
-            val hasSlots = redirectSlot != null || retrySlot != null || authSlot != null || loggingSlot != null
-            val hasCallSpan = callSpanLifecycle != null
+        @JvmSynthetic
+        internal fun buildWithVersion(
+            runningSdkVersion: String,
+            logger: ClientLogger? = resolveLogger(),
+        ): HttpPipeline {
+            requireApplicationBuilder("build")
             val snapshot =
                 BuilderSnapshot(
                     transport = transport,
                     entries = ArrayList(entries),
+                    anonymousSeq = anonymousSeq,
                     defaults = defaults,
                     executor = executor,
                     scheduler = scheduler,
@@ -398,162 +487,57 @@ public class HttpPipeline private constructor(
                     allowedHeaderNames = allowedHeaderNames,
                     allowedQueryParamNames = allowedQueryParamNames,
                 )
-            val compiledSinks =
-                if (eventSinks.isEmpty()) CallPlan.EMPTY_EVENT_SINKS else eventSinks.toTypedArray()
-            val plan =
-                CallPlan(
-                    transport = transport,
-                    executor = executor,
-                    scheduler = scheduler,
-                    clock = clock,
-                    mergedDefaults = defaults,
-                    stages = stages,
-                    hasRetrySlot = retrySlot != null,
-                    hasCallSpan = hasCallSpan,
-                    callSpanLifecycle = callSpanLifecycle,
-                    propagators = compiledPropagators,
-                    canUseFastPath = !hasHandlers && !hasSlots && !hasCallSpan && !nonBlockingTransport,
-                    describeText = description.toString(),
-                    snapshot = snapshot,
-                    eventSinks = compiledSinks,
-                    allowedHeaderNames = allowedHeaderNames,
-                    allowedQueryParamNames = allowedQueryParamNames,
-                )
+            val plan = PipelineCompiler.compile(snapshot, runningSdkVersion, logger)
             return HttpPipeline(plan)
         }
 
-        private fun isNonBlockingTransport(transport: HttpTransport): Boolean =
-            try {
-                transport.javaClass
-                    .getMethod("executeAsync", Request::class.java, Call::class.java)
-                    .declaringClass != HttpTransport::class.java
-            } catch (_: NoSuchMethodException) {
-                false
-            }
-
-        private fun buildPropagatorArray(): Array<ContextPropagator> {
-            val mdc = MdcPropagator.instance
-            if (mdc == null) {
-                return propagators.toTypedArray()
-            }
-            return Array(1 + propagators.size) { index ->
-                if (index == 0) mdc else propagators[index - 1]
-            }
-        }
-
-        private fun resolvePosition(
-            position: Position,
-            problems: MutableList<String>,
-            unmatched: MutableList<String>,
-            description: StringBuilder,
-        ): Stage.PositionStage? {
-            val interceptors =
-                resolveKind<Interceptor>(position, HandlerKind.INTERCEPT, problems, unmatched, description)
-            val onRequest =
-                resolveKind<RequestHook>(position, HandlerKind.ON_REQUEST, problems, unmatched, description)
-            val onResponse =
-                resolveKind<ResponseHook>(position, HandlerKind.ON_RESPONSE, problems, unmatched, description)
-            val onFailure =
-                resolveKind<FailureHook>(position, HandlerKind.ON_FAILURE, problems, unmatched, description)
-            if (listOf(interceptors, onRequest, onResponse, onFailure).all { it.isEmpty() }) {
-                return null
-            }
-            return Stage.PositionStage(
-                position = position,
-                interceptors = interceptors.toTypedArray(),
-                onRequest = onRequest.toTypedArray(),
-                onResponse = onResponse.toTypedArray(),
-                onFailure = onFailure.toTypedArray(),
+        private fun requireApplicationBuilder(methodName: String) {
+            val scope = installScope ?: return
+            throw IllegalStateException(
+                "Plugin '${scope.pluginId}' cannot call '$methodName' on its install scope; " +
+                    "'$methodName' is application-only.",
             )
         }
 
-        @Suppress("UNCHECKED_CAST")
-        private fun <T> resolveKind(
+        private fun recordHandler(
+            methodName: String,
             position: Position,
             kind: HandlerKind,
-            problems: MutableList<String>,
-            unmatched: MutableList<String>,
-            description: StringBuilder,
-        ): List<T> {
-            val nodes = ArrayList<OrderResolver.Node<T>>()
-            for (i in entries.indices) {
-                val e = entries[i]
-                if (e.position == position && e.kind == kind) {
-                    nodes.add(
-                        OrderResolver.Node(
-                            item = e.handler as T,
-                            pluginId = e.pluginId,
-                            label = e.label,
-                            entryIndex = i,
-                            regSeq = 0,
-                            beforeIds = e.order.beforeIds,
-                            afterIds = e.order.afterIds,
-                        ),
-                    )
-                }
-            }
-            if (nodes.isEmpty()) {
-                return emptyList()
-            }
-            val resolution = OrderResolver.resolve(nodes)
-            for (u in resolution.unmatched) {
-                unmatched.add("${position.name}.${kind.displayName}: ${u.describe()}")
-            }
-            if (resolution.cycleMembers.isNotEmpty()) {
-                problems.add(
-                    "Ordering cycle at ${position.name}.${kind.displayName}: " +
-                        resolution.cycleMembers.joinToString(", "),
-                )
-            }
-            description.append("  ").append(position.name).append('.').append(kind.displayName).append(":\n")
-            for (resolved in resolution.ordered) {
-                description.append("    - ").append(resolved.label)
-                    .append(" (").append(resolved.reason).append(")\n")
-            }
-            return resolution.ordered.map { it.item }
-        }
-
-        private fun buildStageArray(
-            callStage: Stage.PositionStage?,
-            attemptStage: Stage.PositionStage?,
-        ): Array<Stage> {
-            val list = ArrayList<Stage>()
-            if (callStage != null) {
-                list.add(callStage)
-            }
-            redirectSlot?.let { list.add(Stage.SlotDescriptor(SlotKind.REDIRECT, it)) }
-            retrySlot?.let { list.add(Stage.SlotDescriptor(SlotKind.RETRY, it)) }
-            if (attemptStage != null) {
-                list.add(attemptStage)
-            }
-            authSlot?.let { list.add(Stage.SlotDescriptor(SlotKind.AUTH, it)) }
-            loggingSlot?.let { list.add(Stage.SlotDescriptor(SlotKind.LOGGING, it)) }
-            list.add(Stage.TransportStage)
-            return list.toTypedArray()
-        }
-
-        private fun appendSlotsAndUnmatched(
-            description: StringBuilder,
-            unmatched: List<String>,
+            order: Order,
+            handler: Any,
         ) {
-            val activeSlots = ArrayList<String>()
-            redirectSlot?.let { activeSlots.add("Redirect: ${it.description}") }
-            retrySlot?.let { activeSlots.add("Retry: ${it.description}") }
-            authSlot?.let { activeSlots.add("Auth: ${it.description}") }
-            loggingSlot?.let { activeSlots.add("Logging: ${it.description}") }
-            description.append("  slots: ")
-                .append(if (activeSlots.isEmpty()) "none" else activeSlots.joinToString(", "))
-                .append('\n')
-            if (unmatched.isNotEmpty()) {
-                description.append("  unmatched constraints:\n")
-                for (u in unmatched) {
-                    description.append("    - ").append(u).append('\n')
-                }
+            val scope = installScope
+            if (scope != null) {
+                scope.recordHandler(methodName, position, kind, order, handler)
+            } else {
+                anonymousSeq += 1
+                entries.add(
+                    BuilderEntry.AnonymousHandlerEntry(
+                        position = position,
+                        kind = kind,
+                        order = order,
+                        handler = handler,
+                        label = "anonymous#$anonymousSeq",
+                    ),
+                )
             }
         }
     }
 
     public companion object {
+        private val defaultLogger: ClientLogger? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            try {
+                ClientLogger(HttpPipeline::class.java)
+            } catch (_: LinkageError) {
+                null
+            }
+        }
+
+        @Volatile
+        internal var loggerOverride: ClientLogger? = null
+
+        internal fun resolveLogger(): ClientLogger? = loggerOverride ?: defaultLogger
+
         /** Starts building a new [HttpPipeline] backed by [transport]. */
         @JvmStatic
         public fun builder(transport: HttpTransport): Builder = Builder(transport)
