@@ -105,6 +105,7 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.events.RedirectFollowed",
                 "org.dexpace.sdk.core.http.pipeline.events.RetryScheduled",
                 "org.dexpace.sdk.core.http.pipeline.events.SecretStripped",
+                "org.dexpace.sdk.core.http.pipeline.plugins.Logging",
             )
     }
 
@@ -211,6 +212,7 @@ class RedactedToStringTest {
                     "EventDefinition" to
                         org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED.toString(),
                 )
+            samples.addAll(sampleLoggingToStrings())
             samples.addAll(coreEventSamples)
             for (event in capturedEvents) {
                 samples.add(event.javaClass.simpleName to event.toString())
@@ -223,6 +225,17 @@ class RedactedToStringTest {
         } finally {
             peeked.response.close()
         }
+    }
+
+    private fun sampleLoggingToStrings(): List<Pair<String, String>> {
+        val loggingBuilder =
+            org.dexpace.sdk.core.http.pipeline.plugins.Logging.builder()
+                .level(org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel.HEADERS)
+                .allowedQueryParamNames(setOf(PLANTED_QUERY))
+        return listOf(
+            "Logging" to loggingBuilder.build().toString(),
+            "Logging.Builder" to loggingBuilder.toString(),
+        )
     }
 
     private fun assertNoPlantedSecrets(samples: List<Pair<String, String>>) {
