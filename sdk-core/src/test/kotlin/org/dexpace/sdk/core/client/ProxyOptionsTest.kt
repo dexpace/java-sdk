@@ -24,10 +24,10 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ProxyOptionsTest {
-    // ----- Direct construction -----
+    // ----- Builder construction -----
 
     @Test
-    fun `direct constructor with type and address only`() {
+    fun `builder with type and address only`() {
         val po = proxyOptions(ProxyOptions.Type.HTTP, InetSocketAddress("proxy", 8080))
         assertEquals(ProxyOptions.Type.HTTP, po.type)
         assertEquals("proxy", po.address.hostString)
@@ -39,7 +39,7 @@ class ProxyOptionsTest {
     }
 
     @Test
-    fun `direct constructor accepts SOCKS4 and SOCKS5 types`() {
+    fun `builder accepts SOCKS4 and SOCKS5 types`() {
         val s4 = proxyOptions(ProxyOptions.Type.SOCKS4, InetSocketAddress("p", 1080))
         val s5 = proxyOptions(ProxyOptions.Type.SOCKS5, InetSocketAddress("p", 1080))
         assertEquals(ProxyOptions.Type.SOCKS4, s4.type)
@@ -1042,16 +1042,21 @@ class ProxyOptionsTest {
 
     @Test
     fun `builder requires type and address`() {
-        assertFailsWith<IllegalStateException> {
-            ProxyOptions.builder()
-                .address(InetSocketAddress("proxy", 8080))
-                .build()
-        }
-        assertFailsWith<IllegalStateException> {
-            ProxyOptions.builder()
-                .type(ProxyOptions.Type.HTTP)
-                .build()
-        }
+        val typeEx =
+            assertFailsWith<IllegalStateException> {
+                ProxyOptions.builder()
+                    .address(InetSocketAddress("proxy", 8080))
+                    .build()
+            }
+        assertEquals("type is required", typeEx.message)
+
+        val addressEx =
+            assertFailsWith<IllegalStateException> {
+                ProxyOptions.builder()
+                    .type(ProxyOptions.Type.HTTP)
+                    .build()
+            }
+        assertEquals("address is required", addressEx.message)
     }
 
     @Test
