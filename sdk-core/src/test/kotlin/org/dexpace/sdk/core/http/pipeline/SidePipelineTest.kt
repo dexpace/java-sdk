@@ -248,7 +248,12 @@ class SidePipelineTest {
                 .addHeader(customKeyHeader, secretVal)
                 .build()
         val ex2 = assertFailsWith<IllegalStateException> { call.send(evilCustom) }
-        assertMessageValidOrigin(ex2.message!!, "X-Api-Key", "https://other.example", secretVal)
+        assertMessageValidOrigin(
+            ex2.message!!,
+            customKeyHeader.caseSensitiveName,
+            "https://other.example",
+            secretVal,
+        )
 
         val evilQuery =
             Request.builder()

@@ -228,7 +228,7 @@ class SecurityNonPluginTest {
             assertFalse(sent.url.toExternalForm().contains("PLANTED_Q"), "${tc.label} ($path)")
             assertEquals(1, stripped.size, "${tc.label} ($path)")
             assertEquals(
-                setOf("Authorization", "Proxy-Authorization", "Cookie", "X-Api-Key"),
+                setOf("Authorization", "Proxy-Authorization", "Cookie", xApiKey.caseSensitiveName),
                 stripped.single().headerNames,
                 "${tc.label} ($path)",
             )
@@ -265,7 +265,7 @@ class SecurityNonPluginTest {
         assertNull(sent.headers.get(xApiKey))
         assertFalse(sent.url.toExternalForm().contains("evil.example"))
         assertEquals(1, stripped.size)
-        assertEquals(setOf("X-Api-Key"), stripped.single().headerNames)
+        assertEquals(setOf(xApiKey.caseSensitiveName), stripped.single().headerNames)
     }
 
     @Test
@@ -291,7 +291,7 @@ class SecurityNonPluginTest {
         assertEquals("https://a.example/p2", sent.url.toExternalForm())
         assertFalse(sent.url.toExternalForm().contains("S3CR3T"))
         assertEquals(1, stripped.size)
-        assertEquals(setOf("X-Api-Key"), stripped.single().headerNames)
+        assertEquals(setOf(xApiKey.caseSensitiveName), stripped.single().headerNames)
     }
 
     @Test

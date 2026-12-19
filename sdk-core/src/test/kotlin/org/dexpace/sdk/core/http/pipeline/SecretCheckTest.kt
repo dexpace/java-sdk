@@ -134,7 +134,7 @@ class SecretCheckTest {
 
         assertEquals(1, events.size)
         assertEquals(
-            setOf("Authorization", "Proxy-Authorization", "Cookie", "X-Api-Key"),
+            setOf("Authorization", "Proxy-Authorization", "Cookie", xApiKey.caseSensitiveName),
             events.single().headerNames,
         )
         assertEquals("https://evil.example", events.single().targetOrigin)
@@ -285,7 +285,7 @@ class SecretCheckTest {
         assertEquals("https://evil.example/reaimed", sent.url.toExternalForm())
         assertNull(sent.headers.get(xApiKey))
         assertEquals(1, events.size)
-        assertEquals(setOf("X-Api-Key"), events.single().headerNames)
+        assertEquals(setOf(xApiKey.caseSensitiveName), events.single().headerNames)
     }
 
     @Test
@@ -327,7 +327,7 @@ class SecretCheckTest {
         assertTrue(desc.contains("Authorization"))
         assertTrue(desc.contains("Proxy-Authorization"))
         assertTrue(desc.contains("Cookie"))
-        assertTrue(desc.contains("X-Api-Key"))
+        assertTrue(desc.contains(xApiKey.caseSensitiveName))
         assertTrue(desc.contains("api_key"))
         assertFalse(desc.contains("S3CR3T"))
         assertFalse(desc.contains("SECRET"))
@@ -342,7 +342,7 @@ class SecretCheckTest {
         assertFalse(original.describe().contains("X-Extra-Secret"))
         assertTrue(derived.describe().contains("https://partner.example"))
         assertTrue(derived.describe().contains("https://cdn.example"))
-        assertTrue(derived.describe().contains("X-Api-Key"))
+        assertTrue(derived.describe().contains(xApiKey.caseSensitiveName))
         assertTrue(derived.describe().contains("X-Extra-Secret"))
     }
 }
