@@ -7,15 +7,16 @@
 
 package org.dexpace.sdk.core.pagination
 
+import org.dexpace.sdk.core.http.common.JdkUrlParsing
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.net.MalformedURLException
 import java.net.URL
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 class LinkHeaderPaginationTest {
     @BeforeTest
@@ -369,24 +370,24 @@ class LinkHeaderPaginationTest {
 
     @Test
     fun `relative next link against a base URL whose host holds two at signs ends the stream`() {
-        // URL(protocol, host, port, file) keeps an '@' in the host on JDK 8 and 11, as parsing a
+        // URL(protocol, host, port, file) keeps an '@' in the host before JDK 20, as parsing a
         // second '@' does on JDK 8 updates before 8u121; a relative link inherits that host, and
-        // OkHttp splits the authority at its last '@'. Only the '@' count ends this one.
-        val hostWithAt =
-            try {
+        // OkHttp splits the authority at its last '@'. Only the '@' count ends this one. From
+        // JDK 20 the constructor refuses the '@', so no such base URL exists.
+        if (JdkUrlParsing.refusesAtConstruction) {
+            assertFailsWith<MalformedURLException> {
                 URL("https", "user@corp.example@api.example.com", -1, "/repo/issues")
-            } catch (refused: MalformedURLException) {
-                null
             }
-        assumeTrue(hostWithAt != null, "this JDK refuses an '@' in a URL's host")
-        val base =
-            Request.builder()
-                .method(Method.GET)
-                .url(hostWithAt!!)
-                .build()
-        val response = textResponse(base, "i1", mapOf("Link" to "</repo/issues?page=2>; rel=\"next\""))
-        val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
-        assertEquals(null, strategy.parse(response, base).nextRequest)
+        } else {
+            val base =
+                Request.builder()
+                    .method(Method.GET)
+                    .url(URL("https", "user@corp.example@api.example.com", -1, "/repo/issues"))
+                    .build()
+            val response = textResponse(base, "i1", mapOf("Link" to "</repo/issues?page=2>; rel=\"next\""))
+            val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
+            assertEquals(null, strategy.parse(response, base).nextRequest)
+        }
     }
 
     @Test

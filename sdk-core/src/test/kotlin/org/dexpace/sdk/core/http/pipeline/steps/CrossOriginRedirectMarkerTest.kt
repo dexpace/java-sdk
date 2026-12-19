@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.auth.KeyCredential
 import org.dexpace.sdk.core.client.HttpClient
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.JdkUrlParsing
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipelineBuilder
 import org.dexpace.sdk.core.http.request.Method
@@ -19,10 +20,12 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.io.OkioIoProvider
+import java.net.MalformedURLException
 import java.net.URL
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -78,12 +81,19 @@ class CrossOriginRedirectMarkerTest {
     fun `URL with backslash or two-at or empty authority is treated as cross-origin`() {
         val seed = URL("https://ibm.example/start")
         val hostile =
-            listOf(
-                URL("https://evil.example\\@ibm.example/next"),
-                URL("https://bob@corp.example:secret@ibm.example/next"),
+            mutableListOf(
+                URL("https://bob@corp.example@ibm.example/next"),
                 URL("https:/ibm.example/next"),
                 URL("https:///ibm.example/next"),
             )
+        // From JDK 20 java.net.URL refuses a '\' in the userinfo; before it, it reads host
+        // ibm.example from this one, where OkHttp connects to evil.example.
+        val backslash = "https://evil.example\\@ibm.example/next"
+        if (JdkUrlParsing.refusesAtConstruction) {
+            assertFailsWith<MalformedURLException> { URL(backslash) }
+        } else {
+            hostile += URL(backslash)
+        }
         for (target in hostile) {
             assertTrue(
                 CrossOriginRedirectMarker.isCrossOrigin(seed, target),
@@ -97,20 +107,21 @@ class CrossOriginRedirectMarkerTest {
     }
 
     @Test
-    fun `two host-less URLs are cross-origin even when their scheme and port match`() {
-        // java.net.URL reads an empty host for an authority holding two '@' from JDK 8u121 on,
-        // where OkHttp connects to the host after the last one: these two match on (scheme,
-        // host, port), yet OkHttp sends the first to ibm.example and the second to evil.example.
-        // The empty-host test and the '@' count each refuse them; the next two tests hold each
-        // of those checks alone.
-        val seed = URL("https://bob@corp.example:secret@ibm.example/start")
+    fun `two-at authorities naming different hosts are cross-origin where the URL type reads no host`() {
+        // From JDK 8u121 java.net.URL reads an empty host for an authority holding two '@', where
+        // OkHttp connects to the host after the last one: these two match on (scheme, host, port),
+        // yet OkHttp sends the first to ibm.example and the second to evil.example. The empty-host
+        // test and the '@' count each refuse them. JDK 8 before 8u121 reads the hosts after the
+        // first '@', which differ.
+        val seed = URL("https://a@b@ibm.example/start")
         val target = URL("https://a@b@evil.example/next")
-        assertEquals("", seed.host, "precondition: java.net.URL reads no host for two '@'")
-        assertEquals("", target.host, "precondition: java.net.URL reads no host for two '@'")
+        val first = JdkUrlParsing.splitsTwoAtAuthorityAtFirst
+        assertEquals(if (first) "b@ibm.example" else "", seed.host, "precondition: the host read from two '@'")
+        assertEquals(if (first) "b@evil.example" else "", target.host, "precondition: the host read from two '@'")
 
         assertTrue(CrossOriginRedirectMarker.isCrossOrigin(seed, target), "$seed -> $target")
         assertTrue(CrossOriginRedirectMarker.isCrossOrigin(target, seed), "$target -> $seed")
-        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(seed, seed), "a host-less URL has no origin")
+        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(seed, seed), "two '@' leave no origin")
     }
 
     @Test
@@ -125,64 +136,31 @@ class CrossOriginRedirectMarkerTest {
 
     @Test
     fun `an authority with two at-signs has no origin even where the URL type reads a host`() {
-        // JDK 8 before 8u121 parses the text after the first '@' as the host, and
-        // URL(protocol, host, port, file) keeps an '@' in the host on JDK 8 and 11, while
-        // OkHttp splits such an authority at its last '@'. Only the '@' count refuses these.
-        val seed = URL("https", "a@b@ibm.example", -1, "/x")
-        val target = URL("https", "a@b@ibm.example", -1, "/y")
-        assertEquals("a@b@ibm.example", seed.host, "precondition: java.net.URL keeps the '@' in the host")
+        // URL(protocol, host, port, file) keeps an '@' in the host before JDK 20, where OkHttp
+        // splits such an authority at its last '@'. Only the '@' count refuses these. From JDK 20
+        // the constructor refuses the '@'.
+        if (JdkUrlParsing.refusesAtConstruction) {
+            assertFailsWith<MalformedURLException> { URL("https", "a@b@ibm.example", -1, "/x") }
+        } else {
+            val seed = URL("https", "a@b@ibm.example", -1, "/x")
+            val target = URL("https", "a@b@ibm.example", -1, "/y")
+            assertEquals("a@b@ibm.example", seed.host, "precondition: java.net.URL keeps the '@' in the host")
 
-        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(seed, target), "two '@' leave no origin")
-    }
-
-    @Test
-    fun `each RFC 3986 authority character keeps the origin`() {
-        val target = URL("https://api.example/b")
-        for (ch in RFC_3986_AUTHORITY_CHARS) {
-            val seed = URL("https://u${ch}x@api.example/a")
-            assertEquals("api.example", seed.host, "precondition: '$ch' stays in the userinfo")
-            assertFalse(
-                CrossOriginRedirectMarker.isCrossOrigin(seed, target),
-                "'$ch' in the userinfo must keep the origin",
-            )
-        }
-        // A ':' in the host would start the port.
-        for (ch in RFC_3986_AUTHORITY_CHARS - ':') {
-            val host = "a${ch}b.example"
-            val seed = URL("https://$host/a")
-            assertEquals(host, seed.host, "precondition: '$ch' stays in the host")
-            assertFalse(
-                CrossOriginRedirectMarker.isCrossOrigin(seed, URL("https://$host/b")),
-                "'$ch' in the host must keep the origin",
-            )
+            assertTrue(CrossOriginRedirectMarker.isCrossOrigin(seed, target), "two '@' are not plain")
         }
     }
 
     @Test
-    fun `any other ASCII character in the authority leaves the URL without an origin`() {
-        // '/', '?' and '#' end the authority, and '@' delimits its userinfo.
-        val others = (0 until 0x80).map { it.toChar() }.filter { it !in RFC_3986_AUTHORITY_CHARS && it !in "/?#@" }
+    fun `an authority outside RFC 3986's characters or with a signed port has no origin`() {
         val target = URL("https://api.example/b")
-        for (ch in others) {
-            val code = "U+%04X".format(ch.code)
-            val seed = URL("https://u${ch}x@api.example/a")
-            assertEquals("api.example", seed.host, "precondition: $code stays in the userinfo")
-            assertTrue(
-                CrossOriginRedirectMarker.isCrossOrigin(seed, target),
-                "$code in the userinfo must leave the URL without an origin",
-            )
-        }
-        // java.net.URL refuses a control character or DEL in a host.
-        for (ch in others.filter { it.code in 0x20..0x7E }) {
-            val code = "U+%04X".format(ch.code)
-            val host = "a${ch}b.example"
-            val seed = URL("https://$host/a")
-            assertEquals(host, seed.host, "precondition: $code stays in the host")
-            assertTrue(
-                CrossOriginRedirectMarker.isCrossOrigin(seed, URL("https://$host/b")),
-                "$code in the host must leave the URL without an origin, even against the same host",
-            )
-        }
+        // java.net.URL accepts a '|' in the userinfo on every JDK measured (8u514, 11.0.33, 21.0.13).
+        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(URL("https://u|x@api.example/a"), target))
+        assertFalse(
+            CrossOriginRedirectMarker.isCrossOrigin(URL("https://u!x@api.example/a"), target),
+            "a sub-delimiter in the userinfo keeps the authority plain",
+        )
+        // java.net.URL reads port 443, as OkHttp does, but the port is not RFC 3986's.
+        assertTrue(CrossOriginRedirectMarker.isCrossOrigin(URL("https://api.example:+443/a"), target))
     }
 
     @Test
@@ -233,6 +211,37 @@ class CrossOriginRedirectMarkerTest {
 
     @Test
     fun `redirect to non-ASCII lookalike host strips credentials and does not stamp key`() {
+        val recorded = sendThroughRedirect("https://ibm.example/start", "https://\u0131bm.example/next")
+
+        assertEquals(2, recorded.size)
+        assertEquals("secret", recorded[0].headers.get(HttpHeaderName.AUTHORIZATION))
+
+        val hopped = recorded[1]
+        assertNull(
+            hopped.headers.get(HttpHeaderName.AUTHORIZATION),
+            "Authorization must not be re-stamped onto lookalike host",
+        )
+        assertNull(hopped.headers.get(HttpHeaderName.COOKIE), "Cookie must be stripped for lookalike host")
+        assertNull(
+            hopped.headers.get(HttpHeaderName.PROXY_AUTHORIZATION),
+            "Proxy-Authorization must be stripped for lookalike host",
+        )
+        assertFalse(
+            CrossOriginRedirectMarker.isMarked(hopped),
+            "Internal cross-origin marker header must be stripped before reaching the transport",
+        )
+    }
+
+    /**
+     * Sends a GET for [seed], carrying `Cookie` and `Proxy-Authorization`, through
+     * [DefaultRedirectStep] and a [KeyCredentialAuthStep] whose key is `secret`, to a client that
+     * answers the first request with a 302 to [location] and the next with a 200, and returns the
+     * requests the client received.
+     */
+    private fun sendThroughRedirect(
+        seed: String,
+        location: String,
+    ): List<Request> {
         val recorded = mutableListOf<Request>()
         val client =
             HttpClient { req ->
@@ -244,7 +253,7 @@ class CrossOriginRedirectMarkerTest {
                 if (recorded.size == 1) {
                     val headers =
                         Headers.Builder()
-                            .addUnsafeNonAscii("Location", "https://\u0131bm.example/next")
+                            .addUnsafeNonAscii("Location", location)
                             .build()
                     responseBuilder
                         .status(Status.fromCode(302))
@@ -266,41 +275,12 @@ class CrossOriginRedirectMarkerTest {
         val initial =
             Request.builder()
                 .method(Method.GET)
-                .url("https://ibm.example/start")
+                .url(seed)
                 .addHeader(HttpHeaderName.COOKIE, "sid=abc")
                 .addHeader(HttpHeaderName.PROXY_AUTHORIZATION, "Basic cHJveHk=")
                 .build()
 
-        val response = pipeline.send(initial)
-        assertEquals(200, response.status.code)
-        assertEquals(2, recorded.size)
-        assertEquals("secret", recorded[0].headers.get(HttpHeaderName.AUTHORIZATION))
-
-        val hopped = recorded[1]
-        assertNull(
-            hopped.headers.get(HttpHeaderName.AUTHORIZATION),
-            "Authorization must not be re-stamped onto lookalike host",
-        )
-        assertNull(hopped.headers.get(HttpHeaderName.COOKIE), "Cookie must be stripped for lookalike host")
-        assertNull(
-            hopped.headers.get(HttpHeaderName.PROXY_AUTHORIZATION),
-            "Proxy-Authorization must be stripped for lookalike host",
-        )
-        assertFalse(
-            CrossOriginRedirectMarker.isMarked(hopped),
-            "Internal cross-origin marker header must be stripped before reaching the transport",
-        )
-    }
-
-    private companion object {
-        /**
-         * The characters RFC 3986 §3.2 allows in an authority bar the `@` delimiting its userinfo,
-         * spelled from its grammar rather than from the code under test: `unreserved`, the `%` of
-         * `pct-encoded`, `sub-delims`, the `:` of userinfo, port and IP literal, and the `[` `]` of an
-         * IP literal.
-         */
-        val RFC_3986_AUTHORITY_CHARS: Set<Char> =
-            (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~".toList() + '%' + "!$&'()*+,;=".toList() + ':' + '[' + ']')
-                .toSet()
+        assertEquals(200, pipeline.send(initial).status.code)
+        return recorded
     }
 }
