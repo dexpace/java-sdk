@@ -1,0 +1,95 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.http.pipeline
+
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.instrumentation.Span
+import java.io.IOException
+
+/** Fixed runtime slot identifiers in outer-to-inner execution order (PIPE-46). */
+internal enum class SlotKind(
+    val displayName: String,
+) {
+    REDIRECT("Redirect"),
+    RETRY("Retry"),
+    AUTH("Auth"),
+    LOGGING("Logging"),
+}
+
+/**
+ * Runtime stage contract implemented by the four built-in plugin slots (Redirect, Retry, Auth,
+ * Logging). Configured exclusively via `@JvmSynthetic internal` builder methods (SD-36, S4
+ * Provisions).
+ */
+internal interface SlotStage {
+    /** Human-readable slot description included in [HttpPipeline.describe]. */
+    val description: String
+
+    /**
+     * Returns `true` when this slot has work for [call]; returning `false` lets [Engine.descend]
+     * skip the slot inline without allocating a coroutine frame (SD-62).
+     */
+    fun isActiveFor(
+        call: Call,
+        chainAttributes: ChainAttributes?,
+    ): Boolean = true
+
+    /**
+     * Executes this slot around downstream stage [nextStage], invoking `call.descend(...)` zero,
+     * one, or multiple times as the slot's policy dictates.
+     */
+    @Throws(IOException::class)
+    suspend fun execute(
+        call: Call,
+        request: Request,
+        chainAttributes: ChainAttributes?,
+        nextStage: Int,
+    ): Response
+}
+
+/**
+ * Call-span lifecycle registered by the Logging plugin when a tracer is configured (SD-62, S4
+ * Provisions).
+ */
+internal interface CallSpanLifecycle {
+    /** Starts the call-level span for [call] and [request], returning `null` if tracing fails. */
+    fun start(
+        call: Call,
+        request: Request,
+    ): Span?
+
+    /** Ends [span] on normal return or failure; must never throw. */
+    fun finish(
+        span: Span,
+        response: Response?,
+        error: Throwable?,
+    )
+}
+
+/** Compiled stage descriptor stored in [CallPlan.stages]. */
+internal sealed class Stage {
+    internal class PositionStage(
+        val position: Position,
+        val interceptors: Array<Interceptor>,
+        val onRequest: Array<RequestHook>,
+        val onResponse: Array<ResponseHook>,
+        val onFailure: Array<FailureHook>,
+    ) : Stage() {
+        val hasInterceptors: Boolean = interceptors.isNotEmpty()
+        val hasAfter: Boolean = onResponse.isNotEmpty() || onFailure.isNotEmpty()
+    }
+
+    internal class SlotDescriptor(
+        val kind: SlotKind,
+        val stage: SlotStage,
+    ) : Stage()
+
+    internal object TransportStage : Stage()
+}

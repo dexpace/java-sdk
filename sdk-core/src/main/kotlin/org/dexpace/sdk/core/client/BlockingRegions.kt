@@ -172,21 +172,25 @@ internal object BlockingRegions {
     /**
      * Leaves the blocking region identified by [token] on [call].
      *
-     * When [checkSyncInterrupt] is `true` and the current thread's interrupt flag remains set after
-     * clearing any interrupt delivered by [call]'s own cancel, and neither [call] nor any ancestor
-     * bound call is already aborted, cancels [call] so downstream code and failure hooks observe
-     * cancellation rather than a normal response or mapped error.
+     * When [checkSyncInterrupt] is `true`, the region returned normally or threw an
+     * [InterruptedIOException] (excluding [java.net.SocketTimeoutException]), the current thread's
+     * interrupt flag remains set after clearing any interrupt delivered by [call]'s own cancel, and
+     * neither [call] nor any ancestor bound call is already aborted, cancels [call] so downstream
+     * code and failure hooks observe cancellation rather than a normal response or mapped error.
      */
     internal fun exit(
         call: Call,
         token: Int,
+        thrown: Throwable? = null,
         checkSyncInterrupt: Boolean = true,
     ) {
         if (token == TOKEN_OUTERMOST) {
             leaveOutermost(call, Thread.currentThread())
         }
         if (checkSyncInterrupt && call !== Call.NONE) {
-            if (Thread.currentThread().isInterrupted && !call.isSelfOrAncestorAborted()) {
+            val interruptRelevant =
+                thrown == null || (thrown is InterruptedIOException && thrown !is java.net.SocketTimeoutException)
+            if (interruptRelevant && Thread.currentThread().isInterrupted && !call.isSelfOrAncestorAborted()) {
                 call.cancelByInterrupt()
             }
         }
@@ -202,10 +206,14 @@ internal object BlockingRegions {
         block: () -> R,
     ): R {
         val token = enter(call)
+        var thrown: Throwable? = null
         return try {
             block()
+        } catch (t: Throwable) {
+            thrown = t
+            throw t
         } finally {
-            exit(call, token, checkSyncInterrupt)
+            exit(call, token, thrown, checkSyncInterrupt)
         }
     }
 

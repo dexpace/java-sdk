@@ -1,0 +1,155 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.http.pipeline
+
+import org.dexpace.sdk.core.client.AbortableLeaf
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.response.Response
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
+import java.util.concurrent.locks.LockSupport
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
+
+/**
+ * Synchronous [EngineDriver] owned by the calling thread (SD-26, §6.2.3).
+ *
+ * Runs the coroutine inline until it either returns directly (zero mailbox overhead) or suspends
+ * on a non-blocking stage, in which case the owning thread parks on a single-slot [LockSupport]
+ * mailbox (timed when a deadline is in force) and runs each handed-off resumption itself.
+ *
+ * Never clears the owning thread's interrupt flag: on interrupt, cancels [call] only if neither
+ * [call] nor any ancestor bound call is already aborted, then yields in a loop awaiting the
+ * cancellation resumption so a virtual-thread carrier is never starved (SD-26).
+ */
+internal class SyncDriver(
+    private val call: Call,
+) : EngineDriver {
+    private val ownerThread: Thread = Thread.currentThread()
+
+    @Volatile
+    @JvmField
+    internal var pendingTask: Runnable? = null
+
+    @Volatile
+    private var completed: Boolean = false
+
+    private var resultValue: Response? = null
+    private var resultError: Throwable? = null
+
+    override val context: CoroutineContext
+        get() = this
+
+    override val isAsync: Boolean
+        get() = false
+
+    override fun dispatch(task: Runnable) {
+        if (Thread.currentThread() === ownerThread && !completed) {
+            task.run()
+            return
+        }
+        while (!PENDING_UPDATER.compareAndSet(this, null, task)) {
+            Thread.yield()
+        }
+        LockSupport.unpark(ownerThread)
+    }
+
+    override fun resumeWith(result: Result<Response>) {
+        result.fold(
+            onSuccess = { response -> resultValue = response },
+            onFailure = { error -> resultError = error },
+        )
+        completed = true
+        LockSupport.unpark(ownerThread)
+    }
+
+    /** Starts [Call.runCall] synchronously on this thread, parking only if it suspends. */
+    @Throws(IOException::class)
+    internal fun runCall(): Response {
+        val outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
+        return finishOrPark(outcome)
+    }
+
+    /** Drives downstream stages synchronously for a nested [Chain.proceed] call (SD-24). */
+    @Throws(IOException::class)
+    internal fun runNested(
+        stage: Stage.PositionStage,
+        nextStage: Int,
+        request: Request,
+        chainAttributes: ChainAttributes?,
+    ): Response {
+        val outcome =
+            suspend {
+                call.runPositionAfterInterceptors(stage, nextStage, request, chainAttributes)
+            }.startCoroutineUninterceptedOrReturn(this)
+        return finishOrPark(outcome)
+    }
+
+    @Throws(IOException::class)
+    private fun finishOrPark(outcome: Any?): Response {
+        if (outcome !== COROUTINE_SUSPENDED) {
+            return outcome as Response
+        }
+        parkLoop()
+        val error = resultError
+        if (error != null) {
+            throw error
+        }
+        return resultValue!!
+    }
+
+    private fun parkLoop() {
+        while (!completed) {
+            val task = PENDING_UPDATER.getAndSet(this, null)
+            if (task != null) {
+                task.run()
+            } else if (!completed) {
+                parkOrYieldOnce()
+            }
+        }
+    }
+
+    private fun parkOrYieldOnce() {
+        if (Thread.currentThread().isInterrupted) {
+            if (!call.isSelfOrAncestorAborted()) {
+                call.cancel(byDeadline = false)
+            }
+            // Yield rather than parking (park returns immediately when interrupted) so the
+            // aborting thread can finish handing off its resumption even on a 1-carrier VT pool.
+            Thread.yield()
+        } else if (call.hasAnyDeadlineInForce()) {
+            val remNanos = call.remainingNanosUnchecked()
+            if (remNanos <= 0L) {
+                handleDeadlineAtPark()
+                Thread.yield()
+            } else {
+                LockSupport.parkNanos(this, remNanos)
+            }
+        } else {
+            LockSupport.park(this)
+        }
+    }
+
+    private fun handleDeadlineAtPark() {
+        if (call.isCallDeadlineExceededNow()) {
+            call.cancel(byDeadline = true)
+        } else {
+            val leaf = call.activeLeaf as? AbortableLeaf
+            if (leaf != null) {
+                leaf.abort(byDeadline = false)
+            }
+        }
+    }
+
+    companion object {
+        private val PENDING_UPDATER: AtomicReferenceFieldUpdater<SyncDriver, Runnable?> =
+            AtomicReferenceFieldUpdater.newUpdater(SyncDriver::class.java, Runnable::class.java, "pendingTask")
+    }
+}

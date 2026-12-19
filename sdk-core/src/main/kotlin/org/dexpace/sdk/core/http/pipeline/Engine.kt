@@ -1,0 +1,424 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.http.pipeline
+
+import org.dexpace.sdk.core.client.BlockingRegions
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.instrumentation.Span
+import org.dexpace.sdk.core.internal.closeQuietly
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.CancellationException
+
+/**
+ * Single suspend call shell executed by both synchronous and asynchronous drivers (SD-24, §6.2.3).
+ *
+ * Designed as an extension on [Call] with zero extra parameters so drivers start it via a static
+ * function reference (`Call::runCall`) with zero capturing lambda allocation.
+ */
+@Throws(IOException::class)
+internal suspend fun Call.runCall(): Response {
+    val activePlan = plan!!
+    val request = initialRequest!!
+    val spanLifecycle = activePlan.callSpanLifecycle
+    val span: Span? = spanLifecycle?.start(this, request)
+    if (span != null) {
+        callSpan = span
+    }
+    val managesAttemptDeadline = !activePlan.hasRetrySlot
+    var delivered: Response? = null
+    var failure: Throwable? = null
+    try {
+        if (managesAttemptDeadline) {
+            startAttemptDeadline()
+        }
+        val raw = descend(0, request, null)
+        delivered = commitCallResponse(this, raw)
+        return delivered
+    } catch (t: Throwable) {
+        val mapped = normalizeCallFailure(this, t)
+        failure = mapped
+        throw mapped
+    } finally {
+        if (managesAttemptDeadline) {
+            stopAttemptDeadline()
+        }
+        if (delivered == null) {
+            tryMarkDone()
+        }
+        if (span != null) {
+            spanLifecycle.finish(span, delivered, failure)
+        }
+    }
+}
+
+/**
+ * Tail-call-optimized stage descent (SD-24, §6.2.3 rule 1).
+ *
+ * Runs request-only positions, inactive slots, and blocking transports inline without allocating a
+ * coroutine state machine. Every suspend call inside this function is a pure tail `return` outside
+ * any `try`/`catch`, so the Kotlin compiler emits zero continuation frames for `descend`.
+ */
+@Throws(IOException::class)
+internal suspend fun Call.descend(
+    startIndex: Int,
+    initialRequest: Request,
+    chainAttributes: ChainAttributes?,
+): Response {
+    val stages = plan!!.stages
+    var idx = startIndex
+    var req = initialRequest
+    while (true) {
+        when (val stage = stages[idx]) {
+            is Stage.PositionStage -> {
+                if (stage.hasInterceptors) {
+                    return executeInterceptors(this, stage, idx + 1, req, chainAttributes)
+                }
+                if (stage.hasAfter) {
+                    return runPositionWithAfter(stage, idx + 1, req, chainAttributes)
+                }
+                req = runRequestHooks(this, stage.onRequest, req)
+                idx += 1
+            }
+            is Stage.SlotDescriptor -> {
+                if (!stage.stage.isActiveFor(this, chainAttributes)) {
+                    idx += 1
+                } else {
+                    return stage.stage.execute(this, req, chainAttributes, idx + 1)
+                }
+            }
+            Stage.TransportStage -> {
+                return executeTransportStage(this, req)
+            }
+        }
+    }
+}
+
+/**
+ * Drives the hooks and downstream stages of a position after its interceptors (used by
+ * [SyncDriver.runNested] for [Chain.proceed]).
+ */
+@Throws(IOException::class)
+internal suspend fun Call.runPositionAfterInterceptors(
+    stage: Stage.PositionStage,
+    nextStage: Int,
+    request: Request,
+    chainAttributes: ChainAttributes?,
+): Response {
+    if (stage.hasAfter) {
+        return runPositionWithAfter(stage, nextStage, request, chainAttributes)
+    }
+    val updated = runRequestHooks(this, stage.onRequest, request)
+    return descend(nextStage, updated, chainAttributes)
+}
+
+/**
+ * Runs a position that has `onResponse` or `onFailure` hooks, taking one suspend frame (SD-24,
+ * PLUG-16, PIPE-52, SD-22, SD-23).
+ *
+ * Covers `IOException` raised by this position's own `onRequest` hooks, by anything downstream,
+ * and by this position's own `onResponse` hooks. Unchecked exceptions skip `onFailure` and close
+ * any response held by this position.
+ */
+@Throws(IOException::class)
+internal suspend fun Call.runPositionWithAfter(
+    stage: Stage.PositionStage,
+    nextStage: Int,
+    request: Request,
+    chainAttributes: ChainAttributes?,
+): Response {
+    var response: Response? = null
+    try {
+        val updated = runRequestHooks(this, stage.onRequest, request)
+        val downstream = descend(nextStage, updated, chainAttributes)
+        response = downstream
+        var current = downstream
+        val responseHooks = stage.onResponse
+        for (i in responseHooks.indices) {
+            val next = responseHooks[i].onResponse(current, this)
+            current = next
+            response = next
+        }
+        return current
+    } catch (io: IOException) {
+        closeIfHeld(response)
+        throw foldFailureHooks(this, stage.onFailure, io)
+    } catch (t: Throwable) {
+        closeIfHeld(response)
+        throw mapPositionFailure(this, stage.onFailure, t)
+    }
+}
+
+private fun mapPositionFailure(
+    call: Call,
+    hooks: Array<FailureHook>,
+    t: Throwable,
+): Throwable =
+    if (t is CancellationException && !call.isCancelled) {
+        foldFailureHooks(call, hooks, IOException("Foreign cancellation in handler", t))
+    } else {
+        t
+    }
+
+@Throws(IOException::class)
+private fun runRequestHooks(
+    call: Call,
+    hooks: Array<RequestHook>,
+    initial: Request,
+): Request {
+    var req = initial
+    for (i in hooks.indices) {
+        req = hooks[i].onRequest(req, call)
+    }
+    return req
+}
+
+@Throws(IOException::class)
+private fun foldFailureHooks(
+    call: Call,
+    hooks: Array<FailureHook>,
+    initialError: IOException,
+): IOException {
+    var current = initialError
+    for (i in hooks.indices) {
+        try {
+            current = hooks[i].onFailure(current, call)
+        } catch (replacement: IOException) {
+            if (replacement !== current) {
+                replacement.addSuppressed(current)
+            }
+            current = replacement
+        }
+    }
+    // Once a call is cancelled, FailureHooks still observe the failure but cannot replace the
+    // cancellation outcome (SD-22, PIPE-59).
+    if (call.isCancelled) {
+        return call.abortException(if (current is InterruptedIOException) null else current)
+    }
+    return current
+}
+
+@Throws(IOException::class)
+private fun executeInterceptors(
+    call: Call,
+    stage: Stage.PositionStage,
+    nextStage: Int,
+    request: Request,
+    chainAttributes: ChainAttributes?,
+): Response = invokeInterceptorAt(call, stage, nextStage, 0, request, chainAttributes)
+
+@Throws(IOException::class)
+private fun invokeInterceptorAt(
+    call: Call,
+    stage: Stage.PositionStage,
+    nextStage: Int,
+    interceptorIndex: Int,
+    request: Request,
+    chainAttributes: ChainAttributes?,
+): Response {
+    val interceptor = stage.interceptors[interceptorIndex]
+    val invocation = ChainInvocation(Thread.currentThread())
+    val chain =
+        Chain(call, invocation, chainAttributes) { nextReq, nextAttrs ->
+            if (interceptorIndex + 1 < stage.interceptors.size) {
+                invokeInterceptorAt(call, stage, nextStage, interceptorIndex + 1, nextReq, nextAttrs)
+            } else {
+                SyncDriver(call).runNested(stage, nextStage, nextReq, nextAttrs)
+            }
+        }
+    var returned: Response? = null
+    try {
+        returned =
+            BlockingRegions.run(call) {
+                interceptor.intercept(request, chain)
+            }
+        invocation.finishNormally()
+    } catch (t: Throwable) {
+        invocation.finishAbnormally()
+        throw t
+    }
+    if (call.isAborted()) {
+        closeQuietly(returned)
+        throw call.abortException()
+    }
+    return returned
+}
+
+/**
+ * Shared transport execution invoked by both [Engine.descend] and fast path 2 (SD-18, SD-29,
+ * SD-33).
+ */
+@Throws(IOException::class)
+internal fun executeTransportStage(
+    call: Call,
+    request: Request,
+): Response {
+    val transport = call.plan!!.transport
+    return executeBlockingTransport(transport, call, request)
+}
+
+@Throws(IOException::class)
+internal fun executeBlockingTransport(
+    transport: HttpTransport,
+    call: Call,
+    request: Request,
+): Response {
+    TransportFailures.checkBeforeSend(call)
+    call.totalAttempts += 1
+    val prevPhase = call.phase
+    call.phase = Call.PHASE_TRANSPORT
+    var response: Response? = null
+    try {
+        response =
+            BlockingRegions.run(call) {
+                runTransportExecute(transport, request, call)
+            }
+    } catch (io: IOException) {
+        closeIfHeld(response)
+        throw mapTransportIo(call, io)
+    } catch (t: Throwable) {
+        closeIfHeld(response)
+        throw t
+    } finally {
+        call.phase = prevPhase
+    }
+    return verifyUnabortedResponse(call, response)
+}
+
+@Throws(IOException::class)
+private fun runTransportExecute(
+    transport: HttpTransport,
+    request: Request,
+    call: Call,
+): Response =
+    try {
+        transport.execute(request, call)
+    } catch (io: IOException) {
+        throw TransportFailures.classify(io, call)
+    }
+
+private fun mapTransportIo(
+    call: Call,
+    io: IOException,
+): IOException =
+    if (call.isCancelled) {
+        call.abortException(if (io is InterruptedIOException) null else io)
+    } else {
+        io
+    }
+
+@Throws(IOException::class)
+private fun verifyUnabortedResponse(
+    call: Call,
+    response: Response,
+): Response {
+    if (call.isAborted()) {
+        closeQuietly(response)
+        throw call.abortException()
+    }
+    return response
+}
+
+/**
+ * Fast path 1: empty pipeline with no timeout, no handlers, no slots, no call span, and no event
+ * sink (SD-18, SD-33). Zero allocations beyond the transport itself.
+ */
+@Throws(IOException::class)
+internal fun sendFastPath1(
+    transport: HttpTransport,
+    request: Request,
+): Response {
+    val response = transport.execute(request, Call.NONE)
+    if (Thread.currentThread().isInterrupted) {
+        closeQuietly(response)
+        throw InterruptedIOException("Call interrupted")
+    }
+    return response
+}
+
+/**
+ * Fast path 2: no handlers, slots, or call span, with a timeout or event sink (SD-18).
+ * Reuses the exact same [executeBlockingTransport], [commitCallResponse], and [normalizeCallFailure]
+ * helpers as [runCall] so fast path 2 and the engine cannot diverge.
+ */
+@Throws(IOException::class)
+internal fun sendFastPath2(
+    plan: CallPlan,
+    request: Request,
+    options: RequestOptions,
+    parent: Call?,
+): Response {
+    val call =
+        Call(
+            id = Call.nextId(),
+            options = options,
+            clock = plan.clock,
+            trustRoot = request.url,
+            parent = parent,
+            plan = plan,
+        )
+    var delivered: Response? = null
+    try {
+        call.startAttemptDeadline()
+        val raw = executeBlockingTransport(plan.transport, call, request)
+        delivered = commitCallResponse(call, raw)
+        return delivered
+    } catch (t: Throwable) {
+        throw normalizeCallFailure(call, t)
+    } finally {
+        call.stopAttemptDeadline()
+        if (delivered == null) {
+            call.tryMarkDone()
+        }
+    }
+}
+
+/**
+ * Atomically marks [call] done before delivering [response] to the caller (SD-27).
+ * If cancellation or the call deadline beat delivery, closes [response] and throws the abort error.
+ */
+@Throws(IOException::class)
+internal fun commitCallResponse(
+    call: Call,
+    response: Response,
+): Response {
+    if (!call.tryMarkDone()) {
+        closeQuietly(response)
+        throw call.abortException()
+    }
+    return response
+}
+
+internal fun normalizeCallFailure(
+    call: Call,
+    error: Throwable,
+): Throwable =
+    when {
+        error is CancellationException && !call.isCancelled ->
+            IOException("Foreign cancellation during call", error)
+        call.isCancelled && error is IOException ->
+            if (error is InterruptedIOException) error else call.abortException(error)
+        call.isCallDeadlineFlagSet() && !call.isCancelled && error is IOException ->
+            if (error is org.dexpace.sdk.core.http.response.exception.DeadlineExceededException) {
+                error
+            } else {
+                call.abortException(error)
+            }
+        else -> error
+    }
+
+private fun closeIfHeld(response: Response?) {
+    if (response != null) {
+        closeQuietly(response)
+    }
+}

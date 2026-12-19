@@ -35,6 +35,10 @@ class FakeHttpTransport
     ) : HttpTransport {
         private val lock = ReentrantLock()
         private val queue: ArrayDeque<(Request, Call) -> CompletionStage<Response>> = ArrayDeque()
+
+        @Volatile
+        private var defaultHandler: ((Request, Call) -> CompletionStage<Response>)? = null
+
         private val recorder = RequestRecorder()
         private val recordedCalls = CopyOnWriteArrayList<Call>()
         private val closes = AtomicInteger(0)
@@ -51,9 +55,25 @@ class FakeHttpTransport
         val callCount: Int
             get() = recorder.callCount
 
+        /** Alias for [callCount]. */
+        val requestCount: Int
+            get() = recorder.callCount
+
         /** Number of times [close] has been invoked. */
         val closeCount: Int
             get() = closes.get()
+
+        /** Sets a fallback synchronous handler used whenever the script queue is empty. */
+        fun respond(handler: (Request, Call) -> Response): FakeHttpTransport =
+            apply {
+                defaultHandler = { req, call ->
+                    try {
+                        CompletableFuture.completedFuture(handler(req, call))
+                    } catch (t: Throwable) {
+                        CompletableFuture<Response>().apply { completeExceptionally(t) }
+                    }
+                }
+            }
 
         /** Enqueues a canned [MockResponse]. */
         fun enqueue(response: MockResponse): FakeHttpTransport =
@@ -130,6 +150,7 @@ class FakeHttpTransport
             recordedCalls.add(call)
             return lock.withLock {
                 queue.removeFirstOrNull()
+                    ?: defaultHandler
                     ?: throw IllegalStateException(
                         "FakeHttpTransport: no response enqueued for request to ${request.url}",
                     )

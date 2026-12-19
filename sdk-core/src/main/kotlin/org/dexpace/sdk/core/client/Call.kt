@@ -8,10 +8,13 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.pipeline.CallPlan
+import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.instrumentation.Span
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
@@ -40,6 +43,7 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
  * Safe to share across threads participating in the same call. Flags, blocking regions, and abort
  * hooks coordinate through atomic compare-and-set operations without monitors.
  */
+@Suppress("LongParameterList")
 public class Call internal constructor(
     /** Process-unique call identifier (`0` for [NONE]). */
     public val id: Long,
@@ -49,6 +53,8 @@ public class Call internal constructor(
     internal val trustRoot: URL? = null,
     internal val parent: Call? = null,
     internal val isSideCall: Boolean = false,
+    internal val plan: CallPlan? = null,
+    internal val initialRequest: Request? = null,
 ) {
     /** Current redirect hop count (starts at `0` and increments on each followed redirect). */
     @Volatile
@@ -59,6 +65,13 @@ public class Call internal constructor(
     @Volatile
     public var attempt: Int = 1
         internal set
+
+    /** Total transport attempts dispatched across all hops of this call (for events). */
+    internal var totalAttempts: Int = 0
+
+    /** Call-level tracing span set by the Logging plugin when a tracer is configured (SD-62). */
+    @Volatile
+    internal var callSpan: Span? = null
 
     /** True when the current transport send is an auth challenge replay inside the active attempt. */
     @Volatile

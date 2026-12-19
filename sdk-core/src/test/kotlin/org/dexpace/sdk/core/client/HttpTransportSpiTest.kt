@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -17,6 +18,7 @@ import org.dexpace.sdk.core.testing.FixedClock
 import java.net.URL
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -57,5 +59,23 @@ class HttpTransportSpiTest {
 
         wrapper.execute(req, liveCall)
         assertSame(liveCall, innerCall)
+    }
+
+    @Test
+    fun `HttpPipeline asTransport answers canSend identically to its underlying transport`() {
+        val selective =
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response = Response.builder().request(request).status(Status.OK).protocol(Protocol.HTTP_1_1).build()
+
+                override fun canSend(url: URL): Boolean = url.protocol == "https" && url.host == "allowed.example"
+            }
+        val asTransport = HttpPipeline.builder(selective).build().asTransport()
+
+        assertTrue(asTransport.canSend(URL("https://allowed.example/ok")))
+        assertFalse(asTransport.canSend(URL("http://allowed.example/plain")))
+        assertFalse(asTransport.canSend(URL("https://other.example/no")))
     }
 }

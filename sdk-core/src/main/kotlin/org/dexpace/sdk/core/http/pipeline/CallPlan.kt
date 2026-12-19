@@ -1,0 +1,74 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.http.pipeline
+
+import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.request.RequestOptions
+import java.util.concurrent.Executor
+import java.util.concurrent.ScheduledExecutorService
+
+/**
+ * Immutable compiled representation of an [HttpPipeline] built once in [HttpPipeline.Builder.build]
+ * (SD-24, PLUG-10).
+ *
+ * Shared safely across all concurrent calls and derived pipelines without mutable runtime state.
+ */
+@Suppress("LongParameterList")
+internal class CallPlan(
+    val transport: HttpTransport,
+    val executor: Executor?,
+    val scheduler: ScheduledExecutorService?,
+    val clock: Clock,
+    val mergedDefaults: RequestOptions,
+    val stages: Array<Stage>,
+    val hasRetrySlot: Boolean,
+    val hasCallSpan: Boolean,
+    val callSpanLifecycle: CallSpanLifecycle?,
+    val canUseFastPath: Boolean,
+    val describeText: String,
+    val snapshot: BuilderSnapshot,
+)
+
+/**
+ * Immutable snapshot of builder entries and settings captured at `build()` so
+ * [HttpPipeline.newBuilder] reconstructs an independent derived builder (PIPE-49).
+ */
+@Suppress("LongParameterList")
+internal class BuilderSnapshot(
+    val transport: HttpTransport,
+    val entries: List<HandlerEntry>,
+    val defaults: RequestOptions,
+    val executor: Executor?,
+    val scheduler: ScheduledExecutorService?,
+    val clock: Clock,
+    val redirectSlot: SlotStage?,
+    val retrySlot: SlotStage?,
+    val authSlot: SlotStage?,
+    val loggingSlot: SlotStage?,
+    val callSpanLifecycle: CallSpanLifecycle?,
+)
+
+/** Handler registration entry recorded on [HttpPipeline.Builder]. */
+internal class HandlerEntry(
+    val position: Position,
+    val kind: HandlerKind,
+    val order: Order,
+    val handler: Any,
+    val pluginId: String?,
+    val label: String,
+)
+
+internal enum class HandlerKind(
+    val displayName: String,
+) {
+    INTERCEPT("intercept"),
+    ON_REQUEST("onRequest"),
+    ON_RESPONSE("onResponse"),
+    ON_FAILURE("onFailure"),
+}

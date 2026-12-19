@@ -7,7 +7,14 @@
 
 package org.dexpace.sdk.core.http.request
 
+import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.config.Configuration
+import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.testing.FixedClock
+import java.net.URL
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -141,5 +148,41 @@ class RequestOptionsConfigurationTest {
                 "bad maxRetries '$raw' should keep preset",
             )
         }
+    }
+
+    @Test
+    fun `pipeline holding resolved defaults applies per-call timeout override to call remaining`() {
+        val cfg = hermeticConfig(env = mapOf("SDK_TIMEOUT" to "10s", "SDK_MAX_RETRIES" to "5"))
+        val defaults =
+            RequestOptions.builder()
+                .timeoutFrom(cfg, "SDK_TIMEOUT")
+                .maxRetriesFrom(cfg, "SDK_MAX_RETRIES")
+                .build()
+        val clock = FixedClock()
+        var observedRemaining: Duration? = null
+        var observedMaxRetries: Int? = null
+        val transport =
+            HttpTransport { req, call ->
+                observedRemaining = call.remaining()
+                observedMaxRetries = call.options.maxRetries
+                Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).build()
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .defaults(defaults)
+                .build()
+        val req = Request.builder().method(Method.GET).url(URL("https://api.example/cfg")).build()
+
+        // Default call uses configured 10s timeout
+        pipeline.send(req).close()
+        assertEquals(Duration.ofSeconds(10), observedRemaining)
+        assertEquals(5, observedMaxRetries)
+
+        // Per-call timeout overrides 10s while preserving default maxRetries=5
+        val perCall = RequestOptions.builder().timeout(Duration.ofSeconds(3)).build()
+        pipeline.send(req, perCall).close()
+        assertEquals(Duration.ofSeconds(3), observedRemaining)
+        assertEquals(5, observedMaxRetries)
     }
 }
