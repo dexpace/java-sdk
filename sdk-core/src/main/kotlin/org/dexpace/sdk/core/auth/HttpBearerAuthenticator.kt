@@ -99,6 +99,9 @@ public class HttpBearerAuthenticator
 
         internal fun activeWaiterCount(scopes: List<String>): Int = cache.activeWaiterCount(scopes)
 
+        @JvmSynthetic
+        internal fun hasInFlight(scopes: List<String>): Boolean = cache.hasInFlight(scopes)
+
         private fun offersBearerChallenge(response: Response): Boolean {
             val values = response.headers.values(HttpHeaderName.WWW_AUTHENTICATE)
             for (value in values) {

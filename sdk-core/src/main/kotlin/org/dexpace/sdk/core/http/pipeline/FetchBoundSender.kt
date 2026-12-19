@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.client.lockYielding
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -19,7 +20,6 @@ import java.net.URL
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 
 /**
  * Side-pipeline [Sender] bound to a single bearer token fetch (SD-52, SD-57, AUTH-42, CALL-15).
@@ -39,6 +39,7 @@ internal class FetchBoundSender private constructor(
     private val trustRoot: URL?,
     private val ancestorExtraOrigins: Array<Origin>?,
     private val boundCall: Call?,
+    private val starterExecutor: Executor?,
 ) : Sender {
     private val lock = ReentrantLock()
     private var cancelled: Boolean = false
@@ -85,13 +86,14 @@ internal class FetchBoundSender private constructor(
         return future
     }
 
-    override fun executor(): Executor? = boundCall?.callExecutor ?: mainPlan?.executor
+    override fun executor(): Executor? = boundCall?.callExecutor ?: starterExecutor
 
     /** Cancels all in-flight side calls and refuses any new sends on this sender. */
     internal fun cancelAll() {
         val callsToCancel: List<Call>
         val futuresToCancel: List<CompletableFuture<Response>>
-        lock.withLock {
+        lock.lockYielding()
+        try {
             if (cancelled) {
                 return
             }
@@ -100,6 +102,8 @@ internal class FetchBoundSender private constructor(
             futuresToCancel = ArrayList(activeFutures)
             activeCalls.clear()
             activeFutures.clear()
+        } finally {
+            lock.unlock()
         }
         for (active in callsToCancel) {
             active.cancel(byDeadline = false)
@@ -142,40 +146,50 @@ internal class FetchBoundSender private constructor(
             plan = effectivePlan,
             initialRequest = request,
             context = context,
-            callExecutor = callExecutor ?: boundCall?.callExecutor ?: effectivePlan.executor,
+            callExecutor = callExecutor ?: boundCall?.callExecutor ?: starterExecutor,
             hasCapturedContext = captured != null,
         )
     }
 
     @Throws(IOException::class)
     private fun registerCallOrThrow(call: Call) {
-        lock.withLock {
+        lock.lockYielding()
+        try {
             if (cancelled) {
                 throw InterruptedIOException("Token fetch cancelled")
             }
             activeCalls.add(call)
+        } finally {
+            lock.unlock()
         }
     }
 
-    private fun registerCallIfActive(call: Call): Boolean =
-        lock.withLock {
+    private fun registerCallIfActive(call: Call): Boolean {
+        lock.lockYielding()
+        return try {
             if (cancelled) {
                 false
             } else {
                 activeCalls.add(call)
                 true
             }
+        } finally {
+            lock.unlock()
         }
+    }
 
     private fun registerFutureOrCancel(future: CompletableFuture<Response>) {
+        lock.lockYielding()
         val cancelNow =
-            lock.withLock {
+            try {
                 if (cancelled) {
                     true
                 } else {
                     activeFutures.add(future)
                     false
                 }
+            } finally {
+                lock.unlock()
             }
         if (cancelNow) {
             future.cancel(true)
@@ -183,14 +197,20 @@ internal class FetchBoundSender private constructor(
     }
 
     private fun unregisterCall(call: Call) {
-        lock.withLock {
+        lock.lockYielding()
+        try {
             activeCalls.remove(call)
+        } finally {
+            lock.unlock()
         }
     }
 
     private fun unregisterFuture(future: CompletableFuture<Response>) {
-        lock.withLock {
+        lock.lockYielding()
+        try {
             activeFutures.remove(future)
+        } finally {
+            lock.unlock()
         }
     }
 
@@ -204,6 +224,7 @@ internal class FetchBoundSender private constructor(
                 trustRoot = starterCall.trustRoot,
                 ancestorExtraOrigins = SidePipeline.collectAncestorExtraOrigins(starterCall),
                 boundCall = boundCall,
+                starterExecutor = starterCall.callExecutor ?: starterCall.plan?.executor,
             )
     }
 }

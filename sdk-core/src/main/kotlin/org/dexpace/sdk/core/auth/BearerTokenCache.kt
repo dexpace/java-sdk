@@ -35,7 +35,6 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 
 /**
  * Single-flight, bounded approximate-LRU bearer token cache backing [HttpBearerAuthenticator]
@@ -45,8 +44,9 @@ import kotlin.concurrent.withLock
  * - Hot-path reads of valid tokens take ZERO locks (`ConcurrentHashMap.get` + volatile fields).
  * - [cacheLock] guards map inserts, drain-to-cap LRU eviction, and `entry.inFlight` swaps.
  * - `InFlightFetch.lock` guards per-fetch state, runner thread, and waiter counts.
- * - [cacheLock] may call `InFlightFetch.tryAddWaiter()` (acquiring `fetch.lock`), NEVER the
- *   reverse; neither lock is ever held across user code, network I/O, or future completion.
+ * - [cacheLock] may call `InFlightFetch.tryAddWaiter()`, `markDoneLocked()`, and
+ *   `markSubmissionFailedLocked()` (acquiring `fetch.lock`), NEVER the reverse; neither lock is
+ *   ever held across user code, network I/O, or future completion.
  */
 internal class BearerTokenCache(
     private val scheme: String,
@@ -109,7 +109,7 @@ internal class BearerTokenCache(
         rejectedHeader: String,
     ) {
         val key = TokenRequest.of(scopes)
-        cacheLock.withLock {
+        cacheLock.withLockYielding {
             val entry = entries[key] ?: return
             val current = entry.token ?: return
             if (bearerHeaderValue(current.token) == rejectedHeader) {
@@ -124,6 +124,10 @@ internal class BearerTokenCache(
     /** Internal active waiter count accessor for deterministic cancellation tests (CALL-15). */
     internal fun activeWaiterCount(scopes: List<String>): Int =
         entries[TokenRequest.of(scopes)]?.inFlight?.waiterCount() ?: 0
+
+    /** Internal in-flight indicator for deterministic refresh-failure tests (AUTH-44). */
+    @JvmSynthetic
+    internal fun hasInFlight(scopes: List<String>): Boolean = entries[TokenRequest.of(scopes)]?.inFlight != null
 
     private fun readEntryLockFree(key: TokenRequest): CacheEntry? {
         val entry = entries[key] ?: return null
@@ -194,7 +198,7 @@ internal class BearerTokenCache(
             return
         }
         val fetchToSubmit =
-            cacheLock.withLock {
+            cacheLock.withLockYielding {
                 val pausedUntil = entry.aheadRefreshPausedUntil
                 if ((pausedUntil != null && now.isBefore(pausedUntil)) || entry.inFlight != null) {
                     null
@@ -225,7 +229,7 @@ internal class BearerTokenCache(
         now: Instant,
     ): BearerToken? {
         val fetch =
-            cacheLock.withLock {
+            cacheLock.withLockYielding {
                 val pausedUntil = entry.aheadRefreshPausedUntil
                 if ((pausedUntil != null && now.isBefore(pausedUntil)) || entry.inFlight != null) {
                     null
@@ -294,15 +298,15 @@ internal class BearerTokenCache(
     ): AcquiredFetch {
         var fetchToSubmit: InFlightFetch? = null
         val result =
-            cacheLock.withLock {
+            cacheLock.withLockYielding {
                 val entry = getOrInsertBoundedLocked(key)
                 val cached = entry.token
                 if (cached != null && !cached.isExpiredAt(now)) {
-                    return@withLock AcquiredFetch(cachedToken = cached, fetch = null)
+                    return@withLockYielding AcquiredFetch(cachedToken = cached, fetch = null)
                 }
                 val existing = entry.inFlight
                 if (existing != null && existing.tryAddWaiter()) {
-                    return@withLock AcquiredFetch(cachedToken = null, fetch = existing)
+                    return@withLockYielding AcquiredFetch(cachedToken = null, fetch = existing)
                 }
                 val created =
                     InFlightFetch(
@@ -379,24 +383,33 @@ internal class BearerTokenCache(
         fetch: InFlightFetch,
         token: BearerToken,
         eventCall: Call,
-    ) {
-        cacheLock.withLock {
-            val entry = fetch.entry
-            entry.token = token
-            entry.lastUsed = useCounter.incrementAndGet()
-            entry.aheadRefreshPausedUntil = null
-            entry.aheadRefreshFailureLogged = false
-            if (entry.inFlight === fetch) {
-                entry.inFlight = null
+    ): Boolean {
+        val won =
+            cacheLock.withLockYielding {
+                if (!fetch.markDoneLocked()) {
+                    false
+                } else {
+                    val entry = fetch.entry
+                    entry.token = token
+                    entry.lastUsed = useCounter.incrementAndGet()
+                    entry.aheadRefreshPausedUntil = null
+                    entry.aheadRefreshFailureLogged = false
+                    if (entry.inFlight === fetch) {
+                        entry.inFlight = null
+                    }
+                    true
+                }
+            }
+        if (won) {
+            eventCall.emitIfObserved(CoreEvents.CREDENTIAL_REFRESHED) {
+                CredentialRefreshed(
+                    callId = eventCall.id,
+                    scheme = scheme,
+                    isAheadOfExpiry = fetch.isAheadOfExpiry,
+                )
             }
         }
-        eventCall.emitIfObserved(CoreEvents.CREDENTIAL_REFRESHED) {
-            CredentialRefreshed(
-                callId = eventCall.id,
-                scheme = scheme,
-                isAheadOfExpiry = fetch.isAheadOfExpiry,
-            )
-        }
+        return won
     }
 
     internal fun onFetchFailure(
@@ -404,28 +417,69 @@ internal class BearerTokenCache(
         error: Throwable,
         retryableByOtherWaiters: Boolean,
         now: Instant,
-    ) {
+    ): Boolean {
         var shouldLogAheadFailure = false
-        cacheLock.withLock {
-            val entry = fetch.entry
-            if (entry.inFlight === fetch) {
-                entry.inFlight = null
-            }
-            if (fetch.isAheadOfExpiry && !retryableByOtherWaiters) {
-                entry.aheadRefreshPausedUntil = now.plus(aheadPauseDuration)
-                if (!entry.aheadRefreshFailureLogged) {
-                    entry.aheadRefreshFailureLogged = true
-                    shouldLogAheadFailure = true
+        val won =
+            cacheLock.withLockYielding {
+                if (!fetch.markDoneLocked()) {
+                    false
+                } else {
+                    recordFailureLocked(fetch, retryableByOtherWaiters, now) {
+                        shouldLogAheadFailure = true
+                    }
+                    true
                 }
             }
-        }
-        if (shouldLogAheadFailure && MdcPropagator.isSlf4jAvailable) {
+        if (won && shouldLogAheadFailure && MdcPropagator.isSlf4jAvailable) {
             BearerCacheLogger.logAheadRefreshFailure(scheme, error)
+        }
+        return won
+    }
+
+    internal fun onFetchSubmissionFailure(
+        fetch: InFlightFetch,
+        error: Throwable,
+        now: Instant,
+    ): Boolean {
+        var shouldLogAheadFailure = false
+        val won =
+            cacheLock.withLockYielding {
+                if (!fetch.markSubmissionFailedLocked()) {
+                    false
+                } else {
+                    recordFailureLocked(fetch, retryableByOtherWaiters = false, now = now) {
+                        shouldLogAheadFailure = true
+                    }
+                    true
+                }
+            }
+        if (won && shouldLogAheadFailure && MdcPropagator.isSlf4jAvailable) {
+            BearerCacheLogger.logAheadRefreshFailure(scheme, error)
+        }
+        return won
+    }
+
+    private inline fun recordFailureLocked(
+        fetch: InFlightFetch,
+        retryableByOtherWaiters: Boolean,
+        now: Instant,
+        onFirstAheadFailure: () -> Unit,
+    ) {
+        val entry = fetch.entry
+        if (entry.inFlight === fetch) {
+            entry.inFlight = null
+        }
+        if (fetch.isAheadOfExpiry && !retryableByOtherWaiters) {
+            entry.aheadRefreshPausedUntil = now.plus(aheadPauseDuration)
+            if (!entry.aheadRefreshFailureLogged) {
+                entry.aheadRefreshFailureLogged = true
+                onFirstAheadFailure()
+            }
         }
     }
 
     internal fun clearInFlightIfSame(fetch: InFlightFetch) {
-        cacheLock.withLock {
+        cacheLock.withLockYielding {
             if (fetch.entry.inFlight === fetch) {
                 fetch.entry.inFlight = null
             }
@@ -553,18 +607,28 @@ internal class BearerTokenCache(
             }
         }
 
-        internal fun failSubmission(error: Throwable) {
-            val shouldFinish =
-                lock.withLockYielding {
-                    if (state == STATE_NEW) {
-                        state = STATE_DONE
-                        true
-                    } else {
-                        false
-                    }
+        internal fun markDoneLocked(): Boolean =
+            lock.withLockYielding {
+                if (state == STATE_CANCELLED || state == STATE_DONE) {
+                    false
+                } else {
+                    state = STATE_DONE
+                    true
                 }
-            if (shouldFinish) {
-                cache.onFetchFailure(this, error, retryableByOtherWaiters = false, now = starterCall.clock.now())
+            }
+
+        internal fun markSubmissionFailedLocked(): Boolean =
+            lock.withLockYielding {
+                if (state == STATE_NEW) {
+                    state = STATE_DONE
+                    true
+                } else {
+                    false
+                }
+            }
+
+        internal fun failSubmission(error: Throwable) {
+            if (cache.onFetchSubmissionFailure(this, error, starterCall.clock.now())) {
                 sharedOutcome.complete(FetchOutcome.Failure(error, retryableByOtherWaiters = false))
             }
         }
@@ -656,42 +720,20 @@ internal class BearerTokenCache(
                 finishWithError(IllegalStateException("TokenCredential returned an already-expired token"), runnerCall)
                 return
             }
-            val won =
-                lock.withLockYielding {
-                    if (state == STATE_CANCELLED || state == STATE_DONE) {
-                        false
-                    } else {
-                        state = STATE_DONE
-                        true
-                    }
-                }
-            if (!won) {
-                return
+            if (cache.onFetchSuccess(this, token, effectiveCall)) {
+                sharedOutcome.complete(FetchOutcome.Success(token))
             }
-            cache.onFetchSuccess(this, token, effectiveCall)
-            sharedOutcome.complete(FetchOutcome.Success(token))
         }
 
         private fun finishWithError(
             error: Throwable,
             runnerCall: Call?,
         ) {
-            val won =
-                lock.withLockYielding {
-                    if (state == STATE_CANCELLED || state == STATE_DONE) {
-                        false
-                    } else {
-                        state = STATE_DONE
-                        true
-                    }
-                }
-            if (!won) {
-                return
-            }
             val retryable = runnerCall != null && isCallerBoundFailure(error, runnerCall)
             val effectiveCall = runnerCall ?: starterCall
-            cache.onFetchFailure(this, error, retryable, effectiveCall.clock.now())
-            sharedOutcome.complete(FetchOutcome.Failure(error, retryable))
+            if (cache.onFetchFailure(this, error, retryable, effectiveCall.clock.now())) {
+                sharedOutcome.complete(FetchOutcome.Failure(error, retryable))
+            }
         }
 
         @Suppress("UNCHECKED_CAST", "RedundantNullableReturnType")
@@ -795,12 +837,12 @@ internal class BearerTokenCache(
                     return stampBearer(request, fetch.cachedToken)
                 }
                 val active = checkNotNull(fetch.fetch)
-                active.tryClaimAndRunInline(waiterCall)
+                val claimedInline = active.tryClaimAndRunInline(waiterCall)
                 val outcome = awaitOutcome(active)
                 when (outcome) {
                     is FetchOutcome.Success -> return stampBearer(request, outcome.token)
                     is FetchOutcome.Failure -> {
-                        if (outcome.retryableByOtherWaiters && canSyncWaiterRetry(waiterCall)) {
+                        if (!claimedInline && outcome.retryableByOtherWaiters && canSyncWaiterRetry(waiterCall)) {
                             continue
                         }
                         throw outcome.error
@@ -809,13 +851,22 @@ internal class BearerTokenCache(
             }
         }
 
+        @Throws(IOException::class)
         private fun nextSyncFetch(): AcquiredFetch {
-            val existing = stateLock.withLockYielding { currentFetch }
+            val existing =
+                stateLock.withLockYielding {
+                    checkSyncClaimedLocked()
+                    currentFetch
+                }
             if (existing != null) {
                 return AcquiredFetch(cachedToken = null, fetch = existing)
             }
             val acquired = cache.acquireOrJoinFetch(key, waiterCall, waiterCall.clock.now())
-            val next = acquired.fetch ?: return acquired
+            val next = acquired.fetch
+            if (next == null) {
+                stateLock.withLockYielding { checkSyncClaimedLocked() }
+                return acquired
+            }
             val installed =
                 stateLock.withLockYielding {
                     if (mode == MODE_SYNC_CLAIMED) {
@@ -830,6 +881,13 @@ internal class BearerTokenCache(
                 throw InterruptedIOException("Token wait cancelled")
             }
             return acquired
+        }
+
+        @Throws(IOException::class)
+        private fun checkSyncClaimedLocked() {
+            if (mode != MODE_SYNC_CLAIMED) {
+                throw InterruptedIOException("Token wait cancelled")
+            }
         }
 
         @Throws(IOException::class)
@@ -908,6 +966,9 @@ internal class BearerTokenCache(
         }
 
         private fun retryAsyncWaiter() {
+            if (stateLock.withLockYielding { mode != MODE_ASYNC }) {
+                return
+            }
             val acquired = cache.acquireOrJoinFetch(key, waiterCall, waiterCall.clock.now())
             if (acquired.cachedToken != null) {
                 completeAsync(stampBearer(request, acquired.cachedToken))
@@ -1049,11 +1110,23 @@ internal class BearerTokenCache(
         internal fun isCallerBoundFailure(
             error: Throwable,
             runnerCall: Call,
-        ): Boolean =
-            error is DeadlineExceededException ||
-                isCancellationIo(error) ||
-                (error is NetworkException && runnerCall.isAttemptDeadlineExceededNow()) ||
-                (runnerCall !== Call.NONE && runnerCall.isSelfOrAncestorAborted())
+        ): Boolean {
+            if (runnerCall === Call.NONE) {
+                return isCancellationIo(error) && Thread.currentThread().isInterrupted
+            }
+            if (runnerCall.isSelfOrAncestorAborted()) {
+                return true
+            }
+            return when {
+                error is DeadlineExceededException ->
+                    runnerCall.isCallDeadlineFlagSet() || runnerCall.isCallDeadlineExceededNow()
+                isCancellationIo(error) ->
+                    runnerCall.isCancelled || Thread.currentThread().isInterrupted
+                error is NetworkException ->
+                    runnerCall.isAttemptDeadlineExceededNow()
+                else -> false
+            }
+        }
 
         internal fun canAsyncWaiterRetry(call: Call): Boolean {
             if (call === Call.NONE) {
