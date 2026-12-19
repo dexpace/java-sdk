@@ -286,6 +286,7 @@ public final class org/dexpace/sdk/core/client/Call {
 	public final fun onAbort (Ljava/lang/Runnable;)V
 	public final fun remaining ()Ljava/time/Duration;
 	public final fun sleep (Ljava/time/Duration;)V
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class org/dexpace/sdk/core/client/Call$Companion {
@@ -850,6 +851,7 @@ public final class org/dexpace/sdk/core/http/pipeline/HttpPipeline : org/dexpace
 	public final fun newBuilder ()Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public fun send (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lorg/dexpace/sdk/core/http/response/Response;
 	public fun sendAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder : org/dexpace/sdk/core/Builder {
@@ -875,6 +877,10 @@ public final class org/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder : org
 	public final fun propagate (Lorg/dexpace/sdk/core/instrumentation/ContextPropagator;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun remove (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 	public final fun scheduler (Ljava/util/concurrent/ScheduledExecutorService;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
+	public final fun secretHeader (Lorg/dexpace/sdk/core/http/common/HttpHeaderName;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
+	public final fun secretQueryParameter (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
+	public fun toString ()Ljava/lang/String;
+	public final fun trustOrigin (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/HttpPipeline$Companion {

@@ -811,6 +811,8 @@ public class Call internal constructor(
         }
     }
 
+    override fun toString(): String = "Call(id=$id, hop=$hop, attempt=$attempt, cancelled=$isCancelled)"
+
     public companion object {
         internal const val FLAG_CANCELLED: Int = 1
         internal const val FLAG_CALL_DEADLINE: Int = 2

@@ -86,7 +86,7 @@ public class HttpPipeline private constructor(
                 id = Call.nextId(),
                 options = merged,
                 clock = plan.clock,
-                trustRoot = request.url,
+                trustRoot = merged.trustAnchor ?: request.url,
                 parent = null,
                 plan = plan,
                 initialRequest = request,
@@ -111,10 +111,11 @@ public class HttpPipeline private constructor(
 
     /**
      * Exposes this pipeline as an [HttpTransport] for nesting inside another pipeline (SD-15,
-     * PIPE-44, TRANSPORT-38).
+     * SD-45, PIPE-44, TRANSPORT-38).
      *
-     * Calls made through the returned transport inherit the outer [Call]'s deadlines and report
-     * [HttpTransport.canSend] identically to this pipeline's underlying transport.
+     * Calls made through the returned transport inherit the outer [Call]'s deadlines and trusted
+     * origins (never trusting the received request's own origin when invoked under a parent call)
+     * and report [HttpTransport.canSend] identically to this pipeline's underlying transport.
      */
     public fun asTransport(): HttpTransport =
         object : HttpTransport {
@@ -134,9 +135,11 @@ public class HttpPipeline private constructor(
     /**
      * Returns a deterministic multi-line description of this pipeline's transport, executors,
      * installed plugins, resolved handler orders, interceptors, slots, unmatched constraints,
-     * trust policy, secret registry names, and side pipeline (SD-39).
+     * trusted origins, registered secret names, and side pipeline (SD-39, TRUST-2).
      */
     public fun describe(): String = plan.describeText
+
+    override fun toString(): String = "HttpPipeline(transport=${plan.transport.javaClass.simpleName})"
 
     @Throws(IOException::class)
     internal fun sendInternal(
@@ -145,24 +148,36 @@ public class HttpPipeline private constructor(
         parent: Call?,
     ): Response {
         val merged = plan.mergedDefaults.merge(options)
-        if (plan.canUseFastPath && parent == null) {
+        if (canTakeFastPath(request, merged, parent)) {
             if (plan.eventSinks.isEmpty() && merged.timeout == null && merged.attemptTimeout == null) {
                 return sendFastPath1(plan.transport, request)
             }
             return sendFastPath2(plan, request, merged, parent = null)
         }
+        val trustRoot = parent?.trustRoot ?: merged.trustAnchor ?: request.url
         val call =
             Call(
                 id = Call.nextId(),
                 options = merged,
                 clock = plan.clock,
-                trustRoot = parent?.trustRoot ?: request.url,
+                trustRoot = trustRoot,
                 parent = parent,
                 plan = plan,
                 initialRequest = request,
                 context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.EMPTY,
             )
         return SyncDriver(call).runCall()
+    }
+
+    private fun canTakeFastPath(
+        request: Request,
+        merged: RequestOptions,
+        parent: Call?,
+    ): Boolean {
+        if (!plan.canUseFastPath || parent != null) {
+            return false
+        }
+        return merged.trustAnchor == null && Origin.hasValidOrigin(request.url)
     }
 
     /**
@@ -180,6 +195,9 @@ public class HttpPipeline private constructor(
         private val entries = ArrayList<BuilderEntry>()
         private val propagators = ArrayList<ContextPropagator>()
         private val eventSinks = ArrayList<EventSink>()
+        private val trustedOrigins = LinkedHashSet<Origin>()
+        private val secretHeaders = LinkedHashSet<HttpHeaderName>()
+        private val secretQueryParameters = LinkedHashSet<String>()
         private var defaults: RequestOptions = RequestOptions.EMPTY
         private var executor: Executor? = null
         private var scheduler: ScheduledExecutorService? = null
@@ -199,6 +217,9 @@ public class HttpPipeline private constructor(
             entries.addAll(snapshot.entries)
             propagators.addAll(snapshot.propagators)
             eventSinks.addAll(snapshot.eventSinks)
+            trustedOrigins.addAll(snapshot.trustedOrigins)
+            secretHeaders.addAll(snapshot.secretHeaders)
+            secretQueryParameters.addAll(snapshot.secretQueryParameters)
             anonymousSeq = snapshot.anonymousSeq
             defaults = snapshot.defaults
             executor = snapshot.executor
@@ -288,6 +309,80 @@ public class HttpPipeline private constructor(
             interceptor: Interceptor,
         ): Builder {
             recordHandler("intercept", position, HandlerKind.INTERCEPT, order, interceptor)
+            return this
+        }
+
+        /**
+         * Adds [origin] to the pipeline's trusted-origin set (SD-40, TRUST-1, TRUST-10).
+         *
+         * Accepts an absolute `http` or `https` URL whose host is non-empty and holds no `'*'`
+         * and whose authority passes RFC 3986 §3.2 validation. Only the normalized origin
+         * `(scheme, host, effectivePort)` is retained; any userinfo, path, query, or fragment is
+         * discarded.
+         *
+         * **Application-only:** plugins cannot widen the trusted set (`PLUG-17`, `TRUST-10`);
+         * calling `trustOrigin` on a plugin install scope always throws [IllegalStateException].
+         *
+         * @throws IllegalArgumentException if [origin] is relative, uses a scheme other than
+         *   `http`/`https`, contains a wildcard host, or has an authority outside RFC 3986 §3.2.
+         * @throws IllegalStateException if invoked on a plugin install scope.
+         */
+        public fun trustOrigin(origin: String): Builder {
+            requireApplicationBuilder("trustOrigin")
+            trustedOrigins.add(Origin.parseTrustedOrigin(origin))
+            return this
+        }
+
+        /**
+         * Registers [name] as a secret header stripped from requests bound for untrusted origins
+         * and redacted in logs and events (SD-41, TRUST-2, TRUST-6).
+         *
+         * Header names match case-insensitively (`Authorization`, `Proxy-Authorization`, and
+         * `Cookie` are always registered as built-in secret headers).
+         *
+         * **Scope and limits (`TRUST-6`):**
+         * - A header the caller sets itself (outside the built-in secret headers) is treated as a
+         *   secret **only when its name is registered** via `secretHeader` or declared by an
+         *   installed authenticator.
+         * - The secret check covers **headers, query parameters, and URL userinfo**; a secret
+         *   written into a **request body** (for example by a third-party handler) is outside the
+         *   secret check's scope.
+         *
+         * @throws IllegalStateException if invoked on a closed plugin install scope.
+         */
+        public fun secretHeader(name: HttpHeaderName): Builder {
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("secretHeader") { it.secretHeaders.add(name) }
+            } else {
+                secretHeaders.add(name)
+            }
+            return this
+        }
+
+        /**
+         * Registers [name] as a secret query parameter stripped from requests bound for untrusted
+         * origins and redacted in logs and events (SD-41, TRUST-2).
+         *
+         * Matching compares query parameter names after UTF-8 percent-decoding and lower-casing
+         * (the same normalization `UrlRedactor` applies), so registering `"api_key"` strips
+         * `api_key`, `API_KEY`, and `api%5Fkey` while keeping all remaining query parameters
+         * byte-exact.
+         *
+         * @throws IllegalArgumentException if [name] is blank.
+         * @throws IllegalStateException if invoked on a closed plugin install scope.
+         */
+        public fun secretQueryParameter(name: String): Builder {
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("secretQueryParameter") {
+                    require(name.isNotBlank()) { "secretQueryParameter name must not be blank" }
+                    it.secretQueryParameters.add(name)
+                }
+            } else {
+                require(name.isNotBlank()) { "secretQueryParameter name must not be blank" }
+                secretQueryParameters.add(name)
+            }
             return this
         }
 
@@ -462,6 +557,8 @@ public class HttpPipeline private constructor(
             return buildWithVersion(SdkInfo.sdkVersion)
         }
 
+        override fun toString(): String = "HttpPipeline.Builder(transport=${transport.javaClass.simpleName})"
+
         @JvmSynthetic
         internal fun buildWithVersion(
             runningSdkVersion: String,
@@ -486,6 +583,9 @@ public class HttpPipeline private constructor(
                     eventSinks = ArrayList(eventSinks),
                     allowedHeaderNames = allowedHeaderNames,
                     allowedQueryParamNames = allowedQueryParamNames,
+                    trustedOrigins = ArrayList(trustedOrigins),
+                    secretHeaders = ArrayList(secretHeaders),
+                    secretQueryParameters = ArrayList(secretQueryParameters),
                 )
             val plan = PipelineCompiler.compile(snapshot, runningSdkVersion, logger)
             return HttpPipeline(plan)

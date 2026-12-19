@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -43,9 +44,13 @@ internal class CallPlan(
     val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
     val secretHeaderNames: Set<String> = EventRedactor.DEFAULT_SECRET_HEADER_NAMES,
     val secretQueryParamNames: Set<String> = emptySet(),
+    val trustedOrigins: Array<Origin> = EMPTY_ORIGINS,
+    val secretHeaders: Array<HttpHeaderName> = EMPTY_SECRET_HEADERS,
 ) {
     companion object {
         val EMPTY_EVENT_SINKS: Array<EventSink> = emptyArray()
+        val EMPTY_ORIGINS: Array<Origin> = emptyArray()
+        val EMPTY_SECRET_HEADERS: Array<HttpHeaderName> = SecretCheck.BUILT_IN_HEADERS.toTypedArray()
     }
 }
 
@@ -71,6 +76,9 @@ internal class BuilderSnapshot(
     val eventSinks: List<EventSink> = emptyList(),
     val allowedHeaderNames: Set<String> = EventRedactor.DEFAULT_ALLOWED_HEADER_NAMES,
     val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
+    val trustedOrigins: List<Origin> = emptyList(),
+    val secretHeaders: List<HttpHeaderName> = emptyList(),
+    val secretQueryParameters: List<String> = emptyList(),
 )
 
 /** Ordered entry recorded on [HttpPipeline.Builder] (SD-35). */

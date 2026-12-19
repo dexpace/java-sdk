@@ -9,11 +9,13 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
+import org.dexpace.sdk.core.internal.UrlParts
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -98,6 +100,8 @@ internal class BuildSlotAccumulator(
     val eventSinks: MutableList<EventSink>,
     var allowedHeaderNames: Set<String>,
     var allowedQueryParamNames: Set<String>,
+    val secretHeaders: MutableList<HttpHeaderName>,
+    val secretQueryParameters: MutableSet<String>,
 )
 
 /** Concrete handler registration produced during [HttpPipeline.Builder.build]. */
@@ -122,8 +126,6 @@ internal class RegisteredHandler(
  */
 internal object PipelineCompiler {
     private const val UNKNOWN_SDK_VERSION: String = "unknown"
-    private val BUILT_IN_SECRET_HEADER_NAMES: List<String> =
-        listOf("Authorization", "Cookie", "Proxy-Authorization")
 
     private class IndexedPlugin(
         val entryIndex: Int,
@@ -156,6 +158,8 @@ internal object PipelineCompiler {
                 eventSinks = ArrayList(snapshot.eventSinks),
                 allowedHeaderNames = snapshot.allowedHeaderNames,
                 allowedQueryParamNames = snapshot.allowedQueryParamNames,
+                secretHeaders = ArrayList(snapshot.secretHeaders),
+                secretQueryParameters = LinkedHashSet(snapshot.secretQueryParameters),
             )
 
         val indexedPlugins = extractPlugins(snapshot.entries)
@@ -180,6 +184,32 @@ internal object PipelineCompiler {
             )
         }
 
+        return assembleCallPlan(
+            snapshot = snapshot,
+            indexedPlugins = indexedPlugins,
+            callResolved = callResolved,
+            attemptResolved = attemptResolved,
+            buildSlots = buildSlots,
+            unmatched = unmatched,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun assembleCallPlan(
+        snapshot: BuilderSnapshot,
+        indexedPlugins: List<IndexedPlugin>,
+        callResolved: ResolvedPosition,
+        attemptResolved: ResolvedPosition,
+        buildSlots: BuildSlotAccumulator,
+        unmatched: List<String>,
+    ): CallPlan {
+        val compiledSecretHeaders = compileSecretHeaders(buildSlots.secretHeaders)
+        val compiledSecretHeaderNames =
+            compiledSecretHeaders.mapTo(HashSet(compiledSecretHeaders.size)) { it.caseInsensitiveName }
+        val compiledSecretQueryParams = UrlParts.normalizeQueryParamNames(buildSlots.secretQueryParameters)
+        val compiledTrustedOrigins =
+            if (snapshot.trustedOrigins.isEmpty()) CallPlan.EMPTY_ORIGINS else snapshot.trustedOrigins.toTypedArray()
+
         val stages = buildStageArray(callResolved.stage, attemptResolved.stage, buildSlots)
         val nonBlockingTransport = isTransportNonBlocking(snapshot.transport)
         val describeText =
@@ -189,6 +219,7 @@ internal object PipelineCompiler {
                 callResolved = callResolved,
                 attemptResolved = attemptResolved,
                 slots = buildSlots,
+                compiledSecretHeaders = compiledSecretHeaders,
                 unmatched = unmatched,
             )
 
@@ -219,7 +250,21 @@ internal object PipelineCompiler {
             eventSinks = compiledSinks,
             allowedHeaderNames = buildSlots.allowedHeaderNames,
             allowedQueryParamNames = buildSlots.allowedQueryParamNames,
+            secretHeaderNames = compiledSecretHeaderNames,
+            secretQueryParamNames = compiledSecretQueryParams,
+            trustedOrigins = compiledTrustedOrigins,
+            secretHeaders = compiledSecretHeaders,
         )
+    }
+
+    private fun compileSecretHeaders(registered: List<HttpHeaderName>): Array<HttpHeaderName> {
+        if (registered.isEmpty()) {
+            return CallPlan.EMPTY_SECRET_HEADERS
+        }
+        val all = LinkedHashSet<HttpHeaderName>(SecretCheck.BUILT_IN_HEADERS.size + registered.size)
+        all.addAll(SecretCheck.BUILT_IN_HEADERS)
+        all.addAll(registered)
+        return all.toTypedArray()
     }
 
     private fun buildPropagatorArray(registered: List<ContextPropagator>): Array<ContextPropagator> {
@@ -510,6 +555,7 @@ internal object PipelineCompiler {
             list.add(attemptStage)
         }
         slots.authSlot?.let { list.add(Stage.SlotDescriptor(SlotKind.AUTH, it)) }
+        list.add(Stage.SecretCheckStage)
         slots.loggingSlot?.let { list.add(Stage.SlotDescriptor(SlotKind.LOGGING, it)) }
         list.add(Stage.TransportStage)
         return list.toTypedArray()
@@ -522,6 +568,7 @@ internal object PipelineCompiler {
         callResolved: ResolvedPosition,
         attemptResolved: ResolvedPosition,
         slots: BuildSlotAccumulator,
+        compiledSecretHeaders: Array<HttpHeaderName>,
         unmatched: List<String>,
     ): String {
         val sb = StringBuilder()
@@ -536,9 +583,27 @@ internal object PipelineCompiler {
         appendEventsDescription(sb, attemptResolved.eventDescriptions)
         appendInterceptorsDescription(sb, callResolved.interceptorLabels, attemptResolved.interceptorLabels)
         appendSlotsAndUnmatched(sb, slots, unmatched)
-        sb.append("  trusted origins: call trust root only\n")
-        sb.append("  secret headers: ").append(BUILT_IN_SECRET_HEADER_NAMES.joinToString(", ")).append('\n')
-        sb.append("  secret query parameters: none\n")
+        sb.append("  trusted origins: ")
+            .append(
+                if (snapshot.trustedOrigins.isEmpty()) {
+                    "call trust root only"
+                } else {
+                    "call trust root, " + snapshot.trustedOrigins.joinToString(", ")
+                },
+            )
+            .append('\n')
+        sb.append("  secret headers: ")
+            .append(compiledSecretHeaders.map { it.caseSensitiveName }.sorted().joinToString(", "))
+            .append('\n')
+        sb.append("  secret query parameters: ")
+            .append(
+                if (slots.secretQueryParameters.isEmpty()) {
+                    "none"
+                } else {
+                    slots.secretQueryParameters.distinct().sorted().joinToString(", ")
+                },
+            )
+            .append('\n')
         sb.append("  side pipeline: built on first use (inherits transport, executor, scheduler, clock, trust)\n")
         return sb.toString()
     }

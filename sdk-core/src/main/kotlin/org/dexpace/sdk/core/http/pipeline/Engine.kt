@@ -101,6 +101,10 @@ internal suspend fun Call.descend(
                     return stage.stage.execute(this, req, chainAttributes, idx + 1)
                 }
             }
+            Stage.SecretCheckStage -> {
+                req = SecretCheck.check(req, this, plan)
+                idx += 1
+            }
             Stage.TransportStage -> {
                 return executeTransportStage(this, req)
             }

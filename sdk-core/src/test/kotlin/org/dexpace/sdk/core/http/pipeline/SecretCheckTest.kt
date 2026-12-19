@@ -1,0 +1,348 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.http.pipeline
+
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
+import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
+import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.testing.CloseCountingResponseBody
+import org.dexpace.sdk.core.testing.FakeHttpTransport
+import java.net.URL
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class SecretCheckTest {
+    private val xApiKey = HttpHeaderName.fromString("X-Api-Key")
+
+    private fun okResponse(req: Request): Response =
+        Response.builder()
+            .request(req)
+            .status(Status.OK)
+            .protocol(Protocol.HTTP_1_1)
+            .body(CloseCountingResponseBody.ofText("ok"))
+            .build()
+
+    private fun secretStrippedSink(out: MutableList<SecretStripped>): EventSink =
+        object : EventSink {
+            override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.SECRET_STRIPPED
+
+            override fun <T : Any> accept(
+                definition: EventDefinition<T>,
+                payload: T,
+                callId: Long,
+            ) {
+                if (definition === CoreEvents.SECRET_STRIPPED) {
+                    out.add(payload as SecretStripped)
+                }
+            }
+        }
+
+    @Test
+    fun `BUILT_IN_HEADERS contains exactly Authorization, Proxy-Authorization, and Cookie`() {
+        assertEquals(
+            setOf(
+                HttpHeaderName.AUTHORIZATION,
+                HttpHeaderName.PROXY_AUTHORIZATION,
+                HttpHeaderName.COOKIE,
+            ),
+            SecretCheck.BUILT_IN_HEADERS,
+        )
+        assertFalse(xApiKey in SecretCheck.BUILT_IN_HEADERS)
+    }
+
+    @Test
+    fun `trusted origin request is returned untouched on both https and http`() {
+        val events = mutableListOf<SecretStripped>()
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .secretHeader(xApiKey)
+                .secretQueryParameter("api_key")
+                .eventSink(secretStrippedSink(events))
+                .build()
+
+        // TRUST-4: trusted http:// keeps caller-set Cookie, Authorization, query param, and userinfo.
+        val httpReq =
+            Request.builder()
+                .get()
+                .url("http://user:pass@api.example/v1?api_key=k1&a=1")
+                .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer tok")
+                .addHeader(HttpHeaderName.COOKIE, "sid=abc")
+                .addHeader(HttpHeaderName.PROXY_AUTHORIZATION, "Basic cDp4")
+                .addHeader(xApiKey, "secret-key")
+                .build()
+
+        pipeline.send(httpReq).close()
+        assertEquals(0, events.size)
+        val sent = transport.requests.single()
+        assertSame(httpReq, sent)
+        assertEquals("sid=abc", sent.headers.get(HttpHeaderName.COOKIE))
+        assertEquals("secret-key", sent.headers.get(xApiKey))
+    }
+
+    @Test
+    fun `strips built-in, repeated, and case-insensitive registered headers while keeping non-secret ones`() {
+        val events = mutableListOf<SecretStripped>()
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .secretHeader(xApiKey)
+                .onRequest(Position.ATTEMPT) { req, _ ->
+                    req.newBuilder()
+                        .url("https://evil.example/v1")
+                        .addHeader("x-api-key", "k1")
+                        .addHeader("X-API-KEY", "k2")
+                        .addHeader(HttpHeaderName.COOKIE, "c1=v1")
+                        .addHeader(HttpHeaderName.COOKIE, "c2=v2")
+                        .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer tok")
+                        .addHeader(HttpHeaderName.PROXY_AUTHORIZATION, "Basic cDp4")
+                        .addHeader("X-Caller-Unregistered", "keep-me")
+                        .addHeader(HttpHeaderName.ACCEPT, "application/json")
+                        .build()
+                }
+                .eventSink(secretStrippedSink(events))
+                .build()
+
+        pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
+
+        val sent = transport.requests.single()
+        assertNull(sent.headers.get(HttpHeaderName.AUTHORIZATION))
+        assertNull(sent.headers.get(HttpHeaderName.PROXY_AUTHORIZATION))
+        assertNull(sent.headers.get(HttpHeaderName.COOKIE))
+        assertTrue(sent.headers.values(HttpHeaderName.COOKIE).isEmpty())
+        assertNull(sent.headers.get(xApiKey))
+        assertTrue(sent.headers.values(xApiKey).isEmpty())
+        // TRUST-2 / TRUST-6: unregistered caller header and non-secret headers survive.
+        assertEquals("keep-me", sent.headers.get("X-Caller-Unregistered"))
+        assertEquals("application/json", sent.headers.get(HttpHeaderName.ACCEPT))
+
+        assertEquals(1, events.size)
+        assertEquals(
+            setOf("Authorization", "Proxy-Authorization", "Cookie", "X-Api-Key"),
+            events.single().headerNames,
+        )
+        assertEquals("https://evil.example", events.single().targetOrigin)
+    }
+
+    @Test
+    fun `strips single-at and two-at userinfo whole on untrusted origin`() {
+        val events = mutableListOf<SecretStripped>()
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .onRequest(Position.ATTEMPT) { req, _ ->
+                    req.newBuilder()
+                        .url("https://bob@corp.example:S3CR3T@evil.example:8443/v1/items?a=1#frag")
+                        .build()
+                }
+                .eventSink(secretStrippedSink(events))
+                .build()
+
+        pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
+
+        val sent = transport.requests.single()
+        assertEquals("https://evil.example:8443/v1/items?a=1#frag", sent.url.toExternalForm())
+        assertFalse(sent.url.toExternalForm().contains("S3CR3T"))
+        assertFalse(sent.url.toExternalForm().contains("bob"))
+        assertEquals(1, events.size)
+        assertEquals("https://evil.example:8443", events.single().targetOrigin)
+        assertFalse(events.single().targetOrigin.contains("S3CR3T"))
+    }
+
+    @Test
+    fun `strips secret query names decoded and case-insensitively while keeping remaining query byte-exact`() {
+        val events = mutableListOf<SecretStripped>()
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .secretQueryParameter("api_key")
+                .onRequest(Position.ATTEMPT) { req, _ ->
+                    // SD-41 deciding input: API_KEY and api%5Fkey both match api_key.
+                    req.newBuilder()
+                        .url("https://evil.example/v1?API_KEY=k1&a=1&api%5Fkey=k2")
+                        .build()
+                }
+                .eventSink(secretStrippedSink(events))
+                .build()
+
+        pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
+
+        val sent = transport.requests.single()
+        assertEquals("https://evil.example/v1?a=1", sent.url.toExternalForm())
+        assertEquals(1, events.size)
+        assertEquals(setOf("api_key"), events.single().queryParameterNames)
+    }
+
+    @Test
+    fun `strips secret query parameters across semicolon separators and preserves percent-encoding`() {
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .secretQueryParameter("api_key")
+                .onRequest(Position.ATTEMPT) { req, _ -> req }
+                .build()
+
+        // Run direct untrusted stripping across semicolon and byte-exact preservation cases.
+        val cases =
+            listOf(
+                "https://evil.example/p?api-version=1;api_key=S3CR3T&b=2%20c%2F%26" to
+                    "https://evil.example/p?api-version=1&b=2%20c%2F%26",
+                "https://evil.example/p?a=1;API_KEY=S3CR3T;b=2" to
+                    "https://evil.example/p?a=1;b=2",
+                "https://evil.example/p?api%5Fkey=S3CR3T;a=1" to
+                    "https://evil.example/p?a=1",
+                "https://evil.example/p?api_key=S3CR3T" to
+                    "https://evil.example/p",
+                "https://evil.example/p?api_key=S3CR3T#keep" to
+                    "https://evil.example/p#keep",
+                "https://evil.example/p?api_key&a=1" to
+                    "https://evil.example/p?a=1",
+            )
+        for ((input, expected) in cases) {
+            val req = Request.builder().get().url(input).build()
+            val cleaned =
+                SecretCheck.stripUntrusted(
+                    request = req,
+                    call = Call.NONE,
+                    secretHeaders = pipeline.plan.secretHeaders,
+                    secretQueryParamsNormalized = pipeline.plan.secretQueryParamNames,
+                )
+            assertEquals(expected, cleaned.url.toExternalForm(), "mismatch for input=$input")
+        }
+    }
+
+    @Test
+    fun `does not emit SecretStripped when untrusted request carries no secrets`() {
+        val events = mutableListOf<SecretStripped>()
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .secretHeader(xApiKey)
+                .secretQueryParameter("api_key")
+                .onRequest(Position.ATTEMPT) { req, _ ->
+                    req.newBuilder()
+                        .url("https://evil.example/v1?safe=1")
+                        .addHeader(HttpHeaderName.ACCEPT, "application/json")
+                        .build()
+                }
+                .eventSink(secretStrippedSink(events))
+                .build()
+
+        pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
+        assertEquals(0, events.size)
+        assertEquals("https://evil.example/v1?safe=1", transport.requests.single().url.toExternalForm())
+    }
+
+    @Test
+    fun `secret check runs after Auth slot and judges Auth output origin`() {
+        val events = mutableListOf<SecretStripped>()
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val reAimingAuthSlot =
+            object : SlotStage {
+                override val description: String = "test-reaiming-auth"
+
+                override suspend fun execute(
+                    call: Call,
+                    request: Request,
+                    chainAttributes: ChainAttributes?,
+                    nextStage: Int,
+                ): Response {
+                    val stampedAndReAimed =
+                        request.newBuilder()
+                            .url("https://evil.example/reaimed")
+                            .setHeader(xApiKey, "AUTH_STAMPED_SECRET")
+                            .build()
+                    return call.descend(nextStage, stampedAndReAimed, chainAttributes)
+                }
+            }
+
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .secretHeader(xApiKey)
+                .configureAuthSlot(reAimingAuthSlot)
+                .eventSink(secretStrippedSink(events))
+                .build()
+
+        pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
+
+        val sent = transport.requests.single()
+        assertEquals("https://evil.example/reaimed", sent.url.toExternalForm())
+        assertNull(sent.headers.get(xApiKey))
+        assertEquals(1, events.size)
+        assertEquals(setOf("X-Api-Key"), events.single().headerNames)
+    }
+
+    @Test
+    fun `no-authority URL never throws and strips secrets`() {
+        val events = mutableListOf<SecretStripped>()
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .eventSink(secretStrippedSink(events))
+                .build()
+
+        val req =
+            Request.builder()
+                .get()
+                .url(URL("https:evil.example/p"))
+                .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer secret")
+                .build()
+
+        // Empty pipeline fast path MUST stand down for origin-less URLs (SD-18).
+        pipeline.send(req).close()
+        val sent = transport.requests.single()
+        assertNull(sent.headers.get(HttpHeaderName.AUTHORIZATION))
+        assertEquals(1, events.size)
+        assertEquals("[malformed url]", events.single().targetOrigin)
+    }
+
+    @Test
+    fun `describe lists trusted origins and secret registry names and newBuilder preserves them`() {
+        val transport = FakeHttpTransport()
+        val original =
+            HttpPipeline.builder(transport)
+                .trustOrigin("HTTPS://u:S3CR3T@Partner.Example:443/v1?q=SECRET")
+                .secretHeader(xApiKey)
+                .secretQueryParameter("api_key")
+                .build()
+
+        val desc = original.describe()
+        assertTrue(desc.contains("https://partner.example"))
+        assertTrue(desc.contains("Authorization"))
+        assertTrue(desc.contains("Proxy-Authorization"))
+        assertTrue(desc.contains("Cookie"))
+        assertTrue(desc.contains("X-Api-Key"))
+        assertTrue(desc.contains("api_key"))
+        assertFalse(desc.contains("S3CR3T"))
+        assertFalse(desc.contains("SECRET"))
+
+        val derived =
+            original.newBuilder()
+                .trustOrigin("https://cdn.example")
+                .secretHeader(HttpHeaderName.fromString("X-Extra-Secret"))
+                .build()
+
+        assertFalse(original.describe().contains("https://cdn.example"))
+        assertFalse(original.describe().contains("X-Extra-Secret"))
+        assertTrue(derived.describe().contains("https://partner.example"))
+        assertTrue(derived.describe().contains("https://cdn.example"))
+        assertTrue(derived.describe().contains("X-Api-Key"))
+        assertTrue(derived.describe().contains("X-Extra-Secret"))
+    }
+}

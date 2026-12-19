@@ -91,5 +91,7 @@ internal sealed class Stage {
         val stage: SlotStage,
     ) : Stage()
 
+    internal object SecretCheckStage : Stage()
+
     internal object TransportStage : Stage()
 }

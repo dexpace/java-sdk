@@ -150,7 +150,7 @@ public class RequestOptions private constructor(
 
     override fun toString(): String =
         "RequestOptions(timeout=$timeout, attemptTimeout=$attemptTimeout, maxRetries=$maxRetries, " +
-            "security=$security, operationName=$operationName, attributes=$attributes, tags=$tags)"
+            "security=$security, operationName=$operationName, attributes=${attributes.keys}, tags=${tags.keys})"
 
     /**
      * Mutable builder for [RequestOptions]. Implements the generic [SdkBuilder] contract so it can

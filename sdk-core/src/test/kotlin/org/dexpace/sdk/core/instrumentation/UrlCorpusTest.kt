@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.instrumentation
 
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.dexpace.sdk.core.http.pipeline.Origin
 import org.dexpace.sdk.core.internal.UrlParts
 import java.net.URI
 import java.net.URL
@@ -20,12 +21,12 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Generated URL corpus holding `UrlParts.stripUserinfo` and `UrlRedactor` against OkHttp's
- * `HttpUrl` and `java.net.URI` across RFC 3986 authority grammar spellings and hostile classes.
+ * Generated URL corpus holding `Origin.isSameOriginOrIdentity`, `UrlParts.stripUserinfo`, and
+ * `UrlRedactor` against OkHttp's `HttpUrl` and `java.net.URI` across RFC 3986 authority grammar
+ * spellings and hostile classes.
  *
- * Covers assertions (b)–(d) of the URL corpus; assertion (a) joins when `Origin` lands, and
- * link resolution moves from `URL(root, spelling)` to the shared RFC 3986 resolver when `Redirect`
- * lands.
+ * Covers assertions (a)–(d) of the URL corpus; link resolution moves from `URL(root, spelling)` to
+ * the shared RFC 3986 resolver when `Redirect` lands.
  */
 class UrlCorpusTest {
     private val trustRoots =
@@ -162,13 +163,29 @@ class UrlCorpusTest {
             c.add { t -> "${c.scheme}://evil.example$ch:${t.pass}@${c.host}${c.tail(t)}" }
         }
         val lookalikes =
-            listOf(
-                "\u0130bm.example",
-                "\u0131bm.example",
-                "\u017Ftrasse.kiosk.example",
-                "stra\u00DFe.kiosk.example",
-                "strasse.\u212Aiosk.example",
-            )
+            buildList {
+                add("\u0130bm.example")
+                add("\u0131bm.example")
+                add("\u017Ftrasse.kiosk.example")
+                add("stra\u00DFe.kiosk.example")
+                add("strasse.\u212Aiosk.example")
+                // Substitute lookalike code points into the current root's host for every ASCII
+                // letter they fold to (U+0130/U+0131 for 'i', U+017F for 's', U+212A for 'k',
+                // U+00DF for 'ss') so assertion (a) tests them directly against their ASCII root.
+                if (c.host.contains('i')) {
+                    add(c.host.replaceFirst('i', '\u0130'))
+                    add(c.host.replaceFirst('i', '\u0131'))
+                }
+                if (c.host.contains('s')) {
+                    add(c.host.replaceFirst('s', '\u017F'))
+                }
+                if (c.host.contains('k')) {
+                    add(c.host.replaceFirst('k', '\u212A'))
+                }
+                if (c.host.contains("ss")) {
+                    add(c.host.replaceFirst("ss", "\u00DF"))
+                }
+            }
         for (lk in lookalikes) {
             c.add { t -> "${c.scheme}://u:${t.pass}@$lk${c.tail(t)}" }
         }
@@ -192,8 +209,9 @@ class UrlCorpusTest {
     }
 
     @Test
-    fun `corpus holds userinfo stripping, redaction, and path preservation against OkHttp and URI`() {
+    fun `corpus holds origin, userinfo stripping, redaction, and path preservation against OkHttp and URI`() {
         var checkedResolved = 0
+        var checkedSameOrigin = 0
         var checkedRedactedValues = 0
         var checkedPathPreserved = 0
 
@@ -211,6 +229,9 @@ class UrlCorpusTest {
 
                 if (resolved != null) {
                     checkedResolved++
+                    if (assertAssertionA(root, entry, resolved)) {
+                        checkedSameOrigin++
+                    }
                     assertAssertionB(entry, resolved)
                     assertAssertionCOnUrl(entry, resolved)
                     if (assertAssertionD(entry, resolved)) {
@@ -234,9 +255,77 @@ class UrlCorpusTest {
         }
 
         assertTrue(checkedResolved > 200, "expected large resolved corpus, got $checkedResolved")
+        assertTrue(checkedSameOrigin > 50, "expected many same-origin rows checked by (a), got $checkedSameOrigin")
         assertTrue(checkedRedactedValues > 500, "expected large redactUrlValue corpus, got $checkedRedactedValues")
         assertTrue(checkedPathPreserved > 100, "expected many OkHttp-accepted path rows, got $checkedPathPreserved")
     }
+
+    /**
+     * (a) When SD-40 calls [resolved] same-origin as [root], OkHttp (`toHttpUrlOrNull()` of
+     * `toExternalForm()`) and `java.net.URI` each either refuse it or reach [root]'s scheme, host,
+     * and effective port as they read [root].
+     */
+    private fun assertAssertionA(
+        root: URL,
+        entry: CorpusEntry,
+        resolved: URL,
+    ): Boolean {
+        if (!Origin.isSameOriginOrIdentity(resolved, root)) {
+            return false
+        }
+        val okRoot = root.toExternalForm().toHttpUrlOrNull()
+        val okResolved = resolved.toExternalForm().toHttpUrlOrNull()
+        if (okRoot != null && okResolved != null) {
+            assertEquals(
+                okRoot.scheme,
+                okResolved.scheme,
+                "OkHttp scheme mismatch for root=$root spelling=${entry.rawSpelling} resolved=$resolved",
+            )
+            assertEquals(
+                okRoot.host,
+                okResolved.host,
+                "OkHttp host mismatch for root=$root spelling=${entry.rawSpelling} resolved=$resolved",
+            )
+            assertEquals(
+                okRoot.port,
+                okResolved.port,
+                "OkHttp port mismatch for root=$root spelling=${entry.rawSpelling} resolved=$resolved",
+            )
+        }
+        val uriRoot = parseUriOrNull(root.toExternalForm())
+        val uriResolved = parseUriOrNull(resolved.toExternalForm())
+        val rootHost = uriRoot?.host
+        val resolvedHost = uriResolved?.host
+        if (rootHost != null && resolvedHost != null) {
+            assertEquals(
+                uriRoot.scheme.lowercase(),
+                uriResolved.scheme.lowercase(),
+                "URI scheme mismatch for root=$root spelling=${entry.rawSpelling} resolved=$resolved",
+            )
+            assertEquals(
+                rootHost.lowercase(),
+                resolvedHost.lowercase(),
+                "URI host mismatch for root=$root spelling=${entry.rawSpelling} resolved=$resolved",
+            )
+            assertEquals(
+                effectiveUriPort(uriRoot),
+                effectiveUriPort(uriResolved),
+                "URI port mismatch for root=$root spelling=${entry.rawSpelling} resolved=$resolved",
+            )
+        }
+        return true
+    }
+
+    private fun effectiveUriPort(uri: URI): Int =
+        if (uri.port != -1) {
+            uri.port
+        } else {
+            when (uri.scheme.lowercase()) {
+                "http" -> 80
+                "https" -> 443
+                else -> -1
+            }
+        }
 
     /**
      * (b) When `URL` reads an authority, the row after SD-41's strip gives OkHttp an empty
