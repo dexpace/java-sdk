@@ -1,8 +1,8 @@
 # Public API lessons
 
 What a change to a published module's API meets that `apiCheck` does not say: breaks its dump shows
-that no Breaking list named, breaks its dump cannot show, leak fixes, which are none, and how Java
-reaches a Kotlin member.
+that no Breaking list named, breaks its dump cannot show, security fixes, which are none, and how
+Java reaches a Kotlin member.
 
 ## List each signature the dump loses under Breaking, with what a caller writes instead
 `dump-removals-listed-as-breaking`
@@ -71,9 +71,9 @@ reaches a Kotlin member.
 - **Rule.** A change making a published member reject input it accepted, throw where it returned or
   another type (`references/api-lessons.md#exception-type-change-needs-bang`), fail where it
   succeeded, or change its request (`references/api-lessons.md#request-change-is-a-break`) breaks
-  callers with no signature change, which `apiCheck` passes, bar a leak fix
-  (`references/api-lessons.md#leak-fix-is-a-fix`). The title takes `!`; the Breaking section names
-  the input and what a caller does instead.
+  callers with no signature change, which `apiCheck` passes, bar a security fix
+  (`references/api-lessons.md#security-fix-is-a-fix`). The title takes `!`; the Breaking section
+  names the input and what a caller does instead.
 - **Why.** #207 made `Headers.Builder` and `HttpHeaderName.fromString` reject non-ASCII names and
   values by widening a predicate an existing `require` calls, "no public signatures change in
   `sdk-core`", and took `fix!`.
@@ -99,16 +99,16 @@ reaches a Kotlin member.
   in a worktree of its `71b7c43`, fails, printing the origin's `Bearer secret-proxy-token`; at
   `efa3e88` it passes.
 
-## A changed exception type a caller's `catch` misses is a break, in a leak fix too
+## A changed exception type a caller's `catch` misses is a break, in a security fix too
 `exception-type-change-needs-bang`
 
 - **Rule.** A change making an input that threw before throw a type neither the earlier one nor
-  its subclass breaks a caller's `catch`: it takes `!` and a Breaking entry, leak fixes too, as a
-  lost signature or `@Throws` change does. Throw such a subclass where
+  its subclass breaks a caller's `catch`: it takes `!` and a Breaking entry, security fixes too,
+  as a lost signature or `@Throws` change does. Throw such a subclass where
   `.claude/skills/java-sdk-designing-code/references/design-rules.md#failures-surface-as-the-declared-type`
   allows the earlier type.
-- **Why.** #572, a leak fix, made `JdkHttpTransport.execute` throw `IllegalArgumentException` for a
-  URL `java.net.URI` rejects, where it threw `URISyntaxException`, with no `!`. .NET's
+- **Why.** #572, a security fix, made `JdkHttpTransport.execute` throw `IllegalArgumentException`
+  for a URL `java.net.URI` rejects, where it threw `URISyntaxException`, with no `!`. .NET's
   breaking-change rules allow "a more derived exception"; requests 2.27.0's `JSONDecodeError`
   "inherits from previously thrown exceptions".
 - **Probe.** `git diff origin/main...HEAD -- '*/src/main/*' | grep -E '^\+.*(\bthrow |(^|[^.[:alnum:]_])(require|check|error)(NotNull)?\()'`
@@ -116,27 +116,28 @@ reaches a Kotlin member.
   `2ad7fd6` it lists two `IllegalArgumentException`s, where `b7051bd` threw `URISyntaxException`
   for a query holding a raw space.
 
-## A leak fix is a fix, its behaviour change stated in its Summary
-`leak-fix-is-a-fix`
+## A security fix is a fix, the weakness it closes named in its Summary
+`security-fix-is-a-fix`
 
-- **Rule.** A change made to stop a credential or secret reaching a party it should not (a proxy's
-  credential at the origin, a token at another host, a secret in a log) is a leak fix. It takes
-  `fix`, not `!`, even where a call that succeeded now fails, bar
-  `references/api-lessons.md#exception-type-change-needs-bang`. Its Summary states what is no
-  longer sent, followed or accepted, to which party, and what a caller now sees or does instead
+- **Rule.** A change made to close a security weakness (a credential or secret reaching a party it
+  should not, a smuggling or injection vector, a lookalike-host or authority-confusion bypass) is a
+  security fix. It takes `fix`, not `!`, even where a call that succeeded now fails, bar
+  `references/api-lessons.md#exception-type-change-needs-bang`. Its Summary names the weakness,
+  what an attacker could do before and on which input, and what a caller now sees or does instead
   (`references/api-lessons.md#refusal-names-an-opt-out`).
 - **Why.** Azure's release policy files "any security fixes" under Bugs Fixed, as
-  azure-core-http-okhttp 1.14.0 and Azure.Core 1.59.0 did. The same kind of change took `fix` on
-  #571, `fix!` on #574 and a question on #575 (#596).
-- **Probe.** A test shows the secret reaching the party the Summary names on `origin/main` and not
-  at the head (`references/api-lessons.md#request-change-is-a-break`).
+  azure-core-http-okhttp 1.14.0, Azure.Core 1.59.0 and Azure.Core 1.66.0-beta.1's CR and LF
+  header-value refusal did. Leak fixes took `fix` on #571, `fix!` on #574 and a question on #575
+  (#596).
+- **Probe.** A test shows the attack the Summary names succeeding on `origin/main` and not at the
+  head (`references/api-lessons.md#request-change-is-a-break`).
 
 ## Name the opt-out for input a change refuses or a caller's setting it drops
 `refusal-names-an-opt-out`
 
 - **Rule.** A PR newly refusing input or redirects, or dropping what a caller set on purpose,
   names the opt-out restoring the old behaviour, or what such a caller does instead and why none
-  is given: in a leak fix's Summary, otherwise under Breaking.
+  is given: in a security fix's Summary, otherwise under Breaking.
 - **Why.** Azure JS's `allowCrossOriginRedirects`, azure-core Python's `disable_redirect_cleanup`
   and curl's `--location-trusted` restore what such fixes refused or dropped; Azure.Core 1.59.0
   named a separate client, and #573 a caller's own `PaginationStrategy`. #574 and #575 drop headers

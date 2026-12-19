@@ -44,7 +44,7 @@ The matrix is each surface with its diff on both trees and where the PR states i
   option a validation now throws on, on `$main`. Accepted there and refused on the head is a
   regression unless the PR states it as a break
   (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#behaviour-break-needs-bang`)
-  or, for a leak fix, in its Summary with an opt-out or alternative
+  or, for a security fix, in its Summary with an opt-out or alternative
   (`.claude/skills/java-sdk-changing-the-public-api/references/api-lessons.md#refusal-names-an-opt-out`).
 - **Why.** An over-broad refusal was pinned by the PR's own unit test and passed several rounds
   (dexpace/morphic#763).
