@@ -1629,6 +1629,32 @@ public abstract interface class org/dexpace/sdk/core/http/pipeline/plugins/Idemp
 	public abstract fun newKey ()Ljava/lang/String;
 }
 
+public final class org/dexpace/sdk/core/http/pipeline/plugins/SetDate : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/SetDate$Companion;
+	public static final field ID Ljava/lang/String;
+	public static final fun create ()Lorg/dexpace/sdk/core/http/pipeline/plugins/SetDate;
+	public fun getId ()Ljava/lang/String;
+	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/SetDate$Companion {
+	public final fun create ()Lorg/dexpace/sdk/core/http/pipeline/plugins/SetDate;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/ThrowOnHttpError : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/ThrowOnHttpError$Companion;
+	public static final field ID Ljava/lang/String;
+	public static final fun create ()Lorg/dexpace/sdk/core/http/pipeline/plugins/ThrowOnHttpError;
+	public fun getId ()Ljava/lang/String;
+	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/ThrowOnHttpError$Companion {
+	public final fun create ()Lorg/dexpace/sdk/core/http/pipeline/plugins/ThrowOnHttpError;
+}
+
 public final class org/dexpace/sdk/core/http/pipeline/plugins/UserAgent : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
 	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Companion;
 	public static final field DEFAULT_HEADER_NAME Lorg/dexpace/sdk/core/http/common/HttpHeaderName;

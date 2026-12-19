@@ -8,6 +8,8 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
+import org.dexpace.sdk.core.http.pipeline.plugins.SetDate
+import org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError
 import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
 
 /**
@@ -91,5 +93,7 @@ internal const val RESERVED_PLUGIN_ID_PREFIX: String = "dexpace."
 internal val builtInPluginClasses: Set<Class<*>> =
     setOf(
         Idempotency::class.java,
+        SetDate::class.java,
+        ThrowOnHttpError::class.java,
         UserAgent::class.java,
     )

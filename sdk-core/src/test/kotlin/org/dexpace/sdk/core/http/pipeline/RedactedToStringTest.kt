@@ -106,6 +106,8 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.events.RetryScheduled",
                 "org.dexpace.sdk.core.http.pipeline.events.SecretStripped",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Idempotency",
+                "org.dexpace.sdk.core.http.pipeline.plugins.SetDate",
+                "org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError",
                 "org.dexpace.sdk.core.http.pipeline.plugins.UserAgent",
             )
     }
@@ -212,11 +214,8 @@ class RedactedToStringTest {
                     "ProxyOptions" to proxy.toString(),
                     "EventDefinition" to
                         org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED.toString(),
-                    "Idempotency" to
-                        org.dexpace.sdk.core.http.pipeline.plugins.Idempotency.builder().build().toString(),
-                    "UserAgent" to
-                        org.dexpace.sdk.core.http.pipeline.plugins.UserAgent.builder().build().toString(),
                 )
+            samples.addAll(sampleSmallPluginToStrings())
             samples.addAll(coreEventSamples)
             for (event in capturedEvents) {
                 samples.add(event.javaClass.simpleName to event.toString())
@@ -268,6 +267,14 @@ class RedactedToStringTest {
                 },
             ),
             bindCallSpan = false,
+        )
+
+    private fun sampleSmallPluginToStrings(): List<Pair<String, String>> =
+        listOf(
+            "Idempotency" to org.dexpace.sdk.core.http.pipeline.plugins.Idempotency.builder().build().toString(),
+            "SetDate" to org.dexpace.sdk.core.http.pipeline.plugins.SetDate.create().toString(),
+            "ThrowOnHttpError" to org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError.create().toString(),
+            "UserAgent" to org.dexpace.sdk.core.http.pipeline.plugins.UserAgent.builder().build().toString(),
         )
 
     private fun sampleCoreEventPayloads(

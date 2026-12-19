@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.pipeline.plugins;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.net.URL;
 import java.util.EnumSet;
@@ -65,5 +66,33 @@ final class SmallPluginsJavaTest {
         assertEquals("dexpace.idempotency", Idempotency.ID);
         assertEquals("dexpace.user-agent", UserAgent.ID);
         assertEquals(3, Idempotency.DEFAULT_METHODS.size());
+    }
+
+    @Test
+    void setDateAndThrowOnHttpErrorAreErgonomicFromJava() throws Exception {
+        SetDate setDate = SetDate.create();
+        ThrowOnHttpError throwOnError = ThrowOnHttpError.create();
+
+        HttpTransport transport =
+                (req, call) ->
+                        Response.builder()
+                                .request(req)
+                                .status(Status.OK)
+                                .protocol(Protocol.HTTP_1_1)
+                                .addHeader("Echo-Date", req.getHeaders().get(HttpHeaderName.DATE))
+                                .build();
+
+        HttpPipeline pipeline =
+                HttpPipeline.builder(transport).install(setDate).install(throwOnError).build();
+
+        Request get =
+                Request.builder().method(Method.GET).url(new URL("https://api.example/date")).build();
+        try (Response resp = pipeline.send(get)) {
+            assertEquals(Status.OK, resp.getStatus());
+            assertNotNull(resp.getHeaders().get("Echo-Date"));
+        }
+
+        assertEquals("dexpace.set-date", SetDate.ID);
+        assertEquals("dexpace.throw-on-http-error", ThrowOnHttpError.ID);
     }
 }
