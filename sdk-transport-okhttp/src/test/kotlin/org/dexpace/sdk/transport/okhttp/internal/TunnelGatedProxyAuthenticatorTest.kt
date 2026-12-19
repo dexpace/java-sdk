@@ -20,6 +20,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.Route
 import okhttp3.TlsVersion
+import java.io.File
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
@@ -32,13 +33,15 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /**
  * Drives [TunnelGatedProxyAuthenticator] directly with each kind of `407` OkHttp hands a proxy
  * authenticator, and with two inputs no wire exchange produces: a response without a handshake
  * on a TLS tunnel route, and no route at all. Each condition of the gate decides at least one
- * row. `OkHttpTunnelProxyAuthTest` holds the same decisions against real OkHttp exchanges, and the
- * check `OkHttpTransport.create`'s KDoc shows a caller is held to the same rows here.
+ * row. `OkHttpTunnelProxyAuthTest` holds the same decisions against real OkHttp exchanges. The
+ * check `OkHttpTransport.create`'s KDoc shows a caller is held to the same rows here, through
+ * [documentedProxyAuthenticator], whose text is held to the KDoc's.
  */
 class TunnelGatedProxyAuthenticatorTest {
     private val proxyAddress: InetSocketAddress = InetSocketAddress.createUnresolved("proxy.invalid", 3128)
@@ -162,32 +165,7 @@ class TunnelGatedProxyAuthenticatorTest {
         }
     }
 
-    /**
-     * The `proxyAuthenticator` the KDoc of `OkHttpTransport.create` shows a caller, copied from
-     * there with `user` and `password` bound, its condition laid out as ktlint requires.
-     */
-    private val documentedCheck: Authenticator =
-        run {
-            val user = "proxy-user"
-            val password = "proxy-password"
-            Authenticator { route, response ->
-                val request = response.request
-                // The proxy reads a request on a route that does not tunnel, and the tunnel's own
-                // CONNECT, which OkHttp sends before any TLS handshake and not over HTTP/2 prior
-                // knowledge. Any other 407 comes from the origin, through the tunnel.
-                val fromProxy =
-                    route?.requiresTunnel() == false ||
-                        (
-                            request.method == "CONNECT" && response.handshake == null &&
-                                response.protocol != Protocol.H2_PRIOR_KNOWLEDGE
-                        )
-                if (!fromProxy || request.header("Proxy-Authorization") != null) {
-                    null
-                } else {
-                    request.newBuilder().header("Proxy-Authorization", Credentials.basic(user, password)).build()
-                }
-            }
-        }
+    private val documentedCheck: Authenticator = documentedProxyAuthenticator("proxy-user", "proxy-password")
 
     @Test
     fun `the check create's KDoc shows answers exactly the 407s the gate passes on`() {
@@ -204,5 +182,46 @@ class TunnelGatedProxyAuthenticatorTest {
                 assertNull(answer, "${case.name}: declined")
             }
         }
+    }
+
+    /**
+     * The lambda that opens with `{ route, response ->` in [text], from its arrow to its closing
+     * brace, with all whitespace removed. Neither the KDoc's check nor its copy holds a brace in a
+     * string or a comment, so counting braces finds the lambda's end.
+     */
+    private fun lambdaBody(text: String): String {
+        val open = text.indexOf("{ route, response ->")
+        assertTrue(open >= 0, "no `{ route, response ->` lambda in:\n$text")
+        var depth = 0
+        for (i in open until text.length) {
+            when (text[i]) {
+                '{' -> depth++
+                '}' -> depth--
+            }
+            if (depth == 0) {
+                return text.substring(open, i + 1).substringAfter("->").filterNot(Char::isWhitespace)
+            }
+        }
+        fail("the lambda at index $open never closes in:\n$text")
+    }
+
+    @Test
+    fun `the check create's KDoc shows is the one these tests run`() {
+        // The test task runs in the module's directory.
+        val transportSource = File("src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt").readText()
+        val kdocBlock =
+            transportSource.substringAfter("```kotlin", missingDelimiterValue = "")
+                .substringBefore("```")
+                .lines()
+                .joinToString("\n") { it.trimStart().removePrefix("*") }
+        val copy =
+            File("src/test/kotlin/org/dexpace/sdk/transport/okhttp/internal/DocumentedProxyAuthenticator.kt")
+                .readText()
+
+        assertEquals(
+            lambdaBody(kdocBlock),
+            lambdaBody(copy),
+            "documentedProxyAuthenticator must be the check create's KDoc shows, whitespace aside",
+        )
     }
 }

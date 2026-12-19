@@ -37,6 +37,16 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // TunnelGatedProxyAuthenticatorTest compares the text of these two sources. An edit to a
+    // comment, the KDoc's code block included, can leave every class file as it was, so without
+    // them as inputs the task counts as up to date, or comes from the build cache, and skips that
+    // comparison.
+    inputs
+        .files(
+            "src/main/kotlin/org/dexpace/sdk/transport/okhttp/OkHttpTransport.kt",
+            "src/test/kotlin/org/dexpace/sdk/transport/okhttp/internal/DocumentedProxyAuthenticator.kt",
+        ).withPropertyName("documentedProxyAuthenticatorSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // Detekt runs normally on this module. It uses the JDK-8 toolchain, so it is unaffected by
