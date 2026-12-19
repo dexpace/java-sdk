@@ -11,6 +11,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.dexpace.sdk.core.http.pipeline.Origin
 import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlResolver
 import java.net.URI
 import java.net.URL
 import kotlin.test.Test
@@ -25,8 +26,8 @@ import kotlin.test.assertTrue
  * `UrlRedactor` against OkHttp's `HttpUrl` and `java.net.URI` across RFC 3986 authority grammar
  * spellings and hostile classes.
  *
- * Covers assertions (a)–(d) of the URL corpus; link resolution moves from `URL(root, spelling)` to
- * the shared RFC 3986 resolver when `Redirect` lands.
+ * Covers assertions (a)–(d) of the URL corpus with spellings resolved through the shared RFC 3986
+ * resolver [UrlResolver.resolveReference] (SD-59).
  */
 class UrlCorpusTest {
     private val trustRoots =
@@ -219,12 +220,7 @@ class UrlCorpusTest {
             val spellings = buildSpellings(root)
             for ((index, pair) in spellings.withIndex()) {
                 val (spelling, tokens) = pair
-                val resolved =
-                    try {
-                        URL(root, spelling)
-                    } catch (_: Exception) {
-                        null
-                    }
+                val resolved = UrlResolver.resolveReference(root, spelling)
                 val entry = CorpusEntry(index, spelling, resolved, tokens)
 
                 if (resolved != null) {
@@ -393,12 +389,7 @@ class UrlCorpusTest {
         tokens: Tokens,
     ) {
         val redacted = UrlRedactor.redactUrlValue(value, allowedParams, secretParams)
-        val resolved =
-            try {
-                URL(root, value)
-            } catch (_: Exception) {
-                null
-            }
+        val resolved = UrlResolver.resolveReference(root, value)
         val exposed =
             buildSet {
                 addAll(tokensReadOutsidePath(value, resolved, tokens))

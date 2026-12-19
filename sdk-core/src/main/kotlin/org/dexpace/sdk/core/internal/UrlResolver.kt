@@ -1,0 +1,273 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.internal
+
+import org.dexpace.sdk.core.client.HttpTransport
+import java.net.MalformedURLException
+import java.net.URI
+import java.net.URISyntaxException
+import java.net.URL
+
+/**
+ * Shared RFC 3986 reference resolver and followable-link validator used by `Redirect`, `Paginator`,
+ * and `UrlCorpusTest` (SD-59, REDIR-14, REDIR-18, REDIR-31, PAGE-19, TRANSPORT-38).
+ */
+internal object UrlResolver {
+    private const val MIN_PORT: Int = 1
+    private const val MAX_PORT: Int = 65535
+    private const val NETWORK_PATH_PREFIX: String = "//"
+    private const val PREFIX_UP: String = "../"
+    private const val PREFIX_CURRENT: String = "./"
+    private const val PREFIX_SLASH_CURRENT: String = "/./"
+    private const val PREFIX_SLASH_UP: String = "/../"
+    private const val DELIMITER_CAPACITY_SLACK: Int = 6
+
+    internal sealed class LinkResolution {
+        internal class Resolved(
+            val rawUrl: URL,
+            val strippedUrl: URL,
+        ) : LinkResolution()
+
+        internal class Unresolvable(
+            val reason: String,
+        ) : LinkResolution()
+    }
+
+    /**
+     * Resolves [reference] against [base] per RFC 3986 §5.2.2 and §5.2.4, returning `null` when
+     * `java.net.URL` refuses the resulting spelling (e.g. an unparseable port or unknown scheme).
+     *
+     * Absolute references (those beginning with a valid RFC 3986 scheme followed by `':'`) are
+     * parsed as written without dot-segment removal (REDIR-14). Relative references — including
+     * network-path references (`//…`), empty-authority spellings (`///…`, `////…`), absolute-path
+     * references, relative-path references, query-only references (`?…`), and fragment-only
+     * references (`#…`) — follow RFC 3986 §5.2.2–§5.2.4 exactly.
+     */
+    internal fun resolveReference(
+        base: URL,
+        reference: String,
+    ): URL? =
+        try {
+            if (hasScheme(reference)) {
+                URL(reference)
+            } else {
+                URL(resolveRelativeText(base, reference))
+            }
+        } catch (_: MalformedURLException) {
+            null
+        }
+
+    /**
+     * Resolves [reference] against [base] and validates that the target can be followed as an
+     * `http`/`https` link:
+     * 1. [resolveReference] succeeds (`java.net.URL` accepts it).
+     * 2. `java.net.URI` accepts the resolved text with userinfo still present (rejecting spaces,
+     *    backslashes, and other characters outside `URI` syntax identically across JDK versions).
+     * 3. The scheme is `http` or `https` (REDIR-31).
+     * 4. After stripping userinfo via [UrlParts.stripUserinfo], the host is non-empty and any
+     *    explicit port is in `1..65535`.
+     * 5. When [transport] is non-null, [HttpTransport.canSend] returns `true` for the stripped URL.
+     */
+    @Suppress("ReturnCount")
+    internal fun resolveFollowableLink(
+        base: URL,
+        reference: String,
+        transport: HttpTransport? = null,
+    ): LinkResolution {
+        val resolved = resolveReference(base, reference) ?: return LinkResolution.Unresolvable("MalformedURLException")
+        try {
+            URI(resolved.toExternalForm())
+        } catch (_: URISyntaxException) {
+            return LinkResolution.Unresolvable("URISyntaxException")
+        }
+        if (!UrlParts.isHttpScheme(resolved.protocol)) {
+            return LinkResolution.Unresolvable("UnsupportedScheme")
+        }
+        val stripped =
+            try {
+                UrlParts.stripUserinfo(resolved)
+            } catch (_: MalformedURLException) {
+                return LinkResolution.Unresolvable("MalformedURLException")
+            }
+        if (stripped.host.isNullOrEmpty()) {
+            return LinkResolution.Unresolvable("EmptyHost")
+        }
+        val port = stripped.port
+        if (port != -1 && port !in MIN_PORT..MAX_PORT) {
+            return LinkResolution.Unresolvable("InvalidPort")
+        }
+        if (transport != null && !transport.canSend(stripped)) {
+            return LinkResolution.Unresolvable("TransportCannotSend")
+        }
+        return LinkResolution.Resolved(rawUrl = resolved, strippedUrl = stripped)
+    }
+
+    private fun resolveRelativeText(
+        base: URL,
+        reference: String,
+    ): String {
+        val hashIdx = reference.indexOf('#')
+        val beforeFrag = if (hashIdx >= 0) reference.substring(0, hashIdx) else reference
+        val refFragment = if (hashIdx >= 0) reference.substring(hashIdx + 1) else null
+
+        val queryIdx = beforeFrag.indexOf('?')
+        val beforeQuery = if (queryIdx >= 0) beforeFrag.substring(0, queryIdx) else beforeFrag
+        val refQuery = if (queryIdx >= 0) beforeFrag.substring(queryIdx + 1) else null
+
+        val targetAuthority: String?
+        val targetPath: String
+        val targetQuery: String?
+
+        if (beforeQuery.startsWith(NETWORK_PATH_PREFIX)) {
+            val slashIdx = beforeQuery.indexOf('/', startIndex = NETWORK_PATH_PREFIX.length)
+            if (slashIdx >= 0) {
+                targetAuthority = beforeQuery.substring(NETWORK_PATH_PREFIX.length, slashIdx)
+                targetPath = removeDotSegments(beforeQuery.substring(slashIdx))
+            } else {
+                targetAuthority = beforeQuery.substring(NETWORK_PATH_PREFIX.length)
+                targetPath = ""
+            }
+            targetQuery = refQuery
+        } else {
+            targetAuthority = base.authority
+            if (beforeQuery.isEmpty()) {
+                targetPath = base.path ?: ""
+                targetQuery = refQuery ?: base.query
+            } else {
+                targetPath =
+                    if (beforeQuery.startsWith("/")) {
+                        removeDotSegments(beforeQuery)
+                    } else {
+                        removeDotSegments(mergePath(base, beforeQuery))
+                    }
+                targetQuery = refQuery
+            }
+        }
+
+        return assembleUrl(
+            scheme = base.protocol,
+            authority = targetAuthority,
+            path = targetPath,
+            query = targetQuery,
+            fragment = refFragment,
+        )
+    }
+
+    private fun mergePath(
+        base: URL,
+        refPath: String,
+    ): String {
+        val basePath = base.path ?: ""
+        if (base.authority != null && basePath.isEmpty()) {
+            return "/$refPath"
+        }
+        val lastSlash = basePath.lastIndexOf('/')
+        return if (lastSlash >= 0) {
+            basePath.substring(0, lastSlash + 1) + refPath
+        } else {
+            refPath
+        }
+    }
+
+    /**
+     * Removes `.` and `..` path segments per RFC 3986 §5.2.4.
+     */
+    internal fun removeDotSegments(path: String): String {
+        if (path.indexOf('.') < 0) {
+            return path
+        }
+        var input = path
+        val output = StringBuilder(path.length)
+        while (input.isNotEmpty()) {
+            when {
+                input.startsWith(PREFIX_UP) -> input = input.substring(PREFIX_UP.length)
+                input.startsWith(PREFIX_CURRENT) -> input = input.substring(PREFIX_CURRENT.length)
+                input.startsWith(PREFIX_SLASH_CURRENT) -> input = "/" + input.substring(PREFIX_SLASH_CURRENT.length)
+                input == "/." -> input = "/"
+                input.startsWith(PREFIX_SLASH_UP) -> {
+                    input = "/" + input.substring(PREFIX_SLASH_UP.length)
+                    popLastSegment(output)
+                }
+                input == "/.." -> {
+                    input = "/"
+                    popLastSegment(output)
+                }
+                input == "." || input == ".." -> input = ""
+                else -> {
+                    val searchFrom = if (input[0] == '/') 1 else 0
+                    val nextSlash = input.indexOf('/', searchFrom)
+                    if (nextSlash < 0) {
+                        output.append(input)
+                        input = ""
+                    } else {
+                        output.append(input, 0, nextSlash)
+                        input = input.substring(nextSlash)
+                    }
+                }
+            }
+        }
+        return output.toString()
+    }
+
+    private fun popLastSegment(output: StringBuilder) {
+        val lastSlash = output.lastIndexOf("/")
+        if (lastSlash >= 0) {
+            output.setLength(lastSlash)
+        } else {
+            output.setLength(0)
+        }
+    }
+
+    private fun assembleUrl(
+        scheme: String,
+        authority: String?,
+        path: String,
+        query: String?,
+        fragment: String?,
+    ): String {
+        val capacity =
+            scheme.length +
+                (authority?.length ?: 0) +
+                path.length +
+                (query?.length ?: 0) +
+                (fragment?.length ?: 0) +
+                DELIMITER_CAPACITY_SLACK
+        return StringBuilder(capacity).apply {
+            append(scheme)
+            if (authority != null) {
+                append("://").append(authority)
+            } else {
+                append(':')
+            }
+            append(path)
+            if (query != null) {
+                append('?').append(query)
+            }
+            if (fragment != null) {
+                append('#').append(fragment)
+            }
+        }.toString()
+    }
+
+    private fun hasScheme(ref: String): Boolean {
+        val colon = ref.indexOf(':')
+        if (colon <= 0 || !isAsciiAlpha(ref[0])) {
+            return false
+        }
+        for (i in 1 until colon) {
+            if (!isSchemeChar(ref[i])) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun isSchemeChar(c: Char): Boolean = isAsciiAlpha(c) || c in '0'..'9' || c in "+-."
+
+    private fun isAsciiAlpha(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z'
+}
