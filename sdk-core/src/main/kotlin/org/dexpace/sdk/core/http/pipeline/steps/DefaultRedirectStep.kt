@@ -44,15 +44,19 @@ import java.util.Locale
  * chain that has left the caller's origin stays credential-free — including a same-origin
  * sub-redirect on the foreign host. The concrete guarantee: with the shipped
  * [BearerTokenAuthStep] / [KeyCredentialAuthStep], a cross-origin redirect never carries the
- * caller's bearer/key credential to the foreign host. A custom AUTH step that ignores the
- * marker does not inherit this guarantee.
+ * caller's bearer credential, or a key credential stamped under `Authorization`, to the foreign
+ * host. A key stamped under another header is still copied onto the hop from the request the
+ * transport sent (#228). A custom AUTH step that ignores the marker does not inherit this
+ * guarantee.
  *
  * On a cross-origin redirect the `Cookie` and `Proxy-Authorization` headers are also
  * stripped, matching browser / OkHttp / JDK behaviour — they are origin-scoped credentials
  * that must not follow a redirect to a different host.
  *
  * If the `Location` header carries `userinfo` (`https://user:pass@host`), it is dropped
- * before reissue — server-supplied credentials must not be used.
+ * before reissue — server-supplied credentials must not be used. A `Location` whose authority
+ * `java.net.URI` reads as registry-based, such as one with two `@` or a non-ASCII host, still
+ * keeps its userinfo (#597).
  *
  * ## Method / body matrix
  *

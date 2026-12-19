@@ -25,15 +25,17 @@ import java.net.URL
  * To close that gap without giving [Request] a generic attribute bag, the redirect step tags a
  * cross-origin re-issued request with a private sentinel header ([MARKER_HEADER]). The shipped
  * [AuthStep] base recognises the marker, skips credential stamping, and strips the marker before
- * the request continues downstream — so it never reaches the wire. A user-supplied `Location`
- * cannot forge the marker into a leak: the marker only *suppresses* stamping; it never *causes* a
- * credential to be sent.
+ * the request continues downstream — so it never reaches the wire through a pipeline with an
+ * auth step. A pipeline with none, such as `HttpPipeline.standard`'s, forwards it to the
+ * transport (#219). A user-supplied `Location` cannot forge the marker into a leak: the marker
+ * only *suppresses* stamping; it never *causes* a credential to be sent.
  */
 internal object CrossOriginRedirectMarker {
     /**
      * Private, SDK-internal request header set by [DefaultRedirectStep] on a cross-origin
-     * re-issue and consumed (then removed) by [AuthStep]. The `X-Dexpace-Internal-` prefix and
-     * the unconditional strip in [AuthStep.process] guarantee it never escapes to a transport.
+     * re-issue and consumed (then removed) by [AuthStep]. The unconditional strip in
+     * [AuthStep.process] keeps it from the transport in a pipeline with an auth step; a pipeline
+     * with none forwards it (#219).
      */
     const val MARKER_HEADER: String = "X-Dexpace-Internal-Cross-Origin-Redirect"
 
