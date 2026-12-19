@@ -425,11 +425,11 @@ class OkioBufferTest {
         assertFailsWith<IllegalArgumentException> { dst.write(src, -1) }
     }
 
-    // ----- DefaultImpls bridge for copyTo (one-arg form) -----
+    // ----- Default-argument bridge for copyTo (one-arg form) -----
 
     @Test
     fun `copyTo with default arguments copies the whole buffer`() {
-        // Exercises the kotlin DefaultImpls bridge for copyTo(out) -> copyTo(out, 0, size).
+        // Exercises the synthetic `Buffer.copyTo$default` bridge for copyTo(out) -> copyTo(out, 0, size).
         val src = bufferWith("whole".toByteArray())
         val dst = freshBuffer()
         src.copyTo(dst)

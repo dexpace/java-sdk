@@ -21,7 +21,7 @@ class ChallengeHandlerTest {
      * A handler that overrides ONLY the four-argument `handleChallenges` so the
      * three-argument default-method overload exercises the interface's delegating
      * implementation. This is what wires up coverage on `ChallengeHandler.handleChallenges`
-     * (3-arg) and `ChallengeHandler$DefaultImpls`.
+     * (3-arg interface default method).
      */
     private class CapturingHandler(
         private val acceptable: Boolean = true,

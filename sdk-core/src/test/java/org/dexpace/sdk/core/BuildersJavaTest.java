@@ -24,10 +24,10 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger;
 import org.junit.jupiter.api.Test;
 
 /**
- * Verifies Java callers see every renamed `X.Builder` nested class, `ProxyOptions.Builder`, and
- * the `Class<?>` constructor on `ClientLogger`.
+ * Verifies Java callers see every renamed {@code X.Builder} nested class,
+ * {@link ProxyOptions.Builder}, and the {@code Class<?>} constructor on {@link ClientLogger}.
  */
-class BuildersJavaTest {
+final class BuildersJavaTest {
     @Test
     void renamedBuildersAreConstructibleFromJava() {
         Request.Builder requestBuilder = new Request.Builder()

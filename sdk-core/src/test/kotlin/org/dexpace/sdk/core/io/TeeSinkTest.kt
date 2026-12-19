@@ -355,9 +355,9 @@ class TeeSinkTest {
 
     @Test
     fun `buffer copyTo default arguments delegate to copyTo with offset and size`() {
-        // Exercises the synthetic `Buffer.copyTo(out)` bridge generated for the default
+        // Exercises the synthetic `Buffer.copyTo$default` bridge generated for the default
         // argument values declared on the interface. Without a caller using the default form,
-        // the synthetic accessor on `Buffer$DefaultImpls` stays uncovered.
+        // `Buffer.copyTo$default` on `Buffer` stays uncovered.
         val src: Buffer = OkioIoProvider.buffer().apply { writeUtf8("default-args") }
         val dst: Buffer = OkioIoProvider.buffer()
         // 1-arg form uses offset=0, byteCount=size-offset defaults.
