@@ -268,7 +268,7 @@ class RetryRecoveryTest {
         // bare POST has no payload to re-send, but it is non-idempotent, so it must NOT be retried
         // — a second POST could duplicate a side effect the server already applied. Exercises the
         // body == null branch of canRetry on a non-idempotent method. Mirrors the
-        // `body-less POST is NOT retried` case in the http.pipeline DefaultRetryStep suite.
+        // `body-less POST is NOT retried` case in the http.pipeline.legacy DefaultRetryStep suite.
         val client = FakeClient()
         val request = requestPostBodyless()
         val step = RetryRecovery(client, zeroDelaySettings(InstantScheduler()), request)
@@ -283,7 +283,7 @@ class RetryRecoveryTest {
         // Control for the body == null branch: with no body the gate falls through to method
         // idempotency. PUT is idempotent, so a body-less PUT is retry-safe and retries normally —
         // here the single retry succeeds. Mirrors the `body-less PUT IS retried` control in the
-        // http.pipeline DefaultRetryStep suite.
+        // http.pipeline.legacy DefaultRetryStep suite.
         val ok = response(SC_OK)
         val client = FakeClient(listOf(Canned.Ok(ok)))
         val request = requestPutBodyless()
