@@ -7,12 +7,15 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
+import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
+import org.dexpace.sdk.core.auth.HttpBasicAuthenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.request.AttributeKey
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -88,6 +91,8 @@ class RedactedToStringTest {
          */
         private val COVERED_TREE_CLASSES: Set<String> =
             setOf(
+                "org.dexpace.sdk.core.auth.ApiKeyAuthenticator",
+                "org.dexpace.sdk.core.auth.HttpBasicAuthenticator",
                 "org.dexpace.sdk.core.auth.SecurityRequirement",
                 "org.dexpace.sdk.core.client.Call",
                 "org.dexpace.sdk.core.http.pipeline.Chain",
@@ -105,6 +110,7 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.events.RedirectFollowed",
                 "org.dexpace.sdk.core.http.pipeline.events.RetryScheduled",
                 "org.dexpace.sdk.core.http.pipeline.events.SecretStripped",
+                "org.dexpace.sdk.core.http.pipeline.plugins.Auth",
             )
     }
 
@@ -190,6 +196,7 @@ class RedactedToStringTest {
         val response: Response = okResponse(req, "hello-world")
         val peeked: PeekedResponse = response.peek(16)
 
+        val authSamples = sampleAuthSamples(transport)
         val capturedContext = sampleCapturedContext()
         val coreEventSamples = sampleCoreEventPayloads(call, req)
 
@@ -211,6 +218,7 @@ class RedactedToStringTest {
                     "EventDefinition" to
                         org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED.toString(),
                 )
+            samples.addAll(authSamples)
             samples.addAll(coreEventSamples)
             for (event in capturedEvents) {
                 samples.add(event.javaClass.simpleName to event.toString())
@@ -223,6 +231,31 @@ class RedactedToStringTest {
         } finally {
             peeked.response.close()
         }
+    }
+
+    private fun sampleAuthSamples(transport: FakeHttpTransport): List<Pair<String, String>> {
+        val apiKeyHeader =
+            ApiKeyAuthenticator.header("apiKeyHeader", HttpHeaderName.fromString("X-Api-Key"), PLANTED_API_KEY)
+        val apiKeyQuery = ApiKeyAuthenticator.query("apiKeyQuery", "api_key", PLANTED_QUERY)
+        val apiKeyCookie = ApiKeyAuthenticator.cookie("apiKeyCookie", "sid", PLANTED_COOKIE)
+        val basicAuth = HttpBasicAuthenticator("basic", PLANTED_USERINFO_USER, PLANTED_USERINFO_PASS)
+        val authPlugin =
+            Auth.builder()
+                .authenticator(apiKeyHeader)
+                .authenticator(apiKeyQuery)
+                .authenticator(apiKeyCookie)
+                .authenticator(basicAuth)
+                .defaultSecurity(SecurityRequirement.of("apiKeyHeader"))
+                .build()
+        val authPipeline = HttpPipeline.builder(transport).install(authPlugin).build()
+        return listOf(
+            "ApiKeyAuthenticator.header" to apiKeyHeader.toString(),
+            "ApiKeyAuthenticator.query" to apiKeyQuery.toString(),
+            "ApiKeyAuthenticator.cookie" to apiKeyCookie.toString(),
+            "HttpBasicAuthenticator" to basicAuth.toString(),
+            "Auth" to authPlugin.toString(),
+            "AuthPipeline.describe" to authPipeline.describe(),
+        )
     }
 
     private fun assertNoPlantedSecrets(samples: List<Pair<String, String>>) {
