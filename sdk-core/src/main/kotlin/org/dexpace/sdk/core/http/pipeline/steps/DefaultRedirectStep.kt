@@ -34,23 +34,29 @@ import java.util.Locale
  *
  * Because the AUTH stage runs *inside* the redirect loop, it would otherwise re-stamp the
  * caller's credential onto whatever host the redirect targets. To prevent a credential leak
- * to a server-chosen foreign origin, a **cross-origin** re-issue — one whose scheme, host, or
- * port differs from the **original** request's origin — is tagged with an internal marker (see
+ * to a server-chosen foreign origin, a **cross-origin** re-issue — one whose scheme differs from
+ * the **original** request's, or whose authority differs from the original's unless both are
+ * plain authorities, as `REDIR-8` in `docs/product-spec.md` defines one, naming the same host and
+ * port (see [CrossOriginRedirectMarker.isCrossOrigin]) — is tagged with an internal marker (see
  * [CrossOriginRedirectMarker]); the shipped [AuthStep] implementations skip stamping when
  * the marker is present and strip it before the request reaches the wire. The comparison is
  * against the original origin, not the immediately preceding hop, so every hop of a multi-hop
  * chain that has left the caller's origin stays credential-free — including a same-origin
  * sub-redirect on the foreign host. The concrete guarantee: with the shipped
  * [BearerTokenAuthStep] / [KeyCredentialAuthStep], a cross-origin redirect never carries the
- * caller's bearer/key credential to the foreign host. A custom AUTH step that ignores the
- * marker does not inherit this guarantee.
+ * caller's bearer credential, or a key credential stamped under `Authorization`, to the foreign
+ * host. A key stamped under another header is still copied onto the hop from the request the
+ * transport sent (#228). A custom AUTH step that ignores the marker does not inherit this
+ * guarantee.
  *
  * On a cross-origin redirect the `Cookie` and `Proxy-Authorization` headers are also
  * stripped, matching browser / OkHttp / JDK behaviour — they are origin-scoped credentials
  * that must not follow a redirect to a different host.
  *
  * If the `Location` header carries `userinfo` (`https://user:pass@host`), it is dropped
- * before reissue — server-supplied credentials must not be used.
+ * before reissue — server-supplied credentials must not be used. A `Location` whose authority
+ * `java.net.URI` reads as registry-based, such as one with two `@` or a non-ASCII host, still
+ * keeps its userinfo (#597).
  *
  * ## Method / body matrix
  *

@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.pagination
 
+import org.dexpace.sdk.core.http.common.UrlAuthority
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import java.net.MalformedURLException
@@ -80,8 +81,8 @@ public class LinkHeaderPaginationStrategy<T>
          * RFC 8288) against the originating page's response URL. Returns `null` — signalling
          * end-of-stream — when `java.net.URI` refuses the target or the URL it resolves to, when
          * an absolute target has no authority of its own, when `java.net.URL` cannot resolve it
-         * (such as an unknown scheme), or when the resolved authority fails
-         * [hasValidRfc3986Authority].
+         * (such as an unknown scheme), or when the resolved authority is not plain
+         * ([UrlAuthority.isPlain]).
          */
         private fun resolveNextUrl(
             response: Response,
@@ -111,7 +112,7 @@ public class LinkHeaderPaginationStrategy<T>
                 // percent-encoded host, which OkHttp decodes, is left to #565; a link to another
                 // origin is followed with the initial request's headers, as #268 records.
                 URI(resolved.toExternalForm())
-                if (hasValidRfc3986Authority(resolved)) resolved else null
+                if (UrlAuthority.isPlain(resolved)) resolved else null
             } catch (ignored: MalformedURLException) {
                 // Unresolvable next link (e.g. unknown scheme): stop paginating rather than letting
                 // the exception abort iteration.
@@ -120,42 +121,6 @@ public class LinkHeaderPaginationStrategy<T>
                 // Invalid RFC 3986 URI syntax (e.g. backslash or whitespace): stop paginating.
                 null
             }
-
-        private fun hasValidRfc3986Authority(url: URL): Boolean {
-            val authority = url.authority
-            if (authority.isNullOrEmpty() || url.host.isNullOrEmpty()) return false
-            var atCount = 0
-            for (ch in authority) {
-                if (ch == '@') {
-                    atCount++
-                    // Parsing clears url.host on a second '@' from JDK 8u121 on, but JDK 8
-                    // updates before it keep an '@' in the host, as URL(protocol, host, port,
-                    // file) does on JDK 8 and 11; OkHttp splits such an authority at its last '@'.
-                    if (atCount > 1) return false
-                } else if (!isRfc3986AuthorityChar(ch)) {
-                    return false
-                }
-            }
-            return hasValidRfc3986Port(authority)
-        }
-
-        /**
-         * Returns whether the port of [authority], which may be absent or empty, is RFC 3986
-         * §3.2.3's `port = *DIGIT`. `java.net.URL` reads a signed port (`:+443` as 443, `:-1` as
-         * no port), which the character scan admits, as `-` and `+` are authority characters,
-         * while OkHttp refuses `-1` and `java.net.URI` finds no host in either.
-         */
-        private fun hasValidRfc3986Port(authority: String): Boolean {
-            // After the userinfo and past an IP literal's ']', the port is what follows a ':'.
-            val afterHost = authority.substringAfter('@').substringAfterLast(']')
-            return afterHost.substringAfter(':', missingDelimiterValue = "").all { it in '0'..'9' }
-        }
-
-        private fun isRfc3986AuthorityChar(ch: Char): Boolean =
-            ch in 'a'..'z' ||
-                ch in 'A'..'Z' ||
-                ch in '0'..'9' ||
-                ch in "-._~%!$&'()*+,;=:[]"
 
         /**
          * Parses an RFC 5988 `Link` header value (possibly the concatenation of multiple
