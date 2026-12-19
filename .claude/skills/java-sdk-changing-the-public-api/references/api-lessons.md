@@ -1,8 +1,8 @@
 # Public API lessons
 
 What a change to a published module's API meets that `apiCheck` does not say: breaks its dump shows
-that no Breaking list named, breaks its dump cannot show, of which a security fix makes none but a
-changed exception type, and how Java reaches a Kotlin member.
+that no Breaking list named, breaks its dump cannot show, a security fix's behaviour changes, of
+which only a changed exception type breaks, and how Java reaches a Kotlin member.
 
 ## List each signature the dump loses under Breaking, with what a caller writes instead
 `dump-removals-listed-as-breaking`
