@@ -7,11 +7,13 @@
 
 package org.dexpace.sdk.transport.okhttp.internal
 
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody
 import okio.BufferedSink
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import org.dexpace.sdk.core.http.request.FileRequestBody
+import org.dexpace.sdk.core.internal.OutboundHeaderPolicy
 
 /**
  * Streams a [FileRequestBody] onto OkHttp's [RequestBody] with okio's zero-copy file path.
@@ -39,7 +41,8 @@ internal class FileRequestBodyAdapter(
     private val sdkBody: FileRequestBody,
     private val explicitContentType: String? = null,
 ) : RequestBody() {
-    override fun contentType(): okhttp3.MediaType? = resolveOkHttpContentType(explicitContentType, sdkBody.mediaType())
+    override fun contentType(): okhttp3.MediaType? =
+        OutboundHeaderPolicy.resolveContentType(explicitContentType, sdkBody.mediaType())?.toMediaTypeOrNull()
 
     override fun contentLength(): Long = sdkBody.count
 

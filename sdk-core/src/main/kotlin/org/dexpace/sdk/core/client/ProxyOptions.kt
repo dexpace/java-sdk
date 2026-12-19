@@ -11,7 +11,11 @@ import org.dexpace.sdk.core.auth.ChallengeHandler
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.internal.checkRequired
+import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
 import java.net.URI
 import java.util.Collections
 import java.util.regex.Pattern
@@ -102,6 +106,39 @@ public class ProxyOptions private constructor(
      */
     public fun bypassesProxy(host: String): Boolean =
         bypassAllHosts || nonProxyPatterns.any { it.matcher(host).matches() }
+
+    /**
+     * Returns a [ProxySelector] that routes through this proxy for non-bypassed hosts and returns
+     * [Proxy.NO_PROXY] when [URI.getHost] is absent or [bypassesProxy] matches it.
+     *
+     * Maps [Type.HTTP] to [Proxy.Type.HTTP] and [Type.SOCKS4]/[Type.SOCKS5] to [Proxy.Type.SOCKS].
+     */
+    public fun toProxySelector(): ProxySelector {
+        val javaType =
+            when (type) {
+                Type.HTTP -> Proxy.Type.HTTP
+                Type.SOCKS4, Type.SOCKS5 -> Proxy.Type.SOCKS
+            }
+        val proxy = Proxy(javaType, address)
+        return object : ProxySelector() {
+            override fun select(uri: URI?): List<Proxy> {
+                val host = uri?.host ?: return listOf(Proxy.NO_PROXY)
+                return if (bypassesProxy(host)) {
+                    listOf(Proxy.NO_PROXY)
+                } else {
+                    listOf(proxy)
+                }
+            }
+
+            override fun connectFailed(
+                uri: URI?,
+                sa: SocketAddress?,
+                ioe: IOException?,
+            ) {
+                // No-op: connection retries are driven by the pipeline's retry plugin.
+            }
+        }
+    }
 
     /** Returns a fresh [Builder] prefilled with this configuration's fields. */
     public fun newBuilder(): Builder = Builder(this)

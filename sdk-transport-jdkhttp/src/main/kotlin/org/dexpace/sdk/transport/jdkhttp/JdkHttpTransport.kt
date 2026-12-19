@@ -26,11 +26,7 @@ import java.io.InterruptedIOException
 import java.net.Authenticator
 import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
-import java.net.Proxy
-import java.net.ProxySelector
-import java.net.SocketAddress
 import java.net.SocketTimeoutException
-import java.net.URI
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -619,14 +615,7 @@ public class JdkHttpTransport private constructor(
                 // applying. See KDoc above for the system-wide workaround.
                 return
             }
-            val proxy = Proxy(Proxy.Type.HTTP, options.address)
-            val selector =
-                if (options.nonProxyHosts.isEmpty() && !options.bypassAllHosts) {
-                    ProxySelector.of(options.address)
-                } else {
-                    NonProxyHostSelector(options, proxy)
-                }
-            clientBuilder.proxy(selector)
+            clientBuilder.proxy(options.toProxySelector())
             val user = options.username
             val pass = options.password
             if (user != null && pass != null) {
@@ -674,36 +663,6 @@ public class JdkHttpTransport private constructor(
                 return null
             }
             return PasswordAuthentication(username, password.copyOf())
-        }
-    }
-
-    /**
-     * Wraps the JDK client's default proxy-selector semantics so non-proxy-host patterns
-     * from [ProxyOptions] are honoured: hosts the [ProxyOptions] would bypass return
-     * `Proxy.NO_PROXY`, everything else returns the configured proxy.
-     *
-     * Defined as a private nested class so the builder closure stays clean.
-     */
-    private class NonProxyHostSelector(
-        private val options: ProxyOptions,
-        private val proxy: Proxy,
-    ) : ProxySelector() {
-        override fun select(uri: URI): List<Proxy> {
-            val host = uri.host ?: return listOf(Proxy.NO_PROXY)
-            return if (options.bypassesProxy(host)) {
-                listOf(Proxy.NO_PROXY)
-            } else {
-                listOf(proxy)
-            }
-        }
-
-        override fun connectFailed(
-            uri: URI,
-            sa: SocketAddress,
-            ioe: IOException,
-        ) {
-            // No-op: the SDK doesn't track per-proxy failure backoff at the transport layer.
-            // Connection retries are driven by the pipeline's retry step instead.
         }
     }
 }

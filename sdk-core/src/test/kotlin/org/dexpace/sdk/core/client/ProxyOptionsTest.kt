@@ -12,7 +12,9 @@ import org.dexpace.sdk.core.auth.AuthorizationHeader
 import org.dexpace.sdk.core.auth.ChallengeHandler
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.request.Method
+import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -1107,6 +1109,46 @@ class ProxyOptionsTest {
         assertFailsWith<UnsupportedOperationException> {
             (po.nonProxyHosts as MutableList<String>).add("*.mutated.example.com")
         }
+    }
+
+    @Test
+    fun `toProxySelector bypasses matching hosts and URIs without a host`() {
+        val addr = InetSocketAddress.createUnresolved("proxy.example", 8080)
+        val po =
+            proxyOptions(
+                type = ProxyOptions.Type.HTTP,
+                address = addr,
+                nonProxyHosts = listOf("localhost", "*.internal.example"),
+            )
+        val selector = po.toProxySelector()
+
+        assertEquals(listOf(Proxy.NO_PROXY), selector.select(URI.create("https://localhost:8443/health")))
+        assertEquals(listOf(Proxy.NO_PROXY), selector.select(URI.create("https://api.internal.example/v1")))
+        assertEquals(listOf(Proxy.NO_PROXY), selector.select(URI.create("mailto:user@example.com")))
+        assertEquals(listOf(Proxy.NO_PROXY), selector.select(null))
+        assertEquals(
+            listOf(Proxy(Proxy.Type.HTTP, addr)),
+            selector.select(URI.create("https://public.example/v1")),
+        )
+        // connectFailed is a documented no-op and must not throw.
+        selector.connectFailed(URI.create("https://public.example/v1"), addr, IOException("refused"))
+    }
+
+    @Test
+    fun `toProxySelector honours bypassAllHosts and maps SOCKS proxy types`() {
+        val addr = InetSocketAddress.createUnresolved("socks.example", 1080)
+        val socks4 = proxyOptions(type = ProxyOptions.Type.SOCKS4, address = addr).toProxySelector()
+        val socks5 = proxyOptions(type = ProxyOptions.Type.SOCKS5, address = addr).toProxySelector()
+        assertEquals(listOf(Proxy(Proxy.Type.SOCKS, addr)), socks4.select(URI.create("https://public.example/")))
+        assertEquals(listOf(Proxy(Proxy.Type.SOCKS, addr)), socks5.select(URI.create("https://public.example/")))
+
+        val bypassed =
+            proxyOptions(
+                type = ProxyOptions.Type.HTTP,
+                address = addr,
+                bypassAllHosts = true,
+            ).toProxySelector()
+        assertEquals(listOf(Proxy.NO_PROXY), bypassed.select(URI.create("https://public.example/")))
     }
 
     private fun proxyOptions(

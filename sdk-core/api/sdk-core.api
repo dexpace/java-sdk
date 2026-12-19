@@ -324,6 +324,7 @@ public final class org/dexpace/sdk/core/client/ProxyOptions {
 	public final fun getType ()Lorg/dexpace/sdk/core/client/ProxyOptions$Type;
 	public final fun getUsername ()Ljava/lang/String;
 	public final fun newBuilder ()Lorg/dexpace/sdk/core/client/ProxyOptions$Builder;
+	public final fun toProxySelector ()Ljava/net/ProxySelector;
 	public fun toString ()Ljava/lang/String;
 }
 

@@ -27,11 +27,7 @@ import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
 import org.dexpace.sdk.transport.okhttp.internal.TunnelGatedProxyAuthenticator
 import java.io.IOException
 import java.io.InterruptedIOException
-import java.net.Proxy
-import java.net.ProxySelector
-import java.net.SocketAddress
 import java.net.SocketTimeoutException
-import java.net.URI
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -578,19 +574,7 @@ public class OkHttpTransport private constructor(
                             "proxyAuthenticator to create().",
                     )
             }
-            val javaType =
-                when (options.type) {
-                    ProxyOptions.Type.HTTP -> Proxy.Type.HTTP
-                    ProxyOptions.Type.SOCKS4, ProxyOptions.Type.SOCKS5 -> Proxy.Type.SOCKS
-                }
-            val proxy = Proxy(javaType, options.address)
-            if (options.nonProxyHosts.isEmpty() && !options.bypassAllHosts) {
-                okBuilder.proxy(proxy)
-            } else {
-                okBuilder.proxySelector(
-                    NonProxyHostSelector(options, proxy),
-                )
-            }
+            okBuilder.proxySelector(options.toProxySelector())
             val user = options.username
             val pass = options.password
             if (user != null && pass != null) {
@@ -613,36 +597,6 @@ public class OkHttpTransport private constructor(
                     ),
                 )
             }
-        }
-    }
-
-    /**
-     * Wraps OkHttp's default [ProxySelector] semantics so non-proxy-host patterns from
-     * [ProxyOptions] are honoured: hosts the [ProxyOptions] would bypass return
-     * `Proxy.NO_PROXY`, everything else returns the configured proxy.
-     *
-     * Defined as a private nested class so the builder closure stays clean.
-     */
-    private class NonProxyHostSelector(
-        private val options: ProxyOptions,
-        private val proxy: Proxy,
-    ) : ProxySelector() {
-        override fun select(uri: URI): List<Proxy> {
-            val host = uri.host ?: return listOf(Proxy.NO_PROXY)
-            return if (options.bypassesProxy(host)) {
-                listOf(Proxy.NO_PROXY)
-            } else {
-                listOf(proxy)
-            }
-        }
-
-        override fun connectFailed(
-            uri: URI,
-            sa: SocketAddress,
-            ioe: IOException,
-        ) {
-            // No-op: the SDK doesn't track per-proxy failure backoff at the transport layer.
-            // Connection retries are driven by the pipeline's retry step instead.
         }
     }
 }
