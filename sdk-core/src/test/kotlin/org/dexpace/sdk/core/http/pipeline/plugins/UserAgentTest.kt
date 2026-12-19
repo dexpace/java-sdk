@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -29,6 +30,41 @@ import kotlin.test.assertTrue
  * Port of `ClientIdentityStepTest` for the [UserAgent] built-in CALL plugin (SD-66, RECOV-33).
  * Every behavioural assertion runs through both the blocking (`send`) and asynchronous
  * (`sendAsync`) drivers.
+ *
+ * Legacy `ClientIdentityStepTest` dispositions (design §10.1 / plan §2.2):
+ * - `default step on a request with no User-Agent sets dexpace-sdk and jvm tokens` → *row*:
+ *   `default plugin on request with no User-Agent sets dexpace-sdk and jvm tokens`.
+ * - `append mode prepends caller's User-Agent to the SDK tokens` → *row*: `append mode appends
+ *   SDK tokens after existing User-Agent`.
+ * - `replace mode overwrites caller's User-Agent with the SDK tokens` → *row*: `replace mode
+ *   overwrites all existing header values with token line`.
+ * - `custom token list joins tokens with single spaces` → *row*: `custom tokens join with single
+ *   spaces and discard default seed on first addToken`.
+ * - `custom header name emits the token line on that header instead of User-Agent` → *row*:
+ *   `custom header name writes to that header instead of User-Agent`.
+ * - `empty token list is a no-op — request is returned unchanged` → *changed*: `empty token is a
+ *   no-op and leaves existing header unchanged` (via `addToken("")`, as `Builder.tokens` is
+ *   omitted by §6.8).
+ * - `append mode preserves every pre-existing value of a multi-valued header` → *row*: `append
+ *   mode preserves every pre-existing value of a multi-valued header`.
+ * - `an all-blank token list is a no-op and emits no header` → *row*: `blank token list is a
+ *   no-op and emits no header`.
+ * - `builder addToken with name and version composes the slash-separated form` → *dropped*:
+ *   two-arg `addToken(name, version)` overload is omitted by §6.8.
+ * - `builder addToken discards the default seed on first explicit token` → *row*: `custom tokens
+ *   join with single spaces and discard default seed on first addToken`.
+ * - `step is invocable via the RequestPipelineStep execute method` → *changed*: invoked through
+ *   `HttpPipeline.send` / `sendAsync` (no `RequestPipelineStep` contract).
+ * - `newBuilder round-trips an instance's tokens, header, and mode` → *row*: `newBuilder
+ *   round-trips configuration without mutating original`.
+ * - `newBuilder preserves the original when a derived field is changed` → *row*: `newBuilder
+ *   round-trips configuration without mutating original`.
+ * - `newBuilder treats copied tokens as caller-owned so addToken appends` → *row*: `newBuilder
+ *   round-trips configuration without mutating original`.
+ * - `newBuilder round-trips the default-seeded tokens` → *row*: `newBuilder round-trips
+ *   default-seeded tokens`.
+ * - `case-insensitive existing User-Agent header is still detected for Append` → *row*:
+ *   `case-insensitive existing User-Agent header is detected for APPEND`.
  */
 class UserAgentTest {
     private val directExecutor = Executor { command -> command.run() }
@@ -204,10 +240,40 @@ class UserAgentTest {
                 .mode(UserAgent.Mode.APPEND)
                 .build()
         val derived = original.newBuilder().mode(UserAgent.Mode.REPLACE).addToken("bar/2").build()
+        val copyOfDerived = derived.newBuilder().build()
         val req = baseRequest().newBuilder().setHeader(customHeader, "Caller/2").build()
         forEachDriver { send, label ->
             assertEquals("Caller/2 foo/1", sendWith(original, req, send).headers.get(customHeader), "[$label]")
             assertEquals("foo/1 bar/2", sendWith(derived, req, send).headers.get(customHeader), "[$label]")
+            assertEquals("foo/1 bar/2", sendWith(copyOfDerived, req, send).headers.get(customHeader), "[$label] copy")
+        }
+    }
+
+    @Test
+    fun `runs at CALL so ATTEMPT interceptor sees stamped header before proceed`() {
+        val plugin = UserAgent.builder().addToken("call-ua/1").build()
+        forEachDriver { send, label ->
+            val seenBeforeProceed = mutableListOf<String?>()
+            val transport =
+                FakeHttpTransport(asyncMode = true)
+                    .enqueue { status(200) }
+                    .enqueue { status(200) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(plugin)
+                    .intercept(Position.ATTEMPT) { req, chain ->
+                        seenBeforeProceed.add(req.headers.get(HttpHeaderName.USER_AGENT))
+                        chain.proceed(req).close()
+                        chain.proceed(req)
+                    }
+                    .build()
+
+            send(pipeline, baseRequest()).close()
+
+            assertEquals(listOf<String?>("call-ua/1"), seenBeforeProceed, "[$label]")
+            assertEquals(2, transport.requests.size, "[$label]")
+            assertEquals("call-ua/1", transport.requests[0].headers.get(HttpHeaderName.USER_AGENT), "[$label] #1")
+            assertEquals("call-ua/1", transport.requests[1].headers.get(HttpHeaderName.USER_AGENT), "[$label] #2")
         }
     }
 

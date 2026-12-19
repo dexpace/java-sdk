@@ -36,10 +36,64 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Port of `ThrowOnHttpErrorStepTest` and the `ThrowOnHttpErrorRecoveryTest` mapping/body-buffering
- * rows for the [ThrowOnHttpError] built-in CALL plugin (SD-68, PIPE-37, BODY-30, BODY-31). Every
- * behavioural assertion runs through both the blocking (`send`) and asynchronous (`sendAsync`)
- * drivers.
+ * Port of `ThrowOnHttpErrorStepTest`, `AsyncThrowOnHttpErrorStepTest`, and
+ * `ThrowOnHttpErrorRecoveryTest` for the [ThrowOnHttpError] built-in CALL plugin (SD-68, PIPE-37,
+ * BODY-30, BODY-31). Every behavioural assertion runs through both the blocking (`send`) and
+ * asynchronous (`sendAsync`) drivers.
+ *
+ * Legacy `ThrowOnHttpErrorStepTest` dispositions (design §10.1 / plan §2.2):
+ * - `stage is PRE_REDIRECT` → *changed*: `runs at CALL and sees only final 200 when ATTEMPT
+ *   supersedes a 503` (verifies `Position.CALL` placement rather than legacy `Stage.PRE_REDIRECT`).
+ * - `404 throws the mapped NotFoundException and the exception body is still readable` → *row*:
+ *   `404 throws NotFoundException with readable buffered body and closes original body`.
+ * - `500 error body remains readable after the connection is buffered` → *changed*: covered by
+ *   `503 maps to a Retryable ServiceUnavailableException with readable error body` and the 404
+ *   buffering row.
+ * - `error response without a body still maps to the typed exception` → *row*: `error response
+ *   without a body still maps to typed exception`.
+ * - `non-canonical 4xx and 5xx codes still map to typed exceptions` → *row*: `non-canonical 4xx
+ *   and 5xx codes map to ClientErrorException and ServerErrorException`.
+ * - `a 3xx reaching the step without a redirect step is returned untouched` → *row*: `304 and
+ *   unfollowed 301 are returned untouched with body intact`.
+ * - `200 is returned untouched with the body intact and readable` → *row*: `200 is returned
+ *   untouched with body intact and readable`.
+ * - `does not throw when a retry step recovers a 503-then-200 sequence` → *changed*: `runs at
+ *   CALL and sees only final 200 when ATTEMPT supersedes a 503`; full `Retry` row waits for J3.
+ * - `does not throw on an intermediate 3xx redirect hop` → *dropped* here; waits for `Redirect`
+ *   in join commit J3.
+ * - `still throws when retry exhausts and the terminal response is a 503` → *dropped* here;
+ *   waits for `Retry` in join commit J3.
+ *
+ * Legacy `AsyncThrowOnHttpErrorStepTest` dispositions:
+ * - `stage is PRE_REDIRECT` → *changed*: unified `Position.CALL` plugin (no async mirror).
+ * - `404 completes exceptionally with the mapped NotFoundException and a readable body` → *row*:
+ *   async driver of `404 throws NotFoundException with readable buffered body and closes original
+ *   body`.
+ * - `non-canonical 5xx completes exceptionally with a mapped ServerErrorException` → *row*:
+ *   async driver of `non-canonical 4xx and 5xx codes map to ClientErrorException and
+ *   ServerErrorException`.
+ * - `200 completes with the response untouched and the body intact` → *row*: async driver of
+ *   `200 is returned untouched with body intact and readable`.
+ *
+ * Legacy `ThrowOnHttpErrorRecoveryTest` dispositions:
+ * - `2xx response passes through unchanged` → *row*: `200 is returned untouched with body intact
+ *   and readable`.
+ * - `3xx response passes through unchanged` → *row*: `304 and unfollowed 301 are returned
+ *   untouched with body intact`.
+ * - `404 maps to NotFoundException via the factory` → *row*: `404 throws NotFoundException with
+ *   readable buffered body and closes original body`.
+ * - `503 maps to a retryable ServiceUnavailableException` → *row*: `503 maps to a Retryable
+ *   ServiceUnavailableException with readable error body`.
+ * - `error exception carries the response headers and status` → *row*: status asserted in 404/503
+ *   rows; headers mapping remains covered by `HttpExceptionFactoryTest`.
+ * - `pipeline turns a 500 success-outcome into a Failure carrying the factory exception` →
+ *   *dropped*: recovery-chain `ResponseOutcome` is retired in S9.
+ * - `pipeline leaves a 2xx success-outcome as a Success` → *dropped*: recovery-chain
+ *   `ResponseOutcome` is retired in S9.
+ * - `the mapped failure is Retryable so the retry classifier can key off it` → *row*: `503 maps
+ *   to a Retryable ServiceUnavailableException with readable error body`.
+ * - `error body stays readable on the Failure after the pipeline closes the response` → *row*:
+ *   `404 throws NotFoundException with readable buffered body and closes original body`.
  *
  * Cross-slot rows requiring `Retry` (503-then-200 under Retry, exhausted 503 under Retry) and
  * `Redirect` (intermediate 301) live in join commit J3.

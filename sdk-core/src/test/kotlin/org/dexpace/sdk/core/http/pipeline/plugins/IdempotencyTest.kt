@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -33,6 +34,29 @@ import kotlin.test.assertTrue
  * Port of `IdempotencyKeyStepTest` for the [Idempotency] built-in CALL plugin (SD-65, RECOV-32,
  * SD-75). Every behavioural assertion runs through both the blocking (`send`) and asynchronous
  * (`sendAsync`) drivers.
+ *
+ * Legacy `IdempotencyKeyStepTest` dispositions (design §10.1 / plan §2.2):
+ * - "POST/PUT/PATCH without header gets a UUID-shaped Idempotency-Key" → *row*: `POST PUT PATCH
+ *   without header get a UUID-shaped Idempotency-Key`.
+ * - "GET pass-through" / "DELETE pass-through under default method set" → *row*: `GET and DELETE
+ *   pass through unchanged under default method set`.
+ * - "respectExisting=true preserves an existing Idempotency-Key" → *row*: `respectExisting true
+ *   preserves caller header and does not invoke keyGenerator`.
+ * - "respectExisting=false replaces an existing Idempotency-Key" → *row*: `respectExisting false
+ *   replaces caller header with a single generated value`.
+ * - "Custom keyStrategy supplies the exact value it returns" → *row*: `custom keyGenerator
+ *   supplies exact value once per call`.
+ * - "Java Supplier strategy is adapted and used identically to Kotlin lambda" → *changed*:
+ *   `SmallPluginsJavaTest.idempotencyAndUserAgentAreErgonomicFromJava` uses the Java-first
+ *   `IdempotencyKeyGenerator` `fun interface` instead of `Supplier` (SD-65, PLUG-14).
+ * - "Custom header name is written instead of the default" → *row*: `custom header name is
+ *   written instead of the default`.
+ * - "Custom method set including DELETE injects on DELETE" → *row*: `custom method set including
+ *   DELETE injects on DELETE`.
+ * - "Default strategy produces a distinct key per invocation" → *row*: `default generator
+ *   produces distinct keys across calls`.
+ * - "Method comparison is case-insensitive header check" → *row*: `existing header lookup is
+ *   case-insensitive`.
  *
  * Cross-slot rows that require `Retry` (a retried POST carrying one key on both attempts) live in
  * join commit J3.
@@ -269,6 +293,36 @@ class IdempotencyTest {
             assertEquals("orig-key", copyVal, "[$label] copy")
             assertEquals("orig-key", origVal, "[$label] orig")
             assertEquals("existing-key", derivedVal, "[$label] derived")
+        }
+    }
+
+    @Test
+    fun `runs at CALL so ATTEMPT interceptor sees stamped key before proceed`() {
+        forEachDriver { send, label ->
+            val calls = AtomicInteger(0)
+            val seenBeforeProceed = mutableListOf<String?>()
+            val plugin = Idempotency.builder().keyGenerator { "k-${calls.incrementAndGet()}" }.build()
+            val transport =
+                FakeHttpTransport(asyncMode = true)
+                    .enqueue { status(200) }
+                    .enqueue { status(200) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(plugin)
+                    .intercept(Position.ATTEMPT) { req, chain ->
+                        seenBeforeProceed.add(req.headers.get(HttpHeaderName.IDEMPOTENCY_KEY))
+                        chain.proceed(req).close()
+                        chain.proceed(req)
+                    }
+                    .build()
+
+            send(pipeline, request(Method.POST)).close()
+
+            assertEquals(1, calls.get(), "[$label] generator must run once per call")
+            assertEquals(listOf<String?>("k-1"), seenBeforeProceed, "[$label]")
+            assertEquals(2, transport.requests.size, "[$label]")
+            assertEquals("k-1", transport.requests[0].headers.get(HttpHeaderName.IDEMPOTENCY_KEY), "[$label] #1")
+            assertEquals("k-1", transport.requests[1].headers.get(HttpHeaderName.IDEMPOTENCY_KEY), "[$label] #2")
         }
     }
 
