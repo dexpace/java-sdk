@@ -70,13 +70,6 @@ class OkHttpTunnelProxyAuthTest {
             InetSocketAddress(proxy.hostName, proxy.port),
         )
 
-    /** The client [transport] calls through, read as `OkHttpTransportCloseTest` reads it. */
-    private fun clientOf(transport: OkHttpTransport): OkHttpClient {
-        val field = OkHttpTransport::class.java.getDeclaredField("client")
-        field.isAccessible = true
-        return field.get(transport) as OkHttpClient
-    }
-
     /** Queues a tunnel, then the origin's 407 inside it, then the 200 a re-sent request would get. */
     private fun enqueueOrigin407InTunnel(proxy: MockWebServer) {
         proxy.enqueue(MockResponse.Builder().inTunnel().build())
@@ -244,7 +237,11 @@ class OkHttpTunnelProxyAuthTest {
                     }
                 val throughTransport =
                     OkHttpTransport.create(byo).use { transport ->
-                        assertSame(byo, clientOf(transport), "the transport must call through the caller's own client")
+                        assertSame(
+                            byo,
+                            underlyingClient(transport),
+                            "the transport must call through the caller's own client",
+                        )
                         val req = Request.builder().method(Method.GET).url("http://origin.invalid/data").build()
                         transport.execute(req).use { response -> response.body?.source()?.readUtf8() }
                     }
