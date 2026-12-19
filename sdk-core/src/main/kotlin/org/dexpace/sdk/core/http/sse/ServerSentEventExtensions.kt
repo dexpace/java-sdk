@@ -31,6 +31,7 @@ import org.dexpace.sdk.core.io.BufferedSource
  * }
  * ```
  */
+@JvmSynthetic
 public fun BufferedSource.readServerSentEvents(): Sequence<ServerSentEvent> {
     val reader = ServerSentEventReader(this)
     return generateSequence { reader.next() }

@@ -1932,7 +1932,7 @@ public final class org/dexpace/sdk/core/http/sse/ServerSentEventReader {
 }
 
 public final class org/dexpace/sdk/core/http/sse/ServerSentEvents {
-	public static final fun readServerSentEvents (Lorg/dexpace/sdk/core/io/BufferedSource;)Lkotlin/sequences/Sequence;
+	public static final synthetic fun readServerSentEvents (Lorg/dexpace/sdk/core/io/BufferedSource;)Lkotlin/sequences/Sequence;
 	public static final fun readServerSentEventsAsIterable (Lorg/dexpace/sdk/core/io/BufferedSource;)Ljava/lang/Iterable;
 	public static final fun sseStream (Lorg/dexpace/sdk/core/http/response/Response;)Lorg/dexpace/sdk/core/http/sse/SseStream;
 	public static final fun typed (Lorg/dexpace/sdk/core/http/sse/SseStream;Lorg/dexpace/sdk/core/http/sse/SseEventMapper;)Lorg/dexpace/sdk/core/http/sse/TypedSseStream;
@@ -2761,7 +2761,7 @@ public abstract interface class org/dexpace/sdk/core/serde/Deserializer {
 
 public abstract class org/dexpace/sdk/core/serde/JsonField {
 	public static final field Companion Lorg/dexpace/sdk/core/serde/JsonField$Companion;
-	public final fun fold (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public final fun fold (Ljava/util/function/Supplier;Ljava/util/function/Supplier;Ljava/util/function/Function;Ljava/util/function/Function;)Ljava/lang/Object;
 	public static final fun fromTristate (Lorg/dexpace/sdk/core/serde/Tristate;)Lorg/dexpace/sdk/core/serde/JsonField;
 	public final fun getOrNull ()Ljava/lang/Object;
 	public final fun isKnown ()Z
@@ -2959,7 +2959,7 @@ public abstract interface class org/dexpace/sdk/core/serde/Serializer {
 public abstract class org/dexpace/sdk/core/serde/Tristate {
 	public static final field Companion Lorg/dexpace/sdk/core/serde/Tristate$Companion;
 	public static final fun absent ()Lorg/dexpace/sdk/core/serde/Tristate;
-	public final fun fold (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public final fun fold (Ljava/util/function/Supplier;Ljava/util/function/Supplier;Ljava/util/function/Function;)Ljava/lang/Object;
 	public final fun getOrNull ()Ljava/lang/Object;
 	public final fun isAbsent ()Z
 	public final fun isNull ()Z
