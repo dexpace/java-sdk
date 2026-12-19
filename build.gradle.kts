@@ -87,15 +87,17 @@ tasks.named("check") {
     dependsOn(tasks.named("koverVerify"))
 }
 
-// Keep the unpublished modules out of the binary-compatibility snapshot. Neither ships a public
-// artifact, so neither needs a committed `.api` file; without these exclusions apiCheck would
-// demand one (and apiDump would generate a spurious snapshot for an unpublished module). Both are
+// Keep the unpublished modules out of the binary-compatibility snapshot. None ships a public
+// artifact, so none needs a committed `.api` file; without these exclusions apiCheck would
+// demand one (and apiDump would generate a spurious snapshot for an unpublished module). They are
 // also left out of the kover aggregate above.
 //   - `sdk-shrink-test`: the test-only R8 shrink-survival guard.
 //   - `sdk-example`: the runnable end-to-end usage sample (an `application` module, no stable ABI).
+//   - `sdk-benchmarks`: the JMH allocation-gate module (no published artifact or ABI).
 apiValidation {
     ignoredProjects += "sdk-shrink-test"
     ignoredProjects += "sdk-example"
+    ignoredProjects += "sdk-benchmarks"
 }
 
 allprojects {

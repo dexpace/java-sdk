@@ -1,0 +1,152 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.benchmarks
+
+import org.dexpace.sdk.core.auth.KeyCredential
+import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.AsyncHttpPipeline
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.HttpPipelineBuilder
+import org.dexpace.sdk.core.http.pipeline.HttpStep
+import org.dexpace.sdk.core.http.pipeline.PipelineNext
+import org.dexpace.sdk.core.http.pipeline.Stage
+import org.dexpace.sdk.core.http.pipeline.steps.DefaultInstrumentationStep
+import org.dexpace.sdk.core.http.pipeline.steps.DefaultRedirectStep
+import org.dexpace.sdk.core.http.pipeline.steps.DefaultRetryStep
+import org.dexpace.sdk.core.http.pipeline.steps.HttpInstrumentationOptions
+import org.dexpace.sdk.core.http.pipeline.steps.HttpLogLevel
+import org.dexpace.sdk.core.http.pipeline.steps.KeyCredentialAuthStep
+import org.dexpace.sdk.core.http.pipeline.toAsync
+import org.dexpace.sdk.core.http.request.Method
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.Status
+import org.openjdk.jmh.annotations.Benchmark
+import org.openjdk.jmh.annotations.BenchmarkMode
+import org.openjdk.jmh.annotations.Level
+import org.openjdk.jmh.annotations.Mode
+import org.openjdk.jmh.annotations.OutputTimeUnit
+import org.openjdk.jmh.annotations.Scope
+import org.openjdk.jmh.annotations.Setup
+import org.openjdk.jmh.annotations.State
+import java.time.Duration
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+
+/**
+ * Per-call allocation benchmarks over the SDK's pipeline call paths.
+ *
+ * Each `@Benchmark` method name is the scenario id recorded in `allocation-baseline.properties`.
+ */
+@State(Scope.Thread)
+@BenchmarkMode(Mode.AverageTime)
+@OutputTimeUnit(TimeUnit.NANOSECONDS)
+open class PipelineAllocationBenchmark {
+    private lateinit var request: Request
+    private lateinit var timeoutOptions: RequestOptions
+    private lateinit var transport: ZeroAllocHttpClient
+    private lateinit var emptyPipeline: HttpPipeline
+    private lateinit var redirectRetryPipeline: HttpPipeline
+    private lateinit var standardPipeline: HttpPipeline
+    private lateinit var apiKeyPipeline: HttpPipeline
+    private lateinit var logHeadersPipeline: HttpPipeline
+    private lateinit var oneHookPipeline: HttpPipeline
+    private lateinit var asyncPipeline: AsyncHttpPipeline
+
+    @Setup(Level.Trial)
+    open fun setUp() {
+        request =
+            Request.builder()
+                .method(Method.GET)
+                .url("https://api.example.com/v1/items")
+                .build()
+        timeoutOptions =
+            RequestOptions.builder()
+                .timeout(Duration.ofSeconds(TIMEOUT_SECONDS))
+                .build()
+        val response =
+            Response.builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .status(Status.OK)
+                .body(ZeroAllocResponseBody)
+                .build()
+
+        transport = ZeroAllocHttpClient(response)
+        emptyPipeline = HttpPipeline.of(transport)
+        redirectRetryPipeline =
+            HttpPipelineBuilder(transport)
+                .append(DefaultRedirectStep())
+                .append(DefaultRetryStep())
+                .build()
+        standardPipeline = HttpPipeline.standard(transport)
+        apiKeyPipeline =
+            HttpPipelineBuilder(transport)
+                .append(DefaultRedirectStep())
+                .append(DefaultRetryStep())
+                .append(KeyCredentialAuthStep(KeyCredential("bench-secret")))
+                .build()
+        logHeadersPipeline =
+            HttpPipelineBuilder(transport)
+                .append(DefaultRedirectStep())
+                .append(DefaultRetryStep())
+                .append(
+                    DefaultInstrumentationStep(
+                        HttpInstrumentationOptions(logLevel = HttpLogLevel.HEADERS),
+                    ),
+                )
+                .build()
+        val passThroughStep =
+            object : HttpStep {
+                override val stage: Stage = Stage.POST_RETRY
+
+                override fun process(
+                    request: Request,
+                    next: PipelineNext,
+                ): Response = next.process(request)
+            }
+        oneHookPipeline =
+            HttpPipelineBuilder(transport)
+                .append(passThroughStep)
+                .build()
+        val directExecutor = Executor { runnable -> runnable.run() }
+        asyncPipeline = HttpPipeline.of(transport).toAsync(directExecutor)
+    }
+
+    @Benchmark
+    open fun bare(): Response = transport.execute(request)
+
+    @Benchmark
+    open fun empty(): Response = emptyPipeline.execute(request)
+
+    @Benchmark
+    open fun redirectRetry(): Response = redirectRetryPipeline.execute(request)
+
+    @Benchmark
+    open fun standard(): Response = standardPipeline.execute(request)
+
+    @Benchmark
+    open fun apiKey(): Response = apiKeyPipeline.execute(request)
+
+    @Benchmark
+    open fun logHeaders(): Response = logHeadersPipeline.execute(request)
+
+    @Benchmark
+    open fun oneHook(): Response = oneHookPipeline.execute(request)
+
+    @Benchmark
+    open fun timeout(): Response = emptyPipeline.execute(request, timeoutOptions)
+
+    @Benchmark
+    open fun async(): Response = asyncPipeline.sendAsync(request).join()
+
+    private companion object {
+        private const val TIMEOUT_SECONDS: Long = 30L
+    }
+}
