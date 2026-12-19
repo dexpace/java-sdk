@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.RegionTable
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.hasEventSinks
+import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.onForkOwnerReturn
 import org.dexpace.sdk.core.client.registerBoundCall
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
@@ -37,7 +38,7 @@ internal suspend fun Call.runCall(): Response {
     startCallSpan(this)
     try {
         prepareRunCall(this)
-        val raw = descend(0, initialRequest!!, null)
+        val raw = descend(0, requireInitialRequest(), null)
         return finishRunCallSuccess(this, raw)
     } catch (t: Throwable) {
         throw finishRunCallFailure(this, t)
@@ -45,7 +46,7 @@ internal suspend fun Call.runCall(): Response {
 }
 
 private fun startCallSpan(call: Call) {
-    val span = call.plan!!.callSpanLifecycle?.start(call, call.initialRequest!!) ?: return
+    val span = call.requirePlan().callSpanLifecycle?.start(call, call.requireInitialRequest()) ?: return
     call.attachCallSpan(span)
 }
 
@@ -55,11 +56,11 @@ private fun prepareRunCall(call: Call) {
     if (boundParent != null) {
         boundParent.registerBoundCall(call)
     }
-    onCallStart(call, call.initialRequest!!)
+    onCallStart(call, call.requireInitialRequest())
     if (call.isAborted()) {
         throw call.abortException()
     }
-    if (!call.plan!!.hasRetrySlot) {
+    if (!call.requirePlan().hasRetrySlot) {
         call.startAttemptDeadline()
     }
 }
@@ -89,14 +90,14 @@ private fun completeRunCallFinally(
     failure: Throwable?,
 ) {
     call.parent?.unregisterBoundCall(call)
-    val activePlan = call.plan!!
+    val activePlan = call.requirePlan()
     if (!activePlan.hasRetrySlot) {
         call.stopAttemptDeadline()
     }
     if (delivered == null) {
         call.tryMarkDone()
     }
-    onCallFinish(call, call.initialRequest!!, delivered, failure)
+    onCallFinish(call, call.requireInitialRequest(), delivered, failure)
     val span = call.callSpan
     if (span != null) {
         activePlan.callSpanLifecycle?.finish(span, delivered, failure)
@@ -116,7 +117,7 @@ internal suspend fun Call.descend(
     initialRequest: Request,
     chainAttributes: ChainAttributes?,
 ): Response {
-    val activePlan = plan!!
+    val activePlan = requirePlan()
     val stages = activePlan.stages
     var idx = startIndex
     var req = initialRequest
@@ -249,7 +250,7 @@ private fun foldFailureHooks(
     // Once a call is cancelled, FailureHooks still observe the failure but cannot replace the
     // cancellation outcome (SD-22, PIPE-59).
     if (call.isCancelled) {
-        return call.abortException(if (current is InterruptedIOException) null else current)
+        return if (isCancellationIo(current)) current else call.abortException(current)
     }
     return current
 }
@@ -308,11 +309,11 @@ private fun invokeInterceptorAt(
 }
 
 /**
- * Shared transport execution invoked by [Engine.descend] (SD-29, SD-33, §6.2.3).
+ * Shared transport execution invoked by [Call.descend] (SD-29, SD-33, §6.2.3).
  *
  * Checks `transport.executeAsync(request, call)` first in both sync and async mode and tail-calls
  * [Suspensions.awaitStage] when non-null so this function allocates zero coroutine frames. Falls
- * back to [executeBlockingTransportBody] inside a blocking region when `executeAsync` returns null.
+ * back to [executeBlockingBodyNoEvents] inside a blocking region when `executeAsync` returns null.
  */
 @Throws(IOException::class)
 internal suspend fun executeTransportStage(
@@ -322,7 +323,7 @@ internal suspend fun executeTransportStage(
     if (call.hasEventSinks()) {
         return executeTransportStageWithEvents(call, request)
     }
-    val transport = call.plan!!.transport
+    val transport = call.requirePlan().transport
     TransportFailures.checkBeforeSend(call)
     call.totalAttempts += 1
     val prevPhase = call.phase
@@ -339,7 +340,7 @@ private suspend fun executeTransportStageWithEvents(
     call: Call,
     request: Request,
 ): Response {
-    val transport = call.plan!!.transport
+    val transport = call.requirePlan().transport
     TransportFailures.checkBeforeSend(call)
     call.totalAttempts += 1
     val attemptNum = call.attempt
@@ -489,7 +490,7 @@ private fun mapTransportIo(
     io: IOException,
 ): IOException =
     if (call.isCancelled) {
-        call.abortException(if (io is InterruptedIOException) null else io)
+        if (isCancellationIo(io)) io else call.abortException(io)
     } else {
         io
     }
@@ -582,7 +583,7 @@ internal fun normalizeCallFailure(
         error is CancellationException && !call.isCancelled ->
             IOException("Foreign cancellation during call", error)
         call.isCancelled && error is IOException ->
-            if (error is InterruptedIOException) error else call.abortException(error)
+            if (isCancellationIo(error)) error else call.abortException(error)
         call.isCallDeadlineFlagSet() && !call.isCancelled && error is IOException ->
             if (error is org.dexpace.sdk.core.http.response.exception.DeadlineExceededException) {
                 error

@@ -149,7 +149,7 @@ public class HttpPipeline private constructor(
                         parent = call,
                         plan = plan,
                         initialRequest = request,
-                        context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.EMPTY,
+                        context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty,
                         callExecutor = call.callExecutor ?: plan.executor,
                     )
                 val response = SyncDriver(nestedCall).runCall()
@@ -195,7 +195,7 @@ public class HttpPipeline private constructor(
                 parent = parent,
                 plan = plan,
                 initialRequest = request,
-                context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.EMPTY,
+                context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty,
                 callExecutor = parent?.callExecutor ?: plan.executor,
             )
         return SyncDriver(call).runCall()
@@ -239,7 +239,7 @@ public class HttpPipeline private constructor(
         private var authSlot: SlotStage? = null
         private var loggingSlot: SlotStage? = null
         private var callSpanLifecycle: CallSpanLifecycle? = null
-        private var allowedHeaderNames: Set<String> = EventRedactor.DEFAULT_ALLOWED_HEADER_NAMES
+        private var allowedHeaderNames: Set<String> = EventRedactor.defaultAllowedHeaderNames
         private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
         private var anonymousSeq: Int = 0
 
@@ -594,7 +594,7 @@ public class HttpPipeline private constructor(
         @JvmSynthetic
         internal fun buildWithVersion(
             runningSdkVersion: String,
-            logger: ClientLogger? = resolveLogger(),
+            logger: ClientLogger? = defaultLogger,
         ): HttpPipeline {
             requireApplicationBuilder("build")
             val snapshot =
@@ -664,11 +664,6 @@ public class HttpPipeline private constructor(
                 null
             }
         }
-
-        @Volatile
-        internal var loggerOverride: ClientLogger? = null
-
-        internal fun resolveLogger(): ClientLogger? = loggerOverride ?: defaultLogger
 
         /** Starts building a new [HttpPipeline] backed by [transport]. */
         @JvmStatic

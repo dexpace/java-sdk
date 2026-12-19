@@ -81,7 +81,11 @@ internal class CallFuture(
         if (call.isAborted() || call.isDone()) {
             return
         }
-        call.phase = Call.PHASE_HANDLER
+        if (call.isCallDeadlineExceededNow()) {
+            call.cancel(byDeadline = true)
+        } else {
+            call.phase = Call.PHASE_HANDLER
+        }
         var outcome: Any? = null
         var failure: Throwable? = null
         val scope = call.context.enterSegment()

@@ -232,4 +232,51 @@ class ResponseBufferedAndPeekTest {
                 closes.incrementAndGet()
             }
         }
+
+    @Test
+    fun `peek transfers abortHandle, rejects reads after close, and buffered or failed peek clears abortHandle`() {
+        val handle1 =
+            org.dexpace.sdk.core.client.Call(
+                id = 1L,
+                options = org.dexpace.sdk.core.http.request.RequestOptions.EMPTY,
+                clock = org.dexpace.sdk.core.config.Clock.SYSTEM,
+            )
+        val orig1 = CloseCountingResponseBody.ofText("hello-world")
+        val resp1 = responseWith(orig1)
+        resp1.abortHandle = handle1
+
+        val peeked = resp1.peek(5L)
+        assertEquals(null, resp1.abortHandle, "peek() must transfer abortHandle off original response")
+        assertEquals(handle1, peeked.response.abortHandle, "peeked.response must hold transferred abortHandle")
+        val src = peeked.response.body!!.source()
+        peeked.response.close()
+        assertEquals(null, peeked.response.abortHandle, "closing peeked.response must clear abortHandle")
+        assertFailsWith<IOException> { src.readUtf8(1L) }
+
+        val handle2 =
+            org.dexpace.sdk.core.client.Call(
+                id = 2L,
+                options = org.dexpace.sdk.core.http.request.RequestOptions.EMPTY,
+                clock = org.dexpace.sdk.core.config.Clock.SYSTEM,
+            )
+        val orig2 = CloseCountingResponseBody.ofText("buffered-ok")
+        val resp2 = responseWith(orig2)
+        resp2.abortHandle = handle2
+        val buffered = resp2.buffered(32L)
+        assertEquals(null, resp2.abortHandle, "buffered() must close original response and clear abortHandle")
+        assertEquals("buffered-ok", buffered.body?.string())
+
+        val handle3 =
+            org.dexpace.sdk.core.client.Call(
+                id = 3L,
+                options = org.dexpace.sdk.core.http.request.RequestOptions.EMPTY,
+                clock = org.dexpace.sdk.core.config.Clock.SYSTEM,
+            )
+        val failCloses = AtomicInteger(0)
+        val resp3 = responseWith(failingBody(failCloses))
+        resp3.abortHandle = handle3
+        assertFailsWith<IOException> { resp3.peek(16L) }
+        assertEquals(1, failCloses.get())
+        assertEquals(null, resp3.abortHandle, "failed peek() must close original response and clear abortHandle")
+    }
 }

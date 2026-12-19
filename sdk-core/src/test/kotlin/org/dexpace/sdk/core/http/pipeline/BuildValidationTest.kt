@@ -124,23 +124,20 @@ class BuildValidationTest {
     fun `requiresSdk against unknown SDK version logs one WARN naming the plugin and succeeds`() {
         assertEquals("unknown", SdkInfo.sdkVersion, "sdk-core unit tests run from classes on disk")
         val fakeSlf4j = FakeSlf4jLogger("test.pipeline.build", threshold = Level.TRACE)
-        val saved = HttpPipeline.loggerOverride
-        HttpPipeline.loggerOverride = ClientLogger.forTesting(fakeSlf4j)
-        try {
-            val plugin =
-                object : HttpPlugin {
-                    override val id: String = "acme.needsSdk"
-                    override val requiresSdk: String = "99.0.0"
+        val plugin =
+            object : HttpPlugin {
+                override val id: String = "acme.needsSdk"
+                override val requiresSdk: String = "99.0.0"
 
-                    override fun install(builder: HttpPipeline.Builder) {
-                        // no-op
-                    }
+                override fun install(builder: HttpPipeline.Builder) {
+                    // no-op
                 }
-            val pipeline = HttpPipeline.builder(FakeHttpTransport()).install(plugin).build()
-            assertTrue(pipeline.describe().contains("acme.needsSdk"))
-        } finally {
-            HttpPipeline.loggerOverride = saved
-        }
+            }
+        val pipeline =
+            HttpPipeline.builder(FakeHttpTransport())
+                .install(plugin)
+                .buildWithVersion(SdkInfo.sdkVersion, logger = ClientLogger.forTesting(fakeSlf4j))
+        assertTrue(pipeline.describe().contains("acme.needsSdk"))
 
         val warnings = fakeSlf4j.records.filter { it.level == Level.WARN }
         assertEquals(1, warnings.size, "Expected exactly one WARN record, got: ${fakeSlf4j.records}")

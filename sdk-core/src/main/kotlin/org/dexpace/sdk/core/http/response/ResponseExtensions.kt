@@ -59,9 +59,9 @@ public fun Response.buffered(maxBytes: Long): Response {
     val original = body ?: return this
     val mediaType = original.mediaType()
     val bytes =
-        original.use { b ->
+        this.use {
             val buffer = Io.provider.buffer()
-            val src = b.source()
+            val src = original.source()
             var total = 0L
             val limit = maxBytes + 1L
             while (total < limit) {
@@ -87,8 +87,9 @@ public fun Response.buffered(maxBytes: Long): Response {
  * response whose body replays the prefix before continuing from the live tail.
  *
  * Buffers grow incrementally with arriving bytes rather than pre-allocating to the declared
- * `Content-Length`. If an error occurs while reading the prefix, the original body is closed and
- * the error propagates. If this response has no body, returns an empty preview with this response.
+ * `Content-Length`. If an error occurs while reading the prefix, the original response is closed
+ * and the error propagates. If this response has no body, returns an empty preview with this
+ * response.
  *
  * @param maxBytes maximum number of prefix bytes to read ahead, in `0..(Int.MAX_VALUE - 8)`.
  * @throws IllegalArgumentException if [maxBytes] is outside `0..(Int.MAX_VALUE - 8)`.
@@ -119,14 +120,20 @@ public fun Response.peek(maxBytes: Long): PeekedResponse {
         }
     } catch (t: Throwable) {
         try {
-            original.close()
+            this.close()
         } catch (closeErr: Throwable) {
             t.addSuppressed(closeErr)
         }
         throw t
     }
     val peekedBody = PeekedResponseBody(original, src, prefix)
-    return PeekedResponse(newBuilder().body(peekedBody).build(), prefix)
+    val peekedResponse = newBuilder().body(peekedBody).build()
+    val handle = this.abortHandle
+    if (handle != null) {
+        peekedResponse.abortHandle = handle
+        this.abortHandle = null
+    }
+    return PeekedResponse(peekedResponse, prefix)
 }
 
 private fun requireValidMaxBytes(maxBytes: Long) {
@@ -166,7 +173,7 @@ private class PeekedResponseBody(
         check(sourceClaimed.compareAndSet(false, true)) {
             "Peeked response body can only be consumed once"
         }
-        return Io.provider.bufferedSource(PrefixThenTailSource(prefix, tail, ::close))
+        return Io.provider.bufferedSource(PrefixThenTailSource(prefix, tail, closed, ::close))
     }
 
     override fun close() {
@@ -179,6 +186,7 @@ private class PeekedResponseBody(
 private class PrefixThenTailSource(
     private val prefix: ByteArray,
     private val tail: BufferedSource,
+    private val closed: AtomicBoolean,
     private val onClose: () -> Unit,
 ) : Source {
     private var offset: Int = 0
@@ -187,6 +195,9 @@ private class PrefixThenTailSource(
         sink: Buffer,
         byteCount: Long,
     ): Long {
+        if (closed.get()) {
+            throw IOException("Response body is closed")
+        }
         require(byteCount >= 0L) { "byteCount < 0: $byteCount" }
         if (byteCount == 0L) {
             return 0L

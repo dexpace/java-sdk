@@ -36,7 +36,7 @@ internal object MdcPropagator {
      */
     internal val emptyRestorer: Restorer? =
         if (isSlf4jAvailable) {
-            Slf4jMdcPropagator.EMPTY_RESTORER
+            Slf4jMdcPropagator.emptyRestorer
         } else {
             null
         }
@@ -71,15 +71,15 @@ private object Slf4jMdcPropagator : ContextPropagator {
     /**
      * Shared restorer for an empty caller MDC (§6.2.3 rule 3, OBS-24, ASYNC-9).
      *
-     * When the executing thread's MDC is also empty, returns [NOOP_CONTEXT_SCOPE] with zero
+     * When the executing thread's MDC is also empty, returns [noopContextScope] with zero
      * allocation. When the executing thread carries stale entries (e.g. from an earlier pooled
      * task), clears MDC for the segment and restores the stale map on close.
      */
-    val EMPTY_RESTORER: Restorer =
+    val emptyRestorer: Restorer =
         Restorer {
             val previous = MDC.getCopyOfContextMap()
             if (previous == null || previous.isEmpty()) {
-                NOOP_CONTEXT_SCOPE
+                noopContextScope
             } else {
                 MDC.clear()
                 ContextScope {
@@ -91,7 +91,7 @@ private object Slf4jMdcPropagator : ContextPropagator {
     override fun capture(): Restorer {
         val captured = MDC.getCopyOfContextMap()
         if (captured == null || captured.isEmpty()) {
-            return EMPTY_RESTORER
+            return emptyRestorer
         }
         return NonEmptyMdcRestorer(captured)
     }
@@ -104,7 +104,7 @@ private class NonEmptyMdcRestorer(
         val previous = MDC.getCopyOfContextMap()
         MDC.setContextMap(captured)
         return if (previous == null || previous.isEmpty()) {
-            CLEAR_MDC_SCOPE
+            clearMdcScope
         } else {
             ContextScope {
                 MDC.setContextMap(previous)
@@ -113,7 +113,7 @@ private class NonEmptyMdcRestorer(
     }
 }
 
-private val CLEAR_MDC_SCOPE: ContextScope =
+private val clearMdcScope: ContextScope =
     ContextScope {
         MDC.clear()
     }

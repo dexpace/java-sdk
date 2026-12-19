@@ -349,7 +349,11 @@ class PropagationTest {
                 local.set(value)
                 ContextScope {
                     orderLog.add("close:$name")
-                    if (prev == null) local.remove() else local.set(prev)
+                    if (prev == null) {
+                        local.remove()
+                    } else {
+                        local.set(prev)
+                    }
                 }
             }
         }
@@ -406,7 +410,7 @@ class PropagationTest {
             HttpPipeline.builder(okTransport())
                 .propagate {
                     captures.incrementAndGet()
-                    Restorer { NOOP_CONTEXT_SCOPE }
+                    Restorer { noopContextScope }
                 }
                 .onRequest(Position.CALL) { req, call ->
                     call.context.restore().close()
@@ -550,9 +554,17 @@ class PropagationTest {
             val captured = local.get()
             Restorer {
                 val prev = local.get()
-                if (captured == null) local.remove() else local.set(captured)
+                if (captured == null) {
+                    local.remove()
+                } else {
+                    local.set(captured)
+                }
                 ContextScope {
-                    if (prev == null) local.remove() else local.set(prev)
+                    if (prev == null) {
+                        local.remove()
+                    } else {
+                        local.set(prev)
+                    }
                 }
             }
         }
@@ -590,7 +602,11 @@ class PropagationTest {
                 currentSpanLocal.set(this)
                 return TracingScope {
                     orderLog.add("close:span")
-                    if (prev == null) currentSpanLocal.remove() else currentSpanLocal.set(prev)
+                    if (prev == null) {
+                        currentSpanLocal.remove()
+                    } else {
+                        currentSpanLocal.set(prev)
+                    }
                 }
             }
 

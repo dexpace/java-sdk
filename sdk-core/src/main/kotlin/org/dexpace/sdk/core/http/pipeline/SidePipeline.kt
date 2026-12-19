@@ -88,14 +88,14 @@ internal object SidePipeline {
         val sideCall =
             Call(
                 id = Call.nextId(),
-                options = RequestOptions.EMPTY,
+                options = sidePlan.mergedDefaults,
                 clock = sidePlan.clock,
                 trustRoot = parent.trustRoot,
                 parent = parent,
                 isSideCall = true,
                 plan = sidePlan,
                 initialRequest = request,
-                context = if (sidePlan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.EMPTY,
+                context = if (sidePlan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty,
                 callExecutor = parent.callExecutor ?: sidePlan.executor,
             )
         return SyncDriver(sideCall).runCall()
@@ -165,7 +165,7 @@ private class SideSender(
                 isSideCall = true,
                 plan = effectivePlan,
                 initialRequest = request,
-                context = if (effectivePlan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.EMPTY,
+                context = if (effectivePlan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty,
             )
         return SyncDriver(call).runCall()
     }

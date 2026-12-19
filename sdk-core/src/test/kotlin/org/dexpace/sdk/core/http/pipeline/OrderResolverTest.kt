@@ -309,4 +309,30 @@ class OrderResolverTest {
         assertTrue(pipeline.describe().contains("acme.outer#1"))
         assertTrue(pipeline.describe().contains("acme.outer#2"))
     }
+
+    @Test
+    fun `single-handler self-constraint is reported as a cycle and reciprocal constraints keep both reasons`() {
+        val selfBefore =
+            listOf(
+                OrderResolver.Node("A", "p.self", "p.self", 0, 0, beforeIds = setOf("p.self"), afterIds = emptySet()),
+            )
+        assertEquals(listOf("p.self"), OrderResolver.resolve(selfBefore).cycleMembers)
+
+        val selfAfter =
+            listOf(
+                OrderResolver.Node("A", "p.self", "p.self", 0, 0, beforeIds = emptySet(), afterIds = setOf("p.self")),
+            )
+        assertEquals(listOf("p.self"), OrderResolver.resolve(selfAfter).cycleMembers)
+
+        val reciprocal =
+            listOf(
+                OrderResolver.Node("A", "p.a", "p.a", 0, 0, beforeIds = setOf("p.b"), afterIds = emptySet()),
+                OrderResolver.Node("B", "p.b", "p.b", 1, 0, beforeIds = emptySet(), afterIds = setOf("p.a")),
+            )
+        val res = OrderResolver.resolve(reciprocal)
+        assertTrue(res.cycleMembers.isEmpty())
+        assertEquals(listOf("A", "B"), res.ordered.map { it.item })
+        assertTrue(res.ordered[0].reason.contains("constraint before p.b"))
+        assertTrue(res.ordered[1].reason.contains("constraint after p.a"))
+    }
 }

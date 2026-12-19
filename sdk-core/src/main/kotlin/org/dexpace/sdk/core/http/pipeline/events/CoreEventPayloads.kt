@@ -17,6 +17,12 @@ import java.util.Objects
  * Payload for [CoreEvents.CALL_STARTED] (SD-70, EVT-4).
  *
  * All URL strings are redacted before construction (EVT-6).
+ *
+ * @property callId Unique identifier of the call.
+ * @property operationName Logical operation name from request options, or `null` when unset.
+ * @property method HTTP method of the initial request.
+ * @property url Redacted initial request URL.
+ * @property isSideCall `true` when this call runs on the side pipeline.
  */
 public class CallStarted internal constructor(
     public val callId: Long,
@@ -48,6 +54,18 @@ public class CallStarted internal constructor(
  *
  * [status] is absent (`null`) when no HTTP response arrived. [errorType] is the exception's
  * fully-qualified class name (`Class.getName()`), never a message (EVT-6).
+ *
+ * @property callId Unique identifier of the call.
+ * @property operationName Logical operation name from request options, or `null` when unset.
+ * @property method HTTP method of the final request.
+ * @property url Redacted URL of the final request.
+ * @property outcome Terminal outcome category of the call.
+ * @property status HTTP status code of the final response, or `null` if no response arrived.
+ * @property errorType Fully-qualified class name of the terminal error, or `null` on success.
+ * @property durationNanos Elapsed call duration in nanoseconds.
+ * @property attempts Number of transport attempts executed during the call.
+ * @property hops Number of redirect hops followed during the call.
+ * @property isSideCall `true` when this call ran on the side pipeline.
  */
 @Suppress("LongParameterList")
 public class CallFinished internal constructor(
@@ -65,9 +83,16 @@ public class CallFinished internal constructor(
 ) {
     /** Terminal outcome category of a pipeline call. */
     public enum class Outcome {
+        /** The call completed with a response and no unhandled failure. */
         SUCCESS,
+
+        /** The call terminated with an error other than cancellation or deadline expiry. */
         FAILURE,
+
+        /** The call was cancelled by the caller or via thread interruption. */
         CANCELLED,
+
+        /** The call exceeded its configured total deadline. */
         DEADLINE_EXCEEDED,
     }
 
@@ -113,6 +138,12 @@ public class CallFinished internal constructor(
  * Payload for [CoreEvents.ATTEMPT_STARTED] (SD-70, EVT-4).
  *
  * [url] is redacted before construction (EVT-6).
+ *
+ * @property callId Unique identifier of the call.
+ * @property attempt One-based retry attempt number for the current hop.
+ * @property hop Zero-based redirect hop index.
+ * @property isReplay `true` when this attempt is an authentication-challenge replay.
+ * @property url Redacted request URL for this attempt.
  */
 public class AttemptStarted internal constructor(
     public val callId: Long,
@@ -144,6 +175,15 @@ public class AttemptStarted internal constructor(
  * [status] is `null` and [headers] is empty when the attempt failed before receiving headers.
  * Response [headers] are default-deny redacted with URL-valued headers scrubbed through
  * `UrlRedactor.redactUrlValue` (EVT-6).
+ *
+ * @property callId Unique identifier of the call.
+ * @property attempt One-based retry attempt number for the current hop.
+ * @property hop Zero-based redirect hop index.
+ * @property isReplay `true` when this attempt was an authentication-challenge replay.
+ * @property status HTTP status code of the response, or `null` when no response arrived.
+ * @property headers Default-deny redacted response headers, or empty when no response arrived.
+ * @property errorType Fully-qualified class name of the attempt failure, or `null` on response.
+ * @property timeToHeadersNanos Elapsed nanoseconds from attempt start until headers or failure.
  */
 @Suppress("LongParameterList")
 public class AttemptFinished internal constructor(
@@ -190,6 +230,12 @@ public class AttemptFinished internal constructor(
 
 /**
  * Payload for [CoreEvents.RETRY_SCHEDULED] (SD-70, EVT-4, RETRY-48).
+ *
+ * @property callId Unique identifier of the call.
+ * @property reason Machine-readable reason the previous attempt is being retried.
+ * @property delay Delay scheduled before the next attempt begins.
+ * @property isRetryAfterUsed `true` when the delay came from a `Retry-After` response header.
+ * @property nextAttempt One-based index of the upcoming attempt.
  */
 public class RetryScheduled internal constructor(
     public val callId: Long,
@@ -220,6 +266,12 @@ public class RetryScheduled internal constructor(
  * Payload for [CoreEvents.REDIRECT_FOLLOWED] (SD-70, EVT-4, REDIR-30).
  *
  * [from] and [to] are redacted URLs; [removedHeaders] is an unmodifiable copy (EVT-6).
+ *
+ * @property callId Unique identifier of the call.
+ * @property from Redacted source URL that returned the redirect response.
+ * @property to Redacted destination URL resolved from the `Location` header.
+ * @property status Redirect HTTP status code (e.g. `301`, `302`, `307`, `308`).
+ * @property isCrossOrigin `true` when [to] has a different origin from [from].
  */
 public class RedirectFollowed internal constructor(
     public val callId: Long,
@@ -229,6 +281,7 @@ public class RedirectFollowed internal constructor(
     public val isCrossOrigin: Boolean,
     removedHeaders: Set<String>,
 ) {
+    /** Unmodifiable set of header names removed before following the redirect. */
     public val removedHeaders: Set<String> = unmodifiableCopy(removedHeaders)
 
     override fun equals(other: Any?): Boolean =
@@ -252,6 +305,11 @@ public class RedirectFollowed internal constructor(
 
 /**
  * Payload for [CoreEvents.AUTH_CHALLENGED] (SD-70, EVT-4, AUTH-30).
+ *
+ * @property callId Unique identifier of the call.
+ * @property scheme Authentication scheme named by the challenge.
+ * @property isReplayed `true` when the authenticator triggered a replay attempt.
+ * @property reason Short machine-readable outcome or challenge reason.
  */
 public class AuthChallenged internal constructor(
     public val callId: Long,
@@ -277,6 +335,10 @@ public class AuthChallenged internal constructor(
 
 /**
  * Payload for [CoreEvents.CREDENTIAL_REFRESHED] (SD-70, EVT-4, AUTH-44).
+ *
+ * @property callId Unique identifier of the call.
+ * @property scheme Authentication scheme whose credential was refreshed.
+ * @property isAheadOfExpiry `true` for a proactive pre-expiry refresh, `false` for reactive.
  */
 public class CredentialRefreshed internal constructor(
     public val callId: Long,
@@ -303,6 +365,9 @@ public class CredentialRefreshed internal constructor(
  *
  * [headerNames] and [queryParameterNames] are unmodifiable copies holding names only, never
  * values; [targetOrigin] is redacted (EVT-6).
+ *
+ * @property callId Unique identifier of the call.
+ * @property targetOrigin Redacted origin or authority of the untrusted target URL.
  */
 public class SecretStripped internal constructor(
     public val callId: Long,
@@ -310,7 +375,10 @@ public class SecretStripped internal constructor(
     queryParameterNames: Set<String>,
     public val targetOrigin: String,
 ) {
+    /** Unmodifiable set of secret header names stripped from the outgoing request. */
     public val headerNames: Set<String> = unmodifiableCopy(headerNames)
+
+    /** Unmodifiable set of secret query parameter names stripped from the outgoing URL. */
     public val queryParameterNames: Set<String> = unmodifiableCopy(queryParameterNames)
 
     override fun equals(other: Any?): Boolean =
@@ -332,6 +400,10 @@ public class SecretStripped internal constructor(
 
 /**
  * Payload for [CoreEvents.DEADLINE_EXCEEDED] (SD-70, EVT-4, EVT-5).
+ *
+ * @property callId Unique identifier of the call.
+ * @property phase Lifecycle phase the call was in when its deadline expired.
+ * @property elapsedNanos Elapsed call duration in nanoseconds at deadline expiry.
  */
 public class DeadlineExceeded internal constructor(
     public val callId: Long,
@@ -354,6 +426,10 @@ public class DeadlineExceeded internal constructor(
 
 /**
  * Payload for [CoreEvents.CALL_CANCELLED] (SD-70, EVT-4, EVT-5).
+ *
+ * @property callId Unique identifier of the call.
+ * @property phase Lifecycle phase the call was in when cancellation was observed.
+ * @property elapsedNanos Elapsed call duration in nanoseconds at cancellation.
  */
 public class CallCancelled internal constructor(
     public val callId: Long,

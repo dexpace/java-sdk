@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.hasEventSinks
+import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.recordAbortPhaseIfUnset
 import org.dexpace.sdk.core.client.resolveAbortPhase
 import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
@@ -24,7 +25,6 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.HttpException
-import java.io.InterruptedIOException
 
 /**
  * Shared call and attempt event lifecycle helpers invoked identically by [Call.runCall] and
@@ -159,7 +159,7 @@ internal fun emitAttemptFinished(
                 if (response != null) {
                     EventRedactor.redactHeaders(call, response.headers)
                 } else {
-                    EventRedactor.EMPTY_HEADERS
+                    EventRedactor.emptyHeaders
                 },
             errorType = error?.javaClass?.name,
             timeToHeadersNanos = timeToHeadersNanos,
@@ -171,7 +171,7 @@ internal fun recordTransportAbortPhaseIfNeeded(
     call: Call,
     error: Throwable,
 ) {
-    if (call.isAborted() || error is DeadlineExceededException || error is InterruptedIOException) {
+    if (call.isAborted() || error is DeadlineExceededException || isCancellationIo(error)) {
         call.recordAbortPhaseIfUnset(Call.PHASE_TRANSPORT)
     }
 }
@@ -190,7 +190,7 @@ private fun resolveCallOutcome(
         delivered != null -> CallFinished.Outcome.SUCCESS
         failure is DeadlineExceededException || (call.isCallDeadlineFlagSet() && !call.isCancelled) ->
             CallFinished.Outcome.DEADLINE_EXCEEDED
-        call.isCancelled || failure is InterruptedIOException ->
+        call.isCancelled || isCancellationIo(failure) ->
             CallFinished.Outcome.CANCELLED
         else -> CallFinished.Outcome.FAILURE
     }

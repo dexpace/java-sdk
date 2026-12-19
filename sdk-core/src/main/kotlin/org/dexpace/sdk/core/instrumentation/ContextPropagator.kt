@@ -53,4 +53,4 @@ public fun interface ContextScope : AutoCloseable {
 }
 
 /** Shared zero-allocation no-op [ContextScope] used when nothing needs restoring on exit. */
-internal val NOOP_CONTEXT_SCOPE: ContextScope = ContextScope { }
+internal val noopContextScope: ContextScope = ContextScope { }

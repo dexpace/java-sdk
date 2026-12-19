@@ -25,9 +25,9 @@ import java.net.URL
 internal object EventRedactor {
     internal const val REDACTED_VALUE: String = "REDACTED"
 
-    internal val EMPTY_HEADERS: Headers = Headers.builder().build()
+    internal val emptyHeaders: Headers = Headers.builder().build()
 
-    internal val DEFAULT_ALLOWED_HEADER_NAMES: Set<String> =
+    internal val defaultAllowedHeaderNames: Set<String> =
         setOf(
             HttpHeaderName.ACCEPT.caseInsensitiveName,
             HttpHeaderName.ACCEPT_ENCODING.caseInsensitiveName,
@@ -54,7 +54,7 @@ internal object EventRedactor {
             HttpHeaderName.X_REQUEST_ID.caseInsensitiveName,
         )
 
-    internal val DEFAULT_SECRET_HEADER_NAMES: Set<String> =
+    internal val defaultSecretHeaderNames: Set<String> =
         setOf(
             HttpHeaderName.AUTHORIZATION.caseInsensitiveName,
             HttpHeaderName.COOKIE.caseInsensitiveName,
@@ -78,8 +78,8 @@ internal object EventRedactor {
         val plan = call.plan
         return redactHeaders(
             headers = headers,
-            allowedHeaderNames = plan?.allowedHeaderNames ?: DEFAULT_ALLOWED_HEADER_NAMES,
-            secretHeaderNames = plan?.secretHeaderNames ?: DEFAULT_SECRET_HEADER_NAMES,
+            allowedHeaderNames = plan?.allowedHeaderNames ?: defaultAllowedHeaderNames,
+            secretHeaderNames = plan?.secretHeaderNames ?: defaultSecretHeaderNames,
             allowedQueryParamNames = plan?.allowedQueryParamNames ?: UrlRedactor.DEFAULT_ALLOWED,
             secretQueryParamNames = plan?.secretQueryParamNames ?: emptySet(),
         )
@@ -94,7 +94,7 @@ internal object EventRedactor {
     ): Headers {
         val entries = headers.entries()
         if (entries.isEmpty()) {
-            return EMPTY_HEADERS
+            return emptyHeaders
         }
         val builder = Headers.builder()
         for (entry in entries) {
@@ -105,7 +105,7 @@ internal object EventRedactor {
                 for (i in values.indices) {
                     builder.addUnsafeNonAscii(name, REDACTED_VALUE)
                 }
-            } else if (name in HeaderValueRedactor.URL_VALUED_LOWER_NAMES) {
+            } else if (name in HeaderValueRedactor.urlValuedLowerNames) {
                 for (i in values.indices) {
                     builder.addUnsafeNonAscii(
                         name,

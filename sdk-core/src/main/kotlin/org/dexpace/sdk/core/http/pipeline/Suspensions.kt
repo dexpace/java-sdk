@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.client.isEarliestDeadlineCallDeadline
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
@@ -134,7 +135,7 @@ internal object Suspensions {
             }
         }
 
-        val driver = coroutineContext[EngineDriver]!!
+        val driver = checkNotNull(coroutineContext[EngineDriver]) { "Suspensions requires an active EngineDriver" }
         val shouldBlock =
             !isTransportStage && driver.isAsync && call.plan?.scheduler == null && call.hasAnyDeadlineInForce()
         if (!driver.isAsync || shouldBlock) {
@@ -301,22 +302,24 @@ internal object Suspensions {
         future: CompletableFuture<T>,
     ): T {
         val remNanos = call.remainingNanosUnchecked()
+        val isCallDeadline = call.isEarliestDeadlineCallDeadline()
         if (remNanos <= 0L) {
-            throw handleBlockingDeadlineExpiry(call, null)
+            throw handleBlockingDeadlineExpiry(call, null, isCallDeadline)
         }
         return try {
             future.get(remNanos, TimeUnit.NANOSECONDS)
         } catch (e: Throwable) {
-            throw translateBlockingAwaitError(call, e)
+            throw translateBlockingAwaitError(call, e, isCallDeadline)
         }
     }
 
     private fun translateBlockingAwaitError(
         call: Call,
         e: Throwable,
+        boundWasCallDeadline: Boolean,
     ): Throwable =
         when (e) {
-            is TimeoutException -> handleBlockingDeadlineExpiry(call, e)
+            is TimeoutException -> handleBlockingDeadlineExpiry(call, e, boundWasCallDeadline)
             is InterruptedException -> {
                 Thread.currentThread().interrupt()
                 if (call.isAborted()) {
@@ -332,8 +335,9 @@ internal object Suspensions {
     private fun handleBlockingDeadlineExpiry(
         call: Call,
         cause: Throwable?,
+        boundWasCallDeadline: Boolean,
     ): IOException =
-        if (call.isCallDeadlineExceededNow()) {
+        if (boundWasCallDeadline || call.isCallDeadlineExceededNow()) {
             call.cancel(byDeadline = true)
             DeadlineExceededException("Call deadline exceeded", cause)
         } else {
@@ -392,30 +396,16 @@ internal object Suspensions {
         return cur
     }
 
-    internal fun isEarliestDeadlineCallDeadline(call: Call): Boolean {
-        var minCall = Long.MAX_VALUE
-        var minAttempt = Long.MAX_VALUE
-        var cur: Call? = call
-        while (cur != null) {
-            if (cur.hasCallDeadline && cur.callDeadlineNanos < minCall) {
-                minCall = cur.callDeadlineNanos
-            }
-            if (cur.hasAttemptDeadline && cur.attemptDeadlineNanos < minAttempt) {
-                minAttempt = cur.attemptDeadlineNanos
-            }
-            cur = cur.parent
-        }
-        return minCall <= minAttempt
-    }
+    internal fun isEarliestDeadlineCallDeadline(call: Call): Boolean = call.isEarliestDeadlineCallDeadline()
 
     internal fun clearActiveLeafIfSelf(
         call: Call,
         leaf: Any,
     ) {
-        ACTIVE_LEAF_UPDATER.compareAndSet(call, leaf, null)
+        activeLeafUpdater.compareAndSet(call, leaf, null)
     }
 
-    private val ACTIVE_LEAF_UPDATER: AtomicReferenceFieldUpdater<Call, Any?> =
+    private val activeLeafUpdater: AtomicReferenceFieldUpdater<Call, Any?> =
         AtomicReferenceFieldUpdater.newUpdater(Call::class.java, Any::class.java, "activeLeaf")
 }
 
@@ -571,8 +561,9 @@ private class StageLeaf<T>(
     }
 
     private fun deliverOutcome() {
-        if (hasError) {
-            val mapped = Suspensions.mapStageThrowable(call, outcomeError!!, isTransportStage)
+        val err = outcomeError
+        if (hasError && err != null) {
+            val mapped = Suspensions.mapStageThrowable(call, err, isTransportStage)
             continuation.resumeWith(Result.failure(mapped))
             return
         }

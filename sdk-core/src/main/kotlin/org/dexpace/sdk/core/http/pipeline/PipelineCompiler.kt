@@ -208,44 +208,39 @@ internal object PipelineCompiler {
             compiledSecretHeaders.mapTo(HashSet(compiledSecretHeaders.size)) { it.caseInsensitiveName }
         val compiledSecretQueryParams = UrlParts.normalizeQueryParamNames(buildSlots.secretQueryParameters)
         val compiledTrustedOrigins =
-            if (snapshot.trustedOrigins.isEmpty()) CallPlan.EMPTY_ORIGINS else snapshot.trustedOrigins.toTypedArray()
-
-        val stages = buildStageArray(callResolved.stage, attemptResolved.stage, buildSlots)
-        val nonBlockingTransport = isTransportNonBlocking(snapshot.transport)
+            if (snapshot.trustedOrigins.isEmpty()) CallPlan.emptyOrigins else snapshot.trustedOrigins.toTypedArray()
+        val compiledSinks =
+            if (buildSlots.eventSinks.isEmpty()) CallPlan.emptyEventSinks else buildSlots.eventSinks.toTypedArray()
         val describeText =
             buildDescription(
-                snapshot = snapshot,
-                indexedPlugins = indexedPlugins,
-                callResolved = callResolved,
-                attemptResolved = attemptResolved,
-                slots = buildSlots,
-                compiledSecretHeaders = compiledSecretHeaders,
-                unmatched = unmatched,
+                snapshot,
+                indexedPlugins,
+                callResolved,
+                attemptResolved,
+                buildSlots,
+                compiledSecretHeaders,
+                unmatched,
             )
-
-        val hasHandlers = callResolved.stage != null || attemptResolved.stage != null
-        val hasSlots =
-            buildSlots.redirectSlot != null ||
-                buildSlots.retrySlot != null ||
-                buildSlots.authSlot != null ||
-                buildSlots.loggingSlot != null
         val hasCallSpan = buildSlots.callSpanLifecycle != null
-        val compiledPropagators = buildPropagatorArray(buildSlots.propagators)
-        val compiledSinks =
-            if (buildSlots.eventSinks.isEmpty()) CallPlan.EMPTY_EVENT_SINKS else buildSlots.eventSinks.toTypedArray()
         return CallPlan(
             transport = snapshot.transport,
             executor = snapshot.executor,
             scheduler = snapshot.scheduler,
             clock = snapshot.clock,
             mergedDefaults = snapshot.defaults,
-            stages = stages,
+            stages = buildStageArray(callResolved.stage, attemptResolved.stage, buildSlots),
             hasRetrySlot = buildSlots.retrySlot != null,
             hasCallSpan = hasCallSpan,
             callSpanLifecycle = buildSlots.callSpanLifecycle,
-            propagators = compiledPropagators,
+            propagators = buildPropagatorArray(buildSlots.propagators),
             canUseFastPath =
-                !hasHandlers && !hasSlots && !hasCallSpan && !nonBlockingTransport && compiledTrustedOrigins.isEmpty(),
+                canUseFastPath(
+                    snapshot,
+                    callResolved,
+                    attemptResolved,
+                    buildSlots,
+                    compiledTrustedOrigins,
+                ),
             describeText = describeText,
             snapshot = snapshot,
             eventSinks = compiledSinks,
@@ -258,9 +253,29 @@ internal object PipelineCompiler {
         )
     }
 
+    private fun canUseFastPath(
+        snapshot: BuilderSnapshot,
+        callResolved: ResolvedPosition,
+        attemptResolved: ResolvedPosition,
+        buildSlots: BuildSlotAccumulator,
+        compiledTrustedOrigins: Array<Origin>,
+    ): Boolean {
+        val hasHandlers = callResolved.stage != null || attemptResolved.stage != null
+        val hasSlots =
+            buildSlots.redirectSlot != null ||
+                buildSlots.retrySlot != null ||
+                buildSlots.authSlot != null ||
+                buildSlots.loggingSlot != null
+        return !hasHandlers &&
+            !hasSlots &&
+            buildSlots.callSpanLifecycle == null &&
+            !isTransportNonBlocking(snapshot.transport) &&
+            compiledTrustedOrigins.isEmpty()
+    }
+
     private fun compileSecretHeaders(registered: List<HttpHeaderName>): Array<HttpHeaderName> {
         if (registered.isEmpty()) {
-            return CallPlan.EMPTY_SECRET_HEADERS
+            return CallPlan.emptySecretHeaders
         }
         val all = LinkedHashSet<HttpHeaderName>(SecretCheck.BUILT_IN_HEADERS.size + registered.size)
         all.addAll(SecretCheck.BUILT_IN_HEADERS)
@@ -380,7 +395,7 @@ internal object PipelineCompiler {
         disqualified: MutableSet<String>,
     ) {
         val plugin = indexed.plugin
-        if (plugin.id.startsWith(RESERVED_PLUGIN_ID_PREFIX) && plugin.javaClass !in BUILT_IN_PLUGIN_CLASSES) {
+        if (plugin.id.startsWith(RESERVED_PLUGIN_ID_PREFIX) && plugin.javaClass !in builtInPluginClasses) {
             problems.add(
                 "Plugin '${plugin.id}' uses reserved '$RESERVED_PLUGIN_ID_PREFIX' id prefix " +
                     "(${plugin.javaClass.name})",

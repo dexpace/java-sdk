@@ -150,27 +150,13 @@ class RedactedToStringTest {
                 .build()
 
         val capturedEvents = mutableListOf<Any>()
-        val allEventsSink =
-            object : org.dexpace.sdk.core.http.pipeline.events.EventSink {
-                override fun observes(
-                    definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<*>,
-                ): Boolean = true
-
-                override fun <T : Any> accept(
-                    definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<T>,
-                    payload: T,
-                    callId: Long,
-                ) {
-                    capturedEvents.add(payload)
-                }
-            }
         val transport = FakeHttpTransport().respond { r, _ -> okResponse(r, "body-bytes") }
         val builder =
             HttpPipeline.builder(transport)
                 .trustOrigin("https://u:$PLANTED_USERINFO_PASS@partner.example/v1?api_key=$PLANTED_QUERY")
                 .secretHeader(HttpHeaderName.fromString("X-Api-Key"))
                 .secretQueryParameter("api_key")
-                .eventSink(allEventsSink)
+                .eventSink(capturingSink(capturedEvents))
         val pipeline = builder.build()
         pipeline.send(req).close()
 
@@ -196,10 +182,14 @@ class RedactedToStringTest {
         val response: Response = okResponse(req, "hello-world")
         val peeked: PeekedResponse = response.peek(16)
 
+        val capturedContext = sampleCapturedContext()
+        val coreEventSamples = sampleCoreEventPayloads(call, req)
+
         try {
             val samples =
                 mutableListOf(
                     "Call" to call.toString(),
+                    "CapturedContext" to capturedContext.toString(),
                     "Chain" to chain.toString(),
                     "Order" to order.toString(),
                     "RequestOptions" to options.toString(),
@@ -213,20 +203,115 @@ class RedactedToStringTest {
                     "EventDefinition" to
                         org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED.toString(),
                 )
+            samples.addAll(coreEventSamples)
             for (event in capturedEvents) {
                 samples.add(event.javaClass.simpleName to event.toString())
             }
-            for ((label, rendered) in samples) {
-                for (secret in PLANTED_SECRETS) {
-                    assertFalse(
-                        rendered.contains(secret),
-                        "$label leaked planted secret '$secret' in: $rendered",
-                    )
-                }
-            }
+            assertNoPlantedSecrets(samples)
+            assertTrue(
+                Modifier.isFinal(org.dexpace.sdk.core.instrumentation.CapturedContext::class.java.modifiers),
+                "SD-75 requires CapturedContext to be final",
+            )
         } finally {
             peeked.response.close()
         }
+    }
+
+    private fun assertNoPlantedSecrets(samples: List<Pair<String, String>>) {
+        for ((label, rendered) in samples) {
+            for (secret in PLANTED_SECRETS) {
+                assertFalse(
+                    rendered.contains(secret),
+                    "$label leaked planted secret '$secret' in: $rendered",
+                )
+            }
+        }
+    }
+
+    private fun capturingSink(capturedEvents: MutableList<Any>): org.dexpace.sdk.core.http.pipeline.events.EventSink =
+        object : org.dexpace.sdk.core.http.pipeline.events.EventSink {
+            override fun observes(definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<*>): Boolean =
+                true
+
+            override fun <T : Any> accept(
+                definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<T>,
+                payload: T,
+                callId: Long,
+            ) {
+                capturedEvents.add(payload)
+            }
+        }
+
+    private fun sampleCapturedContext(): org.dexpace.sdk.core.instrumentation.CapturedContext =
+        org.dexpace.sdk.core.instrumentation.CapturedContext.capture(
+            arrayOf(
+                org.dexpace.sdk.core.instrumentation.ContextPropagator {
+                    val secret = PLANTED_AUTH
+                    org.dexpace.sdk.core.instrumentation.Restorer {
+                        require(secret.isNotEmpty())
+                        org.dexpace.sdk.core.instrumentation.noopContextScope
+                    }
+                },
+            ),
+            bindCallSpan = false,
+        )
+
+    private fun sampleCoreEventPayloads(
+        call: Call,
+        req: Request,
+    ): List<Pair<String, String>> {
+        val redactedUrl = org.dexpace.sdk.core.http.pipeline.events.EventRedactor.redactUrl(call, req.url)
+        return listOf(
+            "RetryScheduled" to
+                org.dexpace.sdk.core.http.pipeline.events.RetryScheduled(
+                    callId = 42L,
+                    reason = "status:503",
+                    delay = java.time.Duration.ofMillis(100),
+                    isRetryAfterUsed = false,
+                    nextAttempt = 2,
+                ).toString(),
+            "RedirectFollowed" to
+                org.dexpace.sdk.core.http.pipeline.events.RedirectFollowed(
+                    callId = 42L,
+                    from = redactedUrl,
+                    to = redactedUrl,
+                    status = 302,
+                    isCrossOrigin = true,
+                    removedHeaders = setOf("Authorization", "Cookie"),
+                ).toString(),
+            "AuthChallenged" to
+                org.dexpace.sdk.core.http.pipeline.events.AuthChallenged(
+                    callId = 42L,
+                    scheme = "Bearer",
+                    isReplayed = true,
+                    reason = "expired",
+                ).toString(),
+            "CredentialRefreshed" to
+                org.dexpace.sdk.core.http.pipeline.events.CredentialRefreshed(
+                    callId = 42L,
+                    scheme = "Bearer",
+                    isAheadOfExpiry = true,
+                ).toString(),
+            "SecretStripped" to
+                org.dexpace.sdk.core.http.pipeline.events.SecretStripped(
+                    callId = 42L,
+                    headerNames = setOf("Authorization", "X-Api-Key"),
+                    queryParameterNames = setOf("api_key"),
+                    targetOrigin = redactedUrl,
+                ).toString(),
+            "DeadlineExceeded" to
+                org.dexpace.sdk.core.http.pipeline.events.DeadlineExceeded(
+                    callId = 42L,
+                    phase = org.dexpace.sdk.core.http.pipeline.events.CallPhase.TRANSPORT,
+                    elapsedNanos = 1_000L,
+                ).toString(),
+            "CallCancelled" to
+                org.dexpace.sdk.core.http.pipeline.events.CallCancelled(
+                    callId = 42L,
+                    phase = org.dexpace.sdk.core.http.pipeline.events.CallPhase.WAIT,
+                    elapsedNanos = 500L,
+                ).toString(),
+        )
     }
 
     @Test

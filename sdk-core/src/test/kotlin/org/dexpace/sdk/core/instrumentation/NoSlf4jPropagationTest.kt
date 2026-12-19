@@ -92,9 +92,17 @@ class NoSlf4jPropagationTest {
                     val captured = customLocal.get()
                     Restorer {
                         val prev = customLocal.get()
-                        if (captured == null) customLocal.remove() else customLocal.set(captured)
+                        if (captured == null) {
+                            customLocal.remove()
+                        } else {
+                            customLocal.set(captured)
+                        }
                         ContextScope {
-                            if (prev == null) customLocal.remove() else customLocal.set(prev)
+                            if (prev == null) {
+                                customLocal.remove()
+                            } else {
+                                customLocal.set(prev)
+                            }
                         }
                     }
                 }
@@ -150,6 +158,43 @@ class NoSlf4jPropagationTest {
             }
         } finally {
             pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `throwing EventSink observes and accept do not fail with NoClassDefFoundError when SLF4J is absent`() {
+        val throwingObserves =
+            object : org.dexpace.sdk.core.http.pipeline.events.EventSink {
+                override fun observes(
+                    definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<*>,
+                ): Boolean = error("observes boom")
+
+                override fun <T : Any> accept(
+                    definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<T>,
+                    payload: T,
+                    callId: Long,
+                ) = Unit
+            }
+        val throwingAccept =
+            object : org.dexpace.sdk.core.http.pipeline.events.EventSink {
+                override fun observes(
+                    definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<*>,
+                ): Boolean = true
+
+                override fun <T : Any> accept(
+                    definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<T>,
+                    payload: T,
+                    callId: Long,
+                ): Unit = error("accept boom")
+            }
+        val pipeline =
+            HttpPipeline.builder(okTransport())
+                .eventSink(throwingObserves)
+                .eventSink(throwingAccept)
+                .build()
+
+        pipeline.send(sampleRequest()).use { response ->
+            assertEquals(Status.OK, response.status)
         }
     }
 

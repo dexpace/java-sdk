@@ -108,11 +108,26 @@ final class PipelineJavaCallerTest {
 
     @Test
     void verifiesCheckedIOExceptionThrowsOnHooks() {
-        RequestHook hook =
+        RequestHook requestHook =
                 (req, call) -> {
-                    throw new IOException("checked");
+                    throw new IOException("checked request");
                 };
-        assertNotNull(hook);
+        ResponseHook responseHook =
+                (resp, call) -> {
+                    throw new IOException("checked response");
+                };
+        FailureHook failureHook =
+                (error, call) -> {
+                    throw new IOException("checked failure");
+                };
+        Interceptor interceptor =
+                (req, chain) -> {
+                    throw new IOException("checked interceptor");
+                };
+        assertNotNull(requestHook);
+        assertNotNull(responseHook);
+        assertNotNull(failureHook);
+        assertNotNull(interceptor);
     }
 
     @Test

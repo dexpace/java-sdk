@@ -48,7 +48,7 @@ internal class SyncDriver(
         get() = false
 
     override fun dispatch(task: Runnable) {
-        while (!PENDING_UPDATER.compareAndSet(this, null, task)) {
+        while (!pendingUpdater.compareAndSet(this, null, task)) {
             Thread.yield()
         }
         LockSupport.unpark(ownerThread)
@@ -102,7 +102,7 @@ internal class SyncDriver(
 
     private fun parkLoop() {
         while (terminalResult == null) {
-            val task = PENDING_UPDATER.getAndSet(this, null)
+            val task = pendingUpdater.getAndSet(this, null)
             if (task != null) {
                 if (task is ResumptionTask) {
                     task.run()
@@ -153,7 +153,7 @@ internal class SyncDriver(
     }
 
     companion object {
-        private val PENDING_UPDATER: AtomicReferenceFieldUpdater<SyncDriver, Runnable?> =
+        private val pendingUpdater: AtomicReferenceFieldUpdater<SyncDriver, Runnable?> =
             AtomicReferenceFieldUpdater.newUpdater(SyncDriver::class.java, Runnable::class.java, "pendingTask")
     }
 }

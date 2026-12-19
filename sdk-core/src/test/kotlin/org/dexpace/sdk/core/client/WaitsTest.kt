@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.pipeline.descend
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
@@ -317,5 +318,73 @@ class WaitsTest {
         assertTrue(done.await(5, TimeUnit.SECONDS))
         assertTrue(sawInterrupted.get(), "cancelling async future must interrupt call.await")
         assertFalse(never.isCancelled, "cancelling call must not cancel foreign future")
+    }
+
+    @Test
+    fun `FixedClock call await and awaitStageBlocking throw DeadlineExceededException when only call timeout is set`() {
+        val clock = FixedClock()
+        val call =
+            Call(
+                id = 101L,
+                options = RequestOptions.builder().timeout(Duration.ofMillis(50)).build(),
+                clock = clock,
+                trustRoot = java.net.URL("https://api.example/fixed-deadline"),
+            )
+        val never = CompletableFuture<String>()
+        assertFailsWith<DeadlineExceededException> {
+            call.await(never)
+        }
+        assertFalse(call.isCancelled, "call deadline abort must not set isCancelled")
+        assertTrue((call.flags and Call.FLAG_CALL_DEADLINE) != 0, "call deadline abort must set FLAG_CALL_DEADLINE")
+
+        val clock2 = FixedClock()
+        val neverStage = CompletableFuture<String>()
+        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val slot =
+                object : org.dexpace.sdk.core.http.pipeline.SlotStage {
+                    override val description: String = "fixed-clock-await-stage"
+
+                    override suspend fun execute(
+                        call: Call,
+                        request: org.dexpace.sdk.core.http.request.Request,
+                        chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
+                        nextStage: Int,
+                    ): org.dexpace.sdk.core.http.response.Response {
+                        org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
+                            call = call,
+                            stage = neverStage,
+                            isTransportStage = false,
+                        )
+                        return call.descend(nextStage, request, chainAttributes)
+                    }
+                }
+            val transport =
+                org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
+                    org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
+                }
+            val pipeline =
+                org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(transport)
+                    .clock(clock2)
+                    .executor(pool)
+                    .configureAuthSlot(slot)
+                    .build()
+            val req =
+                org.dexpace.sdk.core.http.request.Request.builder()
+                    .method(org.dexpace.sdk.core.http.request.Method.GET)
+                    .url(java.net.URL("https://api.example/fixed-stage-deadline"))
+                    .build()
+            val ex =
+                assertFailsWith<java.util.concurrent.ExecutionException> {
+                    pipeline.sendAsync(req, RequestOptions.builder().timeout(Duration.ofMillis(50)).build())
+                        .get(5, TimeUnit.SECONDS)
+                }
+            assertTrue(
+                ex.cause is DeadlineExceededException,
+                "expected DeadlineExceededException from awaitStageBlocking, got ${ex.cause}",
+            )
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }

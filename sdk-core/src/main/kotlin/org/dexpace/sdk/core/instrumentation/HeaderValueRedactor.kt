@@ -27,7 +27,7 @@ internal object HeaderValueRedactor {
     internal val URL_VALUED_HEADERS: Set<HttpHeaderName> =
         setOf(HttpHeaderName.LOCATION, HttpHeaderName.CONTENT_LOCATION)
 
-    internal val URL_VALUED_LOWER_NAMES: Set<String> =
+    internal val urlValuedLowerNames: Set<String> =
         URL_VALUED_HEADERS.mapTo(HashSet()) { it.caseInsensitiveName }
 
     /**

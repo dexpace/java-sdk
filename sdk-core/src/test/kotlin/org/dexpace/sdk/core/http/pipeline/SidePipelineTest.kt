@@ -751,6 +751,53 @@ class SidePipelineTest {
         }
     }
 
+    @Test
+    fun `bound call send inherits non-deadline pipeline defaults`() {
+        val observedMaxRetries = AtomicReference<Int?>()
+        val observedOpName = AtomicReference<String?>()
+        val transport = okTransport()
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .defaults(
+                    RequestOptions.builder()
+                        .maxRetries(4)
+                        .operationName("default-op")
+                        .build(),
+                )
+                .configureRetrySlot(
+                    object : SlotStage {
+                        override val description: String = "observe-defaults"
+
+                        override suspend fun execute(
+                            call: Call,
+                            request: Request,
+                            chainAttributes: ChainAttributes?,
+                            nextStage: Int,
+                        ): Response {
+                            if (call.isSideCall) {
+                                observedMaxRetries.set(call.options.maxRetries)
+                                observedOpName.set(call.options.operationName)
+                            }
+                            return call.descend(nextStage, request, chainAttributes)
+                        }
+                    },
+                )
+                .onRequest(Position.CALL) { req, call ->
+                    call.send(
+                        Request.builder()
+                            .method(Method.GET)
+                            .url(URL("https://api.example/side-defaults"))
+                            .build(),
+                    ).close()
+                    req
+                }
+                .build()
+
+        pipeline.send(apiReq).close()
+        assertEquals(4, observedMaxRetries.get(), "bound side call must inherit pipeline default maxRetries")
+        assertEquals("default-op", observedOpName.get(), "bound side call must inherit pipeline default operationName")
+    }
+
     private fun assertMessageValidOrigin(
         message: String,
         expectedSecretName: String,

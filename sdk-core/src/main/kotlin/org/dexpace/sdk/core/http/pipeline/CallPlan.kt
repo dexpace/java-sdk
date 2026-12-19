@@ -40,13 +40,13 @@ internal class CallPlan(
     val canUseFastPath: Boolean,
     val describeText: String,
     val snapshot: BuilderSnapshot,
-    val eventSinks: Array<EventSink> = EMPTY_EVENT_SINKS,
-    val allowedHeaderNames: Set<String> = EventRedactor.DEFAULT_ALLOWED_HEADER_NAMES,
+    val eventSinks: Array<EventSink> = emptyEventSinks,
+    val allowedHeaderNames: Set<String> = EventRedactor.defaultAllowedHeaderNames,
     val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
-    val secretHeaderNames: Set<String> = EventRedactor.DEFAULT_SECRET_HEADER_NAMES,
+    val secretHeaderNames: Set<String> = EventRedactor.defaultSecretHeaderNames,
     val secretQueryParamNames: Set<String> = emptySet(),
-    val trustedOrigins: Array<Origin> = EMPTY_ORIGINS,
-    val secretHeaders: Array<HttpHeaderName> = EMPTY_SECRET_HEADERS,
+    val trustedOrigins: Array<Origin> = emptyOrigins,
+    val secretHeaders: Array<HttpHeaderName> = emptySecretHeaders,
 ) {
     private val sidePlanRef: AtomicReference<CallPlan?> = AtomicReference(null)
 
@@ -63,7 +63,7 @@ internal class CallPlan(
         return if (sidePlanRef.compareAndSet(null, created)) {
             created
         } else {
-            sidePlanRef.get()!!
+            sidePlanRef.get() ?: created
         }
     }
 
@@ -94,9 +94,9 @@ internal class CallPlan(
         )
 
     companion object {
-        val EMPTY_EVENT_SINKS: Array<EventSink> = emptyArray()
-        val EMPTY_ORIGINS: Array<Origin> = emptyArray()
-        val EMPTY_SECRET_HEADERS: Array<HttpHeaderName> = SecretCheck.BUILT_IN_HEADERS.toTypedArray()
+        val emptyEventSinks: Array<EventSink> = emptyArray()
+        val emptyOrigins: Array<Origin> = emptyArray()
+        val emptySecretHeaders: Array<HttpHeaderName> = SecretCheck.BUILT_IN_HEADERS.toTypedArray()
     }
 }
 
@@ -120,7 +120,7 @@ internal class BuilderSnapshot(
     val callSpanLifecycle: CallSpanLifecycle?,
     val propagators: List<ContextPropagator>,
     val eventSinks: List<EventSink> = emptyList(),
-    val allowedHeaderNames: Set<String> = EventRedactor.DEFAULT_ALLOWED_HEADER_NAMES,
+    val allowedHeaderNames: Set<String> = EventRedactor.defaultAllowedHeaderNames,
     val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
     val trustedOrigins: List<Origin> = emptyList(),
     val secretHeaders: List<HttpHeaderName> = emptyList(),

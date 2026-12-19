@@ -61,12 +61,11 @@ internal fun <T> Call.forkInternal(task: Callable<T>): CompletableFuture<T> {
     val owner = currentThreadForkOwner() ?: currentForkOwner ?: this
     val forkContext = captureContextForFork()
     val effectiveExecutor = callExecutor ?: plan?.executor
-    lateinit var forkTask: ForkTask<T>
     val wrapped =
         Callable {
             executeForkBody(this, owner, forkContext, task)
         }
-    forkTask = ForkTask(owner = owner, task = wrapped) { unregisterFork(forkTask) }
+    val forkTask = ForkTask(owner = owner, task = wrapped) { finished -> unregisterFork(finished as RegisteredFork) }
     registerFork(forkTask)
     if (effectiveExecutor != null && !forkTask.isDone) {
         submitForkToExecutor(this, effectiveExecutor, forkTask)

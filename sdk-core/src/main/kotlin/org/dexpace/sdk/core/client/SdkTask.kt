@@ -32,7 +32,7 @@ import java.util.concurrent.locks.ReentrantLock
  */
 internal open class SdkTask<T>(
     private val task: Callable<T>,
-    private val onFinish: (() -> Unit)? = null,
+    private val onFinish: ((SdkTask<T>) -> Unit)? = null,
     private val claimable: Boolean = false,
 ) : CompletableFuture<T>(), Runnable {
     private val lock = ReentrantLock()
@@ -78,7 +78,7 @@ internal open class SdkTask<T>(
         val current = Thread.currentThread()
         lock.lockYielding()
         try {
-            if (state != STATE_NEW) {
+            if (state != STATE_NEW || isDone) {
                 return false
             }
             state = STATE_RUNNING
@@ -107,7 +107,7 @@ internal open class SdkTask<T>(
                 // Clear ONLY the interrupt this SdkTask delivered (CFG-20 / #259).
                 Thread.interrupted()
             }
-            onFinish?.invoke()
+            onFinish?.invoke(this)
         }
 
         completeFromExecution(result, failure)
@@ -200,18 +200,18 @@ internal open class SdkTask<T>(
         internal fun <T> submit(
             executor: Executor,
             task: Callable<T>,
-            onFinish: (() -> Unit)? = null,
+            onFinish: ((SdkTask<T>) -> Unit)? = null,
         ): SdkTask<T> {
             val future = SdkTask(task, onFinish)
             try {
                 executor.execute(future)
             } catch (vm: VirtualMachineError) {
                 future.completeExceptionally(vm)
-                onFinish?.invoke()
+                onFinish?.invoke(future)
                 throw vm
             } catch (t: Throwable) {
                 future.completeExceptionally(t)
-                onFinish?.invoke()
+                onFinish?.invoke(future)
             }
             return future
         }
@@ -225,7 +225,7 @@ internal open class SdkTask<T>(
 internal class ForkTask<T>(
     override val owner: Any,
     task: Callable<T>,
-    onFinish: () -> Unit,
+    onFinish: (SdkTask<T>) -> Unit,
 ) : SdkTask<T>(task = task, onFinish = onFinish, claimable = true), RegisteredFork {
     override fun cancelFork() {
         cancel(true)

@@ -33,7 +33,7 @@ internal interface SlotStage {
     val description: String
 
     /**
-     * Returns `true` when this slot has work for [call]; returning `false` lets [Engine.descend]
+     * Returns `true` when this slot has work for [call]; returning `false` lets [Call.descend]
      * skip the slot inline without allocating a coroutine frame (SD-62).
      */
     fun isActiveFor(

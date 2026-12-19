@@ -46,7 +46,7 @@ public class CapturedContext internal constructor(
         val span = callSpan
         val count = restorers.size
         if (count == 0 && span == null) {
-            return NOOP_CONTEXT_SCOPE
+            return noopContextScope
         }
         if (count == 1 && span == null) {
             return restorers[0].restore()
@@ -98,13 +98,13 @@ public class CapturedContext internal constructor(
     }
 
     internal companion object {
-        private val EMPTY_RESTORERS: Array<Restorer> = emptyArray()
+        private val emptyRestorers: Array<Restorer> = emptyArray()
 
         /**
          * Shared empty context with zero restorers, used for blocking `send`, `Call.NONE`, and
          * async calls when SLF4J is absent and no application propagators are registered.
          */
-        internal val EMPTY: CapturedContext = CapturedContext(EMPTY_RESTORERS, supportsCallSpan = false)
+        internal val empty: CapturedContext = CapturedContext(emptyRestorers, supportsCallSpan = false)
 
         /**
          * Shared empty-MDC context for async calls when SLF4J is loadable, the caller's MDC is
@@ -112,20 +112,20 @@ public class CapturedContext internal constructor(
          * (§6.2.3 rule 3). Allocates nothing per call while still clearing stale MDC on pooled
          * executor threads.
          */
-        private val EMPTY_MDC: CapturedContext? =
+        private val emptyMdc: CapturedContext? =
             MdcPropagator.emptyRestorer?.let { restorer ->
                 CapturedContext(arrayOf(restorer), supportsCallSpan = false)
             }
 
         /** Allocates a per-call context carrying only the call span (used by blocking `send`). */
-        internal fun forCallSpanOnly(): CapturedContext = CapturedContext(EMPTY_RESTORERS, supportsCallSpan = true)
+        internal fun forCallSpanOnly(): CapturedContext = CapturedContext(emptyRestorers, supportsCallSpan = true)
 
         /**
          * Captures context on the calling thread through every propagator in [propagators]
          * (ordered: built-in MDC propagator first when available, then user propagators in
          * registration order).
          *
-         * Shares [EMPTY] or [EMPTY_MDC] whenever nothing was captured and [bindCallSpan] is
+         * Shares [empty] or [emptyMdc] whenever nothing was captured and [bindCallSpan] is
          * `false` (§6.2.3 rule 3).
          */
         internal fun capture(
@@ -133,12 +133,12 @@ public class CapturedContext internal constructor(
             bindCallSpan: Boolean,
         ): CapturedContext {
             if (propagators.isEmpty()) {
-                return if (bindCallSpan) forCallSpanOnly() else EMPTY
+                return if (bindCallSpan) forCallSpanOnly() else empty
             }
             if (!bindCallSpan && propagators.size == 1 && propagators[0] === MdcPropagator.instance) {
                 val restorer = propagators[0].capture()
                 if (restorer === MdcPropagator.emptyRestorer) {
-                    return EMPTY_MDC ?: EMPTY
+                    return emptyMdc ?: empty
                 }
                 return CapturedContext(arrayOf(restorer), supportsCallSpan = false)
             }
@@ -150,7 +150,7 @@ public class CapturedContext internal constructor(
 
 private fun openRestorers(restorers: Array<Restorer>): Array<ContextScope?> {
     if (restorers.isEmpty()) {
-        return EMPTY_SCOPES
+        return emptyScopes
     }
     val scopes = arrayOfNulls<ContextScope>(restorers.size)
     var opened = 0
@@ -262,4 +262,4 @@ internal class SegmentScope(
     }
 }
 
-private val EMPTY_SCOPES: Array<ContextScope?> = emptyArray()
+private val emptyScopes: Array<ContextScope?> = emptyArray()

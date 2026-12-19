@@ -153,8 +153,8 @@ public class RequestOptions private constructor(
             "security=$security, operationName=$operationName, attributes=${attributes.keys}, tags=${tags.keys})"
 
     /**
-     * Mutable builder for [RequestOptions]. Implements the generic [SdkBuilder] contract so it can
-     * be driven by builder-folding helpers.
+     * Mutable builder for [RequestOptions]. Implements the generic [org.dexpace.sdk.core.Builder]
+     * contract so it can be driven by builder-folding helpers.
      */
     public class Builder : SdkBuilder<RequestOptions> {
         private var timeout: Duration? = null

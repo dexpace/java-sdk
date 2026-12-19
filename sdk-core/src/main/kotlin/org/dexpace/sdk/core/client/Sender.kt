@@ -33,6 +33,10 @@ import java.util.concurrent.Executor
  * The `sendAsync` overloads without an explicit [Executor] parameter use [executor]. If no
  * executor is configured (`executor() == null`), they fail fast with [IllegalStateException]
  * synchronously at the call site rather than returning a failed future.
+ * ## Forwarding contract (SD-44)
+ * A decorator or forwarding `Sender` implementation MUST pass [RequestOptions] through unchanged or
+ * derive from it via [RequestOptions.newBuilder] so internal trust-anchor metadata (such as a
+ * paginator's seed-origin anchor) is preserved.
  */
 public fun interface Sender {
     /**
@@ -177,6 +181,8 @@ private fun <T> sendAsyncWithHandler(
                     outer.finishExceptionally(t)
                 }
             }
+        } else {
+            outer.finishExceptionally(IllegalStateException("Sender completed with null response"))
         }
     }
     return outer
@@ -184,8 +190,8 @@ private fun <T> sendAsyncWithHandler(
 
 private fun unwrapCompletionError(error: Throwable): Throwable {
     var cur = error
-    while ((cur is CompletionException || cur is ExecutionException) && cur.cause != null) {
-        cur = cur.cause!!
+    while (cur is CompletionException || cur is ExecutionException) {
+        cur = cur.cause ?: break
     }
     return cur
 }

@@ -1084,6 +1084,27 @@ class EngineTest {
         assertEquals(0, calls.get(), "rejected Reactor NonBlocking thread must send nothing")
     }
 
+    @Test
+    fun `SocketTimeoutException during cancelled call wraps as cancellation InterruptedIOException preserving cause`() {
+        val cause = java.net.SocketTimeoutException("read timed out during cancel")
+        val transport =
+            HttpTransport { _, call ->
+                call.cancel(byDeadline = false)
+                throw cause
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .onRequest(Position.CALL) { req, _ -> req }
+                .build()
+
+        val thrown = assertFailsWith<InterruptedIOException> { pipeline.send(sampleReq) }
+        assertFalse(
+            thrown is java.net.SocketTimeoutException,
+            "cancelled call must not surface raw SocketTimeoutException",
+        )
+        assertSame(cause, thrown.cause, "cancellation wrapper must preserve original SocketTimeoutException cause")
+    }
+
     private fun oneHourDelaySlot(barrier: CyclicBarrier? = null): SlotStage =
         object : SlotStage {
             override val description: String = "delay-1h"

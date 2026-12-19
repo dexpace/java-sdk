@@ -127,10 +127,10 @@ internal object OrderResolver {
                 if (targets == null) {
                     unmatched.add(UnmatchedConstraint(node.label, "before", targetId))
                 } else {
+                    reasons[i].add("constraint before $targetId")
                     for (t in targets) {
-                        if (t != i && adj[i].add(t)) {
+                        if (adj[i].add(t)) {
                             inDegree[t] += 1
-                            reasons[i].add("constraint before $targetId")
                         }
                     }
                 }
@@ -140,10 +140,10 @@ internal object OrderResolver {
                 if (targets == null) {
                     unmatched.add(UnmatchedConstraint(node.label, "after", targetId))
                 } else {
+                    reasons[i].add("constraint after $targetId")
                     for (t in targets) {
-                        if (t != i && adj[t].add(i)) {
+                        if (adj[t].add(i)) {
                             inDegree[i] += 1
-                            reasons[i].add("constraint after $targetId")
                         }
                     }
                 }

@@ -888,4 +888,59 @@ class EventsTest {
         assertEquals(cc1, cc2)
         assertEquals(cc1.hashCode(), cc2.hashCode())
     }
+
+    @Test
+    fun `uncancelled SocketTimeoutException reports FAILURE outcome rather than CANCELLED`() {
+        for (withSlot in listOf(false, true)) {
+            val sink = RecordingSink()
+            val transport =
+                HttpTransport { _, _ ->
+                    throw java.net.SocketTimeoutException("read timed out")
+                }
+            val builder = HttpPipeline.builder(transport).eventSink(sink)
+            if (withSlot) {
+                builder.configureLoggingSlot(passThroughSlot)
+            }
+            val pipeline = builder.build()
+            val thrown = assertFailsWith<NetworkException> { pipeline.send(sampleReq) }
+            assertIs<java.net.SocketTimeoutException>(thrown.cause)
+
+            assertFalse(
+                sink.events.any { it.definition === CoreEvents.CALL_CANCELLED },
+                "SocketTimeoutException must not emit CallCancelled (withSlot=$withSlot)",
+            )
+            val finished = assertIs<CallFinished>(sink.events.last().payload)
+            assertEquals(CallFinished.Outcome.FAILURE, finished.outcome)
+            assertEquals(NetworkException::class.java.name, finished.errorType)
+        }
+    }
+
+    @Test
+    fun `queued async call whose call deadline expires before running reports CallPhase QUEUED`() {
+        val clock = FixedClock()
+        val sink = RecordingSink()
+        val transport = FakeHttpTransport().respond { req, _ -> response(req) }
+        val heldTasks = java.util.ArrayDeque<Runnable>()
+        val deferredExecutor = java.util.concurrent.Executor { task -> heldTasks.addLast(task) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .executor(deferredExecutor)
+                .eventSink(sink)
+                .onRequest(Position.CALL) { req, _ -> req }
+                .build()
+
+        val future = pipeline.sendAsync(sampleReq, RequestOptions.builder().timeout(Duration.ofSeconds(1)).build())
+        // Advance clock past call deadline while the call is still queued on the executor
+        clock.advance(Duration.ofSeconds(2))
+        while (heldTasks.isNotEmpty()) {
+            heldTasks.removeFirst().run()
+        }
+
+        val ex = assertFailsWith<java.util.concurrent.ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertIs<DeadlineExceededException>(ex.cause)
+        val deadlineEvt =
+            assertIs<DeadlineExceeded>(sink.events.first { it.definition === CoreEvents.DEADLINE_EXCEEDED }.payload)
+        assertEquals(CallPhase.QUEUED, deadlineEvt.phase)
+    }
 }
