@@ -194,7 +194,6 @@ class IdempotencyTest {
     @Test
     fun `empty method set injects on no method`() {
         val plugin = Idempotency.builder().methods(emptySet()).build()
-        assertTrue(plugin.methods.isEmpty())
         forEachDriver { send, label ->
             val sent = sendWith(plugin, request(Method.POST), send)
             assertNull(sent.headers.get(HttpHeaderName.IDEMPOTENCY_KEY), "[$label]")
@@ -229,18 +228,23 @@ class IdempotencyTest {
     }
 
     @Test
-    fun `methods set is defensively copied and unmodifiable per SD-75`() {
+    fun `methods set is defensively copied and DEFAULT_METHODS is unmodifiable per SD-75`() {
         val source = linkedSetOf(Method.POST)
         val plugin = Idempotency.builder().methods(source).build()
         source.add(Method.DELETE)
-        assertEquals(setOf(Method.POST), plugin.methods)
+        forEachDriver { send, label ->
+            val postKey = sendWith(plugin, request(Method.POST), send).headers.get(HttpHeaderName.IDEMPOTENCY_KEY)
+            val deleteKey = sendWith(plugin, request(Method.DELETE), send).headers.get(HttpHeaderName.IDEMPOTENCY_KEY)
+            assertUuid(postKey, label)
+            assertNull(deleteKey, label)
+        }
 
         @Suppress("UNCHECKED_CAST")
-        val asMutable = plugin.methods as MutableSet<Method>
+        val asMutable = Idempotency.DEFAULT_METHODS as MutableSet<Method>
         assertFailsWith<UnsupportedOperationException> {
             asMutable.add(Method.GET)
         }
-        assertEquals(setOf(Method.POST), plugin.methods)
+        assertEquals(setOf(Method.POST, Method.PUT, Method.PATCH), Idempotency.DEFAULT_METHODS)
     }
 
     @Test
@@ -254,14 +258,18 @@ class IdempotencyTest {
                 .respectExisting(false)
                 .build()
         val copy = original.newBuilder().build()
-        assertEquals(customHeader, copy.header)
-        assertEquals(setOf(Method.POST, Method.DELETE), copy.methods)
-        assertEquals(false, copy.respectExisting)
-        assertEquals("orig-key", copy.keyGenerator.newKey())
-
         val derived = original.newBuilder().respectExisting(true).build()
-        assertFalse(original.respectExisting)
-        assertTrue(derived.respectExisting)
+        val existing = request(Method.DELETE, customHeader.caseSensitiveName, "existing-key")
+
+        assertEquals(customHeader, copy.header)
+        forEachDriver { send, label ->
+            val copyVal = sendWith(copy, existing, send).headers.get(customHeader)
+            val origVal = sendWith(original, existing, send).headers.get(customHeader)
+            val derivedVal = sendWith(derived, existing, send).headers.get(customHeader)
+            assertEquals("orig-key", copyVal, "[$label] copy")
+            assertEquals("orig-key", origVal, "[$label] orig")
+            assertEquals("existing-key", derivedVal, "[$label] derived")
+        }
     }
 
     @Test

@@ -1602,11 +1602,7 @@ public final class org/dexpace/sdk/core/http/pipeline/plugins/Idempotency : org/
 	public static final field ID Ljava/lang/String;
 	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/common/HttpHeaderName;Ljava/util/Set;Lorg/dexpace/sdk/core/http/pipeline/plugins/IdempotencyKeyGenerator;ZLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
-	public final fun getHeader ()Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
 	public fun getId ()Ljava/lang/String;
-	public final fun getKeyGenerator ()Lorg/dexpace/sdk/core/http/pipeline/plugins/IdempotencyKeyGenerator;
-	public final fun getMethods ()Ljava/util/Set;
-	public final fun getRespectExisting ()Z
 	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
 	public final fun newBuilder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
 	public fun toString ()Ljava/lang/String;

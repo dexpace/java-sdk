@@ -235,9 +235,12 @@ class UserAgentTest {
     }
 
     @Test
-    fun `plugin id is reserved built-in id`() {
-        val plugin = UserAgent.builder().build()
+    fun `plugin id is reserved built-in id and toString hides token values`() {
+        val secretToken = "SUPER_SECRET_TOKEN_9876"
+        val plugin = UserAgent.builder().addToken(secretToken).build()
         assertEquals("dexpace.user-agent", plugin.id)
         assertEquals(UserAgent.ID, plugin.id)
+        assertTrue(plugin.toString().contains("tokenCount=1"))
+        assertTrue(!plugin.toString().contains(secretToken))
     }
 }

@@ -67,7 +67,7 @@ public class UserAgent private constructor(
     public fun newBuilder(): Builder = Builder(this)
 
     override fun toString(): String =
-        "UserAgent(headerName=${headerName.caseSensitiveName}, mode=$mode, tokens=$tokens)"
+        "UserAgent(headerName=${headerName.caseSensitiveName}, mode=$mode, tokenCount=${tokens.size})"
 
     private fun applyTokens(request: Request): Request {
         if (tokenLine.isBlank()) {

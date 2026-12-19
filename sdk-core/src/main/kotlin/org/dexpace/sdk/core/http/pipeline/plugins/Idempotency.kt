@@ -22,25 +22,20 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * `onRequest` (SD-65, RECOV-32).
  *
  * Because the hook runs at [Position.CALL], outside Retry and Redirect, every retry attempt of a
- * matching request carries the same key. Requests whose method is not in [methods] pass through
- * untouched without invoking [keyGenerator]. When [respectExisting] is `true` (the default), a
- * request that already carries [header] (matched case-insensitively) is left unchanged and
- * [keyGenerator] is not invoked.
+ * matching request carries the same key. Requests whose method is not in the configured method
+ * set (default `POST`, `PUT`, `PATCH`) pass through untouched without invoking the generator. When
+ * `respectExisting` is `true` (the default), a request that already carries the configured header
+ * (default `Idempotency-Key`, matched case-insensitively) is left unchanged and the generator is
+ * not invoked.
  *
  * Instances are immutable and safe to share across concurrent calls (XCUT-11); thread-safety of
- * a custom [keyGenerator] is the caller's responsibility.
- *
- * @property header Header name written when injecting a key. Defaults to `Idempotency-Key`.
- * @property methods Read-only snapshot of HTTP methods that trigger injection. Defaults to `POST`,
- *   `PUT`, and `PATCH`.
- * @property keyGenerator Generator invoked at most once per applicable call.
- * @property respectExisting Whether a pre-existing [header] on the request is preserved.
+ * a custom [IdempotencyKeyGenerator] is the caller's responsibility.
  */
 public class Idempotency private constructor(
-    public val header: HttpHeaderName,
-    public val methods: Set<Method>,
-    public val keyGenerator: IdempotencyKeyGenerator,
-    public val respectExisting: Boolean,
+    internal val header: HttpHeaderName,
+    private val methods: Set<Method>,
+    private val keyGenerator: IdempotencyKeyGenerator,
+    private val respectExisting: Boolean,
 ) : HttpPlugin {
     override val id: String
         get() = ID

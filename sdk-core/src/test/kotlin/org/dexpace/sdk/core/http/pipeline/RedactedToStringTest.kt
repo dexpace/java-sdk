@@ -271,10 +271,19 @@ class RedactedToStringTest {
 
     private fun sampleSmallPluginToStrings(): List<Pair<String, String>> =
         listOf(
-            "Idempotency" to org.dexpace.sdk.core.http.pipeline.plugins.Idempotency.builder().build().toString(),
+            "Idempotency" to
+                org.dexpace.sdk.core.http.pipeline.plugins.Idempotency.builder()
+                    .keyGenerator { PLANTED_API_KEY }
+                    .build()
+                    .toString(),
             "SetDate" to org.dexpace.sdk.core.http.pipeline.plugins.SetDate.create().toString(),
             "ThrowOnHttpError" to org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError.create().toString(),
-            "UserAgent" to org.dexpace.sdk.core.http.pipeline.plugins.UserAgent.builder().build().toString(),
+            "UserAgent" to
+                org.dexpace.sdk.core.http.pipeline.plugins.UserAgent.builder()
+                    .headerName(HttpHeaderName.fromString("X-Api-Key"))
+                    .addToken(PLANTED_API_KEY)
+                    .build()
+                    .toString(),
         )
 
     private fun sampleCoreEventPayloads(

@@ -20,14 +20,16 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.io.OkioIoProvider
+import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletionException
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
@@ -48,7 +50,16 @@ class SetDateTest {
 
     private fun forEachDriver(block: (send: (HttpPipeline, Request) -> Response, label: String) -> Unit) {
         block({ pipeline, req -> pipeline.send(req) }, "sync")
-        block({ pipeline, req -> pipeline.sendAsync(req, RequestOptions.EMPTY, directExecutor).join() }, "async")
+        block(
+            { pipeline, req ->
+                try {
+                    pipeline.sendAsync(req, RequestOptions.EMPTY, directExecutor).join()
+                } catch (e: CompletionException) {
+                    throw e.cause ?: e
+                }
+            },
+            "async",
+        )
     }
 
     private fun getRequest(url: String = "https://api.example.com/x"): Request =
@@ -195,15 +206,17 @@ class SetDateTest {
                     // no-op
                 }
             }
-        val transport = FakeHttpTransport(asyncMode = true).enqueue { status(200) }
-        val pipeline =
-            HttpPipeline.builder(transport)
-                .clock(fringeClock)
-                .install(SetDate.create())
-                .build()
+        forEachDriver { send, label ->
+            val transport = FakeHttpTransport(asyncMode = true).enqueue { status(200) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .clock(fringeClock)
+                    .install(SetDate.create())
+                    .build()
 
-        assertFails {
-            pipeline.send(getRequest())
+            assertFailsWith<DateTimeException>("[$label]") {
+                send(pipeline, getRequest())
+            }
         }
     }
 

@@ -23,7 +23,7 @@ import org.dexpace.sdk.core.http.response.Status;
 import org.junit.jupiter.api.Test;
 
 /**
- * Verifies Java 8 caller ergonomics for the built-in small plugins (PLUG-14, SD-65, SD-66, SD-75).
+ * Verifies Java 8 caller ergonomics for the built-in small plugins (PLUG-14, SD-65–SD-68, SD-75).
  */
 final class SmallPluginsJavaTest {
     @Test
