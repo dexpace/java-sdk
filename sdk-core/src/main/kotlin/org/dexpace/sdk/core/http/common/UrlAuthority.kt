@@ -25,8 +25,9 @@ internal object UrlAuthority {
      *   text after the first `@` before it, and `URL(protocol, host, port, file)` keeps an `@` in
      *   the host before JDK 20, while OkHttp reads the host after the last `@`.
      * - OkHttp ends an authority at a `\`, which `java.net.URL` keeps in the userinfo before
-     *   JDK 20, and each transport maps a non-ASCII host to a host of its own choosing (OkHttp to
-     *   its own IDNA A-label, where `java.net.IDN` maps `straße` to `strasse`).
+     *   JDK 20. OkHttp maps a non-ASCII host to its own IDNA A-label, where `java.net.IDN` maps
+     *   `straße` to `strasse`, and the JDK transport refuses one, as `java.net.URI` reads no host
+     *   from it.
      * - `java.net.URL` reads a signed port (`:+443` as 443, `:-1` as no port), which OkHttp reads as
      *   443 or refuses and in which `java.net.URI` finds no host.
      *
