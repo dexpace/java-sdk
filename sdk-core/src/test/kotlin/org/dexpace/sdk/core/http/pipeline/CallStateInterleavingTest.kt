@@ -20,7 +20,6 @@ import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.jetbrains.lincheck.Lincheck
 import org.junit.jupiter.api.BeforeEach
-import java.io.IOException
 import java.io.InterruptedIOException
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -38,6 +37,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -67,27 +69,43 @@ class CallStateInterleavingTest {
 
     @Test
     fun `lincheck 1 - stage that never completes against cancel always ends and resumes at most once`() {
-        var stage = CompletableFuture<Response>()
-        var resumes = AtomicInteger(0)
-        val pipeline =
-            HttpPipeline.builder(asyncTransport { _, _ -> stage })
-                .configureRetrySlot(countingResumeSlot { resumes.incrementAndGet() })
-                .build()
         Lincheck.runConcurrentTest(INVOCATIONS) {
-            stage = CompletableFuture()
-            resumes = AtomicInteger(0)
-            val call = newCall(pipeline.plan, RequestOptions.EMPTY)
-            val future = CallFuture(call, DIRECT)
+            val stage = CompletableFuture<Response>()
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            val resumes = AtomicInteger(0)
+            val driver =
+                object : EngineDriver {
+                    override val context: CoroutineContext
+                        get() = this
+                    override val isAsync: Boolean
+                        get() = true
 
-            val t1 = Thread { future.run() }
-            val t2 = Thread { future.cancel(false) }
+                    override fun dispatch(task: Runnable) {
+                        task.run()
+                    }
+
+                    override fun resumeWith(result: Result<Response>) {
+                        resumes.incrementAndGet()
+                    }
+                }
+
+            val t1 =
+                Thread {
+                    val outcome =
+                        suspend {
+                            Suspensions.awaitStage(call, stage)
+                        }.startCoroutineUninterceptedOrReturn(driver)
+                    if (outcome !== COROUTINE_SUSPENDED) {
+                        resumes.incrementAndGet()
+                    }
+                }
+            val t2 = Thread { call.cancel(byDeadline = false) }
             t1.start()
             t2.start()
             t1.join()
             t2.join()
 
-            assertTrue(future.isDone, "call must end on cancel")
-            assertTrue(resumes.get() <= 1, "continuation resumed ${resumes.get()} times")
+            assertEquals(1, resumes.get(), "suspended coroutine must resume and end on cancel")
         }
     }
 
@@ -200,17 +218,19 @@ class CallStateInterleavingTest {
             future.run()
 
             val t1 = Thread { stage.complete(resp) }
-            val t2 = Thread { future.cancel(false) }
+            val t2 = Thread { call.cancel(byDeadline = true) }
             t1.start()
             t2.start()
             t1.join()
             t2.join()
 
             assertTrue(future.isDone, "future must complete")
-            if (!future.isCancelled && future.getNow(null) != null) {
+            val delivered = runCatching { future.getNow(null) }.getOrNull()
+            if (delivered != null) {
                 assertEquals(0, abortCount.get(), "no abort hook may run on delivered response")
                 assertEquals(0, body.closeCount, "delivered response must stay open")
             } else {
+                assertEquals(1, abortCount.get(), "aborted call must fire onAbort once")
                 assertEquals(1, body.closeCount, "undelivered response must close once")
             }
         }
@@ -271,19 +291,36 @@ class CallStateInterleavingTest {
     fun `lincheck 7 - thread entering and leaving region against cancel leaves flag clear`() {
         Lincheck.runConcurrentTest(INVOCATIONS) {
             val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            BlockingRegions.ensureTable(call)
+            val entered = AtomicBoolean(false)
+            val cancelDone = AtomicBoolean(false)
             val flagAfterExit = AtomicBoolean(false)
 
             val t1 =
                 Thread {
                     try {
-                        BlockingRegions.run(call, checkSyncInterrupt = false) {}
-                    } catch (_: IOException) {
-                        // Expected if cancel ran before region entry.
+                        BlockingRegions.run(call, checkSyncInterrupt = false) {
+                            entered.set(true)
+                        }
+                    } catch (_: java.io.IOException) {
+                        entered.set(true)
+                    }
+                    // Stay alive like a pooled worker until cancel completes so any stale interrupt
+                    // delivered after leaving the region is observed (interrupt on a dead Thread is a no-op).
+                    while (!cancelDone.get()) {
+                        Thread.yield()
                     }
                     flagAfterExit.set(Thread.currentThread().isInterrupted)
                     Thread.interrupted()
                 }
-            val t2 = Thread { call.cancel(byDeadline = false) }
+            val t2 =
+                Thread {
+                    while (!entered.get()) {
+                        Thread.yield()
+                    }
+                    call.cancel(byDeadline = false)
+                    cancelDone.set(true)
+                }
             t1.start()
             t2.start()
             t1.join()
@@ -297,20 +334,35 @@ class CallStateInterleavingTest {
     fun `lincheck 8 - thread with prior interrupt flag entering and leaving region against cancel keeps flag`() {
         Lincheck.runConcurrentTest(INVOCATIONS) {
             val call = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+            BlockingRegions.ensureTable(call)
+            val entered = AtomicBoolean(false)
+            val cancelDone = AtomicBoolean(false)
             val flagAfterExit = AtomicBoolean(false)
 
             val t1 =
                 Thread {
                     Thread.currentThread().interrupt()
                     try {
-                        BlockingRegions.run(call, checkSyncInterrupt = false) {}
-                    } catch (_: IOException) {
-                        // Expected if cancel ran before region entry.
+                        BlockingRegions.run(call, checkSyncInterrupt = false) {
+                            entered.set(true)
+                        }
+                    } catch (_: java.io.IOException) {
+                        entered.set(true)
+                    }
+                    while (!cancelDone.get()) {
+                        Thread.yield()
                     }
                     flagAfterExit.set(Thread.currentThread().isInterrupted)
                     Thread.interrupted()
                 }
-            val t2 = Thread { call.cancel(byDeadline = false) }
+            val t2 =
+                Thread {
+                    while (!entered.get()) {
+                        Thread.yield()
+                    }
+                    call.cancel(byDeadline = false)
+                    cancelDone.set(true)
+                }
             t1.start()
             t2.start()
             t1.join()

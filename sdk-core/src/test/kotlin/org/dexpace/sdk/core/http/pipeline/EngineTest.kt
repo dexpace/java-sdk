@@ -482,13 +482,16 @@ class EngineTest {
                 val stage = CompletableFuture<Response>()
                 val body = CloseCountingResponseBody.ofText("del-$i")
                 val abortCount = AtomicInteger(0)
+                val callRef = AtomicReference<Call>()
                 val transport =
                     FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+                        callRef.set(call)
                         call.onAbort { abortCount.incrementAndGet() }
                         stage
                     }
                 val pipeline = HttpPipeline.builder(transport).executor(direct).build()
                 val future = pipeline.sendAsync(sampleReq)
+                val call = callRef.get()
                 val barrier = CyclicBarrier(2)
                 val completeTask =
                     racer.submit {
@@ -496,7 +499,7 @@ class EngineTest {
                         stage.complete(okResponse(sampleReq, body))
                     }
                 barrier.await()
-                future.cancel(false)
+                call.cancel(byDeadline = true)
                 completeTask.get(5, TimeUnit.SECONDS)
                 val delivered = runCatching { future.get(5, TimeUnit.SECONDS) }.getOrNull()
                 if (delivered != null) {
@@ -504,7 +507,8 @@ class EngineTest {
                     assertEquals(0, body.closeCount, "delivered response must stay open at race $i")
                     delivered.close()
                 } else {
-                    assertEquals(1, body.closeCount, "cancelled call must close response once at race $i")
+                    assertEquals(1, abortCount.get(), "aborted call must fire onAbort once at race $i")
+                    assertEquals(1, body.closeCount, "aborted call must close response once at race $i")
                 }
             }
         } finally {

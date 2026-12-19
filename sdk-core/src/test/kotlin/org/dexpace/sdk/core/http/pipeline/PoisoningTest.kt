@@ -28,7 +28,26 @@ class PoisoningTest {
 
     @Test
     fun `deterministic interceptor swallowing cancel interrupt leaves pooled thread clean across 10 runs`() {
-        val pool = Executors.newSingleThreadExecutor()
+        val queue = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+        val running = AtomicBoolean(true)
+        val worker =
+            Thread(
+                {
+                    while (running.get() || !queue.isEmpty()) {
+                        val task = queue.poll()
+                        if (task != null) {
+                            task.run()
+                        } else {
+                            Thread.yield()
+                        }
+                    }
+                },
+                "poison-sentinel-worker",
+            ).apply {
+                isDaemon = true
+                start()
+            }
+        val pool = Executor { task -> queue.add(task) }
         try {
             repeat(DETERMINISTIC_RUNS) { run ->
                 val entered = CountDownLatch(1)
@@ -52,20 +71,22 @@ class PoisoningTest {
                 val future = pipeline.sendAsync(sampleReq)
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 assertTrue(future.cancel(false))
-                release.countDown()
 
                 val sentinelInterrupted = AtomicBoolean(true)
                 val sentinelDone = CountDownLatch(1)
                 pool.execute {
                     sentinelInterrupted.set(Thread.currentThread().isInterrupted)
+                    Thread.interrupted()
                     sentinelDone.countDown()
                 }
+                release.countDown()
                 assertTrue(sentinelDone.await(5, TimeUnit.SECONDS))
                 assertTrue(sawInterrupt.get(), "run $run: interceptor must observe cancel interrupt")
                 assertFalse(sentinelInterrupted.get(), "run $run: pooled thread must not be poisoned")
             }
         } finally {
-            pool.shutdownNow()
+            running.set(false)
+            worker.join(TimeUnit.SECONDS.toMillis(5))
         }
     }
 
