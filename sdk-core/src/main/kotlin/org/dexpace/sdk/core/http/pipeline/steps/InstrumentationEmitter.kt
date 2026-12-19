@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline.steps
 
+import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.request.LoggableRequestBody
@@ -19,7 +20,6 @@ import org.dexpace.sdk.core.instrumentation.LoggingEvent
 import org.dexpace.sdk.core.instrumentation.metrics.DoubleHistogram
 import org.dexpace.sdk.core.instrumentation.metrics.LongCounter
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.util.Clock
 
 /**
  * Shared emission surface for [DefaultInstrumentationStep] and [DefaultAsyncInstrumentationStep].

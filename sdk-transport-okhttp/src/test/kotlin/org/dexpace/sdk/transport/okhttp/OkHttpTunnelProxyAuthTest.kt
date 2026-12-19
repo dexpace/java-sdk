@@ -15,10 +15,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.util.ProxyOptions
 import org.dexpace.sdk.io.OkioIoProvider
 import java.net.InetSocketAddress
 import java.net.Proxy

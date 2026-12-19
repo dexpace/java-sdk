@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.pipeline.steps
 
 import org.dexpace.sdk.core.client.HttpClient
+import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
@@ -29,7 +30,6 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpClient
 import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.core.util.Clock
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.ByteArrayInputStream
 import java.io.IOException

@@ -236,7 +236,7 @@ public class MultipartBody private constructor(
      * Builds [MultipartBody] instances. Append parts with the typed helpers or [addPart], then call
      * [build]. A [boundary] is generated when none is set.
      */
-    public class Builder : org.dexpace.sdk.core.generics.Builder<MultipartBody> {
+    public class Builder : org.dexpace.sdk.core.Builder<MultipartBody> {
         private val parts = ArrayList<Part>()
         private var boundary: String? = null
 

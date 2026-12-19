@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline.steps
 
+import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpStep
 import org.dexpace.sdk.core.http.pipeline.PipelineNext
@@ -14,7 +15,6 @@ import org.dexpace.sdk.core.http.pipeline.Stage
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.DateTimeRfc1123
-import org.dexpace.sdk.core.util.Clock
 import java.io.IOException
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

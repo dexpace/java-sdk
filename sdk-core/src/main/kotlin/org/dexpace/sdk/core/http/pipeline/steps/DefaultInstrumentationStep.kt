@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline.steps
 
+import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.pipeline.PipelineNext
 import org.dexpace.sdk.core.http.request.LoggableRequestBody
 import org.dexpace.sdk.core.http.request.Request
@@ -16,7 +17,6 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.instrumentation.makeCurrentWithLoggingContext
-import org.dexpace.sdk.core.util.Clock
 import java.io.IOException
 
 /**

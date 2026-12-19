@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.auth
 
-import org.dexpace.sdk.core.generics.Builder as GenericBuilder
+import org.dexpace.sdk.core.Builder as GenericBuilder
 
 /**
  * Per-operation auth descriptor: the ordered set of [AuthRequirement]s an operation accepts,

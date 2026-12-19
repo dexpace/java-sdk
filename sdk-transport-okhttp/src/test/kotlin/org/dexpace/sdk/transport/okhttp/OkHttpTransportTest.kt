@@ -14,6 +14,7 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okio.Buffer
 import org.dexpace.sdk.core.auth.BasicChallengeHandler
+import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.Protocol
@@ -27,7 +28,6 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.util.ProxyOptions
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.internal.SdkRequestBodyAdapter
 import org.junit.jupiter.api.io.TempDir

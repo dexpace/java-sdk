@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.pipeline.step.retry
 
-import org.dexpace.sdk.core.generics.Builder
+import org.dexpace.sdk.core.Builder
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.request.IDEMPOTENT_METHODS
 import org.dexpace.sdk.core.http.request.Method

@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.http.response
 
-import org.dexpace.sdk.core.generics.Builder
+import org.dexpace.sdk.core.Builder
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol

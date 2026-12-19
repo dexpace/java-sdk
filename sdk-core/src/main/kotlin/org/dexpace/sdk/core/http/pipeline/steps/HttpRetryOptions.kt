@@ -117,7 +117,7 @@ public class HttpRetryOptions
          * Builder for [HttpRetryOptions]. All fields default to the same values as the
          * primary constructor. Obtain via [HttpRetryOptions.builder].
          */
-        public class Builder : org.dexpace.sdk.core.generics.Builder<HttpRetryOptions> {
+        public class Builder : org.dexpace.sdk.core.Builder<HttpRetryOptions> {
             private var maxRetries: Int = DefaultRetryStep.DEFAULT_MAX_RETRIES
             private var baseDelay: Duration = RetrySettings.DEFAULT_INITIAL_DELAY
             private var maxDelay: Duration = RetrySettings.DEFAULT_MAX_DELAY

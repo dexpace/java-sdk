@@ -25,9 +25,6 @@ tasks.withType<KotlinCompile>().configureEach {
 }
 
 dependencies {
-    // kotlin-reflect is used by ClientLogger (KClass constructor) and is not needed in other modules.
-    implementation(libs.kotlin.reflect)
-
     testImplementation(kotlin("test"))
     testImplementation(testFixtures(project(":sdk-core")))
 

@@ -7,8 +7,8 @@
 
 package org.dexpace.sdk.core.internal
 
+import org.dexpace.sdk.core.Builder
 import org.dexpace.sdk.core.InternalDexpaceApi
-import org.dexpace.sdk.core.generics.Builder
 
 /**
  * Asserts that a required builder field [value] has been set, returning it non-null.

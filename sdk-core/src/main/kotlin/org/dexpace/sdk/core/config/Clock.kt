@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-package org.dexpace.sdk.core.util
+package org.dexpace.sdk.core.config
 
 import java.time.Duration
 import java.time.Instant

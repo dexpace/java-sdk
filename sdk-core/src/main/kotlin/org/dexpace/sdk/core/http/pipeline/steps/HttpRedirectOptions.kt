@@ -80,7 +80,7 @@ public class HttpRedirectOptions
          * Builder for [HttpRedirectOptions]. All fields default to the same values as the primary
          * constructor. Obtain via [HttpRedirectOptions.builder].
          */
-        public class Builder : org.dexpace.sdk.core.generics.Builder<HttpRedirectOptions> {
+        public class Builder : org.dexpace.sdk.core.Builder<HttpRedirectOptions> {
             private var maxHops: Int = 3
             private var allowedMethods: Set<Method> = EnumSet.of(Method.GET, Method.HEAD)
             private var locationHeader: HttpHeaderName = HttpHeaderName.LOCATION

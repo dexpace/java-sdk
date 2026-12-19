@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.testing
 
-import org.dexpace.sdk.core.util.Clock
+import org.dexpace.sdk.core.config.Clock
 import java.time.Duration
 import java.time.Instant
 

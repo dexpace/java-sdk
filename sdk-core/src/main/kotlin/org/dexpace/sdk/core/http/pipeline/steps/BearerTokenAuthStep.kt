@@ -10,10 +10,10 @@ package org.dexpace.sdk.core.http.pipeline.steps
 import org.dexpace.sdk.core.auth.AuthChallengeParser
 import org.dexpace.sdk.core.auth.BearerToken
 import org.dexpace.sdk.core.auth.BearerTokenProvider
+import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.util.Clock
 import java.time.Duration
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock

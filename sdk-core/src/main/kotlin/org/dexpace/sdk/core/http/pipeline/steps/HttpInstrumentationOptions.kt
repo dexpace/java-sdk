@@ -90,7 +90,7 @@ public class HttpInstrumentationOptions
          * Builder for [HttpInstrumentationOptions]. All fields default to the same values as
          * the primary constructor. Obtain via [HttpInstrumentationOptions.builder].
          */
-        public class Builder : org.dexpace.sdk.core.generics.Builder<HttpInstrumentationOptions> {
+        public class Builder : org.dexpace.sdk.core.Builder<HttpInstrumentationOptions> {
             private var logLevel: HttpLogLevel = HttpLogLevel.NONE
             private var allowedHeaderNames: Set<HttpHeaderName> = DEFAULT_ALLOWED_HEADERS
             private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED

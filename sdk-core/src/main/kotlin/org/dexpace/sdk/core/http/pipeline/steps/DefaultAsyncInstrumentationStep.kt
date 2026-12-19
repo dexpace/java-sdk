@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline.steps
 
+import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.pipeline.AsyncHttpStep
 import org.dexpace.sdk.core.http.pipeline.AsyncPipelineNext
 import org.dexpace.sdk.core.http.pipeline.Stage
@@ -19,7 +20,6 @@ import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.instrumentation.makeCurrentWithLoggingContext
 import org.dexpace.sdk.core.internal.Futures
-import org.dexpace.sdk.core.util.Clock
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 

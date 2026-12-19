@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.config
 
-import org.dexpace.sdk.core.generics.Builder
+import org.dexpace.sdk.core.Builder
 import java.util.function.Function
 
 /**

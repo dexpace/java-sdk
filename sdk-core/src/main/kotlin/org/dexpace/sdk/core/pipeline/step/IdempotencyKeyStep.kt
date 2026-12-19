@@ -88,10 +88,10 @@ public class IdempotencyKeyStep private constructor(
 
     /**
      * Mutable builder for [IdempotencyKeyStep]. Implements the generic
-     * [org.dexpace.sdk.core.generics.Builder] contract so the step can participate in
+     * [org.dexpace.sdk.core.Builder] contract so the step can participate in
      * builder-folding pipeline composition.
      */
-    public class Builder : org.dexpace.sdk.core.generics.Builder<IdempotencyKeyStep> {
+    public class Builder : org.dexpace.sdk.core.Builder<IdempotencyKeyStep> {
         private var header: String = DEFAULT_HEADER
         private var methods: Set<Method> = DEFAULT_METHODS
         private var keyStrategy: () -> String = DEFAULT_KEY_STRATEGY

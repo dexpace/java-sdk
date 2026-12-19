@@ -8,7 +8,7 @@
 package org.dexpace.sdk.core.http.request
 
 import java.time.Duration
-import org.dexpace.sdk.core.generics.Builder as SdkBuilder
+import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Per-request overrides threaded alongside a [Request] through the pipeline and into the transport.
