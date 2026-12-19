@@ -7,116 +7,666 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
-import org.dexpace.sdk.core.client.HttpClient
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
+import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.instrumentation.CapturedContext
+import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.instrumentation.ContextPropagator
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
+import org.dexpace.sdk.core.internal.SdkInfo
 import java.io.IOException
+import java.net.URL
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.concurrent.ScheduledExecutorService
+import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
- * Immutable HTTP pipeline runtime. Holds an ordered, stage-sorted [Array] of [HttpStep]s
- * and a transport [HttpClient]; [send] walks the chain in order and dispatches the request
- * to the client when the chain is exhausted.
+ * Immutable HTTP execution pipeline implementing [Sender] over a single [HttpTransport] (SD-13,
+ * SD-15, PIPE-10, PIPE-44, PIPE-45).
  *
- * Thread-safety: the steps array and client reference are immutable after construction;
- * each [send] allocates exactly one [PipelineCallState] + one [PipelineNext], so concurrent
- * sends never share mutable state inside the pipeline itself. Steps must remain
- * thread-safe across concurrent invocations per the pipeline contract.
+ * An `HttpPipeline` owns no resources — it never closes its transport or shuts down any configured
+ * executor or scheduler. Every call runs through one unified engine with per-call state held on
+ * [Call] and its active coroutine frames.
  *
- * ## Transport SPI conformance
- * `HttpPipeline` itself implements [HttpClient]: [execute] delegates to [send]. A fully
- * configured pipeline can therefore stand in anywhere a transport is expected — most usefully as
- * the client backing a [org.dexpace.sdk.core.pagination.Paginator], so every page request runs
- * through the same redirect / retry / auth / logging steps. The inherited [close] is a no-op:
- * the pipeline wraps a caller-supplied transport it does not own, so it never closes it.
+ * To nest one pipeline inside another as its transport, call [asTransport]. To derive a modified
+ * copy without mutating this pipeline, call [newBuilder].
  *
- * Construct via [HttpPipelineBuilder]; the constructor is internal.
+ * ## Thread-safety
+ * Instances are immutable after [Builder.build] and safe to share concurrently across threads.
  */
-public class HttpPipeline internal constructor(
-    /** Transport invoked once the step chain is exhausted; the terminal slot of [Stage.SEND]. */
-    public val httpClient: HttpClient,
-    internal val stepArray: Array<HttpStep>,
-) : HttpClient {
-    /** Read-only list view of the ordered steps. Backed by [stepArray]; for inspection only. */
-    public val steps: List<HttpStep> = stepArray.asList()
-
+public class HttpPipeline private constructor(
+    internal val plan: CallPlan,
+) : Sender {
     /**
-     * Runs [request] through the pipeline with no per-call overrides. Equivalent to
-     * `send(request, RequestOptions.EMPTY)`.
+     * Executes [request] synchronously with per-call [options] merged on top of pipeline defaults.
+     *
+     * **No re-entrant sends (`PIPE-61`):** a handler (`RequestHook`, `ResponseHook`, `FailureHook`,
+     * or `Interceptor`) MUST NOT call its own pipeline's `send` or `sendAsync`; re-entering runs
+     * every plugin again (including `Auth`, which may be awaiting the handler's result). Use
+     * [Call.send], [Call.sideSender], or [Call.fork] for side work instead.
+     *
+     * @throws IOException on transport, deadline, cancellation, or hook failure.
      */
     @Throws(IOException::class)
-    public fun send(request: Request): Response = send(request, RequestOptions.EMPTY)
-
-    /**
-     * Runs [request] through the pipeline with per-call [options] applied. The options are carried
-     * for the whole call: steps read them via [PipelineNext.options] (the stage retry step honours
-     * a per-call [RequestOptions.maxRetries]), and the terminal dispatch threads them into
-     * `HttpClient.execute(request, options)` so the transport applies a per-call timeout. Empty
-     * pipelines short-circuit directly to the transport's per-call overload with no allocation.
-     */
-    @Throws(IOException::class)
-    public fun send(
+    override fun send(
         request: Request,
         options: RequestOptions,
-    ): Response {
-        if (stepArray.isEmpty()) return httpClient.execute(request, options)
-        val state = PipelineCallState(this, request, options)
-        return PipelineNext(state).process()
+    ): Response = sendInternal(request, options, parent = null)
+
+    /**
+     * Executes [request] asynchronously on [executor] through the suspend engine without holding a
+     * thread across non-blocking transport stages or scheduled waits, capturing context once on the
+     * calling thread through every registered [ContextPropagator] (SD-26, SD-47, SD-53, ASYNC-2,
+     * CALL-10, PIPE-42).
+     *
+     * **No re-entrant sends (`PIPE-61`):** a handler MUST NOT call its own pipeline's `send` or
+     * `sendAsync`; use [Call.send], [Call.sideSender], or [Call.fork] for side work instead.
+     *
+     * When a direct executor (`Runnable::run`) is supplied, resumptions run on the thread that
+     * completed the stage or ran the scheduled task while still passing through [Executor.execute].
+     *
+     * Event-loop executors implementing Netty's `EventExecutorGroup` are rejected synchronously
+     * with [IllegalStateException]; Reactor `NonBlocking` threads fail the returned future when the
+     * first task executes. Note that a consumer shrinker renaming those third-party types, or a
+     * custom wrapper forwarding to a Netty event loop, bypasses these class-name checks (SD-53).
+     *
+     * @throws IllegalStateException synchronously if [executor] is a rejected event-loop executor.
+     */
+    override fun sendAsync(
+        request: Request,
+        options: RequestOptions,
+        executor: Executor,
+    ): CompletableFuture<Response> {
+        EventLoopCheck.checkExecutor(executor)
+        val merged = plan.mergedDefaults.merge(options)
+        val captured = CapturedContext.capture(plan.propagators, bindCallSpan = plan.hasCallSpan)
+        val call =
+            Call(
+                id = Call.nextId(),
+                options = merged,
+                clock = plan.clock,
+                trustRoot = merged.trustAnchor ?: request.url,
+                parent = null,
+                plan = plan,
+                initialRequest = request,
+                context = captured,
+                callExecutor = executor,
+                hasCapturedContext = true,
+            )
+        return AsyncDriver.start(call, executor)
     }
 
     /**
-     * [HttpClient] SPI conformance: delegates to [send] so this pipeline can be used as a
-     * transport. [send] remains the primary entry point.
+     * Returns the default [Executor] configured on this pipeline, or `null` if none was set.
      */
-    @Throws(IOException::class)
-    override fun execute(request: Request): Response = send(request)
+    override fun executor(): Executor? = plan.executor
 
     /**
-     * [HttpClient] per-call SPI conformance: delegates to [send] so a caller's [options] reach the
-     * pipeline (and the transport) even when the pipeline is used through the transport SPI.
+     * Returns a new [Builder] seeded with this pipeline's plugin entries, handlers, defaults, and
+     * settings so callers can derive a variant without affecting this pipeline (PIPE-49).
+     *
+     * Calling [Builder.build] on the derived builder shares the transport and plugin instances,
+     * re-runs every plugin's [HttpPlugin.install] with a fresh install scope, and re-validates.
      */
+    public fun newBuilder(): Builder = Builder(plan.snapshot)
+
+    /**
+     * Exposes this pipeline as an [HttpTransport] for nesting inside another pipeline (SD-15,
+     * SD-45, PIPE-44, TRANSPORT-38).
+     *
+     * Calls made through the returned transport inherit the outer [Call]'s deadlines, cancellation,
+     * and trusted origins (never trusting the received request's own origin when invoked under a
+     * parent call) and report [HttpTransport.canSend] identically to this pipeline's underlying
+     * transport. Once the nested call commits and returns a response, an abort hook is registered
+     * on the outer attempt holding the nested call so an outer abort or delivered-response handle
+     * still aborts the nested exchange (SD-45).
+     */
+    public fun asTransport(): HttpTransport =
+        object : HttpTransport {
+            override fun execute(
+                request: Request,
+                call: Call,
+            ): Response {
+                if (call === Call.NONE) {
+                    return sendInternal(request, RequestOptions.EMPTY, parent = null)
+                }
+                val merged = plan.mergedDefaults
+                val nestedCall =
+                    Call(
+                        id = Call.nextId(),
+                        options = merged,
+                        clock = plan.clock,
+                        trustRoot = call.trustRoot,
+                        parent = call,
+                        plan = plan,
+                        initialRequest = request,
+                        context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty,
+                        callExecutor = call.callExecutor ?: plan.executor,
+                    )
+                val response = SyncDriver(nestedCall).runCall()
+                // SD-45: register one onAbort hook on the outer attempt holding nestedCall directly
+                // (never reading response.abortHandle when firing, since the outer engine overwrites
+                // response.abortHandle with the outer call before delivering).
+                call.onAbort { nestedCall.fireAbortHooks(finalAbort = true) }
+                return response
+            }
+
+            override fun canSend(url: URL): Boolean = plan.transport.canSend(url)
+        }
+
+    /**
+     * Returns a deterministic multi-line description of this pipeline's transport, executors,
+     * installed plugins, resolved handler orders, interceptors, slots, unmatched constraints,
+     * trusted origins, registered secret names, and side pipeline (SD-39, TRUST-2).
+     */
+    public fun describe(): String = plan.describeText
+
+    override fun toString(): String = "HttpPipeline(transport=${plan.transport.javaClass.simpleName})"
+
     @Throws(IOException::class)
-    override fun execute(
+    internal fun sendInternal(
         request: Request,
         options: RequestOptions,
-    ): Response = send(request, options)
+        parent: Call?,
+    ): Response {
+        val merged = plan.mergedDefaults.merge(options)
+        if (canTakeFastPath(request, merged, parent)) {
+            if (plan.eventSinks.isEmpty() && merged.timeout == null && merged.attemptTimeout == null) {
+                return sendFastPath1(plan.transport, request)
+            }
+            return sendFastPath2(plan, request, merged, parent = null)
+        }
+        val trustRoot = parent?.trustRoot ?: merged.trustAnchor ?: request.url
+        val call =
+            Call(
+                id = Call.nextId(),
+                options = merged,
+                clock = plan.clock,
+                trustRoot = trustRoot,
+                parent = parent,
+                plan = plan,
+                initialRequest = request,
+                context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty,
+                callExecutor = parent?.callExecutor ?: plan.executor,
+            )
+        return SyncDriver(call).runCall()
+    }
+
+    private fun canTakeFastPath(
+        request: Request,
+        merged: RequestOptions,
+        parent: Call?,
+    ): Boolean {
+        if (!plan.canUseFastPath || parent != null) {
+            return false
+        }
+        return merged.trustAnchor == null && Origin.hasValidOrigin(request.url)
+    }
 
     /**
-     * No-op. **Closing the pipeline does NOT close the underlying transport.**
+     * Mutable builder for constructing an [HttpPipeline].
      *
-     * The pipeline never owns its [httpClient] — it wraps a caller-supplied transport. Per the
-     * SDK's ownership rule a bring-your-own transport must never be closed by the SDK, and an
-     * SDK-managed transport handed to the pipeline stays the responsibility of whoever created it.
-     * Wrapping a pipeline in try-with-resources / `use { }` therefore releases **nothing**: do not
-     * let it create a false sense that the transport's threads, connection pool, or executor were
-     * freed. Close the transport directly (or through whatever created it) when you are done.
-     *
-     * This override exists only to carry that warning; behaviour is identical to the inherited
-     * [HttpClient] no-op.
+     * Not thread-safe; confine to a single thread until [build] returns an immutable pipeline.
+     * During [build], each installed [HttpPlugin.install] receives a dedicated install-scope
+     * instance of this class that rejects application-only methods and closes once `install()`
+     * returns (SD-35, PLUG-17).
      */
-    override fun close() {
-        // Intentionally a no-op: the pipeline does not own the transport. See KDoc.
+    public class Builder internal constructor(
+        private val transport: HttpTransport,
+        private val installScope: InstallScopeState?,
+    ) : SdkBuilder<HttpPipeline> {
+        private val entries = ArrayList<BuilderEntry>()
+        private val propagators = ArrayList<ContextPropagator>()
+        private val eventSinks = ArrayList<EventSink>()
+        private val trustedOrigins = LinkedHashSet<Origin>()
+        private val secretHeaders = LinkedHashSet<HttpHeaderName>()
+        private val secretQueryParameters = LinkedHashSet<String>()
+        private var defaults: RequestOptions = RequestOptions.EMPTY
+        private var executor: Executor? = null
+        private var scheduler: ScheduledExecutorService? = null
+        private var clock: Clock = Clock.SYSTEM
+        private var redirectSlot: SlotStage? = null
+        private var retrySlot: SlotStage? = null
+        private var authSlot: SlotStage? = null
+        private var loggingSlot: SlotStage? = null
+        private var callSpanLifecycle: CallSpanLifecycle? = null
+        private var allowedHeaderNames: Set<String> = EventRedactor.defaultAllowedHeaderNames
+        private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
+        private var anonymousSeq: Int = 0
+
+        internal constructor(transport: HttpTransport) : this(transport, installScope = null)
+
+        internal constructor(snapshot: BuilderSnapshot) : this(snapshot.transport, installScope = null) {
+            entries.addAll(snapshot.entries)
+            propagators.addAll(snapshot.propagators)
+            eventSinks.addAll(snapshot.eventSinks)
+            trustedOrigins.addAll(snapshot.trustedOrigins)
+            secretHeaders.addAll(snapshot.secretHeaders)
+            secretQueryParameters.addAll(snapshot.secretQueryParameters)
+            anonymousSeq = snapshot.anonymousSeq
+            defaults = snapshot.defaults
+            executor = snapshot.executor
+            scheduler = snapshot.scheduler
+            clock = snapshot.clock
+            redirectSlot = snapshot.redirectSlot
+            retrySlot = snapshot.retrySlot
+            authSlot = snapshot.authSlot
+            loggingSlot = snapshot.loggingSlot
+            callSpanLifecycle = snapshot.callSpanLifecycle
+            allowedHeaderNames = snapshot.allowedHeaderNames
+            allowedQueryParamNames = snapshot.allowedQueryParamNames
+        }
+
+        /**
+         * Installs [plugin] onto this builder (SD-35, PLUG-1).
+         *
+         * If a plugin with the same [HttpPlugin.id] is already present, it is replaced in place so
+         * its entry position is preserved; installing the same instance twice is idempotent and
+         * leaves one entry.
+         *
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
+         */
+        public fun install(plugin: HttpPlugin): Builder {
+            requireApplicationBuilder("install")
+            require(plugin.id.isNotBlank()) { "Plugin id must not be blank" }
+            val existingIdx =
+                entries.indexOfFirst { it is BuilderEntry.PluginEntry && it.plugin.id == plugin.id }
+            if (existingIdx >= 0) {
+                entries[existingIdx] = BuilderEntry.PluginEntry(plugin)
+            } else {
+                entries.add(BuilderEntry.PluginEntry(plugin))
+            }
+            return this
+        }
+
+        /**
+         * Removes any installed plugin whose [HttpPlugin.id] equals [pluginId] (SD-35, PLUG-1).
+         *
+         * Removing an absent id is a no-op. Application-only: throws [IllegalStateException] if
+         * called on a plugin install scope.
+         */
+        public fun remove(pluginId: String): Builder {
+            requireApplicationBuilder("remove")
+            entries.removeAll { it is BuilderEntry.PluginEntry && it.plugin.id == pluginId }
+            return this
+        }
+
+        /** Registers an inline [RequestHook] at [position] with optional ordering [order]. */
+        @JvmOverloads
+        public fun onRequest(
+            position: Position,
+            order: Order = Order.NONE,
+            hook: RequestHook,
+        ): Builder {
+            recordHandler("onRequest", position, HandlerKind.ON_REQUEST, order, hook)
+            return this
+        }
+
+        /** Registers an inline [ResponseHook] at [position] with optional ordering [order]. */
+        @JvmOverloads
+        public fun onResponse(
+            position: Position,
+            order: Order = Order.NONE,
+            hook: ResponseHook,
+        ): Builder {
+            recordHandler("onResponse", position, HandlerKind.ON_RESPONSE, order, hook)
+            return this
+        }
+
+        /** Registers an inline [FailureHook] at [position] with optional ordering [order]. */
+        @JvmOverloads
+        public fun onFailure(
+            position: Position,
+            order: Order = Order.NONE,
+            hook: FailureHook,
+        ): Builder {
+            recordHandler("onFailure", position, HandlerKind.ON_FAILURE, order, hook)
+            return this
+        }
+
+        /** Registers an around-style [Interceptor] at [position] with optional ordering [order]. */
+        @JvmOverloads
+        public fun intercept(
+            position: Position,
+            order: Order = Order.NONE,
+            interceptor: Interceptor,
+        ): Builder {
+            recordHandler("intercept", position, HandlerKind.INTERCEPT, order, interceptor)
+            return this
+        }
+
+        /**
+         * Adds [origin] to the pipeline's trusted-origin set (SD-40, TRUST-1, TRUST-10).
+         *
+         * Accepts an absolute `http` or `https` URL whose host is non-empty and holds no `'*'`
+         * and whose authority passes RFC 3986 §3.2 validation. Only the normalized origin
+         * `(scheme, host, effectivePort)` is retained; any userinfo, path, query, or fragment is
+         * discarded.
+         *
+         * **Application-only:** plugins cannot widen the trusted set (`PLUG-17`, `TRUST-10`);
+         * calling `trustOrigin` on a plugin install scope always throws [IllegalStateException].
+         *
+         * @throws IllegalArgumentException if [origin] is relative, uses a scheme other than
+         *   `http`/`https`, contains a wildcard host, or has an authority outside RFC 3986 §3.2.
+         * @throws IllegalStateException if invoked on a plugin install scope.
+         */
+        public fun trustOrigin(origin: String): Builder {
+            requireApplicationBuilder("trustOrigin")
+            trustedOrigins.add(Origin.parseTrustedOrigin(origin))
+            return this
+        }
+
+        /**
+         * Registers [name] as a secret header stripped from requests bound for untrusted origins
+         * and redacted in logs and events (SD-41, TRUST-2, TRUST-6).
+         *
+         * Header names match case-insensitively (`Authorization`, `Proxy-Authorization`, and
+         * `Cookie` are always registered as built-in secret headers).
+         *
+         * **Scope and limits (`TRUST-6`):**
+         * - A header the caller sets itself (outside the built-in secret headers) is treated as a
+         *   secret **only when its name is registered** via `secretHeader` or declared by an
+         *   installed authenticator.
+         * - The secret check covers **headers, query parameters, and URL userinfo**; a secret
+         *   written into a **request body** (for example by a third-party handler) is outside the
+         *   secret check's scope.
+         *
+         * @throws IllegalStateException if invoked on a closed plugin install scope.
+         */
+        public fun secretHeader(name: HttpHeaderName): Builder {
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("secretHeader") { it.secretHeaders.add(name) }
+            } else {
+                secretHeaders.add(name)
+            }
+            return this
+        }
+
+        /**
+         * Registers [name] as a secret query parameter stripped from requests bound for untrusted
+         * origins and redacted in logs and events (SD-41, TRUST-2).
+         *
+         * Matching compares query parameter names after UTF-8 percent-decoding and lower-casing
+         * (the same normalization `UrlRedactor` applies), so registering `"api_key"` strips
+         * `api_key`, `API_KEY`, and `api%5Fkey` while keeping all remaining query parameters
+         * byte-exact.
+         *
+         * @throws IllegalArgumentException if [name] is blank.
+         * @throws IllegalStateException if invoked on a closed plugin install scope.
+         */
+        public fun secretQueryParameter(name: String): Builder {
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("secretQueryParameter") {
+                    require(name.isNotBlank()) { "secretQueryParameter name must not be blank" }
+                    it.secretQueryParameters.add(name)
+                }
+            } else {
+                require(name.isNotBlank()) { "secretQueryParameter name must not be blank" }
+                secretQueryParameters.add(name)
+            }
+            return this
+        }
+
+        /**
+         * Merges [options] per field on top of any defaults already configured on this builder
+         * (SD-16, PIPE-48).
+         *
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
+         */
+        public fun defaults(options: RequestOptions): Builder {
+            requireApplicationBuilder("defaults")
+            defaults = defaults.merge(options)
+            return this
+        }
+
+        /**
+         * Configures the default [Executor] used by `sendAsync` overloads that omit one.
+         *
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
+         */
+        public fun executor(executor: Executor): Builder {
+            requireApplicationBuilder("executor")
+            this.executor = executor
+            return this
+        }
+
+        /**
+         * Configures the [ScheduledExecutorService] used for non-blocking async retries and
+         * deadline timers.
+         *
+         * Callers using a `ScheduledThreadPoolExecutor` are strongly encouraged to enable
+         * `setRemoveOnCancelPolicy(true)` so cancelled timers are removed immediately.
+         *
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
+         */
+        public fun scheduler(scheduler: ScheduledExecutorService): Builder {
+            requireApplicationBuilder("scheduler")
+            this.scheduler = scheduler
+            return this
+        }
+
+        /**
+         * Configures the [Clock] used for deadlines, sleeps, and timestamps.
+         *
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
+         */
+        public fun clock(clock: Clock): Builder {
+            requireApplicationBuilder("clock")
+            this.clock = clock
+            return this
+        }
+
+        /**
+         * Registers a [ContextPropagator] whose context is captured once on `sendAsync` and
+         * restored around each engine segment after the built-in MDC propagator and before the
+         * call span (SD-47, CALL-10).
+         */
+        public fun propagate(propagator: ContextPropagator): Builder {
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("propagate") { it.propagators.add(propagator) }
+            } else {
+                propagators.add(propagator)
+            }
+            return this
+        }
+
+        /**
+         * Registers an [EventSink] to receive observed pipeline events in registration order
+         * (SD-70, EVT-3).
+         */
+        public fun eventSink(sink: EventSink): Builder {
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("eventSink") { it.eventSinks.add(sink) }
+            } else {
+                eventSinks.add(sink)
+            }
+            return this
+        }
+
+        // ---- Internal slot configuration methods (SD-36, S4 Provisions) -----------------------
+
+        @JvmSynthetic
+        internal fun configureRedirectSlot(stage: SlotStage?): Builder {
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureRedirectSlot") { it.redirectSlot = stage }
+            } else {
+                redirectSlot = stage
+            }
+            return this
+        }
+
+        @JvmSynthetic
+        internal fun configureRetrySlot(stage: SlotStage?): Builder {
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureRetrySlot") { it.retrySlot = stage }
+            } else {
+                retrySlot = stage
+            }
+            return this
+        }
+
+        @JvmSynthetic
+        internal fun configureAuthSlot(stage: SlotStage?): Builder {
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureAuthSlot") { it.authSlot = stage }
+            } else {
+                authSlot = stage
+            }
+            return this
+        }
+
+        @JvmSynthetic
+        internal fun configureLoggingSlot(stage: SlotStage?): Builder {
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureLoggingSlot") { it.loggingSlot = stage }
+            } else {
+                loggingSlot = stage
+            }
+            return this
+        }
+
+        @JvmSynthetic
+        internal fun configureCallSpan(lifecycle: CallSpanLifecycle?): Builder {
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureCallSpan") { it.callSpanLifecycle = lifecycle }
+            } else {
+                callSpanLifecycle = lifecycle
+            }
+            return this
+        }
+
+        @JvmSynthetic
+        internal fun configureEventRedaction(
+            allowedHeaders: Set<HttpHeaderName>,
+            allowedQueryParams: Set<String>,
+        ): Builder {
+            val headers = allowedHeaders.mapTo(HashSet(allowedHeaders.size)) { it.caseInsensitiveName }
+            val queryParams = LinkedHashSet(allowedQueryParams)
+            val scope = installScope
+            if (scope != null) {
+                scope.configureSlot("configureEventRedaction") {
+                    it.allowedHeaderNames = headers
+                    it.allowedQueryParamNames = queryParams
+                }
+            } else {
+                allowedHeaderNames = headers
+                allowedQueryParamNames = queryParams
+            }
+            return this
+        }
+
+        /**
+         * Validates plugin metadata, dependencies, SDK version constraints, and handler ordering,
+         * runs each plugin's [HttpPlugin.install] in `requires`-topological order with an isolated
+         * scope, compiles the immutable [CallPlan], and returns the built [HttpPipeline]
+         * (SD-35, SD-36, SD-38, SD-39, PLUG-7..9, PLUG-15, PLUG-17).
+         *
+         * Application-only: throws [IllegalStateException] if called on a plugin install scope.
+         *
+         * @throws IllegalStateException if any configuration, dependency, SDK version, reserved id,
+         * or ordering problem is detected (all collected and sorted in one exception).
+         */
+        override fun build(): HttpPipeline {
+            requireApplicationBuilder("build")
+            return buildWithVersion(SdkInfo.sdkVersion)
+        }
+
+        override fun toString(): String = "HttpPipeline.Builder(transport=${transport.javaClass.simpleName})"
+
+        @JvmSynthetic
+        internal fun buildWithVersion(
+            runningSdkVersion: String,
+            logger: ClientLogger? = defaultLogger,
+        ): HttpPipeline {
+            requireApplicationBuilder("build")
+            val snapshot =
+                BuilderSnapshot(
+                    transport = transport,
+                    entries = ArrayList(entries),
+                    anonymousSeq = anonymousSeq,
+                    defaults = defaults,
+                    executor = executor,
+                    scheduler = scheduler,
+                    clock = clock,
+                    redirectSlot = redirectSlot,
+                    retrySlot = retrySlot,
+                    authSlot = authSlot,
+                    loggingSlot = loggingSlot,
+                    callSpanLifecycle = callSpanLifecycle,
+                    propagators = ArrayList(propagators),
+                    eventSinks = ArrayList(eventSinks),
+                    allowedHeaderNames = allowedHeaderNames,
+                    allowedQueryParamNames = allowedQueryParamNames,
+                    trustedOrigins = ArrayList(trustedOrigins),
+                    secretHeaders = ArrayList(secretHeaders),
+                    secretQueryParameters = ArrayList(secretQueryParameters),
+                )
+            val plan = PipelineCompiler.compile(snapshot, runningSdkVersion, logger)
+            return HttpPipeline(plan)
+        }
+
+        private fun requireApplicationBuilder(methodName: String) {
+            val scope = installScope ?: return
+            throw IllegalStateException(
+                "Plugin '${scope.pluginId}' cannot call '$methodName' on its install scope; " +
+                    "'$methodName' is application-only.",
+            )
+        }
+
+        private fun recordHandler(
+            methodName: String,
+            position: Position,
+            kind: HandlerKind,
+            order: Order,
+            handler: Any,
+        ) {
+            val scope = installScope
+            if (scope != null) {
+                scope.recordHandler(methodName, position, kind, order, handler)
+            } else {
+                anonymousSeq += 1
+                entries.add(
+                    BuilderEntry.AnonymousHandlerEntry(
+                        position = position,
+                        kind = kind,
+                        order = order,
+                        handler = handler,
+                        label = "anonymous#$anonymousSeq",
+                    ),
+                )
+            }
+        }
     }
 
     public companion object {
-        /**
-         * Builds a step-less [HttpPipeline] that forwards every `send` directly to [client].
-         * Equivalent to `HttpPipelineBuilder(client).build()` but spares the builder ceremony
-         * for the common case of "I just want a pipeline that calls the client and nothing
-         * else." Mirrors [AsyncHttpPipeline.of].
-         */
-        @JvmStatic
-        public fun of(client: HttpClient): HttpPipeline = HttpPipelineBuilder(client).build()
+        private val defaultLogger: ClientLogger? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            try {
+                ClientLogger(HttpPipeline::class.java)
+            } catch (_: LinkageError) {
+                null
+            }
+        }
 
-        /**
-         * Builds a pipeline over [transport] wired with the SDK's standard resilience pillars —
-         * redirect following, retry with backoff, and instrumentation — via
-         * [HttpPipelineBuilder.appendStandardResilience]. The turnkey preset for "give me a
-         * sensible pipeline over my transport"; start from [HttpPipelineBuilder] when you need to
-         * tune options or add error mapping / auth.
-         */
+        /** Starts building a new [HttpPipeline] backed by [transport]. */
         @JvmStatic
-        public fun standard(transport: HttpClient): HttpPipeline =
-            HttpPipelineBuilder(transport).appendStandardResilience().build()
+        public fun builder(transport: HttpTransport): Builder = Builder(transport)
     }
 }

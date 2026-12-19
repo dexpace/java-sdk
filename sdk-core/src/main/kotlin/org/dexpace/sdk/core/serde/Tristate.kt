@@ -7,6 +7,9 @@
 
 package org.dexpace.sdk.core.serde
 
+import java.util.function.Function
+import java.util.function.Supplier
+
 /**
  * Three-valued container for fields that must distinguish **absent**, **explicit null**, and
  * **present** at the serialization boundary — primarily HTTP `PATCH` payloads where the wire
@@ -87,24 +90,24 @@ public sealed class Tristate<out T> {
         }
 
     /**
-     * Folds this tri-state into a value of type [R] by applying the matching lambda for the
-     * current variant. Mirrors `kotlin.Result.fold` ergonomics so callers can collapse a
-     * three-way `when` into a single expression.
+     * Folds this tri-state into a value of type [R] by applying the matching function for the
+     * current variant. Uses Java functional interfaces so both Java and Kotlin lambdas work
+     * without exposing `kotlin.jvm.functions.*` in the JVM ABI.
      *
      * @param onAbsent  Invoked when this is [Absent]. Receives no value.
      * @param onNull    Invoked when this is [Null]. Receives no value.
      * @param onPresent Invoked when this is [Present]. Receives [Present.value].
-     * @return The result of the selected lambda.
+     * @return The result of the selected branch.
      */
-    public inline fun <R> fold(
-        onAbsent: () -> R,
-        onNull: () -> R,
-        onPresent: (T) -> R,
+    public fun <R> fold(
+        onAbsent: Supplier<out R>,
+        onNull: Supplier<out R>,
+        onPresent: Function<in T, out R>,
     ): R =
         when (this) {
-            Absent -> onAbsent()
-            Null -> onNull()
-            is Present -> onPresent(value)
+            Absent -> onAbsent.get()
+            Null -> onNull.get()
+            is Present -> onPresent.apply(value)
         }
 
     public companion object {

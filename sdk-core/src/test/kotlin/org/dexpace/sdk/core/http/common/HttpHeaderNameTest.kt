@@ -80,6 +80,12 @@ class HttpHeaderNameTest {
         assertSame(HttpHeaderName.SET_COOKIE, HttpHeaderName.fromString("set-cookie"))
         assertSame(HttpHeaderName.RETRY_AFTER_MS, HttpHeaderName.fromString("retry-after-ms"))
         assertSame(HttpHeaderName.X_MS_RETRY_AFTER_MS, HttpHeaderName.fromString("X-MS-Retry-After-Ms"))
+        assertEquals("Idempotency-Key", HttpHeaderName.IDEMPOTENCY_KEY.caseSensitiveName)
+        assertEquals("idempotency-key", HttpHeaderName.IDEMPOTENCY_KEY.caseInsensitiveName)
+        assertSame(HttpHeaderName.IDEMPOTENCY_KEY, HttpHeaderName.fromString("idempotency-key"))
+        assertEquals("X-Should-Retry", HttpHeaderName.X_SHOULD_RETRY.caseSensitiveName)
+        assertEquals("x-should-retry", HttpHeaderName.X_SHOULD_RETRY.caseInsensitiveName)
+        assertSame(HttpHeaderName.X_SHOULD_RETRY, HttpHeaderName.fromString("x-should-retry"))
     }
 
     @Test

@@ -14,13 +14,14 @@ import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import org.dexpace.sdk.core.client.AsyncHttpClient
 import org.dexpace.sdk.core.client.HttpClient
+import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
-import org.dexpace.sdk.core.util.ProxyOptions
+import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
 import org.dexpace.sdk.transport.okhttp.internal.TunnelGatedProxyAuthenticator
@@ -36,7 +37,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Response as OkResponse
-import org.dexpace.sdk.core.generics.Builder as SdkBuilder
+import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * OkHttp 5.x implementation of [HttpClient] and [AsyncHttpClient].
@@ -288,19 +289,6 @@ public class OkHttpTransport private constructor(
             // upstream at RequestOptions construction, so only the sub-ms-positive case needs
             // clamping here.
             call.timeout().timeout(maxOf(1L, it.toMillis()), TimeUnit.MILLISECONDS)
-        }
-    }
-
-    /**
-     * Best-effort close on a discard path. Used when an adapted [Response] loses the race to a
-     * cancelled future: the response is already being discarded, so a failure to close it has
-     * nothing actionable to surface.
-     */
-    private fun closeQuietly(response: Response) {
-        try {
-            response.close()
-        } catch (ignored: Throwable) {
-            // Intentionally ignored: the response is already being discarded.
         }
     }
 

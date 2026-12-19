@@ -23,19 +23,28 @@ detekt 1.23.x crashes on the JDK-25+ system toolchain when a module targets a no
 scripts for the upstream issue and re-enable conditions. It runs everywhere else, including
 `sdk-transport-okhttp`.
 
-`check` (so a plain `./gradlew build`) also runs the R8 shrink-survival guard in the test-only
-`sdk-shrink-test` module. That step **requires a JDK 11 toolchain** (Gradle auto-provisions one if absent)
-and network access to **Google's Maven repo** to fetch `com.android.tools:r8`. An offline build fails on
-`:sdk-shrink-test:r8Run`; `./gradlew build -x :sdk-shrink-test:r8Run` skips it and keeps the root
-`:koverVerify`. One that cannot provision JDK 11 also fails on `sdk-transport-jdkhttp`; build the Java 8
-modules alone (e.g. `./gradlew :sdk-core:build`). See `sdk-shrink-test`'s `build.gradle.kts` for the pipeline.
+`check` (so a plain `./gradlew build`) also runs two additional guards:
+- The R8 shrink-survival guard in the test-only `sdk-shrink-test` module. That step **requires a
+  JDK 11 toolchain** (Gradle auto-provisions one if absent) and network access to **Google's Maven
+  repo** to fetch `com.android.tools:r8`. An offline build fails on `:sdk-shrink-test:r8Run`;
+  `./gradlew build -x :sdk-shrink-test:r8Run` skips it and keeps the root `:koverVerify`. One that
+  cannot provision JDK 11 also fails on `sdk-transport-jdkhttp`; build the Java 8 modules alone
+  (e.g. `./gradlew :sdk-core:build`). See `sdk-shrink-test`'s `build.gradle.kts` for the pipeline.
+- The per-call allocation gate (`:sdk-benchmarks:verifyAllocations`) in `sdk-benchmarks`, which
+  runs JMH on a JDK 21 toolchain with `-XX:-DoEscapeAnalysis -XX:-OptimizeStringConcat` and checks
+  each scenario against `sdk-benchmarks/allocation-baseline.properties` (`NFR-18` in
+  `docs/product-spec.md`). `./gradlew build -x :sdk-benchmarks:verifyAllocations` skips it locally.
+  To update a baseline value on purpose, follow the procedure in the header of
+  `sdk-benchmarks/allocation-baseline.properties` (re-run `:sdk-benchmarks:verifyAllocations` on
+  the JDK 21 gate launcher, commit the printed `B/op` values, and record the reason in the header).
 
 ## Repository Layout
 
 The Gradle modules are the `include(...)` lines of `settings.gradle.kts`. `gradle/libs.versions.toml` is the
 single source of truth for dependency and plugin versions, and `gradle.properties` for the group and version.
-Unpublished and not listed below: `sdk-shrink-test`, a test-only R8 shrink-survival guard, and
-`sdk-example`, a runnable end-to-end usage sample.
+Unpublished and not listed below: `sdk-shrink-test` (test-only R8 shrink-survival guard),
+`sdk-example` (runnable end-to-end usage sample), and `sdk-benchmarks` (JMH benchmarks and per-call
+allocation gate).
 
 | Module | Purpose | JVM target |
 |---|---|---|

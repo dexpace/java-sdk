@@ -5,12 +5,20 @@
  * SPDX-License-Identifier: MIT
  */
 
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
 plugins {
     kotlin("jvm")
     id("org.jetbrains.kotlinx.kover")
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
     id("dexpace.published-module")
+}
+
+tasks.withType<KotlinCompile>().configureEach {
+    compilerOptions {
+        optIn.add("org.dexpace.sdk.core.InternalDexpaceApi")
+    }
 }
 
 dependencies {

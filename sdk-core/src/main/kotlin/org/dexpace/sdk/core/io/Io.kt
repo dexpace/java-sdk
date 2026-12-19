@@ -81,7 +81,7 @@ public object Io {
      * Logger seam. `internal var` (not `private val`) so tests can inject a fake SLF4J-backed
      * [ClientLogger] to assert the install-after-resolve WARN. Not part of the public API.
      */
-    internal var logger: ClientLogger = ClientLogger(Io::class)
+    internal var logger: ClientLogger = ClientLogger(Io::class.java)
 
     /**
      * Returns the active provider: explicit install first, then ServiceLoader resolution.

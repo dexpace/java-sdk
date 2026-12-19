@@ -9,13 +9,13 @@ package org.dexpace.sdk.transport.jdkhttp
 
 import org.dexpace.sdk.core.client.AsyncHttpClient
 import org.dexpace.sdk.core.client.HttpClient
+import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
-import org.dexpace.sdk.core.util.ProxyOptions
 import org.dexpace.sdk.transport.jdkhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.jdkhttp.internal.ResponseAdapter
 import org.dexpace.sdk.transport.jdkhttp.internal.bridgeAsyncResponse
@@ -36,7 +36,7 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
-import org.dexpace.sdk.core.generics.Builder as SdkBuilder
+import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * `java.net.http.HttpClient` implementation of [HttpClient] and [AsyncHttpClient].

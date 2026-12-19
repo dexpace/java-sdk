@@ -9,7 +9,7 @@ package org.dexpace.sdk.example
 
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
-import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.legacy.HttpPipeline
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 

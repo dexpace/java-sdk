@@ -7,19 +7,19 @@
 
 package org.dexpace.sdk.core.http.request
 
-import org.dexpace.sdk.core.generics.Builder
-import org.dexpace.sdk.core.generics.checkRequired
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.internal.checkRequired
 import java.net.MalformedURLException
 import java.net.URI
 import java.net.URL
+import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Immutable HTTP request the SDK hands to a transport.
  *
- * Constructed exclusively through [RequestBuilder] (the private constructor is enforced by
+ * Constructed exclusively through [Builder] (the private constructor is enforced by
  * `@ConsistentCopyVisibility`, so even `data class` `copy` is gated through the builder).
  * Use [newBuilder] for non-destructive mutation — it returns a builder pre-filled with this
  * request's fields.
@@ -75,14 +75,14 @@ public data class Request private constructor(
         return result
     }
 
-    /** Returns a new [RequestBuilder] initialized with this request's data. */
-    public fun newBuilder(): RequestBuilder = RequestBuilder(this)
+    /** Returns a new [Builder] initialized with this request's data. */
+    public fun newBuilder(): Builder = Builder(this)
 
     /**
-     * Mutable builder for [Request]. Implements the generic [Builder] contract so it can be
+     * Mutable builder for [Request]. Implements the generic [SdkBuilder] contract so it can be
      * driven by builder-folding pipeline steps.
      */
-    public class RequestBuilder : Builder<Request> {
+    public class Builder : SdkBuilder<Request> {
         private var method: Method? = null
         private var url: URL? = null
         private var headersBuilder: Headers.Builder = Headers.Builder()
@@ -110,7 +110,7 @@ public data class Request private constructor(
          *
          * @param method HTTP method, e.g., GET, POST.
          */
-        public fun method(method: Method): RequestBuilder =
+        public fun method(method: Method): Builder =
             apply {
                 this.method = method
             }
@@ -124,7 +124,7 @@ public data class Request private constructor(
          *
          * @param body The request body, or `null` to clear any previously-set body.
          */
-        public fun body(body: RequestBody?): RequestBuilder =
+        public fun body(body: RequestBody?): Builder =
             apply {
                 this.body = body
             }
@@ -135,7 +135,7 @@ public data class Request private constructor(
          * @param url The URL as a string.
          * @throws IllegalArgumentException If [url] is not a valid URL.
          */
-        public fun url(url: String): RequestBuilder =
+        public fun url(url: String): Builder =
             apply {
                 try {
                     this.url = URL(url)
@@ -150,7 +150,7 @@ public data class Request private constructor(
          * @param uri The URI to convert and set.
          * @throws IllegalArgumentException If [uri] cannot be converted to a URL.
          */
-        public fun url(uri: URI): RequestBuilder =
+        public fun url(uri: URI): Builder =
             apply {
                 try {
                     this.url = uri.toURL()
@@ -169,7 +169,7 @@ public data class Request private constructor(
          *
          * @param url The URL as a [URL] object.
          */
-        public fun url(url: URL): RequestBuilder =
+        public fun url(url: URL): Builder =
             apply {
                 this.url = url
             }
@@ -178,7 +178,7 @@ public data class Request private constructor(
         public fun addHeader(
             name: String,
             value: String,
-        ): RequestBuilder =
+        ): Builder =
             apply {
                 headersBuilder.add(name, value)
             }
@@ -187,7 +187,7 @@ public data class Request private constructor(
         public fun addHeader(
             name: String,
             values: List<String>,
-        ): RequestBuilder =
+        ): Builder =
             apply {
                 headersBuilder.add(name, values)
             }
@@ -196,7 +196,7 @@ public data class Request private constructor(
         public fun setHeader(
             name: String,
             value: String,
-        ): RequestBuilder =
+        ): Builder =
             apply {
                 headersBuilder.set(name, value)
             }
@@ -205,7 +205,7 @@ public data class Request private constructor(
         public fun setHeader(
             name: String,
             values: List<String>,
-        ): RequestBuilder =
+        ): Builder =
             apply {
                 headersBuilder.set(name, values)
             }
@@ -214,7 +214,7 @@ public data class Request private constructor(
         public fun addHeader(
             name: HttpHeaderName,
             value: String,
-        ): RequestBuilder =
+        ): Builder =
             apply {
                 headersBuilder.add(name, value)
             }
@@ -223,7 +223,7 @@ public data class Request private constructor(
         public fun addHeader(
             name: HttpHeaderName,
             values: List<String>,
-        ): RequestBuilder =
+        ): Builder =
             apply {
                 headersBuilder.add(name, values)
             }
@@ -238,7 +238,7 @@ public data class Request private constructor(
         public fun addHeader(
             name: HttpHeaderName,
             value: MediaType,
-        ): RequestBuilder =
+        ): Builder =
             apply {
                 headersBuilder.add(name, value.toString())
             }
@@ -247,7 +247,7 @@ public data class Request private constructor(
         public fun setHeader(
             name: HttpHeaderName,
             value: String,
-        ): RequestBuilder =
+        ): Builder =
             apply {
                 headersBuilder.set(name, value)
             }
@@ -256,25 +256,25 @@ public data class Request private constructor(
         public fun setHeader(
             name: HttpHeaderName,
             values: List<String>,
-        ): RequestBuilder =
+        ): Builder =
             apply {
                 headersBuilder.set(name, values)
             }
 
         /** Sets a complete Headers instance, replacing all other headers. */
-        public fun headers(headers: Headers): RequestBuilder =
+        public fun headers(headers: Headers): Builder =
             apply {
                 this.headersBuilder = headers.newBuilder()
             }
 
         /** Removes all headers with the specified name. */
-        public fun removeHeader(name: String): RequestBuilder =
+        public fun removeHeader(name: String): Builder =
             apply {
                 headersBuilder.remove(name)
             }
 
         /** Removes all headers with the specified typed name. */
-        public fun removeHeader(name: HttpHeaderName): RequestBuilder =
+        public fun removeHeader(name: HttpHeaderName): Builder =
             apply {
                 headersBuilder.remove(name)
             }
@@ -286,7 +286,7 @@ public data class Request private constructor(
         private fun verb(
             method: Method,
             body: RequestBody?,
-        ): RequestBuilder =
+        ): Builder =
             apply {
                 this.method = method
                 this.body = body
@@ -296,21 +296,21 @@ public data class Request private constructor(
          * Sets the method to [Method.GET] and clears any previously-set body. Equivalent to
          * `method(Method.GET).body(null)`.
          */
-        public fun get(): RequestBuilder = verb(Method.GET, null)
+        public fun get(): Builder = verb(Method.GET, null)
 
         /**
          * Sets the method to [Method.POST] and the body to [body].
          *
          * @param body The request body.
          */
-        public fun post(body: RequestBody): RequestBuilder = verb(Method.POST, body)
+        public fun post(body: RequestBody): Builder = verb(Method.POST, body)
 
         /**
          * Sets the method to [Method.PUT] and the body to [body].
          *
          * @param body The request body.
          */
-        public fun put(body: RequestBody): RequestBuilder = verb(Method.PUT, body)
+        public fun put(body: RequestBody): Builder = verb(Method.PUT, body)
 
         /**
          * Sets the method to [Method.DELETE] and clears any previously-set body. Equivalent to
@@ -318,20 +318,20 @@ public data class Request private constructor(
          *
          * DELETE-with-body remains available explicitly via `.method(Method.DELETE).body(body)`.
          */
-        public fun delete(): RequestBuilder = verb(Method.DELETE, null)
+        public fun delete(): Builder = verb(Method.DELETE, null)
 
         /**
          * Sets the method to [Method.HEAD] and clears any previously-set body. Equivalent to
          * `method(Method.HEAD).body(null)`.
          */
-        public fun head(): RequestBuilder = verb(Method.HEAD, null)
+        public fun head(): Builder = verb(Method.HEAD, null)
 
         /**
          * Sets the method to [Method.PATCH] and the body to [body].
          *
          * @param body The request body.
          */
-        public fun patch(body: RequestBody): RequestBuilder = verb(Method.PATCH, body)
+        public fun patch(body: RequestBody): Builder = verb(Method.PATCH, body)
 
         /**
          * Builds the [Request].
@@ -375,11 +375,11 @@ public data class Request private constructor(
         private const val HASH_MULTIPLIER = 31
 
         /**
-         * Returns a fresh empty [RequestBuilder]. Java-friendly entry point matching the
+         * Returns a fresh empty [Builder]. Java-friendly entry point matching the
          * `Request.builder()` idiom.
          */
         @JvmStatic
-        public fun builder(): RequestBuilder = RequestBuilder()
+        public fun builder(): Builder = Builder()
 
         /**
          * Builds a GET request for [url]. Equivalent to

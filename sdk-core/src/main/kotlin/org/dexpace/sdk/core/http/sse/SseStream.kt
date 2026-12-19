@@ -190,7 +190,7 @@ public class SseStream private constructor(
         public fun from(
             source: BufferedSource,
             resource: Closeable,
-        ): SseStream = SseStream(ServerSentEventReader(source), resource, ClientLogger(SseStream::class))
+        ): SseStream = SseStream(ServerSentEventReader(source), resource, ClientLogger(SseStream::class.java))
 
         /**
          * Opens an [SseStream] over a pre-built [reader], closing [resource] when the stream
@@ -203,7 +203,7 @@ public class SseStream private constructor(
         public fun fromReader(
             reader: ServerSentEventReader,
             resource: Closeable,
-        ): SseStream = SseStream(reader, resource, ClientLogger(SseStream::class))
+        ): SseStream = SseStream(reader, resource, ClientLogger(SseStream::class.java))
 
         /**
          * Test-only seam: opens a stream over [reader]/[resource] with an injected [logger], so a

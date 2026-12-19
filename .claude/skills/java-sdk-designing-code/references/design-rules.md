@@ -283,8 +283,8 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Probe.** In `sdk-core` at `941cb74`, `cancel(true)` on
   `interruptibleFuture(executor) { latch.await() }` interrupts the task; with
   `result.thenApply { it }` returned from `interruptibleFuture` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Futures.kt`, the returned future is
-  cancelled and the task keeps waiting.
+  `git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/Futures.kt`, the returned
+  future is cancelled and the task keeps waiting.
 
 ## Bound every process-lived map whose keys a server or caller chooses
 `bound-maps-keyed-by-remote-input`
@@ -345,8 +345,8 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Why.** `ProxyOptions` logged `HTTPS_PROXY`'s `user:pass@` at WARN (#231); `Headers`, `Request`
   and `AuthorizationHeader` print `Authorization` and `Cookie` values (#303);
   `BearerToken.toString()` printed the token until #8.
-- **Probe.** `git grep -n -E '\.field\("[a-z_.]*url' -- '*/src/main/*'` lists URL log fields: at
-  `941cb74`, lines 212, 222 and 234 of `sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/ProxyOptions.kt`
+- **Probe.** `git grep -n -E '\.field\("[a-z_.]*url' -- '*/src/main/*'` lists URL log fields:
+  lines 212, 222 and 234 of `git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/util/ProxyOptions.kt`
   pass the raw `url`. `git grep -n -E 'data class' -- 'sdk-core/src/main/*'` lists the generated
   `toString`s to read.
 
@@ -379,5 +379,5 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Why.** `getAnnotation` and `hasAnnotation`, called only by tests, make `sdk-core` ship
   `kotlin-reflect` (#418); KDoc says the pipeline calls `newTracer`, which nothing does (#365);
   no `JdkHttpTransport` passes an `ownedExecutor`, so its `close()` branch never runs (#393).
-- **Probe.** At `941cb74`, `git grep -n -w -E 'getAnnotation|hasAnnotation' -- 'sdk-*/src/main/*.kt'`
-  prints only `Annotations.kt`; for an added name, it prints more than the declaration.
+- **Probe.** `git grep -n -w -E 'getAnnotation|hasAnnotation' 941cb74 -- 'sdk-*/src/main/*.kt'`
+  prints only its deleted file; for an added name, it prints more than the declaration.

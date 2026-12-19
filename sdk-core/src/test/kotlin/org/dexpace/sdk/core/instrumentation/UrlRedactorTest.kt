@@ -251,4 +251,42 @@ class UrlRedactorTest {
         assertEquals("https://***:***@/x", out)
         assertTrue(!out.contains("pass"), "password leaked: $out")
     }
+
+    @Test
+    fun `two-at userinfo is redacted while preserving host and path`() {
+        val out = UrlRedactor.redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))
+        assertEquals("https://***:***@api.example/v1/items", out)
+        assertTrue(!out.contains("S3CR3T"), "password leaked: $out")
+        assertTrue(!out.contains("bob"), "username leaked: $out")
+        assertTrue(out.contains("api.example"), "host lost: $out")
+    }
+
+    @Test
+    fun `redactUrlValue redacts scheme-relative userinfo and empty-authority scheme-relative values`() {
+        val schemeRel = UrlRedactor.redactUrlValue("//u:S3CR3T@h.example/x")
+        assertEquals("//***:***@h.example/x", schemeRel)
+        assertTrue(!schemeRel.contains("S3CR3T"), "password leaked: $schemeRel")
+
+        val emptyAuth = UrlRedactor.redactUrlValue("///u:S3CR3T@h.example/x")
+        assertEquals("[malformed url]", emptyAuth)
+        assertTrue(!emptyAuth.contains("S3CR3T"), "password leaked: $emptyAuth")
+    }
+
+    @Test
+    fun `redactUrlValue masks userinfo on unknown-scheme URLs with and without query`() {
+        val withQuery = UrlRedactor.redactUrlValue("wss://u:S3CR3T@h.example/x?a=1")
+        assertEquals("wss://***:***@h.example/x?***", withQuery)
+        assertTrue(!withQuery.contains("S3CR3T"), "password leaked: $withQuery")
+
+        val plain = UrlRedactor.redactUrlValue("wss://bob@corp:S3CR3T@h.example/x")
+        assertEquals("wss://***:***@h.example/x", plain)
+        assertTrue(!plain.contains("S3CR3T"), "password leaked: $plain")
+    }
+
+    @Test
+    fun `allow-listed query parameter value containing semicolon is redacted whole`() {
+        val out = UrlRedactor.redact(URL("https://api.example/x?api-version=1;sig=S3CR3T"))
+        assertEquals("https://api.example/x?api-version=***", out)
+        assertTrue(!out.contains("S3CR3T"), "semicolon-joined secret leaked: $out")
+    }
 }

@@ -21,7 +21,7 @@ package org.dexpace.sdk.core.http.request
  *   and is discouraged rather than illegal. The SDK rejects a body on all four as one consistent
  *   policy, because the reference transports otherwise diverge on the case — OkHttp throws
  *   `IllegalArgumentException`, the JDK builder silently ignores the body — so it is rejected once
- *   at request construction (see `Request.RequestBuilder.build`) rather than left to behave
+ *   at request construction (see `Request.Builder.build`) rather than left to behave
  *   differently per transport.
  */
 @Suppress("unused")

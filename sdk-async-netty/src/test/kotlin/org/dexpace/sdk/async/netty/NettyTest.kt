@@ -10,7 +10,7 @@ package org.dexpace.sdk.async.netty
 import io.netty.util.concurrent.DefaultEventExecutor
 import org.dexpace.sdk.core.client.AsyncHttpClient
 import org.dexpace.sdk.core.http.common.Protocol
-import org.dexpace.sdk.core.http.pipeline.AsyncHttpPipelineBuilder
+import org.dexpace.sdk.core.http.pipeline.legacy.AsyncHttpPipelineBuilder
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response

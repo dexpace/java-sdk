@@ -30,13 +30,13 @@ must hold so that the plant has something to redden.
   userinfo and port; each of 301, 302, 303, 307 and 308; each target scheme.
 - **Why.** #13 stopped retrying a body-less POST but tested only the body axis (#17), and rebuilt
   userinfo stripping textually but tested only percent-encoding, not an IPv6 host (#20).
-- **Probe.** At `941cb74`, in `stripUserInfo` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/DefaultRedirectStep.kt`,
+- **Probe.** In `stripUserInfo` in
+  `git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/DefaultRedirectStep.kt`,
   replace `.append(uri.host)` with `.append(uri.host.removeSurrounding("[", "]"))`: of
   `RedirectStepTest`, only the IPv6 userinfo case fails. In
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/RetryPolicySupport.kt`, replace
-  `return request.method in IDEMPOTENT_METHODS` with `return true`: of the `*Retry*` and
-  `*Pipeline*` tests, only the body-less POST cases fail.
+  `git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/RetryPolicySupport.kt`,
+  replace `return request.method in IDEMPOTENT_METHODS` with `return true`: of `*Retry*` and
+  `*Pipeline*` tests, only body-less POST cases fail.
 
 ## Delete a branch that changes no result instead of testing it for coverage
 `unreachable-branch-deleted-not-covered`
@@ -50,8 +50,8 @@ must hold so that the plant has something to redden.
   "for coverage" (#379); `AsyncResponseHandlers` closes a response `handle` never passes on failure
   (#389); `ByteArrayBuilder.grow` kept an arm its one caller never took until #190 (#176).
 - **Probe.** At `941cb74`, replace the `try`/`catch` in `formatNow`
-  (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/SetDateStep.kt`) with
-  `return DateTimeRfc1123.format(now)`: all nine `SetDateStepTest` tests stay green, and
+  (`git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/SetDateStep.kt`)
+  with `return DateTimeRfc1123.format(now)`: all nine `SetDateStepTest` tests stay green, and
   `Instant.MIN`, `Instant.MAX` and the edges of the `LocalDateTime` range give the same `Date` or
   `DateTimeException` as before.
 

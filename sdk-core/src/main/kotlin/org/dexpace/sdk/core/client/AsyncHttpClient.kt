@@ -12,8 +12,8 @@ package org.dexpace.sdk.core.client
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.util.Futures
-import org.dexpace.sdk.core.util.interruptibleFuture
+import org.dexpace.sdk.core.internal.Futures
+import org.dexpace.sdk.core.internal.interruptibleFuture
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.CompletableFuture
@@ -113,7 +113,7 @@ public fun interface AsyncHttpClient : AutoCloseable {
  *
  * ## Cancellation
  * Cancelling the returned future with `cancel(true)` interrupts the worker thread running the
- * in-flight `execute(...)`, matching [HttpPipeline.toAsync][org.dexpace.sdk.core.http.pipeline.toAsync]'s
+ * in-flight `execute(...)`, matching [HttpPipeline.toAsync][org.dexpace.sdk.core.http.pipeline.legacy.toAsync]'s
  * cancellation semantics. The interrupt is delivered only while the send is actually executing — a
  * not-yet-started task (still queued on [executor]) is simply abandoned, and an already-completed
  * send is unaffected. `cancel(false)` completes the future as cancelled without interrupting the

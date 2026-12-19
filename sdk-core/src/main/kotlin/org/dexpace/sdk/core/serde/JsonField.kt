@@ -7,6 +7,9 @@
 
 package org.dexpace.sdk.core.serde
 
+import java.util.function.Function
+import java.util.function.Supplier
+
 /**
  * Four-valued container for a model field read from the wire, distinguishing:
  *
@@ -78,18 +81,18 @@ public sealed class JsonField<out T> {
             is Raw, Missing, Null -> null
         }
 
-    /** Applies the lambda matching this state and returns its result. */
-    public inline fun <R> fold(
-        onMissing: () -> R,
-        onNull: () -> R,
-        onKnown: (T) -> R,
-        onRaw: (RawJson) -> R,
+    /** Applies the function matching this state and returns its result. */
+    public fun <R> fold(
+        onMissing: Supplier<out R>,
+        onNull: Supplier<out R>,
+        onKnown: Function<in T, out R>,
+        onRaw: Function<in RawJson, out R>,
     ): R =
         when (this) {
-            Missing -> onMissing()
-            Null -> onNull()
-            is Known -> onKnown(value)
-            is Raw -> onRaw(json)
+            Missing -> onMissing.get()
+            Null -> onNull.get()
+            is Known -> onKnown.apply(value)
+            is Raw -> onRaw.apply(json)
         }
 
     public companion object {

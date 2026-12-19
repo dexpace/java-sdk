@@ -17,7 +17,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.slf4j.MDCContext
 import org.dexpace.sdk.core.client.AsyncHttpClient
 import org.dexpace.sdk.core.client.HttpClient
-import org.dexpace.sdk.core.http.pipeline.AsyncHttpPipeline
+import org.dexpace.sdk.core.http.pipeline.legacy.AsyncHttpPipeline
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response

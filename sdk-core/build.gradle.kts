@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
 plugins {
     kotlin("jvm")
     `java-test-fixtures`
@@ -16,10 +18,13 @@ plugins {
 
 // repositories and shared compileOnly/implementation deps come from the root build.gradle.kts.
 
-dependencies {
-    // kotlin-reflect is used by ClientLogger (KClass constructor) and is not needed in other modules.
-    implementation(libs.kotlin.reflect)
+tasks.withType<KotlinCompile>().configureEach {
+    compilerOptions {
+        optIn.add("org.dexpace.sdk.core.InternalDexpaceApi")
+    }
+}
 
+dependencies {
     testImplementation(kotlin("test"))
     testImplementation(testFixtures(project(":sdk-core")))
 
@@ -33,8 +38,92 @@ dependencies {
     // install `OkioIoProvider` from `:sdk-io-okio3`. The Okio adapter depends on
     // `:sdk-core`'s main classes only, so there is no cycle.
     testImplementation(project(":sdk-io-okio3"))
+
+    // Test-only oracle for `UrlCorpusTest` comparing SDK URL parsing/redaction against OkHttp's
+    // `HttpUrl`. Never enters main or published dependencies.
+    testImplementation(libs.okhttp)
+
+    // Model-checking concurrency verifier for `CallStateInterleavingTest` (design §10.9).
+    testImplementation(libs.lincheck)
 }
 
 tasks.test {
     useJUnitPlatform()
+    filter {
+        excludeTestsMatching("org.dexpace.sdk.core.http.pipeline.CallStateInterleavingTest")
+        excludeTestsMatching("org.dexpace.sdk.core.instrumentation.NoSlf4jPropagationTest")
+    }
+}
+
+val testOnJdk21 =
+    tasks.register<Test>("testOnJdk21") {
+        description = "Runs engine, wait, propagation, and URL corpus suites on JDK 21 with a single VT carrier."
+        group = "verification"
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().runtimeClasspath
+        javaLauncher.set(
+            javaToolchains.launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(21))
+            },
+        )
+        jvmArgs(
+            "-Djdk.virtualThreadScheduler.parallelism=1",
+            "-Djdk.virtualThreadScheduler.maxPoolSize=1",
+        )
+        useJUnitPlatform()
+        filter {
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.EngineTest")
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.DispatchTest")
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.PoisoningTest")
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.ForkTest")
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SidePipelineTest")
+            includeTestsMatching("org.dexpace.sdk.core.client.WaitsTest")
+            includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")
+            includeTestsMatching("org.dexpace.sdk.core.instrumentation.PropagationTest")
+        }
+    }
+
+val interleavingTest =
+    tasks.register<Test>("interleavingTest") {
+        description = "Runs Lincheck model-checking interleaving tests on JDK 8 without Kover instrumentation."
+        group = "verification"
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().runtimeClasspath
+        javaLauncher.set(
+            javaToolchains.launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(8))
+            },
+        )
+        useJUnitPlatform()
+        filter {
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.CallStateInterleavingTest")
+        }
+    }
+
+val noSlf4jTest =
+    tasks.register<Test>("noSlf4jTest") {
+        description = "Runs context-propagation tests with SLF4J excluded from the runtime classpath (SD-48, ASYNC-11)."
+        group = "verification"
+        useJUnitPlatform()
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath =
+            sourceSets.test.get().runtimeClasspath.filter { file ->
+                !file.name.startsWith("slf4j-")
+            }
+        filter {
+            includeTestsMatching("org.dexpace.sdk.core.instrumentation.NoSlf4jPropagationTest")
+        }
+    }
+
+kover {
+    currentProject {
+        instrumentation {
+            // Lincheck cannot instrument classes under Kover's agent (design §10.9).
+            disabledForTestTasks.add("interleavingTest")
+        }
+    }
+}
+
+tasks.named("check") {
+    dependsOn(testOnJdk21, interleavingTest, noSlf4jTest)
 }

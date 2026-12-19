@@ -1,0 +1,273 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.client
+
+import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.request.Method
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.ResponseHandler
+import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.testing.CloseCountingResponseBody
+import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.io.OkioIoProvider
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SenderTest {
+    private val sampleReq = Request.builder().method(Method.GET).url(URL("https://api.example/s")).build()
+
+    @BeforeTest
+    fun setUp() {
+        Io.installProvider(OkioIoProvider)
+    }
+
+    private fun okResponse(
+        req: Request = sampleReq,
+        body: CloseCountingResponseBody = CloseCountingResponseBody.ofText("ok"),
+    ): Response =
+        Response.builder()
+            .request(req)
+            .status(Status.OK)
+            .protocol(Protocol.HTTP_1_1)
+            .body(body)
+            .build()
+
+    @Test
+    fun `sendAsync without an executor throws IllegalStateException synchronously and reaches no transport`() {
+        val calls = AtomicInteger(0)
+        val sender =
+            Sender { req, _ ->
+                calls.incrementAndGet()
+                okResponse(req)
+            }
+        assertNull(sender.executor())
+        assertFailsWith<IllegalStateException> { sender.sendAsync(sampleReq) }
+        assertFailsWith<IllegalStateException> { sender.sendAsync(sampleReq, RequestOptions.EMPTY) }
+        assertFailsWith<IllegalStateException> { sender.sendAsync(sampleReq, ResponseHandler.string()) }
+        assertFailsWith<IllegalStateException> {
+            sender.sendAsync(sampleReq, ResponseHandler.string(), RequestOptions.EMPTY)
+        }
+        assertEquals(0, calls.get(), "transport must never be called when executor is absent")
+    }
+
+    @Test
+    fun `Sender of wraps transport and default sendAsync overloads use executor`() {
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val ofSender = Sender.of(transport)
+        ofSender.send(sampleReq).use { assertEquals(Status.OK, it.status) }
+        assertEquals(1, transport.requestCount)
+
+        val direct = Executor { it.run() }
+        val withExec =
+            object : Sender {
+                override fun send(
+                    request: Request,
+                    options: RequestOptions,
+                ): Response = okResponse(request)
+
+                override fun executor(): Executor = direct
+            }
+        withExec.sendAsync(sampleReq).get().use { assertEquals(Status.OK, it.status) }
+        assertEquals("ok", withExec.sendAsync(sampleReq, ResponseHandler.string()).get())
+        assertEquals("ok", withExec.sendAsync(sampleReq, ResponseHandler.string(), RequestOptions.EMPTY).get())
+    }
+
+    @Test
+    fun `handler overloads close response on normal return, handler failure, and late arrival after cancel`() {
+        val direct = Executor { it.run() }
+
+        // Normal return: handler does NOT close response -> overload closes it once
+        val body1 = CloseCountingResponseBody.ofText("hello")
+        val s1 = Sender { req, _ -> okResponse(req, body1) }
+        val v1 = s1.sendAsync(sampleReq, ResponseHandler { r -> r.status.code }, RequestOptions.EMPTY, direct).get()
+        assertEquals(200, v1)
+        assertEquals(1, body1.closeCount)
+
+        // Handler throws -> response closed once, future fails with unwrapped cause
+        val body2 = CloseCountingResponseBody.ofText("boom")
+        val s2 = Sender { req, _ -> okResponse(req, body2) }
+        val f2 =
+            s2.sendAsync(
+                sampleReq,
+                ResponseHandler<String> { throw IOException("parse-failed") },
+                RequestOptions.EMPTY,
+                direct,
+            )
+        val ex2 = assertFailsWith<ExecutionException> { f2.get() }
+        assertIs<IOException>(ex2.cause)
+        assertEquals("parse-failed", ex2.cause?.message)
+        assertEquals(1, body2.closeCount)
+
+        // Cancelling handler future aborts the underlying call and closes a late response once
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val started = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val interrupted = AtomicBoolean(false)
+            val lateBody = CloseCountingResponseBody.ofText("late")
+            val s3 =
+                Sender { req, _ ->
+                    started.countDown()
+                    try {
+                        release.await(5, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        interrupted.set(true)
+                    }
+                    okResponse(req, lateBody)
+                }
+            val f3 =
+                s3.sendAsync(
+                    sampleReq,
+                    ResponseHandler {
+                            r ->
+                        r.body?.string() ?: ""
+                    },
+                    RequestOptions.EMPTY,
+                    pool,
+                )
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            assertTrue(f3.cancel(false))
+            release.countDown()
+            // Wait for worker task to finish and discard late response
+            val done = CountDownLatch(1)
+            pool.execute { done.countDown() }
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            assertTrue(interrupted.get(), "cancelling handler future must interrupt underlying send")
+            assertEquals(1, lateBody.closeCount, "late response must be closed once")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `default sendAsync cancel and complete interrupt runner and leave pooled thread clean`() {
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            for (action in listOf("cancelFalse", "cancelTrue", "completeValue")) {
+                val started = CountDownLatch(1)
+                val interrupted = AtomicBoolean(false)
+                val lateBody = CloseCountingResponseBody.ofText("late-$action")
+                val sender =
+                    Sender { req, _ ->
+                        started.countDown()
+                        try {
+                            Thread.sleep(5_000L)
+                        } catch (_: InterruptedException) {
+                            interrupted.set(true)
+                        }
+                        okResponse(req, lateBody)
+                    }
+                val future = sender.sendAsync(sampleReq, RequestOptions.EMPTY, pool)
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                when (action) {
+                    "cancelFalse" -> assertTrue(future.cancel(false))
+                    "cancelTrue" -> assertTrue(future.cancel(true))
+                    "completeValue" -> assertTrue(future.complete(okResponse(sampleReq)))
+                }
+                val nextTaskSawInterrupt = AtomicBoolean(true)
+                val probeDone = CountDownLatch(1)
+                pool.execute {
+                    nextTaskSawInterrupt.set(Thread.currentThread().isInterrupted)
+                    probeDone.countDown()
+                }
+                assertTrue(probeDone.await(5, TimeUnit.SECONDS))
+                assertTrue(interrupted.get(), "$action must interrupt blocked runner")
+                assertFalse(nextTaskSawInterrupt.get(), "$action must not poison pooled thread")
+                assertEquals(1, lateBody.closeCount, "$action must close discarded response once")
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `queued cancel skips run, direct executor keeps interrupt, rejected executor fails future`() {
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val blocker = CountDownLatch(1)
+            val blockerStarted = CountDownLatch(1)
+            pool.execute {
+                blockerStarted.countDown()
+                blocker.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue(blockerStarted.await(5, TimeUnit.SECONDS))
+
+            val ran = AtomicBoolean(false)
+            val queued =
+                Sender { req, _ ->
+                    ran.set(true)
+                    okResponse(req)
+                }.sendAsync(sampleReq, RequestOptions.EMPTY, pool)
+            assertTrue(queued.cancel(true))
+            blocker.countDown()
+            val flush = CountDownLatch(1)
+            pool.execute { flush.countDown() }
+            assertTrue(flush.await(5, TimeUnit.SECONDS))
+            assertFalse(ran.get(), "cancelled queued task must never execute")
+        } finally {
+            pool.shutdownNow()
+        }
+
+        // Direct executor with caller thread already interrupted keeps the interrupt flag (#259)
+        val direct = Executor { it.run() }
+        val body = CloseCountingResponseBody.ofText("direct")
+        Thread.currentThread().interrupt()
+        try {
+            val resp =
+                Sender {
+                        req,
+                        _,
+                    ->
+                    okResponse(req, body)
+                }.sendAsync(sampleReq, RequestOptions.EMPTY, direct).get()
+            assertTrue(Thread.currentThread().isInterrupted, "pre-existing caller interrupt flag must survive")
+            assertEquals(0, body.closeCount, "delivered response must remain open for caller")
+            resp.close()
+            assertEquals(1, body.closeCount)
+        } finally {
+            Thread.interrupted()
+        }
+
+        // Rejected executor completes future exceptionally, never throws synchronously (ASYNC-2, CFG-20)
+        val rejecting = Executor { throw RejectedExecutionException("pool closed") }
+        val rejectedFuture = Sender { req, _ -> okResponse(req) }.sendAsync(sampleReq, RequestOptions.EMPTY, rejecting)
+        val ex = assertFailsWith<ExecutionException> { rejectedFuture.get() }
+        assertIs<RejectedExecutionException>(ex.cause)
+
+        // IOException propagates through future
+        val ioFuture =
+            Sender {
+                    _,
+                    _,
+                ->
+                throw InterruptedIOException("aborted")
+            }.sendAsync(sampleReq, RequestOptions.EMPTY, direct)
+        val ioEx = assertFailsWith<ExecutionException> { ioFuture.get() }
+        assertIs<InterruptedIOException>(ioEx.cause)
+    }
+}

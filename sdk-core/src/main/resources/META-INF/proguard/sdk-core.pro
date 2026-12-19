@@ -27,7 +27,9 @@
 -keep class org.dexpace.sdk.core.io.IoProvider { *; }
 
 # Transport SPIs. Concrete transports (e.g. OkHttpTransport) are reached only through these
-# interfaces, so the methods a caller invokes must survive.
+# interfaces, and HttpPipeline.describe() inspects HttpTransport.executeAsync by reflection,
+# so their member names must survive.
+-keep class org.dexpace.sdk.core.client.HttpTransport { *; }
 -keep class org.dexpace.sdk.core.client.HttpClient { *; }
 -keep class org.dexpace.sdk.core.client.AsyncHttpClient { *; }
 
@@ -42,11 +44,11 @@
 # serializers and assertion frameworks; preserving every member keeps the public surface
 # (factories, builder fluents, component accessors) callable after shrinking.
 -keep class org.dexpace.sdk.core.http.request.Request { *; }
--keep class org.dexpace.sdk.core.http.request.Request$RequestBuilder { *; }
+-keep class org.dexpace.sdk.core.http.request.Request$Builder { *; }
 -keep class org.dexpace.sdk.core.http.request.RequestBody { *; }
 -keep class org.dexpace.sdk.core.http.request.Method { *; }
 -keep class org.dexpace.sdk.core.http.response.Response { *; }
--keep class org.dexpace.sdk.core.http.response.Response$ResponseBuilder { *; }
+-keep class org.dexpace.sdk.core.http.response.Response$Builder { *; }
 -keep class org.dexpace.sdk.core.http.response.ResponseBody { *; }
 -keep class org.dexpace.sdk.core.http.response.Status { *; }
 -keep class org.dexpace.sdk.core.http.common.Headers { *; }

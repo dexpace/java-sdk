@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import java.net.URI
@@ -77,25 +78,30 @@ kover {
     }
 }
 
-// Make the aggregate coverage floor real: hang the root-aggregate `koverVerify` (the only
-// task carrying the `minBound(80)` rule above) off the root `check` lifecycle task. Because
-// the `base` plugin wires `build` → `check`, a plain `./gradlew build` (or `check`) now runs
-// the aggregate verification and fails when the floor is breached. The per-module `koverVerify`
-// tasks carry no rule and pass trivially, so the floor is enforced exactly once — no
-// double-counting.
+// Make the aggregate coverage floor and per-call allocation gate real: hang both the
+// root-aggregate `koverVerify` (the only task carrying `minBound(80)`) and
+// `:sdk-benchmarks:verifyAllocations` off the root `check` lifecycle task. Because the `base`
+// plugin wires `build` → `check`, a plain `./gradlew build` (or `check`) runs both and fails when
+// either floor is breached. The per-module `koverVerify` tasks carry no rule and pass trivially,
+// so the coverage floor is enforced exactly once — no double-counting.
 tasks.named("check") {
     dependsOn(tasks.named("koverVerify"))
+    dependsOn(":sdk-benchmarks:verifyAllocations")
 }
 
-// Keep the unpublished modules out of the binary-compatibility snapshot. Neither ships a public
-// artifact, so neither needs a committed `.api` file; without these exclusions apiCheck would
-// demand one (and apiDump would generate a spurious snapshot for an unpublished module). Both are
+// Keep the unpublished modules out of the binary-compatibility snapshot. None ships a public
+// artifact, so none needs a committed `.api` file; without these exclusions apiCheck would
+// demand one (and apiDump would generate a spurious snapshot for an unpublished module). They are
 // also left out of the kover aggregate above.
 //   - `sdk-shrink-test`: the test-only R8 shrink-survival guard.
 //   - `sdk-example`: the runnable end-to-end usage sample (an `application` module, no stable ABI).
+//   - `sdk-benchmarks`: the JMH allocation-gate module (no published artifact or ABI).
 apiValidation {
     ignoredProjects += "sdk-shrink-test"
     ignoredProjects += "sdk-example"
+    ignoredProjects += "sdk-benchmarks"
+    nonPublicMarkers += "org.dexpace.sdk.core.InternalDexpaceApi"
+    ignoredPackages += "org.dexpace.sdk.core.internal"
 }
 
 allprojects {
@@ -136,6 +142,7 @@ allprojects {
         tasks.withType<KotlinCompile>().configureEach {
             compilerOptions {
                 jvmTarget.set(JvmTarget.JVM_1_8)
+                jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)
                 allWarningsAsErrors.set(true)
             }
         }

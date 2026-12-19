@@ -52,6 +52,6 @@ issues". A breach a tool could catch is a check to file, by `java-sdk-curating-s
 
 - `references/departures.md`: where `CLAUDE.md` and the build depart from the guide or the org's skills,
   and what holds each: builders and factories, `ReentrantLock` and `lazy` without a monitor, Java 8
-  modules on JDK 8, the modules detekt skips, KDoc links no Dokka run resolves, and each detekt rule
-  the build loosens, turns off or runs only with types (function length, generic catches, KDoc,
-  backticked names, the wildcard backstop and the rest).
+  modules on JDK 8, `-jvm-default=no-compatibility`, skipped detekt modules, KDoc links without
+  Dokka, and each detekt rule the build loosens, disables or runs only with types (function length,
+  generic catches, KDoc, backticked names, wildcard backstop and the rest).

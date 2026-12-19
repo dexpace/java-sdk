@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.pipeline.step.retry
 
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
-import org.dexpace.sdk.core.util.DateTimeRfc1123
+import org.dexpace.sdk.core.internal.DateTimeRfc1123
 import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant

@@ -10,7 +10,7 @@ package org.dexpace.sdk.core.auth
 import java.util.concurrent.CompletableFuture
 
 /**
- * Source of fresh [BearerToken]s for [org.dexpace.sdk.core.http.pipeline.steps.BearerTokenAuthStep].
+ * Source of fresh [BearerToken]s for [org.dexpace.sdk.core.http.pipeline.legacy.steps.BearerTokenAuthStep].
  *
  * Implementations typically wrap an OAuth token endpoint and cache + refresh the token
  * internally. The step itself maintains a top-level cache (so the provider is only called
@@ -49,7 +49,7 @@ public fun interface BearerTokenProvider {
 
     /**
      * Asynchronous counterpart of [fetch], used by
-     * [org.dexpace.sdk.core.http.pipeline.steps.AsyncBearerTokenAuthStep] so a token refresh
+     * [org.dexpace.sdk.core.http.pipeline.legacy.steps.AsyncBearerTokenAuthStep] so a token refresh
      * never blocks the request-dispatching thread.
      *
      * The default implementation invokes the blocking [fetch] **on the calling thread** and

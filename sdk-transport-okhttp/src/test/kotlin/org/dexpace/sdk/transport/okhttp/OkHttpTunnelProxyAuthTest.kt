@@ -15,10 +15,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.util.ProxyOptions
 import org.dexpace.sdk.io.OkioIoProvider
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -57,12 +57,12 @@ class OkHttpTunnelProxyAuthTest {
         proxy: MockWebServer,
         withCredentials: Boolean = true,
     ): ProxyOptions =
-        ProxyOptions(
-            type = ProxyOptions.Type.HTTP,
-            address = InetSocketAddress(proxy.hostName, proxy.port),
-            username = if (withCredentials) "proxy-user" else null,
-            password = if (withCredentials) "proxy-password" else null,
-        )
+        ProxyOptions.builder()
+            .type(ProxyOptions.Type.HTTP)
+            .address(InetSocketAddress(proxy.hostName, proxy.port))
+            .username(if (withCredentials) "proxy-user" else null)
+            .password(if (withCredentials) "proxy-password" else null)
+            .build()
 
     private fun httpProxy(proxy: MockWebServer): Proxy =
         Proxy(

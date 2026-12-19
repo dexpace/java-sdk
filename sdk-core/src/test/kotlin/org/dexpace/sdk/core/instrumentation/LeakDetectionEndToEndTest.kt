@@ -9,10 +9,10 @@ package org.dexpace.sdk.core.instrumentation
 
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.MediaType
-import org.dexpace.sdk.core.http.pipeline.HttpPipelineBuilder
-import org.dexpace.sdk.core.http.pipeline.steps.DefaultInstrumentationStep
-import org.dexpace.sdk.core.http.pipeline.steps.HttpInstrumentationOptions
-import org.dexpace.sdk.core.http.pipeline.steps.HttpLogLevel
+import org.dexpace.sdk.core.http.pipeline.legacy.HttpPipelineBuilder
+import org.dexpace.sdk.core.http.pipeline.legacy.steps.DefaultInstrumentationStep
+import org.dexpace.sdk.core.http.pipeline.legacy.steps.HttpInstrumentationOptions
+import org.dexpace.sdk.core.http.pipeline.legacy.steps.HttpLogLevel
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.LoggableResponseBody

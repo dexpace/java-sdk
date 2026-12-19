@@ -17,7 +17,7 @@ package org.dexpace.sdk.core.auth
  *  - [NamedKeyCredential] — name + key pair used by SAS-style auth where the name is part
  *    of the canonical signing input.
  *  - [BearerToken] — OAuth-style access token with an optional expiry instant; refresh is
- *    driven by [BearerTokenProvider] inside [org.dexpace.sdk.core.http.pipeline.steps.BearerTokenAuthStep].
+ *    driven by [BearerTokenProvider] inside [org.dexpace.sdk.core.http.pipeline.legacy.steps.BearerTokenAuthStep].
  *
  * Construction enforces non-blank fields at the credential level; HTTPS-only enforcement
  * is the responsibility of the consuming auth step.

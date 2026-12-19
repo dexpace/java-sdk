@@ -21,7 +21,7 @@ import kotlinx.coroutines.withTimeout
 import org.dexpace.sdk.core.client.AsyncHttpClient
 import org.dexpace.sdk.core.client.HttpClient
 import org.dexpace.sdk.core.http.common.Protocol
-import org.dexpace.sdk.core.http.pipeline.AsyncHttpPipelineBuilder
+import org.dexpace.sdk.core.http.pipeline.legacy.AsyncHttpPipelineBuilder
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions

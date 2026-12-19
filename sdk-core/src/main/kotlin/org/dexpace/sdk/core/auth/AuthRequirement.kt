@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.auth
 
-import org.dexpace.sdk.core.generics.Builder as GenericBuilder
+import org.dexpace.sdk.core.Builder as GenericBuilder
 
 /**
  * A single auth alternative an operation accepts: one [AuthScheme] plus any OAuth-specific

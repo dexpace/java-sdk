@@ -14,6 +14,7 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okio.Buffer
 import org.dexpace.sdk.core.auth.BasicChallengeHandler
+import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.Protocol
@@ -27,7 +28,6 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.util.ProxyOptions
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.internal.SdkRequestBodyAdapter
 import org.junit.jupiter.api.io.TempDir
@@ -171,7 +171,7 @@ class OkHttpTransportTest {
         // OkHttp's Request.Builder.method throws IllegalArgumentException("method GET must not
         // have a request body.") for a GET carrying a body. That unchecked exception would escape
         // execute's @Throws(IOException) contract. The SDK rejects the body at request
-        // construction (Request.RequestBuilder.build), so such a request is never built and never
+        // construction (Request.Builder.build), so such a request is never built and never
         // reaches the transport.
         for (method in listOf(Method.GET, Method.HEAD, Method.TRACE, Method.CONNECT)) {
             assertFailsWith<IllegalArgumentException>("expected rejection for $method") {
@@ -870,13 +870,13 @@ class OkHttpTransportTest {
         // MockWebServer so the built transport still routes a normal request through it, proving
         // the proxy wiring survived the challenge-handler branch in applyProxy.
         val proxyOptions =
-            ProxyOptions(
-                type = ProxyOptions.Type.HTTP,
-                address = server.socketAddress,
-                username = "proxy-user",
-                password = "proxy-pass",
-                challengeHandler = BasicChallengeHandler("ignored-user", "ignored-pass"),
-            )
+            ProxyOptions.builder()
+                .type(ProxyOptions.Type.HTTP)
+                .address(server.socketAddress)
+                .username("proxy-user")
+                .password("proxy-pass")
+                .challengeHandler(BasicChallengeHandler("ignored-user", "ignored-pass"))
+                .build()
         val proxiedTransport =
             OkHttpTransport.builder()
                 .proxy(proxyOptions)

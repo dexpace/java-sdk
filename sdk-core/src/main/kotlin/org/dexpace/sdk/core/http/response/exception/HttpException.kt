@@ -11,8 +11,8 @@ import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.internal.RetryUtils
 import org.dexpace.sdk.core.io.Buffer
-import org.dexpace.sdk.core.util.RetryUtils
 import java.io.IOException
 
 /**

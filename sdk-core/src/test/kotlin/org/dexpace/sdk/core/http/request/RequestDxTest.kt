@@ -18,7 +18,7 @@ import kotlin.test.assertNull
 
 class RequestDxTest {
     // -------------------------------------------------------------------------
-    // T5 — typed HttpHeaderName overloads on RequestBuilder
+    // T5 — typed HttpHeaderName overloads on Request.Builder
     // -------------------------------------------------------------------------
 
     @Test

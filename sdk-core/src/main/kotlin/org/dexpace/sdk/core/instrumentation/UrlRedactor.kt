@@ -7,27 +7,29 @@
 
 package org.dexpace.sdk.core.instrumentation
 
+import org.dexpace.sdk.core.internal.UrlParts
 import java.net.URL
-import java.net.URLDecoder
 
 /**
  * Redacts sensitive parts of a URL for safe logging.
  *
- * Two redactions are applied:
- *  - **Userinfo** (`user:password@`) is ALWAYS replaced with `***:***@`. This is the single
+ * Three redactions are applied:
+ *  - **Userinfo** (everything in the authority up to its last `@`) is ALWAYS replaced with
+ *    `***:***@`, and the text after that `@` is written as host and port. This is the single
  *    most credential-leaking part of a URL, so the allow-list does not apply here.
  *  - **Query parameter values** are replaced with `***` unless the parameter name (decoded,
- *    compared case-insensitively) appears in the supplied allow-list. Multi-value keys are
- *    treated atomically — either all values for a key are kept, or all are redacted.
- *  - **Fragment tokens** that have the form `key=value` are redacted under the same allow-list
- *    as query parameters. Plain fragments (no `=`) are preserved verbatim.
+ *    compared case-insensitively) appears in the supplied allow-list, is not a registered secret
+ *    query parameter, and its value holds no `;`. Multi-value keys are treated atomically — either
+ *    all values for a key are kept, or all are redacted.
+ *  - **Fragment tokens** that have the form `key=value` are redacted under the same rules as
+ *    query parameters. Plain fragments (no `=`) are preserved verbatim.
  *
  * The path and scheme are not modified.
  *
- * Designed for hot-path logging: the fast path (non-empty authority for `http`/`https`, no `?`,
- * no userinfo, no fragment) returns `url.toString()` with no rebuild. An `http`/`https` URL with
- * no authority or any unexpected failure returns `"[malformed url]"` rather than throwing or
- * leaking userinfo — logging must never break the caller.
+ * Designed for hot-path logging: the fast path (non-empty authority for `http`/`https`, no `@`
+ * in the authority, no `?`, no fragment) returns `url.toString()` with no rebuild. An
+ * `http`/`https` URL with no authority or any unexpected failure returns `"[malformed url]"`
+ * rather than throwing or leaking userinfo — logging must never break the caller.
  *
  * Thread-safe: stateless singleton.
  */
@@ -51,6 +53,8 @@ public object UrlRedactor {
     private const val REDACTED_ENCODED = REDACTED
     private const val USERINFO_REDACTED = "***:***"
     private const val MALFORMED = "[malformed url]"
+    private const val SCHEME_SEPARATOR = "://"
+    private const val HTTPS_SCHEME_PREFIX = "https:"
 
     // StringBuilder slack reserved for the userinfo + scheme insertion on rebuild. Tuned,
     // not load-bearing.
@@ -68,22 +72,25 @@ public object UrlRedactor {
     public fun redact(
         url: URL,
         allowedQueryParams: Set<String> = DEFAULT_ALLOWED,
+    ): String = redact(url, allowedQueryParams, emptySet())
+
+    @JvmSynthetic
+    internal fun redact(
+        url: URL,
+        allowedQueryParams: Set<String>,
+        secretQueryParams: Set<String>,
     ): String =
         try {
             val scheme = url.protocol
+            val authority = url.authority
             // Reject http/https URLs with no authority (e.g. `https:/u:secret@h/x`), where
             // `java.net.URL` places userinfo in the path with `userInfo == null` while OkHttp
-            // parses it as credentials. Deliberately out of scope here and tracked separately:
-            // two-`@` authorities (#230), `;`-delimited query parameters (#313), and
-            // unparseable or unknown-scheme values in `redactUrlValue` (#230's second path).
-            if (
-                (scheme.equals("http", ignoreCase = true) || scheme.equals("https", ignoreCase = true)) &&
-                url.authority.isNullOrEmpty()
-            ) {
+            // parses it as credentials. A two-`@` authority is non-empty and is handled below.
+            if (UrlParts.isHttpScheme(scheme) && authority.isNullOrEmpty()) {
                 MALFORMED
             } else {
-                val raw = url.toString()
-                val hasUserInfo = url.userInfo != null
+                val atIndex = UrlParts.userinfoEndIndex(authority)
+                val hasUserInfo = atIndex >= 0
                 // Drive the query branch off the actual query component, not a whole-string scan:
                 // a URL whose only '?' lives in the fragment (e.g. http://h/p#a?b=c) has
                 // url.query == null and must NOT be treated as having a query. An empty query
@@ -92,21 +99,28 @@ public object UrlRedactor {
                 val hasFragment = url.ref != null
 
                 if (!hasUserInfo && !hasQuery && !hasFragment) {
-                    raw
+                    url.toString()
                 } else {
-                    rebuild(url, raw, lowercaseAllowList(allowedQueryParams))
+                    rebuild(
+                        url = url,
+                        authority = authority,
+                        atIndex = atIndex,
+                        allowedNormalized = UrlParts.normalizeQueryParamNames(allowedQueryParams),
+                        secretNormalized = UrlParts.normalizeQueryParamNames(secretQueryParams),
+                    )
                 }
             }
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             MALFORMED
         }
 
     /**
      * Redacts a URL that arrives as a header value (e.g. `Location`, `Content-Location`), which may
-     * be absolute or relative. An absolute value is redacted exactly like [redact]; a relative or
-     * otherwise unparseable value keeps its path and drops any query or fragment — which can carry
-     * an OAuth authorization code, a pre-signed request signature, or an implicit-flow access token.
-     * The value is therefore never logged verbatim while the host/path stays visible for diagnostics.
+     * be absolute, scheme-relative, or relative. A parseable absolute value is redacted like
+     * [redact], and a scheme-relative value (`//…`) is redacted as the `https` URL it denotes and
+     * written back without the scheme. Any other value with an authority (such as an unknown
+     * scheme like `wss://…`) masks the authority's userinfo up to its last `@`, and an unparseable
+     * or relative value drops any query or fragment behind `?***` while keeping its path.
      *
      * @param allowedQueryParams query parameter names whose values are kept (see [redact]).
      */
@@ -115,34 +129,135 @@ public object UrlRedactor {
     public fun redactUrlValue(
         value: String,
         allowedQueryParams: Set<String> = DEFAULT_ALLOWED,
-    ): String =
-        try {
-            redact(URL(value), allowedQueryParams)
-        } catch (_: Throwable) {
-            val base = value.substringBefore('?').substringBefore('#')
-            if (base.length == value.length) value else "$base?$REDACTED"
-        }
+    ): String = redactUrlValue(value, allowedQueryParams, emptySet())
 
-    private fun lowercaseAllowList(allowed: Set<String>): Set<String> {
-        if (allowed.isEmpty()) return emptySet()
-        return allowed.mapTo(HashSet(allowed.size)) { it.lowercase() }
+    @JvmSynthetic
+    internal fun redactUrlValue(
+        value: String,
+        allowedQueryParams: Set<String>,
+        secretQueryParams: Set<String>,
+    ): String {
+        if (value.startsWith("//")) {
+            return redactSchemeRelative(value, allowedQueryParams, secretQueryParams)
+        }
+        return try {
+            redact(URL(value), allowedQueryParams, secretQueryParams)
+        } catch (_: Throwable) {
+            redactUnparseableValue(value)
+        }
     }
+
+    private fun redactSchemeRelative(
+        value: String,
+        allowedQueryParams: Set<String>,
+        secretQueryParams: Set<String>,
+    ): String {
+        if (value.startsWith("///")) {
+            return MALFORMED
+        }
+        return try {
+            val redacted = redact(URL("$HTTPS_SCHEME_PREFIX$value"), allowedQueryParams, secretQueryParams)
+            if (redacted.startsWith(HTTPS_SCHEME_PREFIX)) {
+                redacted.substring(HTTPS_SCHEME_PREFIX.length)
+            } else {
+                redacted
+            }
+        } catch (_: Throwable) {
+            redactUnparseableValue(value)
+        }
+    }
+
+    private fun redactUnparseableValue(value: String): String {
+        val base = value.substringBefore('?').substringBefore('#')
+        val suffix = if (base.length == value.length) "" else "?$REDACTED"
+        val schemeSep = base.indexOf(SCHEME_SEPARATOR)
+        val colon = base.indexOf(':')
+        return when {
+            base.startsWith("///") -> MALFORMED
+            base.startsWith("//") -> maskAuthorityUserinfo(base, authStart = 2) + suffix
+            schemeSep > 0 && isValidScheme(base, schemeSep) -> redactUnparseableSchemeAuthority(base, schemeSep, suffix)
+            colon > 0 && isAuthorityRequiredScheme(base.substring(0, colon)) -> MALFORMED
+            else -> base + suffix
+        }
+    }
+
+    private fun redactUnparseableSchemeAuthority(
+        base: String,
+        schemeSep: Int,
+        suffix: String,
+    ): String {
+        val authStart = schemeSep + SCHEME_SEPARATOR.length
+        return if (authStart == base.length || base[authStart] == '/') {
+            MALFORMED
+        } else {
+            maskAuthorityUserinfo(base, authStart) + suffix
+        }
+    }
+
+    private fun isAuthorityRequiredScheme(scheme: String): Boolean =
+        UrlParts.isHttpScheme(scheme) ||
+            UrlParts.asciiEqualsIgnoreCase(scheme, "ws") ||
+            UrlParts.asciiEqualsIgnoreCase(scheme, "wss")
+
+    private fun maskAuthorityUserinfo(
+        base: String,
+        authStart: Int,
+    ): String {
+        val slashIndex = base.indexOf('/', authStart)
+        val authEnd = if (slashIndex < 0) base.length else slashIndex
+        if (authEnd <= authStart) {
+            return base
+        }
+        val atIndex = base.lastIndexOf('@', authEnd - 1)
+        if (atIndex < authStart) {
+            return base
+        }
+        return buildString(base.length + REBUILD_BUILDER_SLACK) {
+            append(base, 0, authStart)
+            append(USERINFO_REDACTED)
+            append(base, atIndex, base.length)
+        }
+    }
+
+    private fun isValidScheme(
+        value: String,
+        endExclusive: Int,
+    ): Boolean {
+        if (endExclusive <= 0 || !isAsciiLetter(value[0])) {
+            return false
+        }
+        for (i in 1 until endExclusive) {
+            if (!isSchemeChar(value[i])) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun isSchemeChar(c: Char): Boolean = isAsciiLetter(c) || c in '0'..'9' || c in "+-."
+
+    private fun isAsciiLetter(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z'
 
     private fun rebuild(
         url: URL,
-        raw: String,
-        allowedLower: Set<String>,
+        authority: String?,
+        atIndex: Int,
+        allowedNormalized: Set<String>,
+        secretNormalized: Set<String>,
     ): String {
+        val raw = url.toString()
         val out = StringBuilder(raw.length + REBUILD_BUILDER_SLACK)
-        out.append(url.protocol).append("://")
-
-        if (url.userInfo != null) {
-            out.append(USERINFO_REDACTED).append('@')
-        }
-
-        out.append(url.host)
-        if (url.port != -1) {
-            out.append(':').append(url.port)
+        out.append(url.protocol)
+        if (authority != null) {
+            out.append(SCHEME_SEPARATOR)
+            if (atIndex >= 0) {
+                out.append(USERINFO_REDACTED).append('@')
+                out.append(authority, atIndex + 1, authority.length)
+            } else {
+                out.append(authority)
+            }
+        } else {
+            out.append(':')
         }
 
         val path = url.path
@@ -158,14 +273,14 @@ public object UrlRedactor {
         if (rawQuery != null) {
             out.append('?')
             if (rawQuery.isNotEmpty()) {
-                appendRedactedQuery(out, rawQuery, allowedLower)
+                appendRedactedQuery(out, rawQuery, allowedNormalized, secretNormalized)
             }
         }
 
         val fragment = url.ref
         if (fragment != null) {
             out.append('#')
-            appendRedactedQuery(out, fragment, allowedLower)
+            appendRedactedQuery(out, fragment, allowedNormalized, secretNormalized)
         }
 
         return out.toString()
@@ -174,7 +289,8 @@ public object UrlRedactor {
     private fun appendRedactedQuery(
         out: StringBuilder,
         rawQuery: String,
-        allowedLower: Set<String>,
+        allowedNormalized: Set<String>,
+        secretNormalized: Set<String>,
     ) {
         var first = true
         var cursor = 0
@@ -183,27 +299,29 @@ public object UrlRedactor {
             val ampIndex = rawQuery.indexOf('&', cursor)
             val end = if (ampIndex < 0) length else ampIndex
             val pair = rawQuery.substring(cursor, end)
-            if (!first) out.append('&')
+            if (!first) {
+                out.append('&')
+            }
             first = false
-            appendRedactedPair(out, pair, allowedLower)
+            appendRedactedPair(out, pair, allowedNormalized, secretNormalized)
             cursor = end + 1
         }
         // Trailing `&` — for both query strings and fragment strings — produces a final
         // empty pair which the loop above swallows (appendRedactedPair is a no-op on an
         // empty pair). We intentionally do not re-emit the trailing `&`; an input of
         // "a=1&" or a fragment of "a=1&" would produce "a=1" or "a=***" without the
-        // trailing separator. This is intentional: an empty trailing pair is almost always
-        // a malformed input, and re-emitting it would make the redacted output equally
-        // malformed. The same behaviour applies when this function is called for fragment
-        // redaction (the '#' prefix is appended by the caller before this function is invoked).
+        // trailing separator.
     }
 
     private fun appendRedactedPair(
         out: StringBuilder,
         pair: String,
-        allowedLower: Set<String>,
+        allowedNormalized: Set<String>,
+        secretNormalized: Set<String>,
     ) {
-        if (pair.isEmpty()) return
+        if (pair.isEmpty()) {
+            return
+        }
         val eq = pair.indexOf('=')
         if (eq < 0) {
             // Bare name with no '=' — emit verbatim; there is no value to redact.
@@ -212,19 +330,18 @@ public object UrlRedactor {
         }
 
         val encodedName = pair.substring(0, eq)
+        val value = pair.substring(eq + 1)
         out.append(encodedName)
         out.append('=')
-        if (allowedLower.contains(safeDecode(encodedName).lowercase())) {
-            out.append(pair.substring(eq + 1))
+        val normalizedName = UrlParts.normalizeQueryParamName(encodedName)
+        if (
+            normalizedName in allowedNormalized &&
+            normalizedName !in secretNormalized &&
+            !value.contains(';')
+        ) {
+            out.append(value)
         } else {
             out.append(REDACTED_ENCODED)
         }
     }
-
-    private fun safeDecode(encoded: String): String =
-        try {
-            URLDecoder.decode(encoded, "UTF-8")
-        } catch (t: Throwable) {
-            encoded
-        }
 }

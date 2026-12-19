@@ -8,11 +8,11 @@
 package org.dexpace.sdk.transport.jdkhttp.internal
 
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Sink
 import java.io.ByteArrayOutputStream
-import java.io.Closeable
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -547,14 +547,6 @@ internal object BodyPublishers {
             .event("transport.jdkhttp.body.write.failed")
             .field("error.message", t.message ?: "")
             .log("piped body writer ended with a failure")
-    }
-
-    private fun closeQuietly(closeable: Closeable) {
-        try {
-            closeable.close()
-        } catch (_: IOException) {
-            // Best-effort teardown — the peer end may already be closed.
-        }
     }
 
     /**

@@ -13,6 +13,7 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import mockwebserver3.junit5.StartStop
 import okio.Buffer
+import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.MediaType
@@ -27,7 +28,6 @@ import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.testing.withProvider
-import org.dexpace.sdk.core.util.ProxyOptions
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.transport.jdkhttp.internal.BodyPublishers
 import java.io.ByteArrayOutputStream
@@ -145,7 +145,7 @@ class JdkHttpTransportTest {
         // The JDK builder ignores a body on GET/HEAD/TRACE, silently dropping it — and the eager
         // BodyPublishers path would already have drained a small consume-once body into a byte
         // array that is then discarded. The SDK rejects the body at request construction
-        // (Request.RequestBuilder.build), so such a request is never built and never reaches the
+        // (Request.Builder.build), so such a request is never built and never reaches the
         // transport, and no body is consumed for nothing.
         for (method in listOf(Method.GET, Method.HEAD, Method.TRACE, Method.CONNECT)) {
             assertFailsWith<IllegalArgumentException>("expected rejection for $method") {
@@ -1839,14 +1839,14 @@ class JdkHttpTransportTest {
         server.enqueue(MockResponse.Builder().code(200).body("ok").build())
         val proxyAddress = InetSocketAddress("127.0.0.1", freePort())
         val options =
-            ProxyOptions(
-                type = ProxyOptions.Type.HTTP,
-                address = proxyAddress,
-                username = "u",
-                password = "p",
-                challengeHandler = NoopChallengeHandler,
-                bypassAllHosts = true,
-            )
+            ProxyOptions.builder()
+                .type(ProxyOptions.Type.HTTP)
+                .address(proxyAddress)
+                .username("u")
+                .password("p")
+                .challengeHandler(NoopChallengeHandler)
+                .bypassAllHosts(true)
+                .build()
         val proxiedTransport =
             JdkHttpTransport.builder()
                 .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
@@ -2316,12 +2316,12 @@ class JdkHttpTransportTest {
         JdkHttpTransport.builder()
             .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
             .proxy(
-                ProxyOptions(
-                    type = ProxyOptions.Type.HTTP,
-                    address = InetSocketAddress(server.hostName, server.port),
-                    username = "u",
-                    password = "p",
-                ),
+                ProxyOptions.builder()
+                    .type(ProxyOptions.Type.HTTP)
+                    .address(InetSocketAddress(server.hostName, server.port))
+                    .username("u")
+                    .password("p")
+                    .build(),
             )
             .build()
 

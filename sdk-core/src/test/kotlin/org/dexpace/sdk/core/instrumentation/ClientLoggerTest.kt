@@ -77,11 +77,6 @@ class ClientLoggerTest {
     }
 
     @Test
-    fun `constructor accepts KClass name`() {
-        ClientLogger(ClientLoggerTest::class)
-    }
-
-    @Test
     fun `constructor accepts Java Class name`() {
         // Exercises the `Class<*>` overload — the natural Java-side `new ClientLogger(MyClass.class)`
         // surface. Construction must succeed without throwing; the underlying SLF4J binding is

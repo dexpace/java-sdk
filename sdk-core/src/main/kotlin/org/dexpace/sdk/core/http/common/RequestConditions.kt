@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.http.common
 
-import org.dexpace.sdk.core.util.DateTimeRfc1123
+import org.dexpace.sdk.core.internal.DateTimeRfc1123
 import java.time.Instant
 
 /**

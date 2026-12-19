@@ -8,11 +8,12 @@
 package org.dexpace.sdk.core.pipeline.step.retry
 
 import org.dexpace.sdk.core.client.HttpClient
+import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.Protocol
-import org.dexpace.sdk.core.http.pipeline.HttpPipelineBuilder
-import org.dexpace.sdk.core.http.pipeline.steps.DefaultRetryStep
-import org.dexpace.sdk.core.http.pipeline.steps.HttpRetryOptions
+import org.dexpace.sdk.core.http.pipeline.legacy.HttpPipelineBuilder
+import org.dexpace.sdk.core.http.pipeline.legacy.steps.DefaultRetryStep
+import org.dexpace.sdk.core.http.pipeline.legacy.steps.HttpRetryOptions
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
@@ -21,7 +22,6 @@ import org.dexpace.sdk.core.http.response.exception.HttpException
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpClient
 import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.core.util.Clock
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows

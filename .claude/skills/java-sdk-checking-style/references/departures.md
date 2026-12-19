@@ -31,8 +31,8 @@ during initial adoption" and saying to "Tighten incrementally".
 - **Rule.** Rules 9.9 and kotlin-jvm 2.9 allow `synchronized` around a short critical section that
   cannot suspend. Here no code holds a `synchronized` block or `@Synchronized`: a lock is a
   `ReentrantLock` taken by `withLock` (`CLAUDE.md`, "Conventions (enforced …)"), as `lock` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/BearerTokenAuthStep.kt` is.
-  #512 will forbid both.
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/legacy/steps/BearerTokenAuthStep.kt`
+  is. #512 will forbid both.
 - **Why.** On JDK 21, the target of `sdk-async-virtualthreads`, a virtual thread blocking inside a
   monitor pins its carrier thread, where one blocking under a `ReentrantLock` unmounts; #6 set the
   convention for that reason. #13 replaced the published `RequestRecorder` fixture's
@@ -68,6 +68,21 @@ during initial adoption" and saying to "Tighten incrementally".
   consumers can load the bytecode.
 - **Probe.** `./gradlew :sdk-io-okio3:test --rerun --info | grep "Starting process 'Gradle Test Executor"`
   names a JDK 8 `java`, and `grep -c matrix .github/workflows/ci.yml` prints 0.
+
+## Compile interfaces with `JvmDefaultMode.NO_COMPATIBILITY`, not rule kotlin-jvm 1.10's compatibility mode
+`jvm-default-no-compatibility`
+
+- **Rule.** Rule kotlin-jvm 1.10 recommends `all-compatibility` for published libraries so callers
+  compiled under the legacy `disable` mode can still link against `DefaultImpls` shims. Here the
+  root `KotlinCompile` block in `build.gradle.kts` sets
+  `jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)` (Kotlin 2.2+'s `-jvm-default=no-compatibility`,
+  matching the guide's `all` mode) across every module, emitting JVM 8 interface default methods
+  without `DefaultImpls` compatibility bridges.
+- **Why.** No release or tag of `java-sdk` has been published, so no downstream bytecode compiled
+  against `DefaultImpls` shims exists, and compatibility mode keeps the synthetic shims #469 and
+  #546 remove.
+- **Probe.** `grep -n 'JvmDefaultMode.NO_COMPATIBILITY' build.gradle.kts` names the root compiler
+  option, and `grep -c 'DefaultImpls' */api/*.api` prints 0 for every module.
 
 ## Review the modules detekt skips against the rules it holds elsewhere
 `detekt-skipped-modules-reviewed`

@@ -11,6 +11,7 @@ import java.time.Duration
 import java.util.Locale
 import java.util.function.Consumer
 import java.util.function.Function
+import org.dexpace.sdk.core.Builder as SdkBuilder
 
 // Top-level — deliberately NOT in the companion. The companion initializes its `global` slot by
 // constructing a Configuration (which reads these defaults); keeping the seams at file scope makes
@@ -36,7 +37,7 @@ internal val DEFAULT_PROPS_SOURCE: Function<String, String?> = Function { name -
  * Typed accessors (`getInt`, `getBoolean`, `getDuration`) return the provided default on parse failures —
  * configuration issues never throw at the lookup site.
  *
- * Constructed via [ConfigurationBuilder]; derive a reconfigured copy of an existing instance with
+ * Constructed via [Builder]; derive a reconfigured copy of an existing instance with
  * [derive] or [newBuilder].
  *
  * ## Deriving a reconfigured copy (copy-on-write)
@@ -54,7 +55,7 @@ internal val DEFAULT_PROPS_SOURCE: Function<String, String?> = Function { name -
  * lookup functions are shared by reference (they are pure read seams and are never mutated). A
  * mutator that touches no override and replaces no source produces an independent instance equal in
  * behaviour to the original. [newBuilder] exposes the same prefilled builder for callers that prefer
- * to thread it through other builder-folding code before [ConfigurationBuilder.build].
+ * to thread it through other builder-folding code before [Builder.build].
  *
  * ## Thread-safety
  * Instances are immutable once built (the override map is copied) and safe to share across threads.
@@ -70,13 +71,13 @@ public class Configuration internal constructor(
     internal val propsSource: Function<String, String?> = DEFAULT_PROPS_SOURCE,
 ) {
     /**
-     * Returns a fresh [ConfigurationBuilder] preloaded with this instance's overrides and lookup
+     * Returns a fresh [Builder] preloaded with this instance's overrides and lookup
      * sources. Mutating the returned builder never affects this [Configuration]; the override map is
      * copied up front. Use this when you want to thread the builder through other configuration code
-     * before calling [ConfigurationBuilder.build]; prefer [derive] for the common
+     * before calling [Builder.build]; prefer [derive] for the common
      * derive-in-one-call case.
      */
-    public fun newBuilder(): ConfigurationBuilder = ConfigurationBuilder(this)
+    public fun newBuilder(): Builder = Builder(this)
 
     /**
      * Derive a new immutable [Configuration] by applying [mutator] to a builder prefilled from this
@@ -88,10 +89,85 @@ public class Configuration internal constructor(
      * Kotlin's compiler-generated non-null parameter check raises `NullPointerException` when a Java
      * caller passes `null` for [mutator], so no explicit guard is needed here.
      */
-    public fun derive(mutator: Consumer<ConfigurationBuilder>): Configuration {
+    public fun derive(mutator: Consumer<Builder>): Configuration {
         val builder = newBuilder()
         mutator.accept(builder)
         return builder.build()
+    }
+
+    /**
+     * Builder for [Configuration]. Use [put] to add explicit overrides (which win over env vars and
+     * system properties), and [envSource] / [propsSource] as test seams to substitute the env /
+     * property lookups with hermetic functions.
+     *
+     * Implements the generic [SdkBuilder] contract so it can be folded by builder-style
+     * configuration code. Construct empty for a configuration built from scratch, or via
+     * [Configuration.newBuilder] / [Configuration.derive] to derive a reconfigured copy of an
+     * existing [Configuration].
+     *
+     * ## Thread-safety
+     * Builders are *not* thread-safe — construct, configure, and [build] from a single thread. The
+     * resulting [Configuration] is immutable and safe to share.
+     */
+    public class Builder : SdkBuilder<Configuration> {
+        private val overrides = mutableMapOf<String, String>()
+        private var envSource: Function<String, String?> = DEFAULT_ENV_SOURCE
+        private var propsSource: Function<String, String?> = DEFAULT_PROPS_SOURCE
+
+        /** Creates an empty builder with the default env / system-property lookup sources. */
+        public constructor()
+
+        /**
+         * Creates a builder preloaded with [source]'s overrides and lookup sources. The override
+         * map is copied, so mutating this builder never affects [source]. Used by
+         * [Configuration.newBuilder] and [Configuration.derive].
+         */
+        public constructor(source: Configuration) {
+            overrides.putAll(source.overrides)
+            envSource = source.envSource
+            propsSource = source.propsSource
+        }
+
+        /**
+         * Register an explicit override. Overrides win over every other layer. Kotlin's
+         * compiler-generated non-null parameter check raises `NullPointerException` when a Java
+         * caller passes `null` for [name] or [value], so no explicit guard is needed here.
+         */
+        public fun put(
+            name: String,
+            value: String,
+        ): Builder =
+            apply {
+                overrides[name] = value
+            }
+
+        /**
+         * Remove the explicit override for [name], if one is set. This drops only the override
+         * layer: a later [Configuration.get] for [name] falls through to the environment-variable
+         * and system-property seams (and finally the caller's default) exactly as if the override
+         * had never been registered — it does **not** force the key to resolve to `null`. Removing
+         * a key that carries no override is a no-op. As the inverse of [put], this is what lets
+         * [Configuration.derive] un-pin an override inherited from the source instance.
+         *
+         * Kotlin's compiler-generated non-null parameter check raises `NullPointerException` when
+         * a Java caller passes `null` for [name], so no explicit guard is needed here.
+         */
+        public fun remove(name: String): Builder =
+            apply {
+                overrides.remove(name)
+            }
+
+        /** Test seam: override the environment-variable source. */
+        public fun envSource(source: Function<String, String?>): Builder = apply { envSource = source }
+
+        /** Test seam: override the system-property source. */
+        public fun propsSource(source: Function<String, String?>): Builder = apply { propsSource = source }
+
+        /**
+         * Materialize the immutable [Configuration]. The current override map is defensively copied
+         * so subsequent [put] calls on this builder do not mutate the returned configuration.
+         */
+        override fun build(): Configuration = Configuration(overrides.toMap(), envSource, propsSource)
     }
 
     /**
@@ -150,12 +226,12 @@ public class Configuration internal constructor(
 
     public companion object {
         /**
-         * Returns a fresh empty [ConfigurationBuilder]. Java-friendly entry point matching the
+         * Returns a fresh empty [Configuration.Builder]. Java-friendly entry point matching the
          * `builder()` idiom every other SDK model exposes; build from scratch with this, or derive a
          * reconfigured copy of an existing instance with [newBuilder] / [derive].
          */
         @JvmStatic
-        public fun builder(): ConfigurationBuilder = ConfigurationBuilder()
+        public fun builder(): Configuration.Builder = Configuration.Builder()
 
         // Well-known keys. `const val` so callers reference them as `Configuration.MAX_RETRY_ATTEMPTS`
         // from both Kotlin and Java without going through `Companion`.
@@ -242,13 +318,17 @@ public class Configuration internal constructor(
             val numPart = raw.substring(0, raw.length - unit.length).trim()
             val n = numPart.toLongOrNull() ?: return null
             if (n < 0) return null
-            return when (unit.lowercase(Locale.US).trim()) {
-                "", "ms" -> Duration.ofMillis(n)
-                "s" -> Duration.ofSeconds(n)
-                "m" -> Duration.ofMinutes(n)
-                "h" -> Duration.ofHours(n)
-                "d" -> Duration.ofDays(n)
-                else -> null
+            return try {
+                when (unit.lowercase(Locale.US).trim()) {
+                    "", "ms" -> Duration.ofMillis(n)
+                    "s" -> Duration.ofSeconds(n)
+                    "m" -> Duration.ofMinutes(n)
+                    "h" -> Duration.ofHours(n)
+                    "d" -> Duration.ofDays(n)
+                    else -> null
+                }
+            } catch (_: ArithmeticException) {
+                null
             }
         }
     }

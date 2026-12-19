@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.transport.jdkhttp.internal
 
+import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.InputStream
 import java.net.http.HttpResponse
 import java.util.concurrent.CancellationException
@@ -64,13 +65,4 @@ internal fun bridgeAsyncResponse(
         }
     }
     return result
-}
-
-/** Best-effort close on a discard path; a failure to close has nothing actionable to surface. */
-private fun closeQuietly(response: SdkResponse) {
-    try {
-        response.close()
-    } catch (_: Exception) {
-        // Intentionally ignored: the response is already being discarded.
-    }
 }

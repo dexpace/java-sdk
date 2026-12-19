@@ -10,7 +10,7 @@ package org.dexpace.sdk.core.instrumentation
 /**
  * Factory for [Span] instances. The concrete OpenTelemetry adapter lives in a separate module
  * — `sdk-core` ships [NoopTracer] as the default and a single-method interface so an OTel-backed
- * tracer can be plugged in via [org.dexpace.sdk.core.http.pipeline.steps.HttpInstrumentationOptions].
+ * tracer can be plugged in via [org.dexpace.sdk.core.http.pipeline.legacy.steps.HttpInstrumentationOptions].
  *
  * Thread-safety: implementations must be safe to invoke from multiple threads — pipelines call
  * [startSpan] once per request and pipelines are shared across concurrent sends.

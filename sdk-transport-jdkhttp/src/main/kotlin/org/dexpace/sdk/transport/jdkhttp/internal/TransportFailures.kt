@@ -8,7 +8,7 @@
 package org.dexpace.sdk.transport.jdkhttp.internal
 
 import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.util.Futures
+import org.dexpace.sdk.core.internal.Futures
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.UncheckedIOException
