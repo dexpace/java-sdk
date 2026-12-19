@@ -82,15 +82,15 @@ changed exception type, and how Java reaches a Kotlin member.
   `addHeader` calls, while `git show b015fd3 -- sdk-core/api/sdk-core.api | grep -E '^-[^-]'`
   prints nothing.
 
-## A request sent differently for the same input is a break a server shows
+## A request changing what a caller or requirement sets is a break a server shows
 `request-change-is-a-break`
 
-- **Rule.** A request lacking or altering, for the same input, a header, cookie, credential or body
-  the caller set or a `docs/product-spec.md` requirement names is a behaviour break
-  (`references/api-lessons.md#behaviour-break-needs-bang`), though each call returns a
-  `Response`. A test shows it, sending the input through the changed path to a `mockwebserver3`
-  server, run in a worktree of `origin/main` and at the head, giving what `takeRequest()` records
-  on each.
+- **Rule.** A request lacking or altering, for the same input, its method or URL or a header,
+  cookie, credential or body the caller set or a `docs/product-spec.md` requirement names is a
+  behaviour break (`references/api-lessons.md#behaviour-break-needs-bang`), though each call
+  returns a `Response`. A test shows it, sending the input through the changed path to a
+  `mockwebserver3` server in worktrees of `origin/main` and the head, comparing what
+  `takeRequest()` records.
 - **Why.** No rule placed #574's `Proxy-Authorization` no longer sent into a tunnel, a change
   removing no test line (#596). Azure.Core 1.23.0 listed cookies no longer sent under Breaking
   Changes.
