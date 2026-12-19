@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
@@ -195,13 +196,12 @@ private fun normalizeHandlerError(error: Throwable): Throwable =
         error
     }
 
-private fun unwrapCompletionError(error: Throwable): Throwable {
-    var cur = error
-    while (cur is CompletionException || cur is ExecutionException) {
-        cur = cur.cause ?: break
+private fun unwrapCompletionError(error: Throwable): Throwable =
+    if (error is CompletionException || error is ExecutionException) {
+        Futures.unwrap(error)
+    } else {
+        error
     }
-    return cur
-}
 
 private class HandlerFuture<T>(
     private val inner: CompletableFuture<Response>,

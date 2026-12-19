@@ -13,9 +13,11 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.isEarliestDeadlineCallDeadline
+import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -109,8 +111,6 @@ internal class LeafTimerTask(
  * No other file in the SDK calls `suspendCoroutine*`.
  */
 internal object Suspensions {
-    private const val MAX_UNWRAP_DEPTH = 32
-
     /**
      * Suspends until [stage] completes, or returns immediately with zero allocation when [stage]
      * is already done (SD-25 (1)–(7)).
@@ -242,9 +242,9 @@ internal object Suspensions {
         cf: CompletableFuture<T>,
         isTransportStage: Boolean,
     ): T {
-        if (call.isAborted()) {
+        if (call.isSelfOrAncestorAborted()) {
             closeCompletedResponse(cf)
-            throw call.abortException()
+            throw call.selfOrAncestorAbortException()
         }
         val value = readDoneFutureValue(call, cf, isTransportStage)
         if (isTransportStage && value == null) {
@@ -322,8 +322,8 @@ internal object Suspensions {
             is TimeoutException -> handleBlockingDeadlineExpiry(call, e, boundWasCallDeadline)
             is InterruptedException -> {
                 Thread.currentThread().interrupt()
-                if (call.isAborted()) {
-                    call.abortException(e)
+                if (call.isSelfOrAncestorAborted()) {
+                    call.selfOrAncestorAbortException(e)
                 } else {
                     InterruptedIOException("Await interrupted").apply { initCause(e) }
                 }
@@ -353,8 +353,8 @@ internal object Suspensions {
         val unwrapped = unwrapWrapper(error)
         return when (unwrapped) {
             is CancellationException ->
-                if (call.isAborted()) {
-                    call.abortException(unwrapped)
+                if (call.isSelfOrAncestorAborted()) {
+                    call.selfOrAncestorAbortException(unwrapped)
                 } else {
                     IOException("Async stage was cancelled", unwrapped)
                 }
@@ -382,19 +382,12 @@ internal object Suspensions {
             else -> io
         }
 
-    private fun unwrapWrapper(error: Throwable): Throwable {
-        var cur = error
-        var depth = 0
-        while ((cur is CompletionException || cur is ExecutionException) && depth < MAX_UNWRAP_DEPTH) {
-            val next = cur.cause
-            if (next == null || next === cur) {
-                return cur
-            }
-            cur = next
-            depth += 1
+    private fun unwrapWrapper(error: Throwable): Throwable =
+        if (error is CompletionException || error is ExecutionException) {
+            Futures.unwrap(error)
+        } else {
+            error
         }
-        return cur
-    }
 
     internal fun isEarliestDeadlineCallDeadline(call: Call): Boolean = call.isEarliestDeadlineCallDeadline()
 

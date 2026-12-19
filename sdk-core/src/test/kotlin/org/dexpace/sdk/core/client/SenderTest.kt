@@ -327,5 +327,30 @@ class SenderTest {
         val innerEx = assertFailsWith<ExecutionException> { innerFuture.get() }
         assertIs<IOException>(innerEx.cause)
         assertEquals(innerCancel, innerEx.cause?.cause)
+
+        // 3. Cyclic CompletionException chain terminates without infinite loop (XCUT-9, ASYNC-13)
+        val c1 = object : java.util.concurrent.CompletionException() {}
+        val c2 = java.util.concurrent.CompletionException(c1)
+        c1.initCause(c2)
+        val cyclicSender =
+            object : Sender {
+                override fun send(
+                    request: Request,
+                    options: RequestOptions,
+                ): Response = okResponse(request)
+
+                override fun sendAsync(
+                    request: Request,
+                    options: RequestOptions,
+                    executor: Executor,
+                ): java.util.concurrent.CompletableFuture<Response> =
+                    java.util.concurrent.CompletableFuture<Response>().apply {
+                        completeExceptionally(c1)
+                    }
+            }
+        val cyclicFuture =
+            cyclicSender.sendAsync(sampleReq, ResponseHandler { it.status.code }, RequestOptions.EMPTY, direct)
+        val cyclicEx = assertFailsWith<ExecutionException> { cyclicFuture.get(5, TimeUnit.SECONDS) }
+        assertIs<java.util.concurrent.CompletionException>(cyclicEx.cause)
     }
 }
