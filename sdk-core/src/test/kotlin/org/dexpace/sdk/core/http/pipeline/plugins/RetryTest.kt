@@ -904,6 +904,61 @@ class RetryTest {
         assertTrue(distinct.size > 10, "expected jitter variation across 1,000 draws")
     }
 
+    @Test
+    fun `exponential backoff doubles the wait before each successive retry`() {
+        // RETRY-9: baseDelay x 2^(attempt-1), each draw within the 20 percent jitter band (RETRY-10).
+        for (mode in drivers) {
+            val scheduled = CopyOnWriteArrayList<RetryScheduled>()
+            val transport =
+                FakeHttpTransport(asyncMode = mode == DriverMode.ASYNC_SCHEDULER)
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val retry =
+                Retry.builder()
+                    .maxRetries(3)
+                    .baseDelay(Duration.ofSeconds(1))
+                    .maxDelay(Duration.ofSeconds(60))
+                    .build()
+            runCall(mode, transport, retry) { eventSink(retryScheduledSink(scheduled)) }.use {
+                assertEquals(200, it.status.code, "[$mode]")
+            }
+            assertEquals(3, scheduled.size, "[$mode]")
+            for ((index, event) in scheduled.withIndex()) {
+                val unjitteredMs = 1_000L shl index
+                val delayMs = event.delay.toMillis()
+                assertTrue(
+                    delayMs in (unjitteredMs * 9 / 10)..(unjitteredMs * 11 / 10),
+                    "[$mode] wait before attempt ${event.nextAttempt} was ${delayMs}ms, expected ~${unjitteredMs}ms",
+                )
+                assertFalse(event.isRetryAfterUsed, "[$mode]")
+            }
+        }
+    }
+
+    @Test
+    fun `a custom RetryDelay over a Retry-After hint reports that no pacing hint set the wait`() {
+        // RETRY-39: the delay function's non-null result wins over the hint; RETRY-48: the event
+        // says whether a pacing hint set the wait. A null result falls through to the hint.
+        for (mode in drivers) {
+            for (custom in listOf<Duration?>(Duration.ofMillis(750), null)) {
+                val scheduled = CopyOnWriteArrayList<RetryScheduled>()
+                val transport =
+                    FakeHttpTransport(asyncMode = mode == DriverMode.ASYNC_SCHEDULER)
+                        .enqueueSync { r, _ ->
+                            response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("Retry-After" to "5"))
+                        }
+                        .enqueueSync { r, _ -> response(r, Status.OK) }
+                val retry = Retry.builder().maxRetries(1).delay { custom }.build()
+                runCall(mode, transport, retry) { eventSink(retryScheduledSink(scheduled)) }.close()
+                val event = scheduled.single()
+                assertEquals(custom ?: Duration.ofSeconds(5), event.delay, "[$mode] custom=$custom")
+                assertEquals(custom == null, event.isRetryAfterUsed, "[$mode] custom=$custom")
+            }
+        }
+    }
+
     // ---- maxWait give-up (mutation plant!) ----
 
     @Test

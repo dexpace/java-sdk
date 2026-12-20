@@ -37,6 +37,7 @@ import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
+import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.io.OkioIoProvider
@@ -776,6 +777,68 @@ class LoggingTest {
             val req = Request.builder().get().url("https://api.example/v1/items").build()
             val thrown = assertFailsWith<IllegalStateException> { execute(driver, pipeline, req) }
             assertSame(boom, thrown)
+        }
+
+    @Test
+    fun `an attempt span throwing after the response arrives closes that response before propagating`() =
+        runBothDrivers { driver ->
+            // OBS-30: a throwing span callback propagates. The response it cut off reaches no
+            // caller, so the stage closes it rather than leak it.
+            for (failingCallback in listOf("setAttribute", "end")) {
+                val boom = IllegalStateException("span $failingCallback failed")
+                val body = CloseCountingResponseBody.ofText("unread")
+                val transport =
+                    makeTransport(driver) { req, _ ->
+                        Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).body(body).build()
+                    }
+                val logging =
+                    Logging.builder().level(HttpLogLevel.NONE).tracer(throwingSpanTracer(failingCallback, boom)).build()
+                val pipeline = HttpPipeline.builder(transport).install(logging).build()
+
+                val req = Request.builder().get().url("https://api.example/v1/items").build()
+                val thrown = assertFailsWith<IllegalStateException> { execute(driver, pipeline, req) }
+                assertSame(boom, thrown, "[$driver] span.$failingCallback")
+                assertEquals(1, body.closeCount, "[$driver] response cut off by span.$failingCallback closed once")
+            }
+        }
+
+    /** A [Tracer] whose spans throw [failure] from the response-status `setAttribute` or the no-arg `end`. */
+    private fun throwingSpanTracer(
+        failingCallback: String,
+        failure: RuntimeException,
+    ): Tracer =
+        object : Tracer {
+            override fun startSpan(
+                name: String,
+                attributes: Map<String, Any>,
+            ): Span =
+                object : Span {
+                    override val isRecording: Boolean = true
+                    override val traceId: String = "00000000000000000000000000000000"
+                    override val spanId: String = "0000000000000000"
+
+                    override fun setAttribute(
+                        key: String,
+                        value: Any,
+                    ): Span {
+                        if (failingCallback == "setAttribute" && key == "http.response.status_code") {
+                            throw failure
+                        }
+                        return this
+                    }
+
+                    override fun setError(errorType: String): Span = this
+
+                    override fun makeCurrent(): TracingScope = TracingScope {}
+
+                    override fun end() {
+                        if (failingCallback == "end") {
+                            throw failure
+                        }
+                    }
+
+                    override fun end(throwable: Throwable) {}
+                }
         }
 
     @Test
