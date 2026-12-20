@@ -257,6 +257,29 @@ class TransportFailuresTest {
     }
 
     @Test
+    fun `classifyAsync maps a CancellationException by the call's flags, keeping it as the cause`() {
+        // TRANSPORT-32: a cancelled call gives an interrupted-I/O error with the cause kept, a call
+        // past its deadline the deadline error, and any other call the cancellation unchanged.
+        val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock()).apply { cancel() }
+        val onCancelled = CancellationException("aborted")
+        val cancelMapped = TransportFailures.classifyAsync(CompletionException(onCancelled), cancelled)
+        assertIs<InterruptedIOException>(cancelMapped)
+        assertSame(onCancelled, cancelMapped.cause)
+
+        val clock = FixedClock()
+        val expired = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(1)).build(), clock)
+        clock.advance(Duration.ofSeconds(2))
+        val onExpired = CancellationException("timer fired")
+        val deadlineMapped = TransportFailures.classifyAsync(onExpired, expired)
+        assertIs<DeadlineExceededException>(deadlineMapped)
+        assertSame(onExpired, deadlineMapped.cause)
+
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val foreign = CancellationException("someone else's stage")
+        assertSame(foreign, TransportFailures.classifyAsync(foreign, live))
+    }
+
+    @Test
     fun `checkBeforeSendAsync ignores caller thread interrupt flag while enforcing call deadlines and cancellation`() {
         Thread.currentThread().interrupt()
         try {

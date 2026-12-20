@@ -21,6 +21,7 @@ import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
@@ -377,5 +378,46 @@ class SenderTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `a response arriving after the caller cancelled is closed when the send ignored the cancel`() {
+        // PIPE-43: a response that arrives after the handler future was cancelled is closed, also
+        // when the cancel did not reach the send, as when the send had already committed to it.
+        val inner =
+            object : CompletableFuture<Response>() {
+                override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+            }
+        val handled = AtomicBoolean(false)
+        val sender =
+            object : Sender {
+                override fun send(
+                    request: Request,
+                    options: RequestOptions,
+                ): Response = error("not called: sendAsync is overridden")
+
+                override fun sendAsync(
+                    request: Request,
+                    options: RequestOptions,
+                    executor: Executor,
+                ): CompletableFuture<Response> = inner
+            }
+        val future =
+            sender.sendAsync(
+                sampleReq,
+                ResponseHandler {
+                    handled.set(true)
+                    it.status.code
+                },
+                RequestOptions.EMPTY,
+                Executor { it.run() },
+            )
+
+        assertTrue(future.cancel(false))
+        val lateBody = CloseCountingResponseBody.ofText("late")
+        inner.complete(okResponse(sampleReq, lateBody))
+
+        assertFalse(handled.get(), "no handler runs for a future already cancelled")
+        assertEquals(1, lateBody.closeCount, "the late response must be closed once")
     }
 }

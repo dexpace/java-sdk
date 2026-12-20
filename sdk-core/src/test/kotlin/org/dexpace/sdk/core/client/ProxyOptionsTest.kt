@@ -448,6 +448,32 @@ class ProxyOptionsTest {
     }
 
     @Test
+    fun `fromConfiguration accepts the port bounds 0 and 65535 from sysprops and from a proxy URL`() {
+        // CFG-25: a port within 0..65535 is valid, both ends included, on each parsing path.
+        for (port in listOf(0, 65535)) {
+            val fromSysprop =
+                Configuration.Builder()
+                    .envSource { null }
+                    .propsSource { name ->
+                        when (name) {
+                            "https.proxyHost" -> "proxy"
+                            "https.proxyPort" -> port.toString()
+                            else -> null
+                        }
+                    }
+                    .build()
+            assertEquals(port, assertNotNull(ProxyOptions.fromConfiguration(fromSysprop), "sysprop $port").address.port)
+
+            val fromUrl =
+                Configuration.Builder()
+                    .envSource { name -> if (name == "HTTPS_PROXY") "http://proxy:$port" else null }
+                    .propsSource { null }
+                    .build()
+            assertEquals(port, assertNotNull(ProxyOptions.fromConfiguration(fromUrl), "URL $port").address.port)
+        }
+    }
+
+    @Test
     fun `fromConfiguration returns null when sysprop has host but no port`() {
         val cfg =
             Configuration.Builder()
