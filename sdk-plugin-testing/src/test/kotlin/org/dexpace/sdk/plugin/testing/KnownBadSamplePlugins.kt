@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
@@ -160,6 +161,53 @@ internal class KnownBadUnclosedResponsePluginContract : HttpPluginContract() {
     }
 
     override fun plugin(): HttpPlugin = instance
+}
+
+/**
+ * Known-bad sample: leaks the downstream response like #3, but only on a call whose options carry
+ * its operation name, so only a contract that sends [HttpPluginContract.options] reaches the leak.
+ */
+internal class KnownBadOptionGatedLeakPlugin : HttpPlugin {
+    override val id: String
+        get() = "org.dexpace.knownbad.option-gated-leak"
+
+    override fun install(builder: HttpPipeline.Builder) {
+        builder.intercept(Position.CALL) { request, chain ->
+            if (chain.call.options.operationName != LEAK_OPERATION) {
+                return@intercept chain.proceed(request)
+            }
+            val discarded = chain.proceed(request)
+            val replacement =
+                Response.builder()
+                    .request(discarded.request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .status(Status.OK)
+                    .body(CloseCountingResponseBody.ofText("replacement"))
+            discarded.headers.get(PluginHarness.CONTRACT_ECHO_ID_HEADER)?.let {
+                replacement.setHeader(PluginHarness.CONTRACT_ECHO_ID_HEADER.caseSensitiveName, it)
+            }
+            replacement.build()
+        }
+    }
+
+    companion object {
+        const val LEAK_OPERATION: String = "knownbad-leak"
+    }
+}
+
+@Tag("known-bad")
+internal class KnownBadOptionGatedLeakPluginContract : HttpPluginContract() {
+    private val instance = KnownBadOptionGatedLeakPlugin()
+
+    @BeforeEach
+    fun setUpIo() {
+        Io.installProvider(OkioIoProvider)
+    }
+
+    override fun plugin(): HttpPlugin = instance
+
+    override fun options(): RequestOptions =
+        RequestOptions.builder().operationName(KnownBadOptionGatedLeakPlugin.LEAK_OPERATION).build()
 }
 
 /**

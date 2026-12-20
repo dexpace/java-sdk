@@ -69,6 +69,16 @@ class HttpPluginContractSelfTest {
     }
 
     @Test
+    fun optionsReachEveryCaseSoAnOptionGatedLeakFails() {
+        // The leak happens only under the contract's options(); before the hook existed, every
+        // case sent RequestOptions.EMPTY and this sample passed them all.
+        assertFailsExactly(
+            KnownBadOptionGatedLeakPluginContract::class.java,
+            "everyResponseClosed",
+        )
+    }
+
+    @Test
     fun knownBadSecretPluginFailsOnlyNoSecretReachesUntrustedOriginCase() {
         assertFailsExactly(
             KnownBadSecretPluginContract::class.java,

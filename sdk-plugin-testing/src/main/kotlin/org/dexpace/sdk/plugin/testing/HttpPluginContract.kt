@@ -36,6 +36,13 @@ public abstract class HttpPluginContract {
     /** Returns the request sent to the scripted trust root (defaults to `GET https://trusted.example/resource`). */
     protected open fun request(): Request = ContractDefaults.defaultRequest()
 
+    /**
+     * Returns the per-call options every case sends with [request] (defaults to
+     * [RequestOptions.EMPTY]). Override it so the cases also reach behaviour a plugin keys on its
+     * own options or attributes, such as a level, a budget or a security requirement (HTTP-34).
+     */
+    protected open fun options(): RequestOptions = RequestOptions.EMPTY
+
     /** Scripts [harness] for one or more calls (defaults to a 200 OK close-counting response per request). */
     protected open fun script(harness: PluginHarness) {
         harness.transport.respond { req, _ -> ContractDefaults.okResponse(req) }
@@ -117,28 +124,28 @@ public abstract class HttpPluginContract {
     @TestFactory
     public fun concurrentCallsLeaveNoCrossCallState(): List<DynamicTest> =
         routeDynamicTests(includeBlocking = true) { _, route ->
-            ContractScenarios.runConcurrentCalls(plugin(), request(), ::script, route)
+            ContractScenarios.runConcurrentCalls(plugin(), request(), options(), ::script, route)
         }
 
     /** Verifies cancellation mid-wait, mid-hook, and mid-interceptor aborts the call and closes all responses. */
     @TestFactory
     public fun cancellationMidHookMidInterceptorMidWait(): List<DynamicTest> =
         routeDynamicTests(includeBlocking = true) { routeName, route ->
-            ContractScenarios.runCancellationAllPhases(plugin(), request(), routeName, route)
+            ContractScenarios.runCancellationAllPhases(plugin(), request(), options(), routeName, route)
         }
 
     /** Verifies calling `Chain.proceed` twice dispatches twice and closes the first response. */
     @TestFactory
     public fun reSendThroughProceedTwice(): List<DynamicTest> =
         routeDynamicTests(includeBlocking = true) { _, route ->
-            ContractScenarios.runProceedTwice(plugin(), request(), ::script, route)
+            ContractScenarios.runProceedTwice(plugin(), request(), options(), ::script, route)
         }
 
     /** Verifies registered `ContextPropagator` state is visible in every handler on executor routes. */
     @TestFactory
     public fun contextVisibleInEveryHandlerOnAnExecutorThread(): List<DynamicTest> =
         routeDynamicTests(includeBlocking = false) { routeName, route ->
-            ContractScenarios.runContextPropagation(plugin(), request(), ::script, routeName, route)
+            ContractScenarios.runContextPropagation(plugin(), request(), options(), ::script, routeName, route)
         }
 
     /** Verifies building and running the plugin on the blocking path leaves no extra live thread behind. */
@@ -175,7 +182,7 @@ public abstract class HttpPluginContract {
     @TestFactory
     public fun everyResponseClosed(): List<DynamicTest> =
         routeDynamicTests(includeBlocking = true) { _, route ->
-            ContractScenarios.runEveryResponseClosed(plugin(), request(), ::script, route)
+            ContractScenarios.runEveryResponseClosed(plugin(), request(), options(), ::script, route)
         }
 
     /** Verifies neither built-in nor plugin-declared secrets reach an untrusted origin or `toString()`. */
@@ -185,6 +192,7 @@ public abstract class HttpPluginContract {
             ContractScenarios.runNoSecretReachesUntrustedOrigin(
                 plugin = plugin(),
                 baseRequest = request(),
+                options = options(),
                 secretHeaders = secretHeaders(),
                 secretQueryParams = secretQueryParameters(),
                 plantedSecrets = plantedSecretValues(),
@@ -208,7 +216,7 @@ public abstract class HttpPluginContract {
                 val route = BuiltInRoutes.executorRoute(executor)
                 val futures =
                     List(ContractDefaults.VIRTUAL_THREAD_CALLS) {
-                        route.start(pipeline, request(), RequestOptions.EMPTY)
+                        route.start(pipeline, request(), options())
                     }
                 for (future in futures) {
                     ContractHelpers.awaitResponse(future, harness).close()
