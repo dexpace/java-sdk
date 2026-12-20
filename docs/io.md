@@ -159,9 +159,10 @@ the original even on exception, all over the same `internal` swap seam.
 
 ## Replayability
 
-`RequestBody` exposes `isReplayable()` and `toReplayable(provider)`. The pipeline's retry
-machinery — and any caller that may need to resend a body — calls `toReplayable()` to get
-a body whose `writeTo` can be invoked any number of times producing identical bytes.
+`RequestBody` exposes `isReplayable()` and `toReplayable(provider)`. The pipeline's retry,
+redirect, and auth-replay slots check `isReplayable()` and never buffer a single-use body
+automatically; callers that may need to resend a single-use body call `toReplayable()` before
+sending to get a body whose `writeTo` can be invoked any number of times producing identical bytes.
 
 Built-in bodies and their replayability:
 

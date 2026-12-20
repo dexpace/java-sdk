@@ -124,8 +124,10 @@ abstract class RequestBody {
 
 The body produces bytes on demand: the transport drives the write by calling `writeTo(sink)`.
 `isReplayable()` reports whether the body can be written more than once and produce the same
-bytes — retry logic queries it before deciding whether to buffer. `toReplayable()` returns a
-replayable equivalent, draining a single-use body into an in-memory `Buffer` when needed.
+bytes — retry, redirect, and auth-replay logic query it before deciding whether a request is safe
+to re-send (the runtime never buffers a single-use body automatically; call `toReplayable()` up
+front if retries are needed). `toReplayable()` returns a replayable equivalent, draining a
+single-use body into an in-memory `Buffer` when needed.
 
 **Factory methods:**
 

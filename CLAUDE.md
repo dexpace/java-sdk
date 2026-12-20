@@ -133,7 +133,7 @@ Layered, from the bottom up:
 2. **HTTP models** — immutable `Request`/`Response`/`Headers`/`MediaType` etc., private constructor +
    `Builder` + `newBuilder()`. `RequestBody.isReplayable()`/`toReplayable()`; `FileRequestBody` lets
    transports dispatch `FileChannel.transferTo`.
-3. **Logging bodies** — `LoggableRequestBody` (TeeSink mirror on write) and internal `ObservedResponseBody`
+3. **Logging bodies** — internal `LoggableRequestBody` (TeeSink mirror on write) and `ObservedResponseBody`
    (record-as-read observer with no read-ahead, preview snapshot, and race-safe consumed-once/close-once
    guards).
 4. **`Call` & `client/`** — one `Call` object per execution holds the call's state (id, merged

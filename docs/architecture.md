@@ -153,7 +153,7 @@ provider via `ServiceLoader`. Zero or multiple providers with no explicit instal
 | `Buffer` | public | In-memory queue (`Source` + `Sink` + `snapshot()` for body previews) |
 | `IoProvider` | public | Single factory the adapter implements |
 | `Io` | public | `provider` getter + `installProvider(...)` |
-| `Sources` | public | Helpers for adapting/constructing sources |
+| `Sources` | internal | `Source.readNonZero` zero-byte-read guard (`IO-1`, `BODY-25`) |
 | `TeeSink` | internal | `BufferedSink` that mirrors writes into a `Buffer` for logging |
 
 See [I/O Module](io.md) for full design documentation.
@@ -164,7 +164,7 @@ The core HTTP models live under `org.dexpace.sdk.core.http.*`:
 
 - **`http.request`**: `Request`, `Request.Builder`, `RequestOptions`, `AttributeKey`,
   `RequestBody` (`isReplayable()` / `toReplayable()`), `FileRequestBody` (replayable file-backed
-  body for zero-copy dispatch), `MultipartBody`, `LoggableRequestBody`, `Method`.
+  body for zero-copy dispatch), `MultipartBody`, `LoggableRequestBody` (internal), `Method`.
 - **`http.response`**: `Response`, `Response.Builder` (`Closeable`), `ResponseBody`,
   `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `Status` (total `fromCode(code)` never
   throws), and `ResponseExtensions`.
@@ -183,7 +183,7 @@ Request and response body logging have different designs:
 
 | Type | Package | Visibility | Role |
 |---|---|---|---|
-| `LoggableRequestBody` | `http.request` | public | Wraps a `RequestBody` and mirrors bytes through a `TeeSink` into a `Buffer` during write (replayable bodies are left unwrapped for transport fast paths) |
+| `LoggableRequestBody` | `http.request` | internal | Wraps a `RequestBody` and mirrors bytes through a `TeeSink` into a `Buffer` during write (replayable bodies are left unwrapped for transport fast paths) |
 | `ObservedResponseBody` | `http.pipeline.plugins` | internal | Observes response-body bytes as the caller reads them without reading ahead (`BODY-38`), emitting a bounded preview copy once at EOF, read error, or `close()` |
 
 Optional read-ahead preview capture is opt-in via `Logging.Builder.readAheadPreview(true)`.
@@ -194,8 +194,9 @@ documentation.
 
 **Package**: `org.dexpace.sdk.core.auth`
 
-Authenticators apply credentials to outgoing requests and answer `401`/`407` challenges parsed
-per RFC 7235:
+`Authenticator`s apply credentials to outgoing requests and answer `401` origin challenges;
+`ChallengeHandler`s parse and answer RFC 7235 `401`/`407` challenges (including proxy `407`
+authentication via `ProxyOptions`):
 
 | Type | Role |
 |---|---|
@@ -345,7 +346,7 @@ disables `FAIL_ON_UNKNOWN_PROPERTIES`, and disables `WRITE_DATES_AS_TIMESTAMPS`.
 | `CapturedContext` | Container for captured propagators and active call span |
 | `MdcPropagator` (internal) | Built-in SLF4J MDC propagator |
 | `ClientLogger` / `LoggingEvent` / `LogLevel` | Structured logging façade over SLF4J |
-| `UrlRedactor` / `HeaderValueRedactor` / `DroppedHeaderLogging` / `MdcSnapshot` | Log-safe redaction and MDC capture |
+| `UrlRedactor` / `HeaderValueRedactor` (internal) / `DroppedHeaderLogging` / `MdcSnapshot` (internal) | Log-safe redaction and MDC capture |
 | `LeakDetector` (internal) | Opt-in, log-only phantom-reference leak detector |
 
 There is **no core metrics SPI** in `sdk-core`: metrics are implemented by subscribing to
@@ -647,13 +648,13 @@ keys on `Configuration`:
 | `http.pipeline` | `HttpPipeline`, `HttpPlugin`, `Position`, `Order`, `RequestHook`, `ResponseHook`, `FailureHook`, `Interceptor`, `Chain`, `OrderResolver`, `PipelineCompiler`, `CallPlan`, `Engine`, `SyncDriver`, `AsyncDriver`, `Suspensions`, `Origin`, `SecretCheck`, `SidePipeline`, `SlotStage`, `EventLoopCheck`, `CallEventLifecycle`, `FetchBoundSender`, `SemVer` |
 | `http.pipeline.events` | `CoreEvents`, `CoreEventPayloads`, `EventDefinition`, `EventSink`, `EventRedactor` |
 | `http.pipeline.plugins` | `Redirect`, `Retry`, `ServerOverrideRetryPredicate`, `Auth`, `Logging`, `HttpLogLevel`, `Monitor`, `EventHandler`, `Subscription`, `ThrowOnHttpError`, `Idempotency`, `IdempotencyKeyGenerator`, `UserAgent`, `SetDate`, `ObservedResponseBody` (internal), `RequestBodyPreview` (internal), `BodyPreviewFormat` (internal), `RetryAfter` (internal), `RetryBackoff` (internal) |
-| `http.request` | `Request`, `RequestOptions`, `AttributeKey`, `RequestBody`, `FileRequestBody`, `MultipartBody`, `LoggableRequestBody`, `Method` |
+| `http.request` | `Request`, `RequestOptions`, `AttributeKey`, `RequestBody`, `FileRequestBody`, `MultipartBody`, `LoggableRequestBody` (internal), `Method` |
 | `http.response` | `Response`, `ResponseBody`, `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `Status`, `ResponseExtensions` |
 | `http.response.exception` | `HttpException`, `HttpExceptionFactory`, `HttpExceptions`, `DeadlineExceededException`, `NetworkException`, `Retryable` |
 | `http.sse` | `ServerSentEvent`, `ServerSentEventParser`, `ServerSentEventReader`, `ServerSentEventListener`, `SseEventMapper`, `SseStream`, `TypedSseStream`, `ServerSentEventExtensions` |
-| `instrumentation` | `Tracer`, `NoopTracer`, `Span`, `NoopSpan`, `TracingScope`, `ContextPropagator`, `Restorer`, `ContextScope`, `CapturedContext`, `MdcPropagator` (internal), `ClientLogger`, `LoggingEvent`, `LogLevel`, `UrlRedactor`, `HeaderValueRedactor`, `DroppedHeaderLogging`, `MdcSnapshot`, `SpanLoggingExtensions`, `LeakDetector` (internal) |
+| `instrumentation` | `Tracer`, `NoopTracer`, `Span`, `NoopSpan`, `TracingScope`, `ContextPropagator`, `Restorer`, `ContextScope`, `CapturedContext`, `MdcPropagator` (internal), `ClientLogger`, `LoggingEvent`, `LogLevel`, `UrlRedactor`, `HeaderValueRedactor` (internal), `DroppedHeaderLogging`, `MdcSnapshot` (internal), `SpanLoggingExtensions`, `LeakDetector` (internal) |
 | `internal` | `BuilderChecks`, `Closeables`, `DateTimeRfc1123`, `Futures`, `OutboundHeaderPolicy`, `ResponseAssembly`, `RetryUtils`, `SdkInfo`, `UrlParts`, `UrlResolver`, `Uuids`, `ValueEquality` |
-| `io` | `Source`, `Sink`, `BufferedSource`, `BufferedSink`, `Buffer`, `IoProvider`, `Io`, `Sources`, `TeeSink` (internal) |
+| `io` | `Source`, `Sink`, `BufferedSource`, `BufferedSink`, `Buffer`, `IoProvider`, `Io`, `Sources` (internal), `TeeSink` (internal) |
 | `operation` | `OperationParams`, `OperationRequestAssembler` |
 | `pagination` | `Page`, `PageInfo`, `CloseablePages`, `Paginator`, `AsyncPaginator`, `PaginationStrategy`, `CursorPaginationStrategy`, `CursorResult`, `PageNumberPaginationStrategy`, `LinkHeaderPaginationStrategy`, `ItemsExtractor`, `PagingOptions`, `RequestRebuilder`, `PagedIterable`, `PageWalker` (internal), `PaginationInternal` (internal) |
 | `serde` | `Serde`, `Serializer`, `Deserializer`, `SerdeException`, `TypeRef`, `Tristate`, `OpenEnum`, `JsonField`, `RawJson` |

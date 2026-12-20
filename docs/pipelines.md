@@ -71,8 +71,8 @@ CALL position (interceptors wrapping onRequest / onResponse / onFailure hooks)
 - The `RETRY` slot retries eligible failed attempts within the active redirect hop.
 - `Position.ATTEMPT` runs once per transport attempt, inside Redirect and Retry and outside Auth
   and Logging. `SetDate` attaches here so every attempt gets a fresh RFC 1123 `Date` header.
-- The `AUTH` slot attaches credentials, handles `401`/`407` challenges, and replays the attempt
-  when a challenge handler produces credentials.
+- The `AUTH` slot attaches credentials, handles `401` challenges, and replays the attempt
+  when an authenticator's `onChallenge` produces credentials.
 - `SecretCheckStage` runs inline on every attempt (including auth challenge replays) after Auth
   and before Logging and the transport.
 - The `LOGGING` slot emits structured `http.request` / `http.response` log events, wraps
@@ -297,9 +297,9 @@ All built-in plugins live in `org.dexpace.sdk.core.http.pipeline.plugins`:
 |---|---|---|---|
 | `Redirect` | `"dexpace.redirect"` | **Yes** | `REDIRECT` slot. Follows `3xx` responses (`maxHops = 3`, `allowedMethods = {GET, HEAD}`, `follow303 = false`, `allowSchemeDowngrade = false`, optional `RedirectPredicate`). |
 | `Retry` | `"dexpace.retry"` | **Yes** | `RETRY` slot. Iterative retry loop with backoff, server pacing headers, idempotency check, and optional attempt header. |
-| `Auth` | `"dexpace.auth"` | No | `AUTH` slot. Applies configured `Authenticator`s according to `SecurityRequirement` and answers `401`/`407` challenges. |
+| `Auth` | `"dexpace.auth"` | No | `AUTH` slot. Applies configured `Authenticator`s according to `SecurityRequirement` and answers `401` challenges. |
 | `Logging` | `"dexpace.logging"` | No | `LOGGING` slot. Emits structured `http.request`/`http.response` logs with redaction, observes response bodies via `ObservedResponseBody`, and starts call/attempt spans when `tracer(...)` is set on `Logging.Builder`. |
-| `Monitor` | `"dexpace.monitor"` | No | Registers an `EventSink`; `subscribe(definition, handler)` returns a `Closeable` `Subscription` for runtime event observation (synchronous delivery on the raising thread, with a sync re-entrancy guard). |
+| `Monitor` | `"dexpace.monitor"` | No | Registers an `EventSink`; `subscribe(definition, handler)` returns an `AutoCloseable` `Subscription` for runtime event observation (synchronous delivery on the raising thread, with a sync re-entrancy guard). |
 | `ThrowOnHttpError` | `"dexpace.throw-on-http-error"` | No | `Position.CALL` `onResponse`. Calls `response.throwOnError()` on final `4xx`/`5xx` responses (buffers up to 1 MiB, closes original body, throws typed `HttpException`). |
 | `Idempotency` | `"dexpace.idempotency"` | No | `Position.CALL` `onRequest`. Stamps `Idempotency-Key` (default UUID) once per call on `POST`, `PUT`, `PATCH` (respecting existing headers by default). |
 | `UserAgent` | `"dexpace.user-agent"` | No | `Position.CALL` `onRequest`. Appends (or replaces) `User-Agent` tokens (default `dexpace-sdk/<sdkver> jvm/<javaver>`). |

@@ -167,7 +167,7 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
   name, such as `parse-1jReFK8`, which Java can neither call nor implement. Use a plain final class
   with value semantics. Until #507 fails the build on one, the Probe's grep holds it.
 - **Why.** #208 demoted `ETag` and `HttpRange` from value classes for this, listing their changed
-  member names under Breaking; #264 records the old instrumentation context's members still mangled.
+  member names under Breaking; #264 recorded the old instrumentation context's members mangled.
 - **Probe.** `grep -nE ' fun [^ (]+-[A-Za-z0-9_-]{7} \(' */api/*.api` lists each mangled member:
   at `941cb74`, those of the old instrumentation context, its no-op implementation, and its span-id,
   trace-flags, trace-id and trace-state value classes. Run on

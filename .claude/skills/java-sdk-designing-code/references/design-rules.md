@@ -210,9 +210,9 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   the implementation. Kotlin inserts no null check on such a return, so the
   `NullPointerException` or `NoWhenBranchMatchedException` is thrown outside that scope and the
   resource stays open.
-- **Why.** A Java `SseEventMapper` returning `null` fails with `NoWhenBranchMatchedException` and
-  leaves the stream open (#309); a Java `PaginationStrategy` returning `null` throws
-  `NullPointerException` and leaks the page response (#477).
+- **Why.** A Java `SseEventMapper` returning `null` failed with `NoWhenBranchMatchedException` and
+  left the stream open (#309); a Java `PaginationStrategy` returning `null` threw
+  `NullPointerException` and leaked the page response (#477).
 - **Probe.** At `941cb74`, an `SseEventMapper` built by `java.lang.reflect.Proxy` to return `null`,
   over `SseStream.from(source, Closeable { closes.incrementAndGet() })`:
   `TypedSseStream(stream, mapper).iterator().hasNext()` fails with `NoWhenBranchMatchedException`
@@ -264,9 +264,9 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   watches, or one whose completion settles that future. A `thenApply`, `thenCompose` or `handle`
   derivative cancels only itself and leaves the worker, walk, attempt or timer running
   (`docs/product-spec.md` CALL-9, PIPE-57).
-- **Why.** `AsyncPaginator.collectAllAsync()` returns `startWalk(...).thenApply { items }`, so
-  cancelling it reaches neither the in-flight page nor the walk, while `forEachAsync`, returning the
-  walk's own future, aborts both (#237).
+- **Why.** `AsyncPaginator.collectAllAsync()` returned `startWalk(...).thenApply { items }`, so
+  cancelling it reached neither the in-flight page nor the walk, while `forEachAsync`, returning the
+  walk's own future, aborted both (#237).
 - **Probe.** In `sdk-core` at `941cb74`, `cancel(true)` on the old interruptible-future helper
   interrupted the task; returning `result.thenApply { it }` from it left the returned future
   cancelled while the task kept waiting.
@@ -279,8 +279,8 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   each insert, as `nonceCounters` in
   `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/DigestChallengeHandler.kt` does
   (`docs/product-spec.md` XCUT-14).
-- **Why.** `HttpHeaderName.fromString` interns every response header name the logging steps see,
-  without bound (#302); the Digest nonce map stayed over its cap after concurrent bursts until #8.
+- **Why.** `HttpHeaderName.fromString` interned every response header name seen by the old logging
+  steps without bound (#302); the Digest nonce map stayed over its cap after concurrent bursts until #8.
 - **Probe.** `git grep -n -E 'ConcurrentHashMap|newKeySet\(' -- 'sdk-*/src/main/*.kt'` lists the
   candidates; read each insert site for a cap. At `941cb74`, 10,000 calls of
   `HttpHeaderName.fromString("x-amz-meta-probe-$it")` grow its private `INTERN` map, read by
@@ -306,9 +306,9 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 `credentials-stay-with-the-seed-origin`
 
 - **Rule.** A request re-aimed by a response (redirect `Location`, `Link` `rel="next"`, 401 replay)
-  off the seed origin or onto `http` carries no credential: none copied from the sent or template
-  request, none re-added by a hook or challenge hook (`docs/product-spec.md` AUTH-29). REDIR-7/9
-  strip a fixed list (#228); PAGE-23 keeps template headers (#268). #514 will test it.
+  off the trusted origins or onto `http` carries no credential: none copied from the sent or
+  template request, none re-added by a hook or challenge hook (`docs/product-spec.md` TRUST-3,
+  TRUST-9, REDIR-7, REDIR-9, PAGE-23, PAGE-37, AUTH-29).
 - **Why.** A redirect forwarded a custom-header key to a foreign host (#228); a challenge hook
   replayed it over `http` (#244); a cross-origin `Link` carried `Authorization` (#268).
 - **Probe.** Through `Redirect` and `Auth` with
@@ -337,13 +337,13 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   out and classified. It returns its input verbatim only where the parse proved every
   secret-bearing part absent, never on a fast path keyed to a parser field that can read null while
   the text still holds the part, nor on a parse failure; a part its split leaves joined (a second
-  `@`, a `;` pair, a fragment's `key=value` token, an unknown scheme) is masked. #515 will generate the spellings.
+  `@`, a `;` pair, a fragment's `key=value` token, an unknown scheme) is masked.
 - **Why.** A second `@` made `URL.userInfo` null, so the fast path logged the password (#230);
   `;sig=` rode an allow-listed value (#313); fragment `key=value` tokens were logged verbatim until
   `6458a94`.
 - **Probe.** `grep -n -E '^\s+raw$|value else' sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/UrlRedactor.kt`
-  prints the verbatim returns; `UrlRedactor.redact(URL("https://bob@corp.com:TOKEN@api.example.com/v1"))`
-  returns the input with `TOKEN`.
+  prints verbatim returns; at `941cb74`, `UrlRedactor.redact(URL("https://bob@corp.com:TOKEN@api.example.com/v1"))`
+  returned the input with `TOKEN`.
 
 ## Add a declaration or branch only with the production code that uses it
 `no-declaration-without-a-production-caller`
@@ -355,8 +355,8 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   what nothing calls. An issue or
   `docs/product-spec.md` requirement asking for one excepts it, unless an issue records the
   requirement only described code (#419).
-- **Why.** `getAnnotation` and `hasAnnotation`, called only by tests, make `sdk-core` ship
-  `kotlin-reflect` (#418); KDoc says the pipeline calls `newTracer`, which nothing does (#365);
-  no `JdkHttpTransport` passes an `ownedExecutor`, so its `close()` branch never runs (#393).
+- **Why.** `getAnnotation` and `hasAnnotation`, called only by tests, made `sdk-core` ship
+  `kotlin-reflect` (#418); KDoc said the pipeline called `newTracer`, which nothing did (#365);
+  no `JdkHttpTransport` passed an `ownedExecutor`, so its `close()` branch never ran (#393).
 - **Probe.** `git grep -n -w -E 'getAnnotation|hasAnnotation' 941cb74 -- 'sdk-*/src/main/*.kt'`
   prints only its deleted file; for an added name, it prints more than the declaration.

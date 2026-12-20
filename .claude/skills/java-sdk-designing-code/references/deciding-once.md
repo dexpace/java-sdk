@@ -82,11 +82,11 @@ design rules.
   stops at its module, moves to or is widened in `sdk-core` with `apiDump`, never copied (#455
   proposes the shape).
 - **Why.** The dropped-header warning dedup, its cap and its test were copied into both transports
-  (#390); private `closeQuietly` copies sit beside the one in
+  (#390); private `closeQuietly` copies sat beside the one in
   `sdk-core/src/main/kotlin/org/dexpace/sdk/core/internal/Closeables.kt` (#396); both transports
-  declare the same private non-proxy-host selector (#392).
+  declared the same private non-proxy-host selector (#392).
 - **Probe.** `git grep -nE 'fun (<T> )?(closeQuietly|failed|failedFuture)\b' -- '*/src/main/*.kt'`
-  lists each copy beside the shared `closeQuietly` and `Futures.failed`.
+  catches any new duplicate beside the shared `closeQuietly` and `Futures.failed`.
 
 ## Hold each redirect safety property on the path every request takes
 `redirect-safety-at-the-choke-point`

@@ -68,9 +68,9 @@ case's result on both trees.
 - **Rule.** A span or instrument named after an OpenTelemetry semantic convention
   (`http.client.request.duration`, an HTTP client span) takes that convention's unit and required
   attributes and sets error status as it says, read against the convention text
-  (`docs/product-spec.md` OBS-32 for the metric, as #338 records; no requirement holds spans to it).
-- **Why.** The duration histogram records `ms` where the convention says seconds (#263); spans
-  never record `http.response.status_code` or mark a 4xx or 5xx as an error (#262).
+  (`docs/product-spec.md` OBS-32 for the metric, as #338 records; OBS-44 for HTTP client spans).
+- **Why.** The old duration histogram recorded `ms` where the convention says seconds (#263); old
+  spans never recorded `http.response.status_code` or marked a 4xx or 5xx as an error (#262).
 - **Probe.** At `941cb74`, `git grep -n -A2 'http.client.request.duration' -- 'sdk-core/src/main/*.kt'`
   prints `unit = "ms"` in both instrumentation steps, and
   `git grep -n -e 'setError(' -e 'setAttribute(' -- '*/src/main/*.kt' | grep -v 'fun set'`

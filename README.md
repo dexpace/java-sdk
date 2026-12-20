@@ -57,7 +57,7 @@ pipeline.send(Request.get("https://api.example.com/v1/resource")).use { response
 **Asynchronous call** on the same pipeline (configure an executor once on the builder, or pass one per call):
 
 ```kotlin
-pipeline.sendAsync(Request.get("https://api.example.com/v1/resource"), executor)
+pipeline.sendAsync(Request.get("https://api.example.com/v1/resource"), RequestOptions.EMPTY, executor)
     .whenComplete { response, error ->
         if (error != null) { /* handle */ }
         else response.use { println(it.body?.string()) }
@@ -234,7 +234,7 @@ val sseTransport = JdkHttpTransport.builder()
 
 Implements both `execute(request, call)` and non-blocking `executeAsync(request, call)`. `call.onAbort` cancels the underlying exchange natively. `readTimeout` enforces a per-chunk idle gap between response-body bytes (default 10 s; `Duration.ZERO` disables the watchdog timer thread). Java 11 bytecode, so consumers must be on JDK 11 or newer.
 
-Request bodies over 64 KiB, or of unknown length, are streamed rather than buffered, and are sent with `Content-Length` when their length is known. The JDK client can resend a request by itself, re-reading its body — for example, when a BYO client enables redirects or an authenticator, or after an HTTP/2 `GOAWAY` for an unprocessed stream on newer JDKs. A one-shot (non-replayable) body of that size cannot be resent, so supply a replayable body whenever such a resend may happen.
+Request bodies over 64 KiB, or of unknown length, are streamed rather than buffered, and are sent with `Content-Length` when their length is known. The JDK client can resend a request by itself, re-reading its body — for example, when a BYO client supplies an authenticator, or after an HTTP/2 `GOAWAY` for an unprocessed stream on newer JDKs. A one-shot (non-replayable) body of that size cannot be resent, so supply a replayable body whenever such a resend may happen.
 
 ### Building a pipeline (sync and async)
 
@@ -286,7 +286,7 @@ pipeline.send(request).use { response ->
 }
 
 // Asynchronous send on the same pipeline
-pipeline.sendAsync(request, executor).whenComplete { response, error ->
+pipeline.sendAsync(request, RequestOptions.EMPTY, executor).whenComplete { response, error ->
     if (error != null) { /* handle */ }
     else response.use { /* process */ }
 }
@@ -338,7 +338,7 @@ reader.toFlux()
 ```kotlin
 import org.dexpace.sdk.async.netty.sendNetty
 
-val nettyFuture = pipeline.sendNetty(request, eventLoop)
+val nettyFuture = pipeline.sendNetty(request, eventLoop, RequestOptions.EMPTY, executor)
 nettyFuture.addListener { /* fires on the event-loop thread */ }
 ```
 
@@ -632,7 +632,7 @@ All of these break the build:
 | Reactor Core | 3.8.5 | `sdk-async-reactor` |
 | Netty Common | 4.2.13.Final | `sdk-async-netty` |
 | OkHttp | 5.0.0 | `sdk-transport-okhttp` |
-| mockwebserver3 | 5.0.0 | `sdk-transport-okhttp`, `sdk-transport-jdkhttp`, `sdk-example`, `sdk-instrumentation-otel` (test-only / sample) |
+| mockwebserver3 | 5.0.0 | Test, conformance, and sample modules (`sdk-core`, transports, `sdk-plugin-testing`, `sdk-example`, `sdk-shrink-test`, `sdk-instrumentation-otel`) |
 | Jackson | 2.18.2 | `sdk-serde-jackson` |
 | OpenTelemetry API | 1.69.0 | `sdk-instrumentation-otel` |
 | Kover | 0.9.8 | Coverage (root project) |

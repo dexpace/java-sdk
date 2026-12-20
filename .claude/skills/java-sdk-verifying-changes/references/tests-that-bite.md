@@ -12,8 +12,8 @@ must hold so that the plant has something to redden.
   that nothing threw stays green with the close deleted. Delete the close and require the test to
   redden.
 - **Why.** Deleting the sync paginator's parse-failure close would have left the build green until
-  #207 added the test (#206); the race that leaks the `Response` runs in `NettyTest`'s
-  `completing source future after promise is already cancelled does not throw`, which checks no
+  #207 added the test (#206); the race that leaked the `Response` ran in `NettyTest`'s
+  `completing source future after promise is already cancelled does not throw`, which checked no
   close (#270).
 - **Probe.** Replace `response.close()` in `parseOrClose`
   (`sdk-core/src/main/kotlin/org/dexpace/sdk/core/pagination/PaginationInternal.kt`) with
