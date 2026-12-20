@@ -716,6 +716,24 @@ class DigestChallengeHandlerTest {
     }
 
     @Test
+    fun `quoted fields escape a backslash and a quote as quoted-pairs`() {
+        // AUTH-22: quoted fields are escaped, so a server value carrying `\` or `"` reaches the
+        // server unchanged once it unquotes the field (RFC 9110 section 5.6.4).
+        val handler = DigestChallengeHandler("u", "p")
+        val challenge =
+            AuthenticateChallenge(
+                "Digest",
+                mapOf("realm" to "a\\b\"c", "nonce" to "n", "qop" to "auth", "opaque" to "o\\"),
+            )
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
+        assertTrue(value.contains("realm=\"a\\\\b\\\"c\""), value)
+        assertTrue(value.contains("opaque=\"o\\\\\""), value)
+        val parsed = parseDigestHeader(value)
+        assertEquals("a\\b\"c", parsed["realm"])
+        assertEquals("o\\", parsed["opaque"])
+    }
+
+    @Test
     fun `opaque is omitted from the header when absent in the challenge`() {
         val handler = DigestChallengeHandler("u", "p")
         val challenge =

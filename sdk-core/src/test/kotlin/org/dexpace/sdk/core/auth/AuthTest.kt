@@ -1579,6 +1579,103 @@ class AuthTest {
     }
 
     @Test
+    fun `a failed refresh ahead of expiry pauses a refresh that passed the pause check before it failed`() {
+        // AUTH-44: after an ahead-of-expiry refresh fails, no other one starts for refreshAhead / 10.
+        // With no executor each stage refreshes when it runs, so two callers inside refreshAhead
+        // can both find no pause and no refresh in flight; the second must still see the pause.
+        val clock = FixedClock(Instant.EPOCH)
+        val fetches = AtomicInteger(0)
+        val cred =
+            TokenCredential { _, _ ->
+                when (fetches.incrementAndGet()) {
+                    1 -> BearerToken("valid-tok", clock.now().plusSeconds(60))
+                    2 -> throw IOException("endpoint unavailable")
+                    else -> BearerToken("fresh-tok", clock.now().plusSeconds(60))
+                }
+            }
+        val bearer = HttpBearerAuthenticator("oauth", cred, Duration.ofSeconds(30))
+
+        fun newCall(): Call = Call(id = 1L, options = RequestOptions.EMPTY, clock = clock)
+
+        assertEquals("Bearer valid-tok", stampedAuthorization(bearer, newCall()))
+        clock.advance(Duration.ofSeconds(45))
+        val first = bearer.authenticateAsync(getRequest(), newCall(), emptyList()).toCompletableFuture()
+        val second = bearer.authenticateAsync(getRequest(), newCall(), emptyList()).toCompletableFuture()
+        assertEquals("Bearer valid-tok", first.join().headers.get(HttpHeaderName.AUTHORIZATION))
+        assertEquals(2, fetches.get())
+        assertEquals("Bearer valid-tok", second.join().headers.get(HttpHeaderName.AUTHORIZATION))
+        assertEquals(2, fetches.get(), "a refresh must not start inside the pause")
+
+        // A blocking caller inside the pause does not refresh either; one after it does.
+        clock.advance(Duration.ofMillis(2_999))
+        assertEquals("Bearer valid-tok", stampedAuthorization(bearer, newCall()))
+        assertEquals(2, fetches.get())
+        clock.advance(Duration.ofMillis(1))
+        assertEquals("Bearer fresh-tok", stampedAuthorization(bearer, newCall()))
+        assertEquals(3, fetches.get())
+    }
+
+    @Test
+    fun `an ahead refresh failing after its own call was cancelled ends that call and pauses no later refresh`() {
+        // A failure on a cancelled call is the call's: it ends that call with the cancellation
+        // rather than fall back to the still-valid token. AUTH-44's pause answers a failing token
+        // endpoint, and this failure says nothing about the endpoint, so the next caller inside
+        // refreshAhead refreshes at once.
+        val clock = FixedClock(Instant.EPOCH)
+        val fetches = AtomicInteger(0)
+        val runningCall = AtomicReference<Call>()
+        val cred =
+            TokenCredential { _, _ ->
+                when (fetches.incrementAndGet()) {
+                    1 -> BearerToken("valid-tok", clock.now().plusSeconds(60))
+                    2 -> {
+                        runningCall.get().cancel()
+                        throw IOException("connection closed")
+                    }
+                    else -> BearerToken("fresh-tok", clock.now().plusSeconds(60))
+                }
+            }
+        val bearer = HttpBearerAuthenticator("oauth", cred, Duration.ofSeconds(30))
+
+        fun newCall(): Call = Call(id = 1L, options = RequestOptions.EMPTY, clock = clock).also { runningCall.set(it) }
+
+        assertEquals("Bearer valid-tok", stampedAuthorization(bearer, newCall()))
+        clock.advance(Duration.ofSeconds(45))
+        assertFailsWith<InterruptedIOException> { bearer.authenticate(getRequest(), newCall(), emptyList()) }
+        assertEquals(2, fetches.get())
+
+        assertEquals("Bearer fresh-tok", stampedAuthorization(bearer, newCall()))
+        assertEquals(3, fetches.get())
+    }
+
+    @Test
+    fun `an InterruptedIOException from the token endpoint on Call NONE falls back to the still-valid token`() {
+        // AUTH-44: a failed ahead-of-expiry refresh leaves the caller its still-valid token. On
+        // Call.NONE an InterruptedIOException with the thread not interrupted is the endpoint's
+        // (such as an HTTP client's timeout), not the caller's, so it does not end the call.
+        val fetches = AtomicInteger(0)
+        val cred =
+            TokenCredential { _, _ ->
+                if (fetches.incrementAndGet() == 1) {
+                    BearerToken("valid-tok", Instant.now().plusSeconds(600))
+                } else {
+                    throw InterruptedIOException("timeout")
+                }
+            }
+        val bearer = HttpBearerAuthenticator("oauth", cred, Duration.ofSeconds(900))
+
+        assertEquals("Bearer valid-tok", stampedAuthorization(bearer, Call.NONE))
+        assertEquals("Bearer valid-tok", stampedAuthorization(bearer, Call.NONE))
+        assertEquals(2, fetches.get())
+        assertFalse(Thread.currentThread().isInterrupted)
+    }
+
+    private fun stampedAuthorization(
+        bearer: HttpBearerAuthenticator,
+        call: Call,
+    ): String? = bearer.authenticate(getRequest(), call, emptyList()).headers.get(HttpHeaderName.AUTHORIZATION)
+
+    @Test
     fun `expired token or throwing credential is rejected and never cached`() =
         runBothDrivers { driver ->
             val clock = FixedClock(Instant.EPOCH)
@@ -1976,6 +2073,58 @@ class AuthTest {
         }
     }
 
+    @Test
+    fun `an async waiter nobody awaits fetches again when the shared fetch fails on the claiming waiter deadline`() {
+        // CALL-15: a fetch claimed inline is bound to the claiming waiter's deadline, so that
+        // deadline failing it is the claimer's failure; the other waiter fetches again on its own,
+        // with no thread blocking on its stage to drive it.
+        val releaseBlocker = CountDownLatch(1)
+        val fetches = AtomicInteger(0)
+        val bearer = HttpBearerAuthenticator("oauth", countingTokenCredential("claim", fetches))
+        val transport =
+            FakeHttpTransport().respond { req, call ->
+                if (req.url.path == "/token/1") {
+                    call.sleep(Duration.ofSeconds(5))
+                }
+                okResponse(req)
+            }
+        val singleThread = Executors.newSingleThreadExecutor()
+        try {
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(singleThread)
+                    .install(
+                        Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                    )
+                    .build()
+            saturateExecutor(singleThread, releaseBlocker)
+            val starterCall =
+                Call(
+                    id = 101L,
+                    options = RequestOptions.EMPTY,
+                    clock = pipeline.plan.clock,
+                    plan = pipeline.plan,
+                    initialRequest = getRequest(),
+                )
+            val stamped = CompletableFuture<Request>()
+            bearer.authenticateAsync(getRequest(), starterCall, emptyList()).whenComplete { request, error ->
+                if (error != null) {
+                    stamped.completeExceptionally(error)
+                } else {
+                    stamped.complete(request)
+                }
+            }
+            assertSyncWaiterTimesOutEarly(pipeline)
+            releaseBlocker.countDown()
+            val request = stamped.get(10, TimeUnit.SECONDS)
+            assertEquals("Bearer claim-2", request.headers.get(HttpHeaderName.AUTHORIZATION))
+            assertEquals(2, fetches.get())
+        } finally {
+            releaseBlocker.countDown()
+            singleThread.shutdownNow()
+        }
+    }
+
     private fun saturateExecutor(
         executor: java.util.concurrent.Executor,
         releaseBlocker: CountDownLatch,
@@ -2297,6 +2446,43 @@ class AuthTest {
             } finally {
                 resp.close()
             }
+        }
+
+    @Test
+    fun `declined challenge event names the first challenge across WWW-Authenticate lines`() =
+        runBothDrivers { driver ->
+            // AUTH-30: AuthChallenged names the challenge's scheme. A first line holding only an
+            // empty list element (RFC 9110 section 5.6.1) names none, so the second line's does.
+            val events = CopyOnWriteArrayList<Any>()
+            val transport =
+                FakeHttpTransport().respond { req, _ ->
+                    unauthorizedResponse(req, listOf(",", "Bearer realm=\"api\""))
+                }
+            val decliningAuth =
+                object : Authenticator {
+                    override val scheme: String = "custom"
+
+                    override fun authenticate(
+                        request: Request,
+                        call: Call,
+                        scopes: List<String>,
+                    ): Request = request
+                }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .eventSink(recordingSink(events))
+                    .install(
+                        Auth.builder()
+                            .authenticator(decliningAuth)
+                            .defaultSecurity(SecurityRequirement.of("custom"))
+                            .build(),
+                    )
+                    .build()
+
+            execute(driver, pipeline, getRequest()).use { assertEquals(401, it.status.code) }
+            val challenged = events.filterIsInstance<AuthChallenged>().single()
+            assertEquals("declined", challenged.reason)
+            assertEquals("bearer", challenged.scheme)
         }
 
     @Test
