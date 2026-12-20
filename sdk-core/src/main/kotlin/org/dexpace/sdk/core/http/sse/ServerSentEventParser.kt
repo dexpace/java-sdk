@@ -75,6 +75,8 @@ internal class ServerSentEventParser {
             return
         }
         ended = true
+        // SSE-12 keeps a partial BOM as content. No event can show it here: the held bytes form a
+        // final line whose field name is unknown, which SSE-7 discards.
         if (!bomResolved && bomMatched > 0) {
             bomResolved = true
             lineBuffer.write(BOM_BYTES, 0, bomMatched)

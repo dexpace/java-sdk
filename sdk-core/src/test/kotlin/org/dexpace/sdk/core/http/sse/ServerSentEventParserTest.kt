@@ -135,7 +135,8 @@ class ServerSentEventParserTest {
         val events = parseChunks(listOf(partialBom, "data: x\n\n".toByteArray(Charsets.UTF_8)))
         assertTrue(events.isEmpty(), "partial BOM prefix must remain part of the first field name")
 
-        // Ending input directly after EF BB keeps the prefix as content without emitting an event.
+        // Ending input directly after EF BB emits nothing and does not throw. Whether the prefix is
+        // kept is not observable there: as content it is a final line naming an unknown field.
         val eofEvents = parseChunks(listOf(byteArrayOf(0xEF.toByte()), byteArrayOf(0xBB.toByte())))
         assertTrue(eofEvents.isEmpty())
     }

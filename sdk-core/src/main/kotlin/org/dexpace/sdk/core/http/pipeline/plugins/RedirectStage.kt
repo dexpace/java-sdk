@@ -362,7 +362,6 @@ internal class RedirectStage(
 
     private fun advanceCallForNextHop(call: Call) {
         call.hop += 1
-        call.attempt = 1
         call.resetAttemptAbortHooks()
     }
 
