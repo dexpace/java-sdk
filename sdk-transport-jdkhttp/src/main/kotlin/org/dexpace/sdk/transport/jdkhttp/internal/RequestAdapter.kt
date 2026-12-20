@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.OutboundHeaderPolicy
+import org.dexpace.sdk.core.internal.UrlParts
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URL
@@ -73,7 +74,7 @@ internal class RequestAdapter(
     }
 
     private fun adaptUri(url: URL): URI {
-        if (!isAsciiHttpScheme(url.protocol)) {
+        if (!UrlParts.isHttpScheme(url.protocol)) {
             throw IllegalArgumentException(
                 "Unsupported request URI (scheme '${url.protocol}' is not http or https): ${UrlRedactor.redact(url)}",
             )
@@ -103,7 +104,7 @@ internal class RequestAdapter(
     }
 
     private fun refusalReason(uri: URI): String =
-        if (isAsciiHttpScheme(uri.scheme)) {
+        if (UrlParts.isHttpScheme(uri.scheme)) {
             "missing host"
         } else {
             "scheme '${uri.scheme}' is not http or https"
@@ -164,7 +165,7 @@ internal class RequestAdapter(
          * [URI] with a non-null host, and carries a port of at most 65535 (SD-29, TRANSPORT-38).
          */
         internal fun canSend(url: URL): Boolean {
-            if (!isAsciiHttpScheme(url.protocol)) {
+            if (!UrlParts.isHttpScheme(url.protocol)) {
                 return false
             }
             val uri =
@@ -174,30 +175,6 @@ internal class RequestAdapter(
                     return false
                 }
             return uri.host != null && uri.port <= MAX_PORT
-        }
-
-        private fun isAsciiHttpScheme(scheme: String?): Boolean {
-            if (scheme == null) {
-                return false
-            }
-            return asciiEqualsIgnoreCase(scheme, "http") || asciiEqualsIgnoreCase(scheme, "https")
-        }
-
-        private fun asciiEqualsIgnoreCase(
-            a: String,
-            b: String,
-        ): Boolean {
-            if (a.length != b.length) {
-                return false
-            }
-            for (i in 0 until a.length) {
-                val ca = a[i]
-                val lowered = if (ca in 'A'..'Z') (ca.code + ('a'.code - 'A'.code)).toChar() else ca
-                if (lowered != b[i]) {
-                    return false
-                }
-            }
-            return true
         }
     }
 }

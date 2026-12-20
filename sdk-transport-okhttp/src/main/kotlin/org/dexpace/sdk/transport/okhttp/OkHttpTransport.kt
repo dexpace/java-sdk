@@ -21,6 +21,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.internal.ResponseAssembly
+import org.dexpace.sdk.core.internal.ceilMillisAtLeastOne
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
@@ -131,7 +132,8 @@ public class OkHttpTransport private constructor(
     ): HeaderTimeout? {
         val remaining = call.remaining() ?: return null
         val watchdog = HeaderTimeout(okCall)
-        watchdog.timeout(toWatchdogTimeoutMillis(remaining), TimeUnit.MILLISECONDS)
+        // Okio's AsyncTimeout reads 0 as "no timeout" and rejects a negative one (SD-30).
+        watchdog.timeout(ceilMillisAtLeastOne(remaining), TimeUnit.MILLISECONDS)
         watchdog.enter()
         return watchdog
     }
@@ -308,31 +310,6 @@ public class OkHttpTransport private constructor(
         /** Returns a fresh [Builder] for SDK-managed [OkHttpClient] construction. */
         @JvmStatic
         public fun builder(): Builder = Builder()
-
-        private const val NANOS_PER_MILLI: Int = 1_000_000
-
-        /**
-         * Rounds [remaining] up to at least 1 ms for Okio's [AsyncTimeout], which treats `0` as
-         * "no timeout" and rejects negative durations (SD-30).
-         */
-        @JvmSynthetic
-        internal fun toWatchdogTimeoutMillis(remaining: Duration): Long {
-            if (remaining.isZero || remaining.isNegative) {
-                return 1L
-            }
-            val millis =
-                try {
-                    remaining.toMillis()
-                } catch (_: ArithmeticException) {
-                    return Long.MAX_VALUE
-                }
-            val extraNanos = remaining.nano % NANOS_PER_MILLI
-            return when {
-                millis == 0L -> 1L
-                extraNanos > 0 && millis < Long.MAX_VALUE -> millis + 1L
-                else -> millis
-            }
-        }
 
         /**
          * Closes [response] and fails the attempt when the header watchdog fired after

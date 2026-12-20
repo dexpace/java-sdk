@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.internal
 
+import org.dexpace.sdk.core.InternalDexpaceApi
 import java.net.URL
 import java.net.URLDecoder
 
@@ -16,8 +17,12 @@ import java.net.URLDecoder
  *
  * Centralizing userinfo extraction and query-parameter name normalization here guarantees that
  * what logs and events redact matches what the secret check strips.
+ *
+ * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
+ * for both Kotlin and Java callers. Only [isHttpScheme] is public, for the JDK transport.
  */
-internal object UrlParts {
+@InternalDexpaceApi
+public object UrlParts {
     /**
      * Returns the index of the last `'@'` in [authority], or `-1` when [authority] is null, empty,
      * or holds no `'@'`.
@@ -75,10 +80,11 @@ internal object UrlParts {
     }
 
     /**
-     * Returns `true` when [scheme] is `"http"` or `"https"` under ASCII-only case folding.
+     * Returns `true` when [scheme] is `"http"` or `"https"` under ASCII-only case folding, and
+     * `false` for `null`. Public in the internal tier for the transports' request adapters.
      */
-    internal fun isHttpScheme(scheme: String): Boolean =
-        asciiEqualsIgnoreCase(scheme, "http") || asciiEqualsIgnoreCase(scheme, "https")
+    public fun isHttpScheme(scheme: String?): Boolean =
+        scheme != null && (asciiEqualsIgnoreCase(scheme, "http") || asciiEqualsIgnoreCase(scheme, "https"))
 
     /**
      * Compares [a] and [b] for equality folding ASCII `'A'`..`'Z'` to `'a'`..`'z'` and nothing

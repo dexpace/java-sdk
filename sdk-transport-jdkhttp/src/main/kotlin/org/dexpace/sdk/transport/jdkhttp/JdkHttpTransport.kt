@@ -18,6 +18,7 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.ResponseAssembly
+import org.dexpace.sdk.core.internal.ceilMillisAtLeastOne
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.transport.jdkhttp.internal.NATIVE_CANCEL_MIN_JDK
 import org.dexpace.sdk.transport.jdkhttp.internal.RequestAdapter
@@ -383,7 +384,6 @@ public class JdkHttpTransport private constructor(
 
         internal const val READ_TIMEOUT_THREAD_PREFIX: String = "dexpace-jdkhttp-read-timeout-"
         private const val READ_TIMEOUT_THREAD_KEEP_ALIVE_SECONDS: Long = 1L
-        private const val NANOS_PER_MILLI: Int = 1_000_000
         private val readTimeoutThreadId: AtomicInteger = AtomicInteger(0)
 
         /**
@@ -440,21 +440,7 @@ public class JdkHttpTransport private constructor(
                     remaining <= responseTimeout -> remaining
                     else -> responseTimeout
                 } ?: return null
-            if (chosen.isZero || chosen.isNegative) {
-                return Duration.ofMillis(1L)
-            }
-            val millis =
-                try {
-                    chosen.toMillis()
-                } catch (_: ArithmeticException) {
-                    return chosen
-                }
-            val extraNanos = chosen.nano % NANOS_PER_MILLI
-            return when {
-                millis == 0L -> Duration.ofMillis(1L)
-                extraNanos > 0 && millis < Long.MAX_VALUE -> Duration.ofMillis(millis + 1L)
-                else -> Duration.ofMillis(millis)
-            }
+            return Duration.ofMillis(ceilMillisAtLeastOne(chosen))
         }
     }
 
