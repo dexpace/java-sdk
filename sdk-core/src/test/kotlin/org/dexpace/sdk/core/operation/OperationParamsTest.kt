@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -184,5 +185,26 @@ class OperationParamsTest {
         assertFailsWith<IllegalArgumentException> {
             TestOp(Method.GET, "/pets").toRequest("api.example.com")
         }
+    }
+
+    @Test
+    fun `toRequest's base URL errors never echo the base URL's userinfo or query`() {
+        // The messages quote the base URL and the URL it resolved to, redacted (OBS-11, XCUT-19).
+        val withFragment =
+            assertFailsWith<IllegalArgumentException> {
+                TestOp(Method.GET, "/pets").toRequest("https://user:s3cret@api.example.com/v1?sig=s3cret#frag")
+            }
+        assertTrue(
+            withFragment.message.orEmpty().startsWith("Base URL must not contain a fragment"),
+            withFragment.message,
+        )
+        assertFalse(withFragment.stackTraceToString().contains("s3cret"), withFragment.stackTraceToString())
+
+        val malformed =
+            assertFailsWith<IllegalArgumentException> {
+                TestOp(Method.GET, "/pets").toRequest("htp://user:s3cret@api.example.com/v1?sig=s3cret")
+            }
+        assertTrue(malformed.message.orEmpty().startsWith("Cannot assemble a request"), malformed.message)
+        assertFalse(malformed.stackTraceToString().contains("s3cret"), malformed.stackTraceToString())
     }
 }

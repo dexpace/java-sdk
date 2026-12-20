@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.auth
 
+import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
@@ -19,6 +20,8 @@ import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.junit.jupiter.api.Timeout
 import java.io.InterruptedIOException
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -32,10 +35,10 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * A blocking [TokenCredential] that sleeps or waits throws `InterruptedException` with the flag
- * already cleared when its caller is interrupted. The call must still end with the
- * interrupted-I/O error and the flag set, sending nothing (XCUT-1, AUTH-11), rather than retry the
- * fetch, succeed and lose the interrupt.
+ * A blocking [TokenCredential] that sleeps or waits, in `getToken` or before `getTokenAsync`
+ * returns its stage, throws `InterruptedException` with the flag already cleared when its caller is
+ * interrupted. The call must still end with the interrupted-I/O error and the flag set, sending
+ * nothing (XCUT-1, AUTH-11), rather than retry the fetch, succeed and lose the interrupt.
  */
 @Timeout(30)
 class BearerFetchInterruptTest {
@@ -51,44 +54,40 @@ class BearerFetchInterruptTest {
 
     @Test
     fun `an interrupt during a blocking token fetch fails the call, flag kept, nothing sent`() {
-        val sends = AtomicInteger()
         val fetchStarted = CountDownLatch(1)
-        val transport = FakeHttpTransport().respond { req, _ -> sends.incrementAndGet().let { ok(req) } }
         val credential =
             TokenCredential { _, _ ->
                 fetchStarted.countDown()
                 Thread.sleep(TimeUnit.SECONDS.toMillis(5))
                 BearerToken("tok", null)
             }
-        val pipeline =
-            HttpPipeline.builder(transport)
-                .install(
-                    Auth.builder()
-                        .authenticator(HttpBearerAuthenticator("oauth", credential))
-                        .defaultSecurity(SecurityRequirement.of("oauth"))
-                        .build(),
-                )
-                .build()
 
-        val failure = AtomicReference<Throwable?>()
-        val flagAfter = AtomicBoolean()
-        val caller =
-            Thread {
-                try {
-                    pipeline.send(request).close()
-                } catch (t: Throwable) {
-                    failure.set(t)
+        assertCallerInterruptEndsTheCall(credential, fetchStarted)
+    }
+
+    @Test
+    fun `an interrupt while getTokenAsync blocks before returning its stage gets the same mapping`() {
+        // getTokenAsync runs on the caller's thread until it returns a stage, so a credential that
+        // blocks there throws the caller's InterruptedException just as a blocking getToken does.
+        val fetchStarted = CountDownLatch(1)
+        val credential =
+            object : TokenCredential {
+                override fun getToken(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): BearerToken = BearerToken("tok", null)
+
+                override fun getTokenAsync(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): CompletionStage<BearerToken> {
+                    fetchStarted.countDown()
+                    Thread.sleep(TimeUnit.SECONDS.toMillis(5))
+                    return CompletableFuture.completedFuture(BearerToken("tok", null))
                 }
-                flagAfter.set(Thread.currentThread().isInterrupted)
             }
-        caller.start()
-        assertTrue(fetchStarted.await(5, TimeUnit.SECONDS))
-        caller.interrupt()
-        caller.join(TimeUnit.SECONDS.toMillis(10))
 
-        assertIs<InterruptedIOException>(failure.get(), "got ${failure.get()}")
-        assertTrue(flagAfter.get(), "the caller's interrupt flag must stay set")
-        assertEquals(0, sends.get(), "nothing reaches the transport")
+        assertCallerInterruptEndsTheCall(credential, fetchStarted)
     }
 
     @Test
@@ -142,5 +141,47 @@ class BearerFetchInterruptTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    /**
+     * Sends through a Bearer-authenticated pipeline on a fresh thread, interrupts it once
+     * [credential] signals [fetchStarted], and asserts the call ends with the interrupted-I/O error,
+     * the thread's flag set and nothing sent.
+     */
+    private fun assertCallerInterruptEndsTheCall(
+        credential: TokenCredential,
+        fetchStarted: CountDownLatch,
+    ) {
+        val sends = AtomicInteger()
+        val transport = FakeHttpTransport().respond { req, _ -> sends.incrementAndGet().let { ok(req) } }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .install(
+                    Auth.builder()
+                        .authenticator(HttpBearerAuthenticator("oauth", credential))
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
+                .build()
+
+        val failure = AtomicReference<Throwable?>()
+        val flagAfter = AtomicBoolean()
+        val caller =
+            Thread {
+                try {
+                    pipeline.send(request).close()
+                } catch (t: Throwable) {
+                    failure.set(t)
+                }
+                flagAfter.set(Thread.currentThread().isInterrupted)
+            }
+        caller.start()
+        assertTrue(fetchStarted.await(5, TimeUnit.SECONDS))
+        caller.interrupt()
+        caller.join(TimeUnit.SECONDS.toMillis(10))
+
+        assertIs<InterruptedIOException>(failure.get(), "got ${failure.get()}")
+        assertTrue(flagAfter.get(), "the caller's interrupt flag must stay set")
+        assertEquals(0, sends.get(), "nothing reaches the transport")
     }
 }

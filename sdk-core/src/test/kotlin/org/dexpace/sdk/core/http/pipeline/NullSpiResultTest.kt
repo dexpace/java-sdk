@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.net.URL
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -36,8 +37,9 @@ import kotlin.test.assertTrue
  * return fails the call at the engine boundary, naming its source (a transport's as an I/O error,
  * as on the async path), instead of reaching a stage that reads `null` as "no outcome": before this
  * check the Retry slot took a null response for a failure-free attempt and re-sent without limit,
- * `maxRetries(0)` included (ASYNC-1, RETRY-49). A failure hook's `null` keeps the failure it was
- * given, with the `null` noted as suppressed.
+ * `maxRetries(0)` included (ASYNC-1, RETRY-49). A hook's or interceptor's `null` also closes the
+ * response it was handed or proceeded to, which nothing else holds (PIPE-52). A failure hook's
+ * `null` keeps the failure it was given, with the `null` noted as suppressed.
  */
 @Timeout(30)
 class NullSpiResultTest {
@@ -45,13 +47,24 @@ class NullSpiResultTest {
     private val post = Request.builder().method(Method.POST).url(URL("https://api.example/n")).build()
     private val direct = Executor { it.run() }
 
-    private fun ok(request: Request): Response =
+    private fun ok(
+        request: Request,
+        body: CloseCountingResponseBody = CloseCountingResponseBody.ofText("ok"),
+    ): Response =
         Response.builder()
             .request(request)
             .status(Status.OK)
             .protocol(Protocol.HTTP_1_1)
-            .body(CloseCountingResponseBody.ofText("ok"))
+            .body(body)
             .build()
+
+    /** A transport answering every send with [ok], keeping each body it hands out in [bodies]. */
+    private fun bodyKeepingTransport(bodies: MutableList<CloseCountingResponseBody>): HttpTransport =
+        HttpTransport { req, _ ->
+            val body = CloseCountingResponseBody.ofText("ok")
+            bodies += body
+            ok(req, body)
+        }
 
     /** The `null` a Java method returns where Kotlin declares a non-null type. */
     @Suppress("UNCHECKED_CAST")
@@ -108,11 +121,10 @@ class NullSpiResultTest {
     }
 
     @Test
-    fun `an ATTEMPT onResponse returning null fails the call once, named`() {
-        val sends = AtomicInteger()
-        val transport = HttpTransport { req, _ -> sends.incrementAndGet().let { ok(req) } }
+    fun `an ATTEMPT onResponse returning null fails the call once, named, closing the response it was given`() {
+        val bodies = CopyOnWriteArrayList<CloseCountingResponseBody>()
         val pipeline =
-            HttpPipeline.builder(transport)
+            HttpPipeline.builder(bodyKeepingTransport(bodies))
                 .onResponse(Position.ATTEMPT) { _, _ -> javaNull() }
                 .executor(direct)
                 .build()
@@ -123,30 +135,45 @@ class NullSpiResultTest {
             assertIs<IllegalStateException>(failure)
             assertTrue(failure.message.orEmpty().contains("ResponseHook.onResponse returned null"), failure.toString())
         }
-        assertEquals(2, sends.get(), "one send per call")
+        // One send per call, and the response the hook was given is the engine's to close (PIPE-52).
+        assertEquals(listOf(1, 1), bodies.map { it.closeCount })
     }
 
     @Test
-    fun `a CALL onResponse returning null fails the call, named`() {
-        val transport = HttpTransport { req, _ -> ok(req) }
-        val pipeline = HttpPipeline.builder(transport).onResponse(Position.CALL) { _, _ -> javaNull() }.build()
-
-        val failure = assertFailsWith<IllegalStateException> { pipeline.send(get) }
-        assertTrue(failure.message.orEmpty().contains("ResponseHook.onResponse returned null"), failure.toString())
-    }
-
-    @Test
-    fun `an ATTEMPT interceptor returning null fails the call once, named`() {
-        val sends = AtomicInteger()
-        val transport = HttpTransport { req, _ -> sends.incrementAndGet().let { ok(req) } }
+    fun `a CALL onResponse returning null fails the call, named, closing the response it was given`() {
+        val bodies = CopyOnWriteArrayList<CloseCountingResponseBody>()
         val pipeline =
-            HttpPipeline.builder(transport)
-                .intercept(Position.ATTEMPT) { req, chain -> chain.proceed(req).close().let { javaNull() } }
+            HttpPipeline.builder(bodyKeepingTransport(bodies))
+                .onResponse(Position.CALL) { _, _ -> javaNull() }
+                .executor(direct)
                 .build()
 
-        val failure = assertFailsWith<IllegalStateException> { pipeline.send(get) }
-        assertTrue(failure.message.orEmpty().contains("Interceptor.intercept returned null"), failure.toString())
-        assertEquals(1, sends.get())
+        val (sync, async) = sendBoth(pipeline, get)
+
+        for (failure in listOf(sync, async)) {
+            assertIs<IllegalStateException>(failure)
+            assertTrue(failure.message.orEmpty().contains("ResponseHook.onResponse returned null"), failure.toString())
+        }
+        assertEquals(listOf(1, 1), bodies.map { it.closeCount })
+    }
+
+    @Test
+    fun `an ATTEMPT interceptor returning null fails the call once, named, closing the response it proceeded to`() {
+        val bodies = CopyOnWriteArrayList<CloseCountingResponseBody>()
+        val pipeline =
+            HttpPipeline.builder(bodyKeepingTransport(bodies))
+                // Drops the response without closing it, as a Java interceptor returning null would.
+                .intercept(Position.ATTEMPT) { req, chain -> chain.proceed(req).let { javaNull() } }
+                .executor(direct)
+                .build()
+
+        val (sync, async) = sendBoth(pipeline, get)
+
+        for (failure in listOf(sync, async)) {
+            assertIs<IllegalStateException>(failure)
+            assertTrue(failure.message.orEmpty().contains("Interceptor.intercept returned null"), failure.toString())
+        }
+        assertEquals(listOf(1, 1), bodies.map { it.closeCount }, "one send per call, its response closed by the engine")
     }
 
     @Test

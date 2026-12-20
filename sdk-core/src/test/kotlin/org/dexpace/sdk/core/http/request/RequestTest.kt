@@ -430,5 +430,13 @@ class RequestTest {
                 Request.builder().url(java.net.URI("bogus://user:s3cret@h.example/?k=s3cret"))
             }
         assertFalse(fromUri.stackTraceToString().contains("s3cret"), fromUri.stackTraceToString())
+
+        // A URI with no scheme fails `toURL()` with an IllegalArgumentException, not a MalformedURLException.
+        val relativeUri =
+            assertFailsWith<IllegalArgumentException> {
+                Request.builder().url(java.net.URI("//user:s3cret@h.example/?k=s3cret"))
+            }
+        assertTrue(relativeUri.message.orEmpty().startsWith("Invalid URL: "), relativeUri.message)
+        assertFalse(relativeUri.stackTraceToString().contains("s3cret"), relativeUri.stackTraceToString())
     }
 }

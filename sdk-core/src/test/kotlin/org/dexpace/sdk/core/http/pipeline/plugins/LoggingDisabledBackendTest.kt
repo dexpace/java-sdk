@@ -8,28 +8,40 @@
 package org.dexpace.sdk.core.http.pipeline.plugins
 
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
-import org.dexpace.sdk.core.http.pipeline.TestExecutors
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.ResponseBody
+import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
+import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
+import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.io.OkioIoProvider
 import org.slf4j.event.Level
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 
 /**
  * Logging at body level does nothing to a call whose logger can emit none of its events: neither
- * body is wrapped for a preview no event would carry (OBS-1).
+ * body is wrapped for a preview no event would carry (OBS-1). A logger with only WARN on emits none
+ * of the INFO events (request, response, body) and reads no body ahead for them (OBS-36), yet still
+ * logs a failed exchange and a body read error, each a WARN event (OBS-39, BODY-38).
  */
 class LoggingDisabledBackendTest {
     @BeforeTest
@@ -37,46 +49,112 @@ class LoggingDisabledBackendTest {
         Io.installProvider(OkioIoProvider)
     }
 
+    private val items = "https://api.example/items"
+
     private class Exchange(
         val sentBody: RequestBody?,
         val requestBody: RequestBody,
         val deliveredBody: Any?,
-        val responseBody: CloseCountingResponseBody,
+        val responseBody: ResponseBody,
     )
 
-    private fun exchange(threshold: Level): Exchange {
-        val responseBody = CloseCountingResponseBody.ofText("ok")
+    private fun bodyLogging(fake: FakeSlf4jLogger): Logging =
+        Logging.builder()
+            .level(HttpLogLevel.BODY_AND_HEADERS)
+            .readAheadPreview(true)
+            .logger(ClientLogger.forTesting(fake))
+            .build()
+
+    private fun respondWith(
+        request: Request,
+        body: ResponseBody,
+    ): Response = Response.builder().request(request).status(Status.OK).protocol(Protocol.HTTP_1_1).body(body).build()
+
+    private fun exchange(
+        fake: FakeSlf4jLogger,
+        responseBody: ResponseBody = CloseCountingResponseBody.ofText("ok"),
+    ): Exchange {
         val sent = AtomicReference<RequestBody?>()
         val transport =
             FakeHttpTransport().respond { req, _ ->
                 sent.set(req.body)
-                TestExecutors.okResponse(req, responseBody)
+                respondWith(req, responseBody)
             }
-        val logging =
-            Logging.builder()
-                .level(HttpLogLevel.BODY_AND_HEADERS)
-                .readAheadPreview(true)
-                .logger(ClientLogger.forTesting(FakeSlf4jLogger(threshold = threshold)))
-                .build()
         val requestBody = oneShotBody("payload")
-        val request =
-            Request.builder().method(Method.POST).url("https://api.example/items").body(requestBody).build()
-        val delivered = HttpPipeline.builder(transport).install(logging).build().send(request)
+        val request = Request.builder().method(Method.POST).url(items).body(requestBody).build()
+        val delivered = HttpPipeline.builder(transport).install(bodyLogging(fake)).build().send(request)
         return delivered.use { Exchange(sent.get(), requestBody, it.body, responseBody) }
     }
 
     @Test
     fun `a backend with INFO and WARN off leaves both bodies as they were`() {
-        val exchange = exchange(Level.ERROR)
+        val exchange = exchange(FakeSlf4jLogger(threshold = Level.ERROR))
         assertSame(exchange.requestBody, exchange.sentBody)
         assertSame(exchange.responseBody, exchange.deliveredBody)
     }
 
     @Test
     fun `a backend with INFO on wraps both bodies for their previews`() {
-        val exchange = exchange(Level.INFO)
+        val exchange = exchange(FakeSlf4jLogger(threshold = Level.INFO))
         assertNotSame(exchange.requestBody, exchange.sentBody)
         assertNotSame(exchange.responseBody, exchange.deliveredBody)
+    }
+
+    @Test
+    fun `a backend with only WARN on emits no INFO event and reads no body ahead`() {
+        val fake = FakeSlf4jLogger(threshold = Level.WARN)
+        // Short and of known length, so read-ahead would preview it were INFO on.
+        val responseBody = SourceCountingBody("ok")
+
+        exchange(fake, responseBody)
+
+        assertEquals(0, responseBody.sources.get(), "the body is opened only by its reader")
+        assertEquals(emptyList(), fake.records)
+    }
+
+    @Test
+    fun `a backend with only WARN on still logs a failed exchange with its request body preview`() {
+        val fake = FakeSlf4jLogger(threshold = Level.WARN)
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                // The request is sent, so its body is written, before the exchange fails.
+                req.body?.writeTo(Io.provider.buffer())
+                throw IOException("connection reset")
+            }
+        val pipeline = HttpPipeline.builder(transport).remove(Retry.ID).install(bodyLogging(fake)).build()
+        val request = Request.builder().method(Method.POST).url(items).body(oneShotBody("payload")).build()
+
+        val thrown = assertFailsWith<IOException> { pipeline.send(request) }
+
+        val record = fake.records.single()
+        assertEquals(Level.WARN, record.level)
+        val fields = record.keyValues.associate { it.key to it.value }
+        assertEquals("http.response", fields["event"])
+        assertEquals(items, fields["url.full"])
+        assertEquals(thrown.javaClass.simpleName, fields["error.type"])
+        assertEquals("payload", fields["request.body.preview"])
+    }
+
+    @Test
+    fun `a backend with only WARN on still logs a response body read error`() {
+        val fake = FakeSlf4jLogger(threshold = Level.WARN)
+        val boom = IOException("read reset")
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                respondWith(req, ResponseBody.create(Io.provider.bufferedSource(FailingSource(boom))))
+            }
+        val pipeline = HttpPipeline.builder(transport).install(bodyLogging(fake)).build()
+
+        pipeline.send(Request.builder().method(Method.GET).url(items).build()).use { response ->
+            assertSame(boom, assertFailsWith<IOException> { response.body?.string() })
+        }
+
+        val record = fake.records.single()
+        assertEquals(Level.WARN, record.level)
+        val fields = record.keyValues.associate { it.key to it.value }
+        assertEquals("http.response.body", fields["event"])
+        assertEquals("IOException", fields["error.type"])
+        assertSame(boom, record.cause)
     }
 
     private fun oneShotBody(text: String): RequestBody =
@@ -89,4 +167,33 @@ class LoggingDisabledBackendTest {
                 sink.writeUtf8(text)
             }
         }
+
+    /** A body that counts how often its source is opened, to show whether anything read it ahead. */
+    private class SourceCountingBody(
+        private val text: String,
+    ) : ResponseBody() {
+        val sources = AtomicInteger()
+
+        override fun mediaType(): MediaType? = MediaType.parse("text/plain")
+
+        override fun contentLength(): Long = text.length.toLong()
+
+        override fun source(): BufferedSource {
+            sources.incrementAndGet()
+            return Io.provider.source(text.toByteArray())
+        }
+
+        override fun close() {}
+    }
+
+    private class FailingSource(
+        private val error: IOException,
+    ) : Source {
+        override fun read(
+            sink: Buffer,
+            byteCount: Long,
+        ): Long = throw error
+
+        override fun close() {}
+    }
 }
