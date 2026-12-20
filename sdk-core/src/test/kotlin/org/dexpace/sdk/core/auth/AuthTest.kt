@@ -574,6 +574,8 @@ class AuthTest {
         assertFailsWith<IllegalArgumentException> { HttpBasicAuthenticator(" ", "u", "p") }
         assertFailsWith<IllegalArgumentException> { HttpBasicAuthenticator("s", "", "p") }
         assertFailsWith<IllegalArgumentException> { HttpBasicAuthenticator("s", "u", "") }
+        // RFC 7617 section 2: a user-id holding a colon is invalid (AUTH-14).
+        assertFailsWith<IllegalArgumentException> { HttpBasicAuthenticator("s", "al:ice", "pw") }
         assertFailsWith<IllegalArgumentException> {
             Auth.builder().authenticator(
                 object : Authenticator {

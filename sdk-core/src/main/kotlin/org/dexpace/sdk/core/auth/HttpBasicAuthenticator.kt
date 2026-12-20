@@ -10,7 +10,6 @@ package org.dexpace.sdk.core.auth
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.request.Request
-import java.util.Base64
 
 /**
  * Stateless up-front RFC 7617 HTTP Basic [Authenticator] (SD-57, AUTH-14, AUTH-41, AUTH-45).
@@ -20,14 +19,15 @@ import java.util.Base64
  *
  * ## Validation
  * [user] and [password] are validated as non-empty (permitting whitespace-only credentials per
- * RFC 7617 / AUTH-14); [scheme] must be non-blank.
+ * RFC 7617 / AUTH-14), and [user] must not contain `:`, which RFC 7617 section 2 makes invalid;
+ * [scheme] must be non-blank.
  *
  * ## Thread-safety and redaction
  * Immutable after construction. [toString] names [scheme] and the `Authorization` header placement
  * and never prints [user], [password], or the encoded value.
  *
  * @property scheme security scheme name matched against [SecurityRequirement] alternatives.
- * @param user username for Basic authentication; must not be empty.
+ * @param user username for Basic authentication; must not be empty or contain `:`.
  * @param password password for Basic authentication; must not be empty.
  * @throws IllegalArgumentException if [scheme] is blank or [user] or [password] is empty.
  */
@@ -40,11 +40,8 @@ public class HttpBasicAuthenticator(
 
     init {
         require(scheme.isNotBlank()) { "scheme must not be blank" }
-        // Non-empty (not non-blank) per RFC 7617 / AUTH-14: whitespace-only values are permitted.
-        require(user.isNotEmpty()) { "user must not be empty" }
-        require(password.isNotEmpty()) { "password must not be empty" }
-        val encoded = Base64.getEncoder().encodeToString("$user:$password".toByteArray(Charsets.UTF_8))
-        headerValue = "Basic $encoded"
+        // Non-empty, not non-blank, per RFC 7617 and AUTH-14; a user holding ':' is refused.
+        headerValue = basicCredential("user", user, password)
     }
 
     override fun authenticate(
