@@ -120,8 +120,9 @@ public abstract class HttpTransportContract {
     protected open val supportsNativeAbortBeforeHeaders: Boolean = true
 
     /**
-     * Subset of the seven TRANSPORT-38 probe URLs that this transport's [HttpTransport.canSend]
-     * must reject (`false`) and its `execute` must refuse with [IllegalArgumentException].
+     * Subset of the TRANSPORT-38 probe URLs that this transport's [HttpTransport.canSend] must
+     * reject (`false`) and its `execute` must refuse with [IllegalArgumentException]. The kit adds
+     * the no-authority probe itself, as every transport refuses that one.
      */
     protected abstract fun expectedRejectedProbeUrls(port: Int): Set<String>
 
@@ -555,13 +556,18 @@ public abstract class HttpTransportContract {
 
     /**
      * [HttpTransport.canSend] returns `false` for exactly the URLs `execute` refuses with
-     * [IllegalArgumentException] before sending anything (TRANSPORT-38, §10.3).
+     * [IllegalArgumentException] before sending anything (TRANSPORT-38, §10.3). An `http` URL with
+     * no authority has no host and is invalid (RFC 9110 section 4.2.1), so every transport refuses
+     * it.
      */
     @Test
     @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun canSendMatchesWhatExecuteRefuses() {
         val port = server.port
         val label64 = "a".repeat(64)
+        // No authority, so no host: a parser that took the path's first segment as the host would
+        // send this to the contract server.
+        val noAuthority = "http:/localhost:$port/"
         val probeUrls =
             listOf(
                 "ftp://example.invalid/",
@@ -571,8 +577,9 @@ public abstract class HttpTransportContract {
                 "http://[fe80::1%25lo]:$port/",
                 "http://$label64.invalid:$port/",
                 "http://localhost:65536/",
+                noAuthority,
             )
-        val expectedFalse = expectedRejectedProbeUrls(port)
+        val expectedFalse = expectedRejectedProbeUrls(port) + noAuthority
         managedTransport().use { transport ->
             for (raw in probeUrls) {
                 val url = URL(raw)
@@ -1096,23 +1103,26 @@ public abstract class HttpTransportContract {
     /**
      * URLs `java.net.URL` accepts but `java.net.URI` rejects or reads with no host (`?q=a b`,
      * two-`@`, and no-authority `http:/u:planted@...`) never leak `"planted"` in any exception
-     * message or cause chain, and on the JDK transport fail with [IllegalArgumentException] before
-     * sending anything (SD-29, #560, M16, §10.3).
+     * message or cause chain. The no-authority one has no host (RFC 9110 section 4.2.1) and every
+     * transport refuses it with [IllegalArgumentException] before sending anything; the JDK
+     * transport refuses the other two as well (SD-29, #560, M16, §10.3).
      */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun urlFailureMessagesNeverQuoteUnredactedSecrets() {
         val port = server.port
         val host = server.hostName
+        val noAuthority = URL("http:/u:planted@$host:$port/no-auth?api_key=planted")
         val urls =
             listOf(
                 URL("http://$host:$port/space?q=a b&api_key=planted"),
                 URL("http://u@x:planted@$host:$port/two-at?api_key=planted"),
-                URL("http:/u:planted@$host:$port/no-auth?api_key=planted"),
+                noAuthority,
             )
         managedTransport().use { transport ->
+            var sent = 0
             for (url in urls) {
-                if (rejectsNonUriUrls) {
+                if (rejectsNonUriUrls || url === noAuthority) {
                     val failure =
                         catchFailure {
                             transport.execute(Request.builder().method(Method.GET).url(url).build(), Call.NONE).close()
@@ -1120,7 +1130,7 @@ public abstract class HttpTransportContract {
                     assertInstanceOf(
                         IllegalArgumentException::class.java,
                         failure,
-                        "JDK transport must refuse $url with IAE, got $failure",
+                        "transport must refuse $url with IAE, got $failure",
                     )
                     assertNoPlantedSecretInCauseChain(failure, "planted")
                     assertNull(failure.cause, "URL adaptation failure must carry no native cause")
@@ -1131,15 +1141,14 @@ public abstract class HttpTransportContract {
                         assertEquals(200, resp.status.code)
                     }
                     val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                    sent++
                     assertFalse(
                         recorded.headers["Authorization"].orEmpty().contains("planted"),
-                        "no-authority/userinfo URL must not send planted secret in Authorization",
+                        "userinfo URL must not send planted secret in Authorization",
                     )
                 }
             }
-            if (rejectsNonUriUrls) {
-                assertEquals(0, server.requestCount, "refused URLs must never hit the wire")
-            }
+            assertEquals(sent, server.requestCount, "refused URLs must never hit the wire")
         }
     }
 

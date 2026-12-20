@@ -13,6 +13,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.dexpace.sdk.core.http.request.FileRequestBody
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.OutboundHeaderPolicy
 import org.dexpace.sdk.core.http.request.Request as SdkRequest
 import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
@@ -21,7 +22,9 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * Adapts an SDK [SdkRequest] into OkHttp's [Request].
  *
  * Adaptation steps:
- *  1. URL: `request.url.toExternalForm()` → `Request.Builder.url(String)`.
+ *  1. URL: refused when it has no authority, so no host (RFC 9110 section 4.2.1), which OkHttp's
+ *     lenient parser would take from the path; otherwise `request.url.toExternalForm()` →
+ *     `Request.Builder.url(String)`.
  *  2. Headers: copied via [OutboundHeaderPolicy], dropping [restrictedHeaders] (which OkHttp
  *     computes from the body / connection) and logging any header OkHttp's grammar rejects.
  *  3. Method + body: a [FileRequestBody] is wrapped in [FileRequestBodyAdapter]; any other SDK
@@ -41,7 +44,9 @@ internal class RequestAdapter(
         )
 
     fun adapt(request: SdkRequest): Request {
-        val builder = Request.Builder().url(request.url.toExternalForm())
+        val url = request.url
+        require(!url.authority.isNullOrEmpty()) { "Unsupported request URL (missing host): ${UrlRedactor.redact(url)}" }
+        val builder = Request.Builder().url(url.toExternalForm())
         headerPolicy.copyHeaders(
             headers = request.headers,
             logger = logger,

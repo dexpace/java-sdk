@@ -121,10 +121,13 @@ public class OkHttpTransport private constructor(
     }
 
     /**
-     * Returns `true` when OkHttp can parse and address [url] without rejecting it before dispatch
-     * (TRANSPORT-38).
+     * Returns `true` when [url] has an authority and OkHttp can parse and address it without
+     * rejecting it before dispatch (TRANSPORT-38). A URL with no authority has no host and is
+     * refused, not parsed: OkHttp reads `http:/a.example/p` as host `a.example`, a segment of the
+     * path `java.net.URL` holds.
      */
-    override fun canSend(url: URL): Boolean = url.toExternalForm().toHttpUrlOrNull() != null
+    override fun canSend(url: URL): Boolean =
+        !url.authority.isNullOrEmpty() && url.toExternalForm().toHttpUrlOrNull() != null
 
     private fun armHeaderWatchdog(
         okCall: OkCall,
