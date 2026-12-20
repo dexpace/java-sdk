@@ -93,7 +93,7 @@ public data class Response private constructor(
             if (handle != null) {
                 abortHandle = null
                 if (handle is Call) {
-                    handle.clearDeliveredAbortHooks()
+                    handle.resetAttemptAbortHooks()
                 }
             }
         }

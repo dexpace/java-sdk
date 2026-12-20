@@ -16,6 +16,7 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.READ_CHUNK_BYTES
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.io.readNonZero
 import org.dexpace.sdk.core.serde.Deserializer
@@ -33,12 +34,6 @@ private val logger = ClientLogger("org.dexpace.sdk.core.http.response.ResponseEx
  * truncated.
  */
 private const val MAX_BUFFERED_ERROR_BODY_BYTES: Long = 1L * 1024 * 1024
-
-/** Largest byte-array size safely allocatable on the JVM (`Int.MAX_VALUE - 8`). */
-private const val MAX_BUFFER_BYTES: Long = (Int.MAX_VALUE - 8).toLong()
-
-/** Chunk size for incremental reads so buffers grow with what arrives, never the declared length. */
-private const val READ_CHUNK_BYTES: Long = 8192L
 
 /**
  * Reads the entire response body into memory (up to [maxBytes]), closes the original response
@@ -138,8 +133,8 @@ public fun Response.peek(maxBytes: Long): PeekedResponse {
 }
 
 private fun requireValidMaxBytes(maxBytes: Long) {
-    require(maxBytes in 0L..MAX_BUFFER_BYTES) {
-        "maxBytes must be in 0..$MAX_BUFFER_BYTES, was $maxBytes"
+    require(maxBytes in 0L..Buffer.MAX_BYTE_ARRAY_SIZE.toLong()) {
+        "maxBytes must be in 0..${Buffer.MAX_BYTE_ARRAY_SIZE}, was $maxBytes"
     }
 }
 

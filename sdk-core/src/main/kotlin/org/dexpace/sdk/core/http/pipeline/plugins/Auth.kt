@@ -27,6 +27,7 @@ import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.emitIfObserved
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
@@ -90,7 +91,7 @@ public class Auth private constructor(
             }
         }
         builder.configureAuthSlot(
-            AuthSlotStage(
+            AuthStage(
                 orderedAuthenticators = orderedAuthenticators,
                 authenticatorsByScheme = authenticatorsByScheme,
                 defaultSecurity = defaultSecurity,
@@ -174,7 +175,7 @@ private class SelectedAuthenticator(
 /**
  * Runtime [SlotStage] backing the [Auth] plugin (SD-43, SD-56).
  */
-internal class AuthSlotStage(
+internal class AuthStage(
     private val orderedAuthenticators: List<Authenticator>,
     private val authenticatorsByScheme: Map<String, Authenticator>,
     private val defaultSecurity: SecurityRequirement?,
@@ -220,7 +221,7 @@ internal class AuthSlotStage(
         val authorized = applyAuthenticators(call, request, selected)
         val response = call.descend(nextStage, authorized, chainAttributes)
 
-        if (response.status.code != HTTP_UNAUTHORIZED ||
+        if (response.status.code != Status.UNAUTHORIZED.code ||
             response.headers.get(HttpHeaderName.WWW_AUTHENTICATE) == null ||
             !Origin.isTrusted(call, authorized.url)
         ) {
@@ -434,7 +435,6 @@ internal class AuthSlotStage(
     }
 
     private companion object {
-        private const val HTTP_UNAUTHORIZED: Int = 401
         private const val HTTPS_SCHEME: String = "https"
         private const val REASON_REPLAYED: String = "replayed"
         private const val REASON_DECLINED: String = "declined"

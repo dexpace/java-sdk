@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.CapturedContext
+import org.dexpace.sdk.core.internal.Futures
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
@@ -73,9 +74,7 @@ internal class FetchBoundSender private constructor(
         val captured = CapturedContext.capture(effectivePlan.propagators, bindCallSpan = effectivePlan.hasCallSpan)
         val call = createSideCall(effectivePlan, merged, request, captured = captured, callExecutor = executor)
         if (!registerCallIfActive(call)) {
-            return CompletableFuture<Response>().apply {
-                completeExceptionally(InterruptedIOException("Token fetch cancelled"))
-            }
+            return Futures.failed(InterruptedIOException("Token fetch cancelled"))
         }
         val future = AsyncDriver.start(call, executor)
         registerFutureOrCancel(future)

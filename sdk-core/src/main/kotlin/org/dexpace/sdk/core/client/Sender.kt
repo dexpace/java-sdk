@@ -18,8 +18,6 @@ import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.function.Supplier
 
@@ -172,7 +170,7 @@ private fun <T> sendAsyncWithHandler(
     val outer = HandlerFuture<T>(inner)
     inner.whenComplete { response, error ->
         if (error != null) {
-            outer.finishExceptionally(normalizeHandlerError(unwrapCompletionError(error)))
+            outer.finishExceptionally(normalizeHandlerError(Futures.unwrap(error)))
         } else if (response != null) {
             if (outer.isDone) {
                 closeQuietly(response)
@@ -201,13 +199,6 @@ private fun <T> sendAsyncWithHandler(
 private fun normalizeHandlerError(error: Throwable): Throwable =
     if (error is java.util.concurrent.CancellationException) {
         IOException("Response handler or call failed with cancellation", error)
-    } else {
-        error
-    }
-
-private fun unwrapCompletionError(error: Throwable): Throwable =
-    if (error is CompletionException || error is ExecutionException) {
-        Futures.unwrap(error)
     } else {
         error
     }

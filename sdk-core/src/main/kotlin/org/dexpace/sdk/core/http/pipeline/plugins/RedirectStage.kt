@@ -23,6 +23,7 @@ import org.dexpace.sdk.core.http.pipeline.events.emitIfObserved
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.LogLevel
@@ -126,7 +127,7 @@ internal class RedirectStage(
                     call.abortException()
                 }
                 Thread.currentThread().isInterrupted -> {
-                    call.cancelByInterrupt()
+                    call.cancel(byDeadline = false)
                     call.abortException()
                 }
                 call.isAttemptDeadlineExceededNow() -> NetworkException("Attempt deadline exceeded")
@@ -170,7 +171,7 @@ internal class RedirectStage(
         statusCode: Int,
         hopRequest: Request,
     ): Boolean {
-        val preservesBody = statusCode != SC_SEE_OTHER && hopRequest.body != null
+        val preservesBody = statusCode != Status.SEE_OTHER.code && hopRequest.body != null
         return blockCrossOriginBodyResend && isCrossOrigin && preservesBody
     }
 
@@ -209,7 +210,7 @@ internal class RedirectStage(
             return predicate.shouldRedirect(context)
         }
         val statusCode = response.status.code
-        if (statusCode == SC_SEE_OTHER) {
+        if (statusCode == Status.SEE_OTHER.code) {
             return redirect.follow303
         }
         return hopRequest.method in redirect.allowedMethods
@@ -228,7 +229,7 @@ internal class RedirectStage(
                     "set allowSchemeDowngrade(true) to override"
             }
         }
-        if (statusCode == SC_SEE_OTHER) {
+        if (statusCode == Status.SEE_OTHER.code) {
             val (headers, removed) = stripHeadersFor303(hopRequest.headers)
             val nextReq =
                 Request.builder()
@@ -391,11 +392,11 @@ internal class RedirectStage(
             UrlParts.asciiEqualsIgnoreCase(to.protocol, "http")
 
     private fun isRedirectStatus(code: Int): Boolean =
-        code == SC_MOVED_PERMANENTLY ||
-            code == SC_FOUND ||
-            code == SC_SEE_OTHER ||
-            code == SC_TEMPORARY_REDIRECT ||
-            code == SC_PERMANENT_REDIRECT
+        code == Status.MOVED_PERMANENTLY.code ||
+            code == Status.FOUND.code ||
+            code == Status.SEE_OTHER.code ||
+            code == Status.TEMPORARY_REDIRECT.code ||
+            code == Status.PERMANENT_REDIRECT.code
 
     private fun canonicalContentHeaderName(lowerName: String): String =
         when (lowerName) {
@@ -419,11 +420,6 @@ internal class RedirectStage(
     )
 
     private companion object {
-        private const val SC_MOVED_PERMANENTLY: Int = 301
-        private const val SC_FOUND: Int = 302
-        private const val SC_SEE_OTHER: Int = 303
-        private const val SC_TEMPORARY_REDIRECT: Int = 307
-        private const val SC_PERMANENT_REDIRECT: Int = 308
         private const val CONTENT_HEADER_PREFIX: String = "content-"
     }
 }

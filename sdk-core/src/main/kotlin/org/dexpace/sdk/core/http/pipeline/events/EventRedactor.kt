@@ -9,7 +9,8 @@ package org.dexpace.sdk.core.http.pipeline.events
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.Headers
-import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.pipeline.SecretCheck
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.instrumentation.HeaderValueRedactor
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import java.net.URL
@@ -17,7 +18,7 @@ import java.net.URL
 /**
  * Default-deny redaction for event payload URLs and headers (SD-70, EVT-6, TRUST-5, XCUT-19).
  *
- * Mirrors Logging's allow-lists (falling back to the safe defaults when Logging is absent) while
+ * Mirrors Logging's allow-lists (falling back to Logging's defaults when Logging is absent) while
  * unconditionally redacting any registered secret header or secret query parameter and passing
  * allow-listed URL-valued headers (`Location`, `Content-Location`) through
  * [UrlRedactor.redactUrlValue].
@@ -27,39 +28,13 @@ internal object EventRedactor {
 
     internal val emptyHeaders: Headers = Headers.builder().build()
 
+    /** Logging's default allow-list, so events and logs reveal the same header values. */
     internal val defaultAllowedHeaderNames: Set<String> =
-        setOf(
-            HttpHeaderName.ACCEPT.caseInsensitiveName,
-            HttpHeaderName.ACCEPT_ENCODING.caseInsensitiveName,
-            HttpHeaderName.ACCEPT_LANGUAGE.caseInsensitiveName,
-            HttpHeaderName.CACHE_CONTROL.caseInsensitiveName,
-            HttpHeaderName.CONNECTION.caseInsensitiveName,
-            HttpHeaderName.CONTENT_DISPOSITION.caseInsensitiveName,
-            HttpHeaderName.CONTENT_ENCODING.caseInsensitiveName,
-            HttpHeaderName.CONTENT_LENGTH.caseInsensitiveName,
-            HttpHeaderName.CONTENT_RANGE.caseInsensitiveName,
-            HttpHeaderName.CONTENT_TYPE.caseInsensitiveName,
-            HttpHeaderName.DATE.caseInsensitiveName,
-            HttpHeaderName.ETAG.caseInsensitiveName,
-            HttpHeaderName.EXPIRES.caseInsensitiveName,
-            HttpHeaderName.HOST.caseInsensitiveName,
-            HttpHeaderName.LAST_MODIFIED.caseInsensitiveName,
-            HttpHeaderName.LOCATION.caseInsensitiveName,
-            HttpHeaderName.RANGE.caseInsensitiveName,
-            HttpHeaderName.RETRY_AFTER.caseInsensitiveName,
-            HttpHeaderName.TRANSFER_ENCODING.caseInsensitiveName,
-            HttpHeaderName.USER_AGENT.caseInsensitiveName,
-            HttpHeaderName.VIA.caseInsensitiveName,
-            HttpHeaderName.X_FORWARDED_FOR.caseInsensitiveName,
-            HttpHeaderName.X_REQUEST_ID.caseInsensitiveName,
-        )
+        Logging.defaultAllowedHeaders.mapTo(HashSet()) { it.caseInsensitiveName }
 
+    /** The secret check's built-in secret headers, so events redact what it strips. */
     internal val defaultSecretHeaderNames: Set<String> =
-        setOf(
-            HttpHeaderName.AUTHORIZATION.caseInsensitiveName,
-            HttpHeaderName.COOKIE.caseInsensitiveName,
-            HttpHeaderName.PROXY_AUTHORIZATION.caseInsensitiveName,
-        )
+        SecretCheck.builtInHeaders.mapTo(HashSet()) { it.caseInsensitiveName }
 
     internal fun redactUrl(
         call: Call,

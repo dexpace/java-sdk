@@ -10,6 +10,12 @@ package org.dexpace.sdk.core.io
 import java.io.IOException
 
 /**
+ * The chunk the core reads a body in, so buffers grow with what arrives and never with a declared
+ * length (#348 tracks the other modules' copies of this size).
+ */
+internal const val READ_CHUNK_BYTES: Long = 8192L
+
+/**
  * Reads up to [byteCount] bytes from this [Source] into [sink], treating a `0` return for a
  * positive [byteCount] as an immediate IO-1 contract violation so callers never spin.
  *

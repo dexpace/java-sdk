@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.internal.closeQuietly
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -145,14 +146,6 @@ internal object BuiltInRoutes {
             future.completeExceptionally(t)
         } finally {
             workerRef.set(null)
-        }
-    }
-
-    private fun closeQuietly(response: Response) {
-        try {
-            response.close()
-        } catch (_: Throwable) {
-            // Preserve the cancellation/completion outcome.
         }
     }
 }

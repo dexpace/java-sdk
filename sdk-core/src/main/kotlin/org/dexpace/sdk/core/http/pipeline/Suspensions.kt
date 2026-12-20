@@ -350,7 +350,7 @@ internal object Suspensions {
         error: Throwable,
         isTransportStage: Boolean,
     ): Throwable {
-        val unwrapped = unwrapWrapper(error)
+        val unwrapped = Futures.unwrap(error)
         return when (unwrapped) {
             is CancellationException ->
                 if (call.isSelfOrAncestorAborted()) {
@@ -381,15 +381,6 @@ internal object Suspensions {
             isTransportStage -> TransportFailures.classify(io, call)
             else -> io
         }
-
-    private fun unwrapWrapper(error: Throwable): Throwable =
-        if (error is CompletionException || error is ExecutionException) {
-            Futures.unwrap(error)
-        } else {
-            error
-        }
-
-    internal fun isEarliestDeadlineCallDeadline(call: Call): Boolean = call.isEarliestDeadlineCallDeadline()
 
     internal fun clearActiveLeafIfSelf(
         call: Call,
@@ -441,7 +432,7 @@ private class StageLeaf<T>(
         if (!call.hasAnyDeadlineInForce()) {
             return
         }
-        val isCallDeadline = Suspensions.isEarliestDeadlineCallDeadline(call)
+        val isCallDeadline = call.isEarliestDeadlineCallDeadline()
         val delayNanos = call.remainingNanosUnchecked().coerceAtLeast(0L)
         val task = LeafTimerTask(this, isDeadlineExpiry = true, isCallDeadline = isCallDeadline)
         timerTask = task
@@ -635,7 +626,7 @@ private class DelayLeaf(
             if (remNanos <= targetNanos) {
                 delayNanos = remNanos
                 isDeadlineExpiry = true
-                isCallDeadline = Suspensions.isEarliestDeadlineCallDeadline(call)
+                isCallDeadline = call.isEarliestDeadlineCallDeadline()
             }
         }
         val task = LeafTimerTask(this, isDeadlineExpiry = isDeadlineExpiry, isCallDeadline = isCallDeadline)

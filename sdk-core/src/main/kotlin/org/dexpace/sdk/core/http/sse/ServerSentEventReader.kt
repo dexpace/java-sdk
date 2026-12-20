@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.http.sse
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.READ_CHUNK_BYTES
 import org.dexpace.sdk.core.io.readNonZero
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -66,7 +67,7 @@ public class ServerSentEventReader(private val source: BufferedSource) {
                 return null
             }
             val buffer = readBuffer ?: Io.provider.buffer().also { readBuffer = it }
-            val bytesRead = source.readNonZero(buffer, READ_CHUNK_SIZE)
+            val bytesRead = source.readNonZero(buffer, READ_CHUNK_BYTES)
             if (bytesRead == -1L) {
                 eof = true
                 parser.endOfInput()
@@ -75,9 +76,5 @@ public class ServerSentEventReader(private val source: BufferedSource) {
                 parser.feed(chunk, 0, chunk.size)
             }
         }
-    }
-
-    private companion object {
-        private const val READ_CHUNK_SIZE: Long = 8192L
     }
 }

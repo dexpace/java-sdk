@@ -689,11 +689,6 @@ public class Call internal constructor(
         return true
     }
 
-    /** Convenience entry point for SD-33 sync-interrupt detection at region exit. */
-    internal fun cancelByInterrupt() {
-        cancel(byDeadline = false)
-    }
-
     internal fun fireAbortHooks(finalAbort: Boolean) {
         val marker = if (finalAbort) callAborted else attemptAborted
         while (true) {
@@ -728,10 +723,6 @@ public class Call internal constructor(
                 return
             }
         }
-    }
-
-    internal fun clearDeliveredAbortHooks() {
-        resetAttemptAbortHooks()
     }
 
     // ---- Internal wait helpers (SD-50) --------------------------------------------------------

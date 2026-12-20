@@ -31,6 +31,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.http.sse.sseStream
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -1778,21 +1779,13 @@ public abstract class HttpTransportContract {
                 val stage = delegate.executeAsync(request, call) ?: return null
                 return stage.whenComplete { _, err ->
                     if (err != null) {
-                        observed.compareAndSet(null, unwrapCompletion(err))
+                        observed.compareAndSet(null, Futures.unwrap(err))
                     }
                 }
             }
 
             override fun canSend(url: URL): Boolean = delegate.canSend(url)
         }
-
-    private fun unwrapCompletion(t: Throwable): Throwable {
-        var cur = t
-        while (cur.cause != null && (cur is java.util.concurrent.CompletionException || cur is ExecutionException)) {
-            cur = cur.cause ?: break
-        }
-        return cur
-    }
 
     private fun holdHeadersDispatcher(
         release: CountDownLatch,

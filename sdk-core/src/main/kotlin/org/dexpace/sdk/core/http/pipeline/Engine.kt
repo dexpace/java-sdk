@@ -126,7 +126,7 @@ internal suspend fun Call.descend(
         when (val stage = stages[idx]) {
             is Stage.PositionStage -> {
                 if (stage.hasInterceptors) {
-                    return executeInterceptors(this, stage, idx + 1, req, chainAttributes)
+                    return invokeInterceptorAt(this, stage, idx + 1, 0, req, chainAttributes)
                 }
                 if (stage.hasAfter) {
                     return runPositionWithAfter(stage, idx + 1, req, chainAttributes)
@@ -200,10 +200,10 @@ internal suspend fun Call.runPositionWithAfter(
         }
         return current
     } catch (io: IOException) {
-        closeIfHeld(response)
+        closeQuietly(response)
         throw foldFailureHooks(this, stage.onFailure, io)
     } catch (t: Throwable) {
-        closeIfHeld(response)
+        closeQuietly(response)
         throw mapPositionFailure(this, stage.onFailure, t)
     }
 }
@@ -262,15 +262,6 @@ private fun foldFailureHooks(
     }
     return current
 }
-
-@Throws(IOException::class)
-private fun executeInterceptors(
-    call: Call,
-    stage: Stage.PositionStage,
-    nextStage: Int,
-    request: Request,
-    chainAttributes: ChainAttributes?,
-): Response = invokeInterceptorAt(call, stage, nextStage, 0, request, chainAttributes)
 
 @Throws(IOException::class)
 private fun invokeInterceptorAt(
@@ -411,7 +402,7 @@ private suspend fun awaitTransportStageWithEvents(
         emitAttemptFinished(call, call.attempt, call.hop, call.isReplay, raw, null, measureAttempt, attemptStartNanos)
         return raw
     } catch (io: IOException) {
-        closeIfHeld(response)
+        closeQuietly(response)
         val mapped = mapTransportIo(call, io)
         recordTransportAbortPhaseIfNeeded(call, mapped)
         emitAttemptFinished(
@@ -426,7 +417,7 @@ private suspend fun awaitTransportStageWithEvents(
         )
         throw mapped
     } catch (t: Throwable) {
-        closeIfHeld(response)
+        closeQuietly(response)
         recordTransportAbortPhaseIfNeeded(call, t)
         emitAttemptFinished(call, call.attempt, call.hop, call.isReplay, null, t, measureAttempt, attemptStartNanos)
         throw t
@@ -452,7 +443,7 @@ private fun executeBlockingBodyWithEvents(
         emitAttemptFinished(call, call.attempt, call.hop, call.isReplay, raw, null, measureAttempt, attemptStartNanos)
         return raw
     } catch (io: IOException) {
-        closeIfHeld(response)
+        closeQuietly(response)
         val mapped = mapTransportIo(call, io)
         recordTransportAbortPhaseIfNeeded(call, mapped)
         emitAttemptFinished(
@@ -467,7 +458,7 @@ private fun executeBlockingBodyWithEvents(
         )
         throw mapped
     } catch (t: Throwable) {
-        closeIfHeld(response)
+        closeQuietly(response)
         recordTransportAbortPhaseIfNeeded(call, t)
         emitAttemptFinished(call, call.attempt, call.hop, call.isReplay, null, t, measureAttempt, attemptStartNanos)
         throw t
@@ -526,12 +517,12 @@ private fun executeBlockingBodyNoEvents(
         checkUnabortedAfterTransport(call)
         return raw
     } catch (io: IOException) {
-        closeIfHeld(response)
+        closeQuietly(response)
         val mapped = mapTransportIo(call, io)
         recordTransportAbortPhaseIfNeeded(call, mapped)
         throw mapped
     } catch (t: Throwable) {
-        closeIfHeld(response)
+        closeQuietly(response)
         recordTransportAbortPhaseIfNeeded(call, t)
         throw t
     } finally {
@@ -666,12 +657,6 @@ internal fun normalizeCallFailure(
         else -> error
     }
 
-private fun closeIfHeld(response: Response?) {
-    if (response != null) {
-        closeQuietly(response)
-    }
-}
-
 /**
  * A transport that returns null fails the attempt as an I/O error, as `Suspensions` fails an async
  * transport stage that completes with null (SEAM-16, ASYNC-1).
@@ -687,7 +672,7 @@ private const val NULL_TRANSPORT_RESPONSE: String = "Transport returned null res
 internal fun <T : Any> requireNonNullResult(
     value: T?,
     source: String,
-): T = value ?: throw IllegalStateException("$source returned null")
+): T = value ?: error("$source returned null")
 
 /**
  * Widens a value Kotlin types as non-null to nullable, so a null a Java implementation returned

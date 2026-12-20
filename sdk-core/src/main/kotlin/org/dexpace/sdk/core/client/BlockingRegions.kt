@@ -241,7 +241,7 @@ internal object BlockingRegions {
             val interruptRelevant =
                 thrown == null || (thrown is InterruptedIOException && thrown !is java.net.SocketTimeoutException)
             if (interruptRelevant && Thread.currentThread().isInterrupted && !call.isSelfOrAncestorAborted()) {
-                call.cancelByInterrupt()
+                call.cancel(byDeadline = false)
             }
         }
     }
