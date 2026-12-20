@@ -14,6 +14,8 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
+import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
+import org.slf4j.event.Level
 import java.net.URL
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -84,6 +86,21 @@ class OutboundHeaderPolicyTest {
             p.shouldWarnForDroppedHeader("X-Header-Overflow"),
             "past the cap, new distinct header names must not grow the dedup set",
         )
+    }
+
+    @Test
+    fun `a drop logged while WARN is off leaves the once-per-header warning unspent`() {
+        // ONCE_PER_HEADER records a name when it warns: copyHeaders asks only when WARN can log, so
+        // a drop while WARN is off does not consume the one warning that name gets.
+        val p = policy(logging = DroppedHeaderLogging.ONCE_PER_HEADER)
+        val warnOff = ClientLogger.forTesting(FakeSlf4jLogger(threshold = Level.ERROR))
+        val headers = Headers.Builder().add("X-Bad", "reject-me").build()
+
+        p.copyHeaders(headers, warnOff, "test.dropped", "test.rejected", "rejected") { _, _ ->
+            throw IllegalArgumentException("bad header")
+        }
+
+        assertTrue(p.shouldWarnForDroppedHeader("X-Bad"), "the first WARN-level drop of X-Bad still warns")
     }
 
     @Test

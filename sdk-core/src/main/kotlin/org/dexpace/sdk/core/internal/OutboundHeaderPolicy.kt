@@ -58,7 +58,7 @@ public class OutboundHeaderPolicy(
      * is disabled would consume the one-shot without emitting anything. The dedup set is bounded at
      * [MAX_WARNED_DROPPED_HEADERS] entries so unbounded distinct names cannot leak memory.
      */
-    public fun shouldWarnForDroppedHeader(rawName: String): Boolean =
+    internal fun shouldWarnForDroppedHeader(rawName: String): Boolean =
         when (droppedHeaderLogging) {
             DroppedHeaderLogging.PER_OCCURRENCE -> true
             DroppedHeaderLogging.ONCE_PER_HEADER ->
@@ -96,6 +96,8 @@ public class OutboundHeaderPolicy(
                 try {
                     addHeader(rawName, value)
                 } catch (e: IllegalArgumentException) {
+                    // Ask only when WARN can log: under ONCE_PER_HEADER the answer spends the name's
+                    // one warning, which a disabled WARN would waste.
                     val warn = logger.canLog(LogLevel.WARNING) && shouldWarnForDroppedHeader(rawName)
                     val event = if (warn) logger.atWarning() else logger.atVerbose()
                     event
