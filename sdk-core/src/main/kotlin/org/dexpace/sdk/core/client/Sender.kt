@@ -20,7 +20,6 @@ import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Supplier
 
@@ -168,9 +167,11 @@ private fun Sender.requireExecutor(): Executor =
     }
 
 /**
- * Applies [handler] once [inner] completes. A send that completed before the handler was attached
+ * Applies [handler] once [inner] completes. A response that arrived before the handler was attached
  * would run it inline, on the thread calling `sendAsync`; it is handed to [executor] instead, so a
- * handler never blocks that caller (PIPE-42), and a rejection fails the future (ASYNC-2).
+ * handler never blocks that caller (PIPE-42). An executor that throws fails the future with what it
+ * threw and closes the response (ASYNC-2, PIPE-57). A failed send runs no handler, so it completes
+ * the future with the call's own failure in place, as before.
  */
 private fun <T> sendAsyncWithHandler(
     inner: CompletableFuture<Response>,
@@ -181,12 +182,17 @@ private fun <T> sendAsyncWithHandler(
     val caller = Thread.currentThread()
     val attaching = AtomicBoolean(true)
     inner.whenComplete { response, error ->
-        if (attaching.get() && Thread.currentThread() === caller) {
+        val inline = attaching.get() && Thread.currentThread() === caller
+        if (inline && error == null && response != null) {
             try {
-                executor.execute { applyHandler(outer, handler, response, error) }
-            } catch (rejected: RejectedExecutionException) {
+                executor.execute { applyHandler(outer, handler, response, null) }
+            } catch (vm: VirtualMachineError) {
                 closeQuietly(response)
-                outer.finishExceptionally(rejected)
+                outer.finishExceptionally(vm)
+                throw vm
+            } catch (t: Throwable) {
+                closeQuietly(response)
+                outer.finishExceptionally(t)
             }
         } else {
             applyHandler(outer, handler, response, error)

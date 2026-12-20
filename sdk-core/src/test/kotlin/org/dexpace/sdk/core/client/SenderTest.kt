@@ -429,6 +429,56 @@ class SenderTest {
         assertEquals(1, body.closeCount, "the response must be closed once")
     }
 
+    @Test
+    fun `an executor that throws fails the future with what it threw and closes the response`() {
+        // PIPE-57: the future completes on every terminal path, an executor failing in any way included.
+        val body = CloseCountingResponseBody.ofText("ok")
+        val sender = completedSender(okResponse(sampleReq, body))
+        val thrown = IllegalStateException("executor shut down")
+        val future =
+            sender.sendAsync(
+                sampleReq,
+                ResponseHandler { it.status.code },
+                RequestOptions.EMPTY,
+                Executor { throw thrown },
+            )
+
+        val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertSame(thrown, failure.cause)
+        assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    @Test
+    fun `a failed send completes the future with its own failure, whatever the executor does`() {
+        // PIPE-57: the future completes with the call's failure; a failed send runs no handler, so
+        // the executor is not asked and its rejection cannot take the failure's place.
+        val sendFailure = IOException("connection reset")
+        val sender =
+            object : Sender {
+                override fun send(
+                    request: Request,
+                    options: RequestOptions,
+                ): Response = error("not called: sendAsync is overridden")
+
+                override fun sendAsync(
+                    request: Request,
+                    options: RequestOptions,
+                    executor: Executor,
+                ): CompletableFuture<Response> =
+                    CompletableFuture<Response>().apply { completeExceptionally(sendFailure) }
+            }
+        val future =
+            sender.sendAsync(
+                sampleReq,
+                ResponseHandler { it.status.code },
+                RequestOptions.EMPTY,
+                Executor { throw RejectedExecutionException("full") },
+            )
+
+        val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertSame(sendFailure, failure.cause)
+    }
+
     /** A Sender whose sendAsync returns an already-completed future holding [response]. */
     private fun completedSender(response: Response): Sender =
         object : Sender {
