@@ -91,19 +91,20 @@ private suspend fun awaitResponse(future: CompletableFuture<Response>): Response
             future.cancel(true)
         }
         future.whenComplete { response, error ->
-            if (error != null) {
-                val cause = Futures.unwrap(error)
-                if (cause is CancellationException) {
-                    cont.cancel(cause)
-                } else if (cont.isActive) {
-                    cont.resumeWithException(cause)
+            when {
+                error != null -> {
+                    val cause = Futures.unwrap(error)
+                    if (cause is CancellationException) {
+                        cont.cancel(cause)
+                    } else if (cont.isActive) {
+                        cont.resumeWithException(cause)
+                    }
                 }
-            } else if (response != null) {
-                cont.resume(response) { _, orphaned, _ ->
-                    closeQuietly(orphaned)
-                }
-            } else if (cont.isActive) {
-                cont.resumeWithException(IllegalStateException("Sender completed with null response"))
+                response != null ->
+                    cont.resume(response) { _, orphaned, _ ->
+                        closeQuietly(orphaned)
+                    }
+                cont.isActive -> cont.resumeWithException(IllegalStateException("Sender completed with null response"))
             }
         }
     }
@@ -197,8 +198,8 @@ private fun resumeFailureOnce(
 private class ReadCancelState {
     private val lock = ReentrantLock()
     private var worker: Thread? = null
-    private var cancelled: Boolean = false
-    private var deliveredInterrupt: Boolean = false
+    private var cancelled = false
+    private var deliveredInterrupt = false
 
     fun enterWorker(): Boolean =
         lock.withLock {
