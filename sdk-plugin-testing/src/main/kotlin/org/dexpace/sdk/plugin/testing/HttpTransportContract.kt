@@ -649,21 +649,22 @@ public abstract class HttpTransportContract {
                     "blocking transport must return null from executeAsync",
                 )
             } else {
-                server.enqueue(MockResponse.Builder().code(200).body("async-ok").build())
+                // The server answers only once the completion callback is attached: a stage that
+                // completed first would run the callback on the calling thread whoever completed it.
+                val release = CountDownLatch(1)
+                server.dispatcher = holdHeadersDispatcher(release, holdSeconds = 10L)
                 val callerThread = Thread.currentThread()
                 val completionThread = AtomicReference<Thread?>()
                 val stage =
                     requireNotNull(transport.executeAsync(getRequest("/async-cap"), Call.NONE)) {
                         "non-blocking transport must return non-null stage from executeAsync"
                     }
-                val response =
-                    stage
-                        .whenComplete { _, _ -> completionThread.set(Thread.currentThread()) }
-                        .toCompletableFuture()
-                        .get(5, TimeUnit.SECONDS)
+                val completed = stage.whenComplete { _, _ -> completionThread.set(Thread.currentThread()) }
+                release.countDown()
+                val response = completed.toCompletableFuture().get(5, TimeUnit.SECONDS)
                 response.use { r ->
                     assertEquals(200, r.status.code)
-                    assertEquals("async-ok", r.body?.string())
+                    assertEquals("late", r.body?.string())
                 }
                 assertNotNull(completionThread.get())
                 assertTrue(
