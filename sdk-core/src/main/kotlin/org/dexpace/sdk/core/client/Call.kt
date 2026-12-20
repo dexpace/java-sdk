@@ -24,6 +24,7 @@ import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.instrumentation.Span
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -177,19 +178,12 @@ public class Call internal constructor(
 
     init {
         val defaultRoot = parent?.trustRoot ?: options.trustAnchor ?: initialRequest?.url
+        val explicitRoot = if (trustRoot !== defaultRoot) trustRoot else null
         clockOrPlan =
-            if (plan != null) {
-                if (trustRoot != null && trustRoot !== defaultRoot) {
-                    PlanWithTrustRoot(plan, trustRoot)
-                } else {
-                    plan
-                }
-            } else {
-                if (trustRoot != null && trustRoot !== defaultRoot) {
-                    ClockWithTrustRoot(clock, trustRoot)
-                } else {
-                    clock
-                }
+            when {
+                explicitRoot == null -> plan ?: clock
+                plan != null -> PlanWithTrustRoot(plan, explicitRoot)
+                else -> ClockWithTrustRoot(clock, explicitRoot)
             }
         var initFlags = 0
         if (isSideCall) {
@@ -931,7 +925,7 @@ internal fun Call.isEarliestDeadlineCallDeadline(): Boolean {
 }
 
 internal fun isCancellationIo(error: Throwable?): Boolean =
-    error is InterruptedIOException && error !is java.net.SocketTimeoutException
+    error is InterruptedIOException && error !is SocketTimeoutException
 
 private class PlanWithTrustRoot(
     val plan: CallPlan,
@@ -993,10 +987,7 @@ private object CallAbortLogger {
     }
 }
 
-internal fun Call.hasEventSinks(): Boolean {
-    val sinks = plan?.eventSinks
-    return sinks != null && sinks.isNotEmpty()
-}
+internal fun Call.hasEventSinks(): Boolean = !plan?.eventSinks.isNullOrEmpty()
 
 internal fun Call.recordAbortPhaseIfUnset(phaseAtAbort: Int) {
     if (abortPhase < 0) {
@@ -1032,7 +1023,7 @@ private fun isEventObserved(
     event: EventDefinition<*>,
 ): Boolean {
     val sinks = plan?.eventSinks
-    if (sinks == null || sinks.isEmpty()) {
+    if (sinks.isNullOrEmpty()) {
         return false
     }
     for (i in sinks.indices) {
@@ -1050,7 +1041,7 @@ private fun <T : Any> deliverEvent(
     callId: Long,
 ) {
     val sinks = plan?.eventSinks
-    if (sinks == null || sinks.isEmpty()) {
+    if (sinks.isNullOrEmpty()) {
         return
     }
     for (i in sinks.indices) {
@@ -1124,7 +1115,7 @@ private fun Call.sleepUnbounded(duration: Duration) {
 private fun Call.sleepInSlices(duration: Duration) {
     var remaining = duration
     while (!remaining.isZero && !remaining.isNegative) {
-        val slice = if (remaining > maxSleepSlice) maxSleepSlice else remaining
+        val slice = remaining.coerceAtMost(maxSleepSlice)
         sleepClockInterruptibly(slice)
         throwIfAborted()
         remaining = remaining.minus(slice)
@@ -1154,9 +1145,7 @@ private fun Call.handleInterruptedWait(
 
 private fun unwrapExecutionException(e: ExecutionException): Throwable =
     when (val cause = e.cause) {
-        is IOException -> cause
-        is RuntimeException -> cause
-        is Error -> cause
+        is IOException, is RuntimeException, is Error -> cause
         null -> IOException("Awaited future failed", e)
         else -> IOException(cause.message ?: "Awaited future failed", cause)
     }

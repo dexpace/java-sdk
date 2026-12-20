@@ -119,12 +119,10 @@ public object TransportFailures {
             is IOException -> classify(cause, call)
             is UncheckedIOException -> classifyUncheckedIo(cause, call)
             is CancellationException ->
-                if (call.isCancelled) {
-                    InterruptedIOException(CALL_CANCELLED).apply { initCause(cause) }
-                } else if (call.isCallDeadlineExceededNow()) {
-                    DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
-                } else {
-                    error
+                when {
+                    call.isCancelled -> InterruptedIOException(CALL_CANCELLED).apply { initCause(cause) }
+                    call.isCallDeadlineExceededNow() -> DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
+                    else -> error
                 }
             else -> error
         }
@@ -217,9 +215,9 @@ public object TransportFailures {
     ): Boolean {
         var cur: Throwable? = first.cause ?: return false
         val seen = IdentityHashMap<Throwable, Boolean>()
-        seen[root] = java.lang.Boolean.TRUE
-        seen[first] = java.lang.Boolean.TRUE
-        while (cur != null && seen.put(cur, java.lang.Boolean.TRUE) == null) {
+        seen[root] = true
+        seen[first] = true
+        while (cur != null && seen.put(cur, true) == null) {
             if (cur is Retryable) {
                 return !cur.isRetryable
             }

@@ -7,7 +7,10 @@
 
 package org.dexpace.sdk.core.client
 
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
@@ -29,19 +32,7 @@ private class ForkFrame(
 
 private val activeForkFrame: ThreadLocal<ForkFrame?> = ThreadLocal()
 
-internal fun Call.isCurrentThreadInsideFork(): Boolean {
-    if (regionState !is RegionTable) {
-        return false
-    }
-    var frame = activeForkFrame.get()
-    while (frame != null) {
-        if (frame.call === this) {
-            return true
-        }
-        frame = frame.parent
-    }
-    return false
-}
+internal fun Call.isCurrentThreadInsideFork(): Boolean = regionState is RegionTable && currentThreadForkOwner() != null
 
 internal fun Call.currentThreadForkOwner(): Any? {
     var frame = activeForkFrame.get()
@@ -182,14 +173,7 @@ internal fun Call.registerBoundCall(child: Call): Boolean {
                 rejected = true
                 rejectByDeadline = isCallDeadlineFlagSet() && !isCancelled
             }
-            isDone() -> {
-                rejected = true
-                rejectByDeadline = false
-            }
-            forkOwner != null && table.isOwnerReturned(forkOwner) -> {
-                rejected = true
-                rejectByDeadline = false
-            }
+            isDone() || (forkOwner != null && table.isOwnerReturned(forkOwner)) -> rejected = true
             else -> {
                 val list = table.boundCalls ?: ArrayList<RegionTable.BoundCallEntry>(2).also { table.boundCalls = it }
                 list.add(RegionTable.BoundCallEntry(child, forkOwner))
@@ -227,27 +211,8 @@ internal fun Call.cancelRemainingOnCallEnd() {
     // forksToCancel and boundToCancel in a Ref object each, allocated on every run.
     state.lock.lockYielding()
     try {
-        forksToCancel =
-            state.forks?.let { list ->
-                if (list.isEmpty()) {
-                    null
-                } else {
-                    ArrayList(list).also { list.clear() }
-                }
-            }
-        boundToCancel =
-            state.boundCalls?.let { list ->
-                if (list.isEmpty()) {
-                    null
-                } else {
-                    ArrayList<Call>(list.size).apply {
-                        for (i in 0 until list.size) {
-                            add(list[i].child)
-                        }
-                        list.clear()
-                    }
-                }
-            }
+        forksToCancel = state.drainAllForks()
+        boundToCancel = state.drainAllBoundCalls()
     } finally {
         state.lock.unlock()
     }
@@ -275,13 +240,13 @@ internal fun cancelBoundCallList(
 }
 
 /** Returns the exception matching this call's or any bound ancestor's abort flag. */
-internal fun Call.selfOrAncestorAbortException(cause: Throwable? = null): java.io.IOException {
+internal fun Call.selfOrAncestorAbortException(cause: Throwable? = null): IOException {
     var cur: Call? = this
     var sawDeadline = false
     while (cur != null) {
         val f = cur.flags
         if ((f and Call.FLAG_CANCELLED) != 0) {
-            return java.io.InterruptedIOException(CALL_CANCELLED).apply {
+            return InterruptedIOException(CALL_CANCELLED).apply {
                 if (cause != null) {
                     initCause(cause)
                 }
@@ -293,9 +258,9 @@ internal fun Call.selfOrAncestorAbortException(cause: Throwable? = null): java.i
         cur = cur.parent
     }
     return if (sawDeadline) {
-        org.dexpace.sdk.core.http.response.exception.DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
+        DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
     } else {
-        java.io.InterruptedIOException(CALL_CANCELLED).apply {
+        InterruptedIOException(CALL_CANCELLED).apply {
             if (cause != null) {
                 initCause(cause)
             }
@@ -321,27 +286,8 @@ internal fun Call.performCancelActionsInternal(byDeadline: Boolean) {
                 entry.deliveredInterrupt = true
             }
         }
-        forksToCancel =
-            table.forks?.let { list ->
-                if (list.isEmpty()) {
-                    null
-                } else {
-                    ArrayList(list).also { list.clear() }
-                }
-            }
-        boundToCancel =
-            table.boundCalls?.let { list ->
-                if (list.isEmpty()) {
-                    null
-                } else {
-                    ArrayList<Call>(list.size).apply {
-                        for (i in 0 until list.size) {
-                            add(list[i].child)
-                        }
-                        list.clear()
-                    }
-                }
-            }
+        forksToCancel = table.drainAllForks()
+        boundToCancel = table.drainAllBoundCalls()
     } finally {
         table.lock.unlock()
     }
@@ -349,8 +295,5 @@ internal fun Call.performCancelActionsInternal(byDeadline: Boolean) {
     cancelForkList(forksToCancel)
     cancelBoundCallList(boundToCancel, byDeadline)
     fireAbortHooks(finalAbort = true)
-    val leaf = activeLeaf as? AbortableLeaf
-    if (leaf != null) {
-        leaf.abort(byDeadline)
-    }
+    (activeLeaf as? AbortableLeaf)?.abort(byDeadline)
 }

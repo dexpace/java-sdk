@@ -122,12 +122,8 @@ public class ProxyOptions private constructor(
         val proxy = Proxy(javaType, address)
         return object : ProxySelector() {
             override fun select(uri: URI?): List<Proxy> {
-                val host = uri?.host ?: return listOf(Proxy.NO_PROXY)
-                return if (bypassesProxy(host)) {
-                    listOf(Proxy.NO_PROXY)
-                } else {
-                    listOf(proxy)
-                }
+                val host = uri?.host
+                return listOf(if (host == null || bypassesProxy(host)) Proxy.NO_PROXY else proxy)
             }
 
             override fun connectFailed(
@@ -176,56 +172,35 @@ public class ProxyOptions private constructor(
         private var bypassAllHosts: Boolean = false
 
         internal constructor(source: ProxyOptions) : this() {
-            this.type = source.type
-            this.address = source.address
-            this.nonProxyHosts = source.nonProxyHosts
-            this.username = source.username
-            this.password = source.password
-            this.challengeHandler = source.challengeHandler
-            this.bypassAllHosts = source.bypassAllHosts
+            type = source.type
+            address = source.address
+            nonProxyHosts = source.nonProxyHosts
+            username = source.username
+            password = source.password
+            challengeHandler = source.challengeHandler
+            bypassAllHosts = source.bypassAllHosts
         }
 
         /** Sets the proxy protocol [Type]. Required before [build]. */
-        public fun type(value: Type): Builder =
-            apply {
-                this.type = value
-            }
+        public fun type(value: Type): Builder = apply { type = value }
 
         /** Sets the proxy socket [address]. Required before [build]. */
-        public fun address(value: InetSocketAddress): Builder =
-            apply {
-                this.address = value
-            }
+        public fun address(value: InetSocketAddress): Builder = apply { address = value }
 
         /** Sets the glob patterns for hosts that bypass the proxy. Copied defensively. */
-        public fun nonProxyHosts(value: List<String>): Builder =
-            apply {
-                this.nonProxyHosts = value.toList()
-            }
+        public fun nonProxyHosts(value: List<String>): Builder = apply { nonProxyHosts = value.toList() }
 
         /** Sets the optional Basic proxy username, or `null` to clear it. */
-        public fun username(value: String?): Builder =
-            apply {
-                this.username = value
-            }
+        public fun username(value: String?): Builder = apply { username = value }
 
         /** Sets the optional Basic proxy password, or `null` to clear it. */
-        public fun password(value: String?): Builder =
-            apply {
-                this.password = value
-            }
+        public fun password(value: String?): Builder = apply { password = value }
 
         /** Sets the optional [ChallengeHandler] slot, or `null` to clear it. */
-        public fun challengeHandler(value: ChallengeHandler?): Builder =
-            apply {
-                this.challengeHandler = value
-            }
+        public fun challengeHandler(value: ChallengeHandler?): Builder = apply { challengeHandler = value }
 
         /** Sets whether to bypass the proxy for every host regardless of [nonProxyHosts]. */
-        public fun bypassAllHosts(value: Boolean): Builder =
-            apply {
-                this.bypassAllHosts = value
-            }
+        public fun bypassAllHosts(value: Boolean): Builder = apply { bypassAllHosts = value }
 
         /**
          * Materializes the immutable [ProxyOptions].
@@ -365,7 +340,7 @@ public class ProxyOptions private constructor(
             // URI.getPort returns -1 when absent. The user *must* specify a port — we don't
             // guess defaults (80/443) because the request's target scheme is unrelated to the
             // proxy's listen port.
-            if (rawPort < 0 || rawPort > MAX_PORT) {
+            if (rawPort !in 0..MAX_PORT) {
                 logger.atWarning()
                     .event("proxy.config.invalid")
                     .field("url", url)
@@ -472,7 +447,7 @@ public class ProxyOptions private constructor(
                     .field("message", "Proxy port is not numeric; ignoring").log()
                 return null
             }
-            if (n < 0 || n > MAX_PORT) {
+            if (n !in 0..MAX_PORT) {
                 logger.atWarning()
                     .event("proxy.config.invalid")
                     .field("port", n)
@@ -484,20 +459,20 @@ public class ProxyOptions private constructor(
 
         /** Converts a shell-style glob (`*.internal.example.com`, `127.*`) to a regex `Pattern`. */
         internal fun compileGlob(pattern: String): Pattern {
-            val sb = StringBuilder(pattern.length + GLOB_BUILDER_SLACK)
-            for (c in pattern) {
-                when (c) {
-                    '*' -> sb.append(".*")
-                    '?' -> sb.append('.')
-                    '.', '\\', '+', '(', ')', '[', ']', '{', '}', '^', '$', '|' -> {
-                        sb.append('\\').append(c)
+            val regex =
+                buildString(pattern.length + GLOB_BUILDER_SLACK) {
+                    for (c in pattern) {
+                        when (c) {
+                            '*' -> append(".*")
+                            '?' -> append('.')
+                            '.', '\\', '+', '(', ')', '[', ']', '{', '}', '^', '$', '|' -> append('\\').append(c)
+                            else -> append(c)
+                        }
                     }
-                    else -> sb.append(c)
                 }
-            }
             // `Pattern.matches()` semantics require full-string match; CASE_INSENSITIVE so
             // `*.example.com` matches `API.EXAMPLE.COM` (host names are case-insensitive).
-            return Pattern.compile(sb.toString(), Pattern.CASE_INSENSITIVE)
+            return Pattern.compile(regex, Pattern.CASE_INSENSITIVE)
         }
 
         // Note: the previous BYPASS_ALL sentinel (listOf("*")) has been replaced by the

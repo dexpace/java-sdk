@@ -17,6 +17,7 @@ import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.io.IOException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.function.Supplier
@@ -169,12 +170,11 @@ private fun <T> sendAsyncWithHandler(
 ): CompletableFuture<T> {
     val outer = HandlerFuture<T>(inner)
     inner.whenComplete { response, error ->
-        if (error != null) {
-            outer.finishExceptionally(normalizeHandlerError(Futures.unwrap(error)))
-        } else if (response != null) {
-            if (outer.isDone) {
-                closeQuietly(response)
-            } else {
+        when {
+            error != null -> outer.finishExceptionally(normalizeHandlerError(Futures.unwrap(error)))
+            response == null -> outer.finishExceptionally(IllegalStateException("Sender completed with null response"))
+            outer.isDone -> closeQuietly(response)
+            else ->
                 try {
                     val value = response.use { handler.handle(it) }
                     if (!outer.finishNormally(value) && value is AutoCloseable) {
@@ -188,16 +188,13 @@ private fun <T> sendAsyncWithHandler(
                 } catch (t: Throwable) {
                     outer.finishExceptionally(normalizeHandlerError(t))
                 }
-            }
-        } else {
-            outer.finishExceptionally(IllegalStateException("Sender completed with null response"))
         }
     }
     return outer
 }
 
 private fun normalizeHandlerError(error: Throwable): Throwable =
-    if (error is java.util.concurrent.CancellationException) {
+    if (error is CancellationException) {
         IOException("Response handler or call failed with cancellation", error)
     } else {
         error

@@ -119,6 +119,29 @@ internal class RegionTable(
         return false
     }
 
+    /** Removes and returns every registered fork, or returns `null` when none is registered. */
+    fun drainAllForks(): List<RegisteredFork>? {
+        val list = forks
+        if (list.isNullOrEmpty()) {
+            return null
+        }
+        return ArrayList(list).also { list.clear() }
+    }
+
+    /** Removes every bound call and returns their child calls, or returns `null` when none is bound. */
+    fun drainAllBoundCalls(): List<Call>? {
+        val list = boundCalls
+        if (list.isNullOrEmpty()) {
+            return null
+        }
+        val children = ArrayList<Call>(list.size)
+        for (i in 0 until list.size) {
+            children.add(list[i].child)
+        }
+        list.clear()
+        return children
+    }
+
     fun drainForksForOwner(owner: Any): List<RegisteredFork>? {
         val list = forks ?: return null
         var drained: MutableList<RegisteredFork>? = null
