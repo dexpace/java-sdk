@@ -245,12 +245,14 @@ class OriginTest {
                 "https://user:s3cret@*.example",
                 "https://user:s3cret@ap i.example/?token=s3cret",
                 "https:/user:s3cret@api.example",
+                // `URL` quotes the whole input when it finds no scheme.
+                "//user:s3cret@api.example",
             )
         for (input in rejected) {
             val failure = assertFailsWith<IllegalArgumentException> { Origin.parseTrustedOrigin(input) }
             val message = failure.message.orEmpty()
             assertTrue(message.startsWith("Invalid trusted origin"), message)
-            assertFalse(message.contains("s3cret"), "$input -> $message")
+            assertFalse(failure.stackTraceToString().contains("s3cret"), "$input -> ${failure.stackTraceToString()}")
         }
     }
 }

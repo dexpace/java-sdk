@@ -119,10 +119,10 @@ internal class Origin private constructor(
             val url =
                 try {
                     URL(origin)
-                } catch (e: MalformedURLException) {
+                } catch (_: MalformedURLException) {
+                    // No cause: its message quotes the origin unredacted (XCUT-19).
                     throw IllegalArgumentException(
                         "Invalid trusted origin '$shown': must be an absolute http or https URL",
-                        e,
                     )
                 }
             require(UrlParts.isHttpScheme(url.protocol)) {

@@ -415,16 +415,20 @@ class RequestTest {
     }
 
     @Test
-    fun `an invalid URL's message never echoes its userinfo or query`() {
+    fun `an invalid URL's error and its causes never echo its userinfo or query`() {
         val fromString =
             assertFailsWith<IllegalArgumentException> { Request.builder().url("htp://user:s3cret@h.example/?k=s3cret") }
-        assertFalse(fromString.message.orEmpty().contains("s3cret"), fromString.message)
+        assertFalse(fromString.stackTraceToString().contains("s3cret"), fromString.stackTraceToString())
         assertTrue(fromString.message.orEmpty().startsWith("Invalid URL: "), fromString.message)
+
+        // `URL` quotes the whole input when it finds no scheme: "no protocol: h.example/?k=s3cret".
+        val noScheme = assertFailsWith<IllegalArgumentException> { Request.builder().url("h.example/?k=s3cret") }
+        assertFalse(noScheme.stackTraceToString().contains("s3cret"), noScheme.stackTraceToString())
 
         val fromUri =
             assertFailsWith<IllegalArgumentException> {
                 Request.builder().url(java.net.URI("bogus://user:s3cret@h.example/?k=s3cret"))
             }
-        assertFalse(fromUri.message.orEmpty().contains("s3cret"), fromUri.message)
+        assertFalse(fromUri.stackTraceToString().contains("s3cret"), fromUri.stackTraceToString())
     }
 }

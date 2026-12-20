@@ -135,8 +135,9 @@ public data class Request private constructor(
             apply {
                 try {
                     this.url = URL(url)
-                } catch (e: MalformedURLException) {
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(url)}", e)
+                } catch (_: MalformedURLException) {
+                    // No cause: its message quotes the URL unredacted (XCUT-19).
+                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(url)}")
                 }
             }
 
@@ -150,13 +151,14 @@ public data class Request private constructor(
             apply {
                 try {
                     this.url = uri.toURL()
-                } catch (e: MalformedURLException) {
+                } catch (_: MalformedURLException) {
                     // A missing protocol handler surfaces as MalformedURLException...
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(uri.toString())}", e)
-                } catch (e: IllegalArgumentException) {
-                    // ...while a non-absolute URI throws an unwrapped IllegalArgumentException;
-                    // both are re-thrown with the same contextual message.
-                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(uri.toString())}", e)
+                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(uri.toString())}")
+                } catch (_: IllegalArgumentException) {
+                    // ...while a non-absolute URI throws an unwrapped IllegalArgumentException; both
+                    // are re-thrown with the same message and no cause, whose message may quote the
+                    // URI unredacted (XCUT-19).
+                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(uri.toString())}")
                 }
             }
 
