@@ -158,6 +158,15 @@ class MediaTypeTest {
     }
 
     @Test
+    fun `parse unescapes a quoted-pair that ends the parameter value`() {
+        // boundary="abc\\" → abc\ and boundary="abc\"" → abc" (RFC 9110 section 5.6.4)
+        assertEquals("abc\\", MediaType.parse("multipart/form-data; boundary=\"abc\\\\\"").parameters["boundary"])
+        assertEquals("abc\"", MediaType.parse("multipart/form-data; boundary=\"abc\\\"\"").parameters["boundary"])
+        val rendered = MediaType.of("multipart", "form-data", mapOf("boundary" to "ends\\"))
+        assertEquals(rendered, MediaType.parse(rendered.toString()))
+    }
+
+    @Test
     fun `parse accepts wildcard-wildcard`() {
         val mt = MediaType.parse("*/*")
         assertEquals("*", mt.type)
