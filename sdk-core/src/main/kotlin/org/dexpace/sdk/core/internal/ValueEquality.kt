@@ -49,6 +49,9 @@ import java.util.Objects
  *
  * Both methods are null-safe: two `null` references are equal and hash to `0`.
  *
+ * No `sdk-core` type calls these helpers today: they stay `public` in the internal tier, rather than
+ * Kotlin `internal`, for value types a DTO generator emits into other modules (#429).
+ *
  * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
  * for both Kotlin and Java callers.
  */

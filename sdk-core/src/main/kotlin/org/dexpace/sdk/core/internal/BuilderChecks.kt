@@ -31,7 +31,8 @@ import org.dexpace.sdk.core.InternalDexpaceApi
  *
  * Replacing the ad-hoc `checkNotNull(field) { "Field is required." }` calls scattered
  * across builders with this helper keeps the missing-field diagnostics identical, which
- * matters most once builders are emitted by codegen.
+ * matters most once builders are emitted by codegen. It stays `public` in the internal tier, rather
+ * than Kotlin `internal`, for those generated builders in other modules.
  *
  * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
  * for both Kotlin and Java callers.

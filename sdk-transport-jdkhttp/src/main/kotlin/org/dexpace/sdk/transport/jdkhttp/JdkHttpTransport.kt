@@ -249,6 +249,10 @@ public class JdkHttpTransport private constructor(
      * no-op: the caller owns the client's lifecycle and may continue using it after the
      * transport is closed.
      *
+     * Either way the read-timeout scheduler is left running: a response body obtained before
+     * close may still be read, and each blocking read arms its idle timer there. Its one daemon
+     * thread exits once no timer has been pending for a second.
+     *
      * Idempotent — repeated calls latch on the first invocation. Interrupt-safe — the close
      * path uses non-blocking shutdown semantics so `Thread.interrupt()` is preserved as-is.
      */

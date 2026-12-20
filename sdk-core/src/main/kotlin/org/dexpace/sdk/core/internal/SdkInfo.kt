@@ -7,8 +7,6 @@
 
 package org.dexpace.sdk.core.internal
 
-import org.dexpace.sdk.core.InternalDexpaceApi
-
 /**
  * Static descriptor of the running SDK build and host JVM environment, used to construct the
  * default identity tokens emitted by
@@ -32,12 +30,8 @@ import org.dexpace.sdk.core.InternalDexpaceApi
  * ## Thread-safety
  *
  * All members are immutable, evaluated once at class-init time. Safe to share.
- *
- * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
- * for both Kotlin and Java callers.
  */
-@InternalDexpaceApi
-public object SdkInfo {
+internal object SdkInfo {
     /**
      * The SDK's `Implementation-Version` as embedded in the JAR manifest, or `"unknown"`
      * when running from class files without a manifest (e.g. local unit tests).
