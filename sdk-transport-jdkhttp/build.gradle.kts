@@ -22,11 +22,10 @@ plugins {
 // and Java compile tasks must agree on the target; Gradle's JVM-target-validation rejects
 // mismatches between `compileJava` and `compileKotlin`.
 //
-// Follow the same override pattern documented on `sdk-async-virtualthreads/build.gradle.kts`
-// (S2.12 — Toolchain discipline): set `kotlin { jvmToolchain(11) }`,
-// `java { sourceCompatibility / targetCompatibility = VERSION_11 + toolchain }`, AND override
-// `compilerOptions { jvmTarget.set(JvmTarget.JVM_11) }` so the root build's JVM_1_8 default
-// is replaced for every Kotlin compile task in this module.
+// Follow the cross-compile toolchain discipline documented in `docs/architecture.md`: set
+// `kotlin { jvmToolchain(11) }`, `java { sourceCompatibility / targetCompatibility = VERSION_11 +
+// toolchain }`, AND override `compilerOptions { jvmTarget.set(JvmTarget.JVM_11) }` so the root
+// build's JVM_1_8 default is replaced for every Kotlin compile task in this module.
 kotlin {
     jvmToolchain(11)
 }

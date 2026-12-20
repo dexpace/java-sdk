@@ -48,7 +48,7 @@ tasks.withType<KotlinCompile>().configureEach {
     }
 }
 
-// Detekt is disabled here for the same reason as sdk-transport-jdkhttp and sdk-async-virtualthreads:
+// Detekt is disabled here for the same reason as sdk-transport-jdkhttp:
 // detekt 1.23.x crashes parsing the JDK 25+ system toolchain version when a module targets a non-8
 // toolchain (detekt/detekt#8714). Re-enable when detekt 1.23.x embeds Kotlin >= 2.1.20 or the build
 // moves to detekt 2.x. ktlint and explicit-API strict mode stay on.
