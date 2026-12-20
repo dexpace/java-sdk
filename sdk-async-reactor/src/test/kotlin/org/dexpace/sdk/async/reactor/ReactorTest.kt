@@ -44,6 +44,7 @@ import java.io.IOException
 import java.net.URL
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
@@ -186,7 +187,14 @@ class ReactorTest {
     @Test
     fun `sendMono surfaces unwrapped errors via onError`() {
         val sentinel = IOException("net")
-        val sender = FutureSender { CompletableFuture<Response>().apply { completeExceptionally(sentinel) } }
+        val sender =
+            FutureSender {
+                CompletableFuture<Response>().apply {
+                    completeExceptionally(
+                        CompletionException(sentinel),
+                    )
+                }
+            }
         StepVerifier.create(sender.sendMono(getRequest()))
             .expectErrorMatches { it === sentinel }
             .verify(FAILSAFE_TIMEOUT)

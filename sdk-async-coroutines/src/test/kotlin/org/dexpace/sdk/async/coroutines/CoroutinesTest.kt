@@ -50,6 +50,7 @@ import java.io.IOException
 import java.net.URL
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executor
@@ -178,7 +179,13 @@ class CoroutinesTest {
     fun `sendAwait surfaces unwrapped failure from sendAsync`() =
         runBlocking {
             val sender =
-                FutureSender { CompletableFuture<Response>().apply { completeExceptionally(IOException("net")) } }
+                FutureSender {
+                    CompletableFuture<Response>().apply {
+                        completeExceptionally(
+                            CompletionException(IOException("net")),
+                        )
+                    }
+                }
             val thrown = assertFailsWith<IOException> { sender.sendAwait(getRequest()) }
             assertEquals("net", thrown.message)
         }

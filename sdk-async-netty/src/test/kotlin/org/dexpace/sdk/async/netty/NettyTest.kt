@@ -34,6 +34,7 @@ import java.io.IOException
 import java.net.URL
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutorService
@@ -158,7 +159,14 @@ class NettyTest {
     @Test
     fun `sendNetty unwraps CompletionException into original failure`() {
         val sentinel = IOException("net")
-        val sender = FutureSender { CompletableFuture<Response>().apply { completeExceptionally(sentinel) } }
+        val sender =
+            FutureSender {
+                CompletableFuture<Response>().apply {
+                    completeExceptionally(
+                        CompletionException(sentinel),
+                    )
+                }
+            }
         val future = sender.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
         assertTrue(future.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         assertFalse(future.isSuccess)
