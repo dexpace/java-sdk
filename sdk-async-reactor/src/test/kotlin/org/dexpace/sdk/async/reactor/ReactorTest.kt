@@ -27,6 +27,7 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.FutureSender
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.StalledSseProbeServer
 import org.dexpace.sdk.plugin.testing.WireCancelProbeServer
@@ -185,23 +186,7 @@ class ReactorTest {
     @Test
     fun `sendMono surfaces unwrapped errors via onError`() {
         val sentinel = IOException("net")
-        val sender =
-            object : Sender {
-                override fun send(
-                    request: Request,
-                    options: RequestOptions,
-                ): Response = throw sentinel
-
-                override fun sendAsync(
-                    request: Request,
-                    options: RequestOptions,
-                    executor: Executor,
-                ): CompletableFuture<Response> {
-                    val future = CompletableFuture<Response>()
-                    future.completeExceptionally(sentinel)
-                    return future
-                }
-            }
+        val sender = FutureSender { CompletableFuture<Response>().apply { completeExceptionally(sentinel) } }
         StepVerifier.create(sender.sendMono(getRequest()))
             .expectErrorMatches { it === sentinel }
             .verify(FAILSAFE_TIMEOUT)
@@ -584,24 +569,14 @@ class ReactorTest {
             }
         }
 
+    /** A sender returning [future] that counts [subscribed] down on each `sendAsync`. */
     private fun futureSender(
         future: CompletableFuture<Response>,
         subscribed: CountDownLatch,
     ): Sender =
-        object : Sender {
-            override fun send(
-                request: Request,
-                options: RequestOptions,
-            ): Response = error("unused")
-
-            override fun sendAsync(
-                request: Request,
-                options: RequestOptions,
-                executor: Executor,
-            ): CompletableFuture<Response> {
-                subscribed.countDown()
-                return future
-            }
+        FutureSender {
+            subscribed.countDown()
+            future
         }
 
     private fun classifyRaceOutcome(

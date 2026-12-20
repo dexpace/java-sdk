@@ -22,6 +22,7 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.FutureSender
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.WireCancelProbeServer
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
@@ -35,7 +36,6 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
-import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -158,23 +158,7 @@ class NettyTest {
     @Test
     fun `sendNetty unwraps CompletionException into original failure`() {
         val sentinel = IOException("net")
-        val sender =
-            object : Sender {
-                override fun send(
-                    request: Request,
-                    options: RequestOptions,
-                ): Response = throw sentinel
-
-                override fun sendAsync(
-                    request: Request,
-                    options: RequestOptions,
-                    executor: Executor,
-                ): CompletableFuture<Response> {
-                    val future = CompletableFuture<Response>()
-                    future.completeExceptionally(sentinel)
-                    return future
-                }
-            }
+        val sender = FutureSender { CompletableFuture<Response>().apply { completeExceptionally(sentinel) } }
         val future = sender.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
         assertTrue(future.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         assertFalse(future.isSuccess)
@@ -208,7 +192,7 @@ class NettyTest {
     @Test
     fun `cancelling underlying future cancels Netty promise`() {
         val sourceFuture = CompletableFuture<Response>()
-        val sender = futureSender(sourceFuture)
+        val sender = FutureSender { sourceFuture }
         val nettyFuture = sender.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
         sourceFuture.cancel(true)
         assertTrue(nettyFuture.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
@@ -221,7 +205,7 @@ class NettyTest {
         // with a message naming that, rather than succeeding with null.
         val sourceFuture = CompletableFuture<Response>()
         val nettyFuture =
-            futureSender(sourceFuture).sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
+            FutureSender { sourceFuture }.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
         sourceFuture.complete(null)
         assertTrue(nettyFuture.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         val cause = assertIs<IllegalStateException>(nettyFuture.cause())
@@ -284,7 +268,7 @@ class NettyTest {
         val sourceFuture = CompletableFuture<Response>()
         val body = CloseCountingResponseBody.ofText("netty-race")
         val response = responseWithBody(getRequest(), body)
-        val sender = futureSender(sourceFuture)
+        val sender = FutureSender { sourceFuture }
         val nettyFuture = sender.sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
 
         val barrier = CyclicBarrier(2)
@@ -319,20 +303,6 @@ class NettyTest {
         }
         return classifyRaceOutcome(deliveredClosedPrematurely, body.closeCount)
     }
-
-    private fun futureSender(future: CompletableFuture<Response>): Sender =
-        object : Sender {
-            override fun send(
-                request: Request,
-                options: RequestOptions,
-            ): Response = error("unused")
-
-            override fun sendAsync(
-                request: Request,
-                options: RequestOptions,
-                executor: Executor,
-            ): CompletableFuture<Response> = future
-        }
 
     private fun classifyRaceOutcome(
         deliveredClosedPrematurely: Boolean,

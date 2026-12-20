@@ -17,6 +17,7 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.FutureSender
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
@@ -293,22 +294,7 @@ class SenderTest {
 
         // 2. Underlying sendAsync completes with a foreign CancellationException
         val innerCancel = java.util.concurrent.CancellationException("foreign-inner-cancel")
-        val customSender =
-            object : Sender {
-                override fun send(
-                    request: Request,
-                    options: RequestOptions,
-                ): Response = okResponse(request)
-
-                override fun sendAsync(
-                    request: Request,
-                    options: RequestOptions,
-                    executor: Executor,
-                ): java.util.concurrent.CompletableFuture<Response> =
-                    java.util.concurrent.CompletableFuture<Response>().apply {
-                        completeExceptionally(innerCancel)
-                    }
-            }
+        val customSender = FutureSender { CompletableFuture<Response>().apply { completeExceptionally(innerCancel) } }
         val innerFuture =
             customSender.sendAsync(
                 sampleReq,
@@ -328,22 +314,7 @@ class SenderTest {
         val c1 = object : java.util.concurrent.CompletionException() {}
         val c2 = java.util.concurrent.CompletionException(c1)
         c1.initCause(c2)
-        val cyclicSender =
-            object : Sender {
-                override fun send(
-                    request: Request,
-                    options: RequestOptions,
-                ): Response = okResponse(request)
-
-                override fun sendAsync(
-                    request: Request,
-                    options: RequestOptions,
-                    executor: Executor,
-                ): java.util.concurrent.CompletableFuture<Response> =
-                    java.util.concurrent.CompletableFuture<Response>().apply {
-                        completeExceptionally(c1)
-                    }
-            }
+        val cyclicSender = FutureSender { CompletableFuture<Response>().apply { completeExceptionally(c1) } }
         val cyclicFuture =
             cyclicSender.sendAsync(sampleReq, ResponseHandler { it.status.code }, RequestOptions.EMPTY, direct)
         val cyclicEx = assertFailsWith<ExecutionException> { cyclicFuture.get(5, TimeUnit.SECONDS) }
@@ -455,7 +426,7 @@ class SenderTest {
         // PIPE-57: the future completes with the call's failure; a failed send runs no handler, so
         // the executor is not asked and its rejection cannot take the failure's place.
         val sendFailure = IOException("connection reset")
-        val sender = senderReturning(CompletableFuture<Response>().apply { completeExceptionally(sendFailure) })
+        val sender = FutureSender { CompletableFuture<Response>().apply { completeExceptionally(sendFailure) } }
         val future =
             sender.sendAsync(
                 sampleReq,
@@ -476,7 +447,7 @@ class SenderTest {
         val pending = CompletableFuture<Response>()
         val handlerThread = AtomicReference<Thread>()
         val future =
-            senderReturning(pending).sendAsync(
+            FutureSender { pending }.sendAsync(
                 sampleReq,
                 ResponseHandler {
                     handlerThread.set(Thread.currentThread())
@@ -510,7 +481,7 @@ class SenderTest {
             }
         val handlerThread = AtomicReference<Thread>()
         val future =
-            senderReturning(completesDuringAttach).sendAsync(
+            FutureSender { completesDuringAttach }.sendAsync(
                 sampleReq,
                 ResponseHandler {
                     handlerThread.set(Thread.currentThread())
@@ -526,22 +497,7 @@ class SenderTest {
 
     /** A Sender whose sendAsync returns an already-completed future holding [response]. */
     private fun completedSender(response: Response): Sender =
-        senderReturning(CompletableFuture.completedFuture(response))
-
-    /** A Sender whose sendAsync returns [future]. */
-    private fun senderReturning(future: CompletableFuture<Response>): Sender =
-        object : Sender {
-            override fun send(
-                request: Request,
-                options: RequestOptions,
-            ): Response = error("not called: sendAsync is overridden")
-
-            override fun sendAsync(
-                request: Request,
-                options: RequestOptions,
-                executor: Executor,
-            ): CompletableFuture<Response> = future
-        }
+        FutureSender { CompletableFuture.completedFuture(response) }
 
     @Test
     fun `a response arriving after the caller cancelled is closed when the send ignored the cancel`() {
@@ -552,19 +508,7 @@ class SenderTest {
                 override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
             }
         val handled = AtomicBoolean(false)
-        val sender =
-            object : Sender {
-                override fun send(
-                    request: Request,
-                    options: RequestOptions,
-                ): Response = error("not called: sendAsync is overridden")
-
-                override fun sendAsync(
-                    request: Request,
-                    options: RequestOptions,
-                    executor: Executor,
-                ): CompletableFuture<Response> = inner
-            }
+        val sender = FutureSender { inner }
         val future =
             sender.sendAsync(
                 sampleReq,

@@ -37,6 +37,7 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.FutureSender
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.StalledSseProbeServer
 import org.dexpace.sdk.plugin.testing.WireCancelProbeServer
@@ -177,19 +178,7 @@ class CoroutinesTest {
     fun `sendAwait surfaces unwrapped failure from sendAsync`() =
         runBlocking {
             val sender =
-                object : Sender {
-                    override fun send(
-                        request: Request,
-                        options: RequestOptions,
-                    ): Response = throw IOException("net")
-
-                    override fun sendAsync(
-                        request: Request,
-                        options: RequestOptions,
-                        executor: Executor,
-                    ): CompletableFuture<Response> =
-                        CompletableFuture<Response>().apply { completeExceptionally(IOException("net")) }
-                }
+                FutureSender { CompletableFuture<Response>().apply { completeExceptionally(IOException("net")) } }
             val thrown = assertFailsWith<IOException> { sender.sendAwait(getRequest()) }
             assertEquals("net", thrown.message)
         }
@@ -200,20 +189,9 @@ class CoroutinesTest {
             val started = CountDownLatch(1)
             val underlying = CompletableFuture<Response>()
             val sender =
-                object : Sender {
-                    override fun send(
-                        request: Request,
-                        options: RequestOptions,
-                    ): Response = error("unused")
-
-                    override fun sendAsync(
-                        request: Request,
-                        options: RequestOptions,
-                        executor: Executor,
-                    ): CompletableFuture<Response> {
-                        started.countDown()
-                        return underlying
-                    }
+                FutureSender {
+                    started.countDown()
+                    underlying
                 }
             val caught = AtomicReference<Throwable?>()
             val job =
@@ -594,24 +572,14 @@ class CoroutinesTest {
         return classifyRaceOutcome(deliveredClosedPrematurely.get(), body.closeCount)
     }
 
+    /** A sender returning [future] that counts [subscribed] down on each `sendAsync`. */
     private fun futureSender(
         future: CompletableFuture<Response>,
         subscribed: CountDownLatch,
     ): Sender =
-        object : Sender {
-            override fun send(
-                request: Request,
-                options: RequestOptions,
-            ): Response = error("unused")
-
-            override fun sendAsync(
-                request: Request,
-                options: RequestOptions,
-                executor: Executor,
-            ): CompletableFuture<Response> {
-                subscribed.countDown()
-                return future
-            }
+        FutureSender {
+            subscribed.countDown()
+            future
         }
 
     private fun classifyRaceOutcome(
