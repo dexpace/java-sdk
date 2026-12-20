@@ -20,6 +20,8 @@ import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Supplier
 
 /**
@@ -110,7 +112,8 @@ public fun interface Sender {
     /**
      * Executes [request] asynchronously on [executor], applies [handler] to the response, closes
      * the response on every exit (normal return, handler failure, or arrival after cancellation),
-     * and completes with the handler's result.
+     * and completes with the handler's result. The handler never runs on the calling thread, unless
+     * [executor] runs its tasks there.
      *
      * External completion of the returned future cancels the underlying call directly.
      */
@@ -119,7 +122,7 @@ public fun interface Sender {
         handler: ResponseHandler<T>,
         options: RequestOptions,
         executor: Executor,
-    ): CompletableFuture<T> = sendAsyncWithHandler(sendAsync(request, options, executor), handler)
+    ): CompletableFuture<T> = sendAsyncWithHandler(sendAsync(request, options, executor), handler, executor)
 
     /**
      * Executes [request] asynchronously on [executor] and transforms the response via [handler].
@@ -164,33 +167,60 @@ private fun Sender.requireExecutor(): Executor =
         "No executor configured on this Sender; pass an Executor to sendAsync or configure one on the pipeline"
     }
 
+/**
+ * Applies [handler] once [inner] completes. A send that completed before the handler was attached
+ * would run it inline, on the thread calling `sendAsync`; it is handed to [executor] instead, so a
+ * handler never blocks that caller (PIPE-42), and a rejection fails the future (ASYNC-2).
+ */
 private fun <T> sendAsyncWithHandler(
     inner: CompletableFuture<Response>,
     handler: ResponseHandler<T>,
+    executor: Executor,
 ): CompletableFuture<T> {
     val outer = HandlerFuture<T>(inner)
+    val caller = Thread.currentThread()
+    val attaching = AtomicBoolean(true)
     inner.whenComplete { response, error ->
-        when {
-            error != null -> outer.finishExceptionally(normalizeHandlerError(Futures.unwrap(error)))
-            response == null -> outer.finishExceptionally(IllegalStateException("Sender completed with null response"))
-            outer.isDone -> closeQuietly(response)
-            else ->
-                try {
-                    val value = response.use { handler.handle(it) }
-                    if (!outer.finishNormally(value) && value is AutoCloseable) {
-                        // The caller completed or cancelled the future while the handler ran, so
-                        // nobody receives this result: close it, as SdkTask closes its orphan (ASYNC-5).
-                        closeQuietly(value)
-                    }
-                } catch (vm: VirtualMachineError) {
-                    outer.finishExceptionally(vm)
-                    throw vm
-                } catch (t: Throwable) {
-                    outer.finishExceptionally(normalizeHandlerError(t))
-                }
+        if (attaching.get() && Thread.currentThread() === caller) {
+            try {
+                executor.execute { applyHandler(outer, handler, response, error) }
+            } catch (rejected: RejectedExecutionException) {
+                closeQuietly(response)
+                outer.finishExceptionally(rejected)
+            }
+        } else {
+            applyHandler(outer, handler, response, error)
         }
     }
+    attaching.set(false)
     return outer
+}
+
+private fun <T> applyHandler(
+    outer: HandlerFuture<T>,
+    handler: ResponseHandler<T>,
+    response: Response?,
+    error: Throwable?,
+) {
+    when {
+        error != null -> outer.finishExceptionally(normalizeHandlerError(Futures.unwrap(error)))
+        response == null -> outer.finishExceptionally(IllegalStateException("Sender completed with null response"))
+        outer.isDone -> closeQuietly(response)
+        else ->
+            try {
+                val value = response.use { handler.handle(it) }
+                if (!outer.finishNormally(value) && value is AutoCloseable) {
+                    // The caller completed or cancelled the future while the handler ran, so
+                    // nobody receives this result: close it, as SdkTask closes its orphan (ASYNC-5).
+                    closeQuietly(value)
+                }
+            } catch (vm: VirtualMachineError) {
+                outer.finishExceptionally(vm)
+                throw vm
+            } catch (t: Throwable) {
+                outer.finishExceptionally(normalizeHandlerError(t))
+            }
+    }
 }
 
 private fun normalizeHandlerError(error: Throwable): Throwable =

@@ -18,6 +18,7 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.io.OkioIoProvider
+import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
@@ -30,13 +31,16 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class SenderTest {
@@ -345,6 +349,7 @@ class SenderTest {
     }
 
     @Test
+    @Timeout(30)
     fun `a handler result the caller no longer awaits is closed`() {
         // The caller cancels while the handler runs: the Closeable it then returns has no receiver,
         // so it is closed, as SdkTask closes its orphan (ASYNC-5).
@@ -379,6 +384,65 @@ class SenderTest {
             pool.shutdownNow()
         }
     }
+
+    @Test
+    fun `a handler runs off the calling thread when the send has already completed`() {
+        // PIPE-42: a send whose future is complete before the handler is attached must not run the
+        // handler inline in sendAsync, where a handler that blocks would block the caller.
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val sender = completedSender(okResponse(sampleReq))
+            val handlerThread = AtomicReference<Thread>()
+            val future =
+                sender.sendAsync(
+                    sampleReq,
+                    ResponseHandler { handlerThread.set(Thread.currentThread()) },
+                    RequestOptions.EMPTY,
+                    pool,
+                )
+            future.get(5, TimeUnit.SECONDS)
+            assertNotSame(Thread.currentThread(), handlerThread.get(), "the handler ran on the calling thread")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `an executor rejecting the handler fails the future and closes the response`() {
+        // ASYNC-2: an executor that rejects the task completes the future exceptionally; the response
+        // the handler would have read is closed, not left open.
+        val body = CloseCountingResponseBody.ofText("ok")
+        val sender = completedSender(okResponse(sampleReq, body))
+        val handled = AtomicBoolean(false)
+        val rejection = RejectedExecutionException("full")
+        val future =
+            sender.sendAsync(
+                sampleReq,
+                ResponseHandler { handled.set(true) },
+                RequestOptions.EMPTY,
+                Executor { throw rejection },
+            )
+
+        val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertSame(rejection, failure.cause)
+        assertFalse(handled.get(), "no handler runs on a rejected task")
+        assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    /** A Sender whose sendAsync returns an already-completed future holding [response]. */
+    private fun completedSender(response: Response): Sender =
+        object : Sender {
+            override fun send(
+                request: Request,
+                options: RequestOptions,
+            ): Response = error("not called: sendAsync is overridden")
+
+            override fun sendAsync(
+                request: Request,
+                options: RequestOptions,
+                executor: Executor,
+            ): CompletableFuture<Response> = CompletableFuture.completedFuture(response)
+        }
 
     @Test
     fun `a response arriving after the caller cancelled is closed when the send ignored the cancel`() {
