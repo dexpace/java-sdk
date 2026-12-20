@@ -82,24 +82,14 @@ internal class ResponseAdapter(
         private val delegate: InputStream,
     ) : InputStream() {
         @Throws(IOException::class)
-        override fun read(): Int =
-            try {
-                delegate.read()
-            } catch (e: SocketTimeoutException) {
-                throw NetworkException(e.message ?: "Response body read timed out", e)
-            }
+        override fun read(): Int = translatingReadTimeout { delegate.read() }
 
         @Throws(IOException::class)
         override fun read(
             b: ByteArray,
             off: Int,
             len: Int,
-        ): Int =
-            try {
-                delegate.read(b, off, len)
-            } catch (e: SocketTimeoutException) {
-                throw NetworkException(e.message ?: "Response body read timed out", e)
-            }
+        ): Int = translatingReadTimeout { delegate.read(b, off, len) }
 
         @Throws(IOException::class)
         override fun available(): Int = delegate.available()
@@ -108,5 +98,12 @@ internal class ResponseAdapter(
         override fun close() {
             delegate.close()
         }
+
+        private inline fun translatingReadTimeout(read: () -> Int): Int =
+            try {
+                read()
+            } catch (e: SocketTimeoutException) {
+                throw NetworkException(e.message ?: "Response body read timed out", e)
+            }
     }
 }

@@ -34,7 +34,7 @@ internal class RequestAdapter(
     private val logger: ClientLogger,
     droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
 ) {
-    private val headerPolicy: OutboundHeaderPolicy =
+    private val headerPolicy =
         OutboundHeaderPolicy(
             restrictedNames = restrictedHeaders,
             droppedHeaderLogging = droppedHeaderLogging,

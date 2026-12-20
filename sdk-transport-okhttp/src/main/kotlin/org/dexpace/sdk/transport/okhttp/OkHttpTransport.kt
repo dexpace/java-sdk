@@ -70,14 +70,14 @@ public class OkHttpTransport private constructor(
     private val owned: Boolean,
     droppedHeaderLogging: DroppedHeaderLogging,
 ) : HttpTransport {
-    private val requestAdapter: RequestAdapter = RequestAdapter(log, droppedHeaderLogging)
-    private val responseAdapter: ResponseAdapter = ResponseAdapter(log)
+    private val requestAdapter = RequestAdapter(log, droppedHeaderLogging)
+    private val responseAdapter = ResponseAdapter(log)
 
     /**
      * Latches `true` on the first [close] so subsequent calls are no-ops. `AtomicBoolean`
      * keeps the latch lock-free and virtual-thread-friendly per the SDK's concurrency rules.
      */
-    private val closed: AtomicBoolean = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
 
     /**
      * Executes a single HTTP exchange for [request] under [call], bounding time-to-headers by
@@ -131,20 +131,15 @@ public class OkHttpTransport private constructor(
         call: Call,
     ): HeaderTimeout? {
         val remaining = call.remaining() ?: return null
-        val watchdog = HeaderTimeout(okCall)
-        // Okio's AsyncTimeout reads 0 as "no timeout" and rejects a negative one (SD-30).
-        watchdog.timeout(ceilMillisAtLeastOne(remaining), TimeUnit.MILLISECONDS)
-        watchdog.enter()
-        return watchdog
+        return HeaderTimeout(okCall).apply {
+            // Okio's AsyncTimeout reads 0 as "no timeout" and rejects a negative one (SD-30).
+            timeout(ceilMillisAtLeastOne(remaining), TimeUnit.MILLISECONDS)
+            enter()
+        }
     }
 
-    private fun exitWatchdog(watchdog: HeaderTimeout?): Boolean {
-        if (watchdog == null) {
-            return false
-        }
-        val exitedTimedOut = watchdog.exit()
-        return exitedTimedOut || watchdog.fired
-    }
+    private fun exitWatchdog(watchdog: HeaderTimeout?): Boolean =
+        watchdog != null && (watchdog.exit() || watchdog.fired)
 
     private fun classifyWithWatchdog(
         error: IOException,
@@ -241,7 +236,7 @@ public class OkHttpTransport private constructor(
          * SLF4J `Logger` and carries no caller-specific state, so sharing it across the
          * transport instance and every `Builder` is safe.
          */
-        private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.okhttp.OkHttpTransport")
+        private val log = ClientLogger("org.dexpace.sdk.transport.okhttp.OkHttpTransport")
 
         /**
          * BYO factory: wrap a caller-supplied [OkHttpClient].
@@ -297,19 +292,24 @@ public class OkHttpTransport private constructor(
             client: OkHttpClient,
             droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
         ): OkHttpTransport {
-            val derived =
-                client.newBuilder()
-                    .followRedirects(false)
-                    .followSslRedirects(false)
-                    .retryOnConnectionFailure(false)
-                    .authenticator(Authenticator.NONE)
-                    .build()
+            val derived = client.newBuilder().disableNativeFollowUps().build()
             return OkHttpTransport(derived, owned = false, droppedHeaderLogging = droppedHeaderLogging)
         }
 
         /** Returns a fresh [Builder] for SDK-managed [OkHttpClient] construction. */
         @JvmStatic
         public fun builder(): Builder = Builder()
+
+        /**
+         * Turns off OkHttp's own redirect following, connection-failure retries and origin
+         * authentication, so the SDK pipeline's Redirect, Retry and Auth slots and its secret check
+         * see every hop (TRANSPORT-1, TRANSPORT-2, TRANSPORT-35).
+         */
+        private fun OkHttpClient.Builder.disableNativeFollowUps(): OkHttpClient.Builder =
+            followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .authenticator(Authenticator.NONE)
 
         /**
          * Closes [response] and fails the attempt when the header watchdog fired after
@@ -349,41 +349,26 @@ public class OkHttpTransport private constructor(
         private var droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER
 
         /** Sets the connect timeout (TCP handshake + TLS handshake). */
-        public fun connectTimeout(d: Duration): Builder =
-            apply {
-                this.connectTimeout = d
-            }
+        public fun connectTimeout(d: Duration): Builder = apply { connectTimeout = d }
 
         /**
          * Sets the socket read timeout (longest gap between bytes arriving). Defaults to OkHttp's
          * 10 s idle read timeout; `Duration.ZERO` disables the read timeout for quiet streams.
          */
-        public fun readTimeout(d: Duration): Builder =
-            apply {
-                this.readTimeout = d
-            }
+        public fun readTimeout(d: Duration): Builder = apply { readTimeout = d }
 
         /** Sets the socket write timeout (longest gap between bytes being acknowledged). */
-        public fun writeTimeout(d: Duration): Builder =
-            apply {
-                this.writeTimeout = d
-            }
+        public fun writeTimeout(d: Duration): Builder = apply { writeTimeout = d }
 
         /**
          * Sets OkHttp's call timeout (connect + write + read + handshake), which bounds one attempt
          * of an SDK call, as each attempt is one OkHttp call. OkHttp-specific. To bound a whole SDK
          * call, its retries and redirects included, use `RequestOptions.timeout`.
          */
-        public fun callTimeout(d: Duration): Builder =
-            apply {
-                this.callTimeout = d
-            }
+        public fun callTimeout(d: Duration): Builder = apply { callTimeout = d }
 
         /** Configures the proxy. Pass `null` to clear a previously-set proxy. */
-        public fun proxy(p: ProxyOptions?): Builder =
-            apply {
-                this.proxy = p
-            }
+        public fun proxy(p: ProxyOptions?): Builder = apply { proxy = p }
 
         /**
          * Reads proxy settings from the process-wide environment via [ProxyOptions.fromEnvironment]
@@ -394,20 +379,14 @@ public class OkHttpTransport private constructor(
          * is a no-op when nothing there configures a proxy (or when `NO_PROXY=*` bypasses it). This
          * writes the same slot as [proxy], so whichever of the two runs last wins.
          */
-        public fun proxyFromEnvironment(): Builder =
-            apply {
-                ProxyOptions.fromEnvironment()?.let { this.proxy = it }
-            }
+        public fun proxyFromEnvironment(): Builder = apply { ProxyOptions.fromEnvironment()?.let { proxy = it } }
 
         /**
          * How the transport logs a model-valid header OkHttp cannot encode and therefore drops
          * (e.g. a name with an interior space). Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER]
          * — one `WARN` the first time each such header is seen, the rest at verbose.
          */
-        public fun droppedHeaderLogging(policy: DroppedHeaderLogging): Builder =
-            apply {
-                this.droppedHeaderLogging = policy
-            }
+        public fun droppedHeaderLogging(policy: DroppedHeaderLogging): Builder = apply { droppedHeaderLogging = policy }
 
         /**
          * Builds an [OkHttpTransport]. The underlying [OkHttpClient] is created with the
@@ -425,16 +404,13 @@ public class OkHttpTransport private constructor(
          */
         @JvmSynthetic
         internal fun buildWith(okBuilder: OkHttpClient.Builder): OkHttpTransport {
-            connectTimeout?.let { okBuilder.connectTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
-            readTimeout?.let { okBuilder.readTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
-            writeTimeout?.let { okBuilder.writeTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
-            callTimeout?.let { okBuilder.callTimeout(it.toMillis(), TimeUnit.MILLISECONDS) }
+            connectTimeout?.let { okBuilder.connectTimeout(it) }
+            readTimeout?.let { okBuilder.readTimeout(it) }
+            writeTimeout?.let { okBuilder.writeTimeout(it) }
+            callTimeout?.let { okBuilder.callTimeout(it) }
             proxy?.let { applyProxy(okBuilder, it) }
-            okBuilder.followRedirects(false)
-            okBuilder.followSslRedirects(false)
-            okBuilder.retryOnConnectionFailure(false)
-            okBuilder.authenticator(Authenticator.NONE)
-            return OkHttpTransport(okBuilder.build(), owned = true, droppedHeaderLogging = droppedHeaderLogging)
+            val client = okBuilder.disableNativeFollowUps().build()
+            return OkHttpTransport(client, owned = true, droppedHeaderLogging = droppedHeaderLogging)
         }
 
         /**
