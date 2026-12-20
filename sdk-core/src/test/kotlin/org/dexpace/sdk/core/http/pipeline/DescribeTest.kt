@@ -120,7 +120,7 @@ class DescribeTest {
             "Redirect: maxHops=3, follow303=false, allowSchemeDowngrade=false, " +
                 "Retry: Retry(maxRetries=2, baseDelay=PT0.2S, maxDelay=PT8S, maxWait=PT1M, " +
                 "idempotencyHeader=Idempotency-Key), " +
-                "Auth: authenticators=[ApiKeyAuthenticator(scheme=apiKey, header=X-Api-Key)]"
+                "Auth: authenticators=[ApiKeyAuthenticator(scheme=apiKey, header=X-Api-Key)], defaultSecurity=none"
         val expected =
             """
             HttpPipeline

@@ -380,6 +380,8 @@ Wire authenticators through the `Auth` plugin and select them with `SecurityRequ
 - `HttpBearerAuthenticator(scheme, credential, refreshAhead)` (supports `onChallenge` replay on `401`)
 - `HttpBasicAuthenticator(scheme, user, password)`
 
+An authenticator runs only for a call whose security requirement names its scheme: the call's `RequestOptions.security`, else `Auth.Builder.defaultSecurity`. A call with neither is anonymous and sends no credential (AUTH-4), so set `defaultSecurity` when every call should authenticate.
+
 `Auth` attaches credentials only to trusted origins: requests to untrusted origins skip authenticators and have registered secret headers/query parameters stripped, and a request to a trusted origin over plain `http` that an authenticator would apply to fails with an `IllegalStateException` rather than send credentials in clear text (AUTH-28).
 
 > **Note:** `DigestChallengeHandler` exists in `org.dexpace.sdk.core.auth` as a standalone RFC 7616 helper, but it is **not** wired into `Auth` and Digest authentication is not supported out of the box (#464).

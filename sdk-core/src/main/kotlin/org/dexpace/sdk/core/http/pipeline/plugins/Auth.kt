@@ -41,6 +41,13 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * The Auth slot runs at `ATTEMPT` after `ATTEMPT` handlers and immediately before the pipeline
  * secret check, inside `Redirect` and `Retry`, so credentials are applied per hop and per attempt.
  *
+ * ## Selection
+ * Registering an authenticator does not apply it. It runs only for a call whose security
+ * requirement names its scheme: the call's `RequestOptions.security`, else [Builder.defaultSecurity].
+ * A call with neither is anonymous and sends no credential (AUTH-4), so a pipeline that should
+ * authenticate every call sets [Builder.defaultSecurity]; `describe()` prints `defaultSecurity=none`
+ * when it is unset.
+ *
  * ## Security invariants
  * 1. **Trust first (AUTH-29):** requests bound for an untrusted origin skip all authenticator
  *    members (`authenticate`, `authenticateAsync`, `onChallenge`) and forward unchanged so allowed
@@ -110,6 +117,8 @@ public class Auth private constructor(
         /**
          * Registers [value] under its [Authenticator.scheme]. Registering another authenticator
          * with the same scheme replaces the previous entry in place, preserving registration order.
+         * A registered authenticator runs only for calls whose security requirement names its scheme
+         * (see [defaultSecurity]).
          *
          * @throws IllegalArgumentException if [value]'s scheme is blank.
          */
@@ -175,10 +184,9 @@ internal class AuthSlotStage(
             append("authenticators=[")
             append(orderedAuthenticators.joinToString(", ") { it.toString() })
             append(']')
-            if (defaultSecurity != null) {
-                append(", defaultSecurity=")
-                append(defaultSecurity)
-            }
+            append(", defaultSecurity=")
+            // Unset, a call without a security option is anonymous (AUTH-4): say so, as it sends no credential.
+            append(defaultSecurity ?: "none")
         }
 
     override fun isActiveFor(
