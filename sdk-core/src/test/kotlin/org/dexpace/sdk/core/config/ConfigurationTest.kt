@@ -9,12 +9,10 @@ package org.dexpace.sdk.core.config
 
 import java.time.Duration
 import java.util.function.Function
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -291,44 +289,6 @@ class ConfigurationTest {
         assertEquals("DEXPACE_LEAK_DETECTION_CAPTURE_STACK", Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK)
     }
 
-    // ----- Global configuration -----
-
-    @AfterTest
-    fun resetGlobal() {
-        // Restore a fresh, empty Configuration so per-test mutations don't leak.
-        Configuration.setGlobalConfiguration(Configuration.Builder().build())
-    }
-
-    @Test
-    fun `getGlobalConfiguration returns a non-null Configuration by default`() {
-        val cfg = Configuration.getGlobalConfiguration()
-        assertNotNull(cfg)
-    }
-
-    @Test
-    fun `setGlobalConfiguration round-trips`() {
-        val custom = Configuration.Builder().put("X", "y").build()
-        Configuration.setGlobalConfiguration(custom)
-        assertSame(custom, Configuration.getGlobalConfiguration())
-        assertEquals("y", Configuration.getGlobalConfiguration().get("X"))
-    }
-
-    @Test
-    fun `setGlobalConfiguration null throws NullPointerException`() {
-        // Force `null` past the Kotlin non-null param via reflection — mirrors a Java caller
-        // who hands in null. The runtime `c == null` guard inside the function must trigger.
-        val method =
-            Configuration::class.java.getMethod(
-                "setGlobalConfiguration",
-                Configuration::class.java,
-            )
-        val ex =
-            assertFailsWith<java.lang.reflect.InvocationTargetException> {
-                method.invoke(null, null as Configuration?)
-            }
-        assertTrue(ex.targetException is NullPointerException, "Expected NPE, got ${ex.targetException}")
-    }
-
     // ----- Configuration.Builder behaviors -----
 
     @Test
@@ -599,32 +559,6 @@ class ConfigurationTest {
             val cfg = Configuration.Builder().put("T", raw).build()
             assertEquals(defaultDuration, cfg.getDuration("T", defaultDuration), "overflowing $raw should use default")
         }
-    }
-
-    // ----- @JvmStatic bridge methods (static side of Configuration) -----
-
-    @Test
-    fun `static bridge for getGlobalConfiguration is callable via reflection`() {
-        // Covers the `@JvmStatic` static-bridge method on `Configuration` (distinct from
-        // the inner-companion impl). A real Java caller hits this bridge first.
-        val method = Configuration::class.java.getMethod("getGlobalConfiguration")
-        val result = method.invoke(null)
-        assertNotNull(result)
-        assertTrue(result is Configuration)
-    }
-
-    @Test
-    fun `static bridge for setGlobalConfiguration accepts non-null value via reflection`() {
-        // Pairs with the existing null-throws test: the bridge with a valid argument forwards
-        // to the companion successfully. Hits the static-bridge body lines.
-        val custom = Configuration.Builder().put("BRIDGE", "hit").build()
-        val method =
-            Configuration::class.java.getMethod(
-                "setGlobalConfiguration",
-                Configuration::class.java,
-            )
-        method.invoke(null, custom)
-        assertEquals("hit", Configuration.getGlobalConfiguration().get("BRIDGE"))
     }
 
     // ----- derive / newBuilder (copy-on-write derivation) -----

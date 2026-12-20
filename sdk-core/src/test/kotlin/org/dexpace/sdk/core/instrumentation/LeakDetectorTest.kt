@@ -17,8 +17,8 @@ import org.dexpace.sdk.core.instrumentation.LeakTesting.keepAlive
 import org.dexpace.sdk.core.instrumentation.LeakTesting.leakWarnings
 import org.dexpace.sdk.core.instrumentation.LeakTesting.recordingSettings
 import org.dexpace.sdk.core.instrumentation.LeakTesting.resourceOf
-import org.dexpace.sdk.core.instrumentation.LeakTesting.withGlobalConfiguration
 import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakDetection
+import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakDetectorConfig
 import org.dexpace.sdk.core.io.BufferedSource
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.slf4j.Logger
@@ -116,7 +116,7 @@ class LeakDetectorTest {
         // The detector has already resolved its settings, so this change comes after the one-time
         // resolution and must never be read.
         withLeakDetection(null) {
-            withGlobalConfiguration(hermeticConfig(Configuration.DEXPACE_LEAK_DETECTION to "true")) {
+            withLeakDetectorConfig(hermeticConfig(Configuration.DEXPACE_LEAK_DETECTION to "true")) {
                 val tracker = LeakDetector.track(resource, "Late")
                 tracker?.closed()
                 assertNull(tracker, "enablement is read once; a later configuration change must not enable it")
@@ -321,14 +321,14 @@ class LeakDetectorTest {
     }
 
     @Test
-    fun `resolveGlobal contains a failing global configuration`() {
+    fun `resolveGlobal contains a failing configuration lookup`() {
         val throwing =
             Configuration(
                 emptyMap(),
                 envSource = Function { throw StackOverflowError("simulated") },
                 propsSource = Function { null },
             )
-        withGlobalConfiguration(throwing) {
+        withLeakDetectorConfig(throwing) {
             assertNull(LeakDetector.resolveGlobal())
         }
     }
@@ -345,7 +345,7 @@ class LeakDetectorTest {
                 Function<String, String?> {
                     if (lookups.getAndIncrement() == 0) throw StackOverflowError("simulated") else null
                 }
-            installGlobalConfiguration(loader, envSource = envFailsOnce)
+            installLeakDetectorConfig(loader, envSource = envFailsOnce)
 
             val sourceClass = loader.loadClass(BufferedSource::class.java.name)
             val source = Proxy.newProxyInstance(loader, arrayOf(sourceClass)) { _, _, _ -> error("never read") }
@@ -367,7 +367,7 @@ class LeakDetectorTest {
         // sdk-core. It stops short of creating a resource: that would start the copy's own reaper
         // thread, which the single-reaper test above would then count.
         IsolatedSdkCoreLoader().use { loader ->
-            installGlobalConfiguration(
+            installLeakDetectorConfig(
                 loader,
                 Configuration.DEXPACE_LEAK_DETECTION to "true",
                 Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK to "true",
@@ -389,16 +389,16 @@ class LeakDetectorTest {
     }
 
     @Test
-    fun `resolveGlobal reads the global configuration`() {
+    fun `resolveGlobal reads the configured environment and system properties`() {
         val enabled =
             hermeticConfig(
                 Configuration.DEXPACE_LEAK_DETECTION to "true",
                 Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK to "true",
             )
-        withGlobalConfiguration(enabled) {
+        withLeakDetectorConfig(enabled) {
             assertTrue(assertNotNull(LeakDetector.resolveGlobal()).captureStack)
         }
-        withGlobalConfiguration(hermeticConfig()) {
+        withLeakDetectorConfig(hermeticConfig()) {
             assertNull(LeakDetector.resolveGlobal())
         }
     }
@@ -697,12 +697,13 @@ class LeakDetectorTest {
     }
 
     /**
-     * Installs, as the global configuration of the sdk-core copy in [loader], a configuration that
-     * holds only [overrides] and whose system-property seam finds nothing. Its environment seam is
-     * [envSource], which by default finds nothing either. It goes through reflection because that
-     * copy's `Configuration` is a different class from the one this test compiles against.
+     * Installs, as the [LeakDetectorConfig] supplier of the sdk-core copy in [loader], a
+     * configuration that holds only [overrides] and whose system-property seam finds nothing. Its
+     * environment seam is [envSource], which by default finds nothing either. It goes through
+     * reflection because that copy's `Configuration` is a different class from the one this test
+     * compiles against.
      */
-    private fun installGlobalConfiguration(
+    private fun installLeakDetectorConfig(
         loader: ClassLoader,
         vararg overrides: Pair<String, String>,
         envSource: Function<String, String?> = Function { null },
@@ -717,7 +718,8 @@ class LeakDetectorTest {
             put.invoke(builder, name, value)
         }
         val config = builderClass.getMethod("build").invoke(builder)
-        configClass.getMethod("setGlobalConfiguration", configClass).invoke(null, config)
+        val holderClass = loader.loadClass(LeakDetectorConfig::class.java.name)
+        holderClass.getField("supplier").set(null, java.util.function.Supplier { config })
     }
 
     /** An SLF4J logger whose every method runs [onCall] and then throws. */

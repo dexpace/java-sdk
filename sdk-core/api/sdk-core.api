@@ -313,11 +313,9 @@ public final class org/dexpace/sdk/core/config/Configuration {
 	public static synthetic fun get$default (Lorg/dexpace/sdk/core/config/Configuration;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
 	public final fun getBoolean (Ljava/lang/String;Z)Z
 	public final fun getDuration (Ljava/lang/String;Ljava/time/Duration;)Ljava/time/Duration;
-	public static final fun getGlobalConfiguration ()Lorg/dexpace/sdk/core/config/Configuration;
 	public final fun getInt (Ljava/lang/String;I)I
 	public final fun getProperty (Ljava/lang/String;)Ljava/lang/String;
 	public final fun newBuilder ()Lorg/dexpace/sdk/core/config/Configuration$Builder;
-	public static final fun setGlobalConfiguration (Lorg/dexpace/sdk/core/config/Configuration;)V
 }
 
 public final class org/dexpace/sdk/core/config/Configuration$Builder : org/dexpace/sdk/core/Builder {
@@ -333,8 +331,6 @@ public final class org/dexpace/sdk/core/config/Configuration$Builder : org/dexpa
 
 public final class org/dexpace/sdk/core/config/Configuration$Companion {
 	public final fun builder ()Lorg/dexpace/sdk/core/config/Configuration$Builder;
-	public final fun getGlobalConfiguration ()Lorg/dexpace/sdk/core/config/Configuration;
-	public final fun setGlobalConfiguration (Lorg/dexpace/sdk/core/config/Configuration;)V
 }
 
 public final class org/dexpace/sdk/core/http/common/CommonMediaTypes {

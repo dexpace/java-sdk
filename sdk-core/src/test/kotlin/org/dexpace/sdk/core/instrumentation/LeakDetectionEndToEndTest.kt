@@ -27,8 +27,8 @@ import org.dexpace.sdk.core.instrumentation.LeakTesting.leakWarnings
 import org.dexpace.sdk.core.instrumentation.LeakTesting.recordingSettings
 import org.dexpace.sdk.core.instrumentation.LeakTesting.settle
 import org.dexpace.sdk.core.instrumentation.LeakTesting.trackerOf
-import org.dexpace.sdk.core.instrumentation.LeakTesting.withGlobalConfiguration
 import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakDetection
+import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakDetectorConfig
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
@@ -130,7 +130,7 @@ class LeakDetectionEndToEndTest {
     fun `enabling detection in the configuration after the first body has no effect`() {
         // The detector has already resolved its settings; enablement is read once, then never again.
         withLeakDetection(null) {
-            withGlobalConfiguration(hermeticConfig(Configuration.DEXPACE_LEAK_DETECTION to "true")) {
+            withLeakDetectorConfig(hermeticConfig(Configuration.DEXPACE_LEAK_DETECTION to "true")) {
                 ResponseBody.create(Io.provider.source(PAYLOAD)).use { body ->
                     assertNull(trackerOf(body), "a configuration change after initialisation must not enable tracking")
                 }

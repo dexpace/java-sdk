@@ -16,7 +16,6 @@ import okio.Buffer
 import org.dexpace.sdk.core.auth.BasicChallengeHandler
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.Sender
-import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.FileRequestBody
@@ -661,20 +660,37 @@ class OkHttpTransportTest {
 
     // -------- proxy: opt-in proxyFromEnvironment() --------
 
+    private fun withProxySystemProperties(
+        host: String,
+        port: Int,
+        block: () -> Unit,
+    ) {
+        val entries =
+            listOf(
+                "https.proxyHost" to host,
+                "https.proxyPort" to port.toString(),
+                "http.nonProxyHosts" to null,
+                "no.proxy" to null,
+            )
+        val saved = entries.associate { (k, _) -> k to System.getProperty(k) }
+        try {
+            for ((k, v) in entries) {
+                if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+            }
+            block()
+        } finally {
+            for ((k, v) in saved) {
+                if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+            }
+        }
+    }
+
     @Test
     fun proxyFromEnvironmentAppliesConfiguredProxy() {
-        // With HTTPS_PROXY pointed at MockWebServer, proxyFromEnvironment() must apply it: a
-        // request to an unresolvable `.example` host still reaches MockWebServer (proving the
-        // forward proxy is in play) and arrives in absolute-form request-target.
-        val previous = Configuration.getGlobalConfiguration()
-        try {
-            Configuration.setGlobalConfiguration(
-                Configuration.builder()
-                    .envSource { null }
-                    .propsSource { null }
-                    .put(Configuration.HTTPS_PROXY, "http://${server.hostName}:${server.port}")
-                    .build(),
-            )
+        // With https.proxyHost/https.proxyPort pointed at MockWebServer, proxyFromEnvironment()
+        // must apply it: a request to an unresolvable `.example` host still reaches MockWebServer
+        // (proving the forward proxy is in play) and arrives in absolute-form request-target.
+        withProxySystemProperties(server.hostName, server.port) {
             server.enqueue(MockResponse.Builder().code(200).body("via-proxy").build())
             OkHttpTransport.builder().proxyFromEnvironment().build().use { proxied ->
                 val request =
@@ -697,25 +713,15 @@ class OkHttpTransportTest {
                 recorded.target,
                 "request must have been forwarded via the env-configured proxy in absolute form",
             )
-        } finally {
-            Configuration.setGlobalConfiguration(previous)
         }
     }
 
     @Test
     fun proxyFromEnvironmentIsOptIn() {
-        // The very same global config carries a proxy, but a builder that does NOT call
-        // proxyFromEnvironment() must ignore it: a direct request lands on MockWebServer with an
+        // The very same proxy system properties are set, but a builder that does NOT call
+        // proxyFromEnvironment() must ignore them: a direct request lands on MockWebServer with an
         // origin-form target, proving no forward proxy was inserted.
-        val previous = Configuration.getGlobalConfiguration()
-        try {
-            Configuration.setGlobalConfiguration(
-                Configuration.builder()
-                    .envSource { null }
-                    .propsSource { null }
-                    .put(Configuration.HTTPS_PROXY, "http://${server.hostName}:${server.port}")
-                    .build(),
-            )
+        withProxySystemProperties(server.hostName, server.port) {
             server.enqueue(MockResponse.Builder().code(200).body("direct").build())
             OkHttpTransport.builder().build().use { plain ->
                 plain.execute(simpleGet("/direct")).use { response ->
@@ -728,8 +734,6 @@ class OkHttpTransportTest {
                 recorded.target,
                 "an opt-out transport must issue an origin-form request (no proxy applied)",
             )
-        } finally {
-            Configuration.setGlobalConfiguration(previous)
         }
     }
 

@@ -975,68 +975,66 @@ class ProxyOptionsTest {
         assertFalse(pattern.matcher("api.other.com").matches())
     }
 
-    // ----- fromEnvironment: convenience over the global configuration -----
+    // ----- fromEnvironment: convenience over process env and system properties -----
 
-    @Test
-    fun `fromEnvironment resolves the proxy from the global configuration`() {
-        val previous = Configuration.getGlobalConfiguration()
+    private fun withSystemProperties(
+        vararg entries: Pair<String, String?>,
+        block: () -> Unit,
+    ) {
+        val saved = entries.associate { (k, _) -> k to System.getProperty(k) }
         try {
-            Configuration.setGlobalConfiguration(
-                Configuration.builder()
-                    .envSource { null }
-                    .propsSource { name ->
-                        when (name) {
-                            "https.proxyHost" -> "global.proxy"
-                            "https.proxyPort" -> "8443"
-                            else -> null
-                        }
-                    }
-                    .build(),
-            )
-            val po = ProxyOptions.fromEnvironment()
-            assertNotNull(po)
-            assertEquals("global.proxy", po.address.hostString)
-            assertEquals(8443, po.address.port)
+            for ((k, v) in entries) {
+                if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+            }
+            block()
         } finally {
-            Configuration.setGlobalConfiguration(previous)
+            for ((k, v) in saved) {
+                if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+            }
         }
     }
 
     @Test
-    fun `fromEnvironment returns null when the global configuration has no proxy`() {
-        val previous = Configuration.getGlobalConfiguration()
-        try {
-            Configuration.setGlobalConfiguration(
-                Configuration.builder()
-                    .envSource { null }
-                    .propsSource { null }
-                    .build(),
-            )
-            assertNull(ProxyOptions.fromEnvironment())
-        } finally {
-            Configuration.setGlobalConfiguration(previous)
+    fun `fromEnvironment resolves the proxy from system properties`() {
+        withSystemProperties(
+            "https.proxyHost" to "global.proxy",
+            "https.proxyPort" to "8443",
+            "http.nonProxyHosts" to null,
+            "no.proxy" to null,
+        ) {
+            val po = ProxyOptions.fromEnvironment()
+            assertNotNull(po)
+            assertEquals("global.proxy", po.address.hostString)
+            assertEquals(8443, po.address.port)
+        }
+    }
+
+    @Test
+    fun `fromEnvironment returns null when no proxy is configured`() {
+        withSystemProperties(
+            "https.proxyHost" to null,
+            "https.proxyPort" to null,
+            "http.proxyHost" to null,
+            "http.proxyPort" to null,
+            "https.proxy" to null,
+            "http.proxy" to null,
+            "http.nonProxyHosts" to null,
+            "no.proxy" to null,
+        ) {
+            if (System.getenv("HTTPS_PROXY").isNullOrEmpty() && System.getenv("HTTP_PROXY").isNullOrEmpty()) {
+                assertNull(ProxyOptions.fromEnvironment())
+            }
         }
     }
 
     @Test
     fun `fromEnvironment NO_PROXY=star bypasses everything and returns null`() {
-        val previous = Configuration.getGlobalConfiguration()
-        try {
-            Configuration.setGlobalConfiguration(
-                Configuration.builder()
-                    .envSource { name ->
-                        when (name) {
-                            "HTTPS_PROXY" -> "http://proxy:8080"
-                            "NO_PROXY" -> "*"
-                            else -> null
-                        }
-                    }
-                    .propsSource { null }
-                    .build(),
-            )
+        withSystemProperties(
+            "https.proxyHost" to "proxy",
+            "https.proxyPort" to "8080",
+            "no.proxy" to "*",
+        ) {
             assertNull(ProxyOptions.fromEnvironment())
-        } finally {
-            Configuration.setGlobalConfiguration(previous)
         }
     }
 

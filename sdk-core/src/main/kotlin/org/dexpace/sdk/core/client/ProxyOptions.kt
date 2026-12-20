@@ -319,18 +319,18 @@ public class ProxyOptions private constructor(
         }
 
         /**
-         * Resolves proxy settings from the process-wide [Configuration.getGlobalConfiguration],
-         * returning the configured [ProxyOptions] or `null` when the environment configures no
-         * proxy (or bypasses it entirely via `NO_PROXY=*`). A convenience over
-         * [fromConfiguration] that supplies the global configuration, so callers — chiefly the
-         * shipped transports' `proxyFromEnvironment()` builder hooks — don't repeat the lookup.
-         * See [fromConfiguration] for the full source precedence and recognised keys.
+         * Resolves proxy settings from the process environment and JVM system properties (a
+         * [Configuration] with no overrides), returning the configured [ProxyOptions] or `null`
+         * when the environment configures no proxy (or bypasses it entirely via `NO_PROXY=*`). A
+         * convenience over [fromConfiguration], so callers — chiefly the shipped transports'
+         * `proxyFromEnvironment()` builder hooks — don't repeat the lookup. Call
+         * [fromConfiguration] directly to supply explicit overrides or hermetic test seams.
          *
          * Strictly opt-in from a transport's perspective: nothing consults the environment until
          * this (or [fromConfiguration]) is called.
          */
         @JvmStatic
-        public fun fromEnvironment(): ProxyOptions? = fromConfiguration(Configuration.getGlobalConfiguration())
+        public fun fromEnvironment(): ProxyOptions? = fromConfiguration(Configuration.builder().build())
 
         /**
          * Parses a full proxy URL (`http://user:pass@proxy:8080`) into a [ProxyOptions].

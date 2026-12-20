@@ -74,23 +74,23 @@ internal object LeakTesting {
     }
 
     /**
-     * Runs [block] with [config] installed as the global configuration, then restores the previous
-     * one. The detector is initialised first, so its one-time resolution never sees [config]:
-     * otherwise a test that happened to be the first to touch the detector would leave detection
-     * resolved from [config] (enabled, say) for the rest of the test JVM.
+     * Runs [block] with [config] supplied to [LeakDetector.resolveGlobal], then restores the
+     * previous supplier. The detector is initialised first, so its one-time resolution never sees
+     * [config]: otherwise a test that happened to be the first to touch the detector would leave
+     * detection resolved from [config] (enabled, say) for the rest of the test JVM.
      */
-    fun <T> withGlobalConfiguration(
+    fun <T> withLeakDetectorConfig(
         config: Configuration,
         block: () -> T,
     ): T {
         // Any access to the object runs its class initialiser, and with it the one-time resolution.
         LeakDetector.reaperThread()
-        val previous = Configuration.getGlobalConfiguration()
-        Configuration.setGlobalConfiguration(config)
+        val previous = LeakDetectorConfig.supplier
+        LeakDetectorConfig.supplier = java.util.function.Supplier { config }
         try {
             return block()
         } finally {
-            Configuration.setGlobalConfiguration(previous)
+            LeakDetectorConfig.supplier = previous
         }
     }
 

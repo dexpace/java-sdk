@@ -16,7 +16,6 @@ import okio.Buffer
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.Sender
-import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
@@ -1789,20 +1788,37 @@ class JdkHttpTransportTest {
 
     // -------- proxy: opt-in proxyFromEnvironment() --------
 
+    private fun withProxySystemProperties(
+        host: String,
+        port: Int,
+        block: () -> Unit,
+    ) {
+        val entries =
+            listOf(
+                "https.proxyHost" to host,
+                "https.proxyPort" to port.toString(),
+                "http.nonProxyHosts" to null,
+                "no.proxy" to null,
+            )
+        val saved = entries.associate { (k, _) -> k to System.getProperty(k) }
+        try {
+            for ((k, v) in entries) {
+                if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+            }
+            block()
+        } finally {
+            for ((k, v) in saved) {
+                if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+            }
+        }
+    }
+
     @Test
     fun `proxyFromEnvironmentAppliesConfiguredProxy`() {
-        // With HTTPS_PROXY pointed at MockWebServer, proxyFromEnvironment() must apply it: a
-        // request to an unresolvable `.example` host still reaches MockWebServer, which is only
-        // possible via the forward proxy (a direct connect would fail DNS).
-        val previous = Configuration.getGlobalConfiguration()
-        try {
-            Configuration.setGlobalConfiguration(
-                Configuration.builder()
-                    .envSource { null }
-                    .propsSource { null }
-                    .put(Configuration.HTTPS_PROXY, "http://${server.hostName}:${server.port}")
-                    .build(),
-            )
+        // With https.proxyHost/https.proxyPort pointed at MockWebServer, proxyFromEnvironment()
+        // must apply it: a request to an unresolvable `.example` host still reaches MockWebServer,
+        // which is only possible via the forward proxy (a direct connect would fail DNS).
+        withProxySystemProperties(server.hostName, server.port) {
             server.enqueue(MockResponse.Builder().code(200).body("via-proxy").build())
             JdkHttpTransport.builder()
                 .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
@@ -1828,25 +1844,15 @@ class JdkHttpTransportTest {
                 recorded.target.contains("downstream.example"),
                 "request must have been forwarded via the env-configured proxy, target was: ${recorded.target}",
             )
-        } finally {
-            Configuration.setGlobalConfiguration(previous)
         }
     }
 
     @Test
     fun `proxyFromEnvironmentIsOptIn`() {
-        // The very same global config carries a proxy, but a builder that does NOT call
-        // proxyFromEnvironment() must ignore it: a direct request lands on MockWebServer with an
+        // The very same proxy system properties are set, but a builder that does NOT call
+        // proxyFromEnvironment() must ignore them: a direct request lands on MockWebServer with an
         // origin-form target, proving no forward proxy was inserted.
-        val previous = Configuration.getGlobalConfiguration()
-        try {
-            Configuration.setGlobalConfiguration(
-                Configuration.builder()
-                    .envSource { null }
-                    .propsSource { null }
-                    .put(Configuration.HTTPS_PROXY, "http://${server.hostName}:${server.port}")
-                    .build(),
-            )
+        withProxySystemProperties(server.hostName, server.port) {
             server.enqueue(MockResponse.Builder().code(200).body("direct").build())
             JdkHttpTransport.builder()
                 .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
@@ -1862,8 +1868,6 @@ class JdkHttpTransportTest {
                 recorded.target,
                 "an opt-out transport must issue an origin-form request (no proxy applied)",
             )
-        } finally {
-            Configuration.setGlobalConfiguration(previous)
         }
     }
 

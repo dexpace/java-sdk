@@ -13,9 +13,6 @@ import java.util.function.Consumer
 import java.util.function.Function
 import org.dexpace.sdk.core.Builder as SdkBuilder
 
-// Top-level — deliberately NOT in the companion. The companion initializes its `global` slot by
-// constructing a Configuration (which reads these defaults); keeping the seams at file scope makes
-// their initialization independent of companion init order, sidestepping that ordering hazard.
 // `@get:` targets the getter — a bare @JvmSynthetic on a top-level val lands on the backing field
 // and would leave the (mangled) getter Java-visible.
 
@@ -59,8 +56,6 @@ internal val DEFAULT_PROPS_SOURCE: Function<String, String?> = Function { name -
  *
  * ## Thread-safety
  * Instances are immutable once built (the override map is copied) and safe to share across threads.
- * The process-wide global slot is published via `@Volatile`; readers observe the most-recently-set
- * configuration under last-write-wins semantics.
  */
 public class Configuration internal constructor(
     @get:JvmSynthetic
@@ -251,8 +246,9 @@ public class Configuration internal constructor(
          * transports do) or an SSE stream that is garbage-collected without being closed is logged
          * once at `WARN`. Nothing is ever closed on the caller's behalf. Set it as an environment
          * variable or as the `dexpace.leak.detection` system property. The value is read once from
-         * the global configuration, when the process creates its first response body or SSE stream,
-         * so set it before then. A failure to read it leaves detection off.
+         * the process environment and system properties, when the process creates its first
+         * response body or SSE stream, so set it before then. A failure to read it leaves detection
+         * off.
          */
         public const val DEXPACE_LEAK_DETECTION: String = "DEXPACE_LEAK_DETECTION"
 
@@ -263,24 +259,6 @@ public class Configuration internal constructor(
          * `dexpace.leak.detection.capture.stack`. Read once, like [DEXPACE_LEAK_DETECTION].
          */
         public const val DEXPACE_LEAK_DETECTION_CAPTURE_STACK: String = "DEXPACE_LEAK_DETECTION_CAPTURE_STACK"
-
-        @Volatile
-        private var global: Configuration = Configuration(emptyMap())
-
-        /** Returns the process-wide global configuration. Defaults to an empty configuration. */
-        @JvmStatic
-        public fun getGlobalConfiguration(): Configuration = global
-
-        /**
-         * Replace the process-wide global configuration. Last-write-wins via `@Volatile`.
-         * Kotlin's compiler-generated non-null parameter check raises `NullPointerException`
-         * (with a kotlin-style "Parameter specified as non-null is null" message) when a
-         * Java caller passes `null`, so no explicit guard is needed here.
-         */
-        @JvmStatic
-        public fun setGlobalConfiguration(c: Configuration) {
-            global = c
-        }
 
         /** Convert `MAX_RETRY_ATTEMPTS` -> `max.retry.attempts` for the system-property lookup. */
         internal fun envToProp(name: String): String = name.lowercase(Locale.US).replace('_', '.')
