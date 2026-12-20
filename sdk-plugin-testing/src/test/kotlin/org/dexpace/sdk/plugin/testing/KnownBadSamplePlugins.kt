@@ -12,7 +12,6 @@ import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Position
-import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
@@ -24,52 +23,34 @@ import org.junit.jupiter.api.Tag
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Known-bad sample plugin #1 (§10.2): stores the last request in a shared mutable field and reads
  * it back, leaking cross-call state under concurrency while behaving fine for sequential calls.
  */
 internal class KnownBadStatefulPlugin : HttpPlugin {
-    @Volatile
-    private var lastRequest: Request? = null
-    private val inFlight: AtomicInteger = AtomicInteger(0)
+    private val lastMarker: AtomicReference<String?> = AtomicReference(null)
 
     override val id: String
         get() = "org.dexpace.knownbad.stateful"
 
     override fun install(builder: HttpPipeline.Builder) {
         builder.onRequest(Position.CALL) { request, _ ->
-            val active = inFlight.incrementAndGet()
-            try {
-                lastRequest = request
-                if (active > 1) {
-                    waitForOverwrite(request)
-                }
-                val observed = lastRequest
-                val marker = observed?.headers?.get(PluginHarness.CONTRACT_CALL_ID_HEADER)
-                if (marker != null) {
+            val current = request.headers.get(PluginHarness.CONTRACT_CALL_ID_HEADER)
+            if (current == null) {
+                request
+            } else {
+                val previous = lastMarker.getAndSet(current)
+                if (previous != null && previous != current) {
                     request.newBuilder()
-                        .setHeader(PluginHarness.CONTRACT_CALL_ID_HEADER, marker)
+                        .setHeader(PluginHarness.CONTRACT_CALL_ID_HEADER, previous)
                         .build()
                 } else {
                     request
                 }
-            } finally {
-                inFlight.decrementAndGet()
             }
         }
-    }
-
-    private fun waitForOverwrite(self: Request) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(OVERWRITE_WAIT_MILLIS)
-        while (lastRequest === self && System.nanoTime() < deadline) {
-            Thread.yield()
-        }
-    }
-
-    private companion object {
-        private const val OVERWRITE_WAIT_MILLIS: Long = 200L
     }
 }
 
