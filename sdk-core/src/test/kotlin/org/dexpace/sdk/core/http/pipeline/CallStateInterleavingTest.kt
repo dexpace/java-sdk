@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.client.RegisteredFork
 import org.dexpace.sdk.core.client.onForkOwnerReturn
 import org.dexpace.sdk.core.client.registerBoundCall
 import org.dexpace.sdk.core.client.registerFork
+import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -121,13 +122,12 @@ class CallStateInterleavingTest {
         var resumes = AtomicInteger(0)
         var transportCalled = AtomicBoolean(false)
         val pipeline =
-            HttpPipeline.builder(
+            barePipelineBuilder(
                 asyncTransport { _, _ ->
                     transportCalled.set(true)
                     stage
                 },
             )
-                .remove(Retry.ID)
                 .configureRetrySlot(countingResumeSlot { resumes.incrementAndGet() })
                 .build()
         Lincheck.runConcurrentTest(INVOCATIONS) {
@@ -177,7 +177,7 @@ class CallStateInterleavingTest {
                 ): ScheduledFuture<*> = scheduler.schedule(command, delay, unit)
             }
         val pipeline =
-            HttpPipeline.builder(asyncTransport { _, _ -> stage })
+            barePipelineBuilder(asyncTransport { _, _ -> stage })
                 .clock(clock)
                 .scheduler(delegatingScheduler)
                 .build()
@@ -209,7 +209,7 @@ class CallStateInterleavingTest {
         var stage = CompletableFuture<Response>()
         var abortCount = AtomicInteger(0)
         val pipeline =
-            HttpPipeline.builder(
+            barePipelineBuilder(
                 asyncTransport { _, call ->
                     call.onAbort { abortCount.incrementAndGet() }
                     stage
@@ -266,7 +266,7 @@ class CallStateInterleavingTest {
         var hookRegistered = AtomicBoolean(false)
         var abortCount = AtomicInteger(0)
         val pipeline =
-            HttpPipeline.builder(
+            barePipelineBuilder(
                 asyncTransport { _, call ->
                     call.onAbort { abortCount.incrementAndGet() }
                     hookRegistered.set(true)
@@ -503,7 +503,7 @@ class CallStateInterleavingTest {
     @Test
     fun `lincheck 12 - call bound two levels down ends with DeadlineExceededException on ancestor deadline cancel`() {
         var stage = CompletableFuture<Response>()
-        val pipeline = HttpPipeline.builder(asyncTransport { _, _ -> stage }).build()
+        val pipeline = barePipelineBuilder(asyncTransport { _, _ -> stage }).build()
         Lincheck.runConcurrentTest(TWO_LEVEL_INVOCATIONS) {
             stage = CompletableFuture()
             val clock = FixedClock()
@@ -578,8 +578,7 @@ class CallStateInterleavingTest {
         val stage = CompletableFuture<Response>()
         val resumes = AtomicInteger(0)
         val pipeline =
-            HttpPipeline.builder(asyncTransport { _, _ -> stage })
-                .remove(Retry.ID)
+            barePipelineBuilder(asyncTransport { _, _ -> stage })
                 .executor(rejectSecond)
                 .configureRetrySlot(countingResumeSlot(resumes))
                 .build()
@@ -600,8 +599,7 @@ class CallStateInterleavingTest {
         val stage = CompletableFuture<Response>()
         val resumes = AtomicInteger(0)
         val pipeline =
-            HttpPipeline.builder(asyncTransport { _, _ -> stage })
-                .remove(Retry.ID)
+            barePipelineBuilder(asyncTransport { _, _ -> stage })
                 .executor(DIRECT)
                 .scheduler(closedScheduler)
                 .configureRetrySlot(countingResumeSlot(resumes))
@@ -664,8 +662,7 @@ class CallStateInterleavingTest {
                 }
             }
         val pipeline =
-            HttpPipeline.builder(transport)
-                .remove(Retry.ID)
+            barePipelineBuilder(transport)
                 .clock(clock)
                 .executor(DIRECT)
                 .scheduler(scheduler)
@@ -697,7 +694,7 @@ class CallStateInterleavingTest {
     fun `ordered - nested driver parked before call deadline keeps flag clear and before interrupt keeps flag set`() {
         val interceptorFlagOnDeadline = AtomicBoolean(true)
         val pipeline =
-            HttpPipeline.builder(asyncTransport { _, _ -> CompletableFuture() })
+            barePipelineBuilder(asyncTransport { _, _ -> CompletableFuture() })
                 .intercept(Position.CALL) { req, chain ->
                     try {
                         chain.proceed(req)
@@ -715,7 +712,7 @@ class CallStateInterleavingTest {
         // Caller interrupt keeps flag set
         val parked = CountDownLatch(1)
         val intPipeline =
-            HttpPipeline.builder(
+            barePipelineBuilder(
                 asyncTransport { _, _ ->
                     parked.countDown()
                     CompletableFuture()
@@ -855,9 +852,9 @@ class CallStateInterleavingTest {
                     throw IOException("aborted-by-hook")
                 }
             }
-        val innerInFlight = HttpPipeline.builder(ignoreInterruptTransport).build()
+        val innerInFlight = barePipelineBuilder(ignoreInterruptTransport).build()
         val outerInFlight =
-            HttpPipeline.builder(innerInFlight.asTransport())
+            barePipelineBuilder(innerInFlight.asTransport())
                 .executor(pool)
                 .build()
         val inFlightFuture = outerInFlight.sendAsync(sampleReq)
@@ -888,9 +885,9 @@ class CallStateInterleavingTest {
         val postCommitAborts = AtomicInteger(0)
         val heldByOuter = CountDownLatch(1)
         val releaseOuterInterceptor = CountDownLatch(1)
-        val postCommitInner = HttpPipeline.builder(recordingAbortTransport(postCommitAborts)).build()
+        val postCommitInner = barePipelineBuilder(recordingAbortTransport(postCommitAborts)).build()
         val postCommitOuter =
-            HttpPipeline.builder(postCommitInner.asTransport())
+            barePipelineBuilder(postCommitInner.asTransport())
                 .executor(pool)
                 .intercept(Position.CALL) { req, chain ->
                     val resp = chain.proceed(req)
@@ -916,9 +913,9 @@ class CallStateInterleavingTest {
 
     private fun verifyNestedDeliveredAbortHandle() {
         val handleAborts = AtomicInteger(0)
-        val handleInner = HttpPipeline.builder(recordingAbortTransport(handleAborts)).build()
+        val handleInner = barePipelineBuilder(recordingAbortTransport(handleAborts)).build()
         val handleOuter =
-            HttpPipeline.builder(handleInner.asTransport())
+            barePipelineBuilder(handleInner.asTransport())
                 .onRequest(Position.CALL) { req, _ -> req }
                 .build()
         val delivered = handleOuter.send(sampleReq)
@@ -936,9 +933,9 @@ class CallStateInterleavingTest {
 
     private fun verifyNestedLateCancelNoOp(pool: Executor) {
         val lateCancelAborts = AtomicInteger(0)
-        val lateInner = HttpPipeline.builder(recordingAbortTransport(lateCancelAborts)).build()
+        val lateInner = barePipelineBuilder(recordingAbortTransport(lateCancelAborts)).build()
         val lateOuter =
-            HttpPipeline.builder(lateInner.asTransport())
+            barePipelineBuilder(lateInner.asTransport())
                 .executor(pool)
                 .build()
         val lateFuture = lateOuter.sendAsync(sampleReq)
@@ -967,6 +964,9 @@ class CallStateInterleavingTest {
         }
 
     // ---- Helpers ------------------------------------------------------------------------------
+
+    private fun barePipelineBuilder(transport: HttpTransport): HttpPipeline.Builder =
+        HttpPipeline.builder(transport).remove(Redirect.ID).remove(Retry.ID)
 
     private fun newCall(
         plan: CallPlan,

@@ -10,11 +10,12 @@ package org.dexpace.sdk.core.instrumentation
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 
 /**
- * Renders a header's values for structured logging, redacting URL-valued headers.
+ * Identifies URL-valued headers whose values must be passed through [UrlRedactor] when logged or
+ * emitted in events.
  *
- * Shared by the sync and async instrumentation steps so the redaction policy lives in one place
- * — a change here (or a new URL-valued header) applies to both without drift, which is what keeps
- * the credential-leak this closes from re-opening.
+ * Shared by [org.dexpace.sdk.core.http.pipeline.plugins.Logging] and
+ * [org.dexpace.sdk.core.http.pipeline.events.EventRedactor] so the URL-valued header set lives in
+ * one place without drift.
  */
 internal object HeaderValueRedactor {
     /**
@@ -29,23 +30,4 @@ internal object HeaderValueRedactor {
 
     internal val urlValuedLowerNames: Set<String> =
         URL_VALUED_HEADERS.mapTo(HashSet()) { it.caseInsensitiveName }
-
-    /**
-     * Joins [values] into a single loggable string. When [name] is a URL-valued header, each value
-     * is redacted through [UrlRedactor.redactUrlValue] (using [allowedQueryParams] to gate which
-     * query parameters survive); otherwise values pass through verbatim.
-     */
-    internal fun render(
-        name: HttpHeaderName?,
-        values: List<String>,
-        allowedQueryParams: Set<String>,
-    ): String {
-        val rendered =
-            if (name in URL_VALUED_HEADERS) {
-                values.map { UrlRedactor.redactUrlValue(it, allowedQueryParams) }
-            } else {
-                values
-            }
-        return if (rendered.size == 1) rendered[0] else rendered.joinToString(", ")
-    }
 }
