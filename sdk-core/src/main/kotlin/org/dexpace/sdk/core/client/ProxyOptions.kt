@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.auth.ChallengeHandler
 import org.dexpace.sdk.core.config.Configuration
+import org.dexpace.sdk.core.http.common.PercentEncoding.decodeComponent
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.internal.checkRequired
 import java.io.IOException
@@ -353,28 +354,31 @@ public class ProxyOptions private constructor(
                 return null
             }
 
-            val (user, pass) = extractUserInfo(uri.userInfo)
+            val (user, pass) = extractUserInfo(uri.rawUserInfo)
             return buildOptions(host, rawPort, user, pass, nonProxyHosts)
         }
 
         /**
-         * Splits a URI `userinfo` component (`user`, `user:pass`, or absent) into a
-         * username / password pair. The password may contain colons, so the split is on
-         * the first colon only.
+         * Splits a raw (still percent-encoded) URI `userinfo` component (`user`, `user:pass`, or
+         * absent) into a decoded username / password pair. The split is on the first literal
+         * colon, before decoding, so an encoded colon (`%3A`) stays inside its half: in the
+         * password it is kept, and in the username [Builder.build] refuses it (AUTH-14) rather
+         * than it moving the split.
          */
-        private fun extractUserInfo(userinfo: String?): Pair<String?, String?> {
-            if (userinfo.isNullOrEmpty()) return null to null
-            val colon = userinfo.indexOf(':')
+        private fun extractUserInfo(rawUserInfo: String?): Pair<String?, String?> {
+            if (rawUserInfo.isNullOrEmpty()) return null to null
+            val colon = rawUserInfo.indexOf(':')
             return if (colon >= 0) {
-                userinfo.substring(0, colon) to userinfo.substring(colon + 1)
+                decodeComponent(rawUserInfo.substring(0, colon)) to decodeComponent(rawUserInfo.substring(colon + 1))
             } else {
-                userinfo to null
+                decodeComponent(rawUserInfo) to null
             }
         }
 
         /**
          * Constructs a [ProxyOptions] for the given [host] / [port] / credential triple.
-         * Returns null and logs at warning when [InetSocketAddress] rejects the arguments.
+         * Returns null and logs at warning when the settings are unusable: [InetSocketAddress]
+         * rejects [host] or [port], or [Builder.build] refuses [user] (AUTH-14).
          */
         private fun buildOptions(
             host: String,
@@ -397,7 +401,7 @@ public class ProxyOptions private constructor(
                     .field("host", host)
                     .field("port", port)
                     .cause(t)
-                    .field("message", "Invalid proxy address; ignoring").log()
+                    .field("message", "Invalid proxy settings; ignoring").log()
                 null
             }
 

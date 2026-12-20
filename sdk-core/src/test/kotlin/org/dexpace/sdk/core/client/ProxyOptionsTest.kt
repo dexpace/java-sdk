@@ -284,6 +284,53 @@ class ProxyOptionsTest {
     }
 
     @Test
+    fun `fromConfiguration refuses an HTTPS_PROXY username holding an encoded colon`() {
+        // AUTH-14: `dom%3Aalice:pw` is user `dom:alice` with password `pw`. Split after decoding,
+        // it became user `dom` with password `alice:pw`, the re-split this refusal exists to stop.
+        val cfg =
+            Configuration.Builder()
+                .envSource { name ->
+                    if (name == "HTTPS_PROXY") "http://dom%3Aalice:pw@proxy.example.com:8080" else null
+                }
+                .propsSource { null }
+                .build()
+        assertNull(ProxyOptions.fromConfiguration(cfg))
+    }
+
+    @Test
+    fun `fromConfiguration decodes each half of HTTPS_PROXY userinfo after splitting it`() {
+        val cfg =
+            Configuration.Builder()
+                .envSource { name ->
+                    if (name == "HTTPS_PROXY") "http://al%40ice:p%3Aw%25d@proxy.example.com:8080" else null
+                }
+                .propsSource { null }
+                .build()
+        val po = ProxyOptions.fromConfiguration(cfg)
+        assertNotNull(po)
+        assertEquals("al@ice", po.username)
+        assertEquals("p:w%d", po.password)
+    }
+
+    @Test
+    fun `fromConfiguration refuses an https proxyUser holding a colon`() {
+        val cfg =
+            Configuration.Builder()
+                .envSource { null }
+                .propsSource { name ->
+                    when (name) {
+                        "https.proxyHost" -> "proxy.example.com"
+                        "https.proxyPort" -> "8080"
+                        "https.proxyUser" -> "dom:alice"
+                        "https.proxyPassword" -> "pw"
+                        else -> null
+                    }
+                }
+                .build()
+        assertNull(ProxyOptions.fromConfiguration(cfg))
+    }
+
+    @Test
     fun `fromConfiguration parses HTTPS_PROXY without credentials`() {
         val cfg =
             Configuration.Builder()
