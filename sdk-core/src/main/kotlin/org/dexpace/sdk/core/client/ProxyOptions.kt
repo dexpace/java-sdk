@@ -206,9 +206,12 @@ public class ProxyOptions private constructor(
          * Materializes the immutable [ProxyOptions].
          *
          * @throws IllegalStateException if [type] or [address] has not been set.
+         * @throws IllegalArgumentException if [username] contains `:`, which RFC 7617 section 2 makes
+         *   invalid in the Basic credential the transports send the proxy (AUTH-14).
          */
-        override fun build(): ProxyOptions =
-            ProxyOptions(
+        override fun build(): ProxyOptions {
+            require(username?.contains(':') != true) { "username must not contain ':' (RFC 7617 section 2)" }
+            return ProxyOptions(
                 type = checkRequired("type", type),
                 address = checkRequired("address", address),
                 nonProxyHosts = nonProxyHosts,
@@ -217,6 +220,7 @@ public class ProxyOptions private constructor(
                 challengeHandler = challengeHandler,
                 bypassAllHosts = bypassAllHosts,
             )
+        }
     }
 
     public companion object {

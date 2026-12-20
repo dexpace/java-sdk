@@ -1199,4 +1199,18 @@ class ProxyOptionsTest {
 
         override fun canHandle(challenges: List<AuthenticateChallenge>): Boolean = true
     }
+
+    @Test
+    fun `a Basic proxy username containing a colon fails build`() {
+        // AUTH-14: a server splits the Basic pair at its first colon, so `al:ice` with `pw` would
+        // be read as user `al` with password `ice:pw`.
+        val builder =
+            ProxyOptions.builder()
+                .type(ProxyOptions.Type.HTTP)
+                .address(InetSocketAddress.createUnresolved("proxy.example", 8080))
+                .username("al:ice")
+                .password("pw")
+        val failure = assertFailsWith<IllegalArgumentException> { builder.build() }
+        assertEquals("username must not contain ':' (RFC 7617 section 2)", failure.message)
+    }
 }

@@ -29,7 +29,8 @@ import org.dexpace.sdk.core.http.request.Request
  * @property scheme security scheme name matched against [SecurityRequirement] alternatives.
  * @param user username for Basic authentication; must not be empty or contain `:`.
  * @param password password for Basic authentication; must not be empty.
- * @throws IllegalArgumentException if [scheme] is blank or [user] or [password] is empty.
+ * @throws IllegalArgumentException if [scheme] is blank, [user] or [password] is empty, or [user]
+ *   contains `:`.
  */
 public class HttpBasicAuthenticator(
     override val scheme: String,
