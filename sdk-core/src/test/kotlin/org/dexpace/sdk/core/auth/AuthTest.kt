@@ -2579,6 +2579,64 @@ class AuthTest {
         }
     }
 
+    @Test
+    fun `Auth downgrade hop with allowSchemeDowngrade proceeds credential-free while trusted hop re-stamps`() {
+        runBothDrivers { driver ->
+            val authCalls = AtomicInteger(0)
+            val xKey = HttpHeaderName.fromString("X-Api-Key")
+            val countingAuth =
+                object : Authenticator {
+                    override val scheme: String = "k"
+
+                    override fun authenticate(
+                        request: Request,
+                        call: Call,
+                        scopes: List<String>,
+                    ): Request {
+                        authCalls.incrementAndGet()
+                        return request.newBuilder().setHeader(xKey, "SECRET_KEY").build()
+                    }
+                }
+            val auth = Auth.builder().authenticator(countingAuth).defaultSecurity(SecurityRequirement.of("k")).build()
+            val redirect =
+                org.dexpace.sdk.core.http.pipeline.plugins.Redirect.builder()
+                    .allowSchemeDowngrade(true)
+                    .build()
+
+            val tDown = redirectFromATransport("http://b.example/down")
+            val pDown = HttpPipeline.builder(tDown).secretHeader(xKey).install(redirect).install(auth).build()
+            execute(driver, pDown, getRequest("https://a.example/start")).use { assertEquals(200, it.status.code) }
+            assertEquals(1, authCalls.get(), "[$driver] Auth must run only for trusted https://a.example")
+            assertNull(tDown.requests[1].headers.get(xKey), "[$driver] downgrade hop must be credential-free")
+
+            authCalls.set(0)
+            val tTrusted = redirectFromATransport("https://b.example/up")
+            val pTrusted =
+                HttpPipeline.builder(tTrusted)
+                    .trustOrigin("https://b.example")
+                    .secretHeader(xKey)
+                    .install(auth)
+                    .build()
+            execute(driver, pTrusted, getRequest("https://a.example/start")).use { assertEquals(200, it.status.code) }
+            assertEquals(2, authCalls.get(), "[$driver] Auth must re-stamp trusted https://b.example hop")
+            assertEquals("SECRET_KEY", tTrusted.requests[1].headers.get(xKey), "[$driver]")
+        }
+    }
+
+    private fun redirectFromATransport(location: String): FakeHttpTransport =
+        FakeHttpTransport().respond { req, _ ->
+            if (req.url.host == "a.example") {
+                Response.builder()
+                    .request(req)
+                    .status(Status.FOUND)
+                    .protocol(Protocol.HTTP_1_1)
+                    .headers(Headers.builder().add(HttpHeaderName.LOCATION, location).build())
+                    .build()
+            } else {
+                okResponse(req)
+            }
+        }
+
     private fun awaitCondition(
         timeoutMs: Long = 5_000L,
         condition: () -> Boolean,

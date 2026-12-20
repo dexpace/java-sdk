@@ -7,6 +7,9 @@
 
 package org.dexpace.sdk.core.http.pipeline.events
 
+import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
+import org.dexpace.sdk.core.auth.SecurityRequirement
+import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.http.common.Headers
@@ -17,6 +20,7 @@ import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.descend
+import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
@@ -31,13 +35,17 @@ import org.dexpace.sdk.core.http.response.exception.NotFoundException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualScheduler
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -958,5 +966,187 @@ class EventsTest {
         val deadlineEvt =
             assertIs<DeadlineExceeded>(sink.events.first { it.definition === CoreEvents.DEADLINE_EXCEEDED }.payload)
         assertEquals(CallPhase.QUEUED, deadlineEvt.phase)
+    }
+
+    @Test
+    fun `503 then 302 then 200 emits RetryScheduled and RedirectFollowed in occurrence order across both drivers`() {
+        val direct = Executor { it.run() }
+        for (async in listOf(false, true)) {
+            val clock = FixedClock()
+            val scheduler = ManualScheduler(clock)
+            val sink = RecordingSink()
+            val transport = scripted503Then302Transport(async)
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .clock(clock)
+                    .executor(direct)
+                    .scheduler(scheduler)
+                    .eventSink(sink)
+                    .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ofMillis(50)).build())
+                    .build()
+            if (async) {
+                val future = pipeline.sendAsync(sampleReq)
+                scheduler.runAll()
+                future.get(5, TimeUnit.SECONDS).close()
+            } else {
+                pipeline.send(sampleReq).close()
+            }
+            assertEquals(
+                listOf(
+                    CoreEvents.CALL_STARTED,
+                    CoreEvents.ATTEMPT_STARTED,
+                    CoreEvents.ATTEMPT_FINISHED,
+                    CoreEvents.RETRY_SCHEDULED,
+                    CoreEvents.ATTEMPT_STARTED,
+                    CoreEvents.ATTEMPT_FINISHED,
+                    CoreEvents.REDIRECT_FOLLOWED,
+                    CoreEvents.ATTEMPT_STARTED,
+                    CoreEvents.ATTEMPT_FINISHED,
+                    CoreEvents.CALL_FINISHED,
+                ),
+                sink.events.map { it.definition },
+                "async=$async event order must match EVT-5",
+            )
+            assertEquals(2, assertIs<RetryScheduled>(sink.events[3].payload).nextAttempt)
+            assertEquals(302, assertIs<RedirectFollowed>(sink.events[6].payload).status)
+            val finished = assertIs<CallFinished>(sink.events.last().payload)
+            assertEquals(CallFinished.Outcome.SUCCESS, finished.outcome)
+            assertEquals(3, finished.attempts)
+            assertEquals(1, finished.hops)
+        }
+    }
+
+    private fun scripted503Then302Transport(async: Boolean): FakeHttpTransport {
+        val step = AtomicInteger(0)
+        return FakeHttpTransport(asyncMode = async).respond { req, _ ->
+            when (step.getAndIncrement()) {
+                0 -> response(req, Status.SERVICE_UNAVAILABLE)
+                1 ->
+                    response(
+                        req,
+                        Status.FOUND,
+                        Headers.builder().add(HttpHeaderName.LOCATION, "https://api.example/hop2").build(),
+                    )
+                else -> response(req, Status.OK)
+            }
+        }
+    }
+
+    @Test
+    fun `scripted call across Auth challenge refresh Redirect and SecretStripped emits all slot events`() {
+        val xSecret = HttpHeaderName.fromString("X-Hook-Secret")
+        val sink = RecordingSink()
+        val tokenSeq = AtomicInteger(0)
+        val bearer =
+            HttpBearerAuthenticator(
+                "bearer",
+                TokenCredential { _, _ ->
+                    org.dexpace.sdk.core.auth.BearerToken("SECRET_TOK_${tokenSeq.incrementAndGet()}", null)
+                },
+            )
+        val pipeline =
+            HttpPipeline.builder(scripted401Then302Transport())
+                .clock(FixedClock())
+                .secretHeader(xSecret)
+                .eventSink(sink)
+                .install(Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("bearer")).build())
+                .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().setHeader(xSecret, "SECRET_H").build() }
+                .build()
+
+        pipeline.send(sampleReq).close()
+        assertEquals(
+            listOf(
+                CoreEvents.CALL_STARTED,
+                CoreEvents.CREDENTIAL_REFRESHED,
+                CoreEvents.ATTEMPT_STARTED,
+                CoreEvents.ATTEMPT_FINISHED,
+                CoreEvents.CREDENTIAL_REFRESHED,
+                CoreEvents.AUTH_CHALLENGED,
+                CoreEvents.ATTEMPT_STARTED,
+                CoreEvents.ATTEMPT_FINISHED,
+                CoreEvents.REDIRECT_FOLLOWED,
+                CoreEvents.SECRET_STRIPPED,
+                CoreEvents.ATTEMPT_STARTED,
+                CoreEvents.ATTEMPT_FINISHED,
+                CoreEvents.CALL_FINISHED,
+            ),
+            sink.events.map { it.definition },
+        )
+        assertTrue(assertIs<AttemptStarted>(sink.events[6].payload).isReplay, "replay must mark isReplay=true")
+        assertTrue(assertIs<AuthChallenged>(sink.events[5].payload).isReplayed)
+        assertFalse(assertIs<CredentialRefreshed>(sink.events[1].payload).isAheadOfExpiry)
+        assertTrue(xSecret.caseSensitiveName in assertIs<SecretStripped>(sink.events[9].payload).headerNames)
+        val callId = sink.events.first().callId
+        assertTrue(sink.events.all { it.callId == callId }, "every event in one call must share callId")
+        assertTrue(sink.events.none { it.payload.toString().contains("SECRET_") }, "no secret may appear in events")
+    }
+
+    private fun scripted401Then302Transport(): FakeHttpTransport {
+        val step = AtomicInteger(0)
+        return FakeHttpTransport().respond { req, _ ->
+            when (step.getAndIncrement()) {
+                0 ->
+                    response(
+                        req,
+                        Status.UNAUTHORIZED,
+                        Headers.builder().add(HttpHeaderName.WWW_AUTHENTICATE, "Bearer realm=\"api\"").build(),
+                    )
+                1 ->
+                    response(
+                        req,
+                        Status.FOUND,
+                        Headers.builder().add(HttpHeaderName.LOCATION, "https://other.example/next").build(),
+                    )
+                else -> response(req, Status.OK)
+            }
+        }
+    }
+
+    @Test
+    fun `cancelled async call emits CallCancelled on executor thread before CallFinished never cancelling thread`() {
+        val workerThread = AtomicReference<Thread>()
+        val pool =
+            Executors.newSingleThreadExecutor { r ->
+                Thread(r, "evt-worker").also { workerThread.set(it) }
+            }
+        try {
+            val sink = RecordingSink()
+            val stage = CompletableFuture<Response>()
+            val entered = CountDownLatch(1)
+            val transport =
+                FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                    entered.countDown()
+                    stage
+                }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(pool)
+                    .eventSink(sink)
+                    .build()
+            val future = pipeline.sendAsync(sampleReq)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val flush = CountDownLatch(1)
+            pool.execute { flush.countDown() }
+            assertTrue(flush.await(5, TimeUnit.SECONDS))
+
+            val cancellingThread = Thread.currentThread()
+            assertTrue(future.cancel(false))
+            val afterCancel = CountDownLatch(1)
+            pool.execute { afterCancel.countDown() }
+            assertTrue(afterCancel.await(5, TimeUnit.SECONDS))
+
+            val cancelRec = sink.events.single { it.definition === CoreEvents.CALL_CANCELLED }
+            val finishedRec = sink.events.single { it.definition === CoreEvents.CALL_FINISHED }
+            assertTrue(
+                sink.events.indexOf(cancelRec) < sink.events.indexOf(finishedRec),
+                "CallCancelled must arrive before CallFinished (EVT-5)",
+            )
+            assertTrue(
+                cancelRec.thread === workerThread.get() && cancelRec.thread !== cancellingThread,
+                "CallCancelled must run on executor thread, never cancelling thread (EVT-5, PIPE-58)",
+            )
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }

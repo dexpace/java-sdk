@@ -286,6 +286,94 @@ class ThrowOnHttpErrorTest {
     }
 
     @Test
+    fun `Retry recovering 503 with Retry-After and custom retryable 404 returns 200 without preemption`() {
+        forEachDriver { send, label ->
+            val clock = org.dexpace.sdk.core.testing.FixedClock()
+            val retryEvents = mutableListOf<org.dexpace.sdk.core.http.pipeline.events.RetryScheduled>()
+            val sink =
+                object : org.dexpace.sdk.core.http.pipeline.events.EventSink {
+                    override fun observes(
+                        definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<*>,
+                    ): Boolean = definition === org.dexpace.sdk.core.http.pipeline.events.CoreEvents.RETRY_SCHEDULED
+
+                    override fun <T : Any> accept(
+                        definition: org.dexpace.sdk.core.http.pipeline.events.EventDefinition<T>,
+                        payload: T,
+                        callId: Long,
+                    ) {
+                        if (payload is org.dexpace.sdk.core.http.pipeline.events.RetryScheduled) {
+                            retryEvents.add(payload)
+                        }
+                    }
+                }
+            val transport =
+                FakeHttpTransport(asyncMode = true)
+                    .enqueue { status(503).header("Retry-After", "5").body("unavailable") }
+                    .enqueue { status(200).body("recovered") }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .clock(clock)
+                    .eventSink(sink)
+                    .install(Retry.builder().maxRetries(2).fixedDelay(java.time.Duration.ZERO).build())
+                    .install(ThrowOnHttpError.create())
+                    .build()
+
+            send(pipeline, getRequest()).use { response ->
+                assertEquals(200, response.status.code, "[$label]")
+                assertEquals("recovered", assertNotNull(response.body).source().use { it.readUtf8() }, "[$label]")
+            }
+            assertEquals(1, retryEvents.size, "[$label] Retry must handle the 503 response directly")
+            assertEquals("status:503", retryEvents.single().reason, "[$label] reason must be 503 response, not error")
+            assertTrue(retryEvents.single().isRetryAfterUsed, "[$label] Retry-After header must be honored")
+            assertEquals(java.time.Duration.ofSeconds(5), retryEvents.single().delay, "[$label]")
+
+            // Custom RetryPredicate retrying a 404 response: if ThrowOnHttpError were at ATTEMPT,
+            // it would throw non-retryable NotFoundException and Retry would never see response 404.
+            val t404 = FakeHttpTransport(asyncMode = true).enqueue { status(404) }.enqueue { status(200).body("ok") }
+            val p404 =
+                HttpPipeline.builder(t404)
+                    .install(
+                        Retry.builder()
+                            .maxRetries(1)
+                            .fixedDelay(java.time.Duration.ZERO)
+                            .retryIf { ctx -> ctx.response?.status?.code == 404 }
+                            .build(),
+                    )
+                    .install(ThrowOnHttpError.create())
+                    .build()
+            send(p404, getRequest()).use { assertEquals(200, it.status.code, "[$label] 404-then-200") }
+        }
+    }
+
+    @Test
+    fun `exhausted Retry 503 throws ServiceUnavailableException and Redirect 301 to 200 returns 200`() {
+        forEachDriver { send, label ->
+            val tExhausted =
+                FakeHttpTransport(asyncMode = true)
+                    .enqueue { status(503).body("still-down") }
+                    .enqueue { status(503).body("still-down-2") }
+            val pExhausted =
+                HttpPipeline.builder(tExhausted)
+                    .install(Retry.builder().maxRetries(1).fixedDelay(java.time.Duration.ZERO).build())
+                    .install(ThrowOnHttpError.create())
+                    .build()
+            val ex = assertFailsWith<ServiceUnavailableException>("[$label]") { send(pExhausted, getRequest()) }
+            assertEquals(503, ex.status.code, "[$label]")
+            assertEquals("still-down-2", assertNotNull(ex.body).source().use { it.readUtf8() }, "[$label]")
+
+            val tRedirect =
+                FakeHttpTransport(asyncMode = true)
+                    .enqueue { status(301).header("Location", "https://api.example.com/final") }
+                    .enqueue { status(200).body("landed") }
+            val pRedirect = HttpPipeline.builder(tRedirect).install(ThrowOnHttpError.create()).build()
+            send(pRedirect, getRequest()).use { resp ->
+                assertEquals(200, resp.status.code, "[$label]")
+                assertEquals("landed", assertNotNull(resp.body).source().use { it.readUtf8() }, "[$label]")
+            }
+        }
+    }
+
+    @Test
     fun `plugin id is reserved built-in id and create returns singleton`() {
         val plugin = ThrowOnHttpError.create()
         assertEquals("dexpace.throw-on-http-error", plugin.id)

@@ -327,6 +327,38 @@ class IdempotencyTest {
     }
 
     @Test
+    fun `retried POST carries one generated Idempotency-Key across every attempt on both drivers`() {
+        forEachDriver { send, label ->
+            val generated = AtomicInteger(0)
+            val plugin =
+                Idempotency.builder()
+                    .keyGenerator { "idem-key-${generated.incrementAndGet()}" }
+                    .build()
+            val transport =
+                FakeHttpTransport(asyncMode = true)
+                    .enqueue { status(503).body("retry-1") }
+                    .enqueue { status(503).body("retry-2") }
+                    .enqueue { status(200).body("done") }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(plugin)
+                    .install(Retry.builder().maxRetries(2).fixedDelay(java.time.Duration.ZERO).build())
+                    .build()
+
+            send(pipeline, request(Method.POST)).use { assertEquals(200, it.status.code, "[$label]") }
+            assertEquals(1, generated.get(), "[$label] keyGenerator must run once per call, not per attempt")
+            assertEquals(3, transport.requests.size, "[$label] expected 3 attempts")
+            for (i in transport.requests.indices) {
+                assertEquals(
+                    "idem-key-1",
+                    transport.requests[i].headers.get(HttpHeaderName.IDEMPOTENCY_KEY),
+                    "[$label] attempt ${i + 1} must carry the call's single Idempotency-Key",
+                )
+            }
+        }
+    }
+
+    @Test
     fun `plugin id is reserved built-in id and toString leaks no secret key`() {
         val secretKey = "SUPER_SECRET_KEY_VALUE_9876"
         val plugin = Idempotency.builder().keyGenerator { secretKey }.build()

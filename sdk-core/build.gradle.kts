@@ -40,8 +40,12 @@ dependencies {
     testImplementation(project(":sdk-io-okio3"))
 
     // Test-only oracle for `UrlCorpusTest` comparing SDK URL parsing/redaction against OkHttp's
-    // `HttpUrl`. Never enters main or published dependencies.
+    // `HttpUrl`, plus wire-level security tests against MockWebServer A and B through
+    // `OkHttpTransport` (design §10.5, plan S6 J3). Never enters main or published dependencies.
     testImplementation(libs.okhttp)
+    testImplementation(project(":sdk-transport-okhttp"))
+    testImplementation(libs.okhttp.mockwebserver.junit5)
+    testImplementation(libs.okhttp.tls)
 
     // Model-checking concurrency verifier for `CallStateInterleavingTest` (design §10.9).
     testImplementation(libs.lincheck)

@@ -1735,4 +1735,62 @@ class RedirectTest {
         assertTrue(pipeline.describe().contains("dexpace.redirect"))
         assertTrue(pipeline.describe().contains("Redirect:"))
     }
+
+    @Test
+    fun `Redirect strips Authorization per hop while Auth re-stamps trusted hops and skips untrusted hops`() {
+        val bearer =
+            org.dexpace.sdk.core.auth.HttpBearerAuthenticator(
+                "bearer",
+                org.dexpace.sdk.core.auth.TokenCredential { _, _ ->
+                    org.dexpace.sdk.core.auth.BearerToken("fresh-hop-tok", null)
+                },
+            )
+        val auth =
+            Auth.builder()
+                .authenticator(bearer)
+                .defaultSecurity(org.dexpace.sdk.core.auth.SecurityRequirement.of("bearer"))
+                .build()
+        for (async in listOf(false, true)) {
+            val step = AtomicInteger(0)
+            val transport =
+                FakeHttpTransport(asyncMode = async).respond { req, _ ->
+                    val nextLoc =
+                        when (step.getAndIncrement()) {
+                            0 -> "https://a.example/hop1"
+                            1 -> "https://b.example/hop2"
+                            2 -> "https://a.example/final"
+                            else -> null
+                        }
+                    if (nextLoc != null) {
+                        Response.builder()
+                            .request(req)
+                            .status(Status.FOUND)
+                            .protocol(Protocol.HTTP_1_1)
+                            .headers(Headers.builder().add(HttpHeaderName.LOCATION, nextLoc).build())
+                            .build()
+                    } else {
+                        Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).build()
+                    }
+                }
+            val pipeline = HttpPipeline.builder(transport).install(auth).build()
+            val req = Request.builder().get().url("https://a.example/start").build()
+            val resp =
+                if (async) {
+                    val exec = Executors.newSingleThreadExecutor()
+                    try {
+                        pipeline.sendAsync(req, RequestOptions.EMPTY, exec).get(5, TimeUnit.SECONDS)
+                    } finally {
+                        exec.shutdownNow()
+                    }
+                } else {
+                    pipeline.send(req)
+                }
+            resp.use { assertEquals(200, it.status.code) }
+            assertEquals(4, transport.requests.size, "async=$async")
+            assertEquals("Bearer fresh-hop-tok", transport.requests[0].headers.get(HttpHeaderName.AUTHORIZATION))
+            assertEquals("Bearer fresh-hop-tok", transport.requests[1].headers.get(HttpHeaderName.AUTHORIZATION))
+            assertNull(transport.requests[2].headers.get(HttpHeaderName.AUTHORIZATION), "untrusted B must have no auth")
+            assertEquals("Bearer fresh-hop-tok", transport.requests[3].headers.get(HttpHeaderName.AUTHORIZATION))
+        }
+    }
 }

@@ -1513,6 +1513,85 @@ class LoggingTest {
             override fun close() {}
         }
 
+    // ---- J3 cross-slot row: Logging + Retry + Auth (OBS-44, BODY-38, XCUT-19) -----------------
+
+    @Test
+    fun `Logging over retried 503 then 200 opens one call span and two attempt spans and leaks no secrets`() =
+        runBothDrivers { driver ->
+            val fake = FakeSlf4jLogger()
+            val tracer = RecordingTracer()
+            val step = AtomicInteger(0)
+            val transport =
+                makeTransport(driver) { req, _ ->
+                    val status = if (step.getAndIncrement() == 0) Status.SERVICE_UNAVAILABLE else Status.OK
+                    val text = if (status == Status.OK) "done" else "try again"
+                    Response.builder()
+                        .request(req)
+                        .status(status)
+                        .protocol(Protocol.HTTP_1_1)
+                        .body(
+                            org.dexpace.sdk.core.testing.CloseCountingResponseBody.ofText(
+                                text,
+                                MediaType.parse("text/plain"),
+                            ),
+                        )
+                        .build()
+                }
+            val xKey = HttpHeaderName.fromString("X-Api-Key")
+            val auth =
+                Auth.builder()
+                    .authenticator(org.dexpace.sdk.core.auth.ApiKeyAuthenticator.header("k", xKey, "SECRET_LOG_KEY"))
+                    .defaultSecurity(org.dexpace.sdk.core.auth.SecurityRequirement.of("k"))
+                    .build()
+            val logging =
+                Logging.builder()
+                    .level(HttpLogLevel.BODY_AND_HEADERS)
+                    .logger(ClientLogger.forTesting(fake))
+                    .tracer(tracer)
+                    .build()
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build())
+                    .install(auth)
+                    .install(logging)
+                    .build()
+            val req = Request.builder().get().url("https://api.example/orders?token=SECRET_LOG_Q").build()
+            val opts = RequestOptions.builder().operationName("listOrders").build()
+            execute(driver, pipeline, req, opts).use { resp ->
+                assertEquals(200, resp.status.code)
+                assertEquals("done", resp.body?.string())
+            }
+            assertRetriedLoggingAndSpans(driver, fake, tracer)
+        }
+
+    private fun assertRetriedLoggingAndSpans(
+        driver: Driver,
+        fake: FakeSlf4jLogger,
+        tracer: RecordingTracer,
+    ) {
+        assertEquals(3, tracer.spans.size, "expected 1 call span + 2 attempt spans (OBS-44) on $driver")
+        val callSpan = tracer.spans[0]
+        val attempt1 = tracer.spans[1]
+        val attempt2 = tracer.spans[2]
+        assertEquals("listOrders", callSpan.name)
+        assertFalse("http.request.method" in callSpan.initialAttributes)
+        assertNull(callSpan.errorType)
+        assertSame(callSpan, attempt1.parentAtStart)
+        assertSame(callSpan, attempt2.parentAtStart)
+        assertEquals("503", attempt1.errorType, "503 attempt span must carry error.type 503 (OBS-44)")
+        assertEquals(503, attempt1.attributes["http.response.status_code"])
+        assertNull(attempt2.errorType, "200 attempt span must not be marked error (OBS-44)")
+        assertEquals(200, attempt2.attributes["http.response.status_code"])
+        val eventNames = fake.records.mapNotNull { kvMap(it)["event"] as? String }
+        val firstBodyIdx = eventNames.indexOf("http.response.body")
+        val secondReqIdx = eventNames.lastIndexOf("http.request")
+        assertTrue(firstBodyIdx in 0 until secondReqIdx, "superseded 503 body must log before retry (BODY-38)")
+        val logText = fake.records.joinToString("\n") { "${it.message} ${it.keyValues}" }
+        val spanText = tracer.spans.joinToString("\n") { it.attributes.toString() }
+        assertFalse(logText.contains("SECRET_LOG_"), "logs must not leak secrets (XCUT-19)")
+        assertFalse(spanText.contains("SECRET_LOG_"), "spans must not leak secrets (XCUT-19)")
+    }
+
     // ---- Test fake Tracer / Span ---------------------------------------------------------------
 
     private class RecordingTracer : Tracer {

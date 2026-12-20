@@ -17,9 +17,11 @@ import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.events.CallFinished
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.events.RetryScheduled
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
@@ -32,6 +34,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
@@ -1430,6 +1433,425 @@ class EngineTest {
                 onEnter()
                 Suspensions.awaitStage(call, stage, isTransportStage = false)
                 return call.descend(nextStage, request, chainAttributes)
+            }
+        }
+
+    @Test
+    fun `slot grid runs Redirect Retry Auth Logging across sync direct pool drivers and restarts attempt per hop`() {
+        val pool = Executors.newFixedThreadPool(2)
+        val ioPool = Executors.newSingleThreadExecutor()
+        try {
+            val direct = Executor { it.run() }
+            runSlotGridForDriver(async = false, executor = direct, ioPool = ioPool, label = "sync")
+            runSlotGridForDriver(async = true, executor = direct, ioPool = ioPool, label = "async-direct")
+            runSlotGridForDriver(async = true, executor = pool, ioPool = ioPool, label = "async-pool")
+        } finally {
+            pool.shutdownNow()
+            ioPool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `slot grid runs Redirect Retry Auth Logging across virtual thread executor on JDK 21`() {
+        val vt = TestExecutors.virtualThreadExecutorOrNull()
+        assumeTrue(vt != null, "Virtual threads require JDK 21+")
+        val ioPool = Executors.newSingleThreadExecutor()
+        try {
+            runSlotGridForDriver(async = true, executor = requireNotNull(vt), ioPool = ioPool, label = "async-vt")
+        } finally {
+            vt?.shutdownNow()
+            ioPool.shutdownNow()
+        }
+    }
+
+    private fun runSlotGridForDriver(
+        async: Boolean,
+        executor: Executor,
+        ioPool: Executor,
+        label: String,
+    ) {
+        val modes = listOf("blocking", "async-inline", "async-offthread")
+        for (mode in modes) {
+            val seenHopAttempts = CopyOnWriteArrayList<Pair<Int, Int>>()
+            val callHookCalls = AtomicInteger(0)
+            val body503 = CloseCountingResponseBody.ofText("unavailable")
+            val body302 = CloseCountingResponseBody.ofText("moved")
+            val body200 = CloseCountingResponseBody.ofText("ok")
+            val transport = scriptedSlotTransport(mode, ioPool, body503, body302, body200)
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .clock(FixedClock())
+                    .executor(executor)
+                    .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build())
+                    .install(
+                        Auth.builder()
+                            .authenticator(stampBearerAuth())
+                            .defaultSecurity(SecurityRequirement.of("b"))
+                            .build(),
+                    )
+                    .install(
+                        Logging.builder()
+                            .level(HttpLogLevel.HEADERS)
+                            .logger(ClientLogger.forTesting(FakeSlf4jLogger()))
+                            .build(),
+                    )
+                    .onRequest(Position.CALL) { req, _ ->
+                        callHookCalls.incrementAndGet()
+                        req
+                    }
+                    .onRequest(Position.ATTEMPT) { req, call ->
+                        seenHopAttempts.add(call.hop to call.attempt)
+                        req
+                    }
+                    .build()
+
+            val resp = sendViaDriver(pipeline, sampleReq, async)
+            resp.use { assertEquals(Status.OK, it.status, "$label/$mode") }
+            assertEquals(1, callHookCalls.get(), "$label/$mode CALL hook must run once (PLUG-2)")
+            assertEquals(
+                listOf(0 to 1, 0 to 2, 1 to 1),
+                seenHopAttempts.toList(),
+                "$label/$mode attempt must restart per hop (SD-20, CALL-17)",
+            )
+            assertEquals(1, body503.closeCount, "$label/$mode superseded 503 must close once")
+            assertEquals(1, body302.closeCount, "$label/$mode superseded 302 must close once")
+            assertEquals(1, body200.closeCount, "$label/$mode final 200 closed by caller")
+        }
+    }
+
+    private fun scriptedSlotTransport(
+        mode: String,
+        ioPool: Executor,
+        body503: CloseCountingResponseBody,
+        body302: CloseCountingResponseBody,
+        body200: CloseCountingResponseBody,
+    ): HttpTransport {
+        val step = AtomicInteger(0)
+        val respond: (Request) -> Response = { req ->
+            assertEquals("Bearer slot-tok", req.headers.get(HttpHeaderName.AUTHORIZATION))
+            when (step.getAndIncrement()) {
+                0 ->
+                    Response.builder()
+                        .request(req)
+                        .status(Status.SERVICE_UNAVAILABLE)
+                        .protocol(Protocol.HTTP_1_1)
+                        .body(body503)
+                        .build()
+                1 ->
+                    Response.builder()
+                        .request(req)
+                        .status(Status.FOUND)
+                        .protocol(Protocol.HTTP_1_1)
+                        .headers(Headers.builder().add(HttpHeaderName.LOCATION, "https://api.example/hop2").build())
+                        .body(body302)
+                        .build()
+                else -> okResponse(req, body200)
+            }
+        }
+        return when (mode) {
+            "blocking" -> HttpTransport { req, _ -> respond(req) }
+            "async-inline" -> FakeHttpTransport(asyncMode = true).respond { req, _ -> respond(req) }
+            else ->
+                object : HttpTransport {
+                    override fun execute(
+                        request: Request,
+                        call: Call,
+                    ): Response = respond(request)
+
+                    override fun executeAsync(
+                        request: Request,
+                        call: Call,
+                    ): CompletionStage<Response> {
+                        val stage = CompletableFuture<Response>()
+                        ioPool.execute { stage.complete(respond(request)) }
+                        return stage
+                    }
+                }
+        }
+    }
+
+    private fun stampBearerAuth(): Authenticator =
+        object : Authenticator {
+            override val scheme: String = "b"
+
+            override fun authenticate(
+                request: Request,
+                call: Call,
+                scopes: List<String>,
+            ): Request = request.newBuilder().setHeader(HttpHeaderName.AUTHORIZATION, "Bearer slot-tok").build()
+        }
+
+    @Test
+    fun `maxRetries 10000 with zero delay and inline async stage is stack-safe and 1ns timeout expires`() {
+        val direct = Executor { it.run() }
+        for (async in listOf(false, true)) {
+            val count = AtomicInteger(0)
+            val transport =
+                FakeHttpTransport(asyncMode = true).respond { req, _ ->
+                    if (count.incrementAndGet() <= TEN_THOUSAND_CALLS) {
+                        Response.builder()
+                            .request(req)
+                            .status(Status.SERVICE_UNAVAILABLE)
+                            .protocol(Protocol.HTTP_1_1)
+                            .build()
+                    } else {
+                        okResponse(req)
+                    }
+                }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(direct)
+                    .install(Retry.builder().maxRetries(TEN_THOUSAND_CALLS).fixedDelay(Duration.ZERO).build())
+                    .build()
+            sendViaDriver(pipeline, sampleReq, async).use { assertEquals(Status.OK, it.status) }
+            assertEquals(TEN_THOUSAND_CALLS + 1, count.get(), "async=$async must run all 10,001 attempts")
+        }
+        val clock = FixedClock()
+        val p1ns =
+            HttpPipeline.builder(HttpTransport { req, _ -> okResponse(req) })
+                .clock(clock)
+                .onRequest(Position.CALL) { req, _ ->
+                    clock.advance(Duration.ofNanos(1))
+                    req
+                }
+                .build()
+        val opts = RequestOptions.builder().timeout(Duration.ofNanos(1)).build()
+        assertFailsWith<DeadlineExceededException> { p1ns.send(sampleReq, opts) }
+    }
+
+    @Test
+    fun `unchecked exceptions from slot callees skip onFailure, do not retry, and close held responses`() {
+        val sites = listOf("authenticator", "redirectPredicate", "retryPredicate", "retryDelay")
+        for (site in sites) {
+            for (throwError in listOf(false, true)) {
+                verifyUncheckedSlotCallee(site, throwError)
+            }
+        }
+    }
+
+    private fun verifyUncheckedSlotCallee(
+        site: String,
+        throwError: Boolean,
+    ) {
+        val expected: Throwable = if (throwError) AssertionError("err-$site") else IllegalArgumentException("rt-$site")
+        val failureHookCount = AtomicInteger(0)
+        val attempts = AtomicInteger(0)
+        val body = CloseCountingResponseBody.ofText("held-$site")
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                attempts.incrementAndGet()
+                val status = if (site == "redirectPredicate") Status.FOUND else Status.SERVICE_UNAVAILABLE
+                val hb = Headers.builder()
+                if (site == "redirectPredicate") {
+                    hb.add(HttpHeaderName.LOCATION, "https://api.example/next")
+                }
+                Response.builder()
+                    .request(req)
+                    .status(status)
+                    .protocol(Protocol.HTTP_1_1)
+                    .headers(hb.build())
+                    .body(body)
+                    .build()
+            }
+        val builder =
+            HttpPipeline.builder(transport)
+                .onFailure(Position.CALL) { err, _ ->
+                    failureHookCount.incrementAndGet()
+                    err
+                }
+        configureFailingSlotCallee(builder, site, expected)
+        val actual = assertFailsWith<Throwable> { builder.build().send(sampleReq) }
+        assertSame(expected, actual, "site=$site throwError=$throwError must propagate unchanged")
+        assertEquals(0, failureHookCount.get(), "site=$site unchecked exception must skip onFailure")
+        val expectedAttempts = if (site == "authenticator") 0 else 1
+        assertEquals(expectedAttempts, attempts.get(), "site=$site must not retry unchecked exception")
+        assertEquals(expectedAttempts, body.closeCount, "site=$site must close held response once")
+    }
+
+    private fun configureFailingSlotCallee(
+        builder: HttpPipeline.Builder,
+        site: String,
+        expected: Throwable,
+    ) {
+        when (site) {
+            "authenticator" ->
+                builder.install(
+                    Auth.builder()
+                        .authenticator(
+                            object : Authenticator {
+                                override val scheme: String = "boom"
+
+                                override fun authenticate(
+                                    request: Request,
+                                    call: Call,
+                                    scopes: List<String>,
+                                ): Request = throwExpected(expected)
+                            },
+                        )
+                        .defaultSecurity(SecurityRequirement.of("boom"))
+                        .build(),
+                )
+            "redirectPredicate" ->
+                builder.install(Redirect.builder().shouldRedirect { throwExpected(expected) }.build())
+            "retryPredicate" ->
+                builder.install(Retry.builder().retryIf { throwExpected(expected) }.build())
+            "retryDelay" ->
+                builder.install(Retry.builder().delay { throwExpected(expected) }.build())
+        }
+    }
+
+    @Test
+    fun `sync interrupt during sync backoff aborts call so CALL FailureHook cannot replace it`() {
+        val body503 = CloseCountingResponseBody.ofText("retry-me")
+        val attempts = AtomicInteger(0)
+        val failureHookRan = AtomicInteger(0)
+        val interruptingClock =
+            object : Clock {
+                override fun now(): Instant = Instant.EPOCH
+
+                override fun monotonic(): Long = 0L
+
+                override fun sleep(duration: Duration) {
+                    throw InterruptedException("interrupted-during-sync-backoff")
+                }
+            }
+        val transport =
+            HttpTransport { req, _ ->
+                attempts.incrementAndGet()
+                Response.builder()
+                    .request(req)
+                    .status(Status.SERVICE_UNAVAILABLE)
+                    .protocol(Protocol.HTTP_1_1)
+                    .body(body503)
+                    .build()
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(interruptingClock)
+                .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ofSeconds(1)).build())
+                .onFailure(Position.CALL) { _, _ ->
+                    failureHookRan.incrementAndGet()
+                    MappedIOException("must-not-override-backoff-interrupt")
+                }
+                .build()
+
+        try {
+            val ex = assertFailsWith<IOException> { pipeline.send(sampleReq) }
+            assertIs<InterruptedIOException>(ex, "sync interrupt in sync backoff must cancel call (SD-33)")
+            assertTrue(Thread.currentThread().isInterrupted, "caller interrupt flag must remain set")
+            assertEquals(1, attempts.get(), "interrupted backoff must not issue second attempt")
+            assertEquals(1, body503.closeCount, "superseded 503 must be closed once before backoff")
+            assertEquals(1, failureHookRan.get(), "CALL FailureHook still observes the failure")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `rejected resumption with real Retry cancels call before unwinding so no retry or backoff follows`() {
+        val ctxLocal = ThreadLocal<String?>()
+        val clock = FixedClock()
+        val scheduler = ManualScheduler(clock)
+        val stage = CompletableFuture<Response>()
+        val attempts = AtomicInteger(0)
+        val probe = RejectionProbe(ctxLocal)
+        val transport =
+            FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                attempts.incrementAndGet()
+                stage
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .executor(rejectSecondExecutor())
+                .scheduler(scheduler)
+                .propagate(threadLocalPropagator(ctxLocal))
+                .eventSink(probe.sink)
+                .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ofSeconds(1)).build())
+                .onFailure(Position.CALL) { err, _ ->
+                    probe.failureHookCtx.set(ctxLocal.get())
+                    err
+                }
+                .build()
+
+        ctxLocal.set("caller-ctx-42")
+        val future =
+            try {
+                pipeline.sendAsync(sampleReq)
+            } finally {
+                ctxLocal.remove()
+            }
+        val body503 = CloseCountingResponseBody.ofText("503-carried")
+        stage.complete(
+            Response.builder()
+                .request(sampleReq)
+                .status(Status.SERVICE_UNAVAILABLE)
+                .protocol(Protocol.HTTP_1_1)
+                .body(body503)
+                .build(),
+        )
+        val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertIs<RejectedExecutionException>(ex.cause)
+        assertEquals(1, body503.closeCount, "carried 503 must close once on rejected resumption")
+        assertEquals(1, attempts.get(), "cancelled call must not re-send a second attempt")
+        assertEquals(0, scheduler.pendingCount, "cancelled call must not schedule a backoff task")
+        assertEquals(0, probe.retriesScheduled.get(), "cancelled call must not emit RetryScheduled")
+        assertEquals(1, probe.finishedCount.get(), "CallFinished must emit once during rejection unwind")
+        assertEquals("caller-ctx-42", probe.failureHookCtx.get(), "FailureHook must see restored context")
+        assertEquals("caller-ctx-42", probe.finishedCtx.get(), "CallFinished must see restored context")
+    }
+
+    private fun rejectSecondExecutor(): Executor {
+        val submits = AtomicInteger(0)
+        return Executor { task ->
+            if (submits.incrementAndGet() == 1) {
+                task.run()
+            } else {
+                throw RejectedExecutionException("resumption-rejected-with-retry")
+            }
+        }
+    }
+
+    private class RejectionProbe(
+        private val ctxLocal: ThreadLocal<String?>,
+    ) {
+        val failureHookCtx: AtomicReference<String?> = AtomicReference()
+        val finishedCtx: AtomicReference<String?> = AtomicReference()
+        val retriesScheduled: AtomicInteger = AtomicInteger(0)
+        val finishedCount: AtomicInteger = AtomicInteger(0)
+        val sink: EventSink =
+            object : EventSink {
+                override fun observes(definition: EventDefinition<*>): Boolean =
+                    definition === CoreEvents.CALL_FINISHED || definition === CoreEvents.RETRY_SCHEDULED
+
+                override fun <T : Any> accept(
+                    definition: EventDefinition<T>,
+                    payload: T,
+                    callId: Long,
+                ) {
+                    if (payload is RetryScheduled) {
+                        retriesScheduled.incrementAndGet()
+                    } else if (payload is CallFinished) {
+                        finishedCount.incrementAndGet()
+                        finishedCtx.set(ctxLocal.get())
+                    }
+                }
+            }
+    }
+
+    private fun threadLocalPropagator(local: ThreadLocal<String?>): ContextPropagator =
+        ContextPropagator {
+            val captured = local.get()
+            org.dexpace.sdk.core.instrumentation.Restorer {
+                val previous = local.get()
+                local.set(captured)
+                org.dexpace.sdk.core.instrumentation.ContextScope {
+                    if (previous == null) {
+                        local.remove()
+                    } else {
+                        local.set(previous)
+                    }
+                }
             }
         }
 

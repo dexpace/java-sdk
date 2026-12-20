@@ -7,8 +7,13 @@
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
+import org.dexpace.sdk.core.auth.Authenticator
+import org.dexpace.sdk.core.auth.HttpBearerAuthenticator
+import org.dexpace.sdk.core.auth.SecurityRequirement
+import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
@@ -1749,6 +1754,114 @@ class RetryTest {
                 if (payload is RetryScheduled) {
                     out.add(payload)
                 }
+            }
+        }
+
+    // ---- J3 cross-slot rows: #238 (Auth + Idempotency across retry) & SD-21 replay input ------
+
+    @Test
+    fun `issue 238 retried POST carries Auth header and the first attempt Idempotency-Key across both drivers`() {
+        for (mode in drivers) {
+            val sent = CopyOnWriteArrayList<Request>()
+            val transport =
+                FakeHttpTransport().respond { req, _ ->
+                    sent.add(req)
+                    if (sent.size == 1) {
+                        response(req, Status.SERVICE_UNAVAILABLE)
+                    } else {
+                        response(req, Status.OK)
+                    }
+                }
+            val bearer =
+                HttpBearerAuthenticator(
+                    "bearer",
+                    TokenCredential { _, _ -> org.dexpace.sdk.core.auth.BearerToken("tok-238", null) },
+                )
+            val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build()
+            val postReq = request(method = Method.POST, body = replayableBody("order"))
+            runCall(mode, transport, retry, request = postReq) {
+                install(Idempotency.builder().build())
+                install(Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("bearer")).build())
+            }.use { assertEquals(200, it.status.code, "[$mode]") }
+
+            assertEquals(2, sent.size, "[$mode] POST with Idempotency-Key must retry once")
+            val key1 = sent[0].headers.get(HttpHeaderName.IDEMPOTENCY_KEY)
+            val key2 = sent[1].headers.get(HttpHeaderName.IDEMPOTENCY_KEY)
+            assertTrue(!key1.isNullOrEmpty(), "[$mode] first attempt must carry generated Idempotency-Key")
+            assertEquals(key1, key2, "[$mode] retried attempt must carry the exact same Idempotency-Key")
+            assertEquals("Bearer tok-238", sent[0].headers.get(HttpHeaderName.AUTHORIZATION), "[$mode]")
+            assertEquals("Bearer tok-238", sent[1].headers.get(HttpHeaderName.AUTHORIZATION), "[$mode]")
+        }
+    }
+
+    @Test
+    fun `SD-21 auth challenge replay past attemptTimeout with call time left surfaces retryable failure and retries`() {
+        for (mode in drivers) {
+            val clock = FixedClock()
+            val scheduler = ManualScheduler(clock)
+            val transportEntries = AtomicInteger(0)
+            val challenges = AtomicInteger(0)
+            val transport =
+                HttpTransport { req, call ->
+                    val entry = transportEntries.incrementAndGet()
+                    TransportFailures.checkBeforeSend(call)
+                    if (entry == 1) {
+                        response(
+                            req,
+                            Status.UNAUTHORIZED,
+                            headers = mapOf("WWW-Authenticate" to "Bearer realm=\"api\""),
+                        )
+                    } else {
+                        response(req, Status.OK)
+                    }
+                }
+            val slowChallengeAuth = slowChallengeAuthenticator(clock, challenges)
+            val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build()
+            val scheduled = CopyOnWriteArrayList<RetryScheduled>()
+            val opts =
+                RequestOptions.builder()
+                    .timeout(Duration.ofSeconds(60))
+                    .attemptTimeout(Duration.ofSeconds(2))
+                    .build()
+            runCall(mode, transport, retry, clock = clock, scheduler = scheduler, options = opts) {
+                eventSink(retryScheduledSink(scheduled))
+                install(
+                    Auth.builder()
+                        .authenticator(slowChallengeAuth)
+                        .defaultSecurity(SecurityRequirement.of("b"))
+                        .build(),
+                )
+            }.use { assertEquals(200, it.status.code, "[$mode] attemptTimeout on replay must retry and succeed") }
+            assertEquals(1, challenges.get(), "[$mode] onChallenge must run on attempt 1")
+            assertEquals(2, transportEntries.get(), "[$mode] initial 401 + retried 200 (expired replay never sent)")
+            assertEquals(1, scheduled.size, "[$mode] expired replay attemptTimeout must schedule one retry")
+            assertEquals(NetworkException::class.java.name, scheduled.single().reason, "[$mode]")
+        }
+    }
+
+    private fun slowChallengeAuthenticator(
+        clock: FixedClock,
+        challenges: AtomicInteger,
+    ): Authenticator =
+        object : Authenticator {
+            override val scheme: String = "b"
+
+            override fun authenticate(
+                request: Request,
+                call: Call,
+                scopes: List<String>,
+            ): Request = request.newBuilder().setHeader(HttpHeaderName.AUTHORIZATION, "Bearer v1").build()
+
+            override fun onChallenge(
+                rejected: Request,
+                response: Response,
+                call: Call,
+                scopes: List<String>,
+            ): Request {
+                challenges.incrementAndGet()
+                // Advance past the 2s attemptTimeout while 57s of the 60s call timeout remains.
+                clock.advance(Duration.ofSeconds(3))
+                return rejected.newBuilder().setHeader(HttpHeaderName.AUTHORIZATION, "Bearer v2").build()
             }
         }
 }

@@ -888,6 +888,37 @@ public abstract class HttpTransportContract {
     }
 
     /**
+     * A default pipeline (with Redirect installed) resolves relative `Location` values per
+     * RFC 3986 across every reference transport: query-only keeps the base path, and dot segments
+     * including `..` above the root are normalized on the wire (REDIR-14, SD-59, §10.3).
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    public fun defaultPipelineResolvesRelativeRedirectLocationsPerRfc3986() {
+        managedTransport().use { transport ->
+            for (view in transportViews(transport)) {
+                server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "?page=2").build())
+                server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "/v1/../v2").build())
+                server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "../../x").build())
+                server.enqueue(MockResponse.Builder().code(200).body("reached").build())
+
+                val pipeline = HttpPipeline.builder(view).build()
+                pipeline.send(getRequest("/v1/items?page=1")).use { response ->
+                    assertEquals(200, response.status.code)
+                    assertEquals("reached", response.body?.string())
+                }
+
+                val targets = List(4) { requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)).target }
+                assertEquals(
+                    listOf("/v1/items?page=1", "/v1/items?page=2", "/v2", "/x"),
+                    targets,
+                    "wire request targets must reflect RFC 3986 resolution and dot-segment removal",
+                )
+            }
+        }
+    }
+
+    /**
      * When a pooled connection closes after reading a request and before writing any response
      * byte, the server sees [deliveriesOnDroppedConnection] requests for each method on managed
      * and BYO transports alike (TRANSPORT-2, TRANSPORT-35, SD-31, §10.3).
