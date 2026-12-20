@@ -179,7 +179,11 @@ private fun <T> sendAsyncWithHandler(
             } else {
                 try {
                     val value = response.use { handler.handle(it) }
-                    outer.finishNormally(value)
+                    if (!outer.finishNormally(value) && value is AutoCloseable) {
+                        // The caller completed or cancelled the future while the handler ran, so
+                        // nobody receives this result: close it, as SdkTask closes its orphan (ASYNC-5).
+                        closeQuietly(value)
+                    }
                 } catch (vm: VirtualMachineError) {
                     outer.finishExceptionally(vm)
                     throw vm

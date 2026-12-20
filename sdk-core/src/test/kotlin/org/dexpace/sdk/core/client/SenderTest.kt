@@ -353,4 +353,35 @@ class SenderTest {
         val cyclicEx = assertFailsWith<ExecutionException> { cyclicFuture.get(5, TimeUnit.SECONDS) }
         assertIs<java.util.concurrent.CompletionException>(cyclicEx.cause)
     }
+
+    @Test
+    fun `a handler result the caller no longer awaits is closed`() {
+        // The caller cancels while the handler runs: the Closeable it then returns has no receiver,
+        // so it is closed, as SdkTask closes its orphan (ASYNC-5).
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val handlerRunning = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val closes = AtomicInteger()
+            val sender = Sender { req, _ -> okResponse(req) }
+            val future =
+                sender.sendAsync(
+                    sampleReq,
+                    ResponseHandler {
+                        handlerRunning.countDown()
+                        release.await(5, TimeUnit.SECONDS)
+                        java.io.Closeable { closes.incrementAndGet() }
+                    },
+                    RequestOptions.EMPTY,
+                    pool,
+                )
+            assertTrue(handlerRunning.await(5, TimeUnit.SECONDS))
+            assertTrue(future.cancel(false))
+            release.countDown()
+            pool.submit {}.get(5, TimeUnit.SECONDS)
+            assertEquals(1, closes.get(), "the orphaned result must be closed once")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 }
