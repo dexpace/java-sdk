@@ -72,11 +72,6 @@ class RedactedToStringTest {
         private val LEGACY_EXCLUDED_CLASSES: Set<String> =
             setOf(
                 "org.dexpace.sdk.core.auth.AuthChallengeParser",
-                "org.dexpace.sdk.core.auth.AuthDescriptor",
-                "org.dexpace.sdk.core.auth.AuthDescriptorResolver",
-                "org.dexpace.sdk.core.auth.AuthRequirement",
-                "org.dexpace.sdk.core.auth.AuthResolution",
-                "org.dexpace.sdk.core.auth.AuthResolutionException",
                 "org.dexpace.sdk.core.auth.AuthenticateChallenge",
                 "org.dexpace.sdk.core.auth.AuthorizationHeader",
                 "org.dexpace.sdk.core.auth.BasicChallengeHandler",
