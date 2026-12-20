@@ -29,6 +29,9 @@ dependencies {
     implementation(libs.netty.common)
 
     testImplementation(kotlin("test"))
+    testImplementation(project(":sdk-plugin-testing"))
+    testImplementation(project(":sdk-io-okio3"))
+    testImplementation(project(":sdk-transport-okhttp"))
     testImplementation(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 }

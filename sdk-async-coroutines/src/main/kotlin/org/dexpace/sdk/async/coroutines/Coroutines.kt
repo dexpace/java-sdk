@@ -9,164 +9,220 @@
 
 package org.dexpace.sdk.async.coroutines
 
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.future.await
-import kotlinx.coroutines.future.future
-import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.slf4j.MDCContext
-import org.dexpace.sdk.core.client.AsyncHttpClient
-import org.dexpace.sdk.core.client.HttpClient
-import org.dexpace.sdk.core.http.pipeline.legacy.AsyncHttpPipeline
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.http.sse.ServerSentEvent
+import org.dexpace.sdk.core.http.sse.SseStream
+import org.dexpace.sdk.core.internal.Futures
+import org.dexpace.sdk.core.internal.closeQuietly
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
-
-private val log = ClientLogger("org.dexpace.sdk.async.coroutines.Coroutines")
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
- * Suspend-friendly facade over [AsyncHttpClient]. Returns the [Response] directly; the underlying
- * `executeAsync(...)` future is awaited via `kotlinx-coroutines-jdk8`'s `CompletableFuture.await()`.
+ * Sends [request] asynchronously through [Sender.sendAsync] and suspends until the [Response]
+ * arrives, using [executor] (defaulting to [Sender.executor], else `Dispatchers.IO.asExecutor()`).
  *
- * Cancellation: cancelling the enclosing coroutine cancels the awaited future via
- * `CompletableFuture.cancel(false)` — `kotlinx-coroutines-jdk8`'s `await()` cancels *without*
- * requesting interruption. A transport whose cancellation hook only fires on `cancel(true)` (e.g.
- * the executor-bridged blocking clients built on sdk-core's `interruptibleFuture`) therefore keeps
- * running the in-flight call to completion; native async transports that abort on a plain
- * `cancel(false)` release it eagerly. See [AsyncHttpClient.executeAsync]'s cancellation contract.
+ * Cancellation propagates bidirectionally: cancelling the awaiting coroutine cancels the underlying
+ * [CompletableFuture] (aborting the call), and cancelling the underlying future cancels the
+ * coroutine. Any [Response] that completes after cancellation or cannot be delivered to the
+ * coroutine is closed automatically so its connection is never leaked.
+ *
+ * Thread-bound diagnostic context (such as SLF4J MDC) is captured by the pipeline's built-in
+ * context propagators on the calling thread when [Sender.sendAsync] runs.
  */
-public suspend fun AsyncHttpClient.execute(request: Request): Response = executeAsync(request).await()
-
-/**
- * Suspend-friendly facade over [AsyncHttpClient] with per-call [options]. Threads [options] into
- * `executeAsync(request, options)` so per-request overrides (timeout, retry budget, tags) survive
- * the coroutine bridge instead of being dropped. Otherwise identical to the no-options [execute].
- */
-public suspend fun AsyncHttpClient.execute(
+public suspend fun Sender.sendAwait(
     request: Request,
-    options: RequestOptions,
-): Response = executeAsync(request, options).await()
+    options: RequestOptions = RequestOptions.EMPTY,
+    executor: Executor = executor() ?: Dispatchers.IO.asExecutor(),
+): Response {
+    currentCoroutineContext().ensureActive()
+    val future = sendAsync(request, options, executor)
+    return awaitResponse(future)
+}
 
 /**
- * Suspend-friendly facade over [AsyncHttpPipeline.sendAsync]. Mirrors [execute] above but for
- * the pipeline entry point.
+ * Returns a cold [Flow] of [ServerSentEvent]s produced by sending [request] on each collection.
+ *
+ * Each collection issues a fresh call through [sendAwait], reads events one at a time on the
+ * sender's [Executor] (defaulting to `Dispatchers.IO.asExecutor()`, never the collector's thread),
+ * honors downstream backpressure without eager read-ahead, and closes the underlying [Response] on
+ * normal completion, failure, or cancellation (aborting any in-flight call or blocked read).
  */
-public suspend fun AsyncHttpPipeline.send(request: Request): Response = sendAsync(request).await()
-
-/**
- * Suspend-friendly facade over [AsyncHttpPipeline.sendAsync] with per-call [options]. Threads
- * [options] into `sendAsync(request, options)` so per-request overrides survive the coroutine
- * bridge. Otherwise identical to the no-options [send].
- */
-public suspend fun AsyncHttpPipeline.send(
+public fun Sender.serverSentEvents(
     request: Request,
-    options: RequestOptions,
-): Response = sendAsync(request, options).await()
-
-/**
- * Builds a [CompletableFuture] from a suspending block inside [scope]. Thin re-export of
- * `kotlinx-coroutines-jdk8`'s `scope.future { ... }` — kept here so callers depending on
- * `sdk-async-coroutines` see one consistent surface for the coroutine-to-future bridge.
- *
- * Cancellation of the returned future cancels the coroutine launched in [scope] (the bridge's
- * contract). The [context] parameter passes through to the underlying builder for dispatcher
- * selection at the bridge boundary.
- *
- * **Dispatcher footgun.** With the default [EmptyCoroutineContext], the future's coroutine
- * inherits [scope]'s dispatcher. If [scope] is single-threaded (e.g. rooted in `runBlocking`)
- * and the caller uses a blocking consumer like [CompletableFuture.get], the consumer parks
- * the only dispatcher thread and the coroutine cannot progress — deadlock. Pass an explicit
- * non-blocking dispatcher such as [Dispatchers.Default] when consumers will block, or use
- * `await()` from `kotlinx-coroutines-jdk8` inside a coroutine.
- *
- * The current thread's MDC is captured via `MDCContext()` so log events emitted inside [block]
- * see the caller's `trace.id` / `span.id`.
- */
-public fun <T> CoroutineScope.completableFutureOf(
-    context: CoroutineContext = EmptyCoroutineContext,
-    block: suspend CoroutineScope.() -> T,
-): CompletableFuture<T> = this.future(context + MDCContext(), block = block)
-
-/**
- * Adapts a synchronous [HttpClient] into an [AsyncHttpClient] backed by a coroutine [scope].
- * Each `executeAsync(...)` launches a coroutine that runs the blocking call via
- * [runInterruptible] on [Dispatchers.IO] — coroutine cancellation translates to thread
- * interruption on the carrier (kotlinx-coroutines style guide §2.8), and the future returned
- * to the caller propagates cancellation back into the coroutine via `kotlinx-coroutines-jdk8`.
- *
- * Prefer this over [HttpClient.asAsync][org.dexpace.sdk.core.client.asAsync] (the plain
- * executor-based bridge) when the underlying [HttpClient] respects [Thread.interrupt] —
- * `runInterruptible` will then abort the in-flight call on cancellation.
- */
-public fun HttpClient.asAsyncCoroutines(scope: CoroutineScope): AsyncHttpClient {
-    log.atVerbose()
-        .event("async.adapter.wrapped")
-        .field("adapter.type", "coroutines")
-        .field("scope.coroutineContext", scope.coroutineContext.toString())
-        .log()
-    val client = this
-    return object : AsyncHttpClient {
-        override fun executeAsync(request: Request): CompletableFuture<Response> =
-            executeAsync(request, RequestOptions.EMPTY)
-
-        override fun executeAsync(
-            request: Request,
-            options: RequestOptions,
-        ): CompletableFuture<Response> {
-            // `scope.future { }` propagates cancellation of the returned CompletableFuture into the
-            // coroutine (cancel() → Job cancel → runInterruptible interrupts the blocking call,
-            // regardless of the mayInterruptIfRunning flag), but kotlinx DISCARDS the coroutine's
-            // result once the Job is already cancelled. A
-            // Response computed in the cancellation race window would therefore be dropped without
-            // being closed, leaking its connection — unlike sdk-core's `interruptibleFuture`, which
-            // closes a lost value. Guard with a lock-free handshake so whoever loses the race — the
-            // coroutine producing a value the future will not deliver, or the future terminating
-            // before that value is produced — closes the Response exactly once.
-            val handoff = AtomicReference<Any?>(null)
-            val future =
-                scope.future(MDCContext()) {
-                    val response = runInterruptible(Dispatchers.IO) { client.execute(request, options) }
-                    // Register the response. If the future already terminated (cancelled / failed)
-                    // before we got here, its value is discarded, so close the orphan ourselves.
-                    if (handoff.getAndSet(response) === DISCARDED) {
-                        closeQuietly(response)
-                    }
-                    response
-                }
-            future.whenComplete { result, _ ->
-                // A null result means the future did NOT hand a Response to the caller (cancelled or
-                // exceptional). If the coroutine already registered one, it is orphaned — close it;
-                // otherwise publish DISCARDED so the coroutine closes the Response it is about to
-                // produce. `result != null` is the normal-delivery path: the caller owns the value.
-                if (result == null) {
-                    val prev = handoff.getAndSet(DISCARDED)
-                    if (prev is Response) closeQuietly(prev)
-                }
+    options: RequestOptions = RequestOptions.EMPTY,
+): Flow<ServerSentEvent> =
+    flow {
+        val callExecutor = executor() ?: Dispatchers.IO.asExecutor()
+        val response = sendAwait(request, options, callExecutor)
+        val stream = openSseStream(response) ?: return@flow
+        stream.use { sse ->
+            val iterator = sse.iterator()
+            while (true) {
+                val event = readNextEvent(iterator, sse, callExecutor) ?: break
+                emit(event)
             }
-            return future
         }
+    }
+
+private suspend fun awaitResponse(future: CompletableFuture<Response>): Response =
+    suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation {
+            future.cancel(true)
+        }
+        future.whenComplete { response, error ->
+            if (error != null) {
+                val cause = Futures.unwrap(error)
+                if (cause is CancellationException) {
+                    cont.cancel(cause)
+                } else if (cont.isActive) {
+                    cont.resumeWithException(cause)
+                }
+            } else if (response != null) {
+                cont.resume(response) { _, orphaned, _ ->
+                    closeQuietly(orphaned)
+                }
+            } else if (cont.isActive) {
+                cont.resumeWithException(IllegalStateException("Sender completed with null response"))
+            }
+        }
+    }
+
+private fun openSseStream(response: Response): SseStream? {
+    val body = response.body
+    if (body == null) {
+        response.close()
+        return null
+    }
+    return try {
+        SseStream.from(body.source(), response)
+    } catch (t: Throwable) {
+        closeQuietly(response)
+        throw t
+    }
+}
+
+private suspend fun readNextEvent(
+    iterator: Iterator<ServerSentEvent>,
+    stream: SseStream,
+    executor: Executor,
+): ServerSentEvent? =
+    suspendCancellableCoroutine { cont ->
+        val state = ReadCancelState()
+        val finished = AtomicBoolean(false)
+        cont.invokeOnCancellation {
+            state.cancelAndInterrupt()
+            closeQuietly(stream)
+        }
+        submitBlockingRead(executor, state, finished, iterator, cont)
+    }
+
+private fun submitBlockingRead(
+    executor: Executor,
+    state: ReadCancelState,
+    finished: AtomicBoolean,
+    iterator: Iterator<ServerSentEvent>,
+    cont: CancellableContinuation<ServerSentEvent?>,
+) {
+    try {
+        executor.execute {
+            runBlockingRead(state, finished, iterator, cont)
+        }
+    } catch (vm: VirtualMachineError) {
+        resumeFailureOnce(finished, cont, vm)
+        throw vm
+    } catch (t: Throwable) {
+        resumeFailureOnce(finished, cont, t)
+    }
+}
+
+private fun runBlockingRead(
+    state: ReadCancelState,
+    finished: AtomicBoolean,
+    iterator: Iterator<ServerSentEvent>,
+    cont: CancellableContinuation<ServerSentEvent?>,
+) {
+    if (!state.enterWorker()) {
+        return
+    }
+    try {
+        val next = if (iterator.hasNext()) iterator.next() else null
+        if (finished.compareAndSet(false, true) && cont.isActive) {
+            cont.resume(next)
+        }
+    } catch (vm: VirtualMachineError) {
+        resumeFailureOnce(finished, cont, vm)
+        throw vm
+    } catch (t: Throwable) {
+        resumeFailureOnce(finished, cont, t)
+    } finally {
+        state.exitWorker()
+    }
+}
+
+private fun resumeFailureOnce(
+    finished: AtomicBoolean,
+    cont: CancellableContinuation<ServerSentEvent?>,
+    error: Throwable,
+) {
+    if (finished.compareAndSet(false, true) && cont.isActive) {
+        cont.resumeWithException(error)
     }
 }
 
 /**
- * Sentinel published to the [asAsyncCoroutines] handshake when the returned future terminates
- * without delivering a value, signalling the coroutine to close any Response it produces.
+ * Coordinates worker-thread registration and cancellation interrupt delivery without holding a
+ * monitor or poisoning a pooled thread after the read task exits.
  */
-private val DISCARDED: Any = Any()
+private class ReadCancelState {
+    private val lock = ReentrantLock()
+    private var worker: Thread? = null
+    private var cancelled: Boolean = false
+    private var deliveredInterrupt: Boolean = false
 
-/**
- * Best-effort close on a discard path — the Response lost the completion race, so a failure to
- * close it has nothing actionable to surface.
- */
-private fun closeQuietly(response: Response) {
-    try {
-        response.close()
-    } catch (ignored: Throwable) {
-        // Intentionally ignored: the response is already being discarded.
+    fun enterWorker(): Boolean =
+        lock.withLock {
+            if (cancelled) {
+                false
+            } else {
+                worker = Thread.currentThread()
+                true
+            }
+        }
+
+    fun exitWorker() {
+        lock.withLock {
+            worker = null
+            if (deliveredInterrupt) {
+                Thread.interrupted()
+            }
+        }
+    }
+
+    fun cancelAndInterrupt() {
+        lock.withLock {
+            cancelled = true
+            val t = worker
+            if (t != null && t !== Thread.currentThread() && !t.isInterrupted) {
+                deliveredInterrupt = true
+                t.interrupt()
+            }
+        }
     }
 }

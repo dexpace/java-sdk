@@ -9,137 +9,172 @@
 
 package org.dexpace.sdk.async.reactor
 
-import org.dexpace.sdk.core.client.AsyncHttpClient
-import org.dexpace.sdk.core.http.pipeline.legacy.AsyncHttpPipeline
+import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
 import org.dexpace.sdk.core.http.sse.ServerSentEventReader
-import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.instrumentation.MdcSnapshot
-import org.dexpace.sdk.core.io.BufferedSource
+import org.dexpace.sdk.core.http.sse.SseStream
+import org.dexpace.sdk.core.internal.closeQuietly
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
-import java.util.concurrent.CompletableFuture
+import reactor.core.scheduler.Scheduler
+import reactor.core.scheduler.Schedulers
+import java.io.Closeable
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 
-private val log = ClientLogger("org.dexpace.sdk.async.reactor.Reactor")
-
-/**
- * Wraps [AsyncHttpClient.executeAsync] in a [Mono]. Each subscription invokes the supplier so
- * the underlying [java.util.concurrent.CompletableFuture] is created lazily — re-subscribing
- * re-executes the request, which matches Reactor's cold-publisher convention.
- *
- * Cancellation: cancelling the [Mono] subscription cancels the underlying future via
- * `CompletableFuture.cancel(true)`. Whether the in-flight transport sees the interrupt is up
- * to the [AsyncHttpClient] implementation.
- *
- * ## MDC propagation
- *
- * The SLF4J MDC is captured **per subscription**, not at assembly time: the [Mono.defer]
- * wrapper snapshots MDC the moment a subscriber subscribes, so each subscription reinstates
- * the *subscriber's* `trace.id` / `span.id` — both in the [AsyncHttpClient.executeAsync]
- * supplier and in the adapter's own `.doOnSubscribe` / `.doOnCancel` hooks, even when those
- * fire on a different scheduler. A `Mono` assembled once and re-subscribed therefore picks
- * up the MDC live at each subscribe, not a stale snapshot from the assembling thread.
- * To extend MDC propagation through user-supplied downstream operators, enable
- * `Hooks.enableAutomaticContextPropagation()` at the application level.
- */
-public fun AsyncHttpClient.executeMono(request: Request): Mono<Response> = deferMono { executeAsync(request) }
+private val BOUNDED_ELASTIC_EXECUTOR: Executor =
+    Executor { command -> Schedulers.boundedElastic().schedule(command) }
 
 /**
- * Per-call-options [Mono] facade — see [executeMono]. Threads [options] into
- * `executeAsync(request, options)` so per-request overrides (timeout, retry budget, tags) are not
- * dropped at the Reactor boundary. Same cold-publisher and per-subscription MDC semantics as the
- * no-options [executeMono].
+ * Wraps [Sender.sendAsync] in a cold [Mono]. Each subscription invokes [Sender.sendAsync] afresh on
+ * the subscribing thread using [executor] if non-null, else [Sender.executor], else Reactor's
+ * [Schedulers.boundedElastic].
+ *
+ * Cancellation propagates bidirectionally: disposing the [Mono] cancels the underlying
+ * [java.util.concurrent.CompletableFuture] (aborting the call), and cancelling the underlying
+ * future terminates the [Mono]. Any [Response] discarded by Reactor when disposal races completion
+ * is closed via `doOnDiscard` so its connection is never leaked.
+ *
+ * ## Context propagation
+ *
+ * Thread-bound diagnostic context (such as SLF4J MDC) on the subscribing thread is captured per
+ * subscription by the pipeline's built-in context propagators when [Sender.sendAsync] runs.
+ * Mapping Reactor's `Context` into thread-locals requires an application-defined key mapping and
+ * is deliberately out of scope here (tracked in `#567`).
  */
-public fun AsyncHttpClient.executeMono(
+@JvmOverloads
+public fun Sender.sendMono(
     request: Request,
-    options: RequestOptions,
-): Mono<Response> = deferMono { executeAsync(request, options) }
-
-/**
- * Pipeline-level [Mono] facade — see [executeMono]. Same cold-publisher and
- * per-subscription MDC semantics: each subscription reinstates the subscriber's
- * `trace.id` / `span.id` for the [AsyncHttpPipeline.sendAsync] supplier and the
- * `.doOnSubscribe` / `.doOnCancel` hooks.
- */
-public fun AsyncHttpPipeline.sendMono(request: Request): Mono<Response> = deferMono { sendAsync(request) }
-
-/**
- * Per-call-options pipeline [Mono] facade — see [sendMono]. Threads [options] into
- * `sendAsync(request, options)` so per-request overrides survive the Reactor boundary.
- */
-public fun AsyncHttpPipeline.sendMono(
-    request: Request,
-    options: RequestOptions,
-): Mono<Response> = deferMono { sendAsync(request, options) }
-
-/**
- * Bridges a [CompletableFuture]-returning [supplier] to a cold [Mono]. Each subscription runs
- * the supplier afresh under [Mono.defer], captures the subscriber's MDC, and reinstates it for
- * the future-producing call and for both lifecycle log hooks. Cancelling the subscription
- * cancels the underlying future through [Mono.fromFuture].
- */
-private fun deferMono(supplier: () -> CompletableFuture<Response>): Mono<Response> =
-    Mono.defer {
-        val mdc = MdcSnapshot.capture()
-        Mono.fromFuture { mdc.withMdc { supplier() } }
-            .doOnSubscribe { logEvent(mdc, "async.adapter.subscribed") }
-            .doOnCancel { logEvent(mdc, "async.adapter.cancel_propagated") }
+    options: RequestOptions = RequestOptions.EMPTY,
+    executor: Executor? = null,
+): Mono<Response> =
+    Mono.fromFuture {
+        val callExecutor = executor ?: executor() ?: BOUNDED_ELASTIC_EXECUTOR
+        sendAsync(request, options, callExecutor)
+    }.doOnDiscard(Response::class.java) { response ->
+        closeQuietly(response)
     }
 
-private fun logEvent(
-    mdc: MdcSnapshot,
-    event: String,
-) {
-    mdc.withMdc {
-        log.atVerbose()
-            .event(event)
-            .field("adapter.type", "reactor")
-            .log()
-    }
+/**
+ * Returns a cold [Flux] of [ServerSentEvent]s backed by [Sender.sendAsync], issuing one call per
+ * subscription and reading events lazily on [scheduler] (defaulting to
+ * [Schedulers.boundedElastic], never the subscriber's thread).
+ *
+ * Downstream demand governs reading via [Flux.generate] with no eager read-ahead, and the
+ * underlying [Response] is closed on normal completion, error, or cancellation (cancellation also
+ * aborts any in-flight call or blocked read).
+ *
+ * As with [sendMono], thread-bound context on the subscribing thread is captured by the pipeline's
+ * built-in propagators; Reactor `Context` to thread-local mapping is out of scope (`#567`).
+ */
+@JvmOverloads
+public fun Sender.serverSentEvents(
+    request: Request,
+    options: RequestOptions = RequestOptions.EMPTY,
+    scheduler: Scheduler = Schedulers.boundedElastic(),
+): Flux<ServerSentEvent> {
+    val callExecutor = executor() ?: schedulerExecutor(scheduler)
+    return Flux.usingWhen(
+        sendMono(request, options, callExecutor)
+            .map { response -> openStreamResource(response) }
+            .doOnDiscard(SseResource::class.java) { resource -> closeQuietly(resource) },
+        { resource -> resource.toFlux(scheduler) },
+        { resource -> closeResourceMono(resource) },
+        { resource, _ -> closeResourceMono(resource) },
+        { resource -> closeResourceMono(resource) },
+    )
 }
 
 /**
- * Exposes the SSE event stream as a Reactor [Flux]. Backpressure is honored via
- * [Flux.generate]: the source is polled exactly once per downstream demand request — never
- * eagerly.
+ * Exposes a caller-owned [ServerSentEventReader] as a single-subscriber Reactor [Flux].
  *
- * The returned [Flux] terminates with [reactor.core.publisher.SignalType.ON_COMPLETE] when
- * [ServerSentEventReader.next] returns null (stream end). Exceptions propagate via
- * [reactor.core.publisher.SignalType.ON_ERROR].
- *
- * Note: the underlying [BufferedSource] is single-threaded. Repeated subscribers MUST NOT
- * share a [BufferedSource]; create a fresh reader (and a fresh source) per subscription.
+ * Backpressure is honored via [Flux.generate]: the reader is polled at most once per unit of
+ * downstream demand that finds no queued event. The [Flux] completes when
+ * [ServerSentEventReader.next] returns `null`, propagates non-fatal [Exception]s as `onError`
+ * without swallowing fatal [Error]s, and never closes the caller-owned source on any termination.
+ * A second subscriber receives an [IllegalStateException] error signal.
  */
-public fun ServerSentEventReader.toFlux(): Flux<ServerSentEvent> =
-    Flux.generate { sink ->
-        val event =
-            try {
-                next()
-            } catch (e: Exception) {
-                // Per style guide §8.3: don't swallow Error; only handle Exception subclasses.
-                sink.error(e)
-                return@generate
+public fun ServerSentEventReader.toFlux(): Flux<ServerSentEvent> {
+    val subscribed = AtomicBoolean(false)
+    return Flux.defer {
+        if (!subscribed.compareAndSet(false, true)) {
+            Flux.error(
+                IllegalStateException(
+                    "ServerSentEventReader is single-subscriber; create a fresh reader per subscription",
+                ),
+            )
+        } else {
+            Flux.generate { sink ->
+                val event =
+                    try {
+                        next()
+                    } catch (e: Exception) {
+                        // Do not swallow Error; only handle Exception subclasses.
+                        sink.error(e)
+                        return@generate
+                    }
+                if (event == null) {
+                    sink.complete()
+                } else {
+                    sink.next(event)
+                }
             }
-        if (event == null) sink.complete() else sink.next(event)
+        }
+    }
+}
+
+private fun schedulerExecutor(scheduler: Scheduler): Executor = Executor { command -> scheduler.schedule(command) }
+
+private fun openStreamResource(response: Response): SseResource {
+    val body = response.body ?: return SseResource(stream = null, response = response)
+    return try {
+        SseResource(stream = SseStream.from(body.source(), response), response = response)
+    } catch (t: Throwable) {
+        closeQuietly(response)
+        throw t
+    }
+}
+
+private fun closeResourceMono(resource: SseResource): Mono<Void> =
+    Mono.fromRunnable {
+        closeQuietly(resource)
     }
 
-/**
- * Builds a one-shot [Flux] that reads SSE events from [source] until the source is exhausted.
- *
- * Resource lifetime: this extension does NOT close the underlying [BufferedSource] on Flux
- * termination (complete, error, or cancel). The caller owns the source and is responsible for
- * closing it. If close-on-cancel is desired, chain `.doFinally { this.close() }` on the result.
- *
- * [Flux.using] is used here so the [ServerSentEventReader] is created and scoped alongside
- * the subscription. The reader does not hold any closeable resource beyond this source, so the
- * cleanup lambda is a no-op.
- */
-public fun BufferedSource.readServerSentEventsAsFlux(): Flux<ServerSentEvent> =
-    Flux.using(
-        { ServerSentEventReader(this@readServerSentEventsAsFlux) },
-        { reader -> reader.toFlux() },
-        { /* ServerSentEventReader holds no additional resources beyond the caller-owned source */ },
-    )
+private class SseResource(
+    private val stream: SseStream?,
+    private val response: Response,
+) : Closeable {
+    fun toFlux(scheduler: Scheduler): Flux<ServerSentEvent> {
+        val activeStream = stream ?: return Flux.empty()
+        return Flux.generate<ServerSentEvent, Iterator<ServerSentEvent>>(
+            { activeStream.iterator() },
+            { iterator, sink ->
+                val event =
+                    try {
+                        if (iterator.hasNext()) iterator.next() else null
+                    } catch (e: Exception) {
+                        sink.error(e)
+                        return@generate iterator
+                    }
+                if (event == null) {
+                    sink.complete()
+                } else {
+                    sink.next(event)
+                }
+                iterator
+            },
+        ).subscribeOn(scheduler)
+    }
+
+    override fun close() {
+        val activeStream = stream
+        if (activeStream != null) {
+            activeStream.close()
+        } else {
+            response.close()
+        }
+    }
+}

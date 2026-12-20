@@ -60,6 +60,6 @@ tasks.test {
 
 // Detekt runs normally on this module. It uses the JDK-8 toolchain, so it is unaffected by
 // the detekt 1.23.x `JavaVersion.parse` crash on non-8 toolchains (JDK 25+) that forces the
-// gate off on `sdk-transport-jdkhttp` (11) and `sdk-async-virtualthreads` (21) — see those
-// modules' build scripts and https://github.com/detekt/detekt/issues/8714. Keep this module
-// in the gate; tune `config/detekt.yml` or add a narrow `@Suppress` for any genuine finding.
+// gate off on `sdk-transport-jdkhttp` (11) and `sdk-shrink-test` (11) — see those modules'
+// build scripts and https://github.com/detekt/detekt/issues/8714. Keep this module in the
+// gate; tune `config/detekt.yml` or add a narrow `@Suppress` for any genuine finding.
