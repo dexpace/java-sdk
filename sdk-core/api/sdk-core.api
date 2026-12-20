@@ -1682,6 +1682,53 @@ public final class org/dexpace/sdk/core/http/pipeline/plugins/Auth$Companion {
 	public final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Auth$Builder;
 }
 
+public final class org/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel : java/lang/Enum {
+	public static final field BODY_AND_HEADERS Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel$Companion;
+	public static final field HEADERS Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
+	public static final field NONE Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
+	public static final fun fromConfiguration (Ljava/lang/String;Lorg/dexpace/sdk/core/config/Configuration;)Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
+	public static final fun fromConfiguration (Ljava/lang/String;Lorg/dexpace/sdk/core/config/Configuration;Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;)Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
+	public static fun values ()[Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel$Companion {
+	public final fun fromConfiguration (Ljava/lang/String;Lorg/dexpace/sdk/core/config/Configuration;)Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
+	public final fun fromConfiguration (Ljava/lang/String;Lorg/dexpace/sdk/core/config/Configuration;Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;)Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
+	public static synthetic fun fromConfiguration$default (Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel$Companion;Ljava/lang/String;Lorg/dexpace/sdk/core/config/Configuration;Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Logging : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Companion;
+	public static final field ID Ljava/lang/String;
+	public static final field LEVEL Lorg/dexpace/sdk/core/http/request/AttributeKey;
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZLorg/dexpace/sdk/core/instrumentation/Tracer;IZLorg/dexpace/sdk/core/instrumentation/ClientLogger;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
+	public fun getId ()Ljava/lang/String;
+	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
+	public final fun newBuilder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder : org/dexpace/sdk/core/Builder {
+	public final fun allowedHeaderNames (Ljava/util/Set;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
+	public final fun allowedQueryParamNames (Ljava/util/Set;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
+	public final fun bodyPreviewMaxBytes (I)Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
+	public synthetic fun build ()Ljava/lang/Object;
+	public fun build ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging;
+	public final fun level (Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
+	public final fun readAheadPreview (Z)Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
+	public final fun redactedHeaderNamesLogged (Z)Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
+	public fun toString ()Ljava/lang/String;
+	public final fun tracer (Lorg/dexpace/sdk/core/instrumentation/Tracer;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Logging$Companion {
+	public final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
+}
+
 public final class org/dexpace/sdk/core/http/pipeline/plugins/Redirect : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
 	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/Redirect$Companion;
 	public static final field ID Ljava/lang/String;
@@ -1824,19 +1871,6 @@ public final class org/dexpace/sdk/core/http/request/FileRequestBody : org/dexpa
 	public fun isReplayable ()Z
 	public fun mediaType ()Lorg/dexpace/sdk/core/http/common/MediaType;
 	public final fun toByteBuffer ()Ljava/nio/ByteBuffer;
-	public fun writeTo (Lorg/dexpace/sdk/core/io/BufferedSink;)V
-}
-
-public final class org/dexpace/sdk/core/http/request/LoggableRequestBody : org/dexpace/sdk/core/http/request/RequestBody {
-	public fun <init> (Lorg/dexpace/sdk/core/http/request/RequestBody;)V
-	public fun <init> (Lorg/dexpace/sdk/core/http/request/RequestBody;Lorg/dexpace/sdk/core/io/IoProvider;)V
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/request/RequestBody;Lorg/dexpace/sdk/core/io/IoProvider;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun contentLength ()J
-	public fun isReplayable ()Z
-	public fun mediaType ()Lorg/dexpace/sdk/core/http/common/MediaType;
-	public final fun snapshot ()[B
-	public final fun snapshot (I)[B
-	public fun toReplayable (Lorg/dexpace/sdk/core/io/IoProvider;)Lorg/dexpace/sdk/core/http/request/RequestBody;
 	public fun writeTo (Lorg/dexpace/sdk/core/io/BufferedSink;)V
 }
 

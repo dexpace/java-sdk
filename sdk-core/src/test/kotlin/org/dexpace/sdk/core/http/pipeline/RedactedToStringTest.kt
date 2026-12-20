@@ -117,6 +117,7 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.events.RetryScheduled",
                 "org.dexpace.sdk.core.http.pipeline.events.SecretStripped",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Auth",
+                "org.dexpace.sdk.core.http.pipeline.plugins.Logging",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Redirect",
                 "org.dexpace.sdk.core.http.pipeline.plugins.RedirectContext",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Retry",
@@ -232,6 +233,7 @@ class RedactedToStringTest {
                         org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED.toString(),
                 )
             samples.addAll(authSamples)
+            samples.addAll(sampleLoggingToStrings())
             samples.addAll(redirectSamples)
             samples.addAll(retrySamples)
             samples.addAll(coreEventSamples)
@@ -371,6 +373,17 @@ class RedactedToStringTest {
             "TokenRequest" to tokenRequest.toString(),
             "Auth" to authPlugin.toString(),
             "AuthPipeline.describe" to authPipeline.describe(),
+        )
+    }
+
+    private fun sampleLoggingToStrings(): List<Pair<String, String>> {
+        val loggingBuilder =
+            org.dexpace.sdk.core.http.pipeline.plugins.Logging.builder()
+                .level(org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel.HEADERS)
+                .allowedQueryParamNames(setOf(PLANTED_QUERY))
+        return listOf(
+            "Logging" to loggingBuilder.build().toString(),
+            "Logging.Builder" to loggingBuilder.toString(),
         )
     }
 

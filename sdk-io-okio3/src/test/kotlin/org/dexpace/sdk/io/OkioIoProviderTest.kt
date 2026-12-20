@@ -9,7 +9,6 @@ package org.dexpace.sdk.io
 
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.request.FileRequestBody
-import org.dexpace.sdk.core.http.request.LoggableRequestBody
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.response.LoggableResponseBody
 import org.dexpace.sdk.core.http.response.ResponseBody
@@ -173,20 +172,6 @@ class OkioIoProviderTest {
     }
 
     @Test
-    fun `LoggableRequestBody captures bytes without disturbing primary write`() {
-        val original = RequestBody.create(OkioIoProvider.source("payload-xyz".toByteArray()))
-        val loggable = LoggableRequestBody(original)
-
-        val out = ByteArrayOutputStream()
-        val sink = OkioIoProvider.sink(out)
-        loggable.writeTo(sink)
-        sink.flush()
-
-        assertContentEquals("payload-xyz".toByteArray(), out.toByteArray())
-        assertContentEquals("payload-xyz".toByteArray(), loggable.snapshot())
-    }
-
-    @Test
     fun `LoggableResponseBody supports repeatable reads and snapshot`() {
         val raw = ResponseBody.create(OkioIoProvider.source("response-bytes".toByteArray()))
         val loggable = LoggableResponseBody(raw)
@@ -201,13 +186,6 @@ class OkioIoProviderTest {
         assertEquals("response-bytes", first)
         assertEquals("response-bytes", second)
         assertEquals(snap.size.toLong(), loggable.contentLength())
-    }
-
-    @Test
-    fun `LoggableRequestBody snapshot is empty before writeTo`() {
-        val original = RequestBody.create(OkioIoProvider.source("data".toByteArray()))
-        val loggable = LoggableRequestBody(original)
-        assertEquals(0, loggable.snapshot().size)
     }
 
     @Test
@@ -252,47 +230,6 @@ class OkioIoProviderTest {
     }
 
     // ----- Perf-oriented behavior -----
-
-    @Test
-    fun `LoggableRequestBody tee encodes once and primary receives identical bytes`() {
-        val payload = "x".repeat(20_000) // larger than one Okio segment
-        val original =
-            object : RequestBody() {
-                override fun mediaType() = null
-
-                override fun writeTo(sink: BufferedSink) {
-                    sink.writeUtf8(payload)
-                    sink.write(payload.toByteArray())
-                    sink.flush()
-                }
-            }
-        val loggable = LoggableRequestBody(original)
-
-        val out = ByteArrayOutputStream()
-        val sink = OkioIoProvider.sink(out)
-        loggable.writeTo(sink)
-        sink.flush()
-
-        val expected = (payload + payload).toByteArray()
-        assertContentEquals(expected, out.toByteArray())
-        assertContentEquals(expected, loggable.snapshot())
-    }
-
-    @Test
-    fun `LoggableRequestBody bounded snapshot returns at most maxBytes`() {
-        val payload = "abcdefghij".repeat(100) // 1000 bytes
-        val original = RequestBody.create(OkioIoProvider.source(payload.toByteArray()))
-        val loggable = LoggableRequestBody(original)
-
-        val out = ByteArrayOutputStream()
-        loggable.writeTo(OkioIoProvider.sink(out))
-
-        val preview = loggable.snapshot(64)
-        assertEquals(64, preview.size)
-        assertContentEquals(payload.toByteArray().copyOfRange(0, 64), preview)
-        // Tap is preserved — full snapshot is still available.
-        assertEquals(1000, loggable.snapshot().size)
-    }
 
     @Test
     fun `LoggableResponseBody bounded snapshot returns at most maxBytes`() {
@@ -444,45 +381,6 @@ class OkioIoProviderTest {
         loggable.close() // must not throw
     }
 
-    @Test
-    fun `LoggableRequestBody snapshot reflects bytes written up to a writeTo failure`() {
-        val body =
-            object : RequestBody() {
-                override fun mediaType(): MediaType? = null
-
-                override fun writeTo(sink: BufferedSink) {
-                    sink.writeUtf8("CAPTURED-BEFORE-FAIL")
-                    throw IOException("simulated body error")
-                }
-            }
-        val loggable = LoggableRequestBody(body)
-        val out = ByteArrayOutputStream()
-        val sink = OkioIoProvider.sink(out)
-
-        assertFailsWith<IOException> { loggable.writeTo(sink) }
-        // Partial bytes are still available for diagnostics.
-        assertContentEquals("CAPTURED-BEFORE-FAIL".toByteArray(), loggable.snapshot())
-    }
-
-    @Test
-    fun `LoggableRequestBody wraps single-use sources without double-consuming`() {
-        // The underlying RequestBody.create(BufferedSource, ...) calls source.use {} so the
-        // source is closed after writeTo. Confirm the wrapper does not attempt a second read.
-        val data = "single-use payload"
-        val src = OkioIoProvider.source(data.toByteArray())
-        val original = RequestBody.create(src)
-        val loggable = LoggableRequestBody(original)
-
-        val out = ByteArrayOutputStream()
-        val sink = OkioIoProvider.sink(out)
-        loggable.writeTo(sink)
-        sink.flush()
-
-        // First writeTo wrote the bytes through to primary and the tap.
-        assertContentEquals(data.toByteArray(), out.toByteArray())
-        assertContentEquals(data.toByteArray(), loggable.snapshot())
-    }
-
     // ----- Replayability -----
 
     @Test
@@ -538,23 +436,6 @@ class OkioIoProviderTest {
         assertNotSame(body, replayable)
         assertContentEquals("once".toByteArray(), writeBody(replayable))
         assertContentEquals("once".toByteArray(), writeBody(replayable))
-    }
-
-    @Test
-    fun `LoggableRequestBody wrapping a single-use body becomes replayable after toReplayable`() {
-        val src = OkioIoProvider.source("logged-once".toByteArray())
-        val loggable = LoggableRequestBody(RequestBody.create(src))
-        assertFalse(loggable.isReplayable())
-
-        // toReplayable wraps the delegate's replayable form in a fresh LoggableRequestBody so
-        // every retry attempt still captures bytes into its own tap.
-        val replayable = loggable.toReplayable()
-        assertTrue(replayable.isReplayable())
-        assertContentEquals("logged-once".toByteArray(), writeBody(replayable))
-        assertContentEquals("logged-once".toByteArray(), writeBody(replayable))
-        // The replayable wrapper's tap holds the bytes from the most recent attempt.
-        assertTrue(replayable is LoggableRequestBody)
-        assertContentEquals("logged-once".toByteArray(), replayable.snapshot())
     }
 
     // ----- mark + reset on InputStream factory -----
@@ -779,15 +660,6 @@ class OkioIoProviderTest {
         val loggable = LoggableResponseBody(raw)
         // Passing Int.MAX_VALUE on a tiny body must still succeed without trying to allocate
         // a billions-of-bytes array. The result is just the body bytes.
-        val snap = loggable.snapshot(Int.MAX_VALUE)
-        assertContentEquals("tiny".toByteArray(), snap)
-    }
-
-    @Test
-    fun `LoggableRequestBody snapshot maxBytes clamps to MAX_BYTE_ARRAY_SIZE`() {
-        val body = RequestBody.create("tiny".toByteArray())
-        val loggable = LoggableRequestBody(body)
-        loggable.writeTo(OkioIoProvider.sink(ByteArrayOutputStream()))
         val snap = loggable.snapshot(Int.MAX_VALUE)
         assertContentEquals("tiny".toByteArray(), snap)
     }
