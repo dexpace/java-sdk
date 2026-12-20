@@ -28,7 +28,7 @@ class PaginatorCapTest {
 
     private val itemsExtractor =
         ItemsExtractor<String> { resp ->
-            val body = resp.body!!.source().use { it.readUtf8() }
+            val body = checkNotNull(resp.body).source().use { it.readUtf8() }
             if (body.isEmpty()) emptyList() else body.split(",")
         }
 
@@ -37,8 +37,8 @@ class PaginatorCapTest {
      * cursor. Without a safety cap this drives an unbounded fetch loop; [Paginator.maxPages]
      * must terminate it after exactly [maxPages] fetches.
      */
-    private fun stuckCursorClient(): StubHttpClient {
-        val client = StubHttpClient()
+    private fun stuckCursorClient(): StubSender {
+        val client = StubSender()
         client.on("https://api.example.com/loop") { req ->
             // The next link points right back at this same URL — the cursor never advances.
             textResponse(
@@ -73,7 +73,7 @@ class PaginatorCapTest {
 
     @Test
     fun `default maxPages does not interfere with a normally-terminating stream`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/loop") { req ->
             textResponse(
                 req,
@@ -96,7 +96,7 @@ class PaginatorCapTest {
 
     @Test
     fun `non-positive maxPages is rejected`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         val strategy = LinkHeaderPaginationStrategy(itemsExtractor)
         assertFailsWith<IllegalArgumentException> {
             Paginator(client, initialRequest(), strategy, maxPages = 0L)

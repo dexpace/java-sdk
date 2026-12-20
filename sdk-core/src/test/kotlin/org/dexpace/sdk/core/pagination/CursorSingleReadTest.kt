@@ -39,7 +39,7 @@ class CursorSingleReadTest {
     private fun singleReadExtractor(reads: AtomicInteger): CursorExtractor<String> =
         CursorExtractor { resp ->
             reads.incrementAndGet()
-            val body = resp.body!!.source().use { it.readUtf8() }
+            val body = checkNotNull(resp.body).source().use { it.readUtf8() }
             val itemsLine = body.lineSequence().firstOrNull { it.startsWith("items=") } ?: "items="
             val cursorLine = body.lineSequence().firstOrNull { it.startsWith("cursor=") } ?: "cursor="
             val itemsRaw = itemsLine.removePrefix("items=")
@@ -50,7 +50,7 @@ class CursorSingleReadTest {
 
     @Test
     fun `single read extractor reads the body once per page`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "items=a,b,c\ncursor=abc")
         }
@@ -75,7 +75,7 @@ class CursorSingleReadTest {
         // A response whose body cannot be read twice: the second source() call throws. This
         // makes a double-drain a hard failure rather than a silently-cached read.
         val parses = AtomicInteger(0)
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             singleUseResponse(req, "items=x,y\ncursor=")
         }
@@ -83,7 +83,7 @@ class CursorSingleReadTest {
         val parsing =
             CursorExtractor<String> { resp ->
                 parses.incrementAndGet()
-                val body = resp.body!!.source().use { it.readUtf8() }
+                val body = checkNotNull(resp.body).source().use { it.readUtf8() }
                 val itemsRaw = body.substringAfter("items=").substringBefore('\n')
                 CursorResult(itemsRaw.split(","), null)
             }
@@ -108,7 +108,7 @@ class CursorSingleReadTest {
 
     @Test
     fun `single read extractor honours a custom cursor query param`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "items=one\ncursor=tok")
         }

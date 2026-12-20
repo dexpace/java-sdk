@@ -14,8 +14,15 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 
+/**
+ * Unit tests for internal [PageWalker].
+ *
+ * Dispositions (S8 P1, #414):
+ * - `rejects non-positive maxPages`: deleted — `PageWalker`'s redundant `requirePositiveMaxPages`
+ *   `init` check was removed per #414 (`Paginator` and `PagedIterable` already validate `maxPages`
+ *   in their own constructors, covered by `PaginatorCapTest` and `PagedIterableTest`).
+ */
 class PageWalkerTest {
     @BeforeTest fun setup() = installIoProvider()
 
@@ -91,10 +98,5 @@ class PageWalkerTest {
         val collected = walker.pages().asSequence().toList()
         assertEquals(2, collected.size)
         assertEquals(2, produced) // never fetches a third page
-    }
-
-    @Test
-    fun `rejects non-positive maxPages`() {
-        assertFailsWith<IllegalArgumentException> { PageWalker<String>({ null }, 0) }
     }
 }
