@@ -6,21 +6,21 @@
 
 **How to read this document.** Requirements use the RFC 2119 keywords **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** with their standard meanings. A **MUST** is a correctness or safety invariant; a port that violates it is non-conforming. A **SHOULD** is a strong recommendation whose deviation must be deliberate and documented, typically because the behavior is a reference-implementation choice rather than an interop invariant. A **MAY** marks an optional capability or an explicitly permitted latitude.
 
-Every normative statement carries a stable requirement identifier of the form `PREFIX-N` (for example `HTTP-3`, `RETRY-7`, `SEAM-30`). The prefix names the subsystem the requirement originates in: `SEAM` (extension model), `HTTP` (wire model), `IO` (streaming), `BODY` (payload lifecycle), `CTX` (execution context), `PIPE` (stage pipeline), `RECOV` (recovery chain), `RETRY` (resilience), `REDIR` (redirects), `AUTH` (authentication), `PAGE` (pagination), `SSE` (server-sent events), `SERDE` (serialization), `OBS` (instrumentation and observability), `CFG` (configuration), `TRANSPORT` (transport adapter contract), `ASYNC` (async runtime adapter contract), `XCUT` (cross-cutting invariants), and `NFR` (quality bar). These identifiers are load-bearing: cross-references between subsystems use them, and a conformance suite should tag each test with the identifier it exercises. Each requirement is presented as its identifier and level, a normative statement, a one-line rationale, and a one-line note on how to conformance-test it. Where the Kotlin/JVM SDK realizes a requirement in a way worth knowing, a short *Reference implementation:* note is added in italics; that note is informative only, and the requirement above it is the portable contract.
+Every normative statement carries a stable requirement identifier of the form `PREFIX-N` (for example `HTTP-3`, `RETRY-7`, `SEAM-30`). The prefix names the subsystem the requirement originates in: `SEAM` (extension model), `HTTP` (wire model), `IO` (streaming), `BODY` (payload lifecycle), `CALL` (the call), `PIPE` (pipeline runtime), `PLUG` (plugins and ordering), `RECOV` (built-in request plugins carried over from the retired recovery chain), `RETRY` (resilience), `REDIR` (redirects), `TRUST` (trusted origins and the secret check), `AUTH` (authentication), `PAGE` (pagination), `SSE` (server-sent events), `SERDE` (serialization), `OBS` (instrumentation and observability), `EVT` (events and `Monitor`), `CFG` (configuration), `TRANSPORT` (transport adapter contract), `ASYNC` (asynchronous front door and runtime adapter contract), `XCUT` (cross-cutting invariants), and `NFR` (quality bar). Retired identifiers, every `CTX` row among them, are listed in Appendix D with their successors and are never reused. These identifiers are load-bearing: cross-references between subsystems use them, and a conformance suite should tag each test with the identifier it exercises. Each requirement is presented as its identifier and level, a normative statement, a one-line rationale, and a one-line note on how to conformance-test it. Where the Kotlin/JVM SDK realizes a requirement in a way worth knowing, a short *Reference implementation:* note is added in italics; that note is informative only, and the requirement above it is the portable contract.
 
-**Scope.** This document covers the SDK's product thesis, its durable architectural principles, its pluggable extension seams, the immutable HTTP domain model, the byte-streaming and body-lifecycle contracts, the execution-context model, both execution-pipeline layers, and the resilience concerns layered on top of them: retry, redirect following, and authentication. It then covers pagination, server-sent events, serialization, instrumentation, configuration and utilities, the transport and async-runtime adapter contracts, cross-cutting invariants, and the non-functional quality bar (§12–§20).
+**Scope.** This document covers the SDK's product thesis, its durable architectural principles, its pluggable extension seams, the immutable HTTP domain model, the byte-streaming and body-lifecycle contracts, the call (§7), the pipeline runtime and its plugins (§8), and the resilience concerns built as plugins on it: retry, redirect following with the trusted-origin rules, and authentication. It then covers pagination, server-sent events, serialization, instrumentation, configuration and utilities, the transport and async-runtime adapter contracts, cross-cutting invariants, and the non-functional quality bar (§12–§20).
 
 **Non-goals of this specification.** This document does not prescribe an implementation language, a concurrency framework, a build system, or a wire library. It does not define a code-generation layer or DTO model; it specifies the runtime primitives generated code would rely on. It does not restate HTTP, TLS, or URI semantics that the referenced RFCs already define, except where the SDK deliberately narrows or tolerates them. It does not mandate the reference implementation's exact class names, package layout, or numeric tuning constants except where a constant is itself part of the contract (those are called out explicitly).
 
 ## 1. Product Overview
 
-The dexpace SDK is an **HTTP-client toolkit, not an HTTP client**. Its core supplies immutable wire models, a staged request/response pipeline, recovery-aware resilience primitives, and a small set of narrow abstractions; it does not itself open sockets, encode JSON, or read bytes off a stream. Every capability that touches the outside world — the network transport, the byte-stream implementation, the wire codec — plugs in behind a single-purpose interface, and the asynchronous-runtime concern is handled through a canonical async pivot plus optional out-of-core adapter modules. The product's own framing is that it is "the machinery an HTTP client is made of," not the client itself.
+The dexpace SDK is an **HTTP-client toolkit, not an HTTP client**. Its core supplies immutable wire models, a plugin pipeline that one engine runs for blocking and asynchronous callers alike, built-in resilience plugins, and a small set of narrow abstractions; it does not itself open sockets, encode JSON, or read bytes off a stream. Every capability that touches the outside world — the network transport, the byte-stream implementation, the wire codec — plugs in behind a single-purpose interface, and the asynchronous-runtime concern is handled through a canonical async pivot plus optional out-of-core adapter modules. The product's own framing is that it is "the machinery an HTTP client is made of," not the client itself.
 
 The primary consumers are two audiences that share one codebase. The first is authors of generated or hand-written service clients who need correct, secure, observable HTTP plumbing — retries that never double-send a one-shot body, redirects that never leak a bearer token cross-origin, logging that never prints a secret — without re-solving those problems per service. The second is application teams who want to bring their own transport, JSON library, and async runtime and pay only for what they put on the classpath. Both are served by the same seam design.
 
 The value proposition follows directly from the toolkit thesis. Because the core carries no concrete transport, codec, or I/O dependency (**SEAM-1**), a consumer can adopt it without inheriting a transitive-dependency conflict, and can swap any one concern — change transports, change JSON libraries, change async runtimes — without touching the others. The correctness-sensitive decisions (idempotency classification, status ranges, body replayability, header-injection defenses, credential hygiene, cancellation semantics) are made once, in the core, so every transport behaves identically. This is why a faithful port must preserve the seams and their invariants rather than reimplement each concern per adapter.
 
-The seam philosophy, at a glance: the core depends on a small enumerated set of interfaces it never implements — a byte-stream provider, a synchronous transport, an asynchronous transport, a wire codec, and an operation-input projection (**SEAM-2**) — and each concrete implementation lives outside the core in its own module that depends on the core plus at most one third-party library (**NFR-2**). A single implementation on the classpath is auto-discovered with no bootstrap call; zero or multiple candidates fail loudly (**SEAM-5**). The async-runtime concern is deliberately *not* a core interface: it is decoupled through a canonical, dependency-free async future type that every ecosystem adapter bridges to and from (**SEAM-17**).
+The seam philosophy, at a glance: the core depends on a small enumerated set of interfaces it never implements — a byte-stream provider, a transport (a blocking operation with an optional non-blocking one), a wire codec, and an operation-input projection (**SEAM-2**) — and each concrete implementation lives outside the core in its own module that depends on the core plus at most one third-party library (**NFR-2**). A single implementation on the classpath is auto-discovered with no bootstrap call; zero or multiple candidates fail loudly (**SEAM-5**). The async-runtime concern is deliberately *not* a core interface: it is decoupled through the pipeline's asynchronous front door, whose canonical dependency-free future every ecosystem adapter bridges to and from (**SEAM-17**).
 
 ## 2. Architectural Principles
 
@@ -43,18 +43,18 @@ These are the durable principles a port must preserve even as individual subsyst
 
 **Security by default.** Safe behavior is the default; exposing a secret or lowering a guarantee must be an explicit opt-in.
 
-- Credentials are transport-scoped and never stamped over plaintext (**AUTH-28**); redirects strip credentials and never launder them cross-origin (**REDIR-7**, **REDIR-9**, **REDIR-8**); header names and values are validated against request-splitting before any transport sees them (**HTTP-17**–**HTTP-19**); Digest client nonces come from a cryptographically strong source (**AUTH-20**); and log-preview and error-body buffers are bounded (**BODY-34**, **HTTP-52**, **BODY-30**).
+- Credentials are transport-scoped and never stamped over plaintext (**AUTH-28**); a request to an origin the call does not trust carries none of the registered secrets (**TRUST-3**), and redirects strip credentials (**REDIR-7**, **REDIR-9**, **REDIR-8**); header names and values are validated against request-splitting before any transport sees them (**HTTP-17**–**HTTP-19**); Digest client nonces come from a cryptographically strong source (**AUTH-20**); and log-preview and error-body buffers are bounded (**BODY-34**, **HTTP-52**, **BODY-30**).
 
 **Cancellation correctness.** Cancellation is distinct from timeout, propagates into the network layer, and never silently disappears.
 
 - **SEAM-13** (**SHOULD**): A transport SHOULD make the call's cancellation reach the network: a blocking `execute` SHOULD register its native abort through the call's abort hook (TRANSPORT-33) and honour thread interruption during blocking I/O, and a non-blocking `executeAsync` SHOULD treat the call's cancellation as a best-effort abort of the in-flight exchange that releases its sockets and descriptors. *Rationale:* cancellation must reach the network layer to free resources promptly. *Conformance:* cancel a call parked in a blocking send and assert it unwinds and the native abort fired; cancel a call awaiting `executeAsync` and assert the native exchange is aborted.
-- Cancellation is terminal and non-retryable, and MUST be told apart from a retryable timeout out-of-band, never by matching an error message (see §9, **RETRY-23**, **RETRY-24**).
+- Cancellation is terminal and non-retryable, and MUST be told apart from a retryable timeout out-of-band, by the call's flags, never by matching an error message (see §7, **CALL-6**, **RETRY-23**, **RETRY-24**).
 
 **Minimal-footprint core.** The core stays small and dependency-free so a consumer's footprint is proportional to the features actually used (**SEAM-1**, **NFR-1**, **NFR-2**). Optional capabilities — each transport, codec, I/O backend, and async bridge — are separately installable units depending on the core plus at most one third-party library.
 
 ## 3. Pluggable Seams and Extension Model
 
-The SDK's extensibility rests on a fixed, small set of interface seams plus the async pivot. This section specifies each seam's contract, how a plug-in is discovered and resolved, and who owns the lifecycle of what.
+The SDK's extensibility rests on a fixed, small set of interface seams plus the asynchronous front door. This section specifies each seam's contract, how a plug-in is discovered and resolved, and who owns the lifecycle of what.
 
 ### 3.1 The byte-stream provider seam
 
@@ -67,7 +67,7 @@ The SDK's extensibility rests on a fixed, small set of interface seams plus the 
 - **SEAM-12** (**MUST**): A transport MUST be safe for concurrent calls through `execute` and `executeAsync` alike, with all per-request state confined to locals, the returned response graph, or the returned stage's completion graph. *Conformance:* fire many concurrent requests through one transport, through each member it implements, and assert no cross-talk.
 - **SEAM-16** (**MUST**): A transport's `executeAsync` MUST return null when the transport cannot run that call without blocking the caller (the runtime then calls `execute` in a blocking region, TRANSPORT-34); a non-null stage MUST complete either with a non-null response, which the caller owns closing, or exceptionally, never successfully with a null value. *Rationale:* a null success is a latent dereference at every call site. *Conformance:* an implementation whose stage completes with null is non-conformant; `executeAsync` of a transport that only blocks returns null.
 
-### 3.3 The asynchronous transport seam and the canonical pivot
+### 3.3 The asynchronous front door and the canonical pivot
 
 - **SEAM-17** (**SHOULD**): The asynchronous contract SHOULD be expressed in terms of one canonical, dependency-free async primitive (a future completing with a value or exceptionally), returned by the pipeline's `sendAsync` front door; ecosystem facades (coroutines, reactive streams, event-loop futures) SHOULD be separate adapter modules that build on `sendAsync` and translate success, failure and cancellation both ways, every external completion of the future aborting the call (ASYNC-3). Virtual threads need no adapter: they are an executor the caller gives the pipeline. *Rationale:* a lowest-common-denominator pivot lets every async ecosystem interoperate through one point instead of the core depending on any one runtime. *Conformance:* each adapter translates success, exceptional completion, and cancellation of the pivot into its ecosystem's equivalents and back. *Reference implementation: the pivot is `java.util.concurrent.CompletableFuture`.*
 - **SEAM-18** (**MUST**): The core MUST have no default executor or scheduler and MUST NOT run blocking work on a shared fork/join-style or event-loop pool: `sendAsync` runs on the executor the call or the pipeline was given and fails fast without one (PIPE-42), and an event-loop executor is rejected (CALL-16). An adapter MAY default to its library's pool designated for blocking work (an elastic I/O pool, ASYNC-24), never to a fork/join or event-loop pool. A blocking caller whose call suspends MUST keep the guarantees of the blocking bridge it replaces: interruption aborts the call and surfaces an interrupted-I/O error with the flag restored (PIPE-59), the original failure is surfaced unwrapped, and per-call options reach the call unchanged. *Rationale:* a blocking call on a shared compute or event-loop pool starves it. *Conformance:* `sendAsync` with no executor anywhere throws before any send; each adapter's default executor is a blocking-designated pool; interrupting a blocking caller parked on a suspended call aborts it and leaves its flag set.
@@ -440,7 +440,7 @@ A call trusts the origin of the request it was given and the origins the applica
 
 ## 11. Authentication
 
-Authentication has two largely independent halves: a scheme-agnostic descriptor/resolver model that decides which auth alternative an operation requires, and a stamping/challenge half that puts credentials on the wire and reacts to server challenges. A port must preserve the security invariants (never leak credentials over plaintext or cross-origin, unpredictable Digest cnonce, secret redaction), the deterministic resolution semantics, and the exact challenge/retry lifecycle.
+Authentication has two halves: a security requirement that says which schemes a call needs (§11.1), and authenticators that put credentials on the wire and answer challenges, run by the runtime's Auth slot (§11.2–§11.4). A port must preserve the security invariants (never leak credentials over plaintext or to an untrusted origin, unpredictable Digest cnonce, secret redaction), the deterministic selection, and the challenge lifecycle.
 
 ### 11.1 Security requirements and selection
 
@@ -542,7 +542,7 @@ The next-page request is built by splicing the query string, not by re-rendering
 
 ### 12.9 Asynchronous paging
 
-The async engine drives the walk inside a future/completion graph without blocking a thread per page.
+The async engine drives the walk over `sendAsync` futures without blocking a thread per page.
 
 - **PAGE-25 (MUST).** The async engine MUST drive fetch, parse, delivery, and re-arm through the sender's `sendAsync` futures without any thread blocking on a page. Cancelling or completing the walk's result future MUST halt the walk (no further pages) and cancel the in-flight page's `sendAsync` future, which aborts that call (ASYNC-3). *Conformance: run a walk; assert no worker thread blocks per page; cancel the result future mid-walk and assert the in-flight call is aborted and no further exchange dispatched.*
 - **PAGE-26 (MUST).** Async cancellation MUST take effect at page granularity: if the result settles mid-drain, items already being delivered from that page still reach the consumer; the driver stops at the next page boundary rather than interrupting an in-progress drain. A page fetched-but-not-yet-drained when the result settles MUST be dropped undrained AND closed; any close error on that already-settled path MUST be swallowed. *Conformance: complete the result future while a fetched page is staged; assert that page's response is closed, the walk ends cleanly, no leak, no masking error.*
@@ -717,7 +717,7 @@ Serde is the SDK's format-agnostic serialization seam. It defines a small SPI �
 
 ## 15. Instrumentation and Observability
 
-Observability seams comprise a zero-allocation structured-logging facade, a redaction policy that scrubs credentials before they reach any backend, a diagnostic-context (MDC) allow-list, W3C-Trace-Context-compliant tracing, an HTTP-shaped tracer vocabulary, a metrics SPI with an inert no-op default, and an opt-in, log-only resource leak detector. The overriding intent: observability is always safe (never leaks secrets), always cheap when disabled (no hot-path allocation), and never breaks the caller. **That last guarantee is asymmetric:** log-emission failures are caught and swallowed, whereas tracing and metrics calls are NOT defensively wrapped — their safety rests on the SPI contract that those callbacks never throw (OBS-30). A port MUST either honour that contract or add its own guards.
+Observability seams comprise a zero-allocation structured-logging facade, a redaction policy that scrubs credentials before they reach any backend, a diagnostic-context (MDC) allow-list, W3C-Trace-Context-compliant tracing, typed call events with a subscribing `Monitor` (§15.11), and an opt-in, log-only resource leak detector. The overriding intent: observability is always safe (never leaks secrets), always cheap when disabled (no hot-path allocation), and never breaks the caller. **That last guarantee is asymmetric:** log-emission, event-sink and subscriber failures are caught and logged, whereas tracer calls are NOT defensively wrapped — their safety rests on the contract that tracer callbacks never throw (OBS-30). A port MUST either honour that contract or add its own guards.
 
 ### 15.1 Structured logging facade
 
@@ -796,6 +796,8 @@ A caller who forgets to close a response body or event stream gets no signal unt
 *Detection caveats (informative).* Reports are best-effort, so silence is not proof that nothing leaked. A report arrives only after the collector finds the resource unreachable, which can be late, or never on a quiet heap. A resource that something else still reaches is not reported until that reference is gone. Resources built outside the tracked factories, such as a custom response-body implementation, are not tracked. Each tracked resource is judged on its own close: an event stream dropped without its own close is reported even when the response it wraps was closed directly. Deregistration happens in the resource's own close, so a wrapper that releases a tracked body (the logging observer, BODY-38) has to close the body itself rather than only its source; otherwise a body the caller did close is reported. A reaper that is never stopped keeps its copy of the core library loaded, as any daemon thread that is never stopped does: a runtime that reloads the library without restarting the process, such as a hot-redeploying application container, leaves one reaper and its copy behind for each load that enabled detection.
 
 ### 15.11 Events and Monitor
+
+Events are the typed, extensible vocabulary in which the runtime, its plugins and transports report what a call did; `Monitor` is the built-in plugin through which an application subscribes to them. Core code raises an event only when a sink observes it, so an unobserved event costs nothing.
 
 - **EVT-1 (MUST).** Events MUST be typed definitions — a name and a payload type, compared by identity — not members of a closed hierarchy, so the core, a plugin or a transport can define one and adding one never breaks a subscriber. *Conformance: two definitions with one name are distinct; a subscriber to one receives nothing of the other.*
 - **EVT-2 (MUST).** Code that raises an event MUST first ask the call whether the event is observed and build no payload when it is not: with no sink the answer costs one field check; otherwise it is true when any sink observes the definition, asked at each emission since subscriptions change at run time. Core code and transports guard every emission this way. *Conformance: a sink observing nothing receives no event; the allocation gate's idle-`Monitor` pairs hold (NFR-18).*
@@ -932,9 +934,9 @@ The SDK is an HTTP-client toolkit, not an HTTP client: it owns redirect, retry, 
 
 ---
 
-## 18. Asynchronous Runtime Adapter Contract
+## 18. Asynchronous Front Door and Runtime Adapter Contract
 
-This defines the portable contract an async-runtime adapter must honor when bridging the SDK's async HTTP transport SPI to a host runtime's concurrency primitives. The interchange point is a single canonical completion future (§7 / SEAM-17) that carries exactly one success value or one failure, and every ecosystem facade (coroutines, reactive Mono/Flux, event-loop futures, virtual threads) bridges to and from it.
+This defines the portable contract of the pipeline's asynchronous front door, `sendAsync`, and of the adapters that bridge it to a host runtime's primitives. The interchange point is one canonical completion future (**SEAM-17**) that carries exactly one success value or one failure; every ecosystem facade (coroutines, reactive Mono/Flux, event-loop futures) bridges to and from it, and virtual threads are an executor choice, not an adapter.
 
 ### 18.1 Completion and failure delivery
 
@@ -960,7 +962,7 @@ This defines the portable contract an async-runtime adapter must honor when brid
 
 - **ASYNC-13 (MUST).** When surfacing a failure, adapters MUST unwrap the async framework's wrapper exceptions down to the original cause so typed handlers match the real exception. Unwrapping MUST terminate on the first non-wrapper cause, a null cause, or a detected cycle. *Conformance: complete a future with a wrapped cause and assert the failure signal is the original type; a self-referential wrapped cause terminates without infinite loop.*
 
-### 18.5 Lifecycle
+### 18.5 Executors and lifecycle
 
 - **ASYNC-17 (SHOULD).** The transport SPI SHOULD give `close` a no-op default and `executeAsync` a default that returns null, so a single-method (lambda) transport needs neither; behaviour of a call after close is undefined (SEAM-15). *Conformance: a lambda transport with no overrides constructs, its close is a safe no-op, and its `executeAsync` returns null.*
 - **ASYNC-24 (MUST).** An adapter's executor MUST be the one the caller passes, else the sender's own, else — for the coroutine and reactive adapters only — its library's pool designated for blocking work (an elastic I/O pool); the event-loop adapter requires an executor and never runs the call on its event loop. *Conformance: with no executor anywhere the coroutine adapter runs on its I/O pool, the reactive adapter on its bounded-elastic pool, and the event-loop adapter fails.*
@@ -1085,19 +1087,23 @@ These language-neutral non-functional invariants are the cross-cutting engineeri
 
 **Aggregate coverage floor.** A minimum line-coverage percentage computed across all library units combined (not per-unit), excluding samples and test-support code, enforced by the default build.
 
+**Attempt, hop.** A hop is one redirect step of a call, counted from 0; an attempt is one transport send Retry started within the current hop, counted from 1 and restarting on each hop; an authentication replay is not an attempt (CALL-17).
+
 **Auth challenge.** A parsed RFC 7235 WWW-Authenticate / Proxy-Authenticate directive (a scheme plus a parameter map) a server returns on a 401/407 to indicate how a client may authenticate.
 
 **Backpressure.** Flow control in which a consumer's demand governs how fast a producer is polled; in this SDK, the blocking source read is the backpressure mechanism for SSE (SSE-39).
 
 **BYO (bring-your-own) resource.** A dependency (native HTTP client, executor, connection pool) the caller constructs and hands to the SDK; the caller owns its lifecycle and the SDK never closes it, in contrast to an SDK-managed resource the SDK created and must release on close.
 
-**Canonical completion future.** The single dependency-free async value type that carries exactly one success value or one failure and is the interop pivot every ecosystem adapter bridges to and from (JVM reference: CompletableFuture).
+**Call.** The one per-call object the runtime creates for a `send` or `sendAsync` and hands to every hook, interceptor, authenticator and transport: identity, options, attempt and hop, deadlines, cancellation, captured context, waits, forks, side requests, events and abort hooks (CALL-1).
 
-**Cold publisher / per-subscription capture.** A reusable async object that (re)issues its request and (re)captures logging context on each subscription rather than once at assembly time.
+**Call deadline, attempt deadline.** The instant the call's `timeout` ends (until the final response's headers) and the instant the current attempt's `attemptTimeout` ends (until that attempt's headers) (CALL-4).
+
+**Canonical completion future.** The single dependency-free async value type that carries exactly one success value or one failure, returned by the pipeline's `sendAsync`, and the interop pivot every ecosystem adapter bridges to and from (JVM reference: `CompletableFuture`).
+
+**Cold publisher / per-subscription capture.** A reusable async object that issues its request, and captures the caller's context, on each subscription rather than once at assembly time.
 
 **Copy-on-write derive.** Producing a reconfigured configuration from an existing one by applying a mutator to a prefilled builder while leaving the receiver unchanged (the override map is copied up front; pure read seams are shared by reference).
-
-**Cross-origin redirect marker.** An internal, transport-invisible sentinel the redirect step sets on a cross-origin re-issue so the auth step suppresses credential stamping onto a server-chosen foreign host; stripped before the wire and unforgeable.
 
 **Cursor / continuation token.** An opaque string a server returns to identify the next page of a paginated result; the pagination cursor strategy folds it into the next request's query.
 
@@ -1109,15 +1115,23 @@ These language-neutral non-functional invariants are the cross-cutting engineeri
 
 **Drain-to-cap bounded map.** A concurrent map whose caller/server-influenced keys are capped: after each insert it is drained in a loop back under a hard bound, converging even under concurrent insert bursts; eviction victim is arbitrary.
 
+**Event.** A typed, identity-keyed definition with a payload type, raised through the call to the pipeline's event sinks only when one observes it (EVT-1, EVT-2).
+
 **Four-state field (`JsonField`).** A read-model field wrapper — Missing / Null / Known(value) / Raw(raw tree) — that adds, beyond the tri-state, a "present but not bindable to the declared type" state carrying the wire value as a raw tree, so a value that does not bind to the declared type is kept for re-emission rather than failing the decode or being dropped (see SERDE-43 for an integer negative zero).
+
+**Hook.** A non-blocking handler a plugin or the application registers at a position for one event: a request, a response or a failure (PLUG-3).
 
 **Idempotent method.** An HTTP method whose repetition has the same effect as a single invocation; the SDK's idempotent set is `{GET, HEAD, OPTIONS, PUT, DELETE}`, used as the retry-safety gate for body-less requests.
 
-**Live tail.** On the SSE / body-preview exceeds-cap path, the still-open delegate source retained after the prefix was captured, carrying the un-buffered remainder and readable exactly once.
+**Interceptor.** A handler that wraps the rest of its position through `proceed`, may block, and holds its thread for the downstream duration (PLUG-3, PLUG-4).
+
+**Live tail.** On a read-ahead preview (`peek`, BODY-24), the still-open original body retained after the prefix was captured, carrying the un-buffered remainder and readable exactly once.
+
+**Monitor.** The built-in plugin through which an application subscribes to events at run time (EVT-8).
 
 **Open enum.** A forward-compatible enumeration over a wire string: a closed set of known variants plus a value classification with one unknown sentinel. Any string builds an instance without failing and is kept verbatim, so a variant a server adds later round-trips instead of breaking the client.
 
-**Origin tuple (RFC 6454).** The (scheme, host, effective-port) triple; a redirect target shares the seed's origin iff their schemes match folding ASCII letters alone and either their authorities are identical and non-empty, or both authorities are plain (REDIR-8) and their hosts, folding ASCII letters alone, and their ports, defaulted by scheme, match. Cross-origin is judged against the original seed request, not the previous hop.
+**Origin tuple (RFC 6454).** The (scheme, host, effective-port) triple. Two URLs share an origin iff each has one (TRUST-1) and all three match after folding the ASCII letters of scheme and host to lower case, with the scheme's default port filled in; no other case mapping, IDNA conversion or trailing-dot removal applies. A URL with none is trusted only on its trust root's own scheme and authority (TRUST-1). Whether a request may carry secrets is judged against the call's trusted set, never against the previous hop.
 
 **Ownership-aware lifecycle.** The close/dispose discipline where the SDK releases only resources it created and never a caller-supplied one; close is idempotent.
 
@@ -1127,7 +1141,11 @@ These language-neutral non-functional invariants are the cross-cutting engineeri
 
 **Pagination strategy.** A stateless, immutable parser that, given a response and the original request template, returns a PageInfo; three built-ins are cursor, page-number, and Link-header.
 
-**Pooled-thread poisoning.** The failure mode where an interrupt aimed at a cancelled call reaches a worker after it has returned to its pool and picked up unrelated work; prevented by an ordering handshake.
+**Plugin.** A unit of pipeline behaviour with a reverse-DNS id that registers handlers, propagators, secrets and event sinks when the pipeline is built (PLUG-1); unrelated to a seam's provider registry (SEAM-5).
+
+**Pooled-thread poisoning.** The failure mode where an interrupt aimed at a cancelled call reaches a worker after it has returned to its pool and picked up unrelated work; prevented by the handshake of ASYNC-4, which also never clears an interrupt the call did not deliver.
+
+**Position.** Where a handler runs: CALL, once per call outside Redirect and Retry, or ATTEMPT, on every attempt and hop inside them (PLUG-2).
 
 **Protocol error.** An error meaning a complete response was received but its status is 4xx/5xx; an unchecked/runtime error carrying the response.
 
@@ -1141,21 +1159,29 @@ These language-neutral non-functional invariants are the cross-cutting engineeri
 
 **Replayable body.** A request body whose write can be invoked more than once producing identical bytes; non-replayable (single-use, stream-backed) bodies trip a consume-once guard on a second write.
 
-**Retryability.** Whether a failure condition is transient — for a protocol error decided by the configured retryable-status set at the retry step; for a transport error, always transient.
+**Retryability.** Whether a failure condition is transient — for a protocol error decided by the retry layer's predicate (by default the status classifier); for a transport error, transient while the call has time left. The call deadline passing is never transient.
 
-**Retry-safety.** Whether it is safe to replay a specific request, decided at the retry step from HTTP-method idempotency (body-less) or body replayability (body-bearing); orthogonal to retryability.
+**Retry-safety.** Whether it is safe to replay a specific request, decided by the retry layer from method idempotency or the configured idempotency header (body-less) or body replayability (body-bearing); orthogonal to retryability.
+
+**Secret registry.** The header and query-parameter names whose values a request to an untrusted origin never carries and logs and events never print (TRUST-2).
 
 **Serde.** A bundle exposing one serializer, one deserializer, and the declared wire media type for one format; the SDK's format-agnostic serialization seam.
 
 **Shrink-survival keep-configuration.** Retain/keep rules the SDK ships so a downstream whole-program shrinker does not eliminate reflectively-reached or runtime-wired surface.
 
-**Transport error.** A failure that produced no response (connect refused, DNS/TLS failure, read timeout, peer reset); belongs to the runtime's I/O-error family and is always-retryable at the error level.
+**Side pipeline.** The pipeline a handler's own requests run through: the main pipeline's transport, Redirect, Retry, Logging and secret check, with no Auth and no handlers (CALL-13).
+
+**Slot.** One of the four runtime-owned loops, Redirect, Retry, Auth and Logging, configured only by the SDK's own plugins (PIPE-46, PLUG-15).
+
+**Transport error.** A failure that produced no response (connect refused, DNS/TLS failure, read timeout, peer reset, an attempt deadline passing); belongs to the runtime's I/O-error family and is retryable at the error level. The call deadline passing is not a transport error (XCUT-4).
 
 **Tristate.** A three-valued sum type — Absent / Null / Present(value) — distinguishing a missing key from an explicit null from a present value at the serialization boundary, primarily for HTTP PATCH.
 
+**Trusted origin, trusted set.** The origin of a call's trust root plus the origins the application named with `trustOrigin` (TRUST-1).
+
 **TypeRef / type witness.** An explicit runtime carrier of a target type (a raw class token or a full generic capture) passed into deserialization so a language with type erasure recovers the intended type.
 
-**W3C Trace Context.** The interoperable trace-correlation format the instrumentation context complies with: trace id, span id, trace flags, and trace state, with reserved all-zero invalid sentinels.
+**W3C Trace Context.** The interoperable trace-correlation format a span's identifiers follow: a 32-hex trace id and a 16-hex span id, with reserved all-zero invalid sentinels (OBS-26).
 
 ---
 
@@ -1626,31 +1652,31 @@ Every normative requirement defined in this specification, aggregated for confor
 | RETRY-48 | MUST | Retry and resilience | Before each wait Retry MUST raise `RetryScheduled` (the reason, the delay, whether a pacing hint set it, the next attempt number), building its payload only when a sink observes it (EVT-2). |
 | RETRY-49 | MUST | Retry and resilience | The Retry plugin's builder MUST reject a negative `maxRetries` and a negative duration with an argument error, accept zero for each — zero retries means one attempt, a zero fixed delay re-sends at once, a zero `maxWait` never waits — and copy the header list it is given. |
 | RETRY-50 | MUST | Retry and resilience | With its default predicate and no delay function, Retry MUST judge a final response or failure from the call's flags, the status and the exception without allocating; its per-call state (the predicate's context, the suppressed trail, the backoff computation) is allocated only when a retry happens. |
-| REDIR-1 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | A redirect is attempted only for response status codes 301, 302, 303, 307, and 308. Any other status (including 2xx, 4xx, 5xx, and non-redirect 3xx) is returned to the caller verbatim without consulting redirect logic. |
-| REDIR-2 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | Status 300 (Multiple Choices), 304 (Not Modified), and 305 (Use Proxy) MUST NOT be auto-followed even when a Location header is present. 305 in particular is deprecated and must never redirect a request to a server-chosen proxy. |
-| REDIR-3 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | For 301 and 302, a redirect is followed only if the ORIGINAL request method is in the configured allowed-method set (default {GET, HEAD}). When followed, the original method AND body are preserved — there is deliberately NO automatic POST→GET rewrite for 301/302. If the method is not allowed, the 3xx response is returned verbatim. |
-| REDIR-4 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | For 307 and 308, the redirect preserves the original request method and body, and is followed only if that method is in the allowed-method set. With the default {GET, HEAD} set, a 307/308 on a non-GET/HEAD method is not followed. |
+| REDIR-1 | MUST | Redirect handling | A redirect is attempted only for response status codes 301, 302, 303, 307, and 308. Any other status (including 2xx, 4xx, 5xx, and non-redirect 3xx) is returned to the caller verbatim without consulting redirect logic. |
+| REDIR-2 | MUST | Redirect handling | Status 300 (Multiple Choices), 304 (Not Modified), and 305 (Use Proxy) MUST NOT be auto-followed even when a Location header is present. 305 in particular is deprecated and must never redirect a request to a server-chosen proxy. |
+| REDIR-3 | MUST | Redirect handling | For 301 and 302, a redirect is followed only if the ORIGINAL request method is in the configured allowed-method set (default {GET, HEAD}). When followed, the original method AND body are preserved — there is deliberately NO automatic POST→GET rewrite for 301/302. If the method is not allowed, the 3xx response is returned verbatim. |
+| REDIR-4 | MUST | Redirect handling | For 307 and 308, the redirect preserves the original request method and body, and is followed only if that method is in the allowed-method set. With the default {GET, HEAD} set, a 307/308 on a non-GET/HEAD method is not followed. |
 | REDIR-5 | MUST | Redirect handling | 303 is NOT followed by default; when it is followed — opted in, or chosen by a redirect predicate — it MUST be re-issued as a GET with the body dropped and every `Content-*` request header (case-insensitively) removed, regardless of the original method, so a body is never re-sent on a 303. |
-| REDIR-6 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | Any method-preserving redirect (301/302/307/308 that is actually followed) re-sends the original request body, so that body MUST be replayable. If the body is present and not replayable, the operation MUST fail with a clear error (the reference raises an exception whose message names replayability) rather than silently corrupting or truncating the re-send. The redirect is not attempted in that case. 303 is exempt because it drops the body. |
-| REDIR-7 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | The Authorization request header MUST be stripped before EVERY redirect re-issue — including a same-origin redirect and the 303 GET rebuild. Re-attaching a credential for a known origin is the responsibility of the auth layer, not the redirect layer. |
+| REDIR-6 | MUST | Redirect handling | Any method-preserving redirect (301/302/307/308 that is actually followed) re-sends the original request body, so that body MUST be replayable. If the body is present and not replayable, the operation MUST fail with a clear error (the reference raises an exception whose message names replayability) rather than silently corrupting or truncating the re-send. The redirect is not attempted in that case. 303 is exempt because it drops the body. |
+| REDIR-7 | MUST | Redirect handling | The Authorization request header MUST be stripped before EVERY redirect re-issue — including a same-origin redirect and the 303 GET rebuild. Re-attaching a credential for a known origin is the responsibility of the auth layer, not the redirect layer. |
 | REDIR-8 | MUST | Redirect handling | A redirect is cross-origin iff the resolved target's origin, compared by TRUST-1's rule, is not in the call's trusted set; the comparison MUST be against that set, never against the previous hop, so a same-origin sub-redirect on a foreign host stays untrusted and a hop back to a trusted origin is trusted again. |
 | REDIR-9 | MUST | Redirect handling | On a hop to an untrusted origin the secret check (TRUST-3) MUST remove `Cookie` and `Proxy-Authorization` with every other registered secret before the request is sent; a hop to an origin in the trusted set, a `trustOrigin` host included, keeps them. |
-| REDIR-10 | SHOULD | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | On a SAME-origin redirect, the Cookie header SHOULD be retained (it is legitimately origin-scoped to the same origin). Only Authorization is stripped same-origin. |
-| REDIR-12 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | If the Location target carries userinfo (e.g. https://user:pass@host/…), the userinfo MUST be dropped before re-issue. Server-supplied credentials embedded in a redirect target must never be used. |
-| REDIR-13 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | Stripping userinfo (and resolving the Location generally) MUST preserve the wire-exact, already-percent-encoded path, query, and fragment, and MUST preserve bracketed IPv6 literal hosts and explicit ports. In particular, re-encoding that would decode %2F→'/' or %26→'&' is forbidden, as it would silently change path/query structure. |
+| REDIR-10 | SHOULD | Redirect handling | On a SAME-origin redirect, the Cookie header SHOULD be retained (it is legitimately origin-scoped to the same origin). Only Authorization is stripped same-origin. |
+| REDIR-12 | MUST | Redirect handling | If the Location target carries userinfo (e.g. https://user:pass@host/…), the userinfo MUST be dropped before re-issue. Server-supplied credentials embedded in a redirect target must never be used. |
+| REDIR-13 | MUST | Redirect handling | Stripping userinfo (and resolving the Location generally) MUST preserve the wire-exact, already-percent-encoded path, query, and fragment, and MUST preserve bracketed IPv6 literal hosts and explicit ports. In particular, re-encoding that would decode %2F→'/' or %26→'&' is forbidden, as it would silently change path/query structure. |
 | REDIR-14 | MUST | Redirect handling | A relative Location MUST be resolved per RFC 3986 against the URL of the current hop's request as Redirect passed it downstream — before the ATTEMPT handlers rewrote it (TRUST-7) — and absolute values are used as-is after userinfo stripping. Where an ATTEMPT handler rewrote the URL, this base differs from the target URI RFC 9110 §10.2.2 resolves against, so that the handlers, which run again on the new hop, apply their rewrite once. A query-only Location keeps the base's full path and replaces only its query (it MUST NOT drop the last path segment, the RFC 2396 behavior `java.net.URI.resolve` has, as PAGE-19 states for a next link), and the resolved path has its dot segments removed, whether it is a relative-path, absolute-path or network-path reference, a `..` above the root included (RFC 3986 §4.2, §5.2.2, §5.2.4). |
-| REDIR-15 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | An HTTPS→HTTP scheme downgrade across a single redirect hop MUST be rejected by default (fail with a clear error), preventing TLS/credential guarantees from silently disappearing. A configuration opt-in (allowSchemeDowngrade) permits the downgrade but MUST surface it observably (e.g. a warning log). Credential stripping (REDIR-7/9) applies regardless of this flag. The downgrade check is evaluated on each individual hop transition (from the hop's request URL to its resolved target). |
+| REDIR-15 | MUST | Redirect handling | An HTTPS→HTTP scheme downgrade across a single redirect hop MUST be rejected by default (fail with a clear error), preventing TLS/credential guarantees from silently disappearing. A configuration opt-in (allowSchemeDowngrade) permits the downgrade but MUST surface it observably (e.g. a warning log). Credential stripping (REDIR-7/9) applies regardless of this flag. The downgrade check is evaluated on each individual hop transition (from the hop's request URL to its resolved target). |
 | REDIR-16 | MUST | Redirect handling | Redirect MUST detect loops by recording every visited absolute URI (seeded with the original request's URI when the first redirect is followed) and, when a redirect would revisit a seen URI, stop and return the CURRENT redirect response WITHOUT throwing, its body left open for the caller. |
 | REDIR-17 | MUST | Redirect handling | The number of followed redirects MUST be capped by max-hops (default 3); on reaching the cap the last response is returned as-is even if itself a 3xx, without throwing, and max-hops 0 MUST disable redirect following entirely. |
 | REDIR-18 | MUST | Redirect handling | A malformed or unresolvable Location (one that does not resolve into a valid URL as PAGE-19 defines it: an invalid URI, illegal characters, an empty host or a port outside 1–65535 once resolved; a scheme other than http or https, REDIR-31; or a URL the pipeline's transport cannot send, TRANSPORT-38) MUST NOT throw — Redirect logs it and returns the current redirect response unfollowed. |
-| REDIR-19 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | A redirect response with a missing or empty Location header MUST be returned to the caller unfollowed. |
+| REDIR-19 | MUST | Redirect handling | A redirect response with a missing or empty Location header MUST be returned to the caller unfollowed. |
 | REDIR-20 | MUST | Redirect handling | A configured redirect predicate MUST fully override the built-in decision and receive a read-only context: the hop's request as Redirect passed it downstream, the response, the resolved target, the number of redirects already followed, whether the target is cross-origin (REDIR-8), and the call; a predicate that throws propagates its exception after the 3xx is closed (REDIR-22). |
 | REDIR-21 | SHOULD | Redirect handling | On a status that is not a recognized redirect code Redirect SHOULD short-circuit without allocating anything (REDIR-29) and MUST NOT consult the predicate; a recognized 3xx consults the predicate once its Location resolves to a target, and one with no usable Location is returned unfollowed (REDIR-18, REDIR-19) without consulting it, since the predicate's context always carries a target. |
 | REDIR-22 | MUST | Redirect handling | Redirect MUST manage response-body lifecycle deterministically: before issuing a follow-up the prior redirect response's body MUST be closed; if building the follow-up throws (non-replayable body, downgrade rejection) or the predicate throws, the current response MUST be closed before the error propagates; on any "return current" outcome (not-a-redirect, opted-out, malformed/missing Location, loop detected, max hops) the returned response is left OPEN for the caller. |
-| REDIR-23 | SHOULD | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | Redirect following SHOULD be implemented as an iterative loop (not unbounded recursion) so it is stack-safe regardless of maxHops. |
+| REDIR-23 | SHOULD | Redirect handling | Redirect following SHOULD be implemented as an iterative loop (not unbounded recursion) so it is stack-safe regardless of maxHops. |
 | REDIR-24 | MUST | Redirect handling | Redirect MUST wrap Retry, which wraps the ATTEMPT handlers and Auth, so Auth runs on every hop and every attempt and re-applies credentials per hop after REDIR-7 removed them. |
-| REDIR-26 | MUST | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | The configured allowed-method set MUST be stored as an immutable defensive copy decoupled from the caller-supplied collection, so mutating the caller's collection after construction cannot change the effective redirect policy. |
-| REDIR-27 | MAY | Redirect handling (HTTP 3xx following in the synchronous stage-based pipeline) | The response header from which the redirect target is read MAY be configurable (default 'Location') to accommodate service-specific redirect headers. |
+| REDIR-26 | MUST | Redirect handling | The configured allowed-method set MUST be stored as an immutable defensive copy decoupled from the caller-supplied collection, so mutating the caller's collection after construction cannot change the effective redirect policy. |
+| REDIR-27 | MAY | Redirect handling | The response header from which the redirect target is read MAY be configurable (default 'Location') to accommodate service-specific redirect headers. |
 | REDIR-28 | SHOULD | Redirect handling | Each followed hop, loop detection, and scheme-downgrade event SHOULD be logged as a structured record with URLs passed through a redactor, redaction failures degrading to a placeholder rather than crashing logging, and each followed hop raises `RedirectFollowed` (REDIR-30); the record of a Location that does not resolve (REDIR-18) passes it through the URL-value redactor (OBS-16), which redacts a value that fails to parse too, keeping its path, so a credential a server echoes into a malformed Location reaches no log (XCUT-19). |
 | REDIR-29 | MUST | Redirect handling | Redirect MUST allocate its per-call state — the visited set, the URL strings, the redirect context — only when the first redirect is followed; a call that follows none allocates nothing for it. |
 | REDIR-30 | MUST | Redirect handling | Each followed redirect MUST raise `RedirectFollowed` (the redacted from and to URLs, the status, whether the target is cross-origin by the trusted set, and the names of the headers Redirect removed), building its payload only when a sink observes it. |
@@ -2149,5 +2175,5 @@ Deleted requirement identifiers are never reused.
 | RETRY-32 | PIPE-57, CALL-6, SEAM-30 | The call, not the retry loop, stops on an external completion and closes a late response. |
 | RETRY-33 | PIPE-57 | — |
 | RETRY-37 | XCUT-7, RETRY-47 | The recovery stack's configured status set goes. |
-| SEAM-25 | SEAM-14, PIPE-45 | Its only subject, the virtual-threads adapter's owned executor, is deleted with `sdk-async-virtualthreads`; no adapter owns an executor and the pipeline owns none. |
+| SEAM-25 | SEAM-14, PIPE-45 | Its only subject, the virtual-threads adapter's owned executor, is deleted with the virtual-threads adapter module; no adapter owns an executor and the pipeline owns none. |
 | TRANSPORT-8 | TRANSPORT-32 | Its only implementer, OkHttp's hand-written async path, is deleted; a native cancellation is classified by the call's flags like any other failure. |
