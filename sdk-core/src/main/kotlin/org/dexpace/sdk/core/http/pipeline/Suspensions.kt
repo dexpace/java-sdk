@@ -7,8 +7,11 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
+import org.dexpace.sdk.core.client.ATTEMPT_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.AbortableLeaf
 import org.dexpace.sdk.core.client.BlockingRegions
+import org.dexpace.sdk.core.client.CALL_CANCELLED
+import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.TransportFailures
@@ -339,10 +342,10 @@ internal object Suspensions {
     ): IOException =
         if (boundWasCallDeadline || call.isCallDeadlineExceededNow()) {
             call.cancel(byDeadline = true)
-            DeadlineExceededException("Call deadline exceeded", cause)
+            DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
         } else {
             call.fireAbortHooks(finalAbort = false)
-            NetworkException("Attempt deadline exceeded", cause)
+            NetworkException(ATTEMPT_DEADLINE_EXCEEDED, cause)
         }
 
     internal fun mapStageThrowable(
@@ -476,9 +479,9 @@ private class StageLeaf<T>(
             Suspensions.clearActiveLeafIfSelf(call, this)
             outcomeError =
                 if (byDeadline) {
-                    DeadlineExceededException("Call deadline exceeded")
+                    DeadlineExceededException(CALL_DEADLINE_EXCEEDED)
                 } else {
-                    InterruptedIOException("Call cancelled")
+                    InterruptedIOException(CALL_CANCELLED)
                 }
             driver.dispatch(this)
         }
@@ -498,7 +501,7 @@ private class StageLeaf<T>(
             Suspensions.clearActiveLeafIfSelf(call, this)
             // Fire this attempt's onAbort hooks BEFORE handing resumption to the driver (SD-27).
             call.fireAbortHooks(finalAbort = false)
-            outcomeError = NetworkException("Attempt deadline exceeded")
+            outcomeError = NetworkException(ATTEMPT_DEADLINE_EXCEEDED)
             driver.dispatch(this)
         }
     }
@@ -664,7 +667,7 @@ private class DelayLeaf(
             clearAndCancelTimer()
             Suspensions.clearActiveLeafIfSelf(call, this)
             call.fireAbortHooks(finalAbort = false)
-            outcomeError = NetworkException("Attempt deadline exceeded")
+            outcomeError = NetworkException(ATTEMPT_DEADLINE_EXCEEDED)
             driver.dispatch(this)
         }
     }
@@ -675,9 +678,9 @@ private class DelayLeaf(
             Suspensions.clearActiveLeafIfSelf(call, this)
             outcomeError =
                 if (byDeadline) {
-                    DeadlineExceededException("Call deadline exceeded")
+                    DeadlineExceededException(CALL_DEADLINE_EXCEEDED)
                 } else {
-                    InterruptedIOException("Call cancelled")
+                    InterruptedIOException(CALL_CANCELLED)
                 }
             driver.dispatch(this)
         }

@@ -571,10 +571,10 @@ public class Call internal constructor(
     internal fun checkFlagsAndDeadlines() {
         val failure: IOException? =
             when {
-                isCancelled -> InterruptedIOException("Call cancelled")
-                isCallDeadlineExceededNow() -> DeadlineExceededException("Call deadline exceeded")
-                Thread.currentThread().isInterrupted -> InterruptedIOException("Call interrupted")
-                isAttemptDeadlineExceededNow() -> NetworkException("Attempt deadline exceeded")
+                isCancelled -> InterruptedIOException(CALL_CANCELLED)
+                isCallDeadlineExceededNow() -> DeadlineExceededException(CALL_DEADLINE_EXCEEDED)
+                Thread.currentThread().isInterrupted -> InterruptedIOException(CALL_INTERRUPTED)
+                isAttemptDeadlineExceededNow() -> NetworkException(ATTEMPT_DEADLINE_EXCEEDED)
                 else -> null
             }
         if (failure != null) {
@@ -591,9 +591,9 @@ public class Call internal constructor(
     internal fun checkFlagsAndDeadlinesAsync() {
         val failure: IOException? =
             when {
-                isCancelled -> InterruptedIOException("Call cancelled")
-                isCallDeadlineExceededNow() -> DeadlineExceededException("Call deadline exceeded")
-                isAttemptDeadlineExceededNow() -> NetworkException("Attempt deadline exceeded")
+                isCancelled -> InterruptedIOException(CALL_CANCELLED)
+                isCallDeadlineExceededNow() -> DeadlineExceededException(CALL_DEADLINE_EXCEEDED)
+                isAttemptDeadlineExceededNow() -> NetworkException(ATTEMPT_DEADLINE_EXCEEDED)
                 else -> null
             }
         if (failure != null) {
@@ -604,9 +604,9 @@ public class Call internal constructor(
     /** Returns the exception matching this call's current abort flag. */
     internal fun abortException(cause: Throwable? = null): IOException =
         if (isCallDeadlineFlagSet() && !isCancelled) {
-            DeadlineExceededException("Call deadline exceeded", cause)
+            DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
         } else {
-            InterruptedIOException("Call cancelled").apply {
+            InterruptedIOException(CALL_CANCELLED).apply {
                 if (cause != null) {
                     initCause(cause)
                 }
@@ -627,9 +627,9 @@ public class Call internal constructor(
     ): IOException =
         if (boundWasCallDeadline || isCallDeadlineExceededNow()) {
             cancel(byDeadline = true)
-            DeadlineExceededException("Call deadline exceeded", cause)
+            DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
         } else {
-            NetworkException("Attempt deadline exceeded", cause)
+            NetworkException(ATTEMPT_DEADLINE_EXCEEDED, cause)
         }
 
     // ---- Internal flags, cancellation, and hook transitions -----------------------------------
@@ -779,7 +779,7 @@ public class Call internal constructor(
     @Throws(IOException::class)
     private fun <T> awaitUnbounded(future: Future<T>): T {
         if (Thread.currentThread().isInterrupted) {
-            throw InterruptedIOException("Call interrupted")
+            throw InterruptedIOException(CALL_INTERRUPTED)
         }
         return try {
             future.get()
@@ -1102,7 +1102,7 @@ private val unboundedWait: Duration = Duration.ofNanos(Long.MAX_VALUE)
 @Throws(IOException::class)
 private fun Call.sleepUnbounded(duration: Duration) {
     if (Thread.currentThread().isInterrupted) {
-        throw InterruptedIOException("Call interrupted")
+        throw InterruptedIOException(CALL_INTERRUPTED)
     }
     if (duration.isZero || duration.isNegative) {
         return
@@ -1166,7 +1166,7 @@ private fun Call.tryWaitOnce(
 private fun Call.awaitUntilUnbounded(wait: TimedWait) {
     while (true) {
         if (Thread.currentThread().isInterrupted) {
-            throw InterruptedIOException("Call interrupted")
+            throw InterruptedIOException(CALL_INTERRUPTED)
         }
         if (tryWaitOnce(wait, unboundedWait)) {
             return

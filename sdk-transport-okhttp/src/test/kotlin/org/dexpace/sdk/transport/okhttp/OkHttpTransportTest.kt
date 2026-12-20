@@ -466,6 +466,28 @@ class OkHttpTransportTest {
     }
 
     @Test
+    fun callTimeoutAloneIsNotReportedAsAnAttemptDeadline() {
+        // The header watchdog arms for whichever deadline comes first; with only a call timeout
+        // set, nothing in the failure may name an attempt deadline.
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("late")
+                .headersDelay(800, TimeUnit.MILLISECONDS)
+                .build(),
+        )
+        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
+        val ex =
+            assertFailsWith<DeadlineExceededException> {
+                Sender.of(transport).send(simpleGet("/slow-call-timeout"), options).close()
+            }
+        val messages = generateSequence<Throwable>(ex) { it.cause }.map { it.message.orEmpty() }.toList()
+        assertTrue(messages.none { "Attempt" in it }, "only a call timeout was set: $messages")
+        // Let MockWebServer's pending dispatch drain before @StartStop shuts it down.
+        Thread.sleep(900)
+    }
+
+    @Test
     fun subMillisPerCallTimeoutIsClampedNotDisabled() {
         // A positive sub-millisecond per-attempt timeout truncates to 0ms via Duration.toMillis(),
         // and okio's Timeout treats 0 as "no timeout". Without clamping this would silently DISABLE

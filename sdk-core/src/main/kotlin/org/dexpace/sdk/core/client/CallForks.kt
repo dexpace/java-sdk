@@ -294,7 +294,7 @@ internal fun Call.selfOrAncestorAbortException(cause: Throwable? = null): java.i
     while (cur != null) {
         val f = cur.flags
         if ((f and Call.FLAG_CANCELLED) != 0) {
-            return java.io.InterruptedIOException("Call cancelled").apply {
+            return java.io.InterruptedIOException(CALL_CANCELLED).apply {
                 if (cause != null) {
                     initCause(cause)
                 }
@@ -306,9 +306,9 @@ internal fun Call.selfOrAncestorAbortException(cause: Throwable? = null): java.i
         cur = cur.parent
     }
     return if (sawDeadline) {
-        org.dexpace.sdk.core.http.response.exception.DeadlineExceededException("Call deadline exceeded", cause)
+        org.dexpace.sdk.core.http.response.exception.DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
     } else {
-        java.io.InterruptedIOException("Call cancelled").apply {
+        java.io.InterruptedIOException(CALL_CANCELLED).apply {
             if (cause != null) {
                 initCause(cause)
             }

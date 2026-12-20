@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
+import org.dexpace.sdk.core.client.ATTEMPT_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
@@ -130,7 +131,7 @@ internal class RedirectStage(
                     call.cancel(byDeadline = false)
                     call.abortException()
                 }
-                call.isAttemptDeadlineExceededNow() -> NetworkException("Attempt deadline exceeded")
+                call.isAttemptDeadlineExceededNow() -> NetworkException(ATTEMPT_DEADLINE_EXCEEDED)
                 else -> null
             }
         if (failure != null) {

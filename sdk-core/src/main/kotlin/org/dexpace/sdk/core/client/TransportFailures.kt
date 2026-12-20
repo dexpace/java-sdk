@@ -44,7 +44,7 @@ public object TransportFailures {
     public fun checkBeforeSend(call: Call) {
         if (call === Call.NONE) {
             if (Thread.currentThread().isInterrupted) {
-                throw InterruptedIOException("Call interrupted")
+                throw InterruptedIOException(CALL_INTERRUPTED)
             }
             return
         }
@@ -85,20 +85,20 @@ public object TransportFailures {
         call: Call,
     ): IOException =
         when {
-            call.isCancelled -> asCancellationException(error, "Call cancelled")
+            call.isCancelled -> asCancellationException(error, CALL_CANCELLED)
             call.isCallDeadlineExceededNow() ->
                 if (error is DeadlineExceededException) {
                     error
                 } else {
-                    DeadlineExceededException("Call deadline exceeded", error)
+                    DeadlineExceededException(CALL_DEADLINE_EXCEEDED, error)
                 }
             Thread.currentThread().isInterrupted ->
-                asCancellationException(error, error.message ?: "Call interrupted")
+                asCancellationException(error, error.message ?: CALL_INTERRUPTED)
             isTimeoutFailure(error) || call.isAttemptDeadlineExceededNow() ->
                 if (error is NetworkException) {
                     error
                 } else {
-                    NetworkException(messageOf(error) ?: "Attempt deadline exceeded", error)
+                    NetworkException(messageOf(error) ?: ATTEMPT_DEADLINE_EXCEEDED, error)
                 }
             error is Retryable || hasNonRetryableCause(error) -> error
             else -> NetworkException(messageOf(error), error)
@@ -120,9 +120,9 @@ public object TransportFailures {
             is UncheckedIOException -> classifyUncheckedIo(cause, call)
             is CancellationException ->
                 if (call.isCancelled) {
-                    InterruptedIOException("Call cancelled").apply { initCause(cause) }
+                    InterruptedIOException(CALL_CANCELLED).apply { initCause(cause) }
                 } else if (call.isCallDeadlineExceededNow()) {
-                    DeadlineExceededException("Call deadline exceeded", cause)
+                    DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
                 } else {
                     error
                 }
@@ -139,7 +139,7 @@ public object TransportFailures {
         call: Call,
     ): InterruptedIOException {
         Thread.currentThread().interrupt()
-        val message = if (call.isCancelled) "Call cancelled" else (error.message ?: "Call interrupted")
+        val message = if (call.isCancelled) CALL_CANCELLED else (error.message ?: CALL_INTERRUPTED)
         return InterruptedIOException(message).apply { initCause(error) }
     }
 
@@ -165,10 +165,10 @@ public object TransportFailures {
         call: Call,
     ): IOException =
         when {
-            call.isCancelled -> InterruptedIOException("Call cancelled").apply { initCause(cause) }
-            call.isCallDeadlineExceededNow() -> DeadlineExceededException("Call deadline exceeded", cause)
+            call.isCancelled -> InterruptedIOException(CALL_CANCELLED).apply { initCause(cause) }
+            call.isCallDeadlineExceededNow() -> DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
             Thread.currentThread().isInterrupted ->
-                InterruptedIOException(cause.message ?: "Call interrupted").apply { initCause(cause) }
+                InterruptedIOException(cause.message ?: CALL_INTERRUPTED).apply { initCause(cause) }
             else -> NetworkException(cause.message, cause)
         }
 

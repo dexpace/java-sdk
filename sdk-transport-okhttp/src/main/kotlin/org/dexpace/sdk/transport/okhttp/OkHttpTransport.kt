@@ -151,7 +151,7 @@ public class OkHttpTransport private constructor(
     ): IOException {
         val effective =
             if (timedOut && error !is SocketTimeoutException) {
-                SocketTimeoutException("Attempt deadline exceeded").apply { initCause(error) }
+                SocketTimeoutException("Deadline exceeded before response headers arrived").apply { initCause(error) }
             } else {
                 error
             }

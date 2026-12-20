@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.BlockingRegions
+import org.dexpace.sdk.core.client.CALL_INTERRUPTED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.RegionTable
@@ -571,7 +572,7 @@ internal fun sendFastPath1(
     val response = asReturnedByJava(transport.execute(request, Call.NONE)) ?: throw IOException(NULL_TRANSPORT_RESPONSE)
     if (Thread.currentThread().isInterrupted) {
         closeQuietly(response)
-        throw InterruptedIOException("Call interrupted")
+        throw InterruptedIOException(CALL_INTERRUPTED)
     }
     return response
 }
