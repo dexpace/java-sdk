@@ -25,6 +25,8 @@ internal object UrlResolver {
     private const val PREFIX_CURRENT: String = "./"
     private const val PREFIX_SLASH_CURRENT: String = "/./"
     private const val PREFIX_SLASH_UP: String = "/../"
+    private const val SLASH_DOT: String = "/."
+    private const val SLASH_DOT_DOT: String = "/.."
     private const val DELIMITER_CAPACITY_SLACK: Int = 6
 
     internal sealed class LinkResolution {
@@ -53,10 +55,13 @@ internal object UrlResolver {
         reference: String,
     ): URL? =
         try {
-            if (hasScheme(reference)) {
-                URL(reference)
-            } else {
-                URL(resolveRelativeText(base, reference))
+            when {
+                hasScheme(reference) -> URL(reference)
+                // RFC 3986 §4.2: a relative-path reference's first segment holds no colon, so a
+                // colon there without a valid scheme before it makes the reference invalid, as
+                // `java.net.URI` judges it (REDIR-18, PAGE-19).
+                hasColonInFirstSegment(reference) -> null
+                else -> URL(resolveRelativeText(base, reference))
             }
         } catch (_: MalformedURLException) {
             null
@@ -175,39 +180,47 @@ internal object UrlResolver {
     }
 
     /**
-     * Removes `.` and `..` path segments per RFC 3986 §5.2.4.
+     * Removes `.` and `..` path segments per RFC 3986 §5.2.4, walking [path] by index so each step
+     * costs only the segment it consumes: a server sends the path, in a `Location` or `Link`, and
+     * copying the remainder at each step made a 256 KiB one take tens of seconds.
      */
     internal fun removeDotSegments(path: String): String {
         if (path.indexOf('.') < 0) {
             return path
         }
-        var input = path
-        val output = StringBuilder(path.length)
-        while (input.isNotEmpty()) {
+        val end = path.length
+        val output = StringBuilder(end)
+        var i = 0
+        while (i < end) {
+            val rest = end - i
             when {
-                input.startsWith(PREFIX_UP) -> input = input.substring(PREFIX_UP.length)
-                input.startsWith(PREFIX_CURRENT) -> input = input.substring(PREFIX_CURRENT.length)
-                input.startsWith(PREFIX_SLASH_CURRENT) -> input = "/" + input.substring(PREFIX_SLASH_CURRENT.length)
-                input == "/." -> input = "/"
-                input.startsWith(PREFIX_SLASH_UP) -> {
-                    input = "/" + input.substring(PREFIX_SLASH_UP.length)
+                // A: drop a leading "../" or "./".
+                path.startsWith(PREFIX_UP, i) -> i += PREFIX_UP.length
+                path.startsWith(PREFIX_CURRENT, i) -> i += PREFIX_CURRENT.length
+                // B: "/./" and a final "/." become "/".
+                path.startsWith(PREFIX_SLASH_CURRENT, i) -> i += PREFIX_SLASH_CURRENT.length - 1
+                rest == SLASH_DOT.length && path.startsWith(SLASH_DOT, i) -> {
+                    output.append('/')
+                    i = end
+                }
+                // C: "/../" and a final "/.." become "/" and drop the last output segment.
+                path.startsWith(PREFIX_SLASH_UP, i) -> {
+                    i += PREFIX_SLASH_UP.length - 1
                     popLastSegment(output)
                 }
-                input == "/.." -> {
-                    input = "/"
+                rest == SLASH_DOT_DOT.length && path.startsWith(SLASH_DOT_DOT, i) -> {
                     popLastSegment(output)
+                    output.append('/')
+                    i = end
                 }
-                input == "." || input == ".." -> input = ""
+                // D: a remaining "." or "..".
+                (rest == 1 && path[i] == '.') || (rest == 2 && path.startsWith("..", i)) -> i = end
+                // E: move the first segment, with its leading "/", to the output.
                 else -> {
-                    val searchFrom = if (input[0] == '/') 1 else 0
-                    val nextSlash = input.indexOf('/', searchFrom)
-                    if (nextSlash < 0) {
-                        output.append(input)
-                        input = ""
-                    } else {
-                        output.append(input, 0, nextSlash)
-                        input = input.substring(nextSlash)
-                    }
+                    val nextSlash = path.indexOf('/', if (path[i] == '/') i + 1 else i)
+                    val segmentEnd = if (nextSlash < 0) end else nextSlash
+                    output.append(path, i, segmentEnd)
+                    i = segmentEnd
                 }
             }
         }
@@ -265,6 +278,16 @@ internal object UrlResolver {
             }
         }
         return true
+    }
+
+    private fun hasColonInFirstSegment(ref: String): Boolean {
+        for (c in ref) {
+            when (c) {
+                ':' -> return true
+                '/', '?', '#' -> return false
+            }
+        }
+        return false
     }
 
     private fun isSchemeChar(c: Char): Boolean = isAsciiAlpha(c) || c in '0'..'9' || c in "+-."
