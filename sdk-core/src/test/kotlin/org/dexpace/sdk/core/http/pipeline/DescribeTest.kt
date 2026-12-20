@@ -301,4 +301,17 @@ class DescribeTest {
                 builder.onRequest(Position.CALL) { req, _ -> req }
             }
         }
+
+    @Test
+    fun `a lambda transport is named by the class that wrote it, with no per-run suffix`() {
+        // A SAM-converted lambda compiles to a hidden class whose name ends in an address that
+        // differs on each run; describe() must not print it (PIPE-50).
+        val transport = HttpTransport { _, _ -> error("not called") }
+        assertTrue(transport.javaClass.name.contains("\$\$Lambda"), transport.javaClass.name)
+
+        val described = HttpPipeline.builder(transport).build().describe()
+
+        val line = described.lines().first { it.trimStart().startsWith("transport:") }
+        assertEquals("  transport: DescribeTest lambda (blocking)", line)
+    }
 }

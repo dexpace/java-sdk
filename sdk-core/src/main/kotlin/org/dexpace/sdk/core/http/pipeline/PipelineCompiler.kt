@@ -590,7 +590,7 @@ internal object PipelineCompiler {
         unmatched: List<String>,
     ): String {
         val sb = StringBuilder()
-        val transportName = snapshot.transport.javaClass.simpleName.ifEmpty { snapshot.transport.javaClass.name }
+        val transportName = describeTransportClass(snapshot.transport.javaClass)
         val transportMode = if (isTransportNonBlocking(snapshot.transport)) "non-blocking" else "blocking"
         sb.append("HttpPipeline\n")
         sb.append("  transport: ").append(transportName).append(" (").append(transportMode).append(")\n")
@@ -728,3 +728,16 @@ internal object PipelineCompiler {
             false
         }
 }
+
+/**
+ * Names a transport's class for `describe()`. A lambda's class name carries a per-run suffix (a
+ * hidden class's address, `$$Lambda/0x…`, or a JDK 8 sequence and hash), so it is cut back to the
+ * class that wrote the lambda, keeping the description deterministic (PIPE-50).
+ */
+internal fun describeTransportClass(transportClass: Class<*>): String {
+    val name = transportClass.simpleName.ifEmpty { transportClass.name }
+    val lambda = name.indexOf(LAMBDA_CLASS_MARKER)
+    return if (lambda >= 0) name.substring(0, lambda) + " lambda" else name
+}
+
+private const val LAMBDA_CLASS_MARKER: String = "$$" + "Lambda"
