@@ -48,14 +48,15 @@ class SseStreamTest {
     private fun failingSourceAfter(text: String): BufferedSource {
         val backing = Io.provider.buffer().also { it.write(text.toByteArray(Charsets.UTF_8)) }
         return object : BufferedSource by backing {
-            override fun exhausted(): Boolean = false
-
-            override fun readByte(): Byte {
-                if (backing.size == 0L) throw IOException("simulated connection drop")
-                return backing.readByte()
+            override fun read(
+                sink: org.dexpace.sdk.core.io.Buffer,
+                byteCount: Long,
+            ): Long {
+                if (backing.size == 0L) {
+                    throw IOException("simulated connection drop")
+                }
+                return backing.read(sink, byteCount)
             }
-
-            override fun peek(): BufferedSource = backing.peek()
         }
     }
 
@@ -223,52 +224,110 @@ class SseStreamTest {
     }
 
     @Test
-    fun `close during a blocked read cancels the iteration via an IOException`() {
+    fun `close during a blocked read fires response abort handle and leaves close to reader`() {
         val readStarted = CountDownLatch(1)
-        val releaseLatch = CountDownLatch(1)
-        val released = AtomicBoolean(false)
+        val aborted = CountDownLatch(1)
+        val inRead = AtomicBoolean(false)
+        val closedDuringRead = AtomicBoolean(false)
+        val closeCount = AtomicInteger(0)
+        val body =
+            object : ResponseBody() {
+                override fun mediaType() = null
+
+                override fun contentLength(): Long = -1L
+
+                override fun source(): BufferedSource =
+                    object : BufferedSource by Io.provider.buffer() {
+                        override fun read(
+                            sink: org.dexpace.sdk.core.io.Buffer,
+                            byteCount: Long,
+                        ): Long {
+                            inRead.set(true)
+                            readStarted.countDown()
+                            try {
+                                assertTrue(aborted.await(2, TimeUnit.SECONDS))
+                                throw IOException("aborted during read")
+                            } finally {
+                                inRead.set(false)
+                            }
+                        }
+                    }
+
+                override fun close() {
+                    if (inRead.get()) {
+                        closedDuringRead.set(true)
+                    }
+                    closeCount.incrementAndGet()
+                }
+            }
+        val response =
+            Response.builder()
+                .request(Request.builder().method(Method.GET).url("https://example.test/stream").build())
+                .protocol(Protocol.HTTP_1_1)
+                .status(Status.OK)
+                .body(body)
+                .build()
+        response.abortHandle = Runnable { aborted.countDown() }
+        val stream = response.sseStream()
+        val iter = stream.iterator()
+        val failure = AtomicReference<Throwable?>()
+        val readerThread = Thread { runCatching { iter.hasNext() }.onFailure { failure.set(it) } }
+        readerThread.start()
+
+        assertTrue(readStarted.await(2, TimeUnit.SECONDS))
+        stream.close()
+        readerThread.join(TimeUnit.SECONDS.toMillis(2))
+
+        assertFalse(closedDuringRead.get(), "closing thread must not close body while reader is in read()")
+        assertTrue(failure.get() is IOException, "expected IOException, got ${failure.get()}")
+        assertEquals(1, closeCount.get())
+    }
+
+    @Test
+    fun `close on a resource with no abort handle waits for read return before releasing`() {
+        val readStarted = CountDownLatch(1)
+        val unblockRead = CountDownLatch(1)
+        val closeCount = AtomicInteger(0)
+        val inRead = AtomicBoolean(false)
+        val closedDuringRead = AtomicBoolean(false)
         val resource =
             Closeable {
-                released.set(true)
-                releaseLatch.countDown()
+                if (inRead.get()) {
+                    closedDuringRead.set(true)
+                }
+                closeCount.incrementAndGet()
             }
-        // A source that blocks inside readByte() until the resource is closed, then fails the way a
-        // real transport does when its socket is closed out from under an in-flight read.
         val blockingSource =
             object : BufferedSource by Io.provider.buffer() {
-                override fun exhausted(): Boolean = false
-
-                // Empty peek => the reader's BOM probe finds no BOM and does not block here.
-                override fun peek(): BufferedSource = Io.provider.buffer()
-
-                override fun readByte(): Byte {
+                override fun read(
+                    sink: org.dexpace.sdk.core.io.Buffer,
+                    byteCount: Long,
+                ): Long {
+                    inRead.set(true)
                     readStarted.countDown()
-                    releaseLatch.await(2, TimeUnit.SECONDS)
-                    throw IOException("source closed during read")
+                    try {
+                        unblockRead.await(2, TimeUnit.SECONDS)
+                        throw IOException("source ended")
+                    } finally {
+                        inRead.set(false)
+                    }
                 }
             }
         val stream = SseStream.from(blockingSource, resource)
         val iter = stream.iterator()
         val failure = AtomicReference<Throwable?>()
-        val readerThread =
-            Thread {
-                try {
-                    iter.hasNext()
-                } catch (t: Throwable) {
-                    failure.set(t)
-                }
-            }
+        val readerThread = Thread { runCatching { iter.hasNext() }.onFailure { failure.set(it) } }
         readerThread.start()
 
-        // Wait until the iterating thread is parked inside the blocking read, then cancel.
         assertTrue(readStarted.await(2, TimeUnit.SECONDS))
         stream.close()
+        assertEquals(0, closeCount.get(), "close must leave resource to reader while read is in flight")
+        unblockRead.countDown()
         readerThread.join(TimeUnit.SECONDS.toMillis(2))
 
-        // Cancelling an in-flight read surfaces as an IOException to the iterating thread (not a
-        // clean end), and the resource is released exactly once.
+        assertFalse(closedDuringRead.get())
         assertTrue(failure.get() is IOException, "expected IOException, got ${failure.get()}")
-        assertTrue(released.get())
+        assertEquals(1, closeCount.get())
     }
 
     @Test
