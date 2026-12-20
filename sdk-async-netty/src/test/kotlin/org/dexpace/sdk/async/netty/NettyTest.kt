@@ -303,6 +303,11 @@ class NettyTest {
         completeTask.get(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         cancelTask.get(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         assertTrue(nettyFuture.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        // The cancel's listener runs on the event loop and cancels the source, and a cancel can run the
+        // source's pending completion action itself, closing the orphan there after complete() has
+        // returned. The listener was queued before the cancel returned, so a task queued now runs
+        // after it, and the close it may run has happened by then.
+        assertTrue(promiseExecutor.submit {}.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
 
         var deliveredClosedPrematurely = false
         if (nettyFuture.isSuccess) {
