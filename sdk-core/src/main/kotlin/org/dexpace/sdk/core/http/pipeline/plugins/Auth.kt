@@ -119,13 +119,10 @@ public class Auth private constructor(
          * Registers [value] under its [Authenticator.scheme]. Registering another authenticator
          * with the same scheme replaces the previous entry in place, preserving registration order.
          * A registered authenticator runs only for calls whose security requirement names its scheme
-         * (see [defaultSecurity]).
-         *
-         * @throws IllegalArgumentException if [value]'s scheme is blank.
+         * (see [defaultSecurity]). An authenticator with a blank scheme fails [build].
          */
         public fun authenticator(value: Authenticator): Builder =
             apply {
-                require(value.scheme.isNotBlank()) { "Authenticator scheme must not be blank" }
                 authenticators[value.scheme] = value
             }
 
@@ -138,9 +135,14 @@ public class Auth private constructor(
                 defaultSecurity = value
             }
 
-        /** Builds an immutable [Auth] plugin instance. */
-        override fun build(): Auth =
-            if (authenticators.isEmpty()) {
+        /**
+         * Builds an immutable [Auth] plugin instance.
+         *
+         * @throws IllegalArgumentException if a registered authenticator's scheme is blank.
+         */
+        override fun build(): Auth {
+            require(authenticators.keys.none { it.isBlank() }) { "Authenticator scheme must not be blank" }
+            return if (authenticators.isEmpty()) {
                 Auth(emptyList(), emptyMap(), defaultSecurity)
             } else {
                 Auth(
@@ -149,6 +151,7 @@ public class Auth private constructor(
                     defaultSecurity = defaultSecurity,
                 )
             }
+        }
     }
 
     /** Constants and factory for [Auth]. */

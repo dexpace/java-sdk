@@ -399,6 +399,23 @@ class AuthTest {
         }
 
     @Test
+    fun `an authenticator with a blank scheme registers and fails build`() {
+        val blank =
+            object : Authenticator {
+                override val scheme: String = " "
+
+                override fun authenticate(
+                    request: Request,
+                    call: Call,
+                    scopes: List<String>,
+                ): Request = request
+            }
+        val builder = Auth.builder().authenticator(blank)
+        val failure = assertFailsWith<IllegalArgumentException> { builder.build() }
+        assertEquals("Authenticator scheme must not be blank", failure.message)
+    }
+
+    @Test
     fun `replacing an authenticator with same scheme preserves registration order and newBuilder copies cleanly`() {
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val order = mutableListOf<String>()
@@ -566,19 +583,6 @@ class AuthTest {
         assertFailsWith<IllegalArgumentException> { HttpBasicAuthenticator("s", "u", "") }
         // RFC 7617 section 2: a user-id holding a colon is invalid (AUTH-14).
         assertFailsWith<IllegalArgumentException> { HttpBasicAuthenticator("s", "al:ice", "pw") }
-        assertFailsWith<IllegalArgumentException> {
-            Auth.builder().authenticator(
-                object : Authenticator {
-                    override val scheme: String = "  "
-
-                    override fun authenticate(
-                        request: Request,
-                        call: Call,
-                        scopes: List<String>,
-                    ): Request = request
-                },
-            )
-        }
     }
 
     @Test
