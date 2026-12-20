@@ -194,9 +194,11 @@ documentation.
 
 **Package**: `org.dexpace.sdk.core.auth`
 
-`Authenticator`s apply credentials to outgoing requests and answer `401` origin challenges;
-`ChallengeHandler`s parse and answer RFC 7235 `401`/`407` challenges (including proxy `407`
-authentication via `ProxyOptions`):
+`Authenticator`s apply credentials to outgoing requests and answer `401` origin challenges inside
+the `Auth` plugin. `AuthChallengeParser` parses RFC 7235 `401`/`407` challenges and standalone
+`ChallengeHandler`s answer parsed challenges (not wired into `Auth`, #464; `ProxyOptions.challengeHandler`
+is currently ignored by shipped transports, which handle Basic proxy `407` via
+`ProxyOptions.username`/`password`):
 
 | Type | Role |
 |---|---|
@@ -641,22 +643,22 @@ keys on `Configuration`:
 | Package | Key Types |
 |---|---|
 | `(root)` | `Builder`, `InternalDexpaceApi` |
-| `auth` | `Authenticator`, `ApiKeyAuthenticator`, `HttpBasicAuthenticator`, `HttpBearerAuthenticator`, `TokenCredential`, `TokenRequest`, `BearerToken`, `BearerTokenCache`, `SecurityRequirement`, `ChallengeHandler`, `AuthorizationHeader`, `BasicChallengeHandler`, `DigestChallengeHandler`, `CompositeChallengeHandler`, `DigestAlgorithm`, `AuthChallengeParser`, `AuthenticateChallenge` |
-| `client` | `Call`, `HttpTransport`, `Sender`, `ProxyOptions`, `SdkTask`, `TimedWait`, `TransportFailures`, `BlockingRegions` (internal), `CallForks` (internal) |
+| `auth` | `Authenticator`, `ApiKeyAuthenticator`, `HttpBasicAuthenticator`, `HttpBearerAuthenticator`, `TokenCredential`, `TokenRequest`, `BearerToken`, `BearerTokenCache` (internal), `SecurityRequirement`, `ChallengeHandler`, `AuthorizationHeader`, `BasicChallengeHandler`, `DigestChallengeHandler`, `CompositeChallengeHandler` (internal), `DigestAlgorithm`, `AuthChallengeParser`, `AuthenticateChallenge` |
+| `client` | `Call`, `HttpTransport`, `Sender`, `ProxyOptions`, `SdkTask` (internal), `TimedWait`, `TransportFailures`, `BlockingRegions` (internal), `CallForks` (internal) |
 | `config` | `Configuration`, `Clock` |
-| `http.common` | `Headers`, `HttpHeaderName`, `HeaderValidation`, `MediaType`, `CommonMediaTypes`, `Protocol`, `ETag`, `HttpRange`, `PercentEncoding`, `QueryParams`, `RequestConditions`, `UrlAuthority` |
-| `http.pipeline` | `HttpPipeline`, `HttpPlugin`, `Position`, `Order`, `RequestHook`, `ResponseHook`, `FailureHook`, `Interceptor`, `Chain`, `OrderResolver`, `PipelineCompiler`, `CallPlan`, `Engine`, `SyncDriver`, `AsyncDriver`, `Suspensions`, `Origin`, `SecretCheck`, `SidePipeline`, `SlotStage`, `EventLoopCheck`, `CallEventLifecycle`, `FetchBoundSender`, `SemVer` |
-| `http.pipeline.events` | `CoreEvents`, `CoreEventPayloads`, `EventDefinition`, `EventSink`, `EventRedactor` |
+| `http.common` | `Headers`, `HttpHeaderName`, `HeaderValidation` (internal), `MediaType`, `CommonMediaTypes`, `Protocol`, `ETag`, `HttpRange`, `PercentEncoding` (internal), `QueryParams`, `RequestConditions`, `UrlAuthority` (internal) |
+| `http.pipeline` | `HttpPipeline`, `HttpPlugin`, `Position`, `Order`, `RequestHook`, `ResponseHook`, `FailureHook`, `Interceptor`, `Chain`, `OrderResolver` (internal), `PipelineCompiler` (internal), `CallPlan` (internal), `Engine` (internal), `SyncDriver` (internal), `AsyncDriver` (internal), `Suspensions` (internal), `Origin` (internal), `SecretCheck` (internal), `SidePipeline` (internal), `SlotStage` (internal), `EventLoopCheck` (internal), `CallEventLifecycle` (internal), `FetchBoundSender` (internal), `SemVer` (internal) |
+| `http.pipeline.events` | `CoreEvents`, `CoreEventPayloads`, `EventDefinition`, `EventSink`, `EventRedactor` (internal) |
 | `http.pipeline.plugins` | `Redirect`, `Retry`, `ServerOverrideRetryPredicate`, `Auth`, `Logging`, `HttpLogLevel`, `Monitor`, `EventHandler`, `Subscription`, `ThrowOnHttpError`, `Idempotency`, `IdempotencyKeyGenerator`, `UserAgent`, `SetDate`, `ObservedResponseBody` (internal), `RequestBodyPreview` (internal), `BodyPreviewFormat` (internal), `RetryAfter` (internal), `RetryBackoff` (internal) |
 | `http.request` | `Request`, `RequestOptions`, `AttributeKey`, `RequestBody`, `FileRequestBody`, `MultipartBody`, `LoggableRequestBody` (internal), `Method` |
 | `http.response` | `Response`, `ResponseBody`, `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `Status`, `ResponseExtensions` |
 | `http.response.exception` | `HttpException`, `HttpExceptionFactory`, `HttpExceptions`, `DeadlineExceededException`, `NetworkException`, `Retryable` |
-| `http.sse` | `ServerSentEvent`, `ServerSentEventParser`, `ServerSentEventReader`, `ServerSentEventListener`, `SseEventMapper`, `SseStream`, `TypedSseStream`, `ServerSentEventExtensions` |
+| `http.sse` | `ServerSentEvent`, `ServerSentEventParser` (internal), `ServerSentEventReader`, `ServerSentEventListener`, `SseEventMapper`, `SseStream`, `TypedSseStream`, `ServerSentEventExtensions` |
 | `instrumentation` | `Tracer`, `NoopTracer`, `Span`, `NoopSpan`, `TracingScope`, `ContextPropagator`, `Restorer`, `ContextScope`, `CapturedContext`, `MdcPropagator` (internal), `ClientLogger`, `LoggingEvent`, `LogLevel`, `UrlRedactor`, `HeaderValueRedactor` (internal), `DroppedHeaderLogging`, `MdcSnapshot` (internal), `SpanLoggingExtensions`, `LeakDetector` (internal) |
 | `internal` | `BuilderChecks`, `Closeables`, `DateTimeRfc1123`, `Futures`, `OutboundHeaderPolicy`, `ResponseAssembly`, `RetryUtils`, `SdkInfo`, `UrlParts`, `UrlResolver`, `Uuids`, `ValueEquality` |
 | `io` | `Source`, `Sink`, `BufferedSource`, `BufferedSink`, `Buffer`, `IoProvider`, `Io`, `Sources` (internal), `TeeSink` (internal) |
-| `operation` | `OperationParams`, `OperationRequestAssembler` |
-| `pagination` | `Page`, `PageInfo`, `CloseablePages`, `Paginator`, `AsyncPaginator`, `PaginationStrategy`, `CursorPaginationStrategy`, `CursorResult`, `PageNumberPaginationStrategy`, `LinkHeaderPaginationStrategy`, `ItemsExtractor`, `PagingOptions`, `RequestRebuilder`, `PagedIterable`, `PageWalker` (internal), `PaginationInternal` (internal) |
+| `operation` | `OperationParams`, `OperationRequestAssembler` (internal) |
+| `pagination` | `Page`, `PageInfo`, `CloseablePages`, `Paginator`, `AsyncPaginator`, `PaginationStrategy`, `CursorPaginationStrategy`, `CursorResult`, `PageNumberPaginationStrategy`, `LinkHeaderPaginationStrategy`, `ItemsExtractor`, `PagingOptions`, `RequestRebuilder` (internal), `PagedIterable`, `PageWalker` (internal), `PaginationInternal` (internal) |
 | `serde` | `Serde`, `Serializer`, `Deserializer`, `SerdeException`, `TypeRef`, `Tristate`, `OpenEnum`, `JsonField`, `RawJson` |
 
 ### Adapter and Supporting Modules

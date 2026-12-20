@@ -78,8 +78,8 @@ during initial adoption" and saying to "Tighten incrementally".
   matching the guide's `all` mode) across every module, emitting JVM 8 interface default methods
   without `DefaultImpls` compatibility bridges.
 - **Why.** No release or tag of `java-sdk` has been published, so no downstream bytecode compiled
-  against `DefaultImpls` shims exists, and compatibility mode keeps the synthetic shims #469 and
-  #546 remove.
+  against `DefaultImpls` shims exists, and compatibility mode kept the synthetic shims #469 and
+  #546 removed.
 - **Probe.** `grep -n 'JvmDefaultMode.NO_COMPATIBILITY' build.gradle.kts` names the root compiler
   option, and `grep -c 'DefaultImpls' */api/*.api` prints 0 for every module.
 

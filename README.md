@@ -257,6 +257,7 @@ import org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError
 import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
+import org.dexpace.sdk.core.http.request.RequestOptions
 
 val monitor = Monitor.create()
 val auth = Auth.builder()
