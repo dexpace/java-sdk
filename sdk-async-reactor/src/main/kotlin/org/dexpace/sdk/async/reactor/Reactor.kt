@@ -17,6 +17,7 @@ import org.dexpace.sdk.core.http.sse.ServerSentEvent
 import org.dexpace.sdk.core.http.sse.ServerSentEventReader
 import org.dexpace.sdk.core.http.sse.SseStream
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.requireSseSuccess
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Scheduler
@@ -65,7 +66,8 @@ public fun Sender.sendMono(
  *
  * Downstream demand governs reading via [Flux.generate] with no eager read-ahead, and the
  * underlying [Response] is closed on normal completion, error, or cancellation (cancellation also
- * aborts any in-flight call or blocked read).
+ * aborts any in-flight call or blocked read). A non-2xx response fails the [Flux], a 4xx or 5xx
+ * with its `HttpException`, rather than read its body as events.
  *
  * As with [sendMono], thread-bound context on the subscribing thread is captured by the pipeline's
  * built-in propagators; Reactor `Context` to thread-local mapping is out of scope (`#567`).
@@ -79,7 +81,10 @@ public fun Sender.serverSentEvents(
     val callExecutor = executor() ?: schedulerExecutor(scheduler)
     return Flux.usingWhen(
         sendMono(request, options, callExecutor)
-            .map { response -> openStreamResource(response) }
+            .map { response ->
+                requireSseSuccess(response)
+                openStreamResource(response)
+            }
             .doOnDiscard(SseResource::class.java) { resource -> closeQuietly(resource) },
         { resource -> resource.toFlux(scheduler) },
         { resource -> closeResourceMono(resource) },

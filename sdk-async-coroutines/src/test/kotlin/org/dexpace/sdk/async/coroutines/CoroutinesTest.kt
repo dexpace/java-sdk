@@ -29,6 +29,7 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.http.response.exception.HttpException
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
@@ -429,6 +430,32 @@ class CoroutinesTest {
             val sender = Sender { request, _ -> mockResponse(request, 204) }
             val events = sender.serverSentEvents(getRequest()).toList()
             assertTrue(events.isEmpty())
+        }
+
+    @Test
+    fun `serverSentEvents fails on an error status instead of reading its body as events`() =
+        runBlocking {
+            val body = CloseCountingResponseBody.ofText("data: not-an-event\n\n")
+            val sender =
+                Sender { request, _ ->
+                    Response.builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.UNAUTHORIZED)
+                        .body(body)
+                        .build()
+                }
+            val failure = assertFailsWith<HttpException> { sender.serverSentEvents(getRequest()).toList() }
+            assertEquals(401, failure.status.code)
+            assertTrue(body.closeCount >= 1, "the error response is closed")
+        }
+
+    @Test
+    fun `serverSentEvents fails on a non-2xx status that is not an error`() =
+        runBlocking {
+            val sender = Sender { request, _ -> mockResponse(request, 304) }
+            val failure = assertFailsWith<IOException> { sender.serverSentEvents(getRequest()).toList() }
+            assertTrue(failure.message.orEmpty().contains("304"), failure.message)
         }
 
     @Test

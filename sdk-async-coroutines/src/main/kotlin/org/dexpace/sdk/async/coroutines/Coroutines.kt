@@ -26,6 +26,7 @@ import org.dexpace.sdk.core.http.sse.ServerSentEvent
 import org.dexpace.sdk.core.http.sse.SseStream
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.requireSseSuccess
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -62,7 +63,9 @@ public suspend fun Sender.sendAwait(
  * Each collection issues a fresh call through [sendAwait], reads events one at a time on the
  * sender's [Executor] (defaulting to `Dispatchers.IO.asExecutor()`, never the collector's thread),
  * honors downstream backpressure without eager read-ahead, and closes the underlying [Response] on
- * normal completion, failure, or cancellation (aborting any in-flight call or blocked read).
+ * normal completion, failure, or cancellation (aborting any in-flight call or blocked read). A
+ * non-2xx response fails the flow, a 4xx or 5xx with its `HttpException`, rather than read its
+ * body as events.
  */
 public fun Sender.serverSentEvents(
     request: Request,
@@ -71,6 +74,7 @@ public fun Sender.serverSentEvents(
     flow {
         val callExecutor = executor() ?: Dispatchers.IO.asExecutor()
         val response = sendAwait(request, options, callExecutor)
+        requireSseSuccess(response)
         val stream = openSseStream(response) ?: return@flow
         stream.use { sse ->
             val iterator = sse.iterator()

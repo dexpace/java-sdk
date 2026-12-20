@@ -18,6 +18,7 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.http.response.exception.HttpException
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
 import org.dexpace.sdk.core.http.sse.ServerSentEventReader
 import org.dexpace.sdk.core.io.Buffer
@@ -398,6 +399,23 @@ class ReactorTest {
             .verifyComplete()
         assertEquals(2, requests.get())
         assertEquals(listOf(1, 1), bodies.map { it.closeCount })
+    }
+
+    @Test
+    fun `serverSentEvents fails on an error status instead of reading its body as events`() {
+        val body = CloseCountingResponseBody.ofText("data: not-an-event\n\n")
+        val sender =
+            Sender { request, _ ->
+                Response.builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .status(Status.UNAUTHORIZED)
+                    .body(body)
+                    .build()
+            }
+        val failure = assertFailsWith<HttpException> { sender.serverSentEvents(getRequest()).collectList().block() }
+        assertEquals(401, failure.status.code)
+        assertTrue(body.closeCount >= 1, "the error response is closed")
     }
 
     @Test
