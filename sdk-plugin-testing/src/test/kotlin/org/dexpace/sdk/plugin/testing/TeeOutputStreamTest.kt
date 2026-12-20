@@ -137,7 +137,7 @@ class TeeOutputStreamTest {
     }
 
     @Test
-    fun `a platform thread writes in place, so its bytes and lines are there when the write returns`() {
+    fun `a platform thread copies in place, so its bytes are there when the write returns`() {
         // The default for a platform thread: its output reaches the runner's stream before the
         // print returns, so the runner reports it with the test that printed it.
         val copied = ByteArrayOutputStream()
@@ -146,10 +146,54 @@ class TeeOutputStreamTest {
         try {
             tee.write("a\nb".toByteArray(StandardCharsets.UTF_8))
             assertEquals("a\nb", String(copied.toByteArray(), StandardCharsets.UTF_8))
-            assertEquals(listOf("a"), lines)
             tee.drain()
             assertEquals(listOf("a", "b"), lines)
+            assertEquals("a\nb", String(copied.toByteArray(), StandardCharsets.UTF_8), "copied once")
         } finally {
+            tee.stop()
+        }
+    }
+
+    @Test
+    fun `lines are recorded in the order written, whichever thread copies them`() {
+        // A line a platform thread prints in place must not land inside a trace a virtual thread
+        // queued before it, where it would end the trace and drop its later frames.
+        val writer = Thread.currentThread()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val downstream =
+            object : OutputStream() {
+                override fun write(b: Int) {
+                    write(byteArrayOf(b.toByte()), 0, 1)
+                }
+
+                override fun write(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ) {
+                    if (Thread.currentThread() !== writer) {
+                        entered.countDown()
+                        release.await()
+                    }
+                }
+            }
+        val lines = CopyOnWriteArrayList<String>()
+        var queued = true
+        val tee = TeeOutputStream(downstream, { lines.add(it) }, queuesWrite = { queued })
+        try {
+            tee.write("header\n".toByteArray(StandardCharsets.UTF_8))
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "the capture's thread must reach the original stream")
+            tee.write("frameA\n".toByteArray(StandardCharsets.UTF_8))
+            queued = false
+            tee.write("xyz\n".toByteArray(StandardCharsets.UTF_8))
+            queued = true
+            tee.write("frameB\n".toByteArray(StandardCharsets.UTF_8))
+            release.countDown()
+            tee.drain()
+            assertEquals(listOf("header", "frameA", "xyz", "frameB"), lines)
+        } finally {
+            release.countDown()
             tee.stop()
         }
     }
