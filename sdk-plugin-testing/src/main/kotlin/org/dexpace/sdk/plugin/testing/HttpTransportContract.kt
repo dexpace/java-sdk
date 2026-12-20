@@ -63,6 +63,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
 
@@ -756,37 +757,28 @@ public abstract class HttpTransportContract {
     }
 
     private fun verifyDeadlineAbortedCallClassification() {
+        val enteredExecuteAsync = CountDownLatch(1)
         val abortedByDeadline = CountDownLatch(1)
         val classifiedAfterAbort = AtomicReference<IOException?>()
+        val nowNanos = AtomicLong(0L)
+        val clock =
+            object : Clock {
+                override fun now(): Instant = Instant.EPOCH.plusNanos(nowNanos.get())
+
+                override fun monotonic(): Long = nowNanos.get()
+
+                override fun sleep(duration: Duration) {
+                    nowNanos.addAndGet(duration.toNanos())
+                }
+            }
         val sched = Executors.newSingleThreadScheduledExecutor()
         try {
-            val stub =
-                object : HttpTransport {
-                    override fun execute(
-                        request: Request,
-                        call: Call,
-                    ): Response = throw UnsupportedOperationException()
-
-                    override fun executeAsync(
-                        request: Request,
-                        call: Call,
-                    ): CompletionStage<Response> {
-                        val pending = CompletableFuture<Response>()
-                        call.onAbort {
-                            classifiedAfterAbort.set(
-                                TransportFailures.classify(IOException("aborted by deadline"), call),
-                            )
-                            abortedByDeadline.countDown()
-                            pending.completeExceptionally(IOException("aborted"))
-                        }
-                        return pending
-                    }
-                }
-            // Pre-warm the single scheduler thread so thread creation cannot consume the timeout.
-            sched.submit {}.get(5, TimeUnit.SECONDS)
-            val pipeline = HttpPipeline.builder(stub).executor(sched).scheduler(sched).build()
-            val opts = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
+            val stub = deadlineAbortCapturingStub(enteredExecuteAsync, abortedByDeadline, classifiedAfterAbort)
+            val pipeline = HttpPipeline.builder(stub).clock(clock).executor(sched).scheduler(sched).build()
+            val opts = RequestOptions.builder().timeout(Duration.ofMillis(50)).build()
             val future = pipeline.sendAsync(getRequest("/deadline-abort-classify"), opts)
+            assertTrue(enteredExecuteAsync.await(5, TimeUnit.SECONDS), "stub.executeAsync must run")
+            nowNanos.set(Duration.ofSeconds(1).toNanos())
             val futureFailure =
                 catchFailure {
                     try {
@@ -810,6 +802,34 @@ public abstract class HttpTransportContract {
             sched.shutdownNow()
         }
     }
+
+    private fun deadlineAbortCapturingStub(
+        enteredExecuteAsync: CountDownLatch,
+        abortedByDeadline: CountDownLatch,
+        classifiedAfterAbort: AtomicReference<IOException?>,
+    ): HttpTransport =
+        object : HttpTransport {
+            override fun execute(
+                request: Request,
+                call: Call,
+            ): Response = throw UnsupportedOperationException()
+
+            override fun executeAsync(
+                request: Request,
+                call: Call,
+            ): CompletionStage<Response> {
+                val pending = CompletableFuture<Response>()
+                call.onAbort {
+                    classifiedAfterAbort.set(
+                        TransportFailures.classify(IOException("aborted by deadline"), call),
+                    )
+                    abortedByDeadline.countDown()
+                    pending.completeExceptionally(IOException("aborted"))
+                }
+                enteredExecuteAsync.countDown()
+                return pending
+            }
+        }
 
     /**
      * Body-less POST, PUT, and PATCH each send an empty body with `Content-Length: 0`
