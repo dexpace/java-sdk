@@ -348,7 +348,8 @@ class SecretCheckTest {
                 .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer secret")
                 .build()
 
-        // Empty pipeline fast path MUST stand down for origin-less URLs (SD-18).
+        // An origin-less URL is untrusted: the check strips its secrets and never throws (TRUST-3).
+        // The engine runs it, as Redirect and Retry are installed; the next test covers the fast paths.
         pipeline.send(req).close()
         val sent = transport.requests.single()
         assertNull(sent.headers.get(HttpHeaderName.AUTHORIZATION))
