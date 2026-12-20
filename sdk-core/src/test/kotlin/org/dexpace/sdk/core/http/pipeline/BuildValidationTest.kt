@@ -9,7 +9,6 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
-import org.dexpace.sdk.core.internal.SdkInfo
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.slf4j.event.Level
 import kotlin.test.Test
@@ -122,7 +121,6 @@ class BuildValidationTest {
 
     @Test
     fun `requiresSdk against unknown SDK version logs one WARN naming the plugin and succeeds`() {
-        assertEquals("unknown", SdkInfo.sdkVersion, "sdk-core unit tests run from classes on disk")
         val fakeSlf4j = FakeSlf4jLogger("test.pipeline.build", threshold = Level.TRACE)
         val plugin =
             object : HttpPlugin {
@@ -136,7 +134,9 @@ class BuildValidationTest {
         val pipeline =
             HttpPipeline.builder(FakeHttpTransport())
                 .install(plugin)
-                .buildWithVersion(SdkInfo.sdkVersion, logger = ClientLogger.forTesting(fakeSlf4j))
+                // SdkInfo's fallback when no jar manifest names the version, passed directly so the
+                // case does not depend on which classpath entry loaded SdkInfo.
+                .buildWithVersion("unknown", logger = ClientLogger.forTesting(fakeSlf4j))
         assertTrue(pipeline.describe().contains("acme.needsSdk"))
 
         val warnings = fakeSlf4j.records.filter { it.level == Level.WARN }
