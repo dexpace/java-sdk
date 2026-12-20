@@ -12,7 +12,6 @@ import org.junit.platform.launcher.LauncherSessionListener
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.io.PrintStream
-import java.lang.reflect.Method
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
@@ -60,11 +59,9 @@ public class PinnedThreadListener : LauncherSessionListener {
 /**
  * Process-wide capture of JDK 21 `-Djdk.tracePinnedThreads=full` traces printed to `System.out`.
  *
- * Replaces `System.out` with a [PrintStream] over a [TeeOutputStream], which copies what is printed
- * to the original stream and records each line in the order printed, a virtual thread's copy made on
- * the tee's own platform thread, so a pinned thread printing its trace never waits on the original
- * stream (see [TeeOutputStream]). Uses
- * [ReentrantLock], never `synchronized`.
+ * Replaces `System.out` with a [PrintStream] over a [TeeOutputStream], whose own platform thread
+ * copies what is printed to the original stream and records each line, so a printing thread never
+ * waits on the original stream (see [TeeOutputStream]). Uses [ReentrantLock], never `synchronized`.
  */
 internal object PinnedThreadCapture {
     const val TRACE_PROPERTY: String = "jdk.tracePinnedThreads"
@@ -233,24 +230,24 @@ internal class PinnedThreadTraceBuffer(
 }
 
 /**
- * Copies every write to [downstream] and hands each completed line to [onLine]. Lines are recorded
- * on this stream's own daemon platform thread, in the order written, so a line one thread prints
- * never lands inside a trace another printed before it. A platform thread copies its write to
- * [downstream] in place, so its output reaches the test runner's stream before its print returns
- * and is reported with the test that printed it. A virtual thread queues that copy too, and never
- * waits on [downstream]: a virtual thread prints its pinned-thread trace while pinned and holding
- * `System.out`'s lock, and blocked there on the test runner's output stream it parked on its
- * carrier, and the test thread waiting for that lock to flush `System.out` hung the suite.
- * [queuesWrite] makes that choice per writing thread. So a virtual thread's copy can reach
- * [downstream] after a platform thread's later one, while the lines keep the order written.
+ * Queues every write for its own daemon platform thread, which copies it to [downstream] and hands
+ * each completed line to [onLine] in the order written, so a writer never waits on [downstream].
+ * A virtual thread prints its pinned-thread trace while pinned and holding `System.out`'s lock:
+ * blocked there on the test runner's output stream, it parked on its carrier, and the test thread
+ * waiting for that lock to flush `System.out` hung the suite. A platform thread's write is queued
+ * too: copied in place, it held that lock while the runner's stream worked, and JDK 21's printer,
+ * which only tries the lock, dropped the traces of pins meanwhile. It still drops one printed in
+ * the moment another thread holds the lock to queue a write.
+ *
+ * So output reaches the runner's stream just after its print returns, and a line printed as a test
+ * ends can be reported with the next test.
  */
 internal class TeeOutputStream(
     private val downstream: OutputStream,
     private val onLine: (String) -> Unit,
     private val drainTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(DRAIN_TIMEOUT_SECONDS),
-    private val queuesWrite: (Thread) -> Boolean = ::isVirtualThread,
 ) : OutputStream() {
-    /** Queued [Chunk]s and [Drain] requests, in order. */
+    /** Written chunks ([ByteArray]) and [Drain] requests, in order. */
     private val pending = ConcurrentLinkedQueue<Any>()
 
     /** The current line's bytes, touched only by [forwarder]. */
@@ -276,23 +273,18 @@ internal class TeeOutputStream(
         if (len == 0) {
             return
         }
-        val copiedInPlace = !queuesWrite(Thread.currentThread())
-        enqueue(Chunk(b.copyOfRange(off, off + len), copiedInPlace))
-        if (copiedInPlace) {
-            downstream.write(b, off, len)
-        }
+        enqueue(b.copyOfRange(off, off + len))
     }
 
+    /** Waits for nothing: [forwarder] flushes [downstream] whenever it has emptied the queue. */
     override fun flush() {
-        if (!queuesWrite(Thread.currentThread())) {
-            downstream.flush()
-        }
+        // Intentionally empty: waiting here would block the writer.
     }
 
     /**
-     * Waits until everything written before the call has been handed to [onLine] and copied to
-     * [downstream], then hands on an unfinished last line. A chunk's lines reach [onLine] before it
-     * is copied, so they are recorded even when [downstream] then blocks. An interrupt ends the wait
+     * Waits until everything written before the call has been handed to [onLine], an unfinished
+     * last line included, and copied to [downstream]. A chunk's lines reach [onLine] before it is
+     * copied, so they are recorded even when [downstream] then blocks. An interrupt ends the wait
      * early, with the interrupt restored and no such guarantee.
      *
      * @throws IllegalStateException when that takes longer than [drainTimeoutMillis], as when
@@ -313,7 +305,7 @@ internal class TeeOutputStream(
         }
     }
 
-    /** Drains, then ends [forwarder]; a later queued write is dropped. */
+    /** Drains, then ends [forwarder]; a later write is dropped. */
     fun stop() {
         drain()
         stopped = true
@@ -348,12 +340,7 @@ internal class TeeOutputStream(
 
     private fun process(item: Any) {
         when (item) {
-            is Chunk -> {
-                recordLines(item.bytes)
-                if (!item.copiedInPlace) {
-                    downstream.write(item.bytes)
-                }
-            }
+            is ByteArray -> forward(item)
             is Drain ->
                 try {
                     if (lineBuffer.size() > 0) {
@@ -366,14 +353,15 @@ internal class TeeOutputStream(
         }
     }
 
-    private fun recordLines(bytes: ByteArray) {
-        for (byte in bytes) {
+    private fun forward(chunk: ByteArray) {
+        for (byte in chunk) {
             when (val value = byte.toInt() and BYTE_MASK) {
                 NEWLINE -> onLine(drainLine())
                 CARRIAGE_RETURN -> Unit
                 else -> lineBuffer.write(value)
             }
         }
+        downstream.write(chunk)
     }
 
     private fun flushDownstream() {
@@ -390,12 +378,6 @@ internal class TeeOutputStream(
         return text
     }
 
-    /** A write's bytes; [copiedInPlace] when the writing thread already copied them to [downstream]. */
-    private class Chunk(
-        val bytes: ByteArray,
-        val copiedInPlace: Boolean,
-    )
-
     private class Drain(
         val done: CountDownLatch,
     )
@@ -408,13 +390,3 @@ internal class TeeOutputStream(
         private const val BYTE_MASK: Int = 0xFF
     }
 }
-
-/** `Thread.isVirtual()`, read reflectively as this module targets Java 8; `false` before JDK 21. */
-private val IS_VIRTUAL_METHOD: Method? =
-    try {
-        Thread::class.java.getMethod("isVirtual")
-    } catch (_: NoSuchMethodException) {
-        null
-    }
-
-private fun isVirtualThread(thread: Thread): Boolean = IS_VIRTUAL_METHOD?.invoke(thread) == true
