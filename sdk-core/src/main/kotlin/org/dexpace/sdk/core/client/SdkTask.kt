@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
@@ -15,6 +16,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
+import java.util.function.Supplier
 
 /**
  * Shared interruptible-task [CompletableFuture] backing [Sender]'s default `sendAsync`,
@@ -171,6 +173,12 @@ internal open class SdkTask<T>(
         super.obtrudeException(ex)
         abortRunner()
     }
+
+    /** Overrides JDK 9+'s `completeAsync`, which bypasses the overrides above. */
+    public fun completeAsync(
+        supplier: Supplier<out T>,
+        executor: Executor,
+    ): CompletableFuture<T> = completeAsyncThroughOverrides(this, supplier, executor)
 
     private fun abortRunner() {
         val current = Thread.currentThread()

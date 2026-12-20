@@ -10,9 +10,11 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
+import java.util.function.Supplier
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
 import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
@@ -178,6 +180,12 @@ internal class CallFuture(
         super.obtrudeException(ex)
         call.cancel(byDeadline = false)
     }
+
+    /** Overrides JDK 9+'s `completeAsync`, which bypasses the overrides above. */
+    public fun completeAsync(
+        supplier: Supplier<out Response>,
+        executor: Executor,
+    ): CompletableFuture<Response> = completeAsyncThroughOverrides(this, supplier, executor)
 
     internal fun completeFailureFromStart(error: Throwable) {
         super.completeExceptionally(error)

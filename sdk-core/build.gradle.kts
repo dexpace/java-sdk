@@ -77,6 +77,7 @@ val testOnJdk21 =
         useJUnitPlatform()
         filter {
             includeTestsMatching("org.dexpace.sdk.core.http.pipeline.EngineTest")
+            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.CompleteAsyncAbortTest")
             includeTestsMatching("org.dexpace.sdk.core.http.pipeline.DispatchTest")
             includeTestsMatching("org.dexpace.sdk.core.http.pipeline.PoisoningTest")
             includeTestsMatching("org.dexpace.sdk.core.http.pipeline.ForkTest")

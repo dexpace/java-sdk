@@ -15,11 +15,13 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
+import java.util.function.Supplier
 
 /**
  * Caller-facing HTTP send seam implemented by [HttpPipeline], paginators, adapters, and caller
@@ -246,4 +248,10 @@ private class HandlerFuture<T>(
         super.obtrudeException(ex)
         inner.cancel(true)
     }
+
+    /** Overrides JDK 9+'s `completeAsync`, which bypasses the overrides above. */
+    fun completeAsync(
+        supplier: Supplier<out T>,
+        executor: Executor,
+    ): CompletableFuture<T> = completeAsyncThroughOverrides(this, supplier, executor)
 }

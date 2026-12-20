@@ -8,8 +8,11 @@
 package org.dexpace.sdk.core.internal
 
 import org.dexpace.sdk.core.InternalDexpaceApi
+import java.util.Objects
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
+import java.util.concurrent.Executor
+import java.util.function.Supplier
 
 /**
  * Small helpers for [CompletableFuture] that the SDK uses repeatedly. Kept in `internal/` so
@@ -51,4 +54,31 @@ public object Futures {
         }
         return current
     }
+}
+
+/**
+ * Completes [future] with [supplier]'s value on [executor], through the future's public `complete`
+ * and `completeExceptionally`, and returns it.
+ *
+ * JDK 9 added `CompletableFuture.completeAsync`, which completes through a package-private path that
+ * no `complete` override sees, so an SDK future that aborts its call on external completion (ASYNC-3)
+ * missed that one. Each such future declares `completeAsync(Supplier, Executor)` calling this: JDK 8,
+ * which the SDK compiles against, has no such method, so the declaration is no override at compile
+ * time, and on JDK 9+ it overrides the JDK's (whose one-argument form calls this two-argument one).
+ */
+internal fun <T> completeAsyncThroughOverrides(
+    future: CompletableFuture<T>,
+    supplier: Supplier<out T>,
+    executor: Executor,
+): CompletableFuture<T> {
+    Objects.requireNonNull(supplier, "supplier")
+    Objects.requireNonNull(executor, "executor")
+    executor.execute {
+        try {
+            future.complete(supplier.get())
+        } catch (t: Throwable) {
+            future.completeExceptionally(t)
+        }
+    }
+    return future
 }
