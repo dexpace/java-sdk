@@ -27,8 +27,8 @@ internal val DEFAULT_PROPS_SOURCE: Function<String, String?> = Function { name -
 /**
  * Layered runtime configuration: explicit override -> environment variable -> system property -> default.
  *
- * Environment variables are looked up by the given name (e.g. `MAX_RETRY_ATTEMPTS`). System properties are
- * looked up by the normalized form (e.g. `max.retry.attempts`). Empty environment values (`EXAMPLE=`) are
+ * Environment variables are looked up by the given name (e.g. `ACME_MAX_RETRIES`). System properties are
+ * looked up by the normalized form (e.g. `acme.max.retries`). Empty environment values (`EXAMPLE=`) are
  * treated as absent so the system-property layer gets a chance to supply the value.
  *
  * Typed accessors (`getInt`, `getBoolean`, `getDuration`) return the provided default on parse failures —
@@ -42,8 +42,8 @@ internal val DEFAULT_PROPS_SOURCE: Function<String, String?> = Function { name -
  * one, leaving the receiver untouched:
  *
  * ```java
- * Configuration base = Configuration.builder().put("MAX_RETRY_ATTEMPTS", "3").build();
- * Configuration derived = base.derive(b -> b.put("LOG_LEVEL", "DEBUG"));
+ * Configuration base = Configuration.builder().put("ACME_MAX_RETRIES", "3").build();
+ * Configuration derived = base.derive(b -> b.put("ACME_LOG_LEVEL", "DEBUG"));
  * // base is unchanged; derived carries both overrides.
  * ```
  *
@@ -260,7 +260,7 @@ public class Configuration internal constructor(
          */
         public const val DEXPACE_LEAK_DETECTION_CAPTURE_STACK: String = "DEXPACE_LEAK_DETECTION_CAPTURE_STACK"
 
-        /** Convert `MAX_RETRY_ATTEMPTS` -> `max.retry.attempts` for the system-property lookup. */
+        /** Convert `ACME_MAX_RETRIES` -> `acme.max.retries` for the system-property lookup. */
         internal fun envToProp(name: String): String = name.lowercase(Locale.US).replace('_', '.')
 
         /**

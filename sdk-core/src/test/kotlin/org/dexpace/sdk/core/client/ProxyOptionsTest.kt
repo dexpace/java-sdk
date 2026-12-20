@@ -984,12 +984,20 @@ class ProxyOptionsTest {
         val saved = entries.associate { (k, _) -> k to System.getProperty(k) }
         try {
             for ((k, v) in entries) {
-                if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+                if (v == null) {
+                    System.clearProperty(k)
+                } else {
+                    System.setProperty(k, v)
+                }
             }
             block()
         } finally {
             for ((k, v) in saved) {
-                if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+                if (v == null) {
+                    System.clearProperty(k)
+                } else {
+                    System.setProperty(k, v)
+                }
             }
         }
     }
@@ -999,7 +1007,7 @@ class ProxyOptionsTest {
         withSystemProperties(
             "https.proxyHost" to "global.proxy",
             "https.proxyPort" to "8443",
-            "http.nonProxyHosts" to null,
+            "http.nonProxyHosts" to "non-matching.invalid",
             "no.proxy" to null,
         ) {
             val po = ProxyOptions.fromEnvironment()
@@ -1021,9 +1029,10 @@ class ProxyOptionsTest {
             "http.nonProxyHosts" to null,
             "no.proxy" to null,
         ) {
-            if (System.getenv("HTTPS_PROXY").isNullOrEmpty() && System.getenv("HTTP_PROXY").isNullOrEmpty()) {
-                assertNull(ProxyOptions.fromEnvironment())
-            }
+            assertEquals(
+                ProxyOptions.fromConfiguration(Configuration.builder().build()),
+                ProxyOptions.fromEnvironment(),
+            )
         }
     }
 
@@ -1032,6 +1041,7 @@ class ProxyOptionsTest {
         withSystemProperties(
             "https.proxyHost" to "proxy",
             "https.proxyPort" to "8080",
+            "http.nonProxyHosts" to null,
             "no.proxy" to "*",
         ) {
             assertNull(ProxyOptions.fromEnvironment())

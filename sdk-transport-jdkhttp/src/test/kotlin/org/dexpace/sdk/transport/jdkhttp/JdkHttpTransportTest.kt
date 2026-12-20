@@ -1797,18 +1797,26 @@ class JdkHttpTransportTest {
             listOf(
                 "https.proxyHost" to host,
                 "https.proxyPort" to port.toString(),
-                "http.nonProxyHosts" to null,
+                "http.nonProxyHosts" to "non-matching.invalid",
                 "no.proxy" to null,
             )
         val saved = entries.associate { (k, _) -> k to System.getProperty(k) }
         try {
             for ((k, v) in entries) {
-                if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+                if (v == null) {
+                    System.clearProperty(k)
+                } else {
+                    System.setProperty(k, v)
+                }
             }
             block()
         } finally {
             for ((k, v) in saved) {
-                if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+                if (v == null) {
+                    System.clearProperty(k)
+                } else {
+                    System.setProperty(k, v)
+                }
             }
         }
     }

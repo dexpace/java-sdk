@@ -27,7 +27,11 @@ internal class MdcSnapshot private constructor(
      * preserve the executing thread's MDC after the block.
      */
     internal fun restore() {
-        if (snapshot == null) MDC.clear() else MDC.setContextMap(snapshot)
+        if (snapshot == null) {
+            MDC.clear()
+        } else {
+            MDC.setContextMap(snapshot)
+        }
     }
 
     /**

@@ -75,17 +75,17 @@ import kotlin.test.assertTrue
  *   - `stage is AUTH and final` (Key/Bearer/custom): *dropped* (Auth plugin slot model, AUTH-27/39).
  *   - `HTTPS-only` (http rejected, case-insensitive, before fetch, unmarked http): *row*
  *     (`trusted non-HTTPS request throws...`, `HTTPS scheme comparison is case-insensitive`).
- *   - `KeyCredentialAuthStep` (Authorization, custom header, without prefix): *row*
+ *   - Legacy key-credential step (Authorization, custom header, without prefix): *row*
  *     (`ApiKeyAuthenticator header query and cookie placements...`).
- *   - `KeyCredentialAuthStep prepends the prefix`: *dropped* (verbatim key placement, AUTH-26).
- *   - `BearerTokenAuthStep` (stamps, non-expiring cache, refresh margin, FixedClock, null/expired
+ *   - Legacy key-credential prefix prepending: *dropped* (verbatim key placement, AUTH-26).
+ *   - Legacy bearer-token step (stamps, non-expiring cache, refresh margin, FixedClock, null/expired
  *     refresh): *row* (`bearer cache reads call pipeline FixedClock...`).
- *   - `BearerTokenAuthStep uses pre-formatted header value cache`: *changed* (lock-free read +
+ *   - Legacy bearer-token pre-formatted header value cache: *changed* (lock-free read +
  *     completed `authenticateAsync` stage, AUTH-34/45).
- *   - `BearerTokenAuthStep concurrent refresh - 8 threads`: *changed* (strengthened to 32 threads
+ *   - Legacy bearer-token concurrent refresh - 8 threads: *changed* (strengthened to 32 threads
  *     x 10 runs in `single-flight token fetch serves 32 concurrent callers...`).
- *   - `BearerTokenAuthStep` (provider throws, null, Java null -> ISE, already-expired): *row*
- *     (`expired token or throwing credential...`, `AuthJavaInteropTest`).
+ *   - Legacy bearer-token error paths (provider throws, null, Java null -> ISE, already-expired):
+ *     *row* (`expired token or throwing credential...`, `AuthJavaInteropTest`).
  *   - 401 challenge/replay (default unchanged, no WWW-Authenticate, retry once, non-replayable
  *     body, close 401, hook throwing closes 401, chain copy): *row* (all 401 rows).
  *   - Cross-origin / same-origin redirect suppression and marker downgrade: *changed* (origin trust
@@ -104,7 +104,7 @@ import kotlin.test.assertTrue
  *   - Tier precedence, no fallthrough on unsatisfiable, first satisfiable, skip unsatisfiable,
  *     scopes, anonymous fallback, error naming required/registered, stateless: *changed* to
  *     `SecurityRequirement` + `Auth.defaultSecurity` + `RequestOptions.security` (AUTH-1..7).
- *   - `all-null descriptors throws IAE` / `AuthDescriptorTier.valueOf`: *dropped* (absent security
+ *   - `all-null descriptors throws IAE` / legacy tier-enum `valueOf`: *dropped* (absent security
  *     defaults to anonymous per AUTH-4; enum retired).
  */
 class AuthTest {

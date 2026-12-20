@@ -14,7 +14,6 @@ import java.lang.ref.ReferenceQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.locks.ReentrantLock
-import java.util.function.Supplier
 import kotlin.concurrent.withLock
 
 /**
@@ -99,9 +98,9 @@ internal object LeakDetector {
 
     /**
      * Reporting policy for newly tracked resources, or `null` while detection is disabled.
-     * Resolved once from the global configuration by [resolveGlobal], which never throws, so this
-     * class initialiser cannot fail. Changed afterwards only by [stopTracking], when the reaper
-     * cannot be started, and by the [swapSettings] test seam.
+     * Resolved once from the environment and system properties by [resolveGlobal], which never
+     * throws, so this class initialiser cannot fail. Changed afterwards only by [stopTracking],
+     * when the reaper cannot be started, and by the [swapSettings] test seam.
      */
     @Volatile
     private var settings: Settings? = resolveGlobal()
@@ -153,7 +152,7 @@ internal object LeakDetector {
 
     /** Resolves the settings from the environment and system properties, as class initialisation does. Never throws. */
     @JvmSynthetic
-    internal fun resolveGlobal(): Settings? = resolveContained { LeakDetectorConfig.supplier.get() }
+    internal fun resolveGlobal(): Settings? = resolveContained { Configuration.builder().build() }
 
     /** Test seam: installs [replacement] (or `null` to disable) and returns the previous settings. */
     @JvmSynthetic
@@ -433,16 +432,4 @@ internal object LeakDetector {
             }
         }
     }
-}
-
-/**
- * Internal supplier read once by [LeakDetector] during class initialisation, defaulting to a
- * [Configuration] with no overrides (environment variables and JVM system properties only; OBS-41).
- * Kept in its own holder class so isolated-classloader tests can substitute a throwing supplier
- * before [LeakDetector]'s static initialiser runs without exposing any global slot on [Configuration].
- */
-internal object LeakDetectorConfig {
-    @JvmField
-    @Volatile
-    var supplier: Supplier<Configuration> = Supplier { Configuration(emptyMap()) }
 }

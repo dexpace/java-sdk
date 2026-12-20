@@ -74,23 +74,34 @@ internal object LeakTesting {
     }
 
     /**
-     * Runs [block] with [config] supplied to [LeakDetector.resolveGlobal], then restores the
-     * previous supplier. The detector is initialised first, so its one-time resolution never sees
-     * [config]: otherwise a test that happened to be the first to touch the detector would leave
-     * detection resolved from [config] (enabled, say) for the rest of the test JVM.
+     * Sets each system property in [entries] (clearing when `null`), runs [block], and restores
+     * the previous values in `finally`. The detector is initialised first so its one-time
+     * resolution never observes temporary test properties.
      */
-    fun <T> withLeakDetectorConfig(
-        config: Configuration,
+    fun <T> withLeakSystemProperties(
+        vararg entries: Pair<String, String?>,
         block: () -> T,
     ): T {
         // Any access to the object runs its class initialiser, and with it the one-time resolution.
         LeakDetector.reaperThread()
-        val previous = LeakDetectorConfig.supplier
-        LeakDetectorConfig.supplier = java.util.function.Supplier { config }
+        val saved = entries.associate { (k, _) -> k to System.getProperty(k) }
         try {
+            for ((k, v) in entries) {
+                if (v == null) {
+                    System.clearProperty(k)
+                } else {
+                    System.setProperty(k, v)
+                }
+            }
             return block()
         } finally {
-            LeakDetectorConfig.supplier = previous
+            for ((k, v) in saved) {
+                if (v == null) {
+                    System.clearProperty(k)
+                } else {
+                    System.setProperty(k, v)
+                }
+            }
         }
     }
 

@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   character noise, while respecting explicit fixed-width multi-byte charsets (UTF-16/UTF-32)
  *   whose ASCII encoding contains NUL bytes.
  */
-internal object BodyPreview {
+internal object BodyPreviewFormat {
     private val defaultCharset: Charset = Charsets.UTF_8
 
     private const val SNIFF_SAMPLE_BYTES: Int = 1024

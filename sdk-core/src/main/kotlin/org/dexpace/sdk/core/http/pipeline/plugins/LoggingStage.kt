@@ -455,7 +455,7 @@ private fun emitResponseBodyEvent(
             .field("url.full", redactedUrl)
             .field("http.response.status_code", response.status.code.toLong())
             .field("response.body.size", observation.totalBytes)
-            .field("response.body.preview", BodyPreview.render(observation.preview, mediaType))
+            .field("response.body.preview", BodyPreviewFormat.render(observation.preview, mediaType))
             .field("response.body.truncated", observation.truncated)
         if (err != null) {
             ev.field("error.type", errorTypeOf(err)).cause(err)
@@ -474,7 +474,7 @@ private fun appendRequestBodyFields(
         return
     }
     ev.field("request.body.size", captured.totalBytes)
-        .field("request.body.preview", BodyPreview.render(captured.preview, captured.mediaType))
+        .field("request.body.preview", BodyPreviewFormat.render(captured.preview, captured.mediaType))
         .field("request.body.truncated", captured.truncated)
 }
 

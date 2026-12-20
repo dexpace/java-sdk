@@ -87,9 +87,9 @@ import kotlin.test.assertTrue
  * - `error exception carries the response headers and status` → *row*: status asserted in 404/503
  *   rows; headers mapping remains covered by `HttpExceptionFactoryTest`.
  * - `pipeline turns a 500 success-outcome into a Failure carrying the factory exception` →
- *   *dropped*: recovery-chain `ResponseOutcome` is retired in S9.
- * - `pipeline leaves a 2xx success-outcome as a Success` → *dropped*: recovery-chain
- *   `ResponseOutcome` is retired in S9.
+ *   *dropped*: legacy recovery-chain outcome wrapper is retired in S9.
+ * - `pipeline leaves a 2xx success-outcome as a Success` → *dropped*: legacy recovery-chain
+ *   outcome wrapper is retired in S9.
  * - `the mapped failure is Retryable so the retry classifier can key off it` → *row*: `503 maps
  *   to a Retryable ServiceUnavailableException with readable error body`.
  * - `error body stays readable on the Failure after the pipeline closes the response` → *row*:
