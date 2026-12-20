@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.sse
 
 import java.time.Duration
+import java.util.Objects
 
 /**
  * A single Server-Sent Event parsed from a stream, per the WHATWG SSE spec
@@ -95,19 +96,8 @@ public class ServerSentEvent
                 retry == other.retry
         }
 
-        override fun hashCode(): Int {
-            var result = id?.hashCode() ?: 0
-            result = HASH_MULTIPLIER * result + (event?.hashCode() ?: 0)
-            result = HASH_MULTIPLIER * result + data.hashCode()
-            result = HASH_MULTIPLIER * result + (comment?.hashCode() ?: 0)
-            result = HASH_MULTIPLIER * result + (retry?.hashCode() ?: 0)
-            return result
-        }
+        override fun hashCode(): Int = Objects.hash(id, event, data, comment, retry)
 
         override fun toString(): String =
             "ServerSentEvent(id=$id, event=$event, data=$data, comment=$comment, retry=$retry)"
-
-        private companion object {
-            private const val HASH_MULTIPLIER = 31
-        }
     }

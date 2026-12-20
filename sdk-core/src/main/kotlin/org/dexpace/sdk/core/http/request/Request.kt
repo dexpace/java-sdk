@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.internal.checkRequired
 import java.net.MalformedURLException
 import java.net.URI
 import java.net.URL
+import java.util.Objects
 import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
@@ -67,13 +68,7 @@ public data class Request private constructor(
      * Hash consistent with [equals]: [url] hashes by its external form (no DNS lookup), the rest
      * by value.
      */
-    override fun hashCode(): Int {
-        var result = method.hashCode()
-        result = HASH_MULTIPLIER * result + url.toExternalForm().hashCode()
-        result = HASH_MULTIPLIER * result + headers.hashCode()
-        result = HASH_MULTIPLIER * result + (body?.hashCode() ?: 0)
-        return result
-    }
+    override fun hashCode(): Int = Objects.hash(method, url.toExternalForm(), headers, body)
 
     /** Returns a new [Builder] initialized with this request's data. */
     public fun newBuilder(): Builder = Builder(this)
@@ -372,8 +367,6 @@ public data class Request private constructor(
     }
 
     public companion object {
-        private const val HASH_MULTIPLIER = 31
-
         /**
          * Returns a fresh empty [Builder]. Java-friendly entry point matching the
          * `Request.builder()` idiom.
