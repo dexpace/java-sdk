@@ -1635,6 +1635,82 @@ public abstract interface class org/dexpace/sdk/core/http/pipeline/plugins/Redir
 	public abstract fun shouldRedirect (Lorg/dexpace/sdk/core/http/pipeline/plugins/RedirectContext;)Z
 }
 
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Retry : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Companion;
+	public static final field ID Ljava/lang/String;
+	public synthetic fun <init> (ILjava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;Ljava/util/List;Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryPredicate;Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryDelay;Lorg/dexpace/sdk/core/http/common/HttpHeaderName;Lorg/dexpace/sdk/core/http/common/HttpHeaderName;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public static final fun defaultRetryIf ()Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryPredicate;
+	public final fun getAttemptHeader ()Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
+	public final fun getBaseDelay ()Ljava/time/Duration;
+	public final fun getDelay ()Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryDelay;
+	public final fun getFixedDelay ()Ljava/time/Duration;
+	public fun getId ()Ljava/lang/String;
+	public final fun getIdempotencyHeader ()Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
+	public final fun getMaxDelay ()Ljava/time/Duration;
+	public final fun getMaxRetries ()I
+	public final fun getMaxWait ()Ljava/time/Duration;
+	public final fun getRetryAfterHeaders ()Ljava/util/List;
+	public final fun getRetryIf ()Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryPredicate;
+	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
+	public final fun newBuilder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder : org/dexpace/sdk/core/Builder {
+	public final fun attemptHeader (Lorg/dexpace/sdk/core/http/common/HttpHeaderName;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public final fun baseDelay (Ljava/time/Duration;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public synthetic fun build ()Ljava/lang/Object;
+	public fun build ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry;
+	public final fun delay (Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryDelay;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public final fun fixedDelay (Ljava/time/Duration;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public final fun idempotencyHeader (Lorg/dexpace/sdk/core/http/common/HttpHeaderName;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public final fun maxDelay (Ljava/time/Duration;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public final fun maxRetries (I)Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public final fun maxWait (Ljava/time/Duration;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public final fun retryAfterHeaders (Ljava/util/List;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public final fun retryIf (Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryPredicate;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Retry$Companion {
+	public final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Retry$Builder;
+	public final fun defaultRetryIf ()Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryPredicate;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/RetryContext {
+	public final fun getCall ()Lorg/dexpace/sdk/core/client/Call;
+	public final fun getError ()Ljava/io/IOException;
+	public final fun getRequest ()Lorg/dexpace/sdk/core/http/request/Request;
+	public final fun getResponse ()Lorg/dexpace/sdk/core/http/response/Response;
+	public final fun getRetryAfter ()Ljava/time/Duration;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class org/dexpace/sdk/core/http/pipeline/plugins/RetryDelay {
+	public abstract fun delay (Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryContext;)Ljava/time/Duration;
+}
+
+public abstract interface class org/dexpace/sdk/core/http/pipeline/plugins/RetryPredicate {
+	public abstract fun shouldRetry (Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryContext;)Z
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/ServerOverrideRetryPredicate : org/dexpace/sdk/core/http/pipeline/plugins/RetryPredicate {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/ServerOverrideRetryPredicate$Companion;
+	public static final field DEFAULT_HEADER_NAME Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
+	public fun <init> ()V
+	public fun <init> (Lorg/dexpace/sdk/core/http/common/HttpHeaderName;)V
+	public fun <init> (Lorg/dexpace/sdk/core/http/common/HttpHeaderName;Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryPredicate;)V
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/common/HttpHeaderName;Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryPredicate;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDelegate ()Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryPredicate;
+	public final fun getHeaderName ()Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
+	public fun shouldRetry (Lorg/dexpace/sdk/core/http/pipeline/plugins/RetryContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/ServerOverrideRetryPredicate$Companion {
+}
+
 public final class org/dexpace/sdk/core/http/request/AttributeKey {
 	public static final field Companion Lorg/dexpace/sdk/core/http/request/AttributeKey$Companion;
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Class;Lkotlin/jvm/internal/DefaultConstructorMarker;)V

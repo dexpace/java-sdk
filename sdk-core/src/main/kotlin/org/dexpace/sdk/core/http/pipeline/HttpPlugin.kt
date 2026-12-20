@@ -7,6 +7,8 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+
 /**
  * Composable extension unit installed into an [HttpPipeline] via [HttpPipeline.Builder.install]
  * (SD-35, SD-36, PLUG-1, PLUG-13, PLUG-14).
@@ -88,4 +90,5 @@ internal const val RESERVED_PLUGIN_ID_PREFIX: String = "dexpace."
 internal val builtInPluginClasses: Set<Class<*>> =
     setOf(
         org.dexpace.sdk.core.http.pipeline.plugins.Redirect::class.java,
+        Retry::class.java,
     )
