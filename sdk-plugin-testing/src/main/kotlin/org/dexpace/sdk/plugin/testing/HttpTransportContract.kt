@@ -600,13 +600,13 @@ public abstract class HttpTransportContract {
             // No authority, so no host, in each spelling `URL` allows: a parser that read a host
             // from the rest, as a re-parse of `http://localhost:<port>/` does, would reach the server.
             val sentBefore = server.requestCount
-            for (url in noAuthorityProbeUrls(port)) {
-                assertFalse(transport.canSend(url), "canSend must refuse the no-authority URL $url")
+            for (url in noAuthorityUrls("localhost:$port/")) {
+                assertFalse(transport.canSend(url), "canSend must refuse the no-authority URL ${spelled(url)}")
                 val req = Request.builder().method(Method.GET).url(url).build()
                 assertInstanceOf(
                     IllegalArgumentException::class.java,
                     catchFailure { transport.execute(req, Call.NONE).close() },
-                    "execute must refuse the no-authority URL $url",
+                    "execute must refuse the no-authority URL ${spelled(url)}",
                 )
             }
             assertEquals(sentBefore, server.requestCount, "a no-authority URL must never reach the server")
@@ -1123,12 +1123,7 @@ public abstract class HttpTransportContract {
     public fun urlFailureMessagesNeverQuoteUnredactedSecrets() {
         val port = server.port
         val host = server.hostName
-        val noAuthority =
-            listOf(
-                URL("http:/u:planted@$host:$port/no-auth?api_key=planted"),
-                URL("http:///u:planted@$host:$port/no-auth?api_key=planted"),
-                URL("http", "", -1, "//u:planted@$host:$port/no-auth?api_key=planted"),
-            )
+        val noAuthority = noAuthorityUrls("u:planted@$host:$port/no-auth?api_key=planted")
         val urls =
             listOf(
                 URL("http://$host:$port/space?q=a b&api_key=planted"),
@@ -1145,7 +1140,7 @@ public abstract class HttpTransportContract {
                     assertInstanceOf(
                         IllegalArgumentException::class.java,
                         failure,
-                        "transport must refuse $url with IAE, got $failure",
+                        "transport must refuse ${spelled(url)} with IAE, got $failure",
                     )
                     assertNoPlantedSecretInCauseChain(failure, "planted")
                     assertNull(failure.cause, "URL adaptation failure must carry no native cause")
@@ -1807,16 +1802,19 @@ public abstract class HttpTransportContract {
         }
 
     /**
-     * `http` URLs with no authority, so no host (RFC 9110 section 4.2.1), whose external forms name
-     * the contract server: one with no `//`, one with an empty authority and one whose path starts
-     * `//`, which prints as `http://localhost:<port>/`.
+     * `http` URLs with no authority, so no host (RFC 9110 section 4.2.1), in each spelling `URL`
+     * allows, followed by [rest]: one with no `//`, one with an empty authority, which prints the
+     * same, and one whose path starts `//`, which prints as `http://` and [rest].
      */
-    private fun noAuthorityProbeUrls(port: Int): List<URL> =
+    private fun noAuthorityUrls(rest: String): List<URL> =
         listOf(
-            URL("http:/localhost:$port/"),
-            URL("http:///localhost:$port/"),
-            URL("http", "", -1, "//localhost:$port/"),
+            URL("http:/$rest"),
+            URL("http:///$rest"),
+            URL("http", "", -1, "//$rest"),
         )
+
+    /** [url] with its authority beside it, which tells apart spellings that print the same. */
+    private fun spelled(url: URL): String = "$url (authority ${url.authority?.let { "\"$it\"" } ?: "none"})"
 
     private fun holdHeadersDispatcher(
         release: CountDownLatch,
