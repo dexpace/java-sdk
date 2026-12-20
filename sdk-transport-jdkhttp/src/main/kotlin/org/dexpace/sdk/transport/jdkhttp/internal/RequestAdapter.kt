@@ -88,6 +88,8 @@ internal class RequestAdapter(
                     "Invalid request URI (${e.reason}$indexPart): ${UrlRedactor.redact(url)}",
                 )
             }
+        // `HttpRequest.Builder.uri` also rejects a URI with no host, with the same message once
+        // caught, but `canSend` refuses by this predicate, and TRANSPORT-38 has the two agree.
         require(uri.host != null) { "Unsupported request URI (missing host): ${UrlRedactor.redact(url)}" }
         require(uri.port <= MAX_PORT) {
             "Unsupported request URI (port ${uri.port} out of range): ${UrlRedactor.redact(url)}"

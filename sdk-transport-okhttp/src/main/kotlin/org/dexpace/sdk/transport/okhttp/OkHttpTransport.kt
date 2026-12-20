@@ -141,6 +141,9 @@ public class OkHttpTransport private constructor(
         }
     }
 
+    // `fired` is what cancelled the call. Okio 3.17's `exit()` already reports a timeout that fired, so
+    // no input tells the two apart today; reading both keeps the classification tied to the cancel
+    // whatever order a later Okio marks and fires a timeout in.
     private fun exitWatchdog(watchdog: HeaderTimeout?): Boolean =
         watchdog != null && (watchdog.exit() || watchdog.fired)
 
