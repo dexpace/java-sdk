@@ -7,9 +7,11 @@
 
 package org.dexpace.sdk.core.internal
 
+import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertFails
 import kotlin.test.assertSame
@@ -56,7 +58,10 @@ class FuturesTest {
         assertSame(leaf, Futures.unwrap(current))
     }
 
+    // Without the cycle guard the walk spins and never reads the interrupt flag, so only a timeout
+    // on a separate thread fails this test by name instead of hanging the run.
     @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     fun `unwrap terminates on a cyclic wrapper chain`() {
         // initCause forbids direct self-causation but allows a -> b -> a. Without the
         // identity-set cycle guard the walk would loop forever. The single-arg
