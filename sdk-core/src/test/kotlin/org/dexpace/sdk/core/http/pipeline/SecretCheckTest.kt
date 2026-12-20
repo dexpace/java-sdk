@@ -156,6 +156,8 @@ class SecretCheckTest {
         assertFalse(sent.contains("pw"), sent)
         assertFalse(sent.contains("SECRET"), sent)
         assertTrue(sent.contains("k=v"), sent)
+        // The host TRUST-3 judged stays the host; a path segment must not become one.
+        assertTrue(sent.startsWith("http://[bad/"), sent)
     }
 
     @Test

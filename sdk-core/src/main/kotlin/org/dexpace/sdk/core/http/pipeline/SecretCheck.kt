@@ -346,7 +346,23 @@ internal object SecretCheck {
             if (ref != null) {
                 file.append('#').append(ref)
             }
-            URL(url.protocol, url.host, url.port, file.toString())
+            // `URL.host` reads no host from an authority such as `x@[bad`, where TRUST-3 reads
+            // `[bad`, everything after the last `@`. Keep that host, so the rebuilt URL names the
+            // origin the check judged and its path cannot take the host's place.
+            val hostAndPort = authority?.substring(atIndex + 1) ?: url.host
+            val portSeparator = portSeparatorIndex(hostAndPort)
+            val port = if (portSeparator < 0) null else hostAndPort.substring(portSeparator + 1).toIntOrNull()
+            val host = if (port == null) hostAndPort else hostAndPort.substring(0, portSeparator)
+            URL(url.protocol, host, port ?: -1, file.toString())
         }
     }
+
+    /** The index of the `:` before a port in [hostAndPort], or `-1`; an IPv6 literal's own colons are not it. */
+    private fun portSeparatorIndex(hostAndPort: String): Int =
+        if (hostAndPort.startsWith("[")) {
+            val close = hostAndPort.indexOf(']')
+            if (close >= 0 && hostAndPort.startsWith(":", close + 1)) close + 1 else -1
+        } else {
+            hostAndPort.lastIndexOf(':')
+        }
 }
