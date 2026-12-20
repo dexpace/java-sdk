@@ -129,7 +129,7 @@ internal class FetchBoundSender private constructor(
         captured: CapturedContext?,
         callExecutor: Executor?,
     ): Call {
-        val parent = if (boundCall != null && boundCall !== Call.NONE) boundCall else null
+        val parent = boundCall?.takeIf { it !== Call.NONE }
         val context =
             captured ?: if (effectivePlan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty
         return Call(
@@ -157,8 +157,8 @@ internal class FetchBoundSender private constructor(
         }
     }
 
-    private fun registerCallIfActive(call: Call): Boolean {
-        return lock.withLockYielding {
+    private fun registerCallIfActive(call: Call): Boolean =
+        lock.withLockYielding {
             if (cancelled) {
                 false
             } else {
@@ -166,7 +166,6 @@ internal class FetchBoundSender private constructor(
                 true
             }
         }
-    }
 
     private fun registerFutureOrCancel(future: CompletableFuture<Response>) {
         val cancelNow =

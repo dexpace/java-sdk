@@ -179,11 +179,8 @@ internal object PipelineCompiler {
         val callResolved = resolvePosition(Position.CALL, collectedHandlers, problems, unmatched)
         val attemptResolved = resolvePosition(Position.ATTEMPT, collectedHandlers, problems, unmatched)
 
-        if (problems.isNotEmpty()) {
-            problems.sort()
-            throw IllegalStateException(
-                "Invalid HttpPipeline configuration:\n" + problems.joinToString("\n"),
-            )
+        check(problems.isEmpty()) {
+            problems.sorted().joinToString(separator = "\n", prefix = "Invalid HttpPipeline configuration:\n")
         }
 
         return assembleCallPlan(
@@ -272,43 +269,34 @@ internal object PipelineCompiler {
             compiledTrustedOrigins.isEmpty()
     }
 
-    private fun compileSecretHeaders(registered: List<HttpHeaderName>): Array<HttpHeaderName> {
+    private fun compileSecretHeaders(registered: List<HttpHeaderName>): Array<HttpHeaderName> =
         if (registered.isEmpty()) {
-            return CallPlan.emptySecretHeaders
+            CallPlan.emptySecretHeaders
+        } else {
+            (SecretCheck.builtInHeaders + registered).toTypedArray()
         }
-        val all = LinkedHashSet<HttpHeaderName>(SecretCheck.builtInHeaders.size + registered.size)
-        all.addAll(SecretCheck.builtInHeaders)
-        all.addAll(registered)
-        return all.toTypedArray()
-    }
 
     private fun buildPropagatorArray(registered: List<ContextPropagator>): Array<ContextPropagator> {
-        val mdc = MdcPropagator.instance
-        if (mdc == null) {
-            return registered.toTypedArray()
-        }
+        val mdc = MdcPropagator.instance ?: return registered.toTypedArray()
         return Array(1 + registered.size) { index ->
             if (index == 0) mdc else registered[index - 1]
         }
     }
 
-    private fun extractPlugins(entries: List<BuilderEntry>): List<IndexedPlugin> {
-        val result = ArrayList<IndexedPlugin>()
-        for (i in entries.indices) {
-            val entry = entries[i]
+    private fun extractPlugins(entries: List<BuilderEntry>): List<IndexedPlugin> =
+        entries.mapIndexedNotNull { i, entry ->
             if (entry is BuilderEntry.PluginEntry) {
-                result.add(IndexedPlugin(i, entry.plugin, LinkedHashSet(entry.plugin.requires)))
+                IndexedPlugin(i, entry.plugin, LinkedHashSet(entry.plugin.requires))
+            } else {
+                null
             }
         }
-        return result
-    }
 
     private fun collectAnonymousHandlers(
         entries: List<BuilderEntry>,
         target: MutableList<RegisteredHandler>,
     ) {
-        for (i in entries.indices) {
-            val entry = entries[i]
+        entries.forEachIndexed { i, entry ->
             if (entry is BuilderEntry.AnonymousHandlerEntry) {
                 target.add(
                     RegisteredHandler(
@@ -403,13 +391,14 @@ internal object PipelineCompiler {
         validateRequiresSdk(plugin, runningSdkVersion, logger, problems, disqualified)
 
         for (reqId in indexed.requires) {
-            if (reqId == plugin.id) {
-                problems.add("Plugin requires cycle: ${plugin.id}")
-                disqualified.add(plugin.id)
-            } else if (reqId !in installedIds) {
-                problems.add("Missing required plugin '$reqId' (required by '${plugin.id}')")
-                disqualified.add(plugin.id)
-            }
+            val problem =
+                when (reqId) {
+                    plugin.id -> "Plugin requires cycle: ${plugin.id}"
+                    !in installedIds -> "Missing required plugin '$reqId' (required by '${plugin.id}')"
+                    else -> continue
+                }
+            problems.add(problem)
+            disqualified.add(plugin.id)
         }
     }
 
@@ -453,23 +442,18 @@ internal object PipelineCompiler {
         problems: MutableList<String>,
         unmatched: MutableList<String>,
     ): ResolvedPosition {
-        val eventDescriptions = ArrayList<Pair<String, List<OrderResolver.ResolvedEntry<Any>>>>()
         val interceptRes = resolveKind<Interceptor>(position, HandlerKind.INTERCEPT, handlers, problems, unmatched)
-        if (interceptRes.isNotEmpty()) {
-            eventDescriptions.add("${position.name}.${HandlerKind.INTERCEPT.displayName}" to interceptRes.asAny())
-        }
         val reqRes = resolveKind<RequestHook>(position, HandlerKind.ON_REQUEST, handlers, problems, unmatched)
-        if (reqRes.isNotEmpty()) {
-            eventDescriptions.add("${position.name}.${HandlerKind.ON_REQUEST.displayName}" to reqRes.asAny())
-        }
         val respRes = resolveKind<ResponseHook>(position, HandlerKind.ON_RESPONSE, handlers, problems, unmatched)
-        if (respRes.isNotEmpty()) {
-            eventDescriptions.add("${position.name}.${HandlerKind.ON_RESPONSE.displayName}" to respRes.asAny())
-        }
         val failRes = resolveKind<FailureHook>(position, HandlerKind.ON_FAILURE, handlers, problems, unmatched)
-        if (failRes.isNotEmpty()) {
-            eventDescriptions.add("${position.name}.${HandlerKind.ON_FAILURE.displayName}" to failRes.asAny())
-        }
+        val eventDescriptions =
+            listOf(
+                HandlerKind.INTERCEPT to interceptRes.asAny(),
+                HandlerKind.ON_REQUEST to reqRes.asAny(),
+                HandlerKind.ON_RESPONSE to respRes.asAny(),
+                HandlerKind.ON_FAILURE to failRes.asAny(),
+            ).filter { (_, resolved) -> resolved.isNotEmpty() }
+                .map { (kind, resolved) -> "${position.name}.${kind.displayName}" to resolved }
 
         val stage =
             if (eventDescriptions.isEmpty()) {
@@ -510,13 +494,7 @@ internal object PipelineCompiler {
             return emptyList()
         }
 
-        val pluginCounts = HashMap<String, Int>()
-        for (h in matching) {
-            val pid = h.pluginId
-            if (pid != null) {
-                pluginCounts[pid] = (pluginCounts[pid] ?: 0) + 1
-            }
-        }
+        val pluginCounts = matching.mapNotNull { it.pluginId }.groupingBy { it }.eachCount()
         val pluginSeen = HashMap<String, Int>()
         val nodes =
             matching.map { h ->
@@ -557,22 +535,21 @@ internal object PipelineCompiler {
         callStage: Stage.PositionStage?,
         attemptStage: Stage.PositionStage?,
         slots: BuildSlotAccumulator,
-    ): Array<Stage> {
-        val list = ArrayList<Stage>()
-        if (callStage != null) {
-            list.add(callStage)
-        }
-        slots.redirectSlot?.let { list.add(Stage.SlotDescriptor(SlotKind.REDIRECT, it)) }
-        slots.retrySlot?.let { list.add(Stage.SlotDescriptor(SlotKind.RETRY, it)) }
-        if (attemptStage != null) {
-            list.add(attemptStage)
-        }
-        slots.authSlot?.let { list.add(Stage.SlotDescriptor(SlotKind.AUTH, it)) }
-        list.add(Stage.SecretCheckStage)
-        slots.loggingSlot?.let { list.add(Stage.SlotDescriptor(SlotKind.LOGGING, it)) }
-        list.add(Stage.TransportStage)
-        return list.toTypedArray()
-    }
+    ): Array<Stage> =
+        buildList<Stage> {
+            if (callStage != null) {
+                add(callStage)
+            }
+            slots.redirectSlot?.let { add(Stage.SlotDescriptor(SlotKind.REDIRECT, it)) }
+            slots.retrySlot?.let { add(Stage.SlotDescriptor(SlotKind.RETRY, it)) }
+            if (attemptStage != null) {
+                add(attemptStage)
+            }
+            slots.authSlot?.let { add(Stage.SlotDescriptor(SlotKind.AUTH, it)) }
+            add(Stage.SecretCheckStage)
+            slots.loggingSlot?.let { add(Stage.SlotDescriptor(SlotKind.LOGGING, it)) }
+            add(Stage.TransportStage)
+        }.toTypedArray()
 
     private fun buildDescription(
         snapshot: BuilderSnapshot,
@@ -583,129 +560,110 @@ internal object PipelineCompiler {
         compiledSecretHeaders: Array<HttpHeaderName>,
         unmatched: List<String>,
     ): String {
-        val sb = StringBuilder()
         val transportName = describeTransportClass(snapshot.transport.javaClass)
         val transportMode = if (isTransportNonBlocking(snapshot.transport)) "non-blocking" else "blocking"
-        sb.append("HttpPipeline\n")
-        sb.append("  transport: ").append(transportName).append(" (").append(transportMode).append(")\n")
-        sb.append("  executor: ").append(if (snapshot.executor != null) "configured" else "none").append('\n')
-        sb.append("  scheduler: ").append(if (snapshot.scheduler != null) "configured" else "none").append('\n')
-        appendPluginsDescription(sb, indexedPlugins)
-        appendEventsDescription(sb, callResolved.eventDescriptions)
-        appendEventsDescription(sb, attemptResolved.eventDescriptions)
-        appendInterceptorsDescription(sb, callResolved.interceptorLabels, attemptResolved.interceptorLabels)
-        appendSlotsAndUnmatched(sb, slots, unmatched)
-        appendWarningsDescription(sb, indexedPlugins)
-        sb.append("  trusted origins: ")
-            .append(
+        return buildString {
+            appendLine("HttpPipeline")
+            appendLine("  transport: $transportName ($transportMode)")
+            append("  executor: ").appendLine(if (snapshot.executor != null) "configured" else "none")
+            append("  scheduler: ").appendLine(if (snapshot.scheduler != null) "configured" else "none")
+            appendPluginsDescription(indexedPlugins)
+            appendEventsDescription(callResolved.eventDescriptions)
+            appendEventsDescription(attemptResolved.eventDescriptions)
+            appendInterceptorsDescription(callResolved.interceptorLabels, attemptResolved.interceptorLabels)
+            appendSlotsAndUnmatched(slots, unmatched)
+            appendWarningsDescription(indexedPlugins)
+            append("  trusted origins: ").appendLine(
                 if (snapshot.trustedOrigins.isEmpty()) {
                     "call trust root only"
                 } else {
                     "call trust root, " + snapshot.trustedOrigins.joinToString(", ")
                 },
             )
-            .append('\n')
-        sb.append("  secret headers: ")
-            .append(compiledSecretHeaders.map { it.caseSensitiveName }.sorted().joinToString(", "))
-            .append('\n')
-        sb.append("  secret query parameters: ")
-            .append(
+            append("  secret headers: ")
+                .appendLine(compiledSecretHeaders.map { it.caseSensitiveName }.sorted().joinToString(", "))
+            append("  secret query parameters: ").appendLine(
                 if (slots.secretQueryParameters.isEmpty()) {
                     "none"
                 } else {
-                    slots.secretQueryParameters.distinct().sorted().joinToString(", ")
+                    slots.secretQueryParameters.sorted().joinToString(", ")
                 },
             )
-            .append('\n')
-        sb.append("  side pipeline: built on first use (inherits transport, executor, scheduler, clock, trust)\n")
-        return sb.toString()
+            appendLine("  side pipeline: built on first use (inherits transport, executor, scheduler, clock, trust)")
+        }
     }
 
-    private fun appendPluginsDescription(
-        sb: StringBuilder,
-        indexedPlugins: List<IndexedPlugin>,
-    ) {
+    private fun StringBuilder.appendPluginsDescription(indexedPlugins: List<IndexedPlugin>) {
         if (indexedPlugins.isEmpty()) {
-            sb.append("  plugins: none\n")
+            appendLine("  plugins: none")
             return
         }
-        sb.append("  plugins:\n")
+        appendLine("  plugins:")
         for (indexed in indexedPlugins) {
             val plugin = indexed.plugin
             val versionText = plugin.version ?: "none"
             val requiresText = indexed.requires.sorted().joinToString(", ", "[", "]")
-            sb.append("    - ").append(plugin.id)
-                .append(" (version=").append(versionText)
-                .append(", requires=").append(requiresText)
-                .append(")\n")
+            appendLine("    - ${plugin.id} (version=$versionText, requires=$requiresText)")
         }
     }
 
-    private fun appendEventsDescription(
-        sb: StringBuilder,
+    private fun StringBuilder.appendEventsDescription(
         eventDescriptions: List<Pair<String, List<OrderResolver.ResolvedEntry<Any>>>>,
     ) {
         for ((header, ordered) in eventDescriptions) {
-            sb.append("  ").append(header).append(":\n")
+            appendLine("  $header:")
             for (resolved in ordered) {
-                sb.append("    - ").append(resolved.label)
-                    .append(" (").append(resolved.reason).append(")\n")
+                appendLine("    - ${resolved.label} (${resolved.reason})")
             }
         }
     }
 
-    private fun appendInterceptorsDescription(
-        sb: StringBuilder,
+    private fun StringBuilder.appendInterceptorsDescription(
         callInterceptors: List<String>,
         attemptInterceptors: List<String>,
     ) {
         if (callInterceptors.isEmpty() && attemptInterceptors.isEmpty()) {
-            sb.append("  interceptors (hold threads): none\n")
+            appendLine("  interceptors (hold threads): none")
             return
         }
-        sb.append("  interceptors (hold threads):\n")
+        appendLine("  interceptors (hold threads):")
         for (label in callInterceptors) {
-            sb.append("    - CALL: ").append(label).append('\n')
+            appendLine("    - CALL: $label")
         }
         for (label in attemptInterceptors) {
-            sb.append("    - ATTEMPT: ").append(label).append('\n')
+            appendLine("    - ATTEMPT: $label")
         }
     }
 
-    private fun appendSlotsAndUnmatched(
-        sb: StringBuilder,
+    private fun StringBuilder.appendSlotsAndUnmatched(
         slots: BuildSlotAccumulator,
         unmatched: List<String>,
     ) {
-        val activeSlots = ArrayList<String>()
-        slots.redirectSlot?.let { activeSlots.add("Redirect: ${it.description}") }
-        slots.retrySlot?.let { activeSlots.add("Retry: ${it.description}") }
-        slots.authSlot?.let { activeSlots.add("Auth: ${it.description}") }
-        slots.loggingSlot?.let { activeSlots.add("Logging: ${it.description}") }
-        sb.append("  slots: ")
-            .append(if (activeSlots.isEmpty()) "none" else activeSlots.joinToString(", "))
-            .append('\n')
+        val activeSlots =
+            listOfNotNull(
+                slots.redirectSlot?.let { "Redirect: ${it.description}" },
+                slots.retrySlot?.let { "Retry: ${it.description}" },
+                slots.authSlot?.let { "Auth: ${it.description}" },
+                slots.loggingSlot?.let { "Logging: ${it.description}" },
+            )
+        append("  slots: ").appendLine(if (activeSlots.isEmpty()) "none" else activeSlots.joinToString(", "))
         if (unmatched.isNotEmpty()) {
-            sb.append("  unmatched constraints:\n")
+            appendLine("  unmatched constraints:")
             for (u in unmatched) {
-                sb.append("    - ").append(u).append('\n')
+                appendLine("    - $u")
             }
         }
     }
 
-    private fun appendWarningsDescription(
-        sb: StringBuilder,
-        indexedPlugins: List<IndexedPlugin>,
-    ) {
-        val idempotency = indexedPlugins.firstOrNull { it.plugin is Idempotency }?.plugin as? Idempotency ?: return
-        val retry = indexedPlugins.firstOrNull { it.plugin is Retry }?.plugin as? Retry ?: return
+    private fun StringBuilder.appendWarningsDescription(indexedPlugins: List<IndexedPlugin>) {
+        val idempotency = indexedPlugins.firstNotNullOfOrNull { it.plugin as? Idempotency } ?: return
+        val retry = indexedPlugins.firstNotNullOfOrNull { it.plugin as? Retry } ?: return
         if (idempotency.headerName != retry.idempotencyHeader) {
-            sb.append("  warnings:\n")
-            sb.append("    - Idempotency header '")
-                .append(idempotency.headerName.caseSensitiveName)
-                .append("' differs from Retry idempotencyHeader '")
-                .append(retry.idempotencyHeader.caseSensitiveName)
-                .append("'\n")
+            appendLine("  warnings:")
+            appendLine(
+                "    - Idempotency header '${idempotency.headerName.caseSensitiveName}' differs from " +
+                    "Retry idempotencyHeader '${retry.idempotencyHeader.caseSensitiveName}'",
+            )
         }
     }
 

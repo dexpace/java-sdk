@@ -350,9 +350,8 @@ internal object Suspensions {
         call: Call,
         error: Throwable,
         isTransportStage: Boolean,
-    ): Throwable {
-        val unwrapped = Futures.unwrap(error)
-        return when (unwrapped) {
+    ): Throwable =
+        when (val unwrapped = Futures.unwrap(error)) {
             is CancellationException ->
                 if (call.isSelfOrAncestorAborted()) {
                     call.selfOrAncestorAbortException(unwrapped)
@@ -363,7 +362,6 @@ internal object Suspensions {
             is RuntimeException, is Error -> unwrapped
             else -> IOException(unwrapped.message ?: "Async stage failed", unwrapped)
         }
-    }
 
     private fun mapStageIo(
         call: Call,

@@ -37,15 +37,8 @@ public class Order private constructor(
             Order(beforeIds, mergeIds(afterIds, pluginIds))
         }
 
-    override fun equals(other: Any?): Boolean {
-        if (this === other) {
-            return true
-        }
-        if (other !is Order) {
-            return false
-        }
-        return beforeIds == other.beforeIds && afterIds == other.afterIds
-    }
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is Order && beforeIds == other.beforeIds && afterIds == other.afterIds)
 
     override fun hashCode(): Int = Objects.hash(beforeIds, afterIds)
 

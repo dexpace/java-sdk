@@ -113,30 +113,21 @@ internal object SecretCheck {
                 "Side request carries registered secret ($secretNames) to untrusted URL '$redacted' " +
                     "which has no valid origin; no trustOrigin setting can allow it."
             }
-        throw IllegalStateException(message)
+        error(message)
     }
 
     private fun formatSecretDescriptions(
         headers: Set<String>?,
         queryNames: Set<String>?,
         hasUserinfo: Boolean,
-    ): String {
-        val parts = ArrayList<String>()
-        if (headers != null) {
-            for (name in headers) {
-                parts.add("header '$name'")
+    ): String =
+        buildList {
+            headers?.forEach { add("header '$it'") }
+            queryNames?.forEach { add("query parameter '$it'") }
+            if (hasUserinfo) {
+                add("URL userinfo")
             }
-        }
-        if (queryNames != null) {
-            for (name in queryNames) {
-                parts.add("query parameter '$name'")
-            }
-        }
-        if (hasUserinfo) {
-            parts.add("URL userinfo")
-        }
-        return parts.joinToString(", ")
-    }
+        }.joinToString(", ")
 
     private fun findPresentSecretQueryParams(
         rawQuery: String,

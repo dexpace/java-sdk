@@ -220,14 +220,7 @@ internal class Origin private constructor(
         private fun matchesAnyOrigin(
             origins: Array<Origin>,
             url: URL,
-        ): Boolean {
-            for (i in origins.indices) {
-                if (origins[i].matchesValidUrl(url)) {
-                    return true
-                }
-            }
-            return false
-        }
+        ): Boolean = origins.any { it.matchesValidUrl(url) }
 
         /**
          * Formats a redacted target-origin string for `SecretStripped` without leaking userinfo,
@@ -341,14 +334,7 @@ internal class Origin private constructor(
             }
 
         private fun asciiLowercase(s: String): String {
-            var hasUpper = false
-            for (i in 0 until s.length) {
-                if (s[i] in 'A'..'Z') {
-                    hasUpper = true
-                    break
-                }
-            }
-            if (!hasUpper) {
+            if (s.none { it in 'A'..'Z' }) {
                 return s
             }
             val chars = CharArray(s.length)

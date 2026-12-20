@@ -94,18 +94,14 @@ internal class SemVer private constructor(
          */
         internal fun parseOrNull(input: String): SemVer? {
             val beforeBuild = stripAndValidateBuildMetadata(input) ?: return null
-            val dashIdx = beforeBuild.indexOf('-')
-            val corePart: String
-            val preReleaseList: List<PreReleaseIdentifier>
-            if (dashIdx >= 0) {
-                corePart = beforeBuild.substring(0, dashIdx)
-                preReleaseList = parsePreRelease(beforeBuild.substring(dashIdx + 1)) ?: return null
-            } else {
-                corePart = beforeBuild
-                preReleaseList = emptyList()
-            }
+            val preReleaseList =
+                if ('-' in beforeBuild) {
+                    parsePreRelease(beforeBuild.substringAfter('-')) ?: return null
+                } else {
+                    emptyList()
+                }
 
-            val coreParts = corePart.split('.')
+            val coreParts = beforeBuild.substringBefore('-').split('.')
             if (coreParts.size != CORE_PART_COUNT || !coreParts.all(::isValidNumericIdentifier)) {
                 return null
             }
@@ -149,12 +145,8 @@ internal class SemVer private constructor(
             return result
         }
 
-        private fun isValidBuildMetadata(rawBuild: String): Boolean {
-            if (rawBuild.isEmpty()) {
-                return false
-            }
-            return rawBuild.split('.').all { it.isNotEmpty() && isIdentifierChars(it) }
-        }
+        private fun isValidBuildMetadata(rawBuild: String): Boolean =
+            rawBuild.isNotEmpty() && rawBuild.split('.').all { it.isNotEmpty() && isIdentifierChars(it) }
 
         private fun isValidNumericIdentifier(part: String): Boolean =
             part.isNotEmpty() &&

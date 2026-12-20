@@ -23,6 +23,7 @@ import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -54,10 +55,7 @@ private fun startCallSpan(call: Call) {
 
 @Throws(IOException::class)
 private fun prepareRunCall(call: Call) {
-    val boundParent = call.parent
-    if (boundParent != null) {
-        boundParent.registerBoundCall(call)
-    }
+    call.parent?.registerBoundCall(call)
     onCallStart(call, call.requireInitialRequest())
     if (call.isAborted()) {
         throw call.abortException()
@@ -558,7 +556,7 @@ internal fun normalizeCallFailure(
             IOException("Foreign cancellation during call", error)
         call.isCancelled && error is IOException -> mapCancelledIo(call, error)
         call.isCallDeadlineFlagSet() && !call.isCancelled && error is IOException ->
-            if (error is org.dexpace.sdk.core.http.response.exception.DeadlineExceededException) {
+            if (error is DeadlineExceededException) {
                 error
             } else {
                 call.abortException(error)

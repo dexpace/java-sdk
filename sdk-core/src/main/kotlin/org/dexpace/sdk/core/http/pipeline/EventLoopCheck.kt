@@ -35,11 +35,9 @@ internal object EventLoopCheck {
      * `io.netty.util.concurrent.EventExecutorGroup`.
      */
     internal fun checkExecutor(executor: Executor) {
-        if (nettyExecutorCache.get(executor.javaClass)) {
-            throw IllegalStateException(
-                "Event-loop executor (${executor.javaClass.name}) is rejected by sendAsync; " +
-                    "supply a worker Executor instead",
-            )
+        check(!nettyExecutorCache.get(executor.javaClass)) {
+            "Event-loop executor (${executor.javaClass.name}) is rejected by sendAsync; " +
+                "supply a worker Executor instead"
         }
     }
 
@@ -49,37 +47,21 @@ internal object EventLoopCheck {
      */
     internal fun checkCurrentThread() {
         val thread = Thread.currentThread()
-        if (reactorNonBlockingCache.get(thread.javaClass)) {
-            throw IllegalStateException(
-                "Event-loop thread (${thread.javaClass.name}) cannot run an SDK call; " +
-                    "supply a worker Executor instead",
-            )
+        check(!reactorNonBlockingCache.get(thread.javaClass)) {
+            "Event-loop thread (${thread.javaClass.name}) cannot run an SDK call; " +
+                "supply a worker Executor instead"
         }
     }
 
     private fun hasTypeInHierarchy(
         start: Class<*>,
         targetName: String,
-    ): Boolean {
-        var cur: Class<*>? = start
-        while (cur != null) {
-            if (cur.name == targetName || hasInterfaceInHierarchy(cur, targetName)) {
-                return true
-            }
-            cur = cur.superclass
-        }
-        return false
-    }
+    ): Boolean =
+        generateSequence(start) { it.superclass }
+            .any { it.name == targetName || hasInterfaceInHierarchy(it, targetName) }
 
     private fun hasInterfaceInHierarchy(
         type: Class<*>,
         targetName: String,
-    ): Boolean {
-        for (iface in type.interfaces) {
-            if (iface.name == targetName || hasInterfaceInHierarchy(iface, targetName)) {
-                return true
-            }
-        }
-        return false
-    }
+    ): Boolean = type.interfaces.any { it.name == targetName || hasInterfaceInHierarchy(it, targetName) }
 }

@@ -134,7 +134,7 @@ internal object SidePipeline {
         var collected: LinkedHashSet<Origin>? = null
         while (cur != null) {
             val origins = cur.plan?.trustedOrigins
-            if (origins != null && origins.isNotEmpty()) {
+            if (!origins.isNullOrEmpty()) {
                 val target =
                     collected
                         ?: LinkedHashSet<Origin>().also { set ->

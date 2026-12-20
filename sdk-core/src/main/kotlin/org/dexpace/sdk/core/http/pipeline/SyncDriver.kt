@@ -146,10 +146,7 @@ internal class SyncDriver(
         if (call.isCallDeadlineExceededNow()) {
             call.cancel(byDeadline = true)
         } else {
-            val leaf = call.activeLeaf as? AbortableLeaf
-            if (leaf != null) {
-                leaf.abortAttemptDeadline()
-            }
+            (call.activeLeaf as? AbortableLeaf)?.abortAttemptDeadline()
         }
     }
 

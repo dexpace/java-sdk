@@ -77,11 +77,7 @@ internal object OrderResolver {
         buildGraph(nodes, byPluginId, adj, inDegree, reasons, unmatched)
 
         val ready = PriorityQueue<Int> { a, b -> nodes[a].compareTo(nodes[b]) }
-        for (i in 0 until n) {
-            if (inDegree[i] == 0) {
-                ready.add(i)
-            }
-        }
+        (0 until n).filterTo(ready) { inDegree[it] == 0 }
 
         val ordered = ArrayList<ResolvedEntry<T>>(n)
         while (ready.isNotEmpty()) {
@@ -123,8 +119,7 @@ internal object OrderResolver {
         unordered: BooleanArray,
     ): Boolean {
         val seen = BooleanArray(adj.size)
-        val pending = ArrayDeque<Int>()
-        pending.addAll(adj[start])
+        val pending = ArrayDeque(adj[start])
         while (pending.isNotEmpty()) {
             val next = pending.removeLast()
             if (next == start) {
