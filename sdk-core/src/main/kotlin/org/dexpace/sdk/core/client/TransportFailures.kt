@@ -11,11 +11,13 @@ import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.http.response.exception.Retryable
 import org.dexpace.sdk.core.internal.Futures
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.UncheckedIOException
 import java.net.SocketTimeoutException
+import java.util.IdentityHashMap
 import java.util.concurrent.CancellationException
 
 /**
@@ -68,7 +70,8 @@ public object TransportFailures {
      * 3. Current thread interrupted → [InterruptedIOException] (flag kept).
      * 4. Timeout ([SocketTimeoutException], `HttpTimeoutException`, or attempt deadline passed) →
      *    retryable [NetworkException].
-     * 5. Any other [IOException] → retryable [NetworkException].
+     * 5. An [IOException] already implementing [Retryable] or carrying a non-retryable [Retryable]
+     *    cause → preserved unchanged; any other [IOException] → retryable [NetworkException].
      */
     @JvmStatic
     public fun classify(
@@ -91,7 +94,7 @@ public object TransportFailures {
                 } else {
                     NetworkException(messageOf(error) ?: "Attempt deadline exceeded", error)
                 }
-            error is NetworkException -> error
+            error is Retryable || hasNonRetryableCause(error) -> error
             else -> NetworkException(messageOf(error), error)
         }
 
@@ -183,4 +186,30 @@ public object TransportFailures {
 
     private fun isTimeoutFailure(error: IOException): Boolean =
         error is SocketTimeoutException || error.javaClass.name == JDK_HTTP_TIMEOUT_CLASS
+
+    private fun hasNonRetryableCause(error: Throwable): Boolean {
+        val first = error.cause
+        return when {
+            first == null || first === error -> false
+            first is Retryable -> !first.isRetryable
+            else -> hasNonRetryableDeepCause(error, first)
+        }
+    }
+
+    private fun hasNonRetryableDeepCause(
+        root: Throwable,
+        first: Throwable,
+    ): Boolean {
+        var cur: Throwable? = first.cause ?: return false
+        val seen = IdentityHashMap<Throwable, Boolean>()
+        seen[root] = java.lang.Boolean.TRUE
+        seen[first] = java.lang.Boolean.TRUE
+        while (cur != null && seen.put(cur, java.lang.Boolean.TRUE) == null) {
+            if (cur is Retryable) {
+                return !cur.isRetryable
+            }
+            cur = cur.cause
+        }
+        return false
+    }
 }

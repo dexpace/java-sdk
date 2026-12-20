@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.http.response.exception.Retryable
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.io.OkioIoProvider
@@ -275,5 +276,26 @@ class TransportFailuresTest {
 
         val cancelled = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock()).apply { cancel() }
         assertFailsWith<InterruptedIOException> { TransportFailures.checkBeforeSendAsync(cancelled) }
+    }
+
+    @Test
+    fun `classify preserves Retryable IOExceptions and wrapped non-retryable Retryable causes`() {
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val nonRetryable =
+            object : IOException("non-retryable"), Retryable {
+                override val isRetryable: Boolean = false
+            }
+        val deadline = DeadlineExceededException("nested deadline")
+        val wrapped = IOException("outer", nonRetryable)
+        val deepWrapped = IOException("l1", IOException("l2", nonRetryable))
+        val cyclicA = IOException("a")
+        val cyclicB = IOException("b", cyclicA)
+        cyclicA.initCause(cyclicB)
+
+        assertSame(nonRetryable, TransportFailures.classify(nonRetryable, live))
+        assertSame(deadline, TransportFailures.classify(deadline, live))
+        assertSame(wrapped, TransportFailures.classify(wrapped, live))
+        assertSame(deepWrapped, TransportFailures.classify(deepWrapped, live))
+        assertIs<NetworkException>(TransportFailures.classify(cyclicA, live))
     }
 }

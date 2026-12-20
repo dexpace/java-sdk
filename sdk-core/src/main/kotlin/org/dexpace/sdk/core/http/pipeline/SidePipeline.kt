@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.http.pipeline.plugins.RedirectStage
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -37,8 +38,18 @@ internal object SidePipeline {
         for (stage in mainPlan.stages) {
             when (stage) {
                 is Stage.SlotDescriptor -> {
-                    if (stage.kind != SlotKind.AUTH) {
-                        sideStages.add(stage)
+                    when (stage.kind) {
+                        SlotKind.AUTH -> Unit
+                        SlotKind.REDIRECT -> {
+                            val sideStage =
+                                if (stage.stage is RedirectStage) {
+                                    stage.stage.forSidePipeline()
+                                } else {
+                                    stage.stage
+                                }
+                            sideStages.add(Stage.SlotDescriptor(SlotKind.REDIRECT, sideStage))
+                        }
+                        SlotKind.RETRY, SlotKind.LOGGING -> sideStages.add(stage)
                     }
                 }
                 Stage.SecretCheckStage, Stage.TransportStage -> sideStages.add(stage)

@@ -305,16 +305,16 @@ internal class RetryStage(
     ): Boolean =
         DefaultRetryPredicate.isTerminalForRetry(call) ||
             delay > config.maxWait ||
-            hasCallDeadlineExceededForWait(call, delay)
+            hasWaitDeadlineExceeded(call, delay)
 
-    private fun hasCallDeadlineExceededForWait(
+    private fun hasWaitDeadlineExceeded(
         call: Call,
         delay: Duration,
     ): Boolean {
-        if (!call.hasAnyCallDeadline()) {
+        if (!hasWaitDeadline(call)) {
             return false
         }
-        val remNanos = remainingCallDeadlineNanos(call)
+        val remNanos = remainingWaitDeadlineNanos(call)
         if (remNanos <= 0L) {
             return true
         }
@@ -322,13 +322,33 @@ internal class RetryStage(
         return delayNanos == Long.MIN_VALUE || delayNanos >= remNanos
     }
 
-    private fun remainingCallDeadlineNanos(call: Call): Long {
+    private fun hasWaitDeadline(call: Call): Boolean {
+        if (call.hasCallDeadline) {
+            return true
+        }
+        var cur = call.parent
+        while (cur != null) {
+            if (cur.hasCallDeadline || cur.hasAttemptDeadline) {
+                return true
+            }
+            cur = cur.parent
+        }
+        return false
+    }
+
+    private fun remainingWaitDeadlineNanos(call: Call): Long {
         val now = call.clock.monotonic()
         var minDeadline = Long.MAX_VALUE
-        var cur: Call? = call
+        if (call.hasCallDeadline) {
+            minDeadline = call.callDeadlineNanos
+        }
+        var cur = call.parent
         while (cur != null) {
             if (cur.hasCallDeadline && cur.callDeadlineNanos < minDeadline) {
                 minDeadline = cur.callDeadlineNanos
+            }
+            if (cur.hasAttemptDeadline && cur.attemptDeadlineNanos < minDeadline) {
+                minDeadline = cur.attemptDeadlineNanos
             }
             cur = cur.parent
         }

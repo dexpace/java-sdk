@@ -43,7 +43,15 @@ import java.util.Locale
 internal class RedirectStage(
     private val redirect: Redirect,
     private val logger: ClientLogger?,
+    private val blockCrossOriginBodyResend: Boolean = false,
 ) : SlotStage {
+    internal fun forSidePipeline(): RedirectStage =
+        if (blockCrossOriginBodyResend) {
+            this
+        } else {
+            RedirectStage(redirect, logger, blockCrossOriginBodyResend = true)
+        }
+
     override val description: String =
         "maxHops=${redirect.maxHops}, follow303=${redirect.follow303}, " +
             "allowSchemeDowngrade=${redirect.allowSchemeDowngrade}"
@@ -143,11 +151,23 @@ internal class RedirectStage(
         }
         val targetUrl = resolveTarget(call, hopRequest.url, rawLocation) ?: return null
         val isCrossOrigin = !Origin.isTrusted(call, targetUrl)
+        if (isBlockedSideBodyResend(isCrossOrigin, statusCode, hopRequest)) {
+            return null
+        }
         return if (shouldFollow(hopRequest, response, targetUrl, isCrossOrigin, call)) {
             buildHopDecision(hopRequest, statusCode, targetUrl, isCrossOrigin)
         } else {
             null
         }
+    }
+
+    private fun isBlockedSideBodyResend(
+        isCrossOrigin: Boolean,
+        statusCode: Int,
+        hopRequest: Request,
+    ): Boolean {
+        val preservesBody = statusCode != SC_SEE_OTHER && hopRequest.body != null
+        return blockCrossOriginBodyResend && isCrossOrigin && preservesBody
     }
 
     private fun resolveTarget(

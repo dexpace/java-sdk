@@ -1591,6 +1591,152 @@ class RetryTest {
         }
     }
 
+    @Test
+    fun `bound side call Retry gives up at parent attempt deadline without scheduling a retry`() {
+        for (mode in drivers) {
+            verifyBoundSideCallGivesUpAtParentAttemptTimeout(mode)
+            verifyBoundSideCallJudgesRetryAfterAgainstParentAttemptDeadline(mode)
+        }
+    }
+
+    @Test
+    fun `transport and nested asTransport throwing Retryable false or DeadlineExceededException do not retry`() {
+        val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build()
+        for (mode in drivers) {
+            val cases: List<() -> IOException> =
+                listOf(
+                    { CustomRetryableIo(isRetryable = false) },
+                    { IOException("wrapped false", CustomRetryableIo(isRetryable = false)) },
+                    { DeadlineExceededException("inner deadline") },
+                )
+            for (factory in cases) {
+                val err = factory()
+                val directTransport =
+                    FakeHttpTransport(asyncMode = mode == DriverMode.ASYNC_SCHEDULER)
+                        .enqueueFailure(err)
+                        .enqueueSync { r, _ -> response(r, Status.OK) }
+                val thrown = assertFailsWith<IOException> { runCall(mode, directTransport, retry) }
+                assertSame(err, thrown, "[$mode] direct transport ${err.javaClass.simpleName} must not wrap or retry")
+                assertEquals(1, directTransport.callCount, "[$mode] must not retry ${err.javaClass.simpleName}")
+
+                val innerErr = factory()
+                val innerTransport = FakeHttpTransport().enqueueFailure(innerErr)
+                val innerPipeline = HttpPipeline.builder(innerTransport).remove(Retry.ID).build()
+                val outerPipeline =
+                    HttpPipeline.builder(innerPipeline.asTransport())
+                        .install(retry)
+                        .executor(directExecutor)
+                        .build()
+                val nestedThrown =
+                    assertFailsWith<IOException> {
+                        if (mode == DriverMode.SYNC) {
+                            outerPipeline.send(request())
+                        } else {
+                            try {
+                                outerPipeline.sendAsync(request()).get(5, TimeUnit.SECONDS)
+                            } catch (e: ExecutionException) {
+                                throw e.cause ?: e
+                            }
+                        }
+                    }
+                assertSame(innerErr, nestedThrown, "[$mode] nested ${innerErr.javaClass.simpleName} must propagate")
+                assertEquals(1, innerTransport.callCount, "[$mode] nested non-retryable IO must not retry")
+            }
+        }
+    }
+
+    private fun verifyBoundSideCallGivesUpAtParentAttemptTimeout(mode: DriverMode) {
+        val clock = FixedClock()
+        val scheduler = ManualScheduler(clock)
+        val sideCallIds = CopyOnWriteArrayList<Long>()
+        val scheduled = CopyOnWriteArrayList<RetryScheduled>()
+        val sideCalls = AtomicInteger(0)
+        val parentAttempts = AtomicInteger(0)
+        val sideReq = request(path = "/bound-side-timeout")
+        val transport =
+            FakeHttpTransport(asyncMode = mode == DriverMode.ASYNC_SCHEDULER).respond { r, call ->
+                if (r.url.path == "/bound-side-timeout") {
+                    sideCallIds.add(call.id)
+                    if (sideCalls.incrementAndGet() == 1) {
+                        clock.advance(Duration.ofSeconds(2))
+                        throw IOException("side timed out at parent attemptTimeout")
+                    }
+                }
+                response(r, Status.OK)
+            }
+        val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ofMillis(100)).build()
+        val opts =
+            RequestOptions.builder()
+                .timeout(Duration.ofSeconds(60))
+                .attemptTimeout(Duration.ofSeconds(2))
+                .build()
+        val resp =
+            runCall(mode, transport, retry, clock = clock, scheduler = scheduler, options = opts) {
+                eventSink(retryScheduledSink(scheduled))
+                onRequest(Position.ATTEMPT) { r, call ->
+                    parentAttempts.incrementAndGet()
+                    call.send(sideReq).close()
+                    r
+                }
+            }
+        resp.use { assertEquals(200, it.status.code, "[$mode]") }
+        assertEquals(2, parentAttempts.get(), "[$mode] parent must retry attempt 2 after side hit attemptTimeout")
+        assertEquals(2, sideCalls.get(), "[$mode] side call must make exactly 1 attempt per parent attempt")
+        val sideRetries = scheduled.filter { it.callId in sideCallIds }
+        assertTrue(sideRetries.isEmpty(), "[$mode] bound side Retry must emit zero RetryScheduled past attemptTimeout")
+    }
+
+    private fun verifyBoundSideCallJudgesRetryAfterAgainstParentAttemptDeadline(mode: DriverMode) {
+        val clock = FixedClock()
+        val scheduler = ManualScheduler(clock)
+        val scheduled = CopyOnWriteArrayList<RetryScheduled>()
+        val sideStatusRef = AtomicReference<Int>()
+        val sideBody = CloseCountingResponseBody.ofText("side-503")
+        val sideReqTooLong = request(path = "/side-hint-too-long")
+        val sideReqFits = request(path = "/side-hint-fits")
+        val fitsCount = AtomicInteger(0)
+        val transport =
+            FakeHttpTransport(asyncMode = mode == DriverMode.ASYNC_SCHEDULER).respond { r, _ ->
+                when (r.url.path) {
+                    "/side-hint-too-long" -> {
+                        clock.advance(Duration.ofMillis(500))
+                        response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("Retry-After" to "2"), body = sideBody)
+                    }
+                    "/side-hint-fits" -> {
+                        if (fitsCount.incrementAndGet() == 1) {
+                            response(r, Status.SERVICE_UNAVAILABLE, headers = mapOf("Retry-After" to "1"))
+                        } else {
+                            response(r, Status.OK)
+                        }
+                    }
+                    else -> response(r, Status.OK)
+                }
+            }
+        val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ofMillis(50)).build()
+        val opts =
+            RequestOptions.builder()
+                .timeout(Duration.ofSeconds(60))
+                .attemptTimeout(Duration.ofSeconds(2))
+                .build()
+        val resp =
+            runCall(mode, transport, retry, clock = clock, scheduler = scheduler, options = opts) {
+                eventSink(retryScheduledSink(scheduled))
+                onRequest(Position.ATTEMPT) { r, call ->
+                    val tooLongResp = call.send(sideReqTooLong)
+                    sideStatusRef.set(tooLongResp.status.code)
+                    assertEquals(0, sideBody.closeCount, "[$mode] give-up 503 must be returned unclosed")
+                    tooLongResp.close()
+                    call.send(sideReqFits).use { assertEquals(200, it.status.code, "[$mode]") }
+                    r
+                }
+            }
+        resp.use { assertEquals(200, it.status.code, "[$mode]") }
+        assertEquals(503, sideStatusRef.get(), "[$mode] Retry-After: 2 with 1.5s left must give up")
+        assertEquals(2, fitsCount.get(), "[$mode] Retry-After: 1 with 1.5s left must wait and retry")
+        assertEquals(1, scheduled.size, "[$mode] only the fitting side retry may emit RetryScheduled")
+        assertEquals(Duration.ofSeconds(1), scheduled.single().delay)
+    }
+
     private fun retryScheduledSink(out: MutableList<RetryScheduled>): EventSink =
         object : EventSink {
             override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.RETRY_SCHEDULED

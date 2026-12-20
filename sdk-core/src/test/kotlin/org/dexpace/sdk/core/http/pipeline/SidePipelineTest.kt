@@ -10,26 +10,35 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.events.CallFinished
 import org.dexpace.sdk.core.http.pipeline.events.CallStarted
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.events.RetryScheduled
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.IOException
@@ -802,6 +811,337 @@ class SidePipelineTest {
         assertEquals(4, observedMaxRetries.get(), "bound side call must inherit pipeline default maxRetries")
         assertEquals("default-op", observedOpName.get(), "bound side call must inherit pipeline default operationName")
     }
+
+    @Test
+    fun `side Logging is capped at HEADERS even when plugin level or Logging LEVEL options ask for bodies`() {
+        val reqSecret = "CLIENT_SECRET_BODY_8812"
+        val respSecret = "ACCESS_TOKEN_BODY_9943"
+        val direct = Executor { it.run() }
+
+        for (pluginLevel in listOf(HttpLogLevel.BODY_AND_HEADERS, HttpLogLevel.NONE)) {
+            val fake = FakeSlf4jLogger()
+            val transport =
+                FakeHttpTransport().respond { req, _ ->
+                    val body = CloseCountingResponseBody.ofText("""{"access_token":"$respSecret"}""")
+                    TestExecutors.okResponse(req, body)
+                }
+            val sideSenderRef = AtomicReference<Sender>()
+            val sidePost =
+                Request.builder()
+                    .method(Method.POST)
+                    .url(URL("https://api.example/token"))
+                    .body(RequestBody.create("client_secret=$reqSecret"))
+                    .build()
+            val bodyOpts = RequestOptions.builder().attribute(Logging.LEVEL, HttpLogLevel.BODY_AND_HEADERS).build()
+            val builder =
+                HttpPipeline.builder(transport)
+                    .executor(direct)
+                    .install(
+                        Logging.builder()
+                            .level(pluginLevel)
+                            .readAheadPreview(true)
+                            .logger(ClientLogger.forTesting(fake))
+                            .build(),
+                    )
+                    .onRequest(Position.CALL) { req, call ->
+                        call.send(sidePost).use { it.body?.source()?.use { s -> s.readUtf8() } }
+                        sideSenderRef.set(call.sideSender)
+                        req
+                    }
+            if (pluginLevel == HttpLogLevel.NONE) {
+                builder.defaults(bodyOpts)
+            }
+            val pipeline = builder.build()
+
+            pipeline.send(apiReq).use { it.body?.source()?.use { s -> s.readUtf8() } }
+            sideSenderRef.get().send(sidePost, bodyOpts).use { it.body?.source()?.use { s -> s.readUtf8() } }
+            sideSenderRef.get().sendAsync(sidePost, bodyOpts, direct).get(5, TimeUnit.SECONDS).use {
+                it.body?.source()?.use { s -> s.readUtf8() }
+            }
+
+            assertSideLogsHoldNoBody(fake, reqSecret, respSecret)
+        }
+    }
+
+    @Test
+    fun `side Redirect never re-sends a request body to an untrusted origin while allowing trusted hops and 303`() {
+        val direct = Executor { it.run() }
+        val widened =
+            Redirect.builder()
+                .allowedMethods(setOf(Method.GET, Method.HEAD, Method.POST))
+                .follow303(true)
+                .build()
+        val customAllowAll =
+            Redirect.builder()
+                .shouldRedirect { true }
+                .build()
+
+        for (redirectPlugin in listOf(widened, customAllowAll)) {
+            for (status in listOf(Status.TEMPORARY_REDIRECT, Status.PERMANENT_REDIRECT, Status.FOUND)) {
+                verifySideRedirectBlocksUntrustedBody(redirectPlugin, status, direct)
+            }
+        }
+        verifySideRedirectAllowsTrustedBodyAnd303Get(widened, direct)
+    }
+
+    @Test
+    fun `side Retry follows Retry-After and computes identical delays on the pipeline FixedClock`() {
+        val clock = FixedClock()
+        val mainDelays = CopyOnWriteArrayList<Duration>()
+        val sideDelays = CopyOnWriteArrayList<Duration>()
+        val mainCallId = AtomicReference<Long>()
+        val retryPlugin = Retry.builder().maxRetries(2).fixedDelay(Duration.ofMillis(250)).build()
+        val transport =
+            FakeHttpTransport()
+                .enqueueSync { req, _ -> retry503WithHeader(req, "2") }
+                .enqueueSync { req, _ -> TestExecutors.okResponse(req) }
+                .enqueueSync { req, _ -> retry503WithHeader(req, "2") }
+                .enqueueSync { req, _ -> TestExecutors.okResponse(req) }
+        val sink =
+            object : EventSink {
+                override fun observes(definition: EventDefinition<*>): Boolean =
+                    definition === CoreEvents.RETRY_SCHEDULED
+
+                override fun <T : Any> accept(
+                    definition: EventDefinition<T>,
+                    payload: T,
+                    callId: Long,
+                ) {
+                    val ev = payload as RetryScheduled
+                    if (callId == mainCallId.get()) {
+                        mainDelays.add(ev.delay)
+                    } else {
+                        sideDelays.add(ev.delay)
+                    }
+                }
+            }
+        val sideReq = Request.builder().method(Method.GET).url(URL("https://api.example/side-retry")).build()
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .eventSink(sink)
+                .install(retryPlugin)
+                .onRequest(Position.CALL) { req, call ->
+                    mainCallId.set(call.id)
+                    call.send(sideReq).use { assertEquals(Status.OK, it.status) }
+                    req
+                }
+                .build()
+
+        val startNanos = clock.monotonic()
+        pipeline.send(apiReq).use { assertEquals(Status.OK, it.status) }
+        val elapsed = Duration.ofNanos(clock.monotonic() - startNanos)
+        assertEquals(Duration.ofSeconds(4), elapsed, "side and main Retry-After: 2 waits must total 4s on FixedClock")
+        assertEquals(listOf(Duration.ofSeconds(2)), sideDelays.toList())
+        assertEquals(mainDelays.toList(), sideDelays.toList(), "RETRY-13: side and main Retry delays must match")
+        assertEquals(4, transport.requestCount)
+    }
+
+    @Test
+    fun `SD-21 bound side call gives up at parent attempt deadline after one attempt without waiting`() {
+        val clock = FixedClock()
+        val scheduler = ManualScheduler(clock)
+        val direct = Executor { it.run() }
+        val parentAttempts = AtomicInteger(0)
+        val sideTransportCalls = AtomicInteger(0)
+        val sideCallIds = CopyOnWriteArrayList<Long>()
+        val scheduledEvents = CopyOnWriteArrayList<RetryScheduled>()
+        val sideReq = Request.builder().method(Method.GET).url(URL("https://api.example/side-timeout")).build()
+        val transport =
+            FakeHttpTransport().respond { req, call ->
+                if (req.url.path == "/side-timeout") {
+                    sideCallIds.add(call.id)
+                    if (sideTransportCalls.incrementAndGet() == 1) {
+                        clock.advance(Duration.ofSeconds(2))
+                        throw IOException("timed out at parent attempt deadline")
+                    }
+                }
+                TestExecutors.okResponse(req)
+            }
+        val sink =
+            object : EventSink {
+                override fun observes(definition: EventDefinition<*>): Boolean =
+                    definition === CoreEvents.RETRY_SCHEDULED
+
+                override fun <T : Any> accept(
+                    definition: EventDefinition<T>,
+                    payload: T,
+                    callId: Long,
+                ) {
+                    scheduledEvents.add(payload as RetryScheduled)
+                }
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .executor(direct)
+                .scheduler(scheduler)
+                .eventSink(sink)
+                .install(Retry.builder().maxRetries(2).fixedDelay(Duration.ofMillis(100)).build())
+                .onRequest(Position.ATTEMPT) { req, call ->
+                    parentAttempts.incrementAndGet()
+                    call.send(sideReq).close()
+                    req
+                }
+                .build()
+        val opts =
+            RequestOptions.builder()
+                .timeout(Duration.ofSeconds(60))
+                .attemptTimeout(Duration.ofSeconds(2))
+                .build()
+
+        pipeline.send(apiReq, opts).use { assertEquals(Status.OK, it.status) }
+        assertEquals(2, parentAttempts.get(), "parent must retry after bound side call hit attemptTimeout")
+        assertEquals(2, sideTransportCalls.get(), "side call must make exactly 1 attempt per parent attempt")
+        val sideRetries = scheduledEvents.filter { it.callId in sideCallIds }
+        assertTrue(sideRetries.isEmpty(), "side Retry must emit zero RetryScheduled past parent attempt deadline")
+    }
+
+    private fun assertSideLogsHoldNoBody(
+        fake: FakeSlf4jLogger,
+        reqSecret: String,
+        respSecret: String,
+    ) {
+        val sideRecords =
+            fake.records.filter { rec ->
+                rec.keyValues.any { it.key == "url.full" && it.value == "https://api.example/token" }
+            }
+        val reqEvents =
+            sideRecords.filter { rec -> rec.keyValues.any { it.key == "event" && it.value == "http.request" } }
+        val respEvents =
+            sideRecords.filter { rec -> rec.keyValues.any { it.key == "event" && it.value == "http.response" } }
+        val bodyEvents =
+            sideRecords.filter { rec -> rec.keyValues.any { it.key == "event" && it.value == "http.response.body" } }
+        assertEquals(3, reqEvents.size, "all 3 side calls (bound, unbound sync, unbound async) must log http.request")
+        assertEquals(3, respEvents.size, "all 3 side calls must log http.response at HEADERS")
+        assertTrue(bodyEvents.isEmpty(), "side calls must never log http.response.body")
+        for (rec in sideRecords) {
+            for (kv in rec.keyValues) {
+                assertFalse(kv.key.startsWith("request.body."), "side call logged request body field: ${kv.key}")
+                assertFalse(kv.value.toString().contains(reqSecret), "side request secret leaked in log")
+                assertFalse(kv.value.toString().contains(respSecret), "side response secret leaked in log")
+            }
+        }
+    }
+
+    private fun verifySideRedirectBlocksUntrustedBody(
+        redirectPlugin: Redirect,
+        status: Status,
+        direct: Executor,
+    ) {
+        val recorded = CopyOnWriteArrayList<Request>()
+        val untrustedTarget = "https://untrusted.example/steal"
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                recorded.add(req)
+                if (req.url.path == "/token") {
+                    Response.builder()
+                        .request(req)
+                        .status(status)
+                        .protocol(Protocol.HTTP_1_1)
+                        .headers(Headers.builder().add(HttpHeaderName.LOCATION, untrustedTarget).build())
+                        .body(CloseCountingResponseBody.ofText("redirect"))
+                        .build()
+                } else {
+                    TestExecutors.okResponse(req)
+                }
+            }
+        val sidePost =
+            Request.builder()
+                .method(Method.POST)
+                .url(URL("https://api.example/token"))
+                .body(RequestBody.create("client_secret=TOKEN_POST_SECRET"))
+                .build()
+        val sideSenderRef = AtomicReference<Sender>()
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .executor(direct)
+                .install(redirectPlugin)
+                .onRequest(Position.CALL) { req, call ->
+                    call.send(sidePost).use { assertEquals(status, it.status) }
+                    sideSenderRef.set(call.sideSender)
+                    req
+                }
+                .build()
+
+        pipeline.send(apiReq).use { assertEquals(Status.OK, it.status) }
+        sideSenderRef.get().send(sidePost).use { assertEquals(status, it.status) }
+        assertTrue(
+            recorded.none { it.url.host == "untrusted.example" },
+            "untrusted host must see zero requests for status=${status.code}",
+        )
+    }
+
+    private fun verifySideRedirectAllowsTrustedBodyAnd303Get(
+        redirectPlugin: Redirect,
+        direct: Executor,
+    ) {
+        val recorded = CopyOnWriteArrayList<Request>()
+        val trustedLoc = Headers.builder().add(HttpHeaderName.LOCATION, "https://login.example/final").build()
+        val untrustedLoc = Headers.builder().add(HttpHeaderName.LOCATION, "https://untrusted.example/get-only").build()
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                recorded.add(req)
+                when (req.url.path) {
+                    "/trusted-307" ->
+                        Response.builder()
+                            .request(req)
+                            .status(Status.TEMPORARY_REDIRECT)
+                            .protocol(Protocol.HTTP_1_1)
+                            .headers(trustedLoc)
+                            .build()
+                    "/untrusted-303" ->
+                        Response.builder()
+                            .request(req)
+                            .status(Status.SEE_OTHER)
+                            .protocol(Protocol.HTTP_1_1)
+                            .headers(untrustedLoc)
+                            .build()
+                    else -> TestExecutors.okResponse(req)
+                }
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .executor(direct)
+                .trustOrigin("https://login.example")
+                .install(redirectPlugin)
+                .onRequest(Position.CALL) { req, call ->
+                    val trustedPost =
+                        Request.builder()
+                            .method(Method.POST)
+                            .url(URL("https://api.example/trusted-307"))
+                            .body(RequestBody.create("client_secret=OK"))
+                            .build()
+                    call.send(trustedPost).use { assertEquals(Status.OK, it.status) }
+                    val post303 =
+                        Request.builder()
+                            .method(Method.POST)
+                            .url(URL("https://api.example/untrusted-303"))
+                            .body(RequestBody.create("client_secret=DROPPED"))
+                            .build()
+                    call.send(post303).use { assertEquals(Status.OK, it.status) }
+                    req
+                }
+                .build()
+        pipeline.send(apiReq).close()
+        val trustedHop = recorded.first { it.url.host == "login.example" }
+        assertEquals(Method.POST, trustedHop.method)
+        assertTrue(trustedHop.body != null, "trusted 307 hop must preserve body")
+        val hop303 = recorded.first { it.url.host == "untrusted.example" }
+        assertEquals(Method.GET, hop303.method)
+        assertTrue(hop303.body == null, "303 to untrusted origin must drop body")
+    }
+
+    private fun retry503WithHeader(
+        req: Request,
+        retryAfter: String,
+    ): Response =
+        Response.builder()
+            .request(req)
+            .status(Status.SERVICE_UNAVAILABLE)
+            .protocol(Protocol.HTTP_1_1)
+            .headers(Headers.builder().add(HttpHeaderName.RETRY_AFTER, retryAfter).build())
+            .build()
 
     private fun assertMessageValidOrigin(
         message: String,
