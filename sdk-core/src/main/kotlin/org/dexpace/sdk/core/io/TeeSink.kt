@@ -148,17 +148,12 @@ internal class TeeSink(
     override fun writeAll(source: Source): Long {
         var total = 0L
         while (true) {
-            val read = source.read(scratch, SCRATCH_BYTES)
-            when {
-                read == -1L -> break // EOF — normal termination
-                read == 0L -> throw IOException(
-                    "Source returned 0 for byteCount=$SCRATCH_BYTES which violates the Source.read contract",
-                )
-                else -> {
-                    drainScratch()
-                    total += read
-                }
+            val read = source.readNonZero(scratch, SCRATCH_BYTES)
+            if (read == -1L) {
+                break // EOF — normal termination
             }
+            drainScratch()
+            total += read
         }
         return total
     }

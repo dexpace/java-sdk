@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.response
 
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.readNonZero
 import java.io.IOException
 
 /**
@@ -91,7 +92,7 @@ public fun interface ResponseHandler<out T> {
                     // closed deterministically so its segments are recycled even if the drain
                     // throws mid-stream, rather than leaning on the GC.
                     Io.provider.buffer().use { scratch ->
-                        while (source.read(scratch, DRAIN_CHUNK_BYTES) != -1L) {
+                        while (source.readNonZero(scratch, DRAIN_CHUNK_BYTES) != -1L) {
                             scratch.clear()
                         }
                     }

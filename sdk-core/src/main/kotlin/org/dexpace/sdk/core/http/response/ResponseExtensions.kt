@@ -259,7 +259,7 @@ private fun bufferErrorBody(response: Response): Response {
             val src = b.source()
             var remaining = MAX_BUFFERED_ERROR_BODY_BYTES
             while (remaining > 0L) {
-                val n = src.read(buffer, remaining)
+                val n = src.readNonZero(buffer, remaining)
                 if (n < 0L) break
                 remaining -= n
             }
