@@ -7,7 +7,6 @@
 
 package org.dexpace.sdk.core.client
 
-import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
@@ -25,7 +24,9 @@ import java.util.concurrent.CancellationException
  *
  * Every transport checks [checkBeforeSend] before writing bytes to the wire and routes native
  * failures through [classify] or [interrupted], reading [Call]'s flags before exception types so
- * cancellations and deadlines are classified identically across transports.
+ * cancellations and deadlines are classified identically across transports. A non-blocking
+ * [HttpTransport.executeAsync] calls [checkBeforeSendAsync] and [classifyAsync] instead, which
+ * ignore the submitting thread's interrupt flag: that thread is not the call's (TRANSPORT-32).
  */
 public object TransportFailures {
     private const val JDK_HTTP_TIMEOUT_CLASS = "java.net.http.HttpTimeoutException"
@@ -52,9 +53,14 @@ public object TransportFailures {
 
     /**
      * Non-blocking pre-send check for [HttpTransport.executeAsync]: enforces [call]'s cancellation
-     * flag and call/attempt deadlines without inspecting the submitting thread's interrupt flag.
+     * flag and call/attempt deadlines without inspecting the submitting thread's interrupt flag,
+     * which belongs to whichever thread submitted the call, not to the call.
+     *
+     * @throws InterruptedIOException if [call] is cancelled.
+     * @throws DeadlineExceededException if [call]'s call deadline has passed.
+     * @throws NetworkException if an attempt deadline has passed while call time remains.
      */
-    @InternalDexpaceApi
+    @JvmStatic
     @Throws(IOException::class)
     public fun checkBeforeSendAsync(call: Call) {
         if (call === Call.NONE) {
@@ -101,9 +107,10 @@ public object TransportFailures {
     /**
      * Classifies an asynchronously delivered transport failure (potentially wrapped in
      * `CompletionException` / `ExecutionException`, or arriving as [UncheckedIOException] or
-     * [CancellationException]) against [call]'s flags, returning non-I/O failures untouched.
+     * [CancellationException]) against [call]'s flags, returning non-I/O failures untouched. Use it
+     * for the failure an [HttpTransport.executeAsync] stage completes with.
      */
-    @InternalDexpaceApi
+    @JvmStatic
     public fun classifyAsync(
         error: Throwable,
         call: Call,

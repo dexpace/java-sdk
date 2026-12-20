@@ -284,7 +284,9 @@ public abstract interface class org/dexpace/sdk/core/client/TimedWait {
 public final class org/dexpace/sdk/core/client/TransportFailures {
 	public static final field INSTANCE Lorg/dexpace/sdk/core/client/TransportFailures;
 	public static final fun checkBeforeSend (Lorg/dexpace/sdk/core/client/Call;)V
+	public static final fun checkBeforeSendAsync (Lorg/dexpace/sdk/core/client/Call;)V
 	public static final fun classify (Ljava/io/IOException;Lorg/dexpace/sdk/core/client/Call;)Ljava/io/IOException;
+	public static final fun classifyAsync (Ljava/lang/Throwable;Lorg/dexpace/sdk/core/client/Call;)Ljava/lang/Throwable;
 	public static final fun interrupted (Ljava/lang/InterruptedException;Lorg/dexpace/sdk/core/client/Call;)Ljava/io/InterruptedIOException;
 }
 
