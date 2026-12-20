@@ -50,6 +50,7 @@ class TeeOutputStreamTest {
         try {
             tee.write("first\n".toByteArray(StandardCharsets.UTF_8))
             assertTrue(entered.await(5, TimeUnit.SECONDS), "the capture's thread must reach the original stream")
+            assertEquals(listOf("first"), lines, "a chunk's lines are recorded before it is copied")
 
             val writer = thread { tee.write("second\r\npartial".toByteArray(StandardCharsets.UTF_8)) }
             writer.join(TimeUnit.SECONDS.toMillis(5))

@@ -272,8 +272,10 @@ internal class TeeOutputStream(
     }
 
     /**
-     * Waits until everything written before the call has reached [downstream] and its lines, an
-     * unfinished last one included, have been handed to [onLine].
+     * Waits, at most [DRAIN_TIMEOUT_SECONDS], until everything written before the call has been
+     * handed to [onLine], an unfinished last line included, and copied to [downstream]. A chunk's
+     * lines reach [onLine] before it is copied, so they are recorded even when [downstream] then
+     * blocks; a drain queued behind that blocked copy returns at the timeout.
      */
     fun drain() {
         val done = CountDownLatch(1)
@@ -309,10 +311,10 @@ internal class TeeOutputStream(
                 }
                 is ByteArray -> forward(item)
                 is Drain -> {
-                    flushDownstream()
                     if (lineBuffer.size() > 0) {
                         onLine(drainLine())
                     }
+                    flushDownstream()
                     item.done.countDown()
                 }
             }
@@ -320,17 +322,17 @@ internal class TeeOutputStream(
     }
 
     private fun forward(chunk: ByteArray) {
-        try {
-            downstream.write(chunk)
-        } catch (_: IOException) {
-            // The runner's stream failed; keep recording the lines.
-        }
         for (byte in chunk) {
             when (val value = byte.toInt() and BYTE_MASK) {
                 NEWLINE -> onLine(drainLine())
                 CARRIAGE_RETURN -> Unit
                 else -> lineBuffer.write(value)
             }
+        }
+        try {
+            downstream.write(chunk)
+        } catch (_: IOException) {
+            // The runner's stream failed; the lines are already recorded.
         }
     }
 
