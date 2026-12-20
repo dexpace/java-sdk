@@ -36,8 +36,8 @@ The seams both tiers dispatch against all ship on `main`:
   `Response.parsedWith(handler)` or `ParsedResponse.of(response, handler)`.
 - **`Response.throwOnError()`** (`ResponseExtensions.kt` in `sdk-core`). For a 4xx/5xx it throws
   the mapped `HttpException`, carrying a buffered copy of the error body (capped at 1 MiB). Every
-  other status, including a 1xx and a 3xx that no redirect step followed, comes back unchanged
-  with its body intact. On its own it is therefore an error check, not a success check.
+  other status, including a 1xx and a 3xx that the `Redirect` plugin did not follow, comes back
+  unchanged with its body intact. On its own it is therefore an error check, not a success check.
 - **`Response.deserialize(serde, Class)` and `Response.deserialize(serde, TypeRef)`** (same file).
   Codec-neutral decoding against the core `Serde`. The body streams through `serde.deserializer`
   into the target type, and the response is closed afterwards, on success or failure. A missing
@@ -53,15 +53,17 @@ The seams both tiers dispatch against all ship on `main`:
   `throwOnError()`. On any other status it closes the response and throws a `SerdeException` that
   leads with the status and keeps the `ETag`/`Location` context. Generated code does not call it
   (see "Design decisions"), but the generated success guard below copies its non-2xx contract.
-- **`HttpClient.execute(request, options)`** (`org.dexpace.sdk.core.client`). The transport SPI's
-  per-call overload. `HttpPipeline` implements `HttpClient` and routes `execute(request, options)`
-  into `send(request, options)`, so a configured pipeline stands in for the transport and threads
-  the options to every step and the terminal dispatch (PIPE-13).
+- **`Sender.send(request, options)` and `Sender.sendAsync(request, options)`**
+  (`org.dexpace.sdk.core.client`). The caller-facing send seam implemented by `HttpPipeline`. It
+  creates a single `Call` object (`CALL-1`), merges defaults with per-call `RequestOptions`, and
+  runs the single engine for both blocking and async calls (`PIPE-41`, `PIPE-50`).
 - **`OperationParams.toRequest(baseUrl)`** (`org.dexpace.sdk.core.operation`). Assembles a
   `Request` from an operation's typed path/query/header/body projections, with no URL string
-  surgery (SEAM-26, SEAM-27).
+  surgery (SEAM-26, SEAM-27). Generated operations attach `params.operationName` onto
+  `RequestOptions` via `options.newBuilder().operationName(params.operationName).build()` when the
+  caller did not already set one.
 
-Error mapping and decoding are not pipeline steps in this design. They compose at the
+Error mapping and decoding are not pipeline plugins in this design. They compose at the
 generated-service layer as one `ResponseHandler`, so the pipeline keeps returning a raw
 `Response`.
 
@@ -82,7 +84,7 @@ public interface ModelService {
     /**
      * Cooked tier: returns the decoded body, and the response is closed. Throws the mapped
      * HttpException on a 4xx/5xx, and a SerdeException naming the status on any other non-2xx
-     * status (a 1xx, or a 3xx the redirect step did not follow, such as a 304). Because this
+     * status (a 1xx, or a 3xx the Redirect plugin did not follow, such as a 304). Because this
      * operation's body is JSON, a 2xx with a missing or empty body also throws a SerdeException.
      */
     public fun retrieve(
@@ -122,7 +124,7 @@ public interface ModelService {
 ```kotlin
 // GENERATED: illustrative target output.
 internal class ModelServiceImpl(
-    private val http: HttpClient, // the client's HttpPipeline
+    private val sender: Sender, // the client's HttpPipeline
     serde: Serde,
     private val baseUrl: String,
 ) : ModelService {
@@ -144,9 +146,22 @@ internal class ModelServiceImpl(
         override fun retrieve(
             params: ModelRetrieveParams,
             options: RequestOptions,
-        ): ParsedResponse<Model> = http.execute(params.toRequest(baseUrl), options).parsedWith(retrieveHandler)
+        ): ParsedResponse<Model> {
+            val callOptions = withOperationName(options, params.operationName)
+            return sender.send(params.toRequest(baseUrl), callOptions).parsedWith(retrieveHandler)
+        }
     }
 }
+
+private fun withOperationName(
+    options: RequestOptions,
+    operationName: String?,
+): RequestOptions =
+    if (options.operationName != null || operationName == null) {
+        options
+    } else {
+        options.newBuilder().operationName(operationName).build()
+    }
 ```
 
 ### The success guard
@@ -163,7 +178,7 @@ internal fun <T> successOnly(decode: ResponseHandler<T>): ResponseHandler<T> =
         response.throwOnError()
         val status = response.status
         if (!status.isSuccess) {
-            // A 1xx, or a 3xx the redirect step did not follow: a status condition, not a decode
+            // A 1xx, or a 3xx the Redirect plugin did not follow: a status condition, not a decode
             // failure. Capture the context before close() discards the response.
             val message =
                 buildString {
@@ -192,18 +207,19 @@ The handler is chosen from the operation's success response, and every row goes 
   success response (a `302` whose `Location` is the result, say), the generator reports the
   operation as unsupported instead of emitting it, because its outcome would depend on the pipeline
   rather than on the operation:
-  - Under the sync `HttpPipeline` (`HttpPipeline.standard` included), `DefaultRedirectStep` follows
-    a `301`/`302`/`307`/`308` that carries a `Location` when the request method is in
-    `HttpRedirectOptions.allowedMethods` (`GET` and `HEAD` by default). A `GET` operation's handler
-    therefore sees the redirect target's response, after an extra and possibly cross-origin
-    request, and never the declared `302`. A `POST` that gets the same `302` is not followed, so
-    it reaches the guard, which throws the status-naming `SerdeException`.
-  - The async pipeline has no redirect step, so the same `GET` operation would see the `302` there.
-  - Nothing lets a generated operation opt out of redirect following: `RequestOptions` carries only
-    `timeout`, `tags`, and `maxRetries`, and `DefaultRedirectStep` reads none of them.
+  - `HttpPipeline.builder(transport)` installs `Redirect` by default, which follows
+    `301`/`302`/`307`/`308` responses carrying a `Location` header when the request method is in
+    `Redirect.Builder.allowedMethods` (`GET` and `HEAD` by default) on both sync (`send`) and
+    async (`sendAsync`) calls. A `GET` operation's handler therefore sees the redirect target's
+    response, after an extra and possibly cross-origin request, and never the declared `302`. A
+    `POST` that gets the same `302` is not followed, so it reaches the guard, which throws the
+    status-naming `SerdeException`.
+  - Nothing in `RequestOptions` currently disables redirect following for a single call:
+    `RequestOptions` carries `timeout`, `attemptTimeout`, `maxRetries`, `security`,
+    `operationName`, and typed `AttributeKey` attributes, and `Redirect` reads none of them.
 
-  Supporting such an operation needs per-call redirect control. That would be a new
-  `RequestOptions` field or attribute, and the per-call options model is being decided in #467.
+  Supporting such an operation requires per-call redirect opt-out on `RequestOptions` or a
+  dedicated pipeline with `Redirect` removed.
 - **`TypeRef` built once.** The parametric row's `TypeRef` lives in a field next to the handler,
   not inside the lambda. Constructing one reflects on its generic superclass, and it must be
   created where the type argument is concrete.
@@ -250,9 +266,9 @@ val decoded: Model =
   non-2xx status, and only then does the decoder run. What counts as success is therefore the same
   for every content type: a 2xx, and nothing else. Without the guard, the no-body and text rows
   would treat a 1xx or an unfollowed 3xx as success, because `throwOnError()` passes those through.
-  Such a 3xx does reach the terminal handler. The default `HttpRedirectOptions` follows only `GET`
-  and `HEAD`, follows a `303` only when `follow303` is set, and stops after three hops. In each of
-  those cases `DefaultRedirectStep` returns the 3xx as the result. Two concrete failures the guard
+  Such a 3xx does reach the terminal handler. The default `Redirect` plugin follows only `GET`
+  and `HEAD`, follows a `303` only when `follow303(true)` is set, and stops after three hops. In
+  each of those cases `Redirect` returns the 3xx as the result. Two concrete failures the guard
   prevents:
   - a generated no-body `PUT` that gets a `307` would return `Unit` for a write the server never
     performed;
@@ -319,32 +335,32 @@ val decoded: Model =
   runs the error handler before returning. The cost of deferring is that a raw caller who reads
   headers and never calls `value()` does not see an exception for an error status. Every generated
   raw method's KDoc says so. The cooked tier is unaffected, because it calls `value()` immediately.
-  One interaction to keep: if the injected pipeline installs `ThrowOnHttpErrorStep` (or, for the
-  async pipeline, `AsyncThrowOnHttpErrorStep`), a 4xx/5xx fails the call before the raw tier sees
-  it (`execute` throws, or the async future completes exceptionally), and raw errors become eager.
-  The generated client therefore builds its pipelines without either step, and rejects or strips
-  them from a caller-supplied pipeline. Neither `HttpPipeline.standard(...)` (redirect, retry,
-  instrumentation) nor `AsyncHttpPipeline.standard(...)` (retry, instrumentation) includes them.
+  One interaction to keep: if the injected pipeline installs `ThrowOnHttpError`, a 4xx/5xx fails the
+  call before the raw tier sees it (`send` throws, or `sendAsync` completes exceptionally), and raw
+  errors become eager. The generated client therefore builds its pipeline without
+  `ThrowOnHttpError`, and rejects or strips it from a caller-supplied pipeline.
+  `HttpPipeline.builder(transport)` installs only `Redirect` and `Retry` by default.
 
-- **Per-call options reach the transport in every tier.** Every generated method takes
-  `options: RequestOptions` and passes it to `HttpClient.execute(request, options)`. The
-  no-options forms pass `RequestOptions.EMPTY`, the SDK's "override nothing" value. The pipeline
-  threads the options to every step and into the transport (PIPE-13). The retry step honours a
-  per-call `maxRetries`, and the transports apply a per-call `timeout`. What `RequestOptions`
-  carries may grow under #467; the threading does not change.
+- **Per-call options reach the pipeline in every tier.** Every generated method takes
+  `options: RequestOptions` and passes it to `Sender.send(request, options)` (or
+  `Sender.sendAsync(request, options)`). The no-options forms pass `RequestOptions.EMPTY`, the
+  SDK's "override nothing" value. The pipeline merges defaults with per-call options once at call
+  entry (`CALL-1`, `PIPE-48`) and makes them immutable on the `Call` object handed to every hook,
+  interceptor, authenticator, and transport (`Retry` honours `maxRetries`, the engine enforces
+  `timeout` and `attemptTimeout`, `Auth` reads `security`, and `Logging`/events read
+  `operationName`).
 
-- **The injected `HttpClient` is the client's `HttpPipeline`.** Generated services hold an
-  `HttpClient`, and the root client hands them its configured pipeline. Because `HttpPipeline`
-  implements `HttpClient`, whatever steps that pipeline is built with (redirect, retry, auth,
-  logging) apply to every generated call, and the generated code never touches the raw transport.
+- **The injected `Sender` is the client's `HttpPipeline`.** Generated services hold a `Sender`,
+  and the root client hands them its configured pipeline. Whatever plugins that pipeline is built
+  with (`Redirect`, `Retry`, `Auth`, `Logging`, `Monitor`, …) apply to every generated call, and
+  the generated code never touches the raw transport.
 
 - **Requests come from `OperationParams.toRequest(baseUrl)`.** The params class implements
   `OperationParams`, so path, query, header, and body placement is typed and the URL is assembled
-  by the runtime. Generated operations do not call `toRequestContext`: whether they promote a
-  per-call context at all depends on #472, which may retire the context chain. #466 may move body
-  encoding out of the params class and into assembly against the client's `Serde`
-  (`toRequest(baseUrl, serde)`). The generated dispatch line would then pass the node's serde, but
-  the public tier and overload shape do not change.
+  by the runtime. There is no context promotion chain: `operationName` travels on
+  `RequestOptions`. #466 may move body encoding out of the params class and into assembly against
+  the client's `Serde` (`toRequest(baseUrl, serde)`). The generated dispatch line would then pass
+  the node's serde, but the public tier and overload shape do not change.
 
 - **`Closeable` + `use {}` + KDoc, no `@MustBeClosed`.** The raw tier hands the caller an open
   `ParsedResponse`. Callers close it with Kotlin `use {}` or Java try-with-resources, and the KDoc
@@ -352,26 +368,21 @@ val decoded: Model =
   lint dependency. Only the raw tier transfers ownership: a raw caller who reads metadata and
   forgets to close leaks the connection, while the cooked tier cannot leak.
 
-- **Async mirror (depends on #471).** If async generation stays, a `ModelServiceAsync` returns
+- **Async mirror over `Sender.sendAsync`.** A `ModelServiceAsync` returns
   `CompletableFuture<Model>` (cooked) and `CompletableFuture<ParsedResponse<Model>>` (raw). It
-  dispatches through `AsyncHttpClient.executeAsync(request, options)`, backed by the client's
-  `AsyncHttpPipeline`, which implements `AsyncHttpClient`. The same guarded handler is reused. The
-  guard matters more there: the SDK has no async redirect step, and both reference transports
-  default to not following redirects, so every 3xx reaches the async handler. Four constraints
-  apply:
-  - The async pipeline excludes `AsyncThrowOnHttpErrorStep`, for the same reason the sync one
-    excludes `ThrowOnHttpErrorStep` (see "The raw tier defers error mapping to `value()`"): with it,
-    a 4xx/5xx completes the pipeline's future exceptionally, so the raw future never delivers a
+  dispatches directly through `Sender.sendAsync(request, options)` on the same `Sender` (the
+  client's `HttpPipeline`) — there is no separate async pipeline or async transport SPI. The same
+  guarded handler is reused, and three constraints apply:
+  - The pipeline excludes `ThrowOnHttpError`, for the same reason as the sync tier: with it, a
+    4xx/5xx completes the future exceptionally, so the raw future never delivers a
     `ParsedResponse`.
   - The raw future completes with an undecoded `ParsedResponse`, and decoding happens when the
     caller calls `value()`, on the caller's thread.
-  - The cooked future decodes in a continuation on whichever thread completes the transport
-    future, usually the transport's callback thread, so decoding blocks that thread. This is the
-    same caveat `CompletableFuture<Response>.handleWith(handler)` (`AsyncResponseHandlers.kt`)
-    documents.
-  - A plain `thenApply` chain is not enough. Cancelling the returned future must cancel the
-    transport future, as `AsyncPaginator` does. A `Response` delivered after the returned future
-    was already settled can never reach the caller, so the generated code must close it (ASYNC-5).
+  - The cooked tier can use `Sender.sendAsync(request, handler, options)`, which runs the handler
+    on the completion executor, closes the response on every exit, propagates cancellation into the
+    in-flight call, and closes any response delivered after the returned future has already been
+    settled (`ASYNC-5`). Callers should supply a blocking-capable executor when handlers parse
+    streams.
 
 ## Runtime references
 
@@ -387,21 +398,21 @@ val decoded: Model =
   and `org.dexpace.sdk.core.serde.SerdeException`: what the generated `successOnly` guard uses.
 - `org.dexpace.sdk.serde.jackson.jsonHandlerOrThrow` (`sdk-serde-jackson`): the Jackson
   status-aware handler whose non-2xx contract the guard copies. Generated code does not call it.
-- `org.dexpace.sdk.core.http.pipeline.steps.DefaultRedirectStep` and `HttpRedirectOptions`: why an
-  unfollowed 3xx can reach the handler, and why a declared 3xx success is out of scope.
-- `org.dexpace.sdk.core.http.pipeline.steps.ThrowOnHttpErrorStep` / `AsyncThrowOnHttpErrorStep`:
-  the steps the generated pipelines must not contain.
-- `org.dexpace.sdk.core.client.HttpClient` / `AsyncHttpClient`: the per-call `execute` /
-  `executeAsync` overloads the tiers dispatch through.
-- `org.dexpace.sdk.core.http.pipeline.HttpPipeline` / `AsyncHttpPipeline`: the configured clients
-  that implement those SPIs.
-- `org.dexpace.sdk.core.http.request.RequestOptions`: per-call overrides; `RequestOptions.EMPTY`.
+- `org.dexpace.sdk.core.http.pipeline.plugins.Redirect`: why an unfollowed 3xx can reach the
+  handler, and why a declared 3xx success is out of scope.
+- `org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError`: the plugin the generated pipeline
+  must not install.
+- `org.dexpace.sdk.core.client.Sender`: the `send` / `sendAsync` seam the tiers dispatch through.
+- `org.dexpace.sdk.core.http.pipeline.HttpPipeline`: the configured pipeline implementing `Sender`
+  (`PIPE-41`, `PIPE-50`).
+- `org.dexpace.sdk.core.http.request.RequestOptions`: per-call overrides including `operationName`;
+  `RequestOptions.EMPTY`.
 - `org.dexpace.sdk.core.operation.OperationParams`: `toRequest(baseUrl)`.
 
 ## Issue mapping
 
 Refs #55. This doc specifies the shape the issue asks for. The issue's acceptance criteria (tiers
-generated, a test) need the generator. Its tests should cover, with a stub `HttpClient`:
+generated, a test) need the generator. Its tests should cover, with a stub `Sender`:
 
 - cooked decodes once;
 - raw reads headers without decoding;
@@ -414,4 +425,4 @@ generated, a test) need the generator. Its tests should cover, with a stub `Http
 - a JSON operation that receives a `204` with a zero-length body, as both reference transports
   deliver it, throws a `SerdeException` (today a `DeserializationException` that does not name the
   target type; see the SERDE-27 gap above);
-- per-call options reach the transport.
+- per-call options (including `operationName`) reach the `Sender`.

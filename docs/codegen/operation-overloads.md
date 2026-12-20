@@ -46,9 +46,9 @@ All optionality inside the request lives in the params object's builder, not in 
 
 The obvious Kotlin move is a default argument, `options: RequestOptions = RequestOptions.EMPTY`,
 plus `@JvmOverloads` so Java callers get the shorter form. That does not compile on a service
-interface: kotlinc (checked with 2.4.21) rejects it with *"'@JvmOverloads' annotation cannot be used
-on interface methods"*. A default value on an abstract interface method without `@JvmOverloads` is
-invisible to Java, which would have to pass `RequestOptions.EMPTY` on every call.
+interface: kotlinc rejects it with *"'@JvmOverloads' annotation cannot be used on interface
+methods"*. A default value on an abstract interface method without `@JvmOverloads` is invisible to
+Java, which would have to pass `RequestOptions.EMPTY` on every call.
 
 So every shape is emitted as an explicit pair: one method with a trailing `options: RequestOptions`,
 and one without it. The one without is an interface default method that passes
@@ -56,14 +56,10 @@ and one without it. The one without is an interface default method that passes
 Because these compile to JVM default methods, a Java implementation (a test fake, for example)
 implements only the canonical method, so no implementation can drop a caller's per-call options.
 
-The delegation direction is the one `HttpPipeline.send` and `AsyncHttpPipeline.sendAsync` already
-use on `main`: the no-options form delegates with `RequestOptions.EMPTY`. Those are methods on
-final classes, not interface defaults, so only the direction carries over. `HttpClient` and
-`AsyncHttpClient` deliberately invert the pair so they stay single-abstract-method
-`fun interface`s. Their abstract member is the no-options `execute(request)` /
-`executeAsync(request)`, and the `(request, options)` form is a default that ignores `options`.
-Generated service interfaces must not copy that shape: a Java fake would implement only the
-no-options method, and every per-call option passed to it would be silently dropped.
+The delegation direction matches `Sender.send` and `Sender.sendAsync` (`PIPE-41`): the abstract
+method is `(request, options)`, and the no-options overload delegates with `RequestOptions.EMPTY`.
+Generated service interfaces follow that same direction so no implementation can silently drop
+per-call options.
 
 ### The curated set (the only overloads generated)
 
@@ -102,8 +98,8 @@ These rules are deterministic, so the generator stays mechanical.
 6. **Never vary optional params positionally.** Optional params live in the builder. This is the
    rule that removes the cross-product.
 7. **Emit the identical set in every tier.** Raw returns `ParsedResponse<T>`, cooked returns `T`,
-   and the async mirror wraps both in `CompletableFuture` (async depends on #471). A tier never adds
-   overloads of its own.
+   and the async mirror wraps both in `CompletableFuture` over `Sender.sendAsync`. A tier never
+   adds overloads of its own.
 
 ### Target output
 
@@ -183,17 +179,14 @@ The rules reject a positional overload for an operation with two required scalar
 
 - **Explicit pairs instead of default arguments.** See above: `@JvmOverloads` does not compile on
   interface methods, and a bare default argument hides the short form from Java. Explicit pairs
-  serve both languages. They take the delegation direction of `HttpPipeline.send`, not the
-  inverted `HttpClient.execute` pair. The cost is two declarations per shape, which is why the set
-  is keyed on required inputs only.
+  serve both languages. They follow the delegation direction of `Sender.send` / `Sender.sendAsync`.
+  The cost is two declarations per shape, which is why the set is keyed on required inputs only.
 
-- **Default methods carry a hidden class under Kotlin's default mode.** Under kotlinc's default
-  `-jvm-default=enable`, an interface with default methods also compiles a `$DefaultImpls` class
-  with one static bridge per default method, and `apiCheck` pins those bridges too
-  (`sdk-core/api/sdk-core.api` lists `HttpClient$DefaultImpls`). The bridges exist only for Kotlin
-  code compiled in the old `disable` mode, and a new generated module has no such callers. A
-  generated module can therefore compile with `-jvm-default=no-compatibility` to drop them. That
-  is a build setting for the generator's output module, and the overload rules do not depend on it.
+- **No `$DefaultImpls` bridges with `-jvm-default=no-compatibility`.** Under Kotlin's legacy
+  `enable` mode, an interface with default methods compiles a `$DefaultImpls` class with one static
+  bridge per default method, and `apiCheck` pins those bridges too. This repository compiles with
+  `-jvm-default=no-compatibility` (SD-74) to omit `$DefaultImpls` bridges; a generated module
+  should do the same.
 
 - **Optionality lives in the params builder.** Optional params never fork into overloads. An
   optional, nullable field keeps "send `null`" distinct from "omit" inside the params type, using
@@ -215,22 +208,19 @@ The rules reject a positional overload for an operation with two required scalar
 - **Uniform across tiers.** Because every tier has the same set, the tiers stay in lockstep, and
   the cross-tier matrix multiplies a small constant (at most four) rather than a dozen.
 
-- **One trailing options value.** `RequestOptions` is the per-call override type on `main`
-  (`org.dexpace.sdk.core.http.request.RequestOptions`, with `RequestOptions.EMPTY` as "override
-  nothing"). #467 may make it richer. These rules hold as long as per-call overrides remain a single
-  trailing value object.
+- **One trailing options value.** `RequestOptions` (`org.dexpace.sdk.core.http.request.RequestOptions`,
+  with `RequestOptions.EMPTY` as "override nothing") carries `timeout`, `attemptTimeout`,
+  `maxRetries`, `security`, `operationName`, and typed `AttributeKey` attributes. Every generated
+  operation takes that single trailing value object.
 
 ## Runtime references
 
 - `org.dexpace.sdk.core.http.request.RequestOptions`: the trailing per-call argument;
   `RequestOptions.EMPTY` for the no-options forms.
-- `org.dexpace.sdk.core.http.pipeline.HttpPipeline.send(request)` / `send(request, options)` and
-  `AsyncHttpPipeline.sendAsync(request)` / `sendAsync(request, options)`: the delegation direction
-  the generated pairs follow (the no-options form passes `RequestOptions.EMPTY`).
-- `org.dexpace.sdk.core.client.HttpClient.execute(request)` / `execute(request, options)` and
-  `AsyncHttpClient.executeAsync(...)`: the deliberate counter-example. The abstract member is the
-  no-options form and the default ignores `options`, which keeps them `fun interface`s. Generated
-  service interfaces do not copy this shape.
+- `org.dexpace.sdk.core.client.Sender`: `send(request)` / `send(request, options)` and
+  `sendAsync(request)` / `sendAsync(request, options)` — the delegation direction the generated
+  pairs follow (the no-options form passes `RequestOptions.EMPTY`).
+- `org.dexpace.sdk.core.http.pipeline.HttpPipeline`: implements `Sender`.
 - `org.dexpace.sdk.core.operation.OperationParams`: what the generated params class implements.
 - `org.dexpace.sdk.core.serde.Tristate`: the three-state optional field of a params class.
 - Explicit-API strict mode and `apiCheck` (see the root `CLAUDE.md`): the enforcement that makes a

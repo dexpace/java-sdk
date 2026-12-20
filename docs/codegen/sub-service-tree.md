@@ -37,16 +37,16 @@ public interface DexpaceClient {
 }
 
 internal class DexpaceClientImpl(
-    private val http: HttpClient, // the client's HttpPipeline
+    private val sender: Sender, // the client's HttpPipeline
     private val serde: Serde,
     private val baseUrl: String,
 ) : DexpaceClient {
     // Built on first access, then shared. PUBLICATION takes no lock; see "Design decisions".
     private val models: ModelService by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        ModelServiceImpl(http, serde, baseUrl)
+        ModelServiceImpl(sender, serde, baseUrl)
     }
     private val fineTuning: FineTuningService by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        FineTuningServiceImpl(http, serde, baseUrl)
+        FineTuningServiceImpl(sender, serde, baseUrl)
     }
 
     override fun models(): ModelService = models
@@ -57,27 +57,25 @@ internal class DexpaceClientImpl(
 
 How the root client is configured and constructed (its builder, the pipeline it assembles, the
 base URL), and how it is closed (whether it owns and closes its transport), are outside this doc.
-#467 covers the configuration model. Two constraints from the runtime carry over to whatever #467
-decides:
+Two constraints from the runtime carry over:
 
-- The assembled pipeline must not include `ThrowOnHttpErrorStep` (nor, for an async root,
-  `AsyncThrowOnHttpErrorStep`), or the root must reject or strip it. That step would make raw-tier
-  errors eager (see [service-method-tiers.md](service-method-tiers.md)).
-- Closing the pipeline does not close the transport: `HttpPipeline.close()` is a no-op, and a
-  caller-supplied transport is never closed by the SDK. A root that creates its own transport must
-  close that transport itself.
+- The assembled pipeline must not install `ThrowOnHttpError`, or the root must reject or strip it.
+  That plugin would make raw-tier errors eager (see
+  [service-method-tiers.md](service-method-tiers.md)).
+- `HttpPipeline` is not `Closeable` and never closes the underlying transport. A root that creates
+  its own transport must close that transport itself.
 
 ### Interior node
 
 ```kotlin
 // GENERATED: illustrative target output.
 internal class FineTuningServiceImpl(
-    private val http: HttpClient,
+    private val sender: Sender,
     private val serde: Serde,
     private val baseUrl: String,
 ) : FineTuningService {
     private val jobs: FineTuningJobService by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        FineTuningJobServiceImpl(http, serde, baseUrl)
+        FineTuningJobServiceImpl(sender, serde, baseUrl)
     }
 
     override fun jobs(): FineTuningJobService = jobs
@@ -96,7 +94,7 @@ Each service node has a single implementation class. Its raw tier is an inner cl
 ```kotlin
 // GENERATED: illustrative target output (outline; see service-method-tiers.md).
 internal class ModelServiceImpl(
-    private val http: HttpClient,
+    private val sender: Sender,
     serde: Serde,
     private val baseUrl: String,
 ) : ModelService {
@@ -117,7 +115,10 @@ internal class ModelServiceImpl(
         override fun retrieve(
             params: ModelRetrieveParams,
             options: RequestOptions,
-        ): ParsedResponse<Model> = http.execute(params.toRequest(baseUrl), options).parsedWith(retrieveHandler)
+        ): ParsedResponse<Model> {
+            val callOptions = withOperationName(options, params.operationName)
+            return sender.send(params.toRequest(baseUrl), callOptions).parsedWith(retrieveHandler)
+        }
     }
 }
 ```
@@ -126,8 +127,8 @@ What this saves is the parallel tree: there is no second implementation hierarch
 of the dispatch logic, and no second set of lazily built nodes. It does **not** halve the JVM class
 count. The inner `WithRawResponseImpl` is still its own class (`ModelServiceImpl$WithRawResponseImpl`),
 so each node compiles to two implementation classes, as in openai-java. The node's two interfaces
-add their own classes on top, and under kotlinc's default `-jvm-default=enable` each interface with
-default methods also gets a `$DefaultImpls` class (see
+add their own classes on top. Compiling the generated module with `-jvm-default=no-compatibility`
+(SD-74) avoids emitting `$DefaultImpls` bridge classes (see
 [operation-overloads.md](operation-overloads.md)).
 
 Raw access is per node: `client.fineTuning().jobs().withRawResponse()`. The generator does not emit
@@ -171,7 +172,7 @@ every raw method without another tree of interfaces and accessors.
   and touching a nested leaf builds its ancestors on the way. A program that touches three leaves
   out of forty builds those three nodes and their ancestors, and nothing else.
 
-- **Shared dependencies are threaded down, not re-resolved.** The pipeline (as `HttpClient`), the
+- **Shared dependencies are threaded down, not re-resolved.** The pipeline (as `Sender`), the
   `Serde`, and the base URL are created once at the root and passed by reference to each node.
   Nodes hold references; they do not re-resolve or re-wrap them. Per-node constructors stay
   side-effect free (references plus stateless handlers), which the `PUBLICATION` choice relies on,
@@ -182,29 +183,26 @@ every raw method without another tree of interfaces and accessors.
   parametric success type such as `List<Model>` needs the configured `Serde` to resolve generics,
   as `JacksonSerde` does. That is a requirement on the serde the client is configured with, not on
   the node types.
-  The async tree mirrors this with an `AsyncHttpClient` (the client's `AsyncHttpPipeline`), if
-  async generation stays (#471). That async pipeline likewise excludes `AsyncThrowOnHttpErrorStep`,
-  or the root rejects or strips it.
+  The async tree mirrors this over the same `Sender` via `Sender.sendAsync`, with no separate
+  async pipeline or client SPI. That pipeline likewise excludes `ThrowOnHttpError`, or the root
+  rejects or strips it.
 
-- **Nodes hold no per-call state.** Per-call `RequestOptions` arrive as a method argument (see
-  [service-method-tiers.md](service-method-tiers.md)). A node must never hold a context from the
-  `org.dexpace.sdk.core.http.context` chain: that chain is per call (its `callKey` identifies one
-  call), so a node-level context would be shared by every concurrent call through that node.
-  Whether generated operations promote a per-call context at all, via
-  `OperationParams.toRequestContext(baseUrl, dispatch)`, depends on #472, which may retire the
-  context chain. Until that is decided they use `toRequest(baseUrl)`.
+- **Nodes hold no per-call state.** Per-call `RequestOptions` (including `operationName`) arrive as
+  a method argument (see [service-method-tiers.md](service-method-tiers.md)). The runtime creates a
+  single per-call `Call` object for every `send` / `sendAsync` (`CALL-1`) and passes it to hooks,
+  interceptors, authenticators, and transports; there is no context chain or process-wide call
+  store. Generated operations assemble requests with `OperationParams.toRequest(baseUrl)`.
 
 ## Runtime references
 
-- `org.dexpace.sdk.core.client.HttpClient` / `AsyncHttpClient`: the shared client threaded through
-  every node. Implementations are thread-safe by contract, so the shared lazy graph is safe to use
-  concurrently.
-- `org.dexpace.sdk.core.http.pipeline.HttpPipeline` / `AsyncHttpPipeline`: what the root passes as
-  that client.
+- `org.dexpace.sdk.core.client.Sender`: the shared send seam threaded through every node.
+  Implementations are thread-safe by contract, so the shared lazy graph is safe to use concurrently.
+- `org.dexpace.sdk.core.http.pipeline.HttpPipeline`: what the root passes as that `Sender`
+  (`PIPE-41`, `PIPE-50`).
 - `org.dexpace.sdk.core.serde.Serde`: the single shared serde, typed as the core interface at
   every node.
-- `org.dexpace.sdk.core.http.pipeline.steps.ThrowOnHttpErrorStep` / `AsyncThrowOnHttpErrorStep`:
-  the steps the root's sync and async pipelines must not contain.
+- `org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError`: the plugin the root's pipeline
+  must not install.
 - `org.dexpace.sdk.core.http.response.ParsedResponse`: what each node's raw tier returns.
 - `kotlin.LazyThreadSafetyMode.PUBLICATION`: the lock-free lazy mode the accessors use.
 
