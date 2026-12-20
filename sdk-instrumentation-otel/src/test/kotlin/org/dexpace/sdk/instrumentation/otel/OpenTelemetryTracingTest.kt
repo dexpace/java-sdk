@@ -47,6 +47,7 @@ import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.slf4j.MDC
 import org.slf4j.helpers.BasicMDCAdapter
 import org.slf4j.spi.MDCAdapter
+import java.lang.reflect.Proxy
 import java.net.ServerSocket
 import java.net.URL
 import java.time.Duration
@@ -408,6 +409,78 @@ class OpenTelemetryTracingTest {
         assertEquals("PT9S", exported.attributes.get(AttributeKey.stringKey("post.obj")))
         assertNull(exported.attributes.get(AttributeKey.stringKey("")))
     }
+
+    @Test
+    fun `empty attribute keys never reach the OpenTelemetry span builder or span`() {
+        // The OpenTelemetry SDK drops an empty key itself, so these proxies record what the bridge
+        // passes on: another implementation of the API need not drop it.
+        val keys = mutableListOf<String>()
+        lateinit var otelSpan: io.opentelemetry.api.trace.Span
+        otelSpan =
+            recordingProxy(keys) { method ->
+                when (method.name) {
+                    "isRecording" -> true
+                    "getSpanContext" -> SpanContext.getInvalid()
+                    else -> chainedOrDefault(method, otelSpan)
+                }
+            }
+        lateinit var builder: SpanBuilder
+        builder =
+            recordingProxy(keys) { method ->
+                if (method.name == "startSpan") otelSpan else chainedOrDefault(method, builder)
+            }
+        val otelTracer: io.opentelemetry.api.trace.Tracer =
+            recordingProxy(keys) { method ->
+                if (method.name == "spanBuilder") builder else chainedOrDefault(method, null)
+            }
+
+        OpenTelemetryTracer(otelTracer)
+            .startSpan("s", linkedMapOf<String, Any>("" to "a", "start" to "v"))
+            .setAttribute("", "b")
+            .setAttribute("later", 1L)
+
+        assertEquals(listOf("start", "later"), keys)
+    }
+
+    /**
+     * A dynamic proxy of [T] that records the key of every `setAttribute` call in [keys] and returns
+     * itself for it, answering every other method by [answer].
+     */
+    private inline fun <reified T : Any> recordingProxy(
+        keys: MutableList<String>,
+        crossinline answer: (java.lang.reflect.Method) -> Any?,
+    ): T {
+        val type = T::class.java
+        lateinit var self: T
+        self =
+            type.cast(
+                Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
+                    when (method.name) {
+                        "setAttribute" -> {
+                            val key = args!![0]
+                            keys += if (key is AttributeKey<*>) key.key else key as String
+                            self
+                        }
+                        "toString" -> "recordingProxy(${type.simpleName})"
+                        "hashCode" -> System.identityHashCode(self)
+                        "equals" -> args!![0] === self
+                        else -> answer(method)
+                    }
+                },
+            )
+        return self
+    }
+
+    /** [self] for a method returning its own type (a builder or span chain), else a zero value. */
+    private fun chainedOrDefault(
+        method: java.lang.reflect.Method,
+        self: Any?,
+    ): Any? =
+        when {
+            self != null && method.returnType.isInstance(self) -> self
+            method.returnType == java.lang.Boolean.TYPE -> false
+            else -> null
+        }
 
     @Test
     fun `end is idempotent and post-end mutators are no-ops`() {
