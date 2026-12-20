@@ -12,7 +12,7 @@ import org.dexpace.sdk.core.InternalDexpaceApi
 /**
  * Static descriptor of the running SDK build and host JVM environment, used to construct the
  * default identity tokens emitted by
- * [org.dexpace.sdk.core.pipeline.step.ClientIdentityStep] (e.g. `dexpace-sdk/<ver>`,
+ * [org.dexpace.sdk.core.http.pipeline.plugins.UserAgent] (e.g. `dexpace-sdk/<ver>`,
  * `jvm/<javaver>`).
  *
  * ## Resolution
@@ -64,11 +64,11 @@ public object SdkInfo {
 
     /**
      * Returns the default ordered token list used by
-     * [org.dexpace.sdk.core.pipeline.step.ClientIdentityStep]'s builder when no tokens are
+     * [org.dexpace.sdk.core.http.pipeline.plugins.UserAgent]'s builder when no tokens are
      * supplied explicitly: `["dexpace-sdk/<sdkVersion>", "jvm/<javaVersion>"]`.
      *
      * Transport adapters and applications can append additional tokens
-     * (e.g. `okhttp/5.0.0`) via the step's builder.
+     * (e.g. `okhttp/5.0.0`) via the plugin's builder.
      */
     public fun defaultTokens(): List<String> =
         listOf(

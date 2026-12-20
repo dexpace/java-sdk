@@ -10,21 +10,22 @@ package org.dexpace.sdk.core.http.response.exception
 /**
  * Marks an exception that knows whether the condition it represents is worth retrying.
  *
- * The retry machinery keys off this interface rather than concrete exception types: a
- * [org.dexpace.sdk.core.pipeline.step.retry.RetryRecovery] asks `error is Retryable` and reads
- * [isRetryable] instead of matching every subclass it might encounter. New retryable
+ * The retry machinery keys off this interface rather than concrete exception types:
+ * [org.dexpace.sdk.core.http.pipeline.plugins.Retry]'s default predicate asks `error is Retryable`
+ * and reads [isRetryable] instead of matching every subclass it might encounter. New retryable
  * exception types participate automatically by implementing this interface — no change to the
  * classifier is required.
  *
- * Two SDK exceptions implement it today:
+ * Three SDK exceptions implement it today:
  *  - [HttpException] — a response was received; [isRetryable] is derived once at construction
  *    from the status code via [org.dexpace.sdk.core.internal.RetryUtils.isRetryable].
  *  - [NetworkException] — the transport failed before any response arrived; [isRetryable] is
  *    always `true` (nothing reached the server, so a fresh attempt is safe at the SDK level).
+ *  - [DeadlineExceededException] — the call deadline passed; [isRetryable] is always `false`.
  *
  * A `true` flag means the *condition* is transient. Whether a specific request is *safe* to
  * replay (HTTP-method idempotency, replayable body) is an orthogonal decision owned by the
- * retry step, not by this flag.
+ * retry slot, not by this flag.
  */
 public interface Retryable {
     /** Whether the condition this exception represents is a retryable one. */

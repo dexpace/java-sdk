@@ -110,11 +110,10 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * The eager path instead lets a failure thrown by the body's own `writeTo` through unchanged.
  *
  * The two paths also report a length mismatch differently: the eager path throws a plain
- * [IOException] before dispatch, while a streamed one surfaces as `NetworkException`. A retry step
- * keyed on `Retryable` (`RetryRecovery`) therefore re-attempts a replayable streamed body whose
- * write failed or whose length is wrong, but not an eager one; the stage pipeline's default
- * predicate, which retries any [IOException], re-attempts both. Each re-attempt of such a
- * deterministic body bug fails the same way until the retry budget runs out.
+ * [IOException] before dispatch, while a streamed one surfaces as `NetworkException`. The Retry
+ * plugin's default predicate retries any [IOException] (subject to `Retryable`), so it re-attempts
+ * both for a replayable body. Each re-attempt of such a deterministic body bug fails the same way
+ * until the retry budget runs out.
  *
  * ## Writer thread lifecycle
  *
