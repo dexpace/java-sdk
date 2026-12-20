@@ -284,11 +284,11 @@ class ConfigurationTest {
 
     @Test
     fun `well-known keys have expected string values`() {
-        assertEquals("MAX_RETRY_ATTEMPTS", Configuration.MAX_RETRY_ATTEMPTS)
-        assertEquals("LOG_LEVEL", Configuration.LOG_LEVEL)
         assertEquals("HTTP_PROXY", Configuration.HTTP_PROXY)
         assertEquals("HTTPS_PROXY", Configuration.HTTPS_PROXY)
         assertEquals("NO_PROXY", Configuration.NO_PROXY)
+        assertEquals("DEXPACE_LEAK_DETECTION", Configuration.DEXPACE_LEAK_DETECTION)
+        assertEquals("DEXPACE_LEAK_DETECTION_CAPTURE_STACK", Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK)
     }
 
     // ----- Global configuration -----

@@ -233,14 +233,8 @@ public class Configuration internal constructor(
         @JvmStatic
         public fun builder(): Configuration.Builder = Configuration.Builder()
 
-        // Well-known keys. `const val` so callers reference them as `Configuration.MAX_RETRY_ATTEMPTS`
+        // Well-known keys. `const val` so callers reference them as `Configuration.HTTP_PROXY`
         // from both Kotlin and Java without going through `Companion`.
-
-        /** Maximum number of retry attempts for retryable transport failures. */
-        public const val MAX_RETRY_ATTEMPTS: String = "MAX_RETRY_ATTEMPTS"
-
-        /** SLF4J-style log level for the SDK's [org.dexpace.sdk.core.instrumentation.ClientLogger]. */
-        public const val LOG_LEVEL: String = "LOG_LEVEL"
 
         /** Standard environment variable for the plain-HTTP proxy URL (`http://user:pass@host:port`). */
         public const val HTTP_PROXY: String = "HTTP_PROXY"

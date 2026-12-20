@@ -305,8 +305,6 @@ public final class org/dexpace/sdk/core/config/Configuration {
 	public static final field DEXPACE_LEAK_DETECTION_CAPTURE_STACK Ljava/lang/String;
 	public static final field HTTPS_PROXY Ljava/lang/String;
 	public static final field HTTP_PROXY Ljava/lang/String;
-	public static final field LOG_LEVEL Ljava/lang/String;
-	public static final field MAX_RETRY_ATTEMPTS Ljava/lang/String;
 	public static final field NO_PROXY Ljava/lang/String;
 	public static final fun builder ()Lorg/dexpace/sdk/core/config/Configuration$Builder;
 	public final fun derive (Ljava/util/function/Consumer;)Lorg/dexpace/sdk/core/config/Configuration;
