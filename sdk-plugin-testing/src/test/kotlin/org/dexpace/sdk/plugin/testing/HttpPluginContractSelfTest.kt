@@ -86,10 +86,10 @@ class HttpPluginContractSelfTest {
     fun optionsReachEveryCallOfEachCaseThatTakesThem() {
         // HTTP-34: a plugin keyed on its own options is exercised only by a call carrying them, so
         // each of these cases must send options() on every call it makes, in every scenario.
-        // derivedPipelineSharesStateAndReRunsInstall and noThreadLeftRunningByPlugin are not listed:
-        // they send request() without options().
         val casesTakingOptions =
             listOf(
+                "derivedPipelineSharesStateAndReRunsInstall",
+                "noThreadLeftRunningByPlugin",
                 "concurrentCallsLeaveNoCrossCallState",
                 "cancellationMidHookMidInterceptorMidWait",
                 "reSendThroughProceedTwice",

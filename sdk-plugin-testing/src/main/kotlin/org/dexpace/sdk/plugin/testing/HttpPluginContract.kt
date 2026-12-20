@@ -114,8 +114,8 @@ public abstract class HttpPluginContract {
             val p2 = p1.newBuilder().build()
             assertEquals(2, spy.installCount.get(), "install() must re-run on derived newBuilder().build()")
             assertEquals(p1.describe(), p2.describe(), "Derived pipeline without edits must preserve describe()")
-            p1.send(request()).close()
-            p2.send(request()).close()
+            p1.send(request(), options()).close()
+            p2.send(request(), options()).close()
             assertEquals(2, spy.callCount.get(), "Shared plugin instance must observe calls from both pipelines")
         }
     }
@@ -235,7 +235,7 @@ public abstract class HttpPluginContract {
         PluginHarness().use { harness ->
             script(harness)
             val pipeline = ContractHelpers.buildOrAssume(harness.pipeline(plugin()))
-            pipeline.send(request()).close()
+            pipeline.send(request(), options()).close()
         }
         val active = arrayOfNulls<Thread>(group.activeCount() + EXTRA_THREAD_SLOTS)
         val count = group.enumerate(active, true)
