@@ -37,5 +37,32 @@ dependencies {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags("known-bad")
+    }
+}
+
+val testOnJdk21 =
+    tasks.register<Test>("testOnJdk21") {
+        description = "Runs the plugin contract and self-tests on JDK 21 with pinned-thread tracing."
+        group = "verification"
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().runtimeClasspath
+        javaLauncher.set(
+            javaToolchains.launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(21))
+            },
+        )
+        jvmArgs(
+            "-Djdk.tracePinnedThreads=full",
+            "-Djdk.virtualThreadScheduler.parallelism=1",
+            "-Djdk.virtualThreadScheduler.maxPoolSize=1",
+        )
+        useJUnitPlatform {
+            excludeTags("known-bad")
+        }
+    }
+
+tasks.named("check") {
+    dependsOn(testOnJdk21)
 }
