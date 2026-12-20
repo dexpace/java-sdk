@@ -251,7 +251,6 @@ import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
-import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.pipeline.plugins.SetDate
 import org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError
 import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
