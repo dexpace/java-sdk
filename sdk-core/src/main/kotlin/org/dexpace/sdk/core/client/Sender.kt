@@ -167,16 +167,18 @@ private fun Sender.requireExecutor(): Executor =
     }
 
 /**
- * Applies [handler] once [inner] completes, always as a task on [executor]: never inline in
- * `sendAsync` on its caller's thread (PIPE-42), and never inside the completion of [inner], where a
- * virtual-machine error the handler threw would be recorded in a stage nobody reads instead of
- * leaving the task (PIPE-57). An executor that throws fails the future with what it threw and closes
- * the response (ASYNC-2); a virtual-machine error it throws while `sendAsync` attaches the handler is
- * also rethrown to that caller. A send that failed or gave no response runs no handler, so it
- * completes the future in place.
+ * Applies [handler] once [inner] completes, always as a task on [executor]: so, unless [executor]
+ * runs its tasks in place, never inline in `sendAsync` on its caller's thread (PIPE-42), and never
+ * inside the completion of [inner], where a virtual-machine error the handler threw would be
+ * recorded in a stage nobody reads instead of leaving the task (PIPE-57). An executor that throws
+ * fails the future with what it threw and closes the response (ASYNC-2); a virtual-machine error it,
+ * or a handler it runs in place, throws while `sendAsync` attaches the handler is also rethrown to
+ * that caller. A send that failed or gave no response runs no handler, so it completes the future
+ * in place.
  *
- * An executor's virtual-machine error on another thread is thrown inside that completion, as the
- * engine's own dispatch does, and the future records it: no code of the SDK runs there to rethrow it.
+ * A virtual-machine error caught once `sendAsync` has returned, or on another thread, from an
+ * executor or from a handler it runs in place, is thrown inside the completion, as the engine's own
+ * dispatch does, and the future records it: no code of the SDK runs there to rethrow it.
  */
 private fun <T> sendAsyncWithHandler(
     inner: CompletableFuture<Response>,
@@ -194,8 +196,9 @@ private fun <T> sendAsyncWithHandler(
                 handOff(outer, handler, response, executor)
             } catch (vm: VirtualMachineError) {
                 if (Thread.currentThread() === caller) {
-                    // Still inside `whenComplete` below, which records what this throws: the caller
-                    // rethrows it once that returns.
+                    // On the caller's thread this runs inside the `whenComplete` call, which records
+                    // what it throws, and the caller rethrows it once that call returns; or after
+                    // `sendAsync` returned, when nothing reads it.
                     callerError = vm
                 }
                 throw vm
@@ -219,9 +222,10 @@ private fun completeWithoutHandler(
 }
 
 /**
- * Runs [handler] on [response] as a task on [executor]. An executor that throws before running it
- * fails [outer] with what it threw and closes [response]; a virtual-machine error is rethrown, also
- * one the task threw when [executor] ran it in place.
+ * Runs [handler] on [response] as a task on [executor]. An executor that throws fails [outer] with
+ * what it threw and closes [response], unless the task already began; the task does nothing if that
+ * happened first, so the response is closed once however the executor misbehaves (ASYNC-5). A
+ * virtual-machine error is rethrown, also one the task threw when [executor] ran it in place.
  */
 private fun <T> handOff(
     outer: HandlerFuture<T>,
@@ -229,24 +233,25 @@ private fun <T> handOff(
     response: Response,
     executor: Executor,
 ) {
-    val started = AtomicBoolean(false)
+    val claimed = AtomicBoolean(false)
 
-    fun failUnlessStarted(cause: Throwable) {
-        if (!started.get()) {
+    fun failUnlessClaimed(cause: Throwable) {
+        if (claimed.compareAndSet(false, true)) {
             closeQuietly(response)
             outer.finishExceptionally(cause)
         }
     }
     try {
         executor.execute {
-            started.set(true)
-            runHandler(outer, handler, response)
+            if (claimed.compareAndSet(false, true)) {
+                runHandler(outer, handler, response)
+            }
         }
     } catch (vm: VirtualMachineError) {
-        failUnlessStarted(vm)
+        failUnlessClaimed(vm)
         throw vm
     } catch (t: Throwable) {
-        failUnlessStarted(t)
+        failUnlessClaimed(t)
     }
 }
 

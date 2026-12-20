@@ -422,6 +422,35 @@ class SenderTest {
     }
 
     @Test
+    fun `an executor that throws after taking the task closes the response once and runs no handler`() {
+        // ASYNC-5: an executor that keeps the task, throws, and runs it later fails the future with
+        // what it threw; the task it runs then finds the hand-off settled, so the response the
+        // failure closed is not closed again and no handler reads it.
+        val body = CloseCountingResponseBody.ofText("ok")
+        val sender = completedSender(okResponse(sampleReq, body))
+        val kept = AtomicReference<Runnable>()
+        val thrown = IllegalStateException("took the task, then failed")
+        val handled = AtomicBoolean(false)
+        val future =
+            sender.sendAsync(
+                sampleReq,
+                ResponseHandler { handled.set(true) },
+                RequestOptions.EMPTY,
+                Executor { task ->
+                    kept.set(task)
+                    throw thrown
+                },
+            )
+
+        kept.get().run()
+
+        val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertSame(thrown, failure.cause)
+        assertFalse(handled.get(), "no handler runs once the hand-off failed")
+        assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    @Test
     fun `a failed send completes the future with its own failure, whatever the executor does`() {
         // PIPE-57: the future completes with the call's failure; a failed send runs no handler, so
         // the executor is not asked and its rejection cannot take the failure's place.

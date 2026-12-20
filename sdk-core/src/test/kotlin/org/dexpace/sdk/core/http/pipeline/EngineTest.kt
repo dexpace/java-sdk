@@ -1831,6 +1831,44 @@ class EngineTest {
         assertEquals("caller-ctx-42", probe.finishedCtx.get(), "CallFinished must see restored context")
     }
 
+    @Test
+    fun `an executor that throws after taking a resumption resumes the call once`() {
+        // An executor that keeps the resumption task, throws, and runs the task later unwinds the
+        // call with what it threw; the task it runs then finds the resumption claimed, so the call is
+        // not resumed a second time and the carried response is not closed again.
+        val stage = CompletableFuture<Response>()
+        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+        val kept = AtomicReference<Runnable>()
+        val submits = AtomicInteger(0)
+        val thrown = IllegalStateException("took the resumption, then failed")
+        val executor =
+            Executor { task ->
+                if (submits.incrementAndGet() == 1) {
+                    task.run()
+                } else {
+                    kept.set(task)
+                    throw thrown
+                }
+            }
+        val future = HttpPipeline.builder(transport).executor(executor).build().sendAsync(sampleReq)
+        val body = CloseCountingResponseBody.ofText("carried")
+        stage.complete(
+            Response.builder()
+                .request(sampleReq)
+                .status(Status.OK)
+                .protocol(Protocol.HTTP_1_1)
+                .body(body)
+                .build(),
+        )
+        val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertSame(thrown, ex.cause)
+
+        kept.get().run()
+
+        assertEquals(1, body.closeCount, "the carried response must close once")
+        assertSame(thrown, assertFailsWith<ExecutionException> { future.get() }.cause)
+    }
+
     private fun rejectSecondExecutor(): Executor {
         val submits = AtomicInteger(0)
         return Executor { task ->

@@ -71,10 +71,15 @@ internal interface EngineDriver : Continuation<Response>, CoroutineContext.Eleme
  * rejected resumption without allocating any wrapper object (SD-26, §6.2.3).
  */
 internal interface ResumptionTask : Runnable {
-    fun hasStarted(): Boolean
+    /**
+     * Claims the task's one resumption, `false` once [run] or an unwind has claimed it, so an
+     * executor that throws after taking the task and runs it later resumes the call only once.
+     */
+    fun tryClaim(): Boolean
 
     fun closeCarriedResponse()
 
+    /** Resumes the call with [cause]; only after [tryClaim] returned `true` to the caller. */
     fun unwindRejected(cause: Throwable)
 }
 
@@ -391,6 +396,7 @@ internal object Suspensions {
 
 private const val LEAF_STATE_PENDING = 0
 private const val LEAF_STATE_DECIDED = 1
+private const val LEAF_STATE_RESUMED = 2
 
 /**
  * One-shot suspension leaf shared by [StageLeaf] and [DelayLeaf]: extends [AtomicInteger] for the
@@ -411,9 +417,6 @@ private abstract class TimedLeaf<T>(
 
     @Volatile
     private var timerFuture: ScheduledFuture<*>? = null
-
-    @Volatile
-    private var started: Boolean = false
 
     protected var outcomeError: Throwable? = null
 
@@ -490,7 +493,7 @@ private abstract class TimedLeaf<T>(
         }
     }
 
-    override fun hasStarted(): Boolean = started
+    override fun tryClaim(): Boolean = compareAndSet(LEAF_STATE_DECIDED, LEAF_STATE_RESUMED)
 
     override fun unwindRejected(cause: Throwable) {
         resumeInSegment {
@@ -500,11 +503,12 @@ private abstract class TimedLeaf<T>(
     }
 
     override fun run() {
-        resumeInSegment { deliverOutcome() }
+        if (tryClaim()) {
+            resumeInSegment { deliverOutcome() }
+        }
     }
 
     private inline fun resumeInSegment(block: () -> Unit) {
-        started = true
         call.phase = restorePhase
         val scope = call.context.enterSegment()
         try {

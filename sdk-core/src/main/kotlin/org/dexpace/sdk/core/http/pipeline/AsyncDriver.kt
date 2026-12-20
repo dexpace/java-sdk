@@ -127,13 +127,13 @@ internal class CallFuture(
         } catch (re: RejectedExecutionException) {
             unwindOnRejection(task, re)
         } catch (vm: VirtualMachineError) {
-            if (task is ResumptionTask && !task.hasStarted()) {
-                unwindOnRejection(task, vm)
+            if (task is ResumptionTask && task.tryClaim()) {
+                unwindClaimed(task, vm)
             }
             throw vm
         } catch (t: Throwable) {
-            if (task is ResumptionTask && !task.hasStarted()) {
-                unwindOnRejection(task, t)
+            if (task is ResumptionTask && task.tryClaim()) {
+                unwindClaimed(task, t)
             } else {
                 deliverFailure(t)
             }
@@ -213,15 +213,23 @@ internal class CallFuture(
         task: Runnable,
         rejection: Throwable,
     ) {
-        if (task is ResumptionTask && !task.hasStarted()) {
-            task.closeCarriedResponse()
-            recordRejection(rejection)
-            call.cancel(byDeadline = false)
-            task.unwindRejected(rejection)
+        if (task is ResumptionTask && task.tryClaim()) {
+            unwindClaimed(task, rejection)
         } else {
             recordRejection(rejection)
             call.cancel(byDeadline = false)
             deliverFailure(rejection)
         }
+    }
+
+    /** Unwinds the call through [task], whose resumption the caller has claimed. */
+    private fun unwindClaimed(
+        task: ResumptionTask,
+        rejection: Throwable,
+    ) {
+        task.closeCarriedResponse()
+        recordRejection(rejection)
+        call.cancel(byDeadline = false)
+        task.unwindRejected(rejection)
     }
 }
