@@ -7,17 +7,16 @@
 
 package org.dexpace.sdk.benchmarks
 
-import org.dexpace.sdk.core.auth.KeyCredential
+import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
+import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
-import org.dexpace.sdk.core.http.pipeline.legacy.steps.DefaultInstrumentationStep
-import org.dexpace.sdk.core.http.pipeline.legacy.steps.DefaultRedirectStep
-import org.dexpace.sdk.core.http.pipeline.legacy.steps.DefaultRetryStep
-import org.dexpace.sdk.core.http.pipeline.legacy.steps.HttpInstrumentationOptions
-import org.dexpace.sdk.core.http.pipeline.legacy.steps.HttpLogLevel
-import org.dexpace.sdk.core.http.pipeline.legacy.steps.KeyCredentialAuthStep
+import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
@@ -36,8 +35,6 @@ import org.openjdk.jmh.annotations.State
 import java.time.Duration
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
-import org.dexpace.sdk.core.http.pipeline.legacy.HttpPipeline as LegacyHttpPipeline
-import org.dexpace.sdk.core.http.pipeline.legacy.HttpPipelineBuilder as LegacyHttpPipelineBuilder
 
 /**
  * Per-call allocation benchmarks over the SDK's pipeline call paths.
@@ -49,40 +46,46 @@ import org.dexpace.sdk.core.http.pipeline.legacy.HttpPipelineBuilder as LegacyHt
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public open class PipelineAllocationBenchmark {
     private lateinit var request: Request
+    private lateinit var eventPathRequest: Request
     private lateinit var timeoutOptions: RequestOptions
     private lateinit var transport: ZeroAllocHttpTransport
     private lateinit var emptySender: Sender
     private lateinit var oneHookPipeline: HttpPipeline
     private lateinit var directExecutor: Executor
-    private lateinit var legacyTransport: ZeroAllocHttpClient
-    private lateinit var redirectRetryPipeline: LegacyHttpPipeline
-    private lateinit var standardPipeline: LegacyHttpPipeline
-    private lateinit var apiKeyPipeline: LegacyHttpPipeline
-    private lateinit var logHeadersPipeline: LegacyHttpPipeline
+    private lateinit var redirectRetryPipeline: HttpPipeline
+    private lateinit var standardPipeline: HttpPipeline
+    private lateinit var apiKeyPipeline: HttpPipeline
+    private lateinit var logHeadersPipeline: HttpPipeline
+    private lateinit var transportDonePipeline: HttpPipeline
+    private lateinit var eventPathPipeline: HttpPipeline
 
     /**
-     * Initializes the shared zero-allocation request, response, transport, and pipeline instances.
+     * Initializes the shared zero-allocation requests, responses, transports, and pipelines.
      */
     @Setup(Level.Trial)
     public open fun setUp() {
         request =
             Request.builder()
                 .method(Method.GET)
-                .url("https://api.example.com/v1/items")
+                .url(PRIMARY_URL)
+                .build()
+        eventPathRequest =
+            Request.builder()
+                .method(Method.GET)
+                .url(PRIMARY_URL)
+                .setHeader(HttpHeaderName.COOKIE, "session=bench-cookie")
                 .build()
         timeoutOptions =
             RequestOptions.builder()
                 .timeout(Duration.ofSeconds(TIMEOUT_SECONDS))
                 .build()
-        val response =
-            Response.builder()
-                .request(request)
-                .protocol(Protocol.HTTP_1_1)
-                .status(Status.OK)
-                .body(ZeroAllocResponseBody)
-                .build()
+        val okResponse = buildResponse(request, Status.OK)
+        val redirectResponse =
+            buildResponse(request, Status.FOUND, HttpHeaderName.LOCATION, CROSS_ORIGIN_URL)
+        val retryResponse =
+            buildResponse(request, Status.SERVICE_UNAVAILABLE, HttpHeaderName.RETRY_AFTER, "0")
 
-        transport = ZeroAllocHttpTransport(response)
+        transport = ZeroAllocHttpTransport(okResponse)
         emptySender = Sender.of(transport)
         oneHookPipeline =
             HttpPipeline.builder(transport)
@@ -92,28 +95,30 @@ public open class PipelineAllocationBenchmark {
                 .build()
         directExecutor = Executor { runnable -> runnable.run() }
 
-        legacyTransport = ZeroAllocHttpClient(response)
-        redirectRetryPipeline =
-            LegacyHttpPipelineBuilder(legacyTransport)
-                .append(DefaultRedirectStep())
-                .append(DefaultRetryStep())
+        redirectRetryPipeline = HttpPipeline.builder(transport).build()
+        standardPipeline =
+            HttpPipeline.builder(transport)
+                .install(Logging.builder().level(HttpLogLevel.NONE).build())
                 .build()
-        standardPipeline = LegacyHttpPipeline.standard(legacyTransport)
         apiKeyPipeline =
-            LegacyHttpPipelineBuilder(legacyTransport)
-                .append(DefaultRedirectStep())
-                .append(DefaultRetryStep())
-                .append(KeyCredentialAuthStep(KeyCredential("bench-secret")))
+            HttpPipeline.builder(transport)
+                .install(
+                    Auth.builder()
+                        .authenticator(
+                            ApiKeyAuthenticator.header(API_KEY_SCHEME, HttpHeaderName.AUTHORIZATION, "bench-secret"),
+                        )
+                        .defaultSecurity(SecurityRequirement.of(API_KEY_SCHEME))
+                        .build(),
+                )
                 .build()
         logHeadersPipeline =
-            LegacyHttpPipelineBuilder(legacyTransport)
-                .append(DefaultRedirectStep())
-                .append(DefaultRetryStep())
-                .append(
-                    DefaultInstrumentationStep(
-                        HttpInstrumentationOptions(logLevel = HttpLogLevel.HEADERS),
-                    ),
-                )
+            HttpPipeline.builder(transport)
+                .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
+                .build()
+        transportDonePipeline =
+            HttpPipeline.builder(ZeroAllocCompletedAsyncTransport(okResponse)).build()
+        eventPathPipeline =
+            HttpPipeline.builder(ScriptedEventPathTransport(redirectResponse, retryResponse, okResponse))
                 .build()
     }
 
@@ -125,21 +130,21 @@ public open class PipelineAllocationBenchmark {
     @Benchmark
     public open fun empty(): Response = emptySender.send(request)
 
-    /** Executes through a pipeline with default redirect and retry steps. */
+    /** Executes through the default pipeline with Redirect and Retry installed. */
     @Benchmark
-    public open fun redirectRetry(): Response = redirectRetryPipeline.execute(request)
+    public open fun redirectRetry(): Response = redirectRetryPipeline.send(request)
 
-    /** Executes through the SDK's standard pipeline. */
+    /** Executes through the default pipeline with Logging installed at NONE and no tracer. */
     @Benchmark
-    public open fun standard(): Response = standardPipeline.execute(request)
+    public open fun standard(): Response = standardPipeline.send(request)
 
-    /** Executes through redirect, retry, and API-key authentication steps. */
+    /** Executes through the default pipeline with header-placed API-key Auth installed. */
     @Benchmark
-    public open fun apiKey(): Response = apiKeyPipeline.execute(request)
+    public open fun apiKey(): Response = apiKeyPipeline.send(request)
 
-    /** Executes through redirect, retry, and headers-level HTTP logging. */
+    /** Executes through the default pipeline with Logging installed at HEADERS. */
     @Benchmark
-    public open fun logHeaders(): Response = logHeadersPipeline.execute(request)
+    public open fun logHeaders(): Response = logHeadersPipeline.send(request)
 
     /** Executes through a pipeline with a single ATTEMPT pass-through request hook. */
     @Benchmark
@@ -153,7 +158,36 @@ public open class PipelineAllocationBenchmark {
     @Benchmark
     public open fun async(): Response = emptySender.sendAsync(request, RequestOptions.EMPTY, directExecutor).join()
 
+    /** Executes through the default pipeline over a transport returning an already-done stage. */
+    @Benchmark
+    public open fun transportDone(): Response = transportDonePipeline.send(request)
+
+    /** Executes a cross-origin 302 -> 503 (`Retry-After: 0`) -> 200 path with no event sink. */
+    @Benchmark
+    public open fun eventPath(): Response = eventPathPipeline.send(eventPathRequest)
+
+    private fun buildResponse(
+        req: Request,
+        status: Status,
+        headerName: HttpHeaderName? = null,
+        headerValue: String? = null,
+    ): Response {
+        val builder =
+            Response.builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .status(status)
+                .body(ZeroAllocResponseBody)
+        if (headerName != null && headerValue != null) {
+            builder.addHeader(headerName.caseSensitiveName, headerValue)
+        }
+        return builder.build()
+    }
+
     private companion object {
+        private const val PRIMARY_URL: String = "https://api.example.com/v1/items"
+        private const val CROSS_ORIGIN_URL: String = "https://other.example.com/v1/items"
+        private const val API_KEY_SCHEME: String = "apiKey"
         private const val TIMEOUT_SECONDS: Long = 30L
     }
 }

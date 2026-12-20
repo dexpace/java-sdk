@@ -108,6 +108,8 @@ public object AllocationHistogramRunner {
             "oneHook" -> benchmark::oneHook
             "timeout" -> benchmark::timeout
             "async" -> benchmark::async
+            "transportDone" -> benchmark::transportDone
+            "eventPath" -> benchmark::eventPath
             else -> error("Unknown benchmark scenario '$scenario'")
         }
 
