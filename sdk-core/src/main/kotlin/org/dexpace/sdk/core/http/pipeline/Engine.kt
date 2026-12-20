@@ -193,7 +193,8 @@ internal suspend fun Call.runPositionWithAfter(
         var current = downstream
         val responseHooks = stage.onResponse
         for (i in responseHooks.indices) {
-            val next = responseHooks[i].onResponse(current, this)
+            // Throwing before `response` moves on leaves it holding `current`, which the catch closes.
+            val next = requireNonNullResult(responseHooks[i].onResponse(current, this), "ResponseHook.onResponse")
             current = next
             response = next
         }
@@ -226,7 +227,7 @@ private fun runRequestHooks(
 ): Request {
     var req = initial
     for (i in hooks.indices) {
-        req = hooks[i].onRequest(req, call)
+        req = requireNonNullResult(hooks[i].onRequest(req, call), "RequestHook.onRequest")
     }
     return req
 }
@@ -240,7 +241,13 @@ private fun foldFailureHooks(
     var current = initialError
     for (i in hooks.indices) {
         try {
-            current = hooks[i].onFailure(current, call)
+            val replaced = asReturnedByJava(hooks[i].onFailure(current, call))
+            if (replaced == null) {
+                // Keep the failure the hook was given rather than throw an unnamed NPE in its place.
+                current.addSuppressed(IllegalStateException("FailureHook.onFailure returned null"))
+            } else {
+                current = replaced
+            }
         } catch (replacement: IOException) {
             if (replacement !== current) {
                 replacement.addSuppressed(current)
@@ -290,7 +297,8 @@ private fun invokeInterceptorAt(
     try {
         returned =
             BlockingRegions.run(call) {
-                interceptor.intercept(request, chain)
+                // A null fails here, and finishAbnormally closes the response it proceeded to.
+                requireNonNullResult(interceptor.intercept(request, chain), "Interceptor.intercept")
             }
         invocation.finishNormally()
     } catch (t: Throwable) {
@@ -545,7 +553,7 @@ private fun runTransportExecute(
     call: Call,
 ): Response =
     try {
-        transport.execute(request, call)
+        asReturnedByJava(transport.execute(request, call)) ?: throw IOException(NULL_TRANSPORT_RESPONSE)
     } catch (io: IOException) {
         throw TransportFailures.classify(io, call)
     }
@@ -569,7 +577,7 @@ internal fun sendFastPath1(
     transport: HttpTransport,
     request: Request,
 ): Response {
-    val response = transport.execute(request, Call.NONE)
+    val response = asReturnedByJava(transport.execute(request, Call.NONE)) ?: throw IOException(NULL_TRANSPORT_RESPONSE)
     if (Thread.currentThread().isInterrupted) {
         closeQuietly(response)
         throw InterruptedIOException("Call interrupted")
@@ -663,3 +671,26 @@ private fun closeIfHeld(response: Response?) {
         closeQuietly(response)
     }
 }
+
+/**
+ * A transport that returns null fails the attempt as an I/O error, as `Suspensions` fails an async
+ * transport stage that completes with null (SEAM-16, ASYNC-1).
+ */
+private const val NULL_TRANSPORT_RESPONSE: String = "Transport returned null response"
+
+/**
+ * Returns [value], or fails the call naming [source] when a Java implementation returned null where
+ * Kotlin declares a non-null result. A stage reading that null would otherwise take it for "no
+ * outcome" (the Retry slot re-sent without limit) or fail later with an unnamed
+ * `NullPointerException`.
+ */
+internal fun <T : Any> requireNonNullResult(
+    value: T?,
+    source: String,
+): T = value ?: throw IllegalStateException("$source returned null")
+
+/**
+ * Widens a value Kotlin types as non-null to nullable, so a null a Java implementation returned
+ * can be tested without the compiler calling the test senseless.
+ */
+internal fun <T : Any> asReturnedByJava(value: T?): T? = value

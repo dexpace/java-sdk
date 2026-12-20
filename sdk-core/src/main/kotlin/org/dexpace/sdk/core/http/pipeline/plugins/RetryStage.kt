@@ -85,7 +85,9 @@ internal class RetryStage(
                 if (response != null) {
                     prepareResponseWait(call, request, response, attempt, maxRetries, suppressed) ?: return response
                 } else {
-                    val io = failure ?: continue
+                    // descend returns a response or throws; the engine fails a null from user code at its
+                    // boundary, so an attempt with neither outcome is a runtime defect, never a re-send.
+                    val io = checkNotNull(failure) { "Attempt ended with neither a response nor a failure" }
                     val wait = decideErrorWait(call, request, io, attempt, maxRetries, suppressed)
                     if (wait == null) {
                         attachSuppressed(io, suppressed)

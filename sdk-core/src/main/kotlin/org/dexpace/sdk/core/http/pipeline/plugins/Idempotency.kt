@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.requireNonNullResult
 import org.dexpace.sdk.core.http.request.Method
 import java.util.Collections
 import java.util.EnumSet
@@ -49,7 +50,7 @@ public class Idempotency private constructor(
                 return@onRequest request
             }
             request.newBuilder()
-                .setHeader(header, keyGenerator.newKey())
+                .setHeader(header, requireNonNullResult(keyGenerator.newKey(), "IdempotencyKeyGenerator.newKey"))
                 .build()
         }
     }
