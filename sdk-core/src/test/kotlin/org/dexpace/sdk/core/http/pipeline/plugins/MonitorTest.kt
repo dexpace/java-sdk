@@ -474,8 +474,36 @@ class MonitorTest {
         assertFalse(monitor.toString().contains("subscribers=1"))
     }
 
+    @Test
+    fun `concurrent subscribe and close from many threads leave no subscriber behind`() {
+        // Holds the thread-safety the class KDoc claims: with the lock removed, lost updates to the
+        // subscriber table or count leave a stale subscriber or a wrong count.
+        val monitor = Monitor.create()
+        val pool = Executors.newFixedThreadPool(CONCURRENT_THREADS)
+        try {
+            val barrier = CyclicBarrier(CONCURRENT_THREADS)
+            val futures =
+                (0 until CONCURRENT_THREADS).map { worker ->
+                    pool.submit {
+                        barrier.await(5, TimeUnit.SECONDS)
+                        val definition = if (worker % 2 == 0) CoreEvents.CALL_STARTED else CoreEvents.CALL_FINISHED
+                        repeat(SUBSCRIBE_CLOSE_ITERATIONS) {
+                            monitor.subscribe(definition) { _, _ -> }.close()
+                        }
+                    }
+                }
+            for (future in futures) {
+                future.get(30, TimeUnit.SECONDS)
+            }
+            assertEquals("Monitor(subscribers=0)", monitor.toString())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
     private companion object {
         private const val CONCURRENT_RACE_RUNS: Int = 10
+        private const val SUBSCRIBE_CLOSE_ITERATIONS: Int = 20_000
         private const val CONCURRENT_THREADS: Int = 4
         private const val RACE_ITERATIONS: Int = 40
     }
