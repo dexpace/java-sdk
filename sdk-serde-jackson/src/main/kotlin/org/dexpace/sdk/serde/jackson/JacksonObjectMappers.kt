@@ -63,31 +63,30 @@ public object JacksonObjectMappers {
      * configured and ready to use — callers may further chain mapper-mutating calls (`registerModule`,
      * `enable`/`disable` features) but should treat the result as their own instance to mutate.
      */
-    public fun defaultObjectMapper(): ObjectMapper {
+    public fun defaultObjectMapper(): ObjectMapper =
         // Built via JsonMapper.builder() so the MapperFeature toggle and coercion config are set
         // at build time — the runtime ObjectMapper.configure(MapperFeature, ...) setter is
         // deprecated in 2.18, and withCoercionConfig is the supported coercion entry point.
-        val builder =
-            JsonMapper
-                .builder()
-                .addModule(KotlinModule.Builder().build())
-                .addModule(JavaTimeModule())
-                .addModule(Jdk8Module())
-                .addModule(TristateModule())
-                .addModule(OpenEnumModule())
-                .addModule(JsonFieldModule())
-                .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
-        applyStrictScalarCoercion(builder)
-        val mapper = builder.build()
-        mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-        mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-        // Caller-owned streams must not be closed by the mapper. Both write and read paths
-        // need this — `Serializer.serialize(input, OutputStream)` and
-        // `Deserializer.deserialize(InputStream)` explicitly document caller ownership.
-        mapper.factory.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET)
-        mapper.factory.disable(JsonParser.Feature.AUTO_CLOSE_SOURCE)
-        return mapper
-    }
+        JsonMapper
+            .builder()
+            .addModule(KotlinModule.Builder().build())
+            .addModule(JavaTimeModule())
+            .addModule(Jdk8Module())
+            .addModule(TristateModule())
+            .addModule(OpenEnumModule())
+            .addModule(JsonFieldModule())
+            .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+            .applyStrictScalarCoercion()
+            .build()
+            .apply {
+                disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+                // Caller-owned streams must not be closed by the mapper. Both write and read paths
+                // need this — `Serializer.serialize(input, OutputStream)` and
+                // `Deserializer.deserialize(InputStream)` explicitly document caller ownership.
+                factory.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET)
+                factory.disable(JsonParser.Feature.AUTO_CLOSE_SOURCE)
+            }
 
     /**
      * Reject the lenient cross-shape scalar coercions Jackson enables by default, so a payload
@@ -112,7 +111,7 @@ public object JacksonObjectMappers {
      * into an integer field — is rejected because it silently truncates (`1.5` → `1`). An empty
      * string into a textual field is left alone: `""` is a legitimate string value.
      */
-    private fun applyStrictScalarCoercion(builder: JsonMapper.Builder) {
+    private fun JsonMapper.Builder.applyStrictScalarCoercion(): JsonMapper.Builder {
         fun JsonMapper.Builder.failOn(
             target: LogicalType,
             vararg shapes: CoercionInputShape,
@@ -121,7 +120,7 @@ public object JacksonObjectMappers {
                 shapes.forEach { shape -> cfg.setCoercion(shape, CoercionAction.Fail) }
             }
 
-        builder
+        return this
             // string "5"/"1.5"/"true" (and an empty string) must not flow into numeric or boolean
             // fields, and a floating-point value must not be lossily narrowed into an integer field
             // (1.5 -> 1).

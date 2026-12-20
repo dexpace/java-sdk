@@ -10,6 +10,7 @@ package org.dexpace.sdk.serde.jackson
 import com.fasterxml.jackson.core.JsonGenerator
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.JsonToken
+import com.fasterxml.jackson.core.Version
 import com.fasterxml.jackson.databind.BeanDescription
 import com.fasterxml.jackson.databind.BeanProperty
 import com.fasterxml.jackson.databind.DeserializationConfig
@@ -22,6 +23,7 @@ import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.deser.ContextualDeserializer
 import com.fasterxml.jackson.databind.deser.Deserializers
 import com.fasterxml.jackson.databind.module.SimpleModule
+import com.fasterxml.jackson.databind.module.SimpleSerializers
 import com.fasterxml.jackson.databind.ser.BeanPropertyWriter
 import com.fasterxml.jackson.databind.ser.BeanSerializerModifier
 import com.fasterxml.jackson.databind.ser.impl.PropertySerializerMap
@@ -58,7 +60,7 @@ import org.dexpace.sdk.core.serde.Tristate
  * The serializer also overrides `isEmpty` so callers relying on `@JsonInclude(NON_EMPTY)` get
  * Absent omission for free even without the bean-property wrapper.
  */
-public class TristateModule : SimpleModule(MODULE_NAME, com.fasterxml.jackson.core.Version(1, 0, 0, null, null, null)) {
+public class TristateModule : SimpleModule(MODULE_NAME, Version(1, 0, 0, null, null, null)) {
     public companion object {
         private const val MODULE_NAME = "TristateModule"
     }
@@ -66,11 +68,7 @@ public class TristateModule : SimpleModule(MODULE_NAME, com.fasterxml.jackson.co
     override fun setupModule(context: SetupContext) {
         super.setupModule(context)
         context.addDeserializers(TristateDeserializers())
-        context.addSerializers(
-            com.fasterxml.jackson.databind.module.SimpleSerializers().apply {
-                addSerializer(Tristate::class.java, TristateSerializer())
-            },
-        )
+        context.addSerializers(SimpleSerializers().apply { addSerializer(Tristate::class.java, TristateSerializer()) })
         context.addBeanSerializerModifier(TristateSerializerModifier())
     }
 }

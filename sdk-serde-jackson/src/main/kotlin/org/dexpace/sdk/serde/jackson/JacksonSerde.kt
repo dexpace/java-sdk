@@ -174,7 +174,7 @@ public class JacksonSerde private constructor(
             val engine =
                 try {
                     mapper.copy()
-                } catch (e: IllegalStateException) {
+                } catch (_: IllegalStateException) {
                     // ObjectMapper.copy() throws for a subclass that does not override copy(). Rather than
                     // fail construction, fall back to the supplied mapper, which we then mutate by registering
                     // the SDK modules (TristateModule only when requested), as documented above.
@@ -230,7 +230,7 @@ internal class JacksonSerializer internal constructor(
         // the caller can slice the valid prefix. Overflow / bad offset throws IndexOutOfBoundsException
         // per the Serializer contract; bounds-check is cheap — and stays outside the encode wrapper so
         // a bounds error is never re-wrapped as a SerializationException.
-        if (offset < 0 || offset > buffer.size) {
+        if (offset !in 0..buffer.size) {
             throw IndexOutOfBoundsException(
                 "offset $offset out of bounds for buffer of size ${buffer.size}.",
             )
