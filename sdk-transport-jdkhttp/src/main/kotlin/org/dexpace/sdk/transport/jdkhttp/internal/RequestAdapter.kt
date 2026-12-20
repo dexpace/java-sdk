@@ -29,7 +29,7 @@ internal class RequestAdapter(
     private val logger: ClientLogger,
     droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
 ) {
-    private val headerPolicy: OutboundHeaderPolicy =
+    private val headerPolicy =
         OutboundHeaderPolicy(
             restrictedNames = restrictedHeaders,
             droppedHeaderLogging = droppedHeaderLogging,
@@ -74,10 +74,8 @@ internal class RequestAdapter(
     }
 
     private fun adaptUri(url: URL): URI {
-        if (!UrlParts.isHttpScheme(url.protocol)) {
-            throw IllegalArgumentException(
-                "Unsupported request URI (scheme '${url.protocol}' is not http or https): ${UrlRedactor.redact(url)}",
-            )
+        require(UrlParts.isHttpScheme(url.protocol)) {
+            "Unsupported request URI (scheme '${url.protocol}' is not http or https): ${UrlRedactor.redact(url)}"
         }
         val uri =
             try {
@@ -90,15 +88,9 @@ internal class RequestAdapter(
                     "Invalid request URI (${e.reason}$indexPart): ${UrlRedactor.redact(url)}",
                 )
             }
-        if (uri.host == null) {
-            throw IllegalArgumentException(
-                "Unsupported request URI (missing host): ${UrlRedactor.redact(url)}",
-            )
-        }
-        if (uri.port > MAX_PORT) {
-            throw IllegalArgumentException(
-                "Unsupported request URI (port ${uri.port} out of range): ${UrlRedactor.redact(url)}",
-            )
+        require(uri.host != null) { "Unsupported request URI (missing host): ${UrlRedactor.redact(url)}" }
+        require(uri.port <= MAX_PORT) {
+            "Unsupported request URI (port ${uri.port} out of range): ${UrlRedactor.redact(url)}"
         }
         return uri
     }

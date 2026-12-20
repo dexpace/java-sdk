@@ -89,17 +89,17 @@ public class JdkHttpTransport private constructor(
     droppedHeaderLogging: DroppedHeaderLogging,
     readTimeoutNanos: Long,
 ) : HttpTransport {
-    private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport")
-    private val requestAdapter: RequestAdapter = RequestAdapter(log, droppedHeaderLogging)
+    private val log = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport")
+    private val requestAdapter = RequestAdapter(log, droppedHeaderLogging)
     private val readTimeoutScheduler: ScheduledThreadPoolExecutor? =
         if (readTimeoutNanos > 0L) createReadTimeoutScheduler() else null
-    private val responseAdapter: ResponseAdapter = ResponseAdapter(log, readTimeoutNanos, readTimeoutScheduler)
+    private val responseAdapter = ResponseAdapter(log, readTimeoutNanos, readTimeoutScheduler)
     private val supportsNativeCancel: Boolean = Runtime.version().feature() >= NATIVE_CANCEL_MIN_JDK
 
     /**
      * Latches `true` on the first [close] so subsequent calls are no-ops.
      */
-    private val closed: AtomicBoolean = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
 
     /**
      * Executes a single HTTP exchange for [request] under [call] over `client.sendAsync`, awaiting
@@ -186,21 +186,16 @@ public class JdkHttpTransport private constructor(
             abandonInFlight(inFlight)
             throw TransportFailures.classify(IOException("Request cancelled", e), call)
         } catch (e: ExecutionException) {
-            val classified = Futures.unwrap(TransportFailures.classifyAsync(e, call))
-            when (classified) {
-                is IOException -> throw classified
-                is RuntimeException -> throw classified
-                is Error -> throw classified
-                else -> throw NetworkException(classified.message, classified)
+            throw when (val classified = Futures.unwrap(TransportFailures.classifyAsync(e, call))) {
+                is IOException, is RuntimeException, is Error -> classified
+                else -> NetworkException(classified.message, classified)
             }
         }
 
     private fun createAbortHook(inFlight: CompletableFuture<HttpResponse<InputStream>>): Runnable =
         Runnable {
-            if (supportsNativeCancel && !inFlight.isDone) {
-                if (inFlight.cancel(true)) {
-                    return@Runnable
-                }
+            if (supportsNativeCancel && !inFlight.isDone && inFlight.cancel(true)) {
+                return@Runnable
             }
             closeInFlightBody(inFlight)
         }
@@ -213,20 +208,12 @@ public class JdkHttpTransport private constructor(
                 } catch (_: RuntimeException) {
                     null
                 }
-            if (response != null) {
-                val stream: InputStream? = response.body()
-                closeQuietly(stream)
-            }
+            closeQuietly(response?.body())
         }
     }
 
     private fun abandonInFlight(inFlight: CompletableFuture<HttpResponse<InputStream>>) {
-        inFlight.whenComplete { lateResponse, _ ->
-            if (lateResponse != null) {
-                val stream: InputStream? = lateResponse.body()
-                closeQuietly(stream)
-            }
-        }
+        inFlight.whenComplete { lateResponse, _ -> closeQuietly(lateResponse?.body()) }
         if (supportsNativeCancel) {
             inFlight.cancel(true)
         }
@@ -269,10 +256,9 @@ public class JdkHttpTransport private constructor(
         // (where it always evaluates `false`) and on JDK 21+ (where the interface is
         // present). This keeps the module compilable on Java 11 while still releasing
         // resources promptly when the runtime supports it.
-        val closeableClient: AutoCloseable? = client as? AutoCloseable
-        if (closeableClient != null) {
+        if (client is AutoCloseable) {
             try {
-                closeableClient.close()
+                client.close()
             } catch (e: RuntimeException) {
                 log.atWarning()
                     .event("jdkhttp.close.client.failed")
@@ -339,14 +325,13 @@ public class JdkHttpTransport private constructor(
                 "JdkHttpTransport.create requires HttpClient.Redirect.NEVER so the SDK pipeline owns redirects " +
                     "(got ${client.followRedirects()})"
             }
-            val readTimeoutNanos = toReadTimeoutNanos(readTimeout)
             return JdkHttpTransport(
                 client,
                 responseTimeout,
                 owned = false,
                 ownedExecutor = null,
                 droppedHeaderLogging = droppedHeaderLogging,
-                readTimeoutNanos = readTimeoutNanos,
+                readTimeoutNanos = toReadTimeoutNanos(readTimeout),
             )
         }
 
@@ -384,7 +369,7 @@ public class JdkHttpTransport private constructor(
 
         internal const val READ_TIMEOUT_THREAD_PREFIX: String = "dexpace-jdkhttp-read-timeout-"
         private const val READ_TIMEOUT_THREAD_KEEP_ALIVE_SECONDS: Long = 1L
-        private val readTimeoutThreadId: AtomicInteger = AtomicInteger(0)
+        private val readTimeoutThreadId = AtomicInteger(0)
 
         /**
          * Validates and converts [duration] to nanoseconds for `IdleTimeoutInputStream`: rejects
@@ -474,7 +459,7 @@ public class JdkHttpTransport private constructor(
      * redirect handling (TRANSPORT-1).
      */
     public class Builder internal constructor() : SdkBuilder<JdkHttpTransport> {
-        private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport.Builder")
+        private val log = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport.Builder")
         private var connectTimeout: Duration? = Duration.ofSeconds(DEFAULT_CONNECT_TIMEOUT_SECONDS)
         private var responseTimeout: Duration? = Duration.ofSeconds(DEFAULT_RESPONSE_TIMEOUT_SECONDS)
         private var readTimeoutNanos: Long = Duration.ofSeconds(DEFAULT_READ_TIMEOUT_SECONDS).toNanos()
@@ -486,20 +471,14 @@ public class JdkHttpTransport private constructor(
          * Sets the connect timeout (TCP + TLS handshake). Pass `null` to disable the
          * timeout and fall back to the JDK's platform default (effectively infinite).
          */
-        public fun connectTimeout(d: Duration?): Builder =
-            apply {
-                this.connectTimeout = d
-            }
+        public fun connectTimeout(d: Duration?): Builder = apply { connectTimeout = d }
 
         /**
          * Sets the per-request response timeout. Applied via
          * [java.net.http.HttpRequest.Builder.timeout] on every outgoing request — bounds the wait
          * for response headers, not body reads (see [readTimeout]).
          */
-        public fun responseTimeout(d: Duration): Builder =
-            apply {
-                this.responseTimeout = d
-            }
+        public fun responseTimeout(d: Duration): Builder = apply { responseTimeout = d }
 
         /**
          * Sets the idle read timeout (longest gap allowed between response-body bytes). Defaults
@@ -507,10 +486,7 @@ public class JdkHttpTransport private constructor(
          * SSE stream). Negative durations are rejected with [IllegalArgumentException]; durations
          * overflowing nanosecond precision saturate to unbounded (SD-104, TRANSPORT-37).
          */
-        public fun readTimeout(d: Duration): Builder =
-            apply {
-                this.readTimeoutNanos = toReadTimeoutNanos(d)
-            }
+        public fun readTimeout(d: Duration): Builder = apply { readTimeoutNanos = toReadTimeoutNanos(d) }
 
         /**
          * Configures the proxy. Pass `null` to clear a previously-set proxy.
@@ -520,10 +496,7 @@ public class JdkHttpTransport private constructor(
          * cannot be resent, so that call fails; supply a replayable body (see the class
          * documentation).
          */
-        public fun proxy(p: ProxyOptions?): Builder =
-            apply {
-                this.proxy = p
-            }
+        public fun proxy(p: ProxyOptions?): Builder = apply { proxy = p }
 
         /**
          * Reads proxy settings from the process-wide environment via [ProxyOptions.fromEnvironment]
@@ -541,20 +514,14 @@ public class JdkHttpTransport private constructor(
          * answers a 407 by resending the request, which a one-shot body above the copy threshold or
          * of unknown length cannot survive.
          */
-        public fun proxyFromEnvironment(): Builder =
-            apply {
-                ProxyOptions.fromEnvironment()?.let { this.proxy = it }
-            }
+        public fun proxyFromEnvironment(): Builder = apply { ProxyOptions.fromEnvironment()?.let { proxy = it } }
 
         /**
          * Selects the HTTP protocol version for outgoing exchanges. Defaults to
          * [HttpVersion.HTTP_2]; falls back to HTTP/1.1 automatically when ALPN negotiation
          * with the server fails.
          */
-        public fun httpVersion(v: HttpVersion): Builder =
-            apply {
-                this.httpVersion = v
-            }
+        public fun httpVersion(v: HttpVersion): Builder = apply { httpVersion = v }
 
         /**
          * How the transport logs a model-valid header the JDK client cannot encode and therefore
@@ -562,10 +529,7 @@ public class JdkHttpTransport private constructor(
          * [DroppedHeaderLogging.ONCE_PER_HEADER] — one `WARN` the first time each such header is
          * seen, the rest at verbose.
          */
-        public fun droppedHeaderLogging(policy: DroppedHeaderLogging): Builder =
-            apply {
-                this.droppedHeaderLogging = policy
-            }
+        public fun droppedHeaderLogging(policy: DroppedHeaderLogging): Builder = apply { droppedHeaderLogging = policy }
 
         /**
          * Builds a [JdkHttpTransport]. The underlying [java.net.http.HttpClient] is created

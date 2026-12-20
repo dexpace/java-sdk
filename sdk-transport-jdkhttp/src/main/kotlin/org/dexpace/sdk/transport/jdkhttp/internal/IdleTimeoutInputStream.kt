@@ -34,8 +34,8 @@ internal class IdleTimeoutInputStream(
     private val scheduler: ScheduledExecutorService,
     private val nanoTime: () -> Long = System::nanoTime,
 ) : InputStream() {
-    private val armedDeadline: AtomicLong = AtomicLong(NO_DEADLINE)
-    private val timeoutTask: Runnable = Runnable { onTimeout() }
+    private val armedDeadline = AtomicLong(NO_DEADLINE)
+    private val timeoutTask = Runnable { onTimeout() }
 
     @Throws(IOException::class)
     override fun read(): Int = withIdleTimeout { delegate.read() }

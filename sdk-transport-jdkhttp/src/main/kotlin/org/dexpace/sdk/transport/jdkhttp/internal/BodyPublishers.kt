@@ -152,7 +152,7 @@ internal object BodyPublishers {
      */
     private const val PIPE_BUFFER_BYTES: Int = 8 * 1024
 
-    private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.jdkhttp.BodyPublishers")
+    private val log = ClientLogger("org.dexpace.sdk.transport.jdkhttp.BodyPublishers")
 
     /**
      * Daemon-thread executor shared across all `JdkHttpTransport` instances. Used only by the
@@ -542,7 +542,7 @@ internal object BodyPublishers {
     private fun logWriterFailure(t: Throwable) {
         log.atVerbose()
             .event("transport.jdkhttp.body.write.failed")
-            .field("error.message", t.message ?: "")
+            .field("error.message", t.message.orEmpty())
             .log("piped body writer ended with a failure")
     }
 

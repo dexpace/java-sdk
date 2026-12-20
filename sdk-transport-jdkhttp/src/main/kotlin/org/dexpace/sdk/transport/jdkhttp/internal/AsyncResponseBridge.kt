@@ -10,6 +10,7 @@ package org.dexpace.sdk.transport.jdkhttp.internal
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.internal.closeQuietly
+import java.io.IOException
 import java.io.InputStream
 import java.net.http.HttpResponse
 import java.util.concurrent.CancellationException
@@ -37,24 +38,25 @@ internal fun bridgeAsyncResponse(
 ): CompletableFuture<SdkResponse> {
     val result = CompletableFuture<SdkResponse>()
     inFlight.whenComplete { jdkResponse, error ->
-        if (error != null) {
-            result.completeExceptionally(TransportFailures.classifyAsync(error, call))
-        } else if (jdkResponse == null) {
-            result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
-        } else if (call.isCancelled || result.isDone) {
-            val stream: InputStream? = jdkResponse.body()
-            closeQuietly(stream)
-            result.completeExceptionally(TransportFailures.classify(java.io.IOException("Call cancelled"), call))
-        } else {
-            val adapted =
-                try {
-                    adapt(jdkResponse)
-                } catch (t: Throwable) {
-                    result.completeExceptionally(t)
-                    return@whenComplete
+        when {
+            error != null -> result.completeExceptionally(TransportFailures.classifyAsync(error, call))
+            jdkResponse == null ->
+                result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
+            call.isCancelled || result.isDone -> {
+                closeQuietly(jdkResponse.body())
+                result.completeExceptionally(TransportFailures.classify(IOException("Call cancelled"), call))
+            }
+            else -> {
+                val adapted =
+                    try {
+                        adapt(jdkResponse)
+                    } catch (t: Throwable) {
+                        result.completeExceptionally(t)
+                        return@whenComplete
+                    }
+                if (!result.complete(adapted)) {
+                    closeQuietly(adapted)
                 }
-            if (!result.complete(adapted)) {
-                closeQuietly(adapted)
             }
         }
     }
