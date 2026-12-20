@@ -1,9 +1,9 @@
 # Performance
 
 The angle that asks what each piece of new work costs in time and memory, what it grows with, and
-whether a correct alternative costs less. The repository has no benchmark harness, so a cost read
-off the code is a `question:` until a probe counts it, and a count is derived as
-`java-sdk-verifying-changes` says.
+whether a correct alternative costs less. `sdk-benchmarks`' allocation gate counts only the
+per-call allocation of the scenarios it names, so any other cost read off the code is a
+`question:` until a probe counts it, and a count is derived as `java-sdk-verifying-changes` says.
 
 1. Name each loop, copy, buffer, allocation and blocking wait the change adds to a request's path,
    the input dimension it grows with and its worst shape; its limit is Robustness's.
