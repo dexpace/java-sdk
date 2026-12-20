@@ -1257,7 +1257,6 @@ public final class org/dexpace/sdk/core/http/request/FileRequestBody : org/dexpa
 	public final fun getPosition ()J
 	public fun isReplayable ()Z
 	public fun mediaType ()Lorg/dexpace/sdk/core/http/common/MediaType;
-	public final fun toByteBuffer ()Ljava/nio/ByteBuffer;
 	public fun writeTo (Lorg/dexpace/sdk/core/io/BufferedSink;)V
 }
 

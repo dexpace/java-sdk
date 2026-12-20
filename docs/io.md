@@ -182,15 +182,14 @@ so the cost of calling `toReplayable` on a byte-array body is zero.
 After `toReplayable` returns on a non-replayable body, **the original body is consumed** —
 its underlying source has been drained. Continue with the returned value.
 
-## FileRequestBody and sendfile
+## FileRequestBody and transports
 
-`FileRequestBody` is its own public type so transports can `instanceof` / `is`-check it and
-dispatch a kernel `sendfile(2)` via `FileChannel.transferTo(position, count, socketChannel)`
-when the destination is a `SocketChannel`. The default `writeTo` in this class uses
-`FileChannel.transferTo` against `Channels.newChannel(sink.outputStream())` — that path
-skips at least one user-space buffer copy but does not reach the syscall fast path through
-a generic `BufferedSink`. Transports that need the syscall fast path should pattern-match
-the body type before falling back to the generic `RequestBody.writeTo`.
+`FileRequestBody` is its own public type so transports can recognize file-backed bodies and
+read them directly from disk without buffering the whole payload in memory. Neither built-in
+transport issues a kernel `sendfile(2)` syscall: OkHttp's adapter reads the file slice in an
+Okio loop via `FileRequestBodyAdapter`, and the JDK transport pipes `writeTo` through a writer
+thread. The default `writeTo` uses `FileChannel.transferTo` against
+`Channels.newChannel(sink.outputStream())` and raises an `IOException` on a short write.
 
 ## MAX_BYTE_ARRAY_SIZE
 

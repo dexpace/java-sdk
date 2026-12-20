@@ -10,7 +10,6 @@ package org.dexpace.sdk.core.http.request
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.BufferedSink
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -29,24 +28,16 @@ import java.nio.file.StandardOpenOption
  * construction time. The file's size is captured once and used for the body's lifetime;
  * callers must not modify the file while it is being uploaded.
  *
- * ## Performance hint to transports
+ * ## Transport handling
  *
- * Transports may type-check for [FileRequestBody] to dispatch a zero-copy `sendfile(2)`
- * syscall:
+ * [FileRequestBody] is a distinct public type so transports can stream directly from disk
+ * without buffering the full payload in memory. Neither built-in transport issues a kernel
+ * `sendfile(2)` syscall: OkHttp's adapter reads the file slice in an Okio loop, and the JDK
+ * transport pipes [writeTo] through a writer thread.
  *
- * ```
- * if (request.body is FileRequestBody) {
- *     FileChannel.open(body.file, READ).use { fc ->
- *         fc.transferTo(body.position, body.count, socketChannel)
- *     }
- * }
- * ```
- *
- * The default [writeTo] uses `FileChannel.transferTo` to a
- * `Channels.newChannel(sink.outputStream())` target — this skips at least one user-space
- * buffer copy and lets the JVM use `transferTo`'s internal fast paths where it can detect
- * them. Without the transport-side check the kernel sendfile is unreachable through the
- * generic [BufferedSink] surface, but the contract still beats a manual byte loop.
+ * The default [writeTo] uses `FileChannel.transferTo` against a
+ * `Channels.newChannel(sink.outputStream())` target and raises an [IOException] on a short
+ * write.
  *
  * ## Thread-safety
  *
@@ -119,39 +110,6 @@ public class FileRequestBody
                         "FileRequestBody short-write for $file: transferred $transferred of $count bytes",
                     )
                 }
-            }
-        }
-
-        /**
-         * Returns a read-only memory-mapped view of the file region `[position, position + count)`.
-         * Useful for local hashing / signature computation without copying bytes onto the heap.
-         *
-         * The returned [ByteBuffer] survives the underlying [FileChannel] close — its lifetime is
-         * tied to GC of the buffer itself, not to any channel. On Linux the unmap is
-         * non-deterministic (it depends on the GC observing the buffer becoming unreachable); on
-         * Windows the mapping is invalidated when the underlying file is deleted while the channel
-         * is open. Hold the buffer reference for as long as you need to read from it, and drop it
-         * promptly to allow the OS to release the file/page mapping.
-         *
-         * **Windows note.** On Windows the file-backed mapping additionally prevents exclusive open
-         * of the file (e.g. by other processes expecting exclusive access) while it exists — another
-         * reason to drop the buffer promptly.
-         *
-         * @throws IllegalStateException if [count] exceeds [Int.MAX_VALUE] (a single ByteBuffer
-         *   cannot address more than ~2 GiB). Map smaller slices manually for larger files.
-         * @throws java.nio.file.NoSuchFileException if the file no longer exists.
-         * @throws java.nio.file.AccessDeniedException if the file is unreadable.
-         * @throws IOException if mapping fails (for example the file was truncated after this body
-         *   was constructed so `position + count` now exceeds the on-disk size).
-         */
-        @Throws(IOException::class)
-        public fun toByteBuffer(): ByteBuffer {
-            check(count <= Integer.MAX_VALUE.toLong()) {
-                "FileRequestBody.toByteBuffer(): mapped region must fit in Int range " +
-                    "(count=$count > ${Integer.MAX_VALUE}). Map a smaller slice manually for larger files."
-            }
-            return FileChannel.open(file, StandardOpenOption.READ).use { ch ->
-                ch.map(FileChannel.MapMode.READ_ONLY, position, count).asReadOnlyBuffer()
             }
         }
     }
