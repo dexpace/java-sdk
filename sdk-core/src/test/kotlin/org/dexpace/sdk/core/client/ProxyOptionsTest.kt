@@ -1111,7 +1111,6 @@ class ProxyOptionsTest {
     }
 
     @Test
-    @Suppress("UNCHECKED_CAST")
     fun `nonProxyHosts is defensively copied and unmodifiable`() {
         val input = mutableListOf("*.internal.example.com")
         val po =

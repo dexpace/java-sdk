@@ -75,7 +75,6 @@ public class OutboundHeaderPolicy(
      * [rejectedEvent] using [droppedHeaderLogging] so a single rejected header never aborts the
      * exchange.
      */
-    @Suppress("LongParameterList")
     public fun copyHeaders(
         headers: Headers,
         logger: ClientLogger,

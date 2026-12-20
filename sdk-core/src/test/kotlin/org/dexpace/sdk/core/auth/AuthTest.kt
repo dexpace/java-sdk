@@ -1361,19 +1361,15 @@ class AuthTest {
         val cookieAuth = ApiKeyAuthenticator.cookie("c", "k", "v")
         val basicAuth = HttpBasicAuthenticator("b", "u", "p")
 
-        @Suppress("UNCHECKED_CAST")
         assertFailsWith<UnsupportedOperationException> {
             (headerAuth.secretHeaders as MutableSet<HttpHeaderName>).clear()
         }
-        @Suppress("UNCHECKED_CAST")
         assertFailsWith<UnsupportedOperationException> {
             (queryAuth.secretQueryParameters as MutableSet<String>).clear()
         }
-        @Suppress("UNCHECKED_CAST")
         assertFailsWith<UnsupportedOperationException> {
             (cookieAuth.secretHeaders as MutableSet<HttpHeaderName>).clear()
         }
-        @Suppress("UNCHECKED_CAST")
         assertFailsWith<UnsupportedOperationException> {
             (basicAuth.secretHeaders as MutableSet<HttpHeaderName>).clear()
         }
@@ -1398,7 +1394,6 @@ class AuthTest {
         assertTrue(req1.toString().contains("read"))
 
         // SD-75 downcast-and-mutate check on TokenRequest.scopes.
-        @Suppress("UNCHECKED_CAST")
         assertFailsWith<UnsupportedOperationException> {
             (req1.scopes as MutableList<String>).add("mutated")
         }

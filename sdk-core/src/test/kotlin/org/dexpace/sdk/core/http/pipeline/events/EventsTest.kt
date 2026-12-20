@@ -853,7 +853,6 @@ class EventsTest {
         mutableRemoved.add("Cookie")
         assertEquals(setOf("Authorization"), redir1.removedHeaders)
         assertFailsWith<UnsupportedOperationException> {
-            @Suppress("UNCHECKED_CAST")
             (redir1.removedHeaders as MutableSet<String>).add("X")
         }
         val redir2 = RedirectFollowed(1L, "https://a.example", "https://b.example", 302, true, setOf("Authorization"))
@@ -881,11 +880,9 @@ class EventsTest {
         assertEquals(setOf("Authorization"), stripped1.headerNames)
         assertEquals(setOf("api_key"), stripped1.queryParameterNames)
         assertFailsWith<UnsupportedOperationException> {
-            @Suppress("UNCHECKED_CAST")
             (stripped1.headerNames as MutableSet<String>).add("X")
         }
         assertFailsWith<UnsupportedOperationException> {
-            @Suppress("UNCHECKED_CAST")
             (stripped1.queryParameterNames as MutableSet<String>).add("Y")
         }
         val stripped2 = SecretStripped(1L, setOf("Authorization"), setOf("api_key"), "https://b.example")

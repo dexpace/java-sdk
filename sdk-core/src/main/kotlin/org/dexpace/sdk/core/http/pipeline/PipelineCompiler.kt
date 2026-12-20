@@ -196,7 +196,6 @@ internal object PipelineCompiler {
         )
     }
 
-    @Suppress("LongParameterList")
     private fun assembleCallPlan(
         snapshot: BuilderSnapshot,
         indexedPlugins: List<IndexedPlugin>,
@@ -329,7 +328,6 @@ internal object PipelineCompiler {
         }
     }
 
-    @Suppress("LongParameterList")
     private fun validateAndInstallPlugins(
         transport: HttpTransport,
         indexedPlugins: List<IndexedPlugin>,
@@ -387,7 +385,6 @@ internal object PipelineCompiler {
         }
     }
 
-    @Suppress("LongParameterList")
     private fun validatePluginPreconditions(
         indexed: IndexedPlugin,
         installedIds: Set<String>,
@@ -579,7 +576,6 @@ internal object PipelineCompiler {
         return list.toTypedArray()
     }
 
-    @Suppress("LongParameterList")
     private fun buildDescription(
         snapshot: BuilderSnapshot,
         indexedPlugins: List<IndexedPlugin>,

@@ -146,7 +146,6 @@ internal object Suspensions {
                 stage.claimAndRunInline()
                 if (stage.isDone) {
                     try {
-                        @Suppress("UNCHECKED_CAST")
                         return unwrapDoneFuture(call, stage as CompletableFuture<T>, isTransportStage)
                     } finally {
                         call.phase = restorePhase

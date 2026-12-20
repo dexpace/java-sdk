@@ -425,7 +425,6 @@ private fun emitResponseEvent(
     }
 }
 
-@Suppress("LongParameterList")
 private fun emitFailureEvent(
     logger: ClientLogger,
     request: Request,
@@ -452,7 +451,6 @@ private fun emitFailureEvent(
     }
 }
 
-@Suppress("LongParameterList")
 private fun emitResponseBodyEvent(
     logger: ClientLogger,
     request: Request,

@@ -358,7 +358,6 @@ class PropagationTest {
             }
         }
 
-    @Suppress("LongParameterList")
     private fun verifyBodyWrapperRestoreOrder(
         bodyThread: java.util.concurrent.ExecutorService,
         call: Call,

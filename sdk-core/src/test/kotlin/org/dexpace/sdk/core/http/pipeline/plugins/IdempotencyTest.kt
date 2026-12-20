@@ -263,7 +263,6 @@ class IdempotencyTest {
             assertNull(deleteKey, label)
         }
 
-        @Suppress("UNCHECKED_CAST")
         val asMutable = Idempotency.DEFAULT_METHODS as MutableSet<Method>
         assertFailsWith<UnsupportedOperationException> {
             asMutable.add(Method.GET)

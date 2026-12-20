@@ -275,15 +275,12 @@ class RequestOptionsTest {
         assertEquals(listOf(mapOf("oauth" to listOf("read"))), built.alternatives)
 
         assertFailsWith<UnsupportedOperationException> {
-            @Suppress("UNCHECKED_CAST")
             (built.alternatives as MutableList<Map<String, List<String>>>).add(emptyMap())
         }
         assertFailsWith<UnsupportedOperationException> {
-            @Suppress("UNCHECKED_CAST")
             (built.alternatives[0] as MutableMap<String, List<String>>)["x"] = emptyList()
         }
         assertFailsWith<UnsupportedOperationException> {
-            @Suppress("UNCHECKED_CAST")
             (built.alternatives[0]["oauth"] as MutableList<String>).add("write")
         }
     }

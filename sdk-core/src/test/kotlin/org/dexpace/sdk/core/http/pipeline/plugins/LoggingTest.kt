@@ -528,7 +528,6 @@ class LoggingTest {
         object : EventSink {
             override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.ATTEMPT_FINISHED
 
-            @Suppress("UNCHECKED_CAST")
             override fun <T : Any> accept(
                 definition: EventDefinition<T>,
                 payload: T,

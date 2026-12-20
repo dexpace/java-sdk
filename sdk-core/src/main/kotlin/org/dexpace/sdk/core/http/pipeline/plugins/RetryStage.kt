@@ -112,7 +112,6 @@ internal class RetryStage(
         }
     }
 
-    @Suppress("LongParameterList")
     private fun prepareResponseWait(
         call: Call,
         request: Request,
@@ -141,7 +140,7 @@ internal class RetryStage(
         val isRetryAfterUsed: Boolean,
     )
 
-    @Suppress("LongParameterList", "ReturnCount")
+    @Suppress("ReturnCount")
     private fun decideResponseWait(
         call: Call,
         request: Request,
@@ -182,7 +181,6 @@ internal class RetryStage(
         return resolveResponseDelay(call, request, response, attempt, context, suppressed)
     }
 
-    @Suppress("LongParameterList", "ReturnCount")
     private fun resolveResponseDelay(
         call: Call,
         request: Request,
@@ -211,7 +209,7 @@ internal class RetryStage(
         return wait
     }
 
-    @Suppress("LongParameterList", "ReturnCount")
+    @Suppress("ReturnCount")
     private fun decideErrorWait(
         call: Call,
         request: Request,

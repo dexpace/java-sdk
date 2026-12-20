@@ -44,7 +44,6 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * Instances are immutable and safe to share across threads. All maps are snapshotted at
  * [Builder.build] time.
  */
-@Suppress("LongParameterList")
 public class RequestOptions private constructor(
     /** Whole-call timeout until the final response's headers, or `null` to use the pipeline default. */
     public val timeout: Duration?,

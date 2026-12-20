@@ -1419,7 +1419,6 @@ class RedirectTest {
         assertEquals("https://api.example/start?token=***", ev.from)
         assertEquals("https://other.example/next?secret=***", ev.to)
         assertFailsWith<UnsupportedOperationException> {
-            @Suppress("UNCHECKED_CAST")
             (ev.removedHeaders as MutableSet<String>).add("X-Mutated")
         }
 
@@ -1734,7 +1733,6 @@ class RedirectTest {
 
         // Downcast-and-mutate fails with UnsupportedOperationException (SD-75)
         assertFailsWith<UnsupportedOperationException> {
-            @Suppress("UNCHECKED_CAST")
             (built.allowedMethods as MutableSet<Method>).add(Method.PUT)
         }
 

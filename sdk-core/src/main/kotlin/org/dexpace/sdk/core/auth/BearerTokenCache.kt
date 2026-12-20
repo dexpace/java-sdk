@@ -760,7 +760,7 @@ internal class BearerTokenCache(
             }
         }
 
-        @Suppress("UNCHECKED_CAST", "RedundantNullableReturnType")
+        @Suppress("RedundantNullableReturnType")
         @Throws(IOException::class)
         private fun invokeGetTokenNullSafe(
             credential: TokenCredential,

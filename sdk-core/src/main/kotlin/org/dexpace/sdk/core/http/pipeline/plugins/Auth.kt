@@ -312,7 +312,7 @@ internal class AuthStage(
         return current
     }
 
-    @Suppress("UNCHECKED_CAST", "RedundantNullableReturnType")
+    @Suppress("RedundantNullableReturnType")
     @Throws(IOException::class)
     private fun invokeAuthenticateNullSafe(
         authenticator: Authenticator,
@@ -321,7 +321,6 @@ internal class AuthStage(
         scopes: List<String>,
     ): Request? = authenticator.authenticate(request, call, scopes) as Request?
 
-    @Suppress("LongParameterList")
     @Throws(IOException::class)
     private suspend fun handleChallenge(
         call: Call,
@@ -372,7 +371,6 @@ internal class AuthStage(
         return replayOrReturn(call, response, replacement, handlingScheme, chainAttributes, nextStage)
     }
 
-    @Suppress("LongParameterList")
     @Throws(IOException::class)
     private suspend fun replayOrReturn(
         call: Call,

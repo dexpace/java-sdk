@@ -81,7 +81,7 @@ import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
  * `executeAsync`). Each case's timeout runs it on a separate thread, so a transport that ignores
  * interrupts fails that case instead of hanging the suite.
  */
-@Suppress("TooManyFunctions", "LargeClass", "MagicNumber")
+@Suppress("LargeClass", "MagicNumber")
 public abstract class HttpTransportContract {
     /** Per-test [MockWebServer] started before and closed after every case. */
     protected val server: MockWebServer = MockWebServer()

@@ -54,7 +54,6 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
  * Safe to share across threads participating in the same call. Flags, blocking regions, and abort
  * hooks coordinate through atomic compare-and-set operations without monitors.
  */
-@Suppress("LongParameterList")
 public class Call internal constructor(
     /** Process-unique call identifier (`0` for [NONE]). */
     public val id: Long,

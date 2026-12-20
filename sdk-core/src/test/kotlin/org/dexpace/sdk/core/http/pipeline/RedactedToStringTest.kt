@@ -336,7 +336,6 @@ class RedactedToStringTest {
                 .build()
         input.add(HttpHeaderName.RETRY_AFTER_MS)
         assertTrue(retry.retryAfterHeaders.size == 1, "Mutating input list must not mutate Retry")
-        @Suppress("UNCHECKED_CAST")
         val asMutable = retry.retryAfterHeaders as MutableList<HttpHeaderName>
         kotlin.test.assertFailsWith<UnsupportedOperationException> {
             asMutable.add(HttpHeaderName.X_MS_RETRY_AFTER_MS)

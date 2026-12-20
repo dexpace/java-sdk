@@ -138,7 +138,6 @@ internal object OrderResolver {
         return false
     }
 
-    @Suppress("LongParameterList")
     private fun <T> buildGraph(
         nodes: List<Node<T>>,
         byPluginId: Map<String, List<Int>>,

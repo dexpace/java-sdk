@@ -820,7 +820,6 @@ internal object ContractScenarios {
         }
     }
 
-    @Suppress("LongParameterList")
     fun runNoSecretReachesUntrustedOrigin(
         plugin: HttpPlugin,
         baseRequest: Request,
@@ -848,7 +847,6 @@ internal object ContractScenarios {
         }
     }
 
-    @Suppress("LongParameterList")
     private fun runReAimSecretCheck(
         plugin: HttpPlugin,
         baseRequest: Request,
@@ -880,7 +878,6 @@ internal object ContractScenarios {
         }
     }
 
-    @Suppress("LongParameterList")
     private fun runRedirectSecretCheck(
         plugin: HttpPlugin,
         baseRequest: Request,
