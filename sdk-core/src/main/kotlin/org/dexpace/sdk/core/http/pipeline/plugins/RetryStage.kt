@@ -315,48 +315,17 @@ internal class RetryStage(
         call: Call,
         delay: Duration,
     ): Boolean {
-        if (!hasWaitDeadline(call)) {
+        // A backoff is outside the attempt, so the call's own attempt deadline does not bound it,
+        // while a bound parent's still does (CALL-4, RETRY-46).
+        if (!call.hasAnyDeadlineInForce(ownAttempt = false)) {
             return false
         }
-        val remNanos = remainingWaitDeadlineNanos(call)
+        val remNanos = call.remainingNanosUnchecked(ownAttempt = false)
         if (remNanos <= 0L) {
             return true
         }
         val delayNanos = Call.toNanosOrMinValue(delay)
         return delayNanos == Long.MIN_VALUE || delayNanos >= remNanos
-    }
-
-    private fun hasWaitDeadline(call: Call): Boolean {
-        if (call.hasCallDeadline) {
-            return true
-        }
-        var cur = call.parent
-        while (cur != null) {
-            if (cur.hasCallDeadline || cur.hasAttemptDeadline) {
-                return true
-            }
-            cur = cur.parent
-        }
-        return false
-    }
-
-    private fun remainingWaitDeadlineNanos(call: Call): Long {
-        val now = call.clock.monotonic()
-        var minDeadline = Long.MAX_VALUE
-        if (call.hasCallDeadline) {
-            minDeadline = call.callDeadlineNanos
-        }
-        var cur = call.parent
-        while (cur != null) {
-            if (cur.hasCallDeadline && cur.callDeadlineNanos < minDeadline) {
-                minDeadline = cur.callDeadlineNanos
-            }
-            if (cur.hasAttemptDeadline && cur.attemptDeadlineNanos < minDeadline) {
-                minDeadline = cur.attemptDeadlineNanos
-            }
-            cur = cur.parent
-        }
-        return minDeadline - now
     }
 
     private fun isRetrySafe(request: Request): Boolean {

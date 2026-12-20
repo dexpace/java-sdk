@@ -24,7 +24,6 @@ import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
 import java.io.InterruptedIOException
-import java.net.SocketTimeoutException
 import java.time.Duration
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -372,12 +371,7 @@ internal object Suspensions {
         isTransportStage: Boolean,
     ): IOException =
         when {
-            call.isCancelled ->
-                if (io is InterruptedIOException && io !is SocketTimeoutException) {
-                    io
-                } else {
-                    call.abortException(io)
-                }
+            call.isCancelled -> mapCancelledIo(call, io)
             call.isCallDeadlineFlagSet() ->
                 if (io is DeadlineExceededException) io else call.abortException(io)
             isTransportStage -> TransportFailures.classify(io, call)

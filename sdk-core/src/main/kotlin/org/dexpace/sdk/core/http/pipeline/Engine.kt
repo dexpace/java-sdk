@@ -258,10 +258,7 @@ private fun foldFailureHooks(
     }
     // Once a call is cancelled, FailureHooks still observe the failure but cannot replace the
     // cancellation outcome (SD-22, PIPE-59).
-    if (call.isCancelled) {
-        return if (isCancellationIo(current)) current else call.abortException(current)
-    }
-    return current
+    return mapCancelledIo(call, current)
 }
 
 @Throws(IOException::class)
@@ -368,7 +365,7 @@ private fun startAsyncStageOrNullWithEvents(
     try {
         startAsyncStageOrNull(transport, request, call, prevPhase)
     } catch (io: IOException) {
-        val mapped = mapTransportIo(call, io)
+        val mapped = mapCancelledIo(call, io)
         recordTransportAbortPhaseIfNeeded(call, mapped)
         emitAttemptFinished(
             call,
@@ -404,7 +401,7 @@ private suspend fun awaitTransportStageWithEvents(
         return raw
     } catch (io: IOException) {
         closeQuietly(response)
-        val mapped = mapTransportIo(call, io)
+        val mapped = mapCancelledIo(call, io)
         recordTransportAbortPhaseIfNeeded(call, mapped)
         emitAttemptFinished(
             call,
@@ -445,7 +442,7 @@ private fun executeBlockingBodyWithEvents(
         return raw
     } catch (io: IOException) {
         closeQuietly(response)
-        val mapped = mapTransportIo(call, io)
+        val mapped = mapCancelledIo(call, io)
         recordTransportAbortPhaseIfNeeded(call, mapped)
         emitAttemptFinished(
             call,
@@ -498,7 +495,7 @@ private fun startAsyncStageOrNull(
     transport.executeAsync(request, call)
 } catch (io: IOException) {
     call.phase = prevPhase
-    throw mapTransportIo(call, TransportFailures.classify(io, call))
+    throw mapCancelledIo(call, TransportFailures.classify(io, call))
 } catch (t: Throwable) {
     call.phase = prevPhase
     throw t
@@ -519,7 +516,7 @@ private fun executeBlockingBodyNoEvents(
         return raw
     } catch (io: IOException) {
         closeQuietly(response)
-        val mapped = mapTransportIo(call, io)
+        val mapped = mapCancelledIo(call, io)
         recordTransportAbortPhaseIfNeeded(call, mapped)
         throw mapped
     } catch (t: Throwable) {
@@ -550,7 +547,11 @@ private fun runTransportExecute(
         throw TransportFailures.classify(io, call)
     }
 
-private fun mapTransportIo(
+/**
+ * Once [call] is cancelled, keeps [io] if it already reports the cancellation and otherwise maps it
+ * to the call's abort error; before that, returns [io] (SD-22, PIPE-59).
+ */
+internal fun mapCancelledIo(
     call: Call,
     io: IOException,
 ): IOException =
@@ -647,8 +648,7 @@ internal fun normalizeCallFailure(
     when {
         error is CancellationException && !call.isCancelled ->
             IOException("Foreign cancellation during call", error)
-        call.isCancelled && error is IOException ->
-            if (isCancellationIo(error)) error else call.abortException(error)
+        call.isCancelled && error is IOException -> mapCancelledIo(call, error)
         call.isCallDeadlineFlagSet() && !call.isCancelled && error is IOException ->
             if (error is org.dexpace.sdk.core.http.response.exception.DeadlineExceededException) {
                 error

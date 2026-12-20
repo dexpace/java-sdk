@@ -188,15 +188,15 @@ internal object BlockingRegions {
             val state = call.regionState
             when {
                 state === current -> {
-                    throwIfAborted(call)
+                    call.throwIfAborted()
                     return TOKEN_NESTED
                 }
                 state == null -> {
-                    throwIfAborted(call)
+                    call.throwIfAborted()
                     if (call.casRegionState(null, current)) {
                         if (call.isAborted()) {
                             leaveOutermost(call, current)
-                            throwIfAborted(call)
+                            call.throwIfAborted()
                         }
                         return TOKEN_OUTERMOST
                     }
@@ -209,13 +209,6 @@ internal object BlockingRegions {
                     return enterUnderTable(call, state, current)
                 }
             }
-        }
-    }
-
-    @Throws(IOException::class)
-    private fun throwIfAborted(call: Call) {
-        if (call.isAborted()) {
-            throw call.abortException()
         }
     }
 
@@ -239,7 +232,7 @@ internal object BlockingRegions {
         }
         if (checkSyncInterrupt && call !== Call.NONE) {
             val interruptRelevant =
-                thrown == null || (thrown is InterruptedIOException && thrown !is java.net.SocketTimeoutException)
+                thrown == null || isCancellationIo(thrown)
             if (interruptRelevant && Thread.currentThread().isInterrupted && !call.isSelfOrAncestorAborted()) {
                 call.cancel(byDeadline = false)
             }
