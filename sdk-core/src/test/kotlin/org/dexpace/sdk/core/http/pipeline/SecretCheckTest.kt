@@ -166,6 +166,27 @@ class SecretCheckTest {
     }
 
     @Test
+    fun `strips userinfo and secret query even when the stripped spelling no longer parses`() {
+        // URL accepts this two-at spelling, but the rebuilt `http://x@[bad/...` does not parse; the
+        // request must still leave without what was stripped, never fall back to the original (TRUST-3).
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .secretQueryParameter("api_key")
+                .onRequest(Position.ATTEMPT) { req, _ ->
+                    req.newBuilder().url("http://u:pw@x@[bad/p?api_key=SECRET&k=v").build()
+                }
+                .build()
+
+        pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
+
+        val sent = transport.requests.single().url.toExternalForm()
+        assertFalse(sent.contains("pw"), sent)
+        assertFalse(sent.contains("SECRET"), sent)
+        assertTrue(sent.contains("k=v"), sent)
+    }
+
+    @Test
     fun `strips secret query names decoded and case-insensitively while keeping remaining query byte-exact`() {
         val events = mutableListOf<SecretStripped>()
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }

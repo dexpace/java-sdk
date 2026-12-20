@@ -342,7 +342,20 @@ internal object SecretCheck {
         return try {
             URL(out.toString())
         } catch (_: MalformedURLException) {
-            url
+            // The rebuilt spelling did not parse, as when the original's authority holds characters
+            // `URL` only tolerated there. Build it from components instead, never fall back to the
+            // original, which still carries what was stripped (TRUST-3).
+            val file = StringBuilder()
+            if (!path.isNullOrEmpty()) {
+                file.append(path)
+            }
+            if (finalQuery != null) {
+                file.append('?').append(finalQuery)
+            }
+            if (ref != null) {
+                file.append('#').append(ref)
+            }
+            URL(url.protocol, url.host, url.port, file.toString())
         }
     }
 }
