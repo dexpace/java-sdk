@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.operation
 
 import org.dexpace.sdk.core.http.common.PercentEncoding
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 
 /**
  * Assembles a [Request] from an [OperationParams] projection and a base URL. Internal — callers
@@ -45,7 +46,8 @@ internal object OperationRequestAssembler {
             builder.url(url)
         } catch (e: IllegalArgumentException) {
             throw IllegalArgumentException(
-                "Cannot assemble a request: base URL '$baseUrl' resolved to a malformed URL '$url'",
+                "Cannot assemble a request: base URL '${UrlRedactor.redactUrlValue(baseUrl)}' resolved to a " +
+                    "malformed URL '${UrlRedactor.redactUrlValue(url)}'",
                 e,
             )
         }
@@ -73,7 +75,7 @@ internal object OperationRequestAssembler {
         query: String,
     ): String {
         require('#' !in baseUrl) {
-            "Base URL must not contain a fragment ('#'): '$baseUrl'"
+            "Base URL must not contain a fragment ('#'): '${UrlRedactor.redactUrlValue(baseUrl)}'"
         }
         // Split off any query the base URL already carries so the resolved path is inserted
         // before it (`host/base?sig=…` + `/pets` → `host/base/pets?sig=…`), instead of being

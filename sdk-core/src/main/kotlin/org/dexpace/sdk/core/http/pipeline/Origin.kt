@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.UrlParts
 import java.net.MalformedURLException
 import java.net.URL
@@ -113,27 +114,29 @@ internal class Origin private constructor(
          * @throws IllegalArgumentException if [origin] is not a valid trustable origin.
          */
         fun parseTrustedOrigin(origin: String): Origin {
+            // Messages show the input redacted: its userinfo may hold a password (OBS-11).
+            val shown = UrlRedactor.redactUrlValue(origin)
             val url =
                 try {
                     URL(origin)
                 } catch (e: MalformedURLException) {
                     throw IllegalArgumentException(
-                        "Invalid trusted origin '$origin': must be an absolute http or https URL",
+                        "Invalid trusted origin '$shown': must be an absolute http or https URL",
                         e,
                     )
                 }
             require(UrlParts.isHttpScheme(url.protocol)) {
-                "Invalid trusted origin '$origin': scheme must be http or https"
+                "Invalid trusted origin '$shown': scheme must be http or https"
             }
             require(hasValidOrigin(url)) {
-                "Invalid trusted origin '$origin': authority must be a valid RFC 3986 authority with a non-empty host"
+                "Invalid trusted origin '$shown': authority must be a valid RFC 3986 authority with a non-empty host"
             }
             require(url.host.indexOf('*') < 0) {
-                "Invalid trusted origin '$origin': wildcard hosts are not supported"
+                "Invalid trusted origin '$shown': wildcard hosts are not supported"
             }
             val port = url.port
             require(port == -1 || port in MIN_PORT..MAX_PORT) {
-                "Invalid trusted origin '$origin': port $port is out of range $MIN_PORT..$MAX_PORT"
+                "Invalid trusted origin '$shown': port $port is out of range $MIN_PORT..$MAX_PORT"
             }
             val scheme = asciiLowercase(url.protocol)
             return Origin(

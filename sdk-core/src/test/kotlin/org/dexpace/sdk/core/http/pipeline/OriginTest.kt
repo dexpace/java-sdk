@@ -221,4 +221,22 @@ class OriginTest {
         assertNotNull(valid)
         assertEquals("https://api.example", valid.toString())
     }
+
+    @Test
+    fun `parseTrustedOrigin rejections never echo the userinfo or query they were given`() {
+        val rejected =
+            listOf(
+                "https://user:s3cret@api.example:99999",
+                "ftp://user:s3cret@api.example",
+                "https://user:s3cret@*.example",
+                "https://user:s3cret@ap i.example/?token=s3cret",
+                "https:/user:s3cret@api.example",
+            )
+        for (input in rejected) {
+            val failure = assertFailsWith<IllegalArgumentException> { Origin.parseTrustedOrigin(input) }
+            val message = failure.message.orEmpty()
+            assertTrue(message.startsWith("Invalid trusted origin"), message)
+            assertFalse(message.contains("s3cret"), "$input -> $message")
+        }
+    }
 }

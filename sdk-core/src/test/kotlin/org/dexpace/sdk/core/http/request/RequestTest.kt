@@ -14,6 +14,7 @@ import java.net.URLStreamHandler
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
@@ -411,5 +412,19 @@ class RequestTest {
         assertEquals(a, b)
         assertEquals(a.hashCode(), b.hashCode())
         assertTrue(a == b)
+    }
+
+    @Test
+    fun `an invalid URL's message never echoes its userinfo or query`() {
+        val fromString =
+            assertFailsWith<IllegalArgumentException> { Request.builder().url("htp://user:s3cret@h.example/?k=s3cret") }
+        assertFalse(fromString.message.orEmpty().contains("s3cret"), fromString.message)
+        assertTrue(fromString.message.orEmpty().startsWith("Invalid URL: "), fromString.message)
+
+        val fromUri =
+            assertFailsWith<IllegalArgumentException> {
+                Request.builder().url(java.net.URI("bogus://user:s3cret@h.example/?k=s3cret"))
+            }
+        assertFalse(fromUri.message.orEmpty().contains("s3cret"), fromUri.message)
     }
 }

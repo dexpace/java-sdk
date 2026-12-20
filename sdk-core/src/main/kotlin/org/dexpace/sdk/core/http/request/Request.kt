@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.http.request
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.checkRequired
 import java.net.MalformedURLException
 import java.net.URI
@@ -135,7 +136,7 @@ public data class Request private constructor(
                 try {
                     this.url = URL(url)
                 } catch (e: MalformedURLException) {
-                    throw IllegalArgumentException("Invalid URL: $url", e)
+                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(url)}", e)
                 }
             }
 
@@ -151,11 +152,11 @@ public data class Request private constructor(
                     this.url = uri.toURL()
                 } catch (e: MalformedURLException) {
                     // A missing protocol handler surfaces as MalformedURLException...
-                    throw IllegalArgumentException("Invalid URL: $uri", e)
+                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(uri.toString())}", e)
                 } catch (e: IllegalArgumentException) {
                     // ...while a non-absolute URI throws an unwrapped IllegalArgumentException;
                     // both are re-thrown with the same contextual message.
-                    throw IllegalArgumentException("Invalid URL: $uri", e)
+                    throw IllegalArgumentException("Invalid URL: ${UrlRedactor.redactUrlValue(uri.toString())}", e)
                 }
             }
 
