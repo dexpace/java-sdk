@@ -58,7 +58,9 @@ internal object AsyncDriver {
  *   response is closed immediately (ASYNC-5).
  * - If [executor] rejects a resumption task, the carried response is closed, the call is cancelled,
  *   and the coroutine unwinds on the rejecting thread so held responses close and `FailureHook`s
- *   run; the future fails with the [RejectedExecutionException] (SD-26).
+ *   run; the future fails with the [RejectedExecutionException] (SD-26). A scheduler that rejects
+ *   Retry's backoff fails the call the same way, so the retryable response it was waiting to re-send
+ *   is closed, not returned (#317 records this for the deleted RetryRecovery).
  */
 internal class CallFuture(
     private val call: Call,

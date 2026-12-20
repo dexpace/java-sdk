@@ -30,7 +30,9 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * 1. **Retryable condition** — judged by [shouldRetry] (by default [defaultShouldRetry]: statuses `408`,
  *    `429`, and `500..599` except `501` and `505`; `IOException`s honoring [Retryable] on the
  *    error or its cause chain, falling back to `IOException`/`TimeoutException`). Cancelled calls,
- *    expired call deadlines, and interrupted threads are always terminal and never retried.
+ *    expired call deadlines, and interrupted threads are always terminal and never retried. Only an
+ *    `IOException` fails an attempt, so a `RuntimeException` that implements [Retryable]
+ *    propagates without a retry (#249 asked otherwise and was declined).
  * 2. **Re-sendable request** — a request is retry-safe iff either (a) it has no body and its
  *    method is idempotent (`GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`) or it carries
  *    [idempotencyHeader], OR (b) it has a body and `body.isReplayable()` is `true`.
