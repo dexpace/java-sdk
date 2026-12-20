@@ -167,12 +167,9 @@ public class Logging private constructor(
 
         /**
          * Sets the maximum number of body bytes retained for logging previews under
-         * [HttpLogLevel.BODY_AND_HEADERS]. Defaults to 8 KiB.
-         *
-         * @throws IllegalArgumentException if [value] is negative.
+         * [HttpLogLevel.BODY_AND_HEADERS]. Defaults to 8 KiB. A negative value fails [build].
          */
         public fun bodyPreviewMaxBytes(value: Int): Builder {
-            require(value >= 0) { "bodyPreviewMaxBytes must be non-negative, was $value" }
             this.bodyPreviewMaxBytes = value
             return this
         }
@@ -192,7 +189,13 @@ public class Logging private constructor(
             return this
         }
 
+        /**
+         * Validates configuration and constructs an immutable [Logging] plugin.
+         *
+         * @throws IllegalArgumentException if [bodyPreviewMaxBytes] is negative.
+         */
         override fun build(): Logging {
+            require(bodyPreviewMaxBytes >= 0) { "bodyPreviewMaxBytes must be non-negative, was $bodyPreviewMaxBytes" }
             val copiedHeaders = Collections.unmodifiableSet(LinkedHashSet(allowedHeaderNames))
             val lowerHeaders =
                 Collections.unmodifiableSet(

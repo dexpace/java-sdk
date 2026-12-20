@@ -179,7 +179,7 @@ public class Redirect private constructor(
          * @throws IllegalArgumentException if [maxHops] is negative.
          */
         override fun build(): Redirect {
-            require(maxHops >= 0) { "maxHops must be >= 0, got $maxHops" }
+            require(maxHops >= 0) { "maxHops must be non-negative, was $maxHops" }
             return Redirect(
                 maxHops = maxHops,
                 allowedMethods = allowedMethods,

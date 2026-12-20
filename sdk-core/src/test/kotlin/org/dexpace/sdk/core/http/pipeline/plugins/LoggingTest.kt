@@ -848,9 +848,8 @@ class LoggingTest {
         assertTrue(derived.readAheadPreview)
         assertFalse(derived.redactedHeaderNamesLogged)
 
-        assertFailsWith<IllegalArgumentException> {
-            Logging.builder().bodyPreviewMaxBytes(-1)
-        }
+        val negativePreview = Logging.builder().bodyPreviewMaxBytes(-1)
+        assertFailsWith<IllegalArgumentException> { negativePreview.build() }
 
         val pipeline =
             HttpPipeline.builder(FakeHttpTransport())
