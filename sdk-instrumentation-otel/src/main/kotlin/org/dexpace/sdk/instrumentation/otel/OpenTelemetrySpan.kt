@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import io.opentelemetry.api.trace.Span as OtelSpan
 
 private const val ERROR_TYPE_ATTRIBUTE: String = "error.type"
-private val NOOP_SCOPE: TracingScope = TracingScope { }
+private val NOOP_SCOPE = TracingScope { }
 
 /**
  * [Span] implementation wrapping an OpenTelemetry [OtelSpan] (SD-102, OBS-21, OBS-26, OBS-30).
@@ -28,7 +28,7 @@ private val NOOP_SCOPE: TracingScope = TracingScope { }
 internal class OpenTelemetrySpan internal constructor(
     private val delegate: OtelSpan,
 ) : Span {
-    private val ended: AtomicBoolean = AtomicBoolean(false)
+    private val ended = AtomicBoolean(false)
 
     override val traceId: String = extractTraceId(delegate)
 
@@ -50,10 +50,9 @@ internal class OpenTelemetrySpan internal constructor(
         key: String,
         value: Any,
     ): Span {
-        if (key.isEmpty() || !isRecording) {
-            return this
+        if (key.isNotEmpty() && isRecording) {
+            applySpanAttribute(delegate, key, value)
         }
-        applySpanAttribute(delegate, key, value)
         return this
     }
 
@@ -122,24 +121,14 @@ internal class OpenTelemetrySpan internal constructor(
 
 private fun extractTraceId(span: OtelSpan): String =
     try {
-        val raw = span.spanContext?.traceId
-        if (raw.isNullOrEmpty()) {
-            TraceId.getInvalid()
-        } else {
-            raw
-        }
+        span.spanContext?.traceId.takeUnless { it.isNullOrEmpty() } ?: TraceId.getInvalid()
     } catch (_: Exception) {
         TraceId.getInvalid()
     }
 
 private fun extractSpanId(span: OtelSpan): String =
     try {
-        val raw = span.spanContext?.spanId
-        if (raw.isNullOrEmpty()) {
-            SpanId.getInvalid()
-        } else {
-            raw
-        }
+        span.spanContext?.spanId.takeUnless { it.isNullOrEmpty() } ?: SpanId.getInvalid()
     } catch (_: Exception) {
         SpanId.getInvalid()
     }
