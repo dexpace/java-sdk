@@ -25,8 +25,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  *
  * Every field is nullable or empty by default and means "**use the pipeline default**":
  *  - [timeout] — deadline for the whole call until the final response's headers arrive, across
- *    redirects, retries, and waits. Note: the legacy `org.dexpace.sdk.core.http.pipeline.legacy`
- *    runtime still applies [timeout] per attempt rather than across the whole call.
+ *    redirects, retries, and waits.
  *  - [attemptTimeout] — deadline for each individual retry attempt until its response headers
  *    arrive (auth challenge replays stay inside their attempt).
  *  - [maxRetries] — per-call retry budget (`0` means one attempt with no retries).

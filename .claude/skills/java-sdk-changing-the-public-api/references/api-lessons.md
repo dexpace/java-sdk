@@ -265,5 +265,5 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
   `executeMono`, `sendMono`, `executeNetty` and `sendNetty` twice, with and without `options`
   (#434).
 - **Probe.** `grep -n 'Tracer\$Companion' sdk-core/api/sdk-core.api` prints the helper's class;
-  `grep -n 'public fun send(' sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/legacy/HttpPipeline.kt`
+  `git show a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipeline.kt | grep -n 'public fun send('`
   prints a hand-written pair outside the adapters.

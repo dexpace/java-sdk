@@ -10,8 +10,8 @@ package org.dexpace.sdk.core.http.common
 import java.net.URL
 
 /**
- * The authority check that `CrossOriginRedirectMarker.isCrossOrigin`, which judges a redirect's
- * origin, and `LinkHeaderPaginationStrategy`, which validates a `rel="next"` link, both call.
+ * The authority check that `Origins`, which judges a redirect's origin, and
+ * `LinkHeaderPaginationStrategy`, which validates a `rel="next"` link, both call.
  */
 internal object UrlAuthority {
     /**

@@ -541,7 +541,7 @@ class OkHttpTransportTest {
         )
         val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
         // A timeout is a retryable transport failure, not a cancellation: it surfaces as a
-        // NetworkException (an IOException subtype) so DefaultRetryStep re-attempts it.
+        // NetworkException (an IOException subtype) so Retry re-attempts it.
         val ex =
             assertFailsWith<NetworkException> {
                 transport.execute(simpleGet("/slow-percall"), options).close()

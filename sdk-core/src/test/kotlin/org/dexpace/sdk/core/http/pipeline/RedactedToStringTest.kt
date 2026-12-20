@@ -43,8 +43,8 @@ import kotlin.test.assertTrue
  * Verifies SD-75: SDK-implemented types are final, never `data class`es, and their `toString()`
  * prints no header value, no query value, and no unredacted URL (including two-`@` userinfo).
  *
- * Also checks the `sdk-core/src/main` source tree under `client`, `http.pipeline` (excluding
- * `legacy`), and `auth` so every new public class added by the redesign is listed and tested here.
+ * Also checks the `sdk-core/src/main` source tree under `client`, `http.pipeline`, and `auth`
+ * so every new public class added by the redesign is listed and tested here.
  */
 class RedactedToStringTest {
     companion object {
@@ -551,7 +551,6 @@ class RedactedToStringTest {
             assertTrue(dir.isDirectory, "expected source dir to exist: ${dir.absolutePath}")
             dir.walkTopDown()
                 .filter { it.isFile && it.extension == "kt" }
-                .filter { !it.path.contains("${File.separator}legacy${File.separator}") }
                 .forEach { file ->
                     scanFileForPublicClasses(file, packageRegex, topLevelClassRegex, discovered, dataClassViolations)
                 }

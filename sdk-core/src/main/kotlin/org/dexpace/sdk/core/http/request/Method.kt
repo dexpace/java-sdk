@@ -52,7 +52,7 @@ public enum class Method(public val permitsRequestBody: Boolean) {
  * HTTP methods that are idempotent per RFC 9110 §9.2.2 and therefore safe to replay without a
  * replayable request body. Single canonical source both retry defaults derive from:
  * `RetrySettings.DEFAULT_RETRYABLE_METHODS` (the configurable retry allow-list) and the inherent
- * replay-safety gate in `RetryPolicySupport`. `linkedSetOf` fixes a stable iteration order.
+ * replay-safety gate in `RetryStage`. `linkedSetOf` fixes a stable iteration order.
  */
 internal val IDEMPOTENT_METHODS: Set<Method> =
     linkedSetOf(Method.GET, Method.HEAD, Method.OPTIONS, Method.PUT, Method.DELETE)

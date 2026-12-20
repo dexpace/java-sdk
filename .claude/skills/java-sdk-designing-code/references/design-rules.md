@@ -153,11 +153,10 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Why.** `LoggableResponseBody` closed its delegate twice when an inner source bypassed the guard
   (#15, fixed by #80), when a drain failure left it unset (`ccc72c7`), and when a throwing `close()`
   left it unset (#115, fixed by #137).
-- **Probe.** Move `delegateClosed = true` out of the `finally` in `closeDelegateOnce` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/LoggableResponseBody.kt`:
-  `./gradlew :sdk-core:test --tests 'org.dexpace.sdk.core.http.response.LoggableResponseBodyTest'`
-  fails `delegate whose close throws is invoked only once across two close calls()`. A new guard
-  needs a test whose resource throws on close, closed twice.
+- **Probe.** Move `closed.compareAndSet(false, true)` after `original.close()` in `close` in
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/plugins/ObservedResponseBody.kt`:
+  `./gradlew :sdk-core:test --tests 'org.dexpace.sdk.core.http.pipeline.plugins.ObservedResponseBodyTest'`
+  fails its throwing-close test. A new guard needs a test whose resource throws on close, closed twice.
 
 ## End a read loop on -1 only, and throw on a 0-byte read
 `pump-rejects-zero-read`
@@ -232,9 +231,9 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Why.** A re-driven one-shot body's `IllegalStateException` hid the `IOException` (#16, fixed by
   #82); `exception::addSuppressed` in `DefaultRetryStep` threw on a reused exception (#222); a
   failed error-body read surfaces an `IOException`, not `NotFoundException` (#255).
-- **Probe.** `git grep -n '::addSuppressed' -- '*/src/main/**'` prints three `DefaultRetryStep.kt`
-  lines at `941cb74`. Make each cleanup a change adds throw the in-flight instance: the original
-  surfaces.
+- **Probe.** `git grep -n '::addSuppressed' 941cb74 -- '*/src/main/**'` prints three lines in
+  `git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/DefaultRetryStep.kt`.
+  Make each cleanup a change adds throw the in-flight instance: the original surfaces.
 
 ## Tell cancellation from a timeout by the interrupt flag, never by type alone
 `interrupt-or-timeout-by-flag`

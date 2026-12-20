@@ -10,17 +10,13 @@ package org.dexpace.sdk.io
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.request.FileRequestBody
 import org.dexpace.sdk.core.http.request.RequestBody
-import org.dexpace.sdk.core.http.response.LoggableResponseBody
-import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
-import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.testing.withProvider
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -172,23 +168,6 @@ class OkioIoProviderTest {
     }
 
     @Test
-    fun `LoggableResponseBody supports repeatable reads and snapshot`() {
-        val raw = ResponseBody.create(OkioIoProvider.source("response-bytes".toByteArray()))
-        val loggable = LoggableResponseBody(raw)
-
-        // snapshot reads everything
-        val snap = loggable.snapshot()
-        assertContentEquals("response-bytes".toByteArray(), snap)
-
-        // source() is repeatable
-        val first = loggable.source().readUtf8()
-        val second = loggable.source().readUtf8()
-        assertEquals("response-bytes", first)
-        assertEquals("response-bytes", second)
-        assertEquals(snap.size.toLong(), loggable.contentLength())
-    }
-
-    @Test
     fun `bufferedSource adapts an arbitrary Source`() {
         // Build a primitive Source that yields a known sequence of bytes.
         val provided = "primitive".toByteArray()
@@ -227,158 +206,6 @@ class OkioIoProviderTest {
     fun `installed provider stays installed across operations`() {
         assertNotNull(Io.provider)
         assertFalse(Io.provider === Any())
-    }
-
-    // ----- Perf-oriented behavior -----
-
-    @Test
-    fun `LoggableResponseBody bounded snapshot returns at most maxBytes`() {
-        val payload = "0123456789".repeat(500) // 5000 bytes
-        val raw = ResponseBody.create(OkioIoProvider.source(payload.toByteArray()))
-        val loggable = LoggableResponseBody(raw)
-
-        val preview = loggable.snapshot(128)
-        assertEquals(128, preview.size)
-        assertContentEquals(payload.toByteArray().copyOfRange(0, 128), preview)
-        // Captured body is still readable in full afterward.
-        assertEquals(payload, loggable.source().readUtf8())
-    }
-
-    @Test
-    fun `bounded snapshot below buffer size does not copy whole buffer`() {
-        // Build a Loggable body holding 100KB but request only 16 bytes; ensure no crash and small result.
-        val big = ByteArray(100_000) { (it % 256).toByte() }
-        val raw = ResponseBody.create(OkioIoProvider.source(big))
-        val loggable = LoggableResponseBody(raw)
-
-        val preview = loggable.snapshot(16)
-        assertEquals(16, preview.size)
-        assertContentEquals(big.copyOfRange(0, 16), preview)
-    }
-
-    @Test
-    fun `bounded snapshot caps at buffer size when maxBytes exceeds it`() {
-        val payload = "tiny"
-        val raw = ResponseBody.create(OkioIoProvider.source(payload.toByteArray()))
-        val loggable = LoggableResponseBody(raw)
-
-        val preview = loggable.snapshot(1024)
-        assertContentEquals(payload.toByteArray(), preview)
-    }
-
-    @Test
-    fun `bounded snapshot rejects negative maxBytes`() {
-        val raw = ResponseBody.create(OkioIoProvider.source(byteArrayOf(0)))
-        val loggable = LoggableResponseBody(raw)
-        assertFailsWith<IllegalArgumentException> { loggable.snapshot(-1) }
-    }
-
-    // ----- Stream-consumption safety -----
-
-    @Test
-    fun `LoggableResponseBody surfaces drain failures and keeps partial bytes`() {
-        // InputStream that yields 10 bytes then throws.
-        val throwing =
-            object : InputStream() {
-                private var sent = 0
-
-                override fun read(): Int {
-                    if (sent >= 10) throw IOException("simulated network failure")
-                    return 'A'.code + (sent++)
-                }
-
-                override fun read(
-                    b: ByteArray,
-                    off: Int,
-                    len: Int,
-                ): Int {
-                    if (sent >= 10) throw IOException("simulated network failure")
-                    var n = 0
-                    while (n < len && sent < 10) {
-                        b[off + n] = read().toByte()
-                        n++
-                    }
-                    return if (n == 0) -1 else n
-                }
-            }
-        val raw = ResponseBody.create(OkioIoProvider.source(throwing))
-        val loggable = LoggableResponseBody(raw)
-
-        // snapshot returns the partial — it never throws.
-        val partial = loggable.snapshot()
-        assertEquals(10, partial.size)
-        assertContentEquals("ABCDEFGHIJ".toByteArray(), partial)
-
-        // captureException surfaces the cause without consuming anything.
-        assertNotNull(loggable.captureException)
-
-        // source() re-throws the cached failure (deterministically, every call).
-        assertFailsWith<IOException> { loggable.source() }
-        assertFailsWith<IOException> { loggable.source() }
-
-        // snapshot still returns the same partial bytes (does not re-drain).
-        assertContentEquals("ABCDEFGHIJ".toByteArray(), loggable.snapshot())
-    }
-
-    @Test
-    fun `LoggableResponseBody drains the delegate exactly once even on failure`() {
-        var sourceAccessCount = 0
-        val raw =
-            object : ResponseBody() {
-                override fun mediaType(): MediaType? = null
-
-                override fun contentLength() = -1L
-
-                override fun source(): BufferedSource {
-                    sourceAccessCount++
-                    // Always returns the same okio-backed source over a failing InputStream.
-                    val input =
-                        object : InputStream() {
-                            override fun read(): Int = throw IOException("boom")
-                        }
-                    return OkioIoProvider.source(input)
-                }
-
-                override fun close() = Unit
-            }
-        val loggable = LoggableResponseBody(raw)
-
-        // Call source() three times — the wrapper must drain at most once.
-        repeat(3) { runCatching { loggable.source() } }
-        assertEquals(1, sourceAccessCount)
-    }
-
-    @Test
-    fun `LoggableResponseBody rejects use after close when not yet drained`() {
-        val raw = ResponseBody.create(OkioIoProvider.source("payload".toByteArray()))
-        val loggable = LoggableResponseBody(raw)
-        loggable.close()
-
-        assertFailsWith<IllegalStateException> { loggable.source() }
-        assertFailsWith<IllegalStateException> { loggable.snapshot() }
-        assertFailsWith<IllegalStateException> { loggable.snapshot(16) }
-    }
-
-    @Test
-    fun `LoggableResponseBody snapshot still works after close when drained first`() {
-        val raw = ResponseBody.create(OkioIoProvider.source("payload".toByteArray()))
-        val loggable = LoggableResponseBody(raw)
-
-        val first = loggable.snapshot() // drains
-        loggable.close() // closes delegate; captured survives
-        val afterClose = loggable.snapshot() // post-mortem read OK
-
-        assertContentEquals("payload".toByteArray(), first)
-        assertContentEquals(first, afterClose)
-    }
-
-    @Test
-    fun `LoggableResponseBody close is idempotent`() {
-        val raw = ResponseBody.create(OkioIoProvider.source("payload".toByteArray()))
-        val loggable = LoggableResponseBody(raw)
-        loggable.snapshot()
-        loggable.close()
-        loggable.close() // must not throw
     }
 
     // ----- Replayability -----
@@ -650,18 +477,6 @@ class OkioIoProviderTest {
         val src = OkioIoProvider.buffer().apply { writeUtf8("12345") }
         val dst = OkioIoProvider.buffer()
         assertFailsWith<IndexOutOfBoundsException> { src.copyTo(dst, offset = 0, byteCount = 6) }
-    }
-
-    // ----- snapshot(maxBytes) clamping -----
-
-    @Test
-    fun `LoggableResponseBody snapshot maxBytes clamps to MAX_BYTE_ARRAY_SIZE`() {
-        val raw = ResponseBody.create(OkioIoProvider.source("tiny".toByteArray()))
-        val loggable = LoggableResponseBody(raw)
-        // Passing Int.MAX_VALUE on a tiny body must still succeed without trying to allocate
-        // a billions-of-bytes array. The result is just the body bytes.
-        val snap = loggable.snapshot(Int.MAX_VALUE)
-        assertContentEquals("tiny".toByteArray(), snap)
     }
 
     // ----- Consumed-twice fail-fast -----
