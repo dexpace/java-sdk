@@ -42,7 +42,11 @@ internal class ServerSentEventParser {
     private var event: String? = null
     private var comment: String? = null
     private var retry: Duration? = null
+
+    // Created on an event's first `data` line, at a small capacity, and dropped at dispatch: an
+    // event without data allocates no list, and ServerSentEvent copies the list it is given.
     private var data: MutableList<String>? = null
+
     private var hasField: Boolean = false
 
     /** Feeds `bytes[offset until offset + length]` into the parser. */
