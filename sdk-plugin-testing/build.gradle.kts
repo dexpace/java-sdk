@@ -46,15 +46,10 @@ tasks.test {
 
 tasks.named<Test>("testOnJdk21") {
     description = "Runs the plugin contract and self-tests on JDK 21 with pinned-thread tracing."
-    // Ten carriers, more than the eight concurrent calls (VIRTUAL_THREAD_CALLS) through the
-    // known-bad pinning sample can pin: each pins one, sleeping in its monitor or blocked entering
-    // it. With one carrier, a virtual thread that parked holding System.out's lock could not be
-    // remounted while the sample's pinned thread waited for that lock to print its trace, and the
-    // suite hung. The trace is printed whenever a pinned thread parks, however many carriers run.
     jvmArgs(
         "-Djdk.tracePinnedThreads=full",
-        "-Djdk.virtualThreadScheduler.parallelism=10",
-        "-Djdk.virtualThreadScheduler.maxPoolSize=10",
+        "-Djdk.virtualThreadScheduler.parallelism=1",
+        "-Djdk.virtualThreadScheduler.maxPoolSize=1",
     )
     useJUnitPlatform {
         excludeTags("known-bad")

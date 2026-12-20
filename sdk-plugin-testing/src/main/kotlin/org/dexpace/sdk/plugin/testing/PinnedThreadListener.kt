@@ -10,10 +10,16 @@ package org.dexpace.sdk.plugin.testing
 import org.junit.platform.launcher.LauncherSession
 import org.junit.platform.launcher.LauncherSessionListener
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.OutputStream
 import java.io.PrintStream
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
 /**
@@ -54,9 +60,9 @@ public class PinnedThreadListener : LauncherSessionListener {
 /**
  * Process-wide capture of JDK 21 `-Djdk.tracePinnedThreads=full` traces printed to `System.out`.
  *
- * Uses [ReentrantLock] exclusively (never `synchronized`) and wraps `System.out` with a direct
- * [PrintStream] instance (not a subclass) over [TeeOutputStream] so printing from a virtual thread
- * never itself pins a carrier thread.
+ * Replaces `System.out` with a [PrintStream] over a [TeeOutputStream], whose own platform thread
+ * copies what is printed to the original stream and records each line, so a printing thread never
+ * waits on the original stream (see [TeeOutputStream]). Uses [ReentrantLock], never `synchronized`.
  */
 internal object PinnedThreadCapture {
     const val TRACE_PROPERTY: String = "jdk.tracePinnedThreads"
@@ -78,7 +84,8 @@ internal object PinnedThreadCapture {
             if (installDepth == 0) {
                 val orig = System.out
                 val tee = TeeOutputStream(orig, ::recordLine)
-                // Construct exact PrintStream.class (not a subclass) so JDK 21 uses internalLock.
+                // Exactly PrintStream, not a subclass: JDK 21's pinned-thread printer writes only to a
+                // stream guarded by the JDK's internal lock, which it tries without waiting.
                 val wrapped = PrintStream(tee, true, StandardCharsets.UTF_8.name())
                 originalOut = orig
                 installedOut = wrapped
@@ -118,7 +125,7 @@ internal object PinnedThreadCapture {
             return emptyList()
         }
         wrapped?.flush()
-        tee?.flushIncompleteLine()
+        tee?.stop()
         return lock.withLock { buffer.flushAndCollectUnexpected() }
     }
 
@@ -144,7 +151,7 @@ internal object PinnedThreadCapture {
     private fun flushStreams() {
         val tee = lock.withLock { teeStream }
         System.out.flush()
-        tee?.flushIncompleteLine()
+        tee?.drain()
     }
 
     internal fun isTraceHeader(line: String): Boolean = PinnedThreadTraceBuffer.isTraceHeader(line)
@@ -223,22 +230,30 @@ internal class PinnedThreadTraceBuffer(
     }
 }
 
-private class TeeOutputStream(
+/**
+ * Queues every write for its own daemon platform thread, which copies it to [downstream] and hands
+ * each completed line to [onLine], so a writer never waits on [downstream]. A virtual thread prints
+ * its pinned-thread trace while pinned and holding `System.out`'s lock: blocked there on the test
+ * runner's output stream, it parked on its carrier, and the test thread waiting for that lock to
+ * flush `System.out` hung the suite.
+ */
+internal class TeeOutputStream(
     private val downstream: OutputStream,
     private val onLine: (String) -> Unit,
 ) : OutputStream() {
-    private val bufferLock = ReentrantLock()
+    /** Written chunks ([ByteArray]) and [Drain] requests, in order. */
+    private val pending = ConcurrentLinkedQueue<Any>()
+
+    /** The current line's bytes, touched only by [forwarder]. */
     private val lineBuffer = ByteArrayOutputStream()
 
+    @Volatile
+    private var stopped = false
+
+    private val forwarder: Thread = thread(isDaemon = true, name = FORWARDER_NAME) { forwardLoop() }
+
     override fun write(b: Int) {
-        downstream.write(b)
-        val completed =
-            bufferLock.withLock {
-                appendByteLocked(b)
-            }
-        if (completed != null) {
-            onLine(completed)
-        }
+        enqueue(byteArrayOf(b.toByte()))
     }
 
     override fun write(
@@ -246,69 +261,100 @@ private class TeeOutputStream(
         off: Int,
         len: Int,
     ) {
-        downstream.write(b, off, len)
-        val completed =
-            bufferLock.withLock {
-                appendBytesLocked(b, off, len)
-            }
-        for (line in completed) {
-            onLine(line)
+        if (len > 0) {
+            enqueue(b.copyOfRange(off, off + len))
         }
     }
 
+    /** Waits for nothing: [forwarder] flushes [downstream] whenever it has emptied the queue. */
     override fun flush() {
-        downstream.flush()
+        // Intentionally empty: waiting here would block the writer.
     }
 
-    fun flushIncompleteLine() {
-        val remaining =
-            bufferLock.withLock {
-                if (lineBuffer.size() == 0) {
-                    null
-                } else {
-                    drainLineLocked()
+    /**
+     * Waits until everything written before the call has reached [downstream] and its lines, an
+     * unfinished last one included, have been handed to [onLine].
+     */
+    fun drain() {
+        val done = CountDownLatch(1)
+        enqueue(Drain(done))
+        try {
+            done.await(DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    /** Drains, then ends [forwarder]; a later write is dropped. */
+    fun stop() {
+        drain()
+        stopped = true
+        LockSupport.unpark(forwarder)
+    }
+
+    private fun enqueue(item: Any) {
+        pending.add(item)
+        LockSupport.unpark(forwarder)
+    }
+
+    private fun forwardLoop() {
+        while (true) {
+            when (val item = pending.poll()) {
+                null -> {
+                    flushDownstream()
+                    if (stopped) {
+                        return
+                    }
+                    LockSupport.park(this)
+                }
+                is ByteArray -> forward(item)
+                is Drain -> {
+                    flushDownstream()
+                    if (lineBuffer.size() > 0) {
+                        onLine(drainLine())
+                    }
+                    item.done.countDown()
                 }
             }
-        if (remaining != null) {
-            onLine(remaining)
         }
     }
 
-    private fun appendByteLocked(b: Int): String? {
-        if (b == NEWLINE) {
-            return drainLineLocked()
+    private fun forward(chunk: ByteArray) {
+        try {
+            downstream.write(chunk)
+        } catch (_: IOException) {
+            // The runner's stream failed; keep recording the lines.
         }
-        if (b != CARRIAGE_RETURN) {
-            lineBuffer.write(b)
-        }
-        return null
-    }
-
-    private fun appendBytesLocked(
-        bytes: ByteArray,
-        off: Int,
-        len: Int,
-    ): List<String> {
-        val lines = ArrayList<String>()
-        val end = off + len
-        for (i in off until end) {
-            val byteVal = bytes[i].toInt() and BYTE_MASK
-            if (byteVal == NEWLINE) {
-                lines.add(drainLineLocked())
-            } else if (byteVal != CARRIAGE_RETURN) {
-                lineBuffer.write(byteVal)
+        for (byte in chunk) {
+            when (val value = byte.toInt() and BYTE_MASK) {
+                NEWLINE -> onLine(drainLine())
+                CARRIAGE_RETURN -> Unit
+                else -> lineBuffer.write(value)
             }
         }
-        return lines
     }
 
-    private fun drainLineLocked(): String {
+    private fun flushDownstream() {
+        try {
+            downstream.flush()
+        } catch (_: IOException) {
+            // The runner's stream failed; nothing to retry.
+        }
+    }
+
+    private fun drainLine(): String {
         val text = String(lineBuffer.toByteArray(), StandardCharsets.UTF_8)
         lineBuffer.reset()
         return text
     }
 
+    private class Drain(
+        val done: CountDownLatch,
+    )
+
     private companion object {
+        private const val FORWARDER_NAME: String = "dexpace-pinned-thread-capture"
+        private const val DRAIN_TIMEOUT_SECONDS: Long = 30
         private const val NEWLINE: Int = '\n'.code
         private const val CARRIAGE_RETURN: Int = '\r'.code
         private const val BYTE_MASK: Int = 0xFF
