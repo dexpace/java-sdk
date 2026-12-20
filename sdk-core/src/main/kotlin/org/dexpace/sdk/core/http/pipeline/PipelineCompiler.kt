@@ -11,6 +11,8 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
@@ -599,6 +601,7 @@ internal object PipelineCompiler {
         appendEventsDescription(sb, attemptResolved.eventDescriptions)
         appendInterceptorsDescription(sb, callResolved.interceptorLabels, attemptResolved.interceptorLabels)
         appendSlotsAndUnmatched(sb, slots, unmatched)
+        appendWarningsDescription(sb, indexedPlugins)
         sb.append("  trusted origins: ")
             .append(
                 if (snapshot.trustedOrigins.isEmpty()) {
@@ -693,6 +696,22 @@ internal object PipelineCompiler {
             for (u in unmatched) {
                 sb.append("    - ").append(u).append('\n')
             }
+        }
+    }
+
+    private fun appendWarningsDescription(
+        sb: StringBuilder,
+        indexedPlugins: List<IndexedPlugin>,
+    ) {
+        val idempotency = indexedPlugins.firstOrNull { it.plugin is Idempotency }?.plugin as? Idempotency ?: return
+        val retry = indexedPlugins.firstOrNull { it.plugin is Retry }?.plugin as? Retry ?: return
+        if (idempotency.header != retry.idempotencyHeader) {
+            sb.append("  warnings:\n")
+            sb.append("    - Idempotency header '")
+                .append(idempotency.header.caseSensitiveName)
+                .append("' differs from Retry idempotencyHeader '")
+                .append(retry.idempotencyHeader.caseSensitiveName)
+                .append("'\n")
         }
     }
 

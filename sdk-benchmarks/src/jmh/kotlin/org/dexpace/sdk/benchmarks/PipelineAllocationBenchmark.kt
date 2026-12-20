@@ -18,6 +18,8 @@ import org.dexpace.sdk.core.http.pipeline.legacy.steps.DefaultRetryStep
 import org.dexpace.sdk.core.http.pipeline.legacy.steps.HttpInstrumentationOptions
 import org.dexpace.sdk.core.http.pipeline.legacy.steps.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.legacy.steps.KeyCredentialAuthStep
+import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -84,6 +86,8 @@ public open class PipelineAllocationBenchmark {
         emptySender = Sender.of(transport)
         oneHookPipeline =
             HttpPipeline.builder(transport)
+                .remove(Redirect.ID)
+                .remove(Retry.ID)
                 .onRequest(Position.ATTEMPT) { req, _ -> req }
                 .build()
         directExecutor = Executor { runnable -> runnable.run() }

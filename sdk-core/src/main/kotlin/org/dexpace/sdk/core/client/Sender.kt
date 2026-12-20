@@ -149,9 +149,12 @@ public fun interface Sender {
     public fun executor(): Executor? = null
 
     public companion object {
-        /** Returns an empty [HttpPipeline] backed directly by [transport]. */
+        /**
+         * Returns an empty [HttpPipeline] backed directly by [transport], with no plugins
+         * installed (SD-13, PIPE-47).
+         */
         @JvmStatic
-        public fun of(transport: HttpTransport): Sender = HttpPipeline.builder(transport).build()
+        public fun of(transport: HttpTransport): Sender = HttpPipeline.emptyBuilder(transport).build()
     }
 }
 

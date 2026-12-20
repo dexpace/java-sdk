@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.client.RegisteredFork
 import org.dexpace.sdk.core.client.onForkOwnerReturn
 import org.dexpace.sdk.core.client.registerBoundCall
 import org.dexpace.sdk.core.client.registerFork
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -126,6 +127,7 @@ class CallStateInterleavingTest {
                     stage
                 },
             )
+                .remove(Retry.ID)
                 .configureRetrySlot(countingResumeSlot { resumes.incrementAndGet() })
                 .build()
         Lincheck.runConcurrentTest(INVOCATIONS) {
@@ -577,6 +579,7 @@ class CallStateInterleavingTest {
         val resumes = AtomicInteger(0)
         val pipeline =
             HttpPipeline.builder(asyncTransport { _, _ -> stage })
+                .remove(Retry.ID)
                 .executor(rejectSecond)
                 .configureRetrySlot(countingResumeSlot(resumes))
                 .build()
@@ -598,6 +601,7 @@ class CallStateInterleavingTest {
         val resumes = AtomicInteger(0)
         val pipeline =
             HttpPipeline.builder(asyncTransport { _, _ -> stage })
+                .remove(Retry.ID)
                 .executor(DIRECT)
                 .scheduler(closedScheduler)
                 .configureRetrySlot(countingResumeSlot(resumes))
@@ -661,6 +665,7 @@ class CallStateInterleavingTest {
             }
         val pipeline =
             HttpPipeline.builder(transport)
+                .remove(Retry.ID)
                 .clock(clock)
                 .executor(DIRECT)
                 .scheduler(scheduler)

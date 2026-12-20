@@ -22,6 +22,7 @@ import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -1313,6 +1314,7 @@ class AuthTest {
                 }
             val pipeline =
                 HttpPipeline.builder(transport)
+                    .remove(Retry.ID)
                     .install(
                         Auth.builder().authenticator(auth).defaultSecurity(SecurityRequirement.of("custom")).build(),
                     )
@@ -1602,6 +1604,7 @@ class AuthTest {
             val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
             val pipeline =
                 HttpPipeline.builder(transport)
+                    .remove(Retry.ID)
                     .clock(clock)
                     .install(
                         Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
@@ -2491,6 +2494,7 @@ class AuthTest {
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
+                .remove(Retry.ID)
                 .install(Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
                 .build()
 

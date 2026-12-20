@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.testing.FakeHttpTransport
@@ -72,6 +73,7 @@ class DispatchTest {
                 }
             val pipeline =
                 HttpPipeline.builder(transport)
+                    .remove(Retry.ID)
                     .executor(vtExecutor!!)
                     .scheduler(scheduler)
                     .configureRetrySlot(delaySlot(Duration.ofMillis(10)) { recorded.add(Thread.currentThread()) })
@@ -126,6 +128,7 @@ class DispatchTest {
                 }
             val pipeline =
                 HttpPipeline.builder(transport)
+                    .remove(Retry.ID)
                     .executor(direct)
                     .scheduler(scheduler)
                     .configureRetrySlot(delaySlot(Duration.ofMillis(5)) { sawInsideExecute.add(inExecute.get()) })
@@ -199,6 +202,7 @@ class DispatchTest {
                 }
             val pipeline =
                 HttpPipeline.builder(transport)
+                    .remove(Retry.ID)
                     .executor(pool)
                     .onFailure(Position.CALL) { err, _ ->
                         hookThread.set(Thread.currentThread().name)
@@ -228,6 +232,7 @@ class DispatchTest {
                 stage
             }
         return HttpPipeline.builder(transport)
+            .remove(Retry.ID)
             .executor(pool)
             .scheduler(scheduler)
             .eventSink(

@@ -716,6 +716,7 @@ class LoggingTest {
                         throw boom
                     },
                 )
+                    .remove(Retry.ID)
                     .clock(clock)
                     .install(
                         Logging.builder()
@@ -1078,6 +1079,7 @@ class LoggingTest {
                             .build()
                     },
                 )
+                    .remove(Retry.ID)
                     .install(
                         Logging.builder()
                             .level(HttpLogLevel.BODY_AND_HEADERS)
@@ -1309,6 +1311,7 @@ class LoggingTest {
                             .build()
                     },
                 )
+                    .remove(Retry.ID)
                     .install(
                         Logging.builder()
                             .level(HttpLogLevel.BODY_AND_HEADERS)

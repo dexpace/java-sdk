@@ -8,22 +8,39 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import io.netty.util.concurrent.EventExecutorGroup
+import org.dexpace.sdk.core.auth.Authenticator
+import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.common.Headers
+import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
+import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
+import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
+import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
+import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.slf4j.Logger
+import org.slf4j.event.Level
+import org.slf4j.spi.LoggingEventBuilder
 import reactor.core.scheduler.NonBlocking
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -94,7 +111,12 @@ class EngineTest {
                 calls.incrementAndGet()
                 okResponse(req)
             }
-        val pipeline = HttpPipeline.builder(transport).clock(advancingClock).build()
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .remove(Redirect.ID)
+                .remove(Retry.ID)
+                .clock(advancingClock)
+                .build()
         val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
 
         assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, opts) }
@@ -536,7 +558,7 @@ class EngineTest {
                         }
                     val builder = HttpPipeline.builder(transport).executor(pool).clock(clock).scheduler(scheduler)
                     if (useDelay) {
-                        builder.configureRetrySlot(oneHourDelaySlot(barrier))
+                        builder.remove(Retry.ID).configureRetrySlot(oneHourDelaySlot(barrier))
                     }
                     val pipeline = builder.build()
                     val future =
@@ -733,6 +755,7 @@ class EngineTest {
             }
         val p2 =
             HttpPipeline.builder(transport)
+                .remove(Retry.ID)
                 .executor(rejectSecond)
                 .configureRetrySlot(retryLikeSlot)
                 .onFailure(Position.CALL) { err, _ ->
@@ -778,6 +801,7 @@ class EngineTest {
         // Scheduler rejecting delay task also fails future with RejectedExecutionException
         val delayPipeline =
             HttpPipeline.builder(FakeHttpTransport(asyncMode = true).respond { r, _ -> okResponse(r) })
+                .remove(Retry.ID)
                 .executor(direct)
                 .scheduler(closedScheduler)
                 .configureRetrySlot(oneHourDelaySlot())
@@ -1103,6 +1127,275 @@ class EngineTest {
             "cancelled call must not surface raw SocketTimeoutException",
         )
         assertSame(cause, thrown.cause, "cancellation wrapper must preserve original SocketTimeoutException cause")
+    }
+
+    @Test
+    fun `fixed shape runs CALL, Redirect, Retry, ATTEMPT, Auth, SecretCheck, Logging, transport on both drivers`() {
+        val direct = Executor { it.run() }
+        for (async in listOf(false, true)) {
+            val withRedirect = runFixedShapeProbe(async, direct, removeRedirect = false)
+            assertEquals(
+                listOf(
+                    "CALL.onRequest",
+                    "ATTEMPT.onRequest:hop=0:attempt=1",
+                    "Auth:hop=0",
+                    "Logging.http.request",
+                    "Transport:hop=0",
+                    "Logging.http.response",
+                    "ATTEMPT.onResponse:hop=0:attempt=1",
+                    "ATTEMPT.onRequest:hop=1:attempt=1",
+                    "SecretStripped",
+                    "Logging.http.request",
+                    "Transport:hop=1",
+                    "Logging.http.response",
+                    "ATTEMPT.onResponse:hop=1:attempt=1",
+                    "CALL.onResponse",
+                ),
+                withRedirect,
+                "async=$async fixed shape order with Redirect",
+            )
+
+            val withoutRedirect = runFixedShapeProbe(async, direct, removeRedirect = true)
+            assertEquals(
+                listOf(
+                    "CALL.onRequest",
+                    "ATTEMPT.onRequest:hop=0:attempt=1",
+                    "Auth:hop=0",
+                    "Logging.http.request",
+                    "Transport:hop=0",
+                    "Logging.http.response",
+                    "ATTEMPT.onResponse:hop=0:attempt=1",
+                    "CALL.onResponse",
+                ),
+                withoutRedirect,
+                "async=$async fixed shape order with Redirect removed",
+            )
+        }
+    }
+
+    @Test
+    fun `default builder follows 302 and retries 503 while removing defaults or Sender of does neither`() {
+        val direct = Executor { it.run() }
+        for (async in listOf(false, true)) {
+            val redirectTransport = redirect302Transport(async)
+            val defaultRedirect = HttpPipeline.builder(redirectTransport).clock(FixedClock()).executor(direct).build()
+            sendViaDriver(defaultRedirect, sampleReq, async).use { assertEquals(Status.OK, it.status) }
+            assertEquals(2, redirectTransport.requestCount)
+
+            val retryTransport = retry503Transport(async)
+            val defaultRetry = HttpPipeline.builder(retryTransport).clock(FixedClock()).executor(direct).build()
+            sendViaDriver(defaultRetry, sampleReq, async).use { assertEquals(Status.OK, it.status) }
+            assertEquals(2, retryTransport.requestCount)
+
+            val noDefaultsRedirectTransport = redirect302Transport(async)
+            val noDefaults =
+                HttpPipeline.builder(noDefaultsRedirectTransport)
+                    .remove(Redirect.ID)
+                    .remove(Retry.ID)
+                    .executor(direct)
+                    .build()
+            sendViaDriver(noDefaults, sampleReq, async).use { assertEquals(Status.FOUND, it.status) }
+            assertEquals(1, noDefaultsRedirectTransport.requestCount)
+
+            val noDefaultsRetryTransport = retry503Transport(async)
+            val noDefaultsRetry =
+                HttpPipeline.builder(noDefaultsRetryTransport)
+                    .remove(Redirect.ID)
+                    .remove(Retry.ID)
+                    .executor(direct)
+                    .build()
+            sendViaDriver(noDefaultsRetry, sampleReq, async).use { assertEquals(Status.SERVICE_UNAVAILABLE, it.status) }
+            assertEquals(1, noDefaultsRetryTransport.requestCount)
+
+            val emptySenderTransport = retry503Transport(async)
+            val emptySender = Sender.of(emptySenderTransport)
+            val emptyDesc = (emptySender as HttpPipeline).describe()
+            assertTrue(emptyDesc.contains("  plugins: none\n"))
+            assertTrue(emptyDesc.contains("  slots: none\n"))
+            val resp =
+                if (async) {
+                    emptySender.sendAsync(sampleReq, RequestOptions.EMPTY, direct).get(5, TimeUnit.SECONDS)
+                } else {
+                    emptySender.send(sampleReq)
+                }
+            resp.use { assertEquals(Status.SERVICE_UNAVAILABLE, it.status) }
+            assertEquals(1, emptySenderTransport.requestCount)
+        }
+        val blocking = HttpTransport { req, _ -> okResponse(req) }
+        assertFalse(HttpPipeline.builder(blocking).build().plan.canUseFastPath)
+        assertTrue(
+            HttpPipeline.builder(blocking).remove(Redirect.ID).remove(Retry.ID).build().plan.canUseFastPath,
+        )
+        assertTrue((Sender.of(blocking) as HttpPipeline).plan.canUseFastPath)
+    }
+
+    private fun runFixedShapeProbe(
+        async: Boolean,
+        executor: Executor,
+        removeRedirect: Boolean,
+    ): List<String> {
+        val timeline = CopyOnWriteArrayList<String>()
+        val transport = fixedShapeTransport(async, timeline)
+        val pipeline = buildFixedShapePipeline(transport, executor, timeline, removeRedirect)
+        val req =
+            Request.builder()
+                .method(Method.GET)
+                .url(URL("https://a.example/start"))
+                .addHeader(HttpHeaderName.COOKIE, "session=abc")
+                .build()
+        val expectedStatus = if (removeRedirect) Status.FOUND else Status.OK
+        sendViaDriver(pipeline, req, async).use { assertEquals(expectedStatus, it.status) }
+        return timeline.toList()
+    }
+
+    private fun fixedShapeTransport(
+        async: Boolean,
+        timeline: MutableList<String>,
+    ): FakeHttpTransport =
+        FakeHttpTransport(asyncMode = async).respond { req, call ->
+            timeline.add("Transport:hop=${call.hop}")
+            if (call.hop == 0) {
+                assertEquals("Bearer tok", req.headers.get(HttpHeaderName.AUTHORIZATION))
+                assertEquals("session=abc", req.headers.get(HttpHeaderName.COOKIE))
+                Response.builder()
+                    .request(req)
+                    .status(Status.FOUND)
+                    .protocol(Protocol.HTTP_1_1)
+                    .headers(Headers.builder().add(HttpHeaderName.LOCATION, "https://b.example/next").build())
+                    .build()
+            } else {
+                assertNull(req.headers.get(HttpHeaderName.AUTHORIZATION))
+                assertNull(req.headers.get(HttpHeaderName.COOKIE))
+                okResponse(req)
+            }
+        }
+
+    private fun buildFixedShapePipeline(
+        transport: HttpTransport,
+        executor: Executor,
+        timeline: MutableList<String>,
+        removeRedirect: Boolean,
+    ): HttpPipeline {
+        val recAuth = recordingAuth(timeline)
+        val secretSink = secretStrippedSink(timeline)
+        val builder =
+            HttpPipeline.builder(transport)
+                .executor(executor)
+                .eventSink(secretSink)
+                .onRequest(Position.CALL) { r, _ -> r.also { timeline.add("CALL.onRequest") } }
+                .onResponse(Position.CALL) { resp, _ -> resp.also { timeline.add("CALL.onResponse") } }
+                .onRequest(Position.ATTEMPT) { r, c ->
+                    r.also { timeline.add("ATTEMPT.onRequest:hop=${c.hop}:attempt=${c.attempt}") }
+                }
+                .onResponse(Position.ATTEMPT) { resp, c ->
+                    resp.also { timeline.add("ATTEMPT.onResponse:hop=${c.hop}:attempt=${c.attempt}") }
+                }
+                .install(Auth.builder().authenticator(recAuth).defaultSecurity(SecurityRequirement.of("rec")).build())
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .logger(ClientLogger.forTesting(TimelineSlf4jLogger(timeline)))
+                        .build(),
+                )
+        if (removeRedirect) {
+            builder.remove(Redirect.ID)
+        }
+        return builder.build()
+    }
+
+    private fun recordingAuth(timeline: MutableList<String>): Authenticator =
+        object : Authenticator {
+            override val scheme: String = "rec"
+
+            override fun authenticate(
+                request: Request,
+                call: Call,
+                scopes: List<String>,
+            ): Request {
+                timeline.add("Auth:hop=${call.hop}")
+                return request.newBuilder().setHeader(HttpHeaderName.AUTHORIZATION, "Bearer tok").build()
+            }
+        }
+
+    private fun secretStrippedSink(timeline: MutableList<String>): EventSink =
+        object : EventSink {
+            override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.SECRET_STRIPPED
+
+            override fun <T : Any> accept(
+                definition: EventDefinition<T>,
+                payload: T,
+                callId: Long,
+            ) {
+                timeline.add("SecretStripped")
+            }
+        }
+
+    private fun redirect302Transport(async: Boolean): FakeHttpTransport =
+        FakeHttpTransport(asyncMode = async)
+            .enqueueSync { req, _ ->
+                Response.builder()
+                    .request(req)
+                    .status(Status.FOUND)
+                    .protocol(Protocol.HTTP_1_1)
+                    .headers(Headers.builder().add(HttpHeaderName.LOCATION, "https://api.example/target").build())
+                    .build()
+            }
+            .enqueueSync { req, _ -> okResponse(req) }
+
+    private fun retry503Transport(async: Boolean): FakeHttpTransport =
+        FakeHttpTransport(asyncMode = async)
+            .enqueueSync { req, _ ->
+                Response.builder()
+                    .request(req)
+                    .status(Status.SERVICE_UNAVAILABLE)
+                    .protocol(Protocol.HTTP_1_1)
+                    .build()
+            }
+            .enqueueSync { req, _ -> okResponse(req) }
+
+    private fun sendViaDriver(
+        pipeline: HttpPipeline,
+        request: Request,
+        async: Boolean,
+    ): Response =
+        if (async) {
+            pipeline.sendAsync(request).get(5, TimeUnit.SECONDS)
+        } else {
+            pipeline.send(request)
+        }
+
+    private class TimelineSlf4jLogger(
+        private val timeline: MutableList<String>,
+        private val delegate: FakeSlf4jLogger = FakeSlf4jLogger(),
+    ) : Logger by delegate {
+        override fun atInfo(): LoggingEventBuilder = atLevel(Level.INFO)
+
+        override fun atLevel(level: Level): LoggingEventBuilder {
+            val inner = delegate.atLevel(level)
+            var eventName: String? = null
+            return object : LoggingEventBuilder by inner {
+                override fun addKeyValue(
+                    key: String?,
+                    value: Any?,
+                ): LoggingEventBuilder {
+                    if (key == "event" && value is String) {
+                        eventName = value
+                    }
+                    inner.addKeyValue(key, value)
+                    return this
+                }
+
+                override fun log() {
+                    eventName?.let { timeline.add("Logging.$it") }
+                    inner.log()
+                }
+
+                override fun log(msg: String?) {
+                    eventName?.let { timeline.add("Logging.$it") }
+                    inner.log(msg)
+                }
+            }
+        }
     }
 
     private fun oneHourDelaySlot(barrier: CyclicBarrier? = null): SlotStage =

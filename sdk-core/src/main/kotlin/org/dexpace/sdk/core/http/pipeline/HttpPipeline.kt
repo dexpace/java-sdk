@@ -14,6 +14,8 @@ import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -166,7 +168,9 @@ public class HttpPipeline private constructor(
     /**
      * Returns a deterministic multi-line description of this pipeline's transport, executors,
      * installed plugins, resolved handler orders, interceptors, slots, unmatched constraints,
-     * trusted origins, registered secret names, and side pipeline (SD-39, TRUST-2).
+     * trusted origins, registered secret names, side pipeline, and any mismatch between an
+     * installed `Idempotency` plugin's header and `Retry`'s `idempotencyHeader` (SD-39, SD-54,
+     * PIPE-50, TRUST-2).
      */
     public fun describe(): String = plan.describeText
 
@@ -665,8 +669,20 @@ public class HttpPipeline private constructor(
             }
         }
 
-        /** Starts building a new [HttpPipeline] backed by [transport]. */
+        /**
+         * Starts building a new [HttpPipeline] backed by [transport] with the built-in [Redirect]
+         * and [Retry] plugins installed by default (SD-13, PIPE-47).
+         *
+         * Call `remove(Redirect.ID)` or `remove(Retry.ID)` to omit either default, or use
+         * [Sender.of] for an empty pipeline with no plugins.
+         */
         @JvmStatic
-        public fun builder(transport: HttpTransport): Builder = Builder(transport)
+        public fun builder(transport: HttpTransport): Builder =
+            Builder(transport)
+                .install(Redirect.builder().build())
+                .install(Retry.builder().build())
+
+        @JvmSynthetic
+        internal fun emptyBuilder(transport: HttpTransport): Builder = Builder(transport)
     }
 }

@@ -17,6 +17,8 @@ import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
+import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -391,6 +393,7 @@ class SidePipelineTest {
             }
         val pipeline =
             HttpPipeline.builder(transport)
+                .remove(Redirect.ID)
                 .configureRedirectSlot(fakeRedirectSlot)
                 .eventSink(sink)
                 .onRequest(Position.CALL) { req, call ->
@@ -504,6 +507,7 @@ class SidePipelineTest {
         val sideSlowReq = Request.builder().method(Method.GET).url(URL("https://api.example/side-slow")).build()
         val pipeline =
             HttpPipeline.builder(transport)
+                .remove(Retry.ID)
                 .clock(clock)
                 .configureRetrySlot(twoAttemptRetry)
                 .onRequest(Position.ATTEMPT) { req, call ->
@@ -758,6 +762,7 @@ class SidePipelineTest {
         val transport = okTransport()
         val pipeline =
             HttpPipeline.builder(transport)
+                .remove(Retry.ID)
                 .defaults(
                     RequestOptions.builder()
                         .maxRetries(4)

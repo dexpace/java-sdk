@@ -1008,6 +1008,7 @@ class RedirectTest {
                         .enqueueSync { req, _ -> redirectResponse(req, code, "https://api.example/other", body = body) }
                 val pipeline =
                     HttpPipeline.builder(transport)
+                        .remove(Retry.ID)
                         .install(
                             Redirect.builder()
                                 .shouldRedirect {
@@ -1556,6 +1557,7 @@ class RedirectTest {
                 }
         val pipeline =
             HttpPipeline.builder(transport)
+                .remove(Retry.ID)
                 .clock(clock)
                 .onFailure(Position.CALL) { err, call ->
                     failureHookRemaining = call.remaining()
@@ -1588,6 +1590,7 @@ class RedirectTest {
                 }
         val pipeline =
             HttpPipeline.builder(transport)
+                .remove(Retry.ID)
                 .clock(clock)
                 .intercept(Position.CALL) { req, chain ->
                     chain.proceed(req).close()
@@ -1621,6 +1624,7 @@ class RedirectTest {
                 .enqueueSync { req, _ -> okResponse(req) }
         val inner =
             HttpPipeline.builder(transport)
+                .remove(Retry.ID)
                 .clock(clock)
                 .eventSink(hopLifecycleSink(followedEvents, finishedEvents))
                 .install(
@@ -1636,7 +1640,7 @@ class RedirectTest {
                     req
                 }
                 .build()
-        val outer = HttpPipeline.builder(inner.asTransport()).clock(clock).build()
+        val outer = HttpPipeline.builder(inner.asTransport()).remove(Retry.ID).clock(clock).build()
         val options =
             RequestOptions.builder()
                 .timeout(Duration.ofSeconds(30))

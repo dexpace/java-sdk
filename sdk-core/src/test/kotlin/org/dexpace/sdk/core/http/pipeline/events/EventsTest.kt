@@ -17,6 +17,8 @@ import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.descend
+import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -277,6 +279,8 @@ class EventsTest {
                 }
             val builder =
                 HttpPipeline.builder(transport)
+                    .remove(Redirect.ID)
+                    .remove(Retry.ID)
                     .clock(clock)
                     .eventSink(sink)
             if (withSlot) {
@@ -359,6 +363,8 @@ class EventsTest {
                 }
             val builder =
                 HttpPipeline.builder(transport)
+                    .remove(Redirect.ID)
+                    .remove(Retry.ID)
                     .clock(clock)
                     .eventSink(sink)
             if (withSlot) {
@@ -408,6 +414,8 @@ class EventsTest {
                 }
             val builder =
                 HttpPipeline.builder(transport)
+                    .remove(Redirect.ID)
+                    .remove(Retry.ID)
                     .clock(clock)
                     .eventSink(sink)
             if (withSlot) {
@@ -522,7 +530,11 @@ class EventsTest {
                     }
                     response(req, body = body)
                 }
-            val builder = HttpPipeline.builder(blockingTransport).eventSink(sink)
+            val builder =
+                HttpPipeline.builder(blockingTransport)
+                    .remove(Redirect.ID)
+                    .remove(Retry.ID)
+                    .eventSink(sink)
             if (withSlot) {
                 builder.configureLoggingSlot(passThroughSlot)
             }
@@ -897,7 +909,11 @@ class EventsTest {
                 HttpTransport { _, _ ->
                     throw java.net.SocketTimeoutException("read timed out")
                 }
-            val builder = HttpPipeline.builder(transport).eventSink(sink)
+            val builder =
+                HttpPipeline.builder(transport)
+                    .remove(Redirect.ID)
+                    .remove(Retry.ID)
+                    .eventSink(sink)
             if (withSlot) {
                 builder.configureLoggingSlot(passThroughSlot)
             }

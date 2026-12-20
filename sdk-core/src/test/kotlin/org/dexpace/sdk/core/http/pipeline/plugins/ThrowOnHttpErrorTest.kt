@@ -162,7 +162,11 @@ class ThrowOnHttpErrorTest {
     fun `503 maps to a Retryable ServiceUnavailableException with readable error body`() {
         forEachDriver { send, label ->
             val transport = FakeHttpTransport(asyncMode = true).enqueue { status(503).body("unavailable") }
-            val pipeline = HttpPipeline.builder(transport).install(ThrowOnHttpError.create()).build()
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .remove(Retry.ID)
+                    .install(ThrowOnHttpError.create())
+                    .build()
 
             val ex =
                 assertFailsWith<HttpException>("[$label]") {
@@ -203,6 +207,7 @@ class ThrowOnHttpErrorTest {
             val ex5xx =
                 assertFailsWith<ServerErrorException>("[$label]") {
                     HttpPipeline.builder(client5xx)
+                        .remove(Retry.ID)
                         .install(ThrowOnHttpError.create())
                         .build()
                         .let { send(it, getRequest()) }
