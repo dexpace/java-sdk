@@ -27,11 +27,11 @@ application {
 }
 
 dependencies {
-    // Public contracts: HTTP models, the pipeline runtime + pillar steps, the I/O seam.
+    // Public contracts: HTTP models, the pipeline runtime and built-in plugins, the I/O seam.
     implementation(project(":sdk-core"))
     // I/O adapter — the single `IoProvider` the sample installs at startup.
     implementation(project(":sdk-io-okio3"))
-    // Transport adapter — the terminal `HttpClient` the pipeline dispatches to.
+    // Transport adapter — the terminal `HttpTransport` the pipeline dispatches to.
     implementation(project(":sdk-transport-okhttp"))
     // Serde adapter — typed request/response (de)serialization.
     implementation(project(":sdk-serde-jackson"))
@@ -43,7 +43,7 @@ dependencies {
     // none of the JUnit it would drag onto the runtime classpath — is needed here.
     implementation(libs.okhttp.mockwebserver)
     // okhttp-tls generates a self-signed certificate so the embedded server can speak HTTPS — the
-    // AUTH pillar step refuses to stamp credentials over plaintext, so the sample uses TLS exactly
+    // Auth plugin refuses to stamp credentials over plaintext, so the sample uses TLS exactly
     // as a production caller would. `OkHttpClient` is configured directly here, hence the explicit
     // dependency on OkHttp itself.
     implementation(libs.okhttp)
