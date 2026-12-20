@@ -13,7 +13,7 @@ import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import io.opentelemetry.api.trace.Tracer as OtelTracer
 
-internal const val HTTP_REQUEST_METHOD_ATTRIBUTE: String = "http.request.method"
+private const val HTTP_REQUEST_METHOD_ATTRIBUTE: String = "http.request.method"
 
 /**
  * [Tracer] implementation backed by an OpenTelemetry [OtelTracer] (SD-102, OBS-30, OBS-44).

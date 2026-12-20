@@ -103,12 +103,17 @@ internal class OpenTelemetrySpan internal constructor(
         }
         try {
             if (delegate.isRecording) {
-                delegate.recordException(throwable)
                 delegate.setStatus(StatusCode.ERROR)
+                delegate.recordException(throwable)
             }
-            delegate.end()
         } catch (_: Exception) {
-            // OBS-30: span end must not throw into the request path.
+            // OBS-30: error recording must not skip span end or propagate.
+        } finally {
+            try {
+                delegate.end()
+            } catch (_: Exception) {
+                // OBS-30: span end must not throw into the request path.
+            }
         }
     }
 

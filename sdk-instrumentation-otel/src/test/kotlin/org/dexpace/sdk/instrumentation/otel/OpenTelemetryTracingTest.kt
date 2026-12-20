@@ -50,8 +50,11 @@ import org.slf4j.spi.MDCAdapter
 import java.net.ServerSocket
 import java.net.URL
 import java.time.Duration
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -458,6 +461,56 @@ class OpenTelemetryTracingTest {
         val throwingEndSpan = OpenTelemetrySpan(ThrowingEndOtelSpan)
         throwingEndSpan.setError("E").makeCurrent().use { }
         throwingEndSpan.end(IllegalStateException("boom"))
+    }
+
+    @Test
+    fun `end with throwable whose getMessage throws still ends and exports error span`() {
+        val sdkTracer = OpenTelemetryTracing.tracer(requireNotNull(tracerProvider).get("test"))
+        val span = sdkTracer.startSpan("throwing-message-span")
+        val broken =
+            object : RuntimeException() {
+                override val message: String
+                    get() = error("message boom")
+            }
+        span.end(broken)
+        val exported = requireNotNull(exporter).finishedSpanItems
+        assertEquals(1, exported.size, "span must still end and export even when recordException throws")
+        assertEquals(StatusCode.ERROR, exported.single().status.statusCode)
+    }
+
+    @Test
+    fun `tracer and span callbacks are safe under concurrent start, mutation, and end`() {
+        val sdkTracer = OpenTelemetryTracing.tracer(requireNotNull(tracerProvider).get("test"))
+        val shared = sdkTracer.startSpan("shared-concurrent-span")
+        val threads = 8
+        val barrier = CyclicBarrier(threads)
+        val pool = Executors.newFixedThreadPool(threads)
+        val failure = AtomicReference<Throwable?>()
+        try {
+            val futures =
+                (0 until threads).map { i ->
+                    pool.submit {
+                        try {
+                            barrier.await(5, TimeUnit.SECONDS)
+                            val perThread = sdkTracer.startSpan("thread-$i", mapOf("http.request.method" to "GET"))
+                            perThread.setAttribute("worker", i.toLong())
+                            perThread.makeCurrent().use { }
+                            shared.setAttribute("k-$i", "v-$i")
+                            shared.setError("E-$i")
+                            shared.makeCurrent().use { }
+                            shared.end()
+                            perThread.end()
+                        } catch (t: Throwable) {
+                            failure.compareAndSet(null, t)
+                        }
+                    }
+                }
+            futures.forEach { it.get(5, TimeUnit.SECONDS) }
+            assertEquals(null, failure.get(), "concurrent tracer/span callbacks must not throw")
+            assertEquals(threads + 1, requireNotNull(exporter).finishedSpanItems.size)
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     private fun assertNoSecretInSpans(

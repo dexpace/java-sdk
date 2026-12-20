@@ -21,13 +21,11 @@ dependencies {
     api(libs.opentelemetry.api)
 
     testImplementation(kotlin("test"))
-    testImplementation(libs.junit.jupiter)
     testImplementation(libs.opentelemetry.sdk.testing)
     testImplementation(testFixtures(project(":sdk-core")))
     testImplementation(project(":sdk-io-okio3"))
     testImplementation(project(":sdk-transport-okhttp"))
     testImplementation(libs.okhttp.mockwebserver)
-    testImplementation(libs.okhttp.mockwebserver.junit5)
     testImplementation(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 }
