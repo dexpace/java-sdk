@@ -10,7 +10,6 @@ package org.dexpace.sdk.plugin.testing
 import org.junit.platform.launcher.LauncherSession
 import org.junit.platform.launcher.LauncherSessionListener
 import java.io.ByteArrayOutputStream
-import java.io.IOException
 import java.io.OutputStream
 import java.io.PrintStream
 import java.nio.charset.StandardCharsets
@@ -240,6 +239,7 @@ internal class PinnedThreadTraceBuffer(
 internal class TeeOutputStream(
     private val downstream: OutputStream,
     private val onLine: (String) -> Unit,
+    private val drainTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(DRAIN_TIMEOUT_SECONDS),
 ) : OutputStream() {
     /** Written chunks ([ByteArray]) and [Drain] requests, in order. */
     private val pending = ConcurrentLinkedQueue<Any>()
@@ -272,18 +272,25 @@ internal class TeeOutputStream(
     }
 
     /**
-     * Waits, at most [DRAIN_TIMEOUT_SECONDS], until everything written before the call has been
-     * handed to [onLine], an unfinished last line included, and copied to [downstream]. A chunk's
-     * lines reach [onLine] before it is copied, so they are recorded even when [downstream] then
-     * blocks; a drain queued behind that blocked copy returns at the timeout.
+     * Waits until everything written before the call has been handed to [onLine], an unfinished
+     * last line included, and copied to [downstream]. A chunk's lines reach [onLine] before it is
+     * copied, so they are recorded even when [downstream] then blocks.
+     *
+     * @throws IllegalStateException when that takes longer than [drainTimeoutMillis], as when
+     *   [downstream] blocks for good: the capture cannot vouch for what was printed after it.
      */
     fun drain() {
         val done = CountDownLatch(1)
         enqueue(Drain(done))
-        try {
-            done.await(DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        val drained =
+            try {
+                done.await(drainTimeoutMillis, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            }
+        check(drained) {
+            "System.out capture did not drain within $drainTimeoutMillis ms: the test runner's output stream blocks"
         }
     }
 
@@ -301,23 +308,37 @@ internal class TeeOutputStream(
 
     private fun forwardLoop() {
         while (true) {
-            when (val item = pending.poll()) {
-                null -> {
-                    flushDownstream()
-                    if (stopped) {
-                        return
-                    }
-                    LockSupport.park(this)
+            val item = pending.poll()
+            if (item == null) {
+                flushDownstream()
+                if (stopped) {
+                    return
                 }
-                is ByteArray -> forward(item)
-                is Drain -> {
+                LockSupport.park(this)
+            } else {
+                // One item failing, in the runner's stream or in the trace buffer, must not end the
+                // thread: every later line would go unrecorded and every drain would time out.
+                try {
+                    process(item)
+                } catch (_: Exception) {
+                    // Keep forwarding; a Drain counts down in process's finally.
+                }
+            }
+        }
+    }
+
+    private fun process(item: Any) {
+        when (item) {
+            is ByteArray -> forward(item)
+            is Drain ->
+                try {
                     if (lineBuffer.size() > 0) {
                         onLine(drainLine())
                     }
                     flushDownstream()
+                } finally {
                     item.done.countDown()
                 }
-            }
         }
     }
 
@@ -329,17 +350,13 @@ internal class TeeOutputStream(
                 else -> lineBuffer.write(value)
             }
         }
-        try {
-            downstream.write(chunk)
-        } catch (_: IOException) {
-            // The runner's stream failed; the lines are already recorded.
-        }
+        downstream.write(chunk)
     }
 
     private fun flushDownstream() {
         try {
             downstream.flush()
-        } catch (_: IOException) {
+        } catch (_: Exception) {
             // The runner's stream failed; nothing to retry.
         }
     }

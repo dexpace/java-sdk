@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -46,7 +47,7 @@ class TeeOutputStreamTest {
                 }
             }
         val lines = CopyOnWriteArrayList<String>()
-        val tee = TeeOutputStream(downstream) { lines.add(it) }
+        val tee = TeeOutputStream(downstream, { lines.add(it) })
         try {
             tee.write("first\n".toByteArray(StandardCharsets.UTF_8))
             assertTrue(entered.await(5, TimeUnit.SECONDS), "the capture's thread must reach the original stream")
@@ -56,13 +57,84 @@ class TeeOutputStreamTest {
             writer.join(TimeUnit.SECONDS.toMillis(5))
             assertFalse(writer.isAlive, "a write must not wait on the original stream")
 
+            val drainer = thread { tee.drain() }
+            drainer.join(DRAIN_WAIT_MILLIS)
+            assertTrue(drainer.isAlive, "drain must wait while the original stream still blocks")
+
             release.countDown()
-            tee.drain()
+            drainer.join(TimeUnit.SECONDS.toMillis(5))
+            assertFalse(drainer.isAlive, "drain must return once the original stream takes the bytes")
             assertEquals(listOf("first", "second", "partial"), lines)
             assertEquals("first\nsecond\r\npartial", String(copied.toByteArray(), StandardCharsets.UTF_8))
         } finally {
             release.countDown()
             tee.stop()
         }
+    }
+
+    @Test
+    fun `a failing original stream loses no later line and drain still returns`() {
+        val downstream =
+            object : OutputStream() {
+                override fun write(b: Int): Unit = error("runner stream failed")
+
+                override fun write(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Unit = error("runner stream failed")
+
+                override fun flush(): Unit = error("runner stream failed")
+            }
+        val lines = CopyOnWriteArrayList<String>()
+        val tee = TeeOutputStream(downstream, { lines.add(it) }, drainTimeoutMillis = TimeUnit.SECONDS.toMillis(5))
+        try {
+            tee.write("a\n".toByteArray(StandardCharsets.UTF_8))
+            tee.write("b\n".toByteArray(StandardCharsets.UTF_8))
+            tee.drain()
+            assertEquals(listOf("a", "b"), lines)
+        } finally {
+            tee.stop()
+        }
+    }
+
+    @Test
+    fun `a drain the original stream never lets through fails rather than returning`() {
+        val release = CountDownLatch(1)
+        val downstream =
+            object : OutputStream() {
+                override fun write(b: Int) {
+                    release.await()
+                }
+            }
+        val tee = TeeOutputStream(downstream, {}, drainTimeoutMillis = DRAIN_WAIT_MILLIS)
+        try {
+            tee.write('x'.code)
+            assertFailsWith<IllegalStateException> { tee.drain() }
+        } finally {
+            release.countDown()
+            tee.stop()
+        }
+    }
+
+    @Test
+    fun `single-byte and offset writes reach the original stream and the recorded lines`() {
+        val copied = ByteArrayOutputStream()
+        val lines = CopyOnWriteArrayList<String>()
+        val tee = TeeOutputStream(copied, { lines.add(it) })
+        try {
+            tee.write('a'.code)
+            tee.write('\n'.code)
+            tee.write("--bc\n--".toByteArray(StandardCharsets.UTF_8), 2, 3)
+            tee.drain()
+            assertEquals(listOf("a", "bc"), lines)
+            assertEquals("a\nbc\n", String(copied.toByteArray(), StandardCharsets.UTF_8))
+        } finally {
+            tee.stop()
+        }
+    }
+
+    private companion object {
+        const val DRAIN_WAIT_MILLIS: Long = 300
     }
 }
