@@ -156,12 +156,8 @@ public object UrlRedactor {
             return MALFORMED
         }
         return try {
-            val redacted = redact(URL("$HTTPS_SCHEME_PREFIX$value"), allowedQueryParams, secretQueryParams)
-            if (redacted.startsWith(HTTPS_SCHEME_PREFIX)) {
-                redacted.substring(HTTPS_SCHEME_PREFIX.length)
-            } else {
-                redacted
-            }
+            redact(URL("$HTTPS_SCHEME_PREFIX$value"), allowedQueryParams, secretQueryParams)
+                .removePrefix(HTTPS_SCHEME_PREFIX)
         } catch (_: Throwable) {
             redactUnparseableValue(value)
         }

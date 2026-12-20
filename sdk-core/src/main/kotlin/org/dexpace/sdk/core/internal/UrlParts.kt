@@ -31,12 +31,7 @@ public object UrlParts {
      * (e.g. `bob@corp.example:secret@api.example`), whereas OkHttp reads everything before the last
      * `'@'` as userinfo. Reading up to the last `'@'` closes that gap.
      */
-    internal fun userinfoEndIndex(authority: String?): Int {
-        if (authority.isNullOrEmpty()) {
-            return -1
-        }
-        return authority.lastIndexOf('@')
-    }
+    internal fun userinfoEndIndex(authority: String?): Int = authority?.lastIndexOf('@') ?: -1
 
     /**
      * Returns a copy of [url] with everything in its authority up to and including the last `'@'`
@@ -49,18 +44,19 @@ public object UrlParts {
             return url
         }
         val hostPort = authority.substring(at + 1)
-        val raw = url.toExternalForm()
-        val out = StringBuilder(raw.length)
-        out.append(url.protocol).append("://").append(hostPort)
-        val file = url.file
-        if (!file.isNullOrEmpty()) {
-            out.append(file)
-        }
-        val ref = url.ref
-        if (ref != null) {
-            out.append('#').append(ref)
-        }
-        return URL(out.toString())
+        val stripped =
+            buildString(url.toExternalForm().length) {
+                append(url.protocol).append("://").append(hostPort)
+                val file = url.file
+                if (!file.isNullOrEmpty()) {
+                    append(file)
+                }
+                val ref = url.ref
+                if (ref != null) {
+                    append('#').append(ref)
+                }
+            }
+        return URL(stripped)
     }
 
     /**
@@ -72,12 +68,8 @@ public object UrlParts {
     /**
      * Normalizes every entry of [names] through [normalizeQueryParamName].
      */
-    internal fun normalizeQueryParamNames(names: Set<String>): Set<String> {
-        if (names.isEmpty()) {
-            return emptySet()
-        }
-        return names.mapTo(HashSet(names.size)) { normalizeQueryParamName(it) }
-    }
+    internal fun normalizeQueryParamNames(names: Set<String>): Set<String> =
+        if (names.isEmpty()) emptySet() else names.mapTo(HashSet(names.size), ::normalizeQueryParamName)
 
     /**
      * Returns `true` when [scheme] is `"http"` or `"https"` under ASCII-only case folding, and
@@ -97,7 +89,7 @@ public object UrlParts {
         if (a.length != b.length) {
             return false
         }
-        for (i in 0 until a.length) {
+        for (i in a.indices) {
             if (asciiLower(a[i]) != asciiLower(b[i])) {
                 return false
             }
@@ -105,7 +97,7 @@ public object UrlParts {
         return true
     }
 
-    private fun asciiLower(c: Char): Char = if (c in 'A'..'Z') (c.code + ('a'.code - 'A'.code)).toChar() else c
+    private fun asciiLower(c: Char): Char = if (c in 'A'..'Z') c + ('a' - 'A') else c
 
     private fun safeDecode(encoded: String): String =
         try {

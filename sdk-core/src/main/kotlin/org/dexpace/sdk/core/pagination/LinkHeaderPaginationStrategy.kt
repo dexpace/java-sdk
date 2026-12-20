@@ -57,19 +57,17 @@ public class LinkHeaderPaginationStrategy<T>
             response: Response,
             initialRequest: Request,
         ): PageInfo<T> {
-            val items: List<T> = itemsExtractor.extract(response)
+            val items = itemsExtractor.extract(response)
             // Some servers emit multiple `Link` headers (one per link-value) instead of a single
             // comma-separated header. Joining the values with ',' normalizes both wire shapes into
             // one string so a single parser handles either. An empty header list joins to "", which
             // extractNextUrl already maps to null (no `rel="next"`).
-            val nextUrlString: String? =
+            val nextUrlString =
                 extractNextUrl(response.headers.values(linkHeader).joinToString(separator = ","))
             // A `rel="next"` target resolveNextUrl refuses ends the stream (null) rather than
             // aborting iteration.
-            val nextUrl: URL? =
-                if (nextUrlString.isNullOrEmpty()) null else resolveNextUrl(response, nextUrlString)
-            val nextRequest: Request? =
-                if (nextUrl != null) RequestRebuilder.withUrl(initialRequest, nextUrl) else null
+            val nextUrl = if (nextUrlString.isNullOrEmpty()) null else resolveNextUrl(response, nextUrlString)
+            val nextRequest = nextUrl?.let { RequestRebuilder.withUrl(initialRequest, it) }
             return PageInfo(items = items, nextRequest = nextRequest)
         }
 
@@ -108,7 +106,7 @@ public class LinkHeaderPaginationStrategy<T>
          */
         @Suppress("ReturnCount")
         private fun splitLinkValues(header: String): List<String> {
-            val out: MutableList<String> = ArrayList()
+            val out = mutableListOf<String>()
             val current = StringBuilder()
             var inAngles = false
             var inQuotes = false
@@ -159,9 +157,7 @@ public class LinkHeaderPaginationStrategy<T>
             if (start < 0 || end < 0) return null
             val url = value.substring(start + 1, end).trim()
             if (url.isEmpty()) return null
-            val rest = value.substring(end + 1)
-            val rels: List<String> = extractRelTokens(rest)
-            return Pair(url, rels)
+            return Pair(url, extractRelTokens(value.substring(end + 1)))
         }
 
         /**
@@ -170,7 +166,7 @@ public class LinkHeaderPaginationStrategy<T>
          */
         private fun extractRelTokens(paramSection: String): List<String> {
             // Iterate over `; key=value` pairs respecting quotes.
-            val pairs: MutableList<String> = ArrayList()
+            val pairs = mutableListOf<String>()
             val sb = StringBuilder()
             var inQuotes = false
             var i = 0
@@ -199,7 +195,7 @@ public class LinkHeaderPaginationStrategy<T>
             if (sb.isNotEmpty()) {
                 pairs.add(sb.toString().trim())
             }
-            return pairs.firstNotNullOfOrNull { pair -> parseRelPair(pair) } ?: emptyList()
+            return pairs.firstNotNullOfOrNull(::parseRelPair) ?: emptyList()
         }
 
         /** Returns the rel-token list for [pair] if it's a `rel=...` parameter, else `null`. */
@@ -208,13 +204,7 @@ public class LinkHeaderPaginationStrategy<T>
             if (eq < 0) return null
             val key = pair.substring(0, eq).trim()
             if (!key.equals("rel", ignoreCase = true)) return null
-            val rawValue = pair.substring(eq + 1).trim()
-            val unquoted: String =
-                if (rawValue.length >= 2 && rawValue.startsWith('"') && rawValue.endsWith('"')) {
-                    rawValue.substring(1, rawValue.length - 1)
-                } else {
-                    rawValue
-                }
+            val unquoted = pair.substring(eq + 1).trim().removeSurrounding("\"")
             return unquoted.split(' ', '\t').filter { it.isNotEmpty() }
         }
     }

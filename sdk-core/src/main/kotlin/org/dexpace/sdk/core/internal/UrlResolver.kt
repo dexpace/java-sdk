@@ -141,7 +141,7 @@ internal object UrlResolver {
         } else {
             targetAuthority = base.authority
             if (beforeQuery.isEmpty()) {
-                targetPath = base.path ?: ""
+                targetPath = base.path.orEmpty()
                 targetQuery = refQuery ?: base.query
             } else {
                 targetPath =
@@ -167,7 +167,7 @@ internal object UrlResolver {
         base: URL,
         refPath: String,
     ): String {
-        val basePath = base.path ?: ""
+        val basePath = base.path.orEmpty()
         if (base.authority != null && basePath.isEmpty()) {
             return "/$refPath"
         }
@@ -250,7 +250,7 @@ internal object UrlResolver {
                 (query?.length ?: 0) +
                 (fragment?.length ?: 0) +
                 DELIMITER_CAPACITY_SLACK
-        return StringBuilder(capacity).apply {
+        return buildString(capacity) {
             append(scheme)
             if (authority != null) {
                 append("://").append(authority)
@@ -264,7 +264,7 @@ internal object UrlResolver {
             if (fragment != null) {
                 append('#').append(fragment)
             }
-        }.toString()
+        }
     }
 
     private fun hasScheme(ref: String): Boolean {

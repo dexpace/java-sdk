@@ -69,9 +69,9 @@ public class CursorPaginationStrategy<T>
             response: Response,
             initialRequest: Request,
         ): PageInfo<T> {
-            val result: CursorResult<T> = extractor.extract(response)
-            val nextCursor: String? = result.nextCursor
-            val nextRequest: Request? =
+            val result = extractor.extract(response)
+            val nextCursor = result.nextCursor
+            val nextRequest =
                 if (!nextCursor.isNullOrEmpty()) {
                     RequestRebuilder.withQueryParam(initialRequest, cursorQueryParam, nextCursor)
                 } else {

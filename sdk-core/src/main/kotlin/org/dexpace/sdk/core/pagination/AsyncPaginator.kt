@@ -224,7 +224,7 @@ public class AsyncPaginator<T>
         private fun resolveExecutor(): Executor {
             val resolved =
                 executor ?: sender.executor()
-                    ?: throw IllegalStateException(
+                    ?: error(
                         "No executor configured for AsyncPaginator; pass an Executor to AsyncPaginator " +
                             "or use a Sender with a configured executor",
                     )

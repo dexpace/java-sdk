@@ -42,12 +42,11 @@ internal object RetryUtils {
      */
     @JvmStatic
     public fun isRetryable(statusCode: Int): Boolean =
-        statusCode == SC_REQUEST_TIMEOUT || statusCode == SC_TOO_MANY_REQUESTS ||
-            (
-                statusCode in SC_SERVER_ERROR_MIN..SC_SERVER_ERROR_MAX &&
-                    statusCode != SC_NOT_IMPLEMENTED &&
-                    statusCode != SC_HTTP_VERSION_NOT_SUPPORTED
-            )
+        when (statusCode) {
+            SC_REQUEST_TIMEOUT, SC_TOO_MANY_REQUESTS -> true
+            SC_NOT_IMPLEMENTED, SC_HTTP_VERSION_NOT_SUPPORTED -> false
+            else -> statusCode in SC_SERVER_ERROR_MIN..SC_SERVER_ERROR_MAX
+        }
 
     /**
      * Returns `true` if [t] or any throwable in its cause chain is an [IOException] or

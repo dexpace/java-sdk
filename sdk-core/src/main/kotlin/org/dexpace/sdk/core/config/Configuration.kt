@@ -84,11 +84,7 @@ public class Configuration internal constructor(
      * Kotlin's compiler-generated non-null parameter check raises `NullPointerException` when a Java
      * caller passes `null` for [mutator], so no explicit guard is needed here.
      */
-    public fun derive(mutator: Consumer<Builder>): Configuration {
-        val builder = newBuilder()
-        mutator.accept(builder)
-        return builder.build()
-    }
+    public fun derive(mutator: Consumer<Builder>): Configuration = newBuilder().also(mutator::accept).build()
 
     /**
      * Builder for [Configuration]. Use [put] to add explicit overrides (which win over env vars and
@@ -175,12 +171,11 @@ public class Configuration internal constructor(
     public fun get(
         name: String,
         default: String? = null,
-    ): String? {
-        overrides[name]?.let { return it }
-        val env = envSource.apply(name)
-        if (!env.isNullOrEmpty()) return env
-        return propsSource.apply(envToProp(name)) ?: default
-    }
+    ): String? =
+        overrides[name]
+            ?: envSource.apply(name)?.takeIf { it.isNotEmpty() }
+            ?: propsSource.apply(envToProp(name))
+            ?: default
 
     /**
      * Look up a raw system-property value by its exact JVM property name, without the env-var
@@ -278,8 +273,7 @@ public class Configuration internal constructor(
             // assumes a non-negative duration and throws on a negative one.
             if (raw[0].uppercaseChar() == 'P') {
                 return try {
-                    val d = Duration.parse(raw)
-                    if (d.isNegative) null else d
+                    Duration.parse(raw).takeUnless { it.isNegative }
                 } catch (_: Exception) {
                     null
                 }
@@ -287,7 +281,7 @@ public class Configuration internal constructor(
             // Shorthand: <number><unit>. Reject negatives — durations are always non-negative
             // and a "-5s" shorthand is almost certainly a configuration bug.
             val unit = raw.takeLastWhile { !it.isDigit() }
-            val numPart = raw.substring(0, raw.length - unit.length).trim()
+            val numPart = raw.dropLast(unit.length).trim()
             val n = numPart.toLongOrNull() ?: return null
             if (n < 0) return null
             return try {

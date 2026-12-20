@@ -46,26 +46,17 @@ public class PageNumberPaginationStrategy<T>
             response: Response,
             initialRequest: Request,
         ): PageInfo<T> {
-            val items: List<T> = itemsExtractor.extract(response)
+            val items = itemsExtractor.extract(response)
             // Empty page → end of stream. Defensive against servers that "succeed" with an
             // empty list rather than 404 / a sentinel field once you've paged off the end.
             if (items.isEmpty()) {
                 return PageInfo(items = items, nextRequest = null)
             }
-            val executedUrl = response.request.url
-            val executedPageParam: String? = RequestRebuilder.getQueryParam(executedUrl, pageParam)
-            val executedPage: Int = parsePageOrDefault(executedPageParam, startPage)
-            val nextPage: Int = executedPage + 1
-            val nextRequest: Request =
-                RequestRebuilder.withQueryParam(initialRequest, pageParam, nextPage.toString())
+            // Null, empty, or a non-numeric "page" param echoed back by the server all fall back
+            // to startPage rather than crash.
+            val executedPage =
+                RequestRebuilder.getQueryParam(response.request.url, pageParam)?.toIntOrNull() ?: startPage
+            val nextRequest = RequestRebuilder.withQueryParam(initialRequest, pageParam, (executedPage + 1).toString())
             return PageInfo(items = items, nextRequest = nextRequest)
         }
-
-        private fun parsePageOrDefault(
-            raw: String?,
-            fallback: Int,
-        ): Int =
-            // Null, empty, or a non-numeric "page" param echoed back by the server all fall back
-            // rather than crash.
-            raw?.toIntOrNull() ?: fallback
     }

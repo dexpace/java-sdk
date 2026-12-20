@@ -75,10 +75,7 @@ public object ResponseAssembly {
      * absent, non-numeric, or negative.
      */
     public fun parseContentLength(rawValue: String?): Long {
-        if (rawValue == null) {
-            return -1L
-        }
-        val parsed = rawValue.toLongOrNull() ?: return -1L
+        val parsed = rawValue?.toLongOrNull() ?: return -1L
         return if (parsed >= 0L) parsed else -1L
     }
 

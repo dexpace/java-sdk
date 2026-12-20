@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.InternalDexpaceApi
 import java.util.Objects
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.function.Supplier
 
@@ -47,10 +48,9 @@ public object Futures {
     public fun unwrap(t: Throwable): Throwable {
         var current: Throwable = t
         val seen = HashSet<Throwable>()
-        while (current is CompletionException || current is java.util.concurrent.ExecutionException) {
+        while (current is CompletionException || current is ExecutionException) {
             if (!seen.add(current)) return current
-            val cause = current.cause ?: return current
-            current = cause
+            current = current.cause ?: return current
         }
         return current
     }

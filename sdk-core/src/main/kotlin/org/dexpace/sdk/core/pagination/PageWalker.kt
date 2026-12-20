@@ -50,9 +50,7 @@ internal class PageWalker<T>(
      */
     fun items(): Iterator<T> =
         iterator {
-            val pageIterator = pages()
-            while (pageIterator.hasNext()) {
-                val page = pageIterator.next()
+            for (page in pages()) {
                 val pageItems = page.items // materialized; survives close
                 page.close() // close eagerly, before yielding any item
                 yieldAll(pageItems)

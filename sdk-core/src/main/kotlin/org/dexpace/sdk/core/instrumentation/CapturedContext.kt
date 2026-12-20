@@ -85,10 +85,7 @@ public class CapturedContext internal constructor(
             return
         }
         callSpan = span
-        val segment = activeSegment
-        if (segment != null) {
-            segment.activateSpan(span)
-        }
+        activeSegment?.activateSpan(span)
     }
 
     internal fun clearActiveSegment(segment: SegmentScope) {

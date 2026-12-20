@@ -63,9 +63,7 @@ internal object OperationRequestAssembler {
     ): String =
         TEMPLATE_VARIABLE.replace(template) { match ->
             val name = match.groupValues[1]
-            val value =
-                pathParams[name]
-                    ?: throw IllegalArgumentException("Missing path parameter '$name' for template '$template'")
+            val value = requireNotNull(pathParams[name]) { "Missing path parameter '$name' for template '$template'" }
             PercentEncoding.encodeComponent(value)
         }
 
@@ -80,9 +78,8 @@ internal object OperationRequestAssembler {
         // Split off any query the base URL already carries so the resolved path is inserted
         // before it (`host/base?sig=…` + `/pets` → `host/base/pets?sig=…`), instead of being
         // swallowed into a query value.
-        val queryStart = baseUrl.indexOf('?')
-        val prefix = if (queryStart < 0) baseUrl else baseUrl.substring(0, queryStart)
-        val baseQuery = if (queryStart < 0) "" else baseUrl.substring(queryStart + 1)
+        val prefix = baseUrl.substringBefore('?')
+        val baseQuery = baseUrl.substringAfter('?', missingDelimiterValue = "")
 
         val sb = StringBuilder(prefix)
         // Join the resolved path with exactly one '/'. A trailing '/' on the base is only

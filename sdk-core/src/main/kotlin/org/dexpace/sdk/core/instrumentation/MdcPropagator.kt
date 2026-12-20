@@ -78,7 +78,7 @@ private object Slf4jMdcPropagator : ContextPropagator {
     val emptyRestorer: Restorer =
         Restorer {
             val previous = MDC.getCopyOfContextMap()
-            if (previous == null || previous.isEmpty()) {
+            if (previous.isNullOrEmpty()) {
                 noopContextScope
             } else {
                 MDC.clear()
@@ -90,10 +90,7 @@ private object Slf4jMdcPropagator : ContextPropagator {
 
     override fun capture(): Restorer {
         val captured = MDC.getCopyOfContextMap()
-        if (captured == null || captured.isEmpty()) {
-            return emptyRestorer
-        }
-        return NonEmptyMdcRestorer(captured)
+        return if (captured.isNullOrEmpty()) emptyRestorer else NonEmptyMdcRestorer(captured)
     }
 }
 
@@ -103,7 +100,7 @@ private class NonEmptyMdcRestorer(
     override fun restore(): ContextScope {
         val previous = MDC.getCopyOfContextMap()
         MDC.setContextMap(captured)
-        return if (previous == null || previous.isEmpty()) {
+        return if (previous.isNullOrEmpty()) {
             clearMdcScope
         } else {
             ContextScope {

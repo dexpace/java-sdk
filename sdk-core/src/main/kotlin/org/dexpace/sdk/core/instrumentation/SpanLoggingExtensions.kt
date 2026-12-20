@@ -53,14 +53,7 @@ public fun Span.makeCurrentWithLoggingContext(): TracingScope {
     }
 }
 
-private fun isAllZeros(id: String): Boolean {
-    for (ch in id) {
-        if (ch != '0') {
-            return false
-        }
-    }
-    return true
-}
+private fun isAllZeros(id: String): Boolean = id.all { it == '0' }
 
 /**
  * Restores a single MDC [key] to its [previous] value: removes the key when it was previously

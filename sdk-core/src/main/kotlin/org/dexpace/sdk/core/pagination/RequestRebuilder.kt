@@ -50,10 +50,7 @@ internal object RequestRebuilder {
         request: Request,
         name: String,
         value: String?,
-    ): Request {
-        val newUrl = setQueryParam(request.url, name, value)
-        return request.newBuilder().url(newUrl).build()
-    }
+    ): Request = request.newBuilder().url(setQueryParam(request.url, name, value)).build()
 
     /**
      * Returns a new [Request] cloned from [request] with [newUrl] as the URL, preserving the
@@ -78,12 +75,12 @@ internal object RequestRebuilder {
         value: String?,
     ): URL {
         val existing = url.query
-        val outParams: MutableList<String> = ArrayList()
+        val outParams = mutableListOf<String>()
         var replaced = false
         if (!existing.isNullOrEmpty()) {
             for (segment in existing.split('&')) {
                 if (segment.isEmpty()) continue
-                val key = segment.substringBefore('=', segment)
+                val key = segment.substringBefore('=')
                 if (PercentEncoding.decodeComponent(key) == name) {
                     if (!replaced && value != null) {
                         outParams.add(encodeParam(name, value))
@@ -99,8 +96,7 @@ internal object RequestRebuilder {
         if (!replaced && value != null) {
             outParams.add(encodeParam(name, value))
         }
-        val newQuery: String? = if (outParams.isEmpty()) null else outParams.joinToString("&")
-        return rebuildUrl(url, newQuery)
+        return rebuildUrl(url, outParams.joinToString("&"))
     }
 
     private fun encodeParam(
@@ -122,11 +118,8 @@ internal object RequestRebuilder {
         if (existing.isNullOrEmpty()) return null
         for (segment in existing.split('&')) {
             if (segment.isEmpty()) continue
-            val eq = segment.indexOf('=')
-            val key = if (eq < 0) segment else segment.substring(0, eq)
-            if (PercentEncoding.decodeComponent(key) == name) {
-                val rawValue = if (eq < 0) "" else segment.substring(eq + 1)
-                return PercentEncoding.decodeComponent(rawValue)
+            if (PercentEncoding.decodeComponent(segment.substringBefore('=')) == name) {
+                return PercentEncoding.decodeComponent(segment.substringAfter('=', missingDelimiterValue = ""))
             }
         }
         return null
@@ -134,28 +127,29 @@ internal object RequestRebuilder {
 
     private fun rebuildUrl(
         source: URL,
-        query: String?,
+        query: String,
     ): URL {
-        val sb = StringBuilder()
-        sb.append(source.protocol).append("://")
-        val userInfo = source.userInfo
-        if (!userInfo.isNullOrEmpty()) {
-            sb.append(userInfo).append('@')
-        }
-        sb.append(source.host)
-        val port = source.port
-        if (port >= 0) {
-            sb.append(':').append(port)
-        }
-        val path = source.path ?: ""
-        sb.append(path)
-        if (!query.isNullOrEmpty()) {
-            sb.append('?').append(query)
-        }
-        val ref = source.ref
-        if (!ref.isNullOrEmpty()) {
-            sb.append('#').append(ref)
-        }
-        return URL(sb.toString())
+        val spec =
+            buildString {
+                append(source.protocol).append("://")
+                val userInfo = source.userInfo
+                if (!userInfo.isNullOrEmpty()) {
+                    append(userInfo).append('@')
+                }
+                append(source.host)
+                val port = source.port
+                if (port >= 0) {
+                    append(':').append(port)
+                }
+                append(source.path.orEmpty())
+                if (query.isNotEmpty()) {
+                    append('?').append(query)
+                }
+                val ref = source.ref
+                if (!ref.isNullOrEmpty()) {
+                    append('#').append(ref)
+                }
+            }
+        return URL(spec)
     }
 }

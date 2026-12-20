@@ -79,7 +79,7 @@ internal fun <T> PaginationStrategy<T>.parseAndPrepareOrClose(
     try {
         val info: PageInfo<T> =
             Objects.requireNonNull(parse(response, initialRequest)) {
-                "PaginationStrategy ${this.javaClass.name} returned null from parse()"
+                "PaginationStrategy ${javaClass.name} returned null from parse()"
             }
         val nextRequest = prepareNextPageRequest(info.nextRequest, initialRequest, sender)
         PreparedPage(Page(response, info.items), nextRequest)

@@ -24,11 +24,8 @@ import org.dexpace.sdk.core.InternalDexpaceApi
  */
 @InternalDexpaceApi
 public fun closeQuietly(closeable: AutoCloseable?) {
-    if (closeable == null) {
-        return
-    }
     try {
-        closeable.close()
+        closeable?.close()
     } catch (_: Throwable) {
         // Intentionally ignored: the value is already being discarded.
     }

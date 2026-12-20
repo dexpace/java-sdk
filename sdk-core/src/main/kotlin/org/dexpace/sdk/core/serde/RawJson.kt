@@ -292,24 +292,25 @@ private fun skipDigits(
 }
 
 /** Quotes [raw] as a JSON string for the [RawJson.toString] previews. */
-private fun quote(raw: String): String {
-    val sb = StringBuilder(raw.length + 2).append('"')
-    for (ch in raw) {
-        when (ch) {
-            '"' -> sb.append("\\\"")
-            '\\' -> sb.append("\\\\")
-            '\n' -> sb.append("\\n")
-            '\r' -> sb.append("\\r")
-            '\t' -> sb.append("\\t")
-            '\b' -> sb.append("\\b")
-            '\u000C' -> sb.append("\\f")
-            else ->
-                if (ch < ' ') {
-                    sb.append("\\u").append(ch.code.toString(HEX_RADIX).padStart(UNICODE_ESCAPE_DIGITS, '0'))
-                } else {
-                    sb.append(ch)
-                }
+private fun quote(raw: String): String =
+    buildString(raw.length + 2) {
+        append('"')
+        for (ch in raw) {
+            when (ch) {
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                '\b' -> append("\\b")
+                '\u000C' -> append("\\f")
+                else ->
+                    if (ch < ' ') {
+                        append("\\u").append(ch.code.toString(HEX_RADIX).padStart(UNICODE_ESCAPE_DIGITS, '0'))
+                    } else {
+                        append(ch)
+                    }
+            }
         }
+        append('"')
     }
-    return sb.append('"').toString()
-}

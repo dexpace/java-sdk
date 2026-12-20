@@ -147,7 +147,7 @@ public class LoggingEvent internal constructor(
     public fun event(name: String): LoggingEvent {
         if (!enabled) return this
         // Empty event name → do not emit `event=""`; treat as cleared.
-        eventName = if (name.isEmpty()) null else name
+        eventName = name.ifEmpty { null }
         return this
     }
 

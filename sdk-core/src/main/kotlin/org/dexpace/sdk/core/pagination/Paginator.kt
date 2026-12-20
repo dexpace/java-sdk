@@ -131,8 +131,8 @@ public class Paginator<T>
                 source = {
                     val request = nextRequest ?: return@PageWalker null
                     nextRequest = null
-                    val response: Response = sender.send(request, pageOptions)
-                    val prepared: PreparedPage<T> = strategy.parseAndPrepareOrClose(response, initialRequest, sender)
+                    val response = sender.send(request, pageOptions)
+                    val prepared = strategy.parseAndPrepareOrClose(response, initialRequest, sender)
                     nextRequest = prepared.nextRequest
                     prepared.page
                 },

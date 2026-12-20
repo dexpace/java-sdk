@@ -39,15 +39,8 @@ public class CursorResult<out T>(
     public val nextCursor: String?,
 ) {
     /** Value equality on [items] and [nextCursor]. */
-    override fun equals(other: Any?): Boolean {
-        if (this === other) {
-            return true
-        }
-        if (other !is CursorResult<*>) {
-            return false
-        }
-        return items == other.items && nextCursor == other.nextCursor
-    }
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is CursorResult<*> && items == other.items && nextCursor == other.nextCursor)
 
     /** Hash consistent with [equals]. */
     override fun hashCode(): Int = Objects.hash(items, nextCursor)
