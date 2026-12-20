@@ -123,7 +123,14 @@ class DispatchTest {
             val transport =
                 FakeHttpTransport(asyncMode = true).enqueueHandler { req, _ ->
                     val stage = CompletableFuture<Response>()
-                    transportPool.execute { stage.complete(TestExecutors.okResponse(req)) }
+                    transportPool.execute {
+                        // Complete only once the engine waits on the stage: one already done when the
+                        // engine looks continues inline, so the count below would depend on the schedule.
+                        while (stage.numberOfDependents == 0) {
+                            Thread.sleep(1)
+                        }
+                        stage.complete(TestExecutors.okResponse(req))
+                    }
                     stage
                 }
             val pipeline =
