@@ -241,7 +241,7 @@ public class SseStream private constructor(
         public fun from(
             source: BufferedSource,
             resource: Closeable,
-        ): SseStream = SseStream(ServerSentEventReader(source), resource, ClientLogger(SseStream::class.java))
+        ): SseStream = fromReader(ServerSentEventReader(source), resource)
 
         /**
          * Opens an [SseStream] over a pre-built [reader], closing [resource] when the stream

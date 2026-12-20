@@ -103,10 +103,10 @@ public class RequestConditions private constructor(
         public fun ifNoneMatch(value: String): Builder = apply { ifNoneMatch.add(parseTag(value)) }
 
         /** Sets the `If-Modified-Since` instant; subsequent calls replace prior values. */
-        public fun ifModifiedSince(instant: Instant): Builder = apply { this.ifModifiedSince = instant }
+        public fun ifModifiedSince(instant: Instant): Builder = apply { ifModifiedSince = instant }
 
         /** Sets the `If-Unmodified-Since` instant; subsequent calls replace prior values. */
-        public fun ifUnmodifiedSince(instant: Instant): Builder = apply { this.ifUnmodifiedSince = instant }
+        public fun ifUnmodifiedSince(instant: Instant): Builder = apply { ifUnmodifiedSince = instant }
 
         /**
          * Builds the [RequestConditions].

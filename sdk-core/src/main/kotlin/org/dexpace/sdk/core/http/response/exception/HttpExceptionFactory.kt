@@ -60,9 +60,8 @@ public object HttpExceptionFactory {
      */
     @JvmStatic
     @Throws(IllegalArgumentException::class)
-    public fun fromResponse(response: Response): HttpException {
-        val status = response.status
-        return when (status) {
+    public fun fromResponse(response: Response): HttpException =
+        when (val status = response.status) {
             Status.BAD_REQUEST -> BadRequestException(response)
             Status.UNAUTHORIZED -> UnauthorizedException(response)
             Status.FORBIDDEN -> ForbiddenException(response)
@@ -90,5 +89,4 @@ public object HttpExceptionFactory {
                         )
                 }
         }
-    }
 }

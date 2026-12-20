@@ -56,12 +56,10 @@ public enum class Protocol(private val protocolString: String) {
          * @throws IllegalArgumentException if [protocol] does not match a known value.
          */
         @JvmStatic
-        public fun get(protocol: String): Protocol {
-            val normalised = protocol.uppercase(Locale.US)
-            return when (normalised) {
+        public fun get(protocol: String): Protocol =
+            when (val normalised = protocol.uppercase(Locale.US)) {
                 "HTTP/2", "HTTP/2.0" -> HTTP_2
-                else -> LOOKUP[normalised] ?: throw IllegalArgumentException("Unexpected protocol: $protocol")
+                else -> requireNotNull(LOOKUP[normalised]) { "Unexpected protocol: $protocol" }
             }
-        }
     }
 }

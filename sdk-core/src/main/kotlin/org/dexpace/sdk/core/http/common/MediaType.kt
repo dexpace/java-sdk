@@ -322,18 +322,18 @@ public data class MediaType private constructor(
                 return rawValue
             }
             val inner = rawValue.substring(1, rawValue.length - 1)
-            val sb = StringBuilder(inner.length)
-            var i = 0
-            while (i < inner.length) {
-                if (inner[i] == '\\' && i + 1 < inner.length) {
-                    sb.append(inner[i + 1])
-                    i += 2
-                } else {
-                    sb.append(inner[i])
-                    i++
+            return buildString(inner.length) {
+                var i = 0
+                while (i < inner.length) {
+                    if (inner[i] == '\\' && i + 1 < inner.length) {
+                        append(inner[i + 1])
+                        i += 2
+                    } else {
+                        append(inner[i])
+                        i++
+                    }
                 }
             }
-            return sb.toString()
         }
     }
 }

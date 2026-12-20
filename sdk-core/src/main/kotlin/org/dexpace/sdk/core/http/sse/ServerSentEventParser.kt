@@ -142,22 +142,23 @@ internal class ServerSentEventParser {
             }
         }
         while (pos < end) {
-            val b = bytes[pos]
-            if (b == CR) {
-                processLine(decodeLine(bytes, lineStart, pos))
-                pos++
-                if (pos == end) {
-                    pendingCr = true
-                } else if (bytes[pos] == LF) {
+            when (bytes[pos]) {
+                CR -> {
+                    processLine(decodeLine(bytes, lineStart, pos))
                     pos++
+                    if (pos == end) {
+                        pendingCr = true
+                    } else if (bytes[pos] == LF) {
+                        pos++
+                    }
+                    lineStart = pos
                 }
-                lineStart = pos
-            } else if (b == LF) {
-                processLine(decodeLine(bytes, lineStart, pos))
-                pos++
-                lineStart = pos
-            } else {
-                pos++
+                LF -> {
+                    processLine(decodeLine(bytes, lineStart, pos))
+                    pos++
+                    lineStart = pos
+                }
+                else -> pos++
             }
         }
         return lineStart
@@ -192,16 +193,11 @@ internal class ServerSentEventParser {
             return
         }
         val colon = line.indexOf(':')
-        val field: String
-        val rawValue: String
         if (colon < 0) {
-            field = line
-            rawValue = ""
+            applyField(line, "")
         } else {
-            field = line.substring(0, colon)
-            rawValue = valueFrom(line, colon + 1)
+            applyField(line.substring(0, colon), valueFrom(line, colon + 1))
         }
-        applyField(field, rawValue)
     }
 
     private fun applyField(
@@ -250,12 +246,8 @@ internal class ServerSentEventParser {
         hasField = false
     }
 
-    private fun parseRetryMillis(value: String): Long? {
-        if (value.any { it !in '0'..'9' }) {
-            return null
-        }
-        return value.toLongOrNull()
-    }
+    private fun parseRetryMillis(value: String): Long? =
+        if (value.all { it in '0'..'9' }) value.toLongOrNull() else null
 
     private fun valueFrom(
         line: String,

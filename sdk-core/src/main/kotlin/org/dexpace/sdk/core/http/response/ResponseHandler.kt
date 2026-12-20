@@ -72,7 +72,7 @@ public fun interface ResponseHandler<out T> {
          * @return A stateless [String] handler.
          */
         @JvmStatic
-        public fun string(): ResponseHandler<String> = ResponseHandler { r -> r.use { it.body?.string() ?: "" } }
+        public fun string(): ResponseHandler<String> = ResponseHandler { r -> r.use { it.body?.string().orEmpty() } }
 
         /**
          * A handler that fully drains and closes the body, discarding its bytes, and returns

@@ -115,18 +115,17 @@ public class MultipartBody private constructor(
      * a part's framing — both [writeTo] and [contentLength] go through it, so a change here updates
      * both at once and they cannot drift.
      */
-    private fun frameOf(part: Part): ByteArray {
-        val sb = StringBuilder()
-        sb.append(DASHES).append(boundary).append(CRLF_STR)
-        for ((name, value) in part.headers) {
-            sb.append(name).append(": ").append(value).append(CRLF_STR)
-        }
-        sb.append(CRLF_STR)
-        return sb.toString().toByteArray(Charsets.UTF_8)
-    }
+    private fun frameOf(part: Part): ByteArray =
+        buildString {
+            append(DASHES).append(boundary).append(CRLF_STR)
+            for ((name, value) in part.headers) {
+                append(name).append(": ").append(value).append(CRLF_STR)
+            }
+            append(CRLF_STR)
+        }.toByteArray(Charsets.UTF_8)
 
     /** The closing `--boundary--` delimiter plus its trailing CRLF that terminates the body. */
-    private fun closingDelimiter(): ByteArray = (DASHES + boundary + DASHES + CRLF_STR).toByteArray(Charsets.UTF_8)
+    private fun closingDelimiter(): ByteArray = "$DASHES$boundary$DASHES$CRLF_STR".toByteArray(Charsets.UTF_8)
 
     /**
      * One field of a [MultipartBody]: a `Content-Disposition` (built from `name` and an optional
@@ -198,16 +197,15 @@ public class MultipartBody private constructor(
                 mediaType: MediaType?,
             ): List<Pair<String, String>> {
                 require(name.isNotEmpty()) { "Part name must not be empty" }
-                val headers = ArrayList<Pair<String, String>>(2)
                 val disposition =
-                    StringBuilder("form-data; name=").append(quote(name)).apply {
+                    buildString {
+                        append("form-data; name=").append(quote(name))
                         if (filename != null) append("; filename=").append(quote(filename))
                     }
-                headers.add("Content-Disposition" to disposition.toString())
-                if (mediaType != null) {
-                    headers.add("Content-Type" to mediaType.toString())
+                return buildList(2) {
+                    add("Content-Disposition" to disposition)
+                    if (mediaType != null) add("Content-Type" to mediaType.toString())
                 }
-                return headers
             }
 
             /**
@@ -215,20 +213,19 @@ public class MultipartBody private constructor(
              * any CR/LF percent-encoded so a header value can never be broken across lines or
              * smuggle extra headers.
              */
-            private fun quote(value: String): String {
-                val sb = StringBuilder(value.length + 2)
-                sb.append('"')
-                for (ch in value) {
-                    when (ch) {
-                        '"' -> sb.append("%22")
-                        '\r' -> sb.append("%0D")
-                        '\n' -> sb.append("%0A")
-                        else -> sb.append(ch)
+            private fun quote(value: String): String =
+                buildString(value.length + 2) {
+                    append('"')
+                    for (ch in value) {
+                        when (ch) {
+                            '"' -> append("%22")
+                            '\r' -> append("%0D")
+                            '\n' -> append("%0A")
+                            else -> append(ch)
+                        }
                     }
+                    append('"')
                 }
-                sb.append('"')
-                return sb.toString()
-            }
         }
     }
 
@@ -319,13 +316,13 @@ public class MultipartBody private constructor(
          * `dexpace-` prefix followed by [BOUNDARY_RANDOM_LENGTH] random token characters.
          */
         @JvmStatic
-        public fun generateBoundary(): String {
-            val sb = StringBuilder("dexpace-")
-            repeat(BOUNDARY_RANDOM_LENGTH) {
-                sb.append(BOUNDARY_ALPHABET[RANDOM.nextInt(BOUNDARY_ALPHABET.length)])
+        public fun generateBoundary(): String =
+            buildString {
+                append("dexpace-")
+                repeat(BOUNDARY_RANDOM_LENGTH) {
+                    append(BOUNDARY_ALPHABET[RANDOM.nextInt(BOUNDARY_ALPHABET.length)])
+                }
             }
-            return sb.toString()
-        }
 
         /** Starts a new [Builder]. */
         @JvmStatic

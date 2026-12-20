@@ -95,10 +95,10 @@ public data class Request private constructor(
          * @param request The request to copy data from.
          */
         public constructor(request: Request) {
-            this.method = request.method
-            this.url = request.url
-            this.headersBuilder = request.headers.newBuilder()
-            this.body = request.body
+            method = request.method
+            url = request.url
+            headersBuilder = request.headers.newBuilder()
+            body = request.body
         }
 
         /**
@@ -260,7 +260,7 @@ public data class Request private constructor(
         /** Sets a complete Headers instance, replacing all other headers. */
         public fun headers(headers: Headers): Builder =
             apply {
-                this.headersBuilder = headers.newBuilder()
+                headersBuilder = headers.newBuilder()
             }
 
         /** Removes all headers with the specified name. */

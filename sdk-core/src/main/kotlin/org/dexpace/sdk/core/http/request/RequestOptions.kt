@@ -67,10 +67,7 @@ public class RequestOptions private constructor(
      *
      * @throws ClassCastException if a value of an incompatible type was stored via a raw key.
      */
-    public fun <T : Any> attribute(key: AttributeKey<T>): T? {
-        val raw = attributes[key] ?: return null
-        return key.type.cast(raw)
-    }
+    public fun <T : Any> attribute(key: AttributeKey<T>): T? = attributes[key]?.let { key.type.cast(it) }
 
     /** Returns a new [Builder] initialized with this instance's fields. */
     public fun newBuilder(): Builder = Builder(this)
@@ -152,15 +149,15 @@ public class RequestOptions private constructor(
 
         /** Creates a builder initialized with the data from [options]. */
         public constructor(options: RequestOptions) {
-            this.timeout = options.timeout
-            this.attemptTimeout = options.attemptTimeout
-            this.maxRetries = options.maxRetries
-            this.security = options.security
-            this.operationName = options.operationName
+            timeout = options.timeout
+            attemptTimeout = options.attemptTimeout
+            maxRetries = options.maxRetries
+            security = options.security
+            operationName = options.operationName
             if (options.attributes.isNotEmpty()) {
-                this.attributes = LinkedHashMap(options.attributes)
+                attributes = LinkedHashMap(options.attributes)
             }
-            this.trustAnchor = options.trustAnchor
+            trustAnchor = options.trustAnchor
         }
 
         /**
@@ -228,7 +225,7 @@ public class RequestOptions private constructor(
         @JvmSynthetic
         internal fun trustAnchor(anchor: URL?): Builder =
             apply {
-                this.trustAnchor = anchor
+                trustAnchor = anchor
             }
 
         /**
@@ -241,7 +238,7 @@ public class RequestOptions private constructor(
             key: String,
         ): Builder =
             apply {
-                parsePositiveNanosDuration(source.get(key))?.let { this.timeout = it }
+                parsePositiveNanosDuration(source.get(key))?.let { timeout = it }
             }
 
         /**
@@ -254,7 +251,7 @@ public class RequestOptions private constructor(
             key: String,
         ): Builder =
             apply {
-                parsePositiveNanosDuration(source.get(key))?.let { this.attemptTimeout = it }
+                parsePositiveNanosDuration(source.get(key))?.let { attemptTimeout = it }
             }
 
         /**
@@ -269,7 +266,7 @@ public class RequestOptions private constructor(
             apply {
                 val parsed = source.get(key)?.toIntOrNull()
                 if (parsed != null && parsed >= 0) {
-                    this.maxRetries = parsed
+                    maxRetries = parsed
                 }
             }
 

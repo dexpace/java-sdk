@@ -52,12 +52,12 @@ public data class Headers private constructor(
      * @param name the header name (case-insensitive)
      * @return a read-only list of header values, or an empty list if none
      */
-    public fun values(name: String): List<String> = headersMap[sanitizeName(name)] ?: emptyList()
+    public fun values(name: String): List<String> = headersMap[sanitizeName(name)].orEmpty()
 
     /**
      * Returns all header values for the given typed name.
      */
-    public fun values(name: HttpHeaderName): List<String> = headersMap[name.caseInsensitiveName] ?: emptyList()
+    public fun values(name: HttpHeaderName): List<String> = headersMap[name.caseInsensitiveName].orEmpty()
 
     /**
      * Returns true if any value is present for the given name.

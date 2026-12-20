@@ -59,10 +59,7 @@ public class ServerSentEventReader(private val source: BufferedSource) {
             throw InterruptedIOException("Server-sent event read interrupted")
         }
         while (true) {
-            val queued = parser.poll()
-            if (queued != null) {
-                return queued
-            }
+            parser.poll()?.let { return it }
             if (eof) {
                 return null
             }

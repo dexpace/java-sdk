@@ -133,12 +133,12 @@ public data class Response private constructor(
          * @param response The response to copy data from.
          */
         public constructor(response: Response) {
-            this.request = response.request
-            this.protocol = response.protocol
-            this.status = response.status
-            this.message = response.message
-            this.headersBuilder = response.headers.newBuilder()
-            this.body = response.body
+            request = response.request
+            protocol = response.protocol
+            status = response.status
+            message = response.message
+            headersBuilder = response.headers.newBuilder()
+            body = response.body
         }
 
         /** Sets the request that initiated this response. */
