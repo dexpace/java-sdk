@@ -2223,6 +2223,7 @@ public final class org/dexpace/sdk/core/pagination/AsyncPaginator {
 	public fun <init> (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/pagination/PaginationStrategy;JLorg/dexpace/sdk/core/http/request/RequestOptions;)V
 	public fun <init> (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/pagination/PaginationStrategy;JLorg/dexpace/sdk/core/http/request/RequestOptions;Ljava/util/concurrent/Executor;)V
 	public synthetic fun <init> (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/pagination/PaginationStrategy;JLorg/dexpace/sdk/core/http/request/RequestOptions;Ljava/util/concurrent/Executor;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/pagination/PaginationStrategy;Ljava/util/concurrent/Executor;)V
 	public final fun collectAllAsync ()Ljava/util/concurrent/CompletableFuture;
 	public final fun forEachAsync (Ljava/util/function/Consumer;)Ljava/util/concurrent/CompletableFuture;
 	public final fun forEachPageAsync (Ljava/util/function/Consumer;)Ljava/util/concurrent/CompletableFuture;

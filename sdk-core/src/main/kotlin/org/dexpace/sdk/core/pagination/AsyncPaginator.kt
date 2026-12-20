@@ -122,6 +122,8 @@ import java.util.function.Consumer
  * paginator.forEachAsync(item -> handle(item))
  *          .thenRun(() -> done());
  * paginator.collectAllAsync().thenAccept(items -> ...);
+ * // A sender with no executor of its own:
+ * new AsyncPaginator<>(sender, request, strategy, executor).collectAllAsync();
  * ```
  *
  * @param T Element type yielded by the paginator.
@@ -148,6 +150,17 @@ public class AsyncPaginator<T>
         private val executor: Executor? = null,
     ) {
         private val pageOptions: RequestOptions = anchoredOptions(options, initialRequest)
+
+        /**
+         * Builds an unbounded paginator with no per-call options that runs on [executor]: the
+         * arity a Java caller needs when its [sender] has no executor of its own.
+         */
+        public constructor(
+            sender: Sender,
+            initialRequest: Request,
+            strategy: PaginationStrategy<T>,
+            executor: Executor,
+        ) : this(sender, initialRequest, strategy, Long.MAX_VALUE, RequestOptions.EMPTY, executor)
 
         init {
             requirePositiveMaxPages(maxPages)
