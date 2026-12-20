@@ -172,10 +172,7 @@ public abstract class HttpPluginContract {
             runner.interrupt()
             fail<Unit>("Thread-leak check runner did not finish within ${ContractDefaults.FAILSAFE_SECONDS}s")
         }
-        val failure = failureRef.get()
-        if (failure != null) {
-            throw failure
-        }
+        failureRef.get()?.let { throw it }
     }
 
     /** Verifies every transport response body is closed exactly once on normal and error paths across all routes. */
@@ -257,47 +254,46 @@ public abstract class HttpPluginContract {
     private fun routeDynamicTests(
         includeBlocking: Boolean,
         body: (routeName: String, route: Route) -> Unit,
-    ): List<DynamicTest> {
-        val tests = ArrayList<DynamicTest>()
-        if (includeBlocking) {
-            tests.add(
-                DynamicTest.dynamicTest(BuiltInRoutes.BLOCKING) {
-                    body(BuiltInRoutes.BLOCKING, BuiltInRoutes.blockingRoute())
+    ): List<DynamicTest> =
+        buildList {
+            if (includeBlocking) {
+                add(
+                    DynamicTest.dynamicTest(BuiltInRoutes.BLOCKING) {
+                        body(BuiltInRoutes.BLOCKING, BuiltInRoutes.blockingRoute())
+                    },
+                )
+            }
+            add(
+                DynamicTest.dynamicTest(BuiltInRoutes.POOL) {
+                    val pool = BuiltInRoutes.newPoolExecutor()
+                    try {
+                        body(BuiltInRoutes.POOL, BuiltInRoutes.executorRoute(pool))
+                    } finally {
+                        pool.shutdownNow()
+                    }
                 },
             )
+            add(
+                DynamicTest.dynamicTest(BuiltInRoutes.DIRECT) {
+                    body(BuiltInRoutes.DIRECT, BuiltInRoutes.directRoute())
+                },
+            )
+            add(
+                DynamicTest.dynamicTest(BuiltInRoutes.VIRTUAL_THREAD) {
+                    val vt = BuiltInRoutes.newVirtualThreadExecutorOrNull()
+                    assumeTrue(vt != null, "Virtual threads require JDK 21+")
+                    val executor = requireNotNull(vt)
+                    try {
+                        body(BuiltInRoutes.VIRTUAL_THREAD, BuiltInRoutes.executorRoute(executor))
+                    } finally {
+                        executor.shutdownNow()
+                    }
+                },
+            )
+            for ((name, route) in routes()) {
+                add(DynamicTest.dynamicTest(name) { body(name, route) })
+            }
         }
-        tests.add(
-            DynamicTest.dynamicTest(BuiltInRoutes.POOL) {
-                val pool = BuiltInRoutes.newPoolExecutor()
-                try {
-                    body(BuiltInRoutes.POOL, BuiltInRoutes.executorRoute(pool))
-                } finally {
-                    pool.shutdownNow()
-                }
-            },
-        )
-        tests.add(
-            DynamicTest.dynamicTest(BuiltInRoutes.DIRECT) {
-                body(BuiltInRoutes.DIRECT, BuiltInRoutes.directRoute())
-            },
-        )
-        tests.add(
-            DynamicTest.dynamicTest(BuiltInRoutes.VIRTUAL_THREAD) {
-                val vt = BuiltInRoutes.newVirtualThreadExecutorOrNull()
-                assumeTrue(vt != null, "Virtual threads require JDK 21+")
-                val executor = requireNotNull(vt)
-                try {
-                    body(BuiltInRoutes.VIRTUAL_THREAD, BuiltInRoutes.executorRoute(executor))
-                } finally {
-                    executor.shutdownNow()
-                }
-            },
-        )
-        for ((name, route) in routes()) {
-            tests.add(DynamicTest.dynamicTest(name) { body(name, route) })
-        }
-        return tests
-    }
 
     private companion object {
         private const val EXTRA_THREAD_SLOTS: Int = 16

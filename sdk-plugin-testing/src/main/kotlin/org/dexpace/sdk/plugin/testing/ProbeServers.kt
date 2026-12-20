@@ -87,33 +87,13 @@ public class WireCancelProbeServer(
         val input = socket.getInputStream()
         readRequestHead(input)
         arrived.countDown()
-        if (watchForDisconnect(socket, input)) {
+        if (awaitDisconnect(socket, input, TimeUnit.MILLISECONDS.toNanos(headersHoldMs))) {
             abortedBeforeHeaders.set(true)
             return
         }
         if (streamLateBody) {
             writeLargeResponse(socket)
         }
-    }
-
-    private fun watchForDisconnect(
-        socket: Socket,
-        input: InputStream,
-    ): Boolean {
-        socket.soTimeout = READ_POLL_MS
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(headersHoldMs)
-        while (System.nanoTime() < deadline) {
-            try {
-                if (input.read() == -1) {
-                    return true
-                }
-            } catch (_: SocketTimeoutException) {
-                // Still holding headers.
-            } catch (_: IOException) {
-                return true
-            }
-        }
-        return false
     }
 
     private fun writeLargeResponse(socket: Socket) {
@@ -172,20 +152,8 @@ public class StalledSseProbeServer : AutoCloseable {
                 out.write(header.toByteArray(Charsets.US_ASCII))
                 out.write("data: first\n\n".toByteArray(Charsets.UTF_8))
                 out.flush()
-                socket.soTimeout = READ_POLL_MS
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SSE_DISCONNECT_WAIT_SECONDS)
-                while (System.nanoTime() < deadline) {
-                    try {
-                        if (input.read() == -1) {
-                            disconnected.countDown()
-                            return
-                        }
-                    } catch (_: SocketTimeoutException) {
-                        // Keep waiting for disconnect.
-                    } catch (_: IOException) {
-                        disconnected.countDown()
-                        return
-                    }
+                if (awaitDisconnect(socket, input, TimeUnit.SECONDS.toNanos(SSE_DISCONNECT_WAIT_SECONDS))) {
+                    disconnected.countDown()
                 }
             }
         } catch (_: IOException) {
@@ -218,6 +186,31 @@ private fun readRequestHead(input: InputStream) {
                 else -> 0
             }
     }
+}
+
+/**
+ * Polls [input] on [socket] for up to [waitNanos], watching for the client to disconnect. Returns
+ * whether it disconnected (end of stream or a failed read) before the wait ran out.
+ */
+private fun awaitDisconnect(
+    socket: Socket,
+    input: InputStream,
+    waitNanos: Long,
+): Boolean {
+    socket.soTimeout = READ_POLL_MS
+    val deadline = System.nanoTime() + waitNanos
+    while (System.nanoTime() < deadline) {
+        try {
+            if (input.read() == -1) {
+                return true
+            }
+        } catch (_: SocketTimeoutException) {
+            // Client still connected; keep waiting.
+        } catch (_: IOException) {
+            return true
+        }
+    }
+    return false
 }
 
 private fun closeProbe(

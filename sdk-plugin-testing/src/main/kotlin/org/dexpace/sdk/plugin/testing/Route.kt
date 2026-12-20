@@ -48,9 +48,9 @@ internal object BuiltInRoutes {
     const val VIRTUAL_THREAD: String = "virtual-thread"
 
     private const val POOL_THREADS: Int = 16
-    private val directExecutor: Executor = Executor { task -> task.run() }
-    private val blockingThreadSeq: AtomicInteger = AtomicInteger(0)
-    private val poolThreadSeq: AtomicInteger = AtomicInteger(0)
+    private val directExecutor = Executor { task -> task.run() }
+    private val blockingThreadSeq = AtomicInteger(0)
+    private val poolThreadSeq = AtomicInteger(0)
 
     fun isVirtualThreadSupported(): Boolean =
         try {
@@ -68,15 +68,9 @@ internal object BuiltInRoutes {
             null
         }
 
-    fun blockingRoute(): Route =
-        Route { pipeline, request, options ->
-            startBlockingRouteCall(pipeline, request, options)
-        }
+    fun blockingRoute(): Route = Route(::startBlockingRouteCall)
 
-    fun directRoute(): Route =
-        Route { pipeline, request, options ->
-            pipeline.sendAsync(request, options, directExecutor)
-        }
+    fun directRoute(): Route = executorRoute(directExecutor)
 
     fun newPoolExecutor(): ExecutorService =
         Executors.newFixedThreadPool(

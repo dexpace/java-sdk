@@ -58,18 +58,13 @@ public class PluginHarness
          * Returns an [HttpPipeline.Builder] wired to [transport], [clock], and [scheduler], with the
          * default `Redirect` and `Retry` plugins cleared and [plugins] installed in order.
          */
-        public fun pipeline(vararg plugins: HttpPlugin): HttpPipeline.Builder {
-            val builder =
-                HttpPipeline.builder(trackingTransport)
-                    .remove(Redirect.ID)
-                    .remove(Retry.ID)
-                    .clock(clock)
-                    .scheduler(scheduler)
-            for (plugin in plugins) {
-                builder.install(plugin)
-            }
-            return builder
-        }
+        public fun pipeline(vararg plugins: HttpPlugin): HttpPipeline.Builder =
+            HttpPipeline.builder(trackingTransport)
+                .remove(Redirect.ID)
+                .remove(Retry.ID)
+                .clock(clock)
+                .scheduler(scheduler)
+                .apply { plugins.forEach { install(it) } }
 
         /**
          * Asserts that every response body produced through [pipeline] in this harness has been
@@ -108,7 +103,7 @@ internal interface TrackedCloseCount {
 internal class CountingResponseBodyWrapper(
     private val delegate: ResponseBody,
 ) : ResponseBody(), TrackedCloseCount {
-    private val closes: AtomicInteger = AtomicInteger(0)
+    private val closes = AtomicInteger(0)
 
     override val label: String
         get() = delegate.javaClass.simpleName.ifEmpty { "ResponseBody" }
@@ -170,26 +165,11 @@ private class TrackingHttpTransport(
         val updatedBody =
             when (existingBody) {
                 null -> null
-                is CloseCountingResponseBody -> {
-                    trackedBodies.add(DirectTrackedBody(existingBody))
-                    existingBody
-                }
-                is CountingResponseBodyWrapper -> {
-                    trackedBodies.add(existingBody)
-                    existingBody
-                }
-                else -> {
-                    val wrapped = CountingResponseBodyWrapper(existingBody)
-                    trackedBodies.add(wrapped)
-                    wrapped
-                }
+                is CloseCountingResponseBody -> existingBody.also { trackedBodies.add(DirectTrackedBody(it)) }
+                is CountingResponseBodyWrapper -> existingBody.also { trackedBodies.add(it) }
+                else -> CountingResponseBodyWrapper(existingBody).also { trackedBodies.add(it) }
             }
-        val echoMarker =
-            if (marker != null && response.headers.get(PluginHarness.CONTRACT_ECHO_ID_HEADER) == null) {
-                marker
-            } else {
-                null
-            }
+        val echoMarker = marker?.takeIf { response.headers.get(PluginHarness.CONTRACT_ECHO_ID_HEADER) == null }
         val needsBodyReplace = updatedBody !== existingBody
         if (echoMarker == null && !needsBodyReplace) {
             return response

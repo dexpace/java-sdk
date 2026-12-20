@@ -32,10 +32,9 @@ import kotlin.concurrent.withLock
  */
 public class PinnedThreadListener : LauncherSessionListener {
     override fun launcherSessionOpened(session: LauncherSession) {
-        if (!PinnedThreadCapture.isTracingEnabled()) {
-            return
+        if (PinnedThreadCapture.isTracingEnabled()) {
+            PinnedThreadCapture.install()
         }
-        PinnedThreadCapture.install()
     }
 
     override fun launcherSessionClosed(session: LauncherSession) {
@@ -63,12 +62,12 @@ internal object PinnedThreadCapture {
     const val TRACE_PROPERTY: String = "jdk.tracePinnedThreads"
     const val KNOWN_BAD_PINNING_CLASS: String = "org.dexpace.sdk.plugin.testing.KnownBadPinningPlugin"
 
-    private val lock: ReentrantLock = ReentrantLock()
-    private var installDepth: Int = 0
+    private val lock = ReentrantLock()
+    private var installDepth = 0
     private var originalOut: PrintStream? = null
     private var installedOut: PrintStream? = null
     private var teeStream: TeeOutputStream? = null
-    private val buffer: PinnedThreadTraceBuffer = PinnedThreadTraceBuffer(KNOWN_BAD_PINNING_CLASS)
+    private val buffer = PinnedThreadTraceBuffer(KNOWN_BAD_PINNING_CLASS)
 
     fun isTracingEnabled(): Boolean = !System.getProperty(TRACE_PROPERTY).isNullOrBlank()
 
@@ -78,7 +77,7 @@ internal object PinnedThreadCapture {
         lock.withLock {
             if (installDepth == 0) {
                 val orig = System.out
-                val tee = TeeOutputStream(orig) { line -> recordLine(line) }
+                val tee = TeeOutputStream(orig, ::recordLine)
                 // Construct exact PrintStream.class (not a subclass) so JDK 21 uses internalLock.
                 val wrapped = PrintStream(tee, true, StandardCharsets.UTF_8.name())
                 originalOut = orig
@@ -154,8 +153,8 @@ internal object PinnedThreadCapture {
 internal class PinnedThreadTraceBuffer(
     private val knownBadClass: String,
 ) {
-    private val activeTrace: StringBuilder = StringBuilder()
-    private var capturingTrace: Boolean = false
+    private val activeTrace = StringBuilder()
+    private var capturingTrace = false
     private val allTraces: MutableList<String> = ArrayList()
     private val unexpectedTraces: MutableList<String> = ArrayList()
 
@@ -228,8 +227,8 @@ private class TeeOutputStream(
     private val downstream: OutputStream,
     private val onLine: (String) -> Unit,
 ) : OutputStream() {
-    private val bufferLock: ReentrantLock = ReentrantLock()
-    private val lineBuffer: ByteArrayOutputStream = ByteArrayOutputStream()
+    private val bufferLock = ReentrantLock()
+    private val lineBuffer = ByteArrayOutputStream()
 
     override fun write(b: Int) {
         downstream.write(b)

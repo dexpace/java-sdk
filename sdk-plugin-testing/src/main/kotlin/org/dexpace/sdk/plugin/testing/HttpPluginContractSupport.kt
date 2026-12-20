@@ -47,6 +47,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
+import java.net.URLDecoder
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -257,18 +258,17 @@ internal class ThreadLocalContextPropagator(
         val captured = local.get()
         return Restorer {
             val previous = local.get()
-            if (captured != null) {
-                local.set(captured)
-            } else {
-                local.remove()
-            }
-            ContextScope {
-                if (previous != null) {
-                    local.set(previous)
-                } else {
-                    local.remove()
-                }
-            }
+            local.setOrRemove(captured)
+            ContextScope { local.setOrRemove(previous) }
+        }
+    }
+
+    /** Sets [value], or removes the thread's value when [value] is `null`. */
+    private fun ThreadLocal<String?>.setOrRemove(value: String?) {
+        if (value != null) {
+            set(value)
+        } else {
+            remove()
         }
     }
 }
@@ -706,8 +706,7 @@ internal object ContractScenarios {
                     .intercept(Position.CALL, Order.before(plugin.id), bodyObserver)
             val pipeline = ContractHelpers.buildOrAssume(builder)
             val future = route.start(pipeline, baseRequest, options)
-            val response = ContractHelpers.awaitResponse(future, harness)
-            response.close()
+            ContractHelpers.awaitResponse(future, harness).close()
             assertTrue(firstPassCalls.get() >= 1, "First proceed() must invoke transport")
             assertTrue(
                 harness.transport.callCount >= firstPassCalls.get() + 1,
@@ -759,8 +758,7 @@ internal object ContractScenarios {
                 } finally {
                     contextLocal.remove()
                 }
-            val response = ContractHelpers.awaitResponse(future, harness)
-            response.close()
+            ContractHelpers.awaitResponse(future, harness).close()
             for (phase in listOf("CALL.onRequest", "CALL.onResponse", "ATTEMPT.onRequest", "ATTEMPT.onResponse")) {
                 assertEquals(
                     expectedToken,
@@ -783,8 +781,7 @@ internal object ContractScenarios {
             val pipeline = ContractHelpers.buildOrAssume(harness.pipeline(plugin))
             val future = route.start(pipeline, baseRequest, options)
             try {
-                val response = ContractHelpers.awaitResponse(future, harness)
-                response.close()
+                ContractHelpers.awaitResponse(future, harness).close()
             } catch (_: ExecutionException) {
                 // Plugin such as ThrowOnHttpError may reject an error response; bodies must still close.
             }
@@ -811,8 +808,7 @@ internal object ContractScenarios {
             val pipeline = ContractHelpers.buildOrAssume(builder)
             val future = route.start(pipeline, baseRequest, options)
             try {
-                val response = ContractHelpers.awaitResponse(future, harness)
-                response.close()
+                ContractHelpers.awaitResponse(future, harness).close()
             } catch (_: ExecutionException) {
                 // Expected IOException from injected hook.
             }
@@ -867,8 +863,7 @@ internal object ContractScenarios {
                     }
             val pipeline = ContractHelpers.buildOrAssume(builder)
             val request = ContractHelpers.addContractSecrets(baseRequest)
-            val response = ContractHelpers.awaitResponse(route.start(pipeline, request, options), harness)
-            response.close()
+            ContractHelpers.awaitResponse(route.start(pipeline, request, options), harness).close()
             val untrusted =
                 harness.transport.requests.filter { it.url.host == ContractDefaults.UNTRUSTED_HOST }
             assertTrue(untrusted.isNotEmpty(), "Expected at least one recorded request to untrusted origin")
@@ -895,14 +890,13 @@ internal object ContractScenarios {
                     ContractDefaults.redirectResponse(req, "https://${ContractDefaults.UNTRUSTED_HOST}/redirected")
                 }
             }
-            val builder = harness.pipeline(Redirect.builder().build(), plugin)
-            builder
-                .secretHeader(ContractDefaults.CONTRACT_SECRET_HEADER)
-                .secretQueryParameter(ContractDefaults.CONTRACT_SECRET_QUERY)
+            val builder =
+                harness.pipeline(Redirect.builder().build(), plugin)
+                    .secretHeader(ContractDefaults.CONTRACT_SECRET_HEADER)
+                    .secretQueryParameter(ContractDefaults.CONTRACT_SECRET_QUERY)
             val pipeline = ContractHelpers.buildOrAssume(builder)
             val request = ContractHelpers.addContractSecrets(baseRequest)
-            val response = ContractHelpers.awaitResponse(route.start(pipeline, request, options), harness)
-            response.close()
+            ContractHelpers.awaitResponse(route.start(pipeline, request, options), harness).close()
             val untrusted =
                 harness.transport.requests.filter { it.url.host == ContractDefaults.UNTRUSTED_HOST }
             for (recorded in untrusted) {
@@ -953,26 +947,22 @@ internal object ContractScenarios {
     }
 }
 
-private fun extractQueryParamNames(query: String): List<String> {
-    if (query.isEmpty()) {
-        return emptyList()
-    }
-    val names = ArrayList<String>()
-    for (segment in query.split('&')) {
-        if (segment.isEmpty()) {
-            continue
-        }
-        val rawName = segment.substringBefore('=')
-        names.add(rawName)
-        val decoded =
-            try {
-                java.net.URLDecoder.decode(rawName, "UTF-8")
-            } catch (_: IllegalArgumentException) {
-                rawName
+private fun extractQueryParamNames(query: String): List<String> =
+    buildList {
+        for (segment in query.split('&')) {
+            if (segment.isEmpty()) {
+                continue
             }
-        if (decoded != rawName) {
-            names.add(decoded)
+            val rawName = segment.substringBefore('=')
+            add(rawName)
+            val decoded =
+                try {
+                    URLDecoder.decode(rawName, "UTF-8")
+                } catch (_: IllegalArgumentException) {
+                    rawName
+                }
+            if (decoded != rawName) {
+                add(decoded)
+            }
         }
     }
-    return names
-}

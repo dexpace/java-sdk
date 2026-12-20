@@ -30,6 +30,7 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.http.sse.ServerSentEvent
 import org.dexpace.sdk.core.http.sse.sseStream
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
@@ -61,11 +62,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
 import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
 
 /**
@@ -239,9 +242,7 @@ public abstract class HttpTransportContract {
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun expiredDeadlineBeforeSendFailsWithoutHittingServer() {
-        server.enqueue(MockResponse.Builder().code(200).body("must-not-send").build())
-        server.enqueue(MockResponse.Builder().code(200).body("must-not-send").build())
-        server.enqueue(MockResponse.Builder().code(200).body("must-not-send").build())
+        repeat(3) { server.enqueue(MockResponse.Builder().code(200).body("must-not-send").build()) }
         managedTransport().use { transport ->
             val clock = StepAfterCallCreationClock(advanceBy = Duration.ofSeconds(5))
             val advancingView =
@@ -305,14 +306,7 @@ public abstract class HttpTransportContract {
         clock.reset()
         val expiredPipeline = HttpPipeline.builder(advancingView).clock(clock).executor(asyncPool).build()
         val expiredFuture = expiredPipeline.sendAsync(getRequest("/expired-async"), opts)
-        val expiredFailure =
-            catchFailure {
-                try {
-                    expiredFuture.get(5, TimeUnit.SECONDS).close()
-                } catch (e: ExecutionException) {
-                    throw e.cause ?: e
-                }
-            }
+        val expiredFailure = catchFutureFailure(expiredFuture)
         assertInstanceOf(DeadlineExceededException::class.java, expiredFailure)
     }
 
@@ -732,14 +726,7 @@ public abstract class HttpTransportContract {
                     requireNotNull(transport.executeAsync(badReq, Call.NONE)) {
                         "executeAsync must return a failed stage, not null"
                     }
-                val asyncFailure =
-                    catchFailure {
-                        try {
-                            stage.toCompletableFuture().get(5, TimeUnit.SECONDS).close()
-                        } catch (e: ExecutionException) {
-                            throw e.cause ?: e
-                        }
-                    }
+                val asyncFailure = catchFutureFailure(stage.toCompletableFuture())
                 assertInstanceOf(
                     IllegalArgumentException::class.java,
                     asyncFailure,
@@ -815,14 +802,7 @@ public abstract class HttpTransportContract {
             val future = pipeline.sendAsync(getRequest("/deadline-abort-classify"), opts)
             assertTrue(enteredExecuteAsync.await(5, TimeUnit.SECONDS), "stub.executeAsync must run")
             nowNanos.set(Duration.ofSeconds(1).toNanos())
-            val futureFailure =
-                catchFailure {
-                    try {
-                        future.get(5, TimeUnit.SECONDS).close()
-                    } catch (e: ExecutionException) {
-                        throw e.cause ?: e
-                    }
-                }
+            val futureFailure = catchFutureFailure(future)
             assertTrue(
                 abortedByDeadline.await(2, TimeUnit.SECONDS),
                 "deadline timer must abort call (future failed with: $futureFailure)",
@@ -1262,7 +1242,7 @@ public abstract class HttpTransportContract {
             assertTrue(readStarted.await(5, TimeUnit.SECONDS), "run $run: reader must start")
             val parkNanos = (run % 10) * 100_000L
             if (parkNanos > 0L) {
-                java.util.concurrent.locks.LockSupport.parkNanos(parkNanos)
+                LockSupport.parkNanos(parkNanos)
             }
             stream.close()
             reader.join(5_000L)
@@ -1284,7 +1264,7 @@ public abstract class HttpTransportContract {
     }
 
     private fun readSseRaceEvents(
-        iter: Iterator<org.dexpace.sdk.core.http.sse.ServerSentEvent>,
+        iter: Iterator<ServerSentEvent>,
         padding: String,
         readStarted: CountDownLatch,
         readerFailure: AtomicReference<Throwable?>,
@@ -1612,6 +1592,19 @@ public abstract class HttpTransportContract {
         error("unreachable")
     }
 
+    /**
+     * Waits up to 5 s for [future] and returns what the wait throws, an [ExecutionException]
+     * unwrapped to its cause, failing the test if [future] completes normally.
+     */
+    private fun catchFutureFailure(future: Future<Response>): Throwable =
+        catchFailure {
+            try {
+                future.get(5, TimeUnit.SECONDS).close()
+            } catch (e: ExecutionException) {
+                throw e.cause ?: e
+            }
+        }
+
     private fun verifyCancelByOnAbort(
         transport: HttpTransport,
         expectNativeAbort: Boolean,
@@ -1779,14 +1772,12 @@ public abstract class HttpTransportContract {
             override fun executeAsync(
                 request: Request,
                 call: Call,
-            ): CompletionStage<Response>? {
-                val stage = delegate.executeAsync(request, call) ?: return null
-                return stage.whenComplete { _, err ->
+            ): CompletionStage<Response>? =
+                delegate.executeAsync(request, call)?.whenComplete { _, err ->
                     if (err != null) {
                         observed.compareAndSet(null, Futures.unwrap(err))
                     }
                 }
-            }
 
             override fun canSend(url: URL): Boolean = delegate.canSend(url)
         }
