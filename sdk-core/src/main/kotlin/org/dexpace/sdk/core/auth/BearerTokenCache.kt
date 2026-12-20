@@ -646,8 +646,8 @@ internal class BearerTokenCache(
                     finishWithError(vm, runnerCall)
                     throw vm
                 } catch (t: Throwable) {
-                    releaseRunnerThread()
-                    finishWithError(t, runnerCall)
+                    val cacheInterrupted = releaseRunnerThread()
+                    finishWithError(asCallerInterrupt(t, cacheInterrupted), runnerCall)
                     return
                 }
             if (asyncStage != null) {
@@ -671,6 +671,7 @@ internal class BearerTokenCache(
         ) {
             var token: BearerToken? = null
             var failure: Throwable? = null
+            var cacheInterrupted = false
             try {
                 token =
                     if (runnerCall != null && runnerCall !== Call.NONE) {
@@ -683,9 +684,10 @@ internal class BearerTokenCache(
             } catch (t: Throwable) {
                 failure = t
             } finally {
-                releaseRunnerThread()
+                cacheInterrupted = releaseRunnerThread()
             }
             if (failure != null) {
+                failure = asCallerInterrupt(failure, cacheInterrupted)
                 finishWithError(failure, runnerCall)
                 if (failure is VirtualMachineError) {
                     throw failure
@@ -695,7 +697,8 @@ internal class BearerTokenCache(
             }
         }
 
-        private fun releaseRunnerThread() {
+        /** Returns `true` when it cleared an interrupt this fetch delivered to stop its runner. */
+        private fun releaseRunnerThread(): Boolean {
             var clearInterrupt = false
             lock.withLockYielding {
                 runnerThread = null
@@ -704,6 +707,27 @@ internal class BearerTokenCache(
             if (clearInterrupt) {
                 Thread.interrupted()
             }
+            return clearInterrupt
+        }
+
+        /**
+         * A credential that sleeps or waits throws [InterruptedException] with the flag already
+         * cleared. Unless this fetch delivered that interrupt itself, it was the caller's: restore
+         * the flag and surface it as the interrupted-I/O error XCUT-1 asks for, which
+         * [isCallerBoundFailure] then reads as the caller's, so the call ends instead of fetching
+         * again with the interrupt lost.
+         */
+        private fun asCallerInterrupt(
+            failure: Throwable,
+            cacheInterrupted: Boolean,
+        ): Throwable {
+            if (failure !is InterruptedException) {
+                return failure
+            }
+            if (!cacheInterrupted) {
+                Thread.currentThread().interrupt()
+            }
+            return InterruptedIOException("Token fetch interrupted").apply { initCause(failure) }
         }
 
         private fun validateAndFinish(
