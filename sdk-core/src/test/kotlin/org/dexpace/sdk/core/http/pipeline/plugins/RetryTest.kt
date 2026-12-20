@@ -284,6 +284,40 @@ class RetryTest {
     }
 
     @Test
+    fun `newBuilder round trip keeps every field the original set`() {
+        // Every setter takes a non-default value, so a field the copy drops falls back to its
+        // default and differs (PIPE-49).
+        val predicate = RetryPredicate { false }
+        val delayFunction = RetryDelay { Duration.ofMillis(7) }
+        val original =
+            Retry.builder()
+                .maxRetries(4)
+                .baseDelay(Duration.ofMillis(50))
+                .maxDelay(Duration.ofSeconds(2))
+                .maxWait(Duration.ofSeconds(10))
+                .fixedDelay(Duration.ofMillis(100))
+                .retryAfterHeaders(listOf(HttpHeaderName.RETRY_AFTER_MS))
+                .shouldRetry(predicate)
+                .delay(delayFunction)
+                .idempotencyHeader(HttpHeaderName.fromString("X-Idempotency-Key"))
+                .attemptHeader(HttpHeaderName.fromString("X-Attempt"))
+                .build()
+
+        val derived = original.newBuilder().build()
+
+        assertEquals(4, derived.maxRetries)
+        assertEquals(Duration.ofMillis(50), derived.baseDelay)
+        assertEquals(Duration.ofSeconds(2), derived.maxDelay)
+        assertEquals(Duration.ofSeconds(10), derived.maxWait)
+        assertEquals(Duration.ofMillis(100), derived.fixedDelay)
+        assertEquals(listOf(HttpHeaderName.RETRY_AFTER_MS), derived.retryAfterHeaders)
+        assertSame(predicate, derived.shouldRetry)
+        assertSame(delayFunction, derived.delay)
+        assertEquals(HttpHeaderName.fromString("X-Idempotency-Key"), derived.idempotencyHeader)
+        assertEquals(HttpHeaderName.fromString("X-Attempt"), derived.attemptHeader)
+    }
+
+    @Test
     fun `builder rejects negative maxRetries and negative durations and accepts zero for each`() {
         assertFailsWith<IllegalArgumentException> { Retry.builder().maxRetries(-1).build() }
         assertFailsWith<IllegalArgumentException> { Retry.builder().baseDelay(Duration.ofMillis(-1)).build() }

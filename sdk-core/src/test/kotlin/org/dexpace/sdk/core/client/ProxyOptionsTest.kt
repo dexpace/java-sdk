@@ -1158,6 +1158,33 @@ class ProxyOptionsTest {
     }
 
     @Test
+    fun `newBuilder round trip keeps every field the original set`() {
+        // Every setter takes a non-default value, so a field the copy drops falls back to its
+        // default and differs (HTTP-3).
+        val handler = StubChallengeHandler()
+        val original =
+            ProxyOptions.builder()
+                .type(ProxyOptions.Type.SOCKS5)
+                .address(InetSocketAddress("proxy", 1080))
+                .nonProxyHosts(listOf("*.internal.example.com"))
+                .username("alice")
+                .password("secret")
+                .challengeHandler(handler)
+                .bypassAllHosts(true)
+                .build()
+
+        val derived = original.newBuilder().build()
+
+        assertEquals(ProxyOptions.Type.SOCKS5, derived.type)
+        assertEquals(InetSocketAddress("proxy", 1080), derived.address)
+        assertEquals(listOf("*.internal.example.com"), derived.nonProxyHosts)
+        assertEquals("alice", derived.username)
+        assertEquals("secret", derived.password)
+        assertSame(handler, derived.challengeHandler)
+        assertTrue(derived.bypassAllHosts)
+    }
+
+    @Test
     fun `nonProxyHosts is defensively copied and unmodifiable`() {
         val input = mutableListOf("*.internal.example.com")
         val po =

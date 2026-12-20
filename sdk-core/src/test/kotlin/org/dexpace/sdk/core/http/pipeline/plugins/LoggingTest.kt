@@ -858,6 +858,37 @@ class LoggingTest {
     }
 
     @Test
+    fun `newBuilder round trip keeps every field the original set`() {
+        // Every setter takes a non-default value, so a field the copy drops falls back to its
+        // default and differs (PIPE-49): a dropped tracer silently ends call spans, and a dropped
+        // logger silently moves the logs to the default backend.
+        val tracer = RecordingTracer()
+        val logger = ClientLogger.forTesting(FakeSlf4jLogger())
+        val original =
+            Logging.builder()
+                .level(HttpLogLevel.HEADERS)
+                .allowedHeaderNames(setOf(HttpHeaderName.CONTENT_TYPE))
+                .allowedQueryParamNames(setOf("page"))
+                .redactedHeaderNamesLogged(false)
+                .tracer(tracer)
+                .bodyPreviewMaxBytes(1024)
+                .readAheadPreview(true)
+                .logger(logger)
+                .build()
+
+        val derived = original.newBuilder().build()
+
+        assertEquals(HttpLogLevel.HEADERS, derived.level)
+        assertEquals(setOf(HttpHeaderName.CONTENT_TYPE), derived.allowedHeaderNames)
+        assertEquals(setOf("page"), derived.allowedQueryParamNames)
+        assertFalse(derived.redactedHeaderNamesLogged)
+        assertSame(tracer, derived.tracer)
+        assertEquals(1024, derived.bodyPreviewMaxBytes)
+        assertTrue(derived.readAheadPreview)
+        assertSame(logger, derived.effectiveLogger())
+    }
+
+    @Test
     fun `HttpLogLevel fromConfiguration resolves layered values case-insensitively with fallback`() {
         fun config(
             env: Map<String, String> = emptyMap(),
