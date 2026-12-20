@@ -282,7 +282,9 @@ internal class AuthStage(
         var current = initial
         for (item in selected) {
             val stage = item.authenticator.authenticateAsync(current, call, item.scopes)
-            current =
+            // Bound to a local, not assigned to `current` directly: across the suspension in
+            // `awaitStage` that form costs this function's continuation one more field per call.
+            val next =
                 if (stage != null) {
                     val resolved = Suspensions.awaitStage(call, stage, isTransportStage = false)
                     checkNotNull(resolved) {
@@ -300,6 +302,7 @@ internal class AuthStage(
                         "Authenticator '${item.authenticator.scheme}' returned null from authenticate"
                     }
                 }
+            current = next
         }
         return current
     }
