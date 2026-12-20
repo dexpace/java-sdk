@@ -5,6 +5,25 @@ public abstract interface class org/dexpace/sdk/core/Builder {
 public abstract interface annotation class org/dexpace/sdk/core/InternalDexpaceApi : java/lang/annotation/Annotation {
 }
 
+public final class org/dexpace/sdk/core/auth/ApiKeyAuthenticator : org/dexpace/sdk/core/auth/Authenticator {
+	public static final field Companion Lorg/dexpace/sdk/core/auth/ApiKeyAuthenticator$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Lorg/dexpace/sdk/core/auth/ApiKeyAuthenticator$Placement;Lorg/dexpace/sdk/core/http/common/HttpHeaderName;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun authenticate (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+	public static final fun cookie (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ApiKeyAuthenticator;
+	public fun getScheme ()Ljava/lang/String;
+	public fun getSecretHeaders ()Ljava/util/Set;
+	public fun getSecretQueryParameters ()Ljava/util/Set;
+	public static final fun header (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/HttpHeaderName;Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ApiKeyAuthenticator;
+	public static final fun query (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ApiKeyAuthenticator;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/auth/ApiKeyAuthenticator$Companion {
+	public final fun cookie (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ApiKeyAuthenticator;
+	public final fun header (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/HttpHeaderName;Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ApiKeyAuthenticator;
+	public final fun query (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/ApiKeyAuthenticator;
+}
+
 public final class org/dexpace/sdk/core/auth/AuthChallengeParser {
 	public static final field INSTANCE Lorg/dexpace/sdk/core/auth/AuthChallengeParser;
 	public static final fun parse (Ljava/lang/String;)Ljava/util/List;
@@ -135,6 +154,15 @@ public final class org/dexpace/sdk/core/auth/AuthenticateChallenge {
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class org/dexpace/sdk/core/auth/Authenticator {
+	public abstract fun authenticate (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+	public fun authenticateAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Ljava/util/concurrent/CompletionStage;
+	public abstract fun getScheme ()Ljava/lang/String;
+	public fun getSecretHeaders ()Ljava/util/Set;
+	public fun getSecretQueryParameters ()Ljava/util/Set;
+	public fun onChallenge (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+}
+
 public final class org/dexpace/sdk/core/auth/AuthorizationHeader {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -216,6 +244,24 @@ public final class org/dexpace/sdk/core/auth/DigestChallengeHandler : org/dexpac
 public final class org/dexpace/sdk/core/auth/DigestChallengeHandler$Companion {
 }
 
+public final class org/dexpace/sdk/core/auth/HttpBasicAuthenticator : org/dexpace/sdk/core/auth/Authenticator {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun authenticate (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+	public fun getScheme ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/auth/HttpBearerAuthenticator : org/dexpace/sdk/core/auth/Authenticator {
+	public fun <init> (Ljava/lang/String;Lorg/dexpace/sdk/core/auth/TokenCredential;)V
+	public fun <init> (Ljava/lang/String;Lorg/dexpace/sdk/core/auth/TokenCredential;Ljava/time/Duration;)V
+	public synthetic fun <init> (Ljava/lang/String;Lorg/dexpace/sdk/core/auth/TokenCredential;Ljava/time/Duration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun authenticate (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+	public fun authenticateAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Ljava/util/concurrent/CompletionStage;
+	public fun getScheme ()Ljava/lang/String;
+	public fun onChallenge (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Lorg/dexpace/sdk/core/client/Call;Ljava/util/List;)Lorg/dexpace/sdk/core/http/request/Request;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class org/dexpace/sdk/core/auth/KeyCredential : org/dexpace/sdk/core/auth/Credential {
 	public fun <init> (Ljava/lang/String;)V
 	public fun <init> (Ljava/lang/String;Lorg/dexpace/sdk/core/http/common/HttpHeaderName;)V
@@ -257,6 +303,25 @@ public final class org/dexpace/sdk/core/auth/SecurityRequirement$Builder : org/d
 public final class org/dexpace/sdk/core/auth/SecurityRequirement$Companion {
 	public final fun builder ()Lorg/dexpace/sdk/core/auth/SecurityRequirement$Builder;
 	public final fun of (Ljava/lang/String;[Ljava/lang/String;)Lorg/dexpace/sdk/core/auth/SecurityRequirement;
+}
+
+public abstract interface class org/dexpace/sdk/core/auth/TokenCredential {
+	public abstract fun getToken (Lorg/dexpace/sdk/core/auth/TokenRequest;Lorg/dexpace/sdk/core/client/Sender;)Lorg/dexpace/sdk/core/auth/BearerToken;
+	public fun getTokenAsync (Lorg/dexpace/sdk/core/auth/TokenRequest;Lorg/dexpace/sdk/core/client/Sender;)Ljava/util/concurrent/CompletionStage;
+}
+
+public final class org/dexpace/sdk/core/auth/TokenRequest {
+	public static final field Companion Lorg/dexpace/sdk/core/auth/TokenRequest$Companion;
+	public synthetic fun <init> (Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getScopes ()Ljava/util/List;
+	public fun hashCode ()I
+	public static final fun of (Ljava/util/List;)Lorg/dexpace/sdk/core/auth/TokenRequest;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/auth/TokenRequest$Companion {
+	public final fun of (Ljava/util/List;)Lorg/dexpace/sdk/core/auth/TokenRequest;
 }
 
 public abstract interface class org/dexpace/sdk/core/client/AsyncHttpClient : java/lang/AutoCloseable {
@@ -1593,6 +1658,28 @@ public final class org/dexpace/sdk/core/http/pipeline/legacy/steps/ThrowOnHttpEr
 	public fun <init> ()V
 	public fun getStage ()Lorg/dexpace/sdk/core/http/pipeline/legacy/Stage;
 	public fun process (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/pipeline/legacy/PipelineNext;)Lorg/dexpace/sdk/core/http/response/Response;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Auth : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/Auth$Companion;
+	public static final field ID Ljava/lang/String;
+	public synthetic fun <init> (Ljava/util/List;Ljava/util/Map;Lorg/dexpace/sdk/core/auth/SecurityRequirement;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Auth$Builder;
+	public fun getId ()Ljava/lang/String;
+	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
+	public final fun newBuilder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Auth$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Auth$Builder : org/dexpace/sdk/core/Builder {
+	public final fun authenticator (Lorg/dexpace/sdk/core/auth/Authenticator;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Auth$Builder;
+	public synthetic fun build ()Ljava/lang/Object;
+	public fun build ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Auth;
+	public final fun defaultSecurity (Lorg/dexpace/sdk/core/auth/SecurityRequirement;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Auth$Builder;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Auth$Companion {
+	public final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Auth$Builder;
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/plugins/Redirect : org/dexpace/sdk/core/http/pipeline/HttpPlugin {

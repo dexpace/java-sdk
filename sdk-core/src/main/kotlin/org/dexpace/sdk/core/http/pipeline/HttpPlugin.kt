@@ -7,6 +7,8 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
+import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 
 /**
@@ -89,6 +91,7 @@ internal const val RESERVED_PLUGIN_ID_PREFIX: String = "dexpace."
  */
 internal val builtInPluginClasses: Set<Class<*>> =
     setOf(
-        org.dexpace.sdk.core.http.pipeline.plugins.Redirect::class.java,
+        Auth::class.java,
+        Redirect::class.java,
         Retry::class.java,
     )

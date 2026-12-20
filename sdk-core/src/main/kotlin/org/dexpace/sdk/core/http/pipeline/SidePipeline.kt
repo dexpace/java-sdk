@@ -119,7 +119,7 @@ internal object SidePipeline {
         )
     }
 
-    private fun collectAncestorExtraOrigins(originCall: Call): Array<Origin>? {
+    internal fun collectAncestorExtraOrigins(originCall: Call): Array<Origin>? {
         var cur: Call? = originCall.parent ?: return null
         var collected: LinkedHashSet<Origin>? = null
         while (cur != null) {
