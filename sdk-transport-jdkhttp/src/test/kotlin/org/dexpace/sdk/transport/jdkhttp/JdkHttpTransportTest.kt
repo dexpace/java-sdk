@@ -14,20 +14,25 @@ import mockwebserver3.RecordedRequest
 import mockwebserver3.junit5.StartStop
 import okio.Buffer
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
+import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.withProvider
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.transport.jdkhttp.internal.BodyPublishers
@@ -52,6 +57,7 @@ import java.util.Optional
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
@@ -59,6 +65,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Flow
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
@@ -2796,5 +2803,110 @@ class JdkHttpTransportTest {
             responseBodyHandler: HttpResponse.BodyHandler<T>,
             pushPromiseHandler: HttpResponse.PushPromiseHandler<T>?,
         ): CompletableFuture<HttpResponse<T>> = throw failure
+    }
+
+    @Test
+    fun `a deadline that passes on the way into the transport starts no JDK send`() {
+        // TRANSPORT-32: the server alone cannot tell, since a send started with the 1 ms floor
+        // a passed deadline gets also fails before the request reaches it.
+        val counting = SendCountingClient(HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build())
+        JdkHttpTransport.create(counting).use { transport ->
+            val clock = FixedClock()
+            val options = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
+            val request = Request.builder().get().url(server.url("/expired").toUrl()).build()
+
+            val sync = HttpPipeline.builder(DeadlinePassingView(transport, clock, async = false)).clock(clock).build()
+            assertFailsWith<DeadlineExceededException> { sync.send(request, options) }
+
+            val async =
+                HttpPipeline.builder(DeadlinePassingView(transport, clock, async = true))
+                    .clock(clock)
+                    .executor { it.run() }
+                    .build()
+            val failure =
+                assertFailsWith<ExecutionException> {
+                    async.sendAsync(request, options).get(5, TimeUnit.SECONDS)
+                }
+            assertTrue(failure.cause is DeadlineExceededException, "async must fail on the deadline: ${failure.cause}")
+
+            assertEquals(0, counting.sends.get(), "no send may start once the deadline has passed")
+            assertEquals(0, server.requestCount)
+        }
+    }
+
+    /** Moves [clock] past the call's one-second deadline once the engine's own check has run. */
+    private class DeadlinePassingView(
+        private val delegate: HttpTransport,
+        private val clock: FixedClock,
+        private val async: Boolean,
+    ) : HttpTransport {
+        override fun execute(
+            request: Request,
+            call: Call,
+        ): Response {
+            clock.advance(Duration.ofSeconds(5))
+            return delegate.execute(request, call)
+        }
+
+        override fun executeAsync(
+            request: Request,
+            call: Call,
+        ): CompletionStage<Response>? {
+            if (!async) {
+                return null
+            }
+            clock.advance(Duration.ofSeconds(5))
+            return delegate.executeAsync(request, call)
+        }
+    }
+
+    /** Forwards to [delegate], counting every `send` and `sendAsync`. */
+    private class SendCountingClient(
+        private val delegate: HttpClient,
+    ) : HttpClient() {
+        val sends: AtomicInteger = AtomicInteger(0)
+
+        override fun cookieHandler(): Optional<CookieHandler> = delegate.cookieHandler()
+
+        override fun connectTimeout(): Optional<Duration> = delegate.connectTimeout()
+
+        override fun followRedirects(): HttpClient.Redirect = delegate.followRedirects()
+
+        override fun proxy(): Optional<ProxySelector> = delegate.proxy()
+
+        override fun sslContext(): SSLContext = delegate.sslContext()
+
+        override fun sslParameters(): SSLParameters = delegate.sslParameters()
+
+        override fun authenticator(): Optional<Authenticator> = delegate.authenticator()
+
+        override fun version(): HttpClient.Version = delegate.version()
+
+        override fun executor(): Optional<Executor> = delegate.executor()
+
+        override fun <T> send(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+        ): HttpResponse<T> {
+            sends.incrementAndGet()
+            return delegate.send(request, responseBodyHandler)
+        }
+
+        override fun <T> sendAsync(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+        ): CompletableFuture<HttpResponse<T>> {
+            sends.incrementAndGet()
+            return delegate.sendAsync(request, responseBodyHandler)
+        }
+
+        override fun <T> sendAsync(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+            pushPromiseHandler: HttpResponse.PushPromiseHandler<T>?,
+        ): CompletableFuture<HttpResponse<T>> {
+            sends.incrementAndGet()
+            return delegate.sendAsync(request, responseBodyHandler, pushPromiseHandler)
+        }
     }
 }

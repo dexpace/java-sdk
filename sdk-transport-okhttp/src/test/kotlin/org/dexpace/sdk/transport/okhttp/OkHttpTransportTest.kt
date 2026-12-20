@@ -10,22 +10,29 @@ package org.dexpace.sdk.transport.okhttp
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.junit5.StartStop
+import okhttp3.EventListener
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okio.Buffer
 import org.dexpace.sdk.core.auth.BasicChallengeHandler
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.request.FileRequestBody
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.internal.SdkRequestBodyAdapter
 import org.junit.jupiter.api.io.TempDir
@@ -974,5 +981,42 @@ class OkHttpTransportTest {
 
     private fun freePort(): Int {
         ServerSocket(0).use { socket -> return socket.localPort }
+    }
+
+    @Test
+    fun `a deadline that passes on the way into the transport starts no OkHttp call`() {
+        // TRANSPORT-32: the server alone cannot tell, since a call started with the 1 ms floor a
+        // passed deadline gets also fails before the request reaches it.
+        val callsStarted = AtomicInteger(0)
+        val client =
+            OkHttpClient.Builder()
+                .eventListener(
+                    object : EventListener() {
+                        override fun callStart(call: okhttp3.Call) {
+                            callsStarted.incrementAndGet()
+                        }
+                    },
+                )
+                .build()
+        OkHttpTransport.create(client).use { okTransport ->
+            val clock = FixedClock()
+            val passingView =
+                object : HttpTransport {
+                    override fun execute(
+                        request: Request,
+                        call: Call,
+                    ): Response {
+                        // Past the call's one-second deadline, after the engine's own check ran.
+                        clock.advance(Duration.ofSeconds(5))
+                        return okTransport.execute(request, call)
+                    }
+                }
+            val pipeline = HttpPipeline.builder(passingView).clock(clock).build()
+            val options = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
+            val request = Request.builder().get().url(server.url("/expired").toUrl()).build()
+            assertFailsWith<DeadlineExceededException> { pipeline.send(request, options) }
+            assertEquals(0, callsStarted.get(), "no OkHttp call may start once the deadline has passed")
+            assertEquals(0, server.requestCount)
+        }
     }
 }
