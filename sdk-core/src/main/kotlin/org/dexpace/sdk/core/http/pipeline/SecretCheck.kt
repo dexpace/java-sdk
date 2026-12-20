@@ -354,12 +354,14 @@ internal object SecretCheck {
             val host = if (portSeparator < 0) hostAndPort else hostAndPort.substring(0, portSeparator)
             val portText = if (portSeparator < 0) "" else hostAndPort.substring(portSeparator + 1)
             val port = if (portText.isEmpty()) -1 else portText.takeIf { it.all { c -> c in '0'..'9' } }?.toIntOrNull()
-            if (port == null || (':' in host && !host.startsWith("["))) {
+            val bracketed = host.startsWith("[") && host.endsWith("]")
+            if (port == null || (':' in host && !bracketed)) {
                 // No `URL` holds this authority as written: a port that is not all digits or no `Int`
-                // holds, or a host with a colon outside brackets, which `URL` would bracket into an
-                // IPv6 literal nobody wrote. Either gives the URL no origin (SD-40). Drop the
-                // authority instead of throwing (TRUST-3): no transport sends a URL with no
-                // authority (TRANSPORT-38), so none reads a host from what remains.
+                // holds, or a host with a colon that is not one bracketed literal, which `URL` would
+                // bracket into an IPv6 literal nobody wrote or keep as no host a transport reads.
+                // Either gives the URL no origin (SD-40). Drop the authority instead of throwing
+                // (TRUST-3): no transport sends a URL with no authority (TRANSPORT-38), so none
+                // reads a host from what remains.
                 URL(url.protocol, "", -1, file.toString())
             } else {
                 URL(url.protocol, host, port, file.toString())

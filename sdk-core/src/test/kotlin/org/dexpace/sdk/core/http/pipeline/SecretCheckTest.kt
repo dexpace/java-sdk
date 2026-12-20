@@ -187,12 +187,13 @@ class SecretCheckTest {
 
     @Test
     fun `a stripped spelling no URL can hold as written loses its authority rather than throwing`() {
-        // `b:-5`, `b:abc` and `b:99999999999` name no port a URL can hold as written, and `a:b:80`
-        // and `1:2:3:4:5:6:7:8:80` a host with a colon outside brackets, which URL would bracket
-        // into an IPv6 literal nobody wrote. The check never throws (TRUST-3): it drops the
-        // authority, which no transport sends, and never folds the port into the host or brackets
-        // the host.
-        for (authority in listOf("b:-5", "b:abc", "b:99999999999", "a:b:80", "1:2:3:4:5:6:7:8:80")) {
+        // `b:-5`, `b:abc` and `b:99999999999` name no port a URL can hold as written; `a:b:80` and
+        // `1:2:3:4:5:6:7:8:80` a host with a colon outside brackets, which URL would bracket into an
+        // IPv6 literal nobody wrote; and `[a]b:c:80` and `[1:2` a host with a colon that is not one
+        // bracketed literal. The check never throws (TRUST-3): it drops the authority, which no
+        // transport sends, and never folds the port into the host or brackets the host.
+        val authorities = listOf("b:-5", "b:abc", "b:99999999999", "a:b:80", "1:2:3:4:5:6:7:8:80", "[a]b:c:80", "[1:2")
+        for (authority in authorities) {
             val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
             val pipeline =
                 HttpPipeline.builder(transport)
