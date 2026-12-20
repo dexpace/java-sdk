@@ -92,7 +92,11 @@ internal class RedirectStage(
                     heldResponse = null
                     return response
                 }
-                val visited = seenUrls ?: seedVisited(request).also { seenUrls = it }
+                var visited = seenUrls
+                if (visited == null) {
+                    visited = seedVisited(request)
+                    seenUrls = visited
+                }
                 if (!visited.add(decision.targetUrl.toString())) {
                     logRedirectLoop(call, response, decision.targetUrl)
                     heldResponse = null

@@ -91,7 +91,8 @@ internal class RetryStage(
                         attachSuppressed(io, suppressed)
                         throw io
                     }
-                    val trail = suppressed ?: ArrayList<Throwable>().also { suppressed = it }
+                    val trail = suppressed ?: ArrayList()
+                    suppressed = trail
                     trail.add(io)
                     emitRetryScheduled(call, io.javaClass.name, wait, attempt + 1)
                     wait.delay
