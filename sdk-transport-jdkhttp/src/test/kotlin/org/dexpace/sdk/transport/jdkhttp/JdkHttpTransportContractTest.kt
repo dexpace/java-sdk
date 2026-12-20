@@ -571,7 +571,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     /**
      * When `sendAsync`'s returned future completes exceptionally with a [RuntimeException] or
      * [Error], `execute` unwraps the `ExecutionException` and rethrows it directly rather than
-     * wrapping it in a retryable [NetworkException] (R1 Issue #2).
+     * wrapping it in a retryable [NetworkException] (SD-32, TRANSPORT-20).
      */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)

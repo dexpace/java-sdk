@@ -67,9 +67,7 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  *
  * The JDK invokes the `ofInputStream` supplier **once per subscription**, and it re-subscribes
  * the same publisher whenever it resends the request itself. Examples: the 407 proxy-auth retry
- * driven by the `ProxyAuthenticator` this transport installs; a redirect it follows that keeps the
- * method (307/308, and 301/302 for methods other than POST), which happens only with
- * `followRedirects(true)` or a BYO client's redirect policy; a 401/407 answered by a BYO client's
+ * driven by the `ProxyAuthenticator` this transport installs; a 401/407 answered by a BYO client's
  * own `Authenticator`; and, on newer JDKs (not JDK 11), an HTTP/2 `GOAWAY` for an unprocessed
  * stream. A supplier that returned one shared, already-draining stream would hand the second
  * subscription an exhausted pipe, so the resend would carry a truncated or empty body. The

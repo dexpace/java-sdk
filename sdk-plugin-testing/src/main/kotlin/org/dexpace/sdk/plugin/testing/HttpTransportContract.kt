@@ -286,58 +286,70 @@ public abstract class HttpTransportContract {
     ) {
         val asyncPool = Executors.newSingleThreadExecutor()
         try {
-            // 1. Expired call deadline entering executeAsync.
-            clock.reset()
-            val expiredPipeline = HttpPipeline.builder(advancingView).clock(clock).executor(asyncPool).build()
-            val expiredFuture = expiredPipeline.sendAsync(getRequest("/expired-async"), opts)
-            val expiredFailure =
-                catchFailure {
-                    try {
-                        expiredFuture.get(5, TimeUnit.SECONDS).close()
-                    } catch (e: ExecutionException) {
-                        throw e.cause ?: e
-                    }
-                }
-            assertInstanceOf(DeadlineExceededException::class.java, expiredFailure)
-
-            // 2. Already-cancelled call with NO deadline entering executeAsync directly (kills
-            // skipping checkBeforeSendAsync, since no 1 ms request timeout masks a wire send).
-            val futureRef = AtomicReference<CompletableFuture<Response>>()
-            val futureReady = CountDownLatch(1)
-            val executeAsyncReturned = CountDownLatch(1)
-            val cancellingView =
-                object : HttpTransport {
-                    override fun execute(
-                        request: Request,
-                        call: Call,
-                    ): Response = transport.execute(request, call)
-
-                    override fun executeAsync(
-                        request: Request,
-                        call: Call,
-                    ): CompletionStage<Response>? {
-                        futureReady.await(5, TimeUnit.SECONDS)
-                        futureRef.get()?.cancel(false)
-                        awaitCondition(2_000L) { call.isCancelled }
-                        return try {
-                            transport.executeAsync(request, call)
-                        } finally {
-                            executeAsyncReturned.countDown()
-                        }
-                    }
-                }
-            val cancelPipeline = HttpPipeline.builder(cancellingView).executor(asyncPool).build()
-            val cancelFuture = cancelPipeline.sendAsync(getRequest("/cancelled-async"))
-            futureRef.set(cancelFuture)
-            futureReady.countDown()
-            assertTrue(executeAsyncReturned.await(5, TimeUnit.SECONDS), "executeAsync must run")
-            assertNull(
-                server.takeRequest(500, TimeUnit.MILLISECONDS),
-                "cancelled call must not dispatch a request over the wire",
-            )
+            verifyExpiredAsyncDeadlineBeforeSend(advancingView, clock, opts, asyncPool)
+            verifyCancelledAsyncCallBeforeSend(transport, asyncPool)
         } finally {
             asyncPool.shutdownNow()
         }
+    }
+
+    private fun verifyExpiredAsyncDeadlineBeforeSend(
+        advancingView: HttpTransport,
+        clock: StepAfterCallCreationClock,
+        opts: RequestOptions,
+        asyncPool: ExecutorService,
+    ) {
+        clock.reset()
+        val expiredPipeline = HttpPipeline.builder(advancingView).clock(clock).executor(asyncPool).build()
+        val expiredFuture = expiredPipeline.sendAsync(getRequest("/expired-async"), opts)
+        val expiredFailure =
+            catchFailure {
+                try {
+                    expiredFuture.get(5, TimeUnit.SECONDS).close()
+                } catch (e: ExecutionException) {
+                    throw e.cause ?: e
+                }
+            }
+        assertInstanceOf(DeadlineExceededException::class.java, expiredFailure)
+    }
+
+    private fun verifyCancelledAsyncCallBeforeSend(
+        transport: HttpTransport,
+        asyncPool: ExecutorService,
+    ) {
+        val futureRef = AtomicReference<CompletableFuture<Response>>()
+        val futureReady = CountDownLatch(1)
+        val executeAsyncReturned = CountDownLatch(1)
+        val cancellingView =
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response = transport.execute(request, call)
+
+                override fun executeAsync(
+                    request: Request,
+                    call: Call,
+                ): CompletionStage<Response>? {
+                    futureReady.await(5, TimeUnit.SECONDS)
+                    futureRef.get()?.cancel(false)
+                    awaitCondition(2_000L) { call.isCancelled }
+                    return try {
+                        transport.executeAsync(request, call)
+                    } finally {
+                        executeAsyncReturned.countDown()
+                    }
+                }
+            }
+        val cancelPipeline = HttpPipeline.builder(cancellingView).executor(asyncPool).build()
+        val cancelFuture = cancelPipeline.sendAsync(getRequest("/cancelled-async"))
+        futureRef.set(cancelFuture)
+        futureReady.countDown()
+        assertTrue(executeAsyncReturned.await(5, TimeUnit.SECONDS), "executeAsync must run")
+        assertNull(
+            server.takeRequest(500, TimeUnit.MILLISECONDS),
+            "cancelled call must not dispatch a request over the wire",
+        )
     }
 
     /**
