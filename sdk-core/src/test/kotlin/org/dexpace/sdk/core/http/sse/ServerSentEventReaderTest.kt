@@ -14,6 +14,7 @@ import java.time.Duration
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -622,5 +623,37 @@ class ServerSentEventReaderTest {
         val event = ServerSentEventReader(src).next()
         assertNotNull(event)
         assertEquals(listOf("a", "b"), event.data)
+    }
+
+    @Test
+    fun `next on an interrupted thread throws InterruptedIOException, flag kept, though events are buffered`() {
+        // Each call checks the flag first, so a loop over buffered events stops (docs/architecture.md,
+        // "Cancellation"); SseStream releases its response when a read fails.
+        val reader = ServerSentEventReader(source("data: a\n\ndata: b\n\n"))
+        assertEquals(listOf("a"), reader.next()?.data)
+        try {
+            Thread.currentThread().interrupt()
+            assertFailsWith<java.io.InterruptedIOException> { reader.next() }
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals(listOf("b"), reader.next()?.data)
+    }
+
+    @Test
+    fun `an SseStream iterated on an interrupted thread stops and releases its resource`() {
+        val closes = java.util.concurrent.atomic.AtomicInteger()
+        val stream = SseStream.from(source("data: a\n\ndata: b\n\n"), java.io.Closeable { closes.incrementAndGet() })
+        val iterator = stream.iterator()
+        assertEquals(listOf("a"), iterator.next().data)
+        try {
+            Thread.currentThread().interrupt()
+            assertFailsWith<java.io.InterruptedIOException> { iterator.hasNext() }
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals(1, closes.get(), "the stream releases its resource when the read fails")
     }
 }

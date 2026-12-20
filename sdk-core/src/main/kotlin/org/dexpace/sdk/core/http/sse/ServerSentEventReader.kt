@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.readNonZero
 import java.io.IOException
+import java.io.InterruptedIOException
 
 /**
  * Parses a Server-Sent Event stream from a [BufferedSource], per the WHATWG spec
@@ -47,9 +48,15 @@ public class ServerSentEventReader(private val source: BufferedSource) {
      *
      * @throws IOException if reading from [source] fails or returns `0` for a positive read
      *   (IO-1, SD-107).
+     * @throws InterruptedIOException if the calling thread is interrupted, its flag kept: each call
+     *   checks it first, so a loop over buffered events stops as the repository's cancellation
+     *   rule asks (`docs/architecture.md`, "Cancellation").
      */
     @Throws(IOException::class)
     public fun next(): ServerSentEvent? {
+        if (Thread.currentThread().isInterrupted) {
+            throw InterruptedIOException("Server-sent event read interrupted")
+        }
         while (true) {
             val queued = parser.poll()
             if (queued != null) {
