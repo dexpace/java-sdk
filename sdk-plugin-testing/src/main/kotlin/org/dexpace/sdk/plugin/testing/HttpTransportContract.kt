@@ -48,10 +48,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD
 import java.io.IOException
 import java.io.InterruptedIOException
-import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
-import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.channels.ClosedByInterruptException
@@ -1623,7 +1620,10 @@ public abstract class HttpTransportContract {
         val observingTransport = observeFailures(transport, observed)
         val exec = Executors.newSingleThreadExecutor()
         try {
-            WireCancelProbeServer(headersHoldMs = if (expectNativeAbort) 2_500L else 600L).use { probe ->
+            WireCancelProbeServer(
+                headersHoldMs = if (expectNativeAbort) 2_500L else 600L,
+                streamLateBody = true,
+            ).use { probe ->
                 val pipeline = HttpPipeline.builder(observingTransport).executor(exec).build()
                 val req = Request.builder().method(Method.GET).url(probe.url("/cancel-abort")).build()
                 val future = pipeline.sendAsync(req)
@@ -1896,120 +1896,6 @@ public abstract class HttpTransportContract {
 
         override fun sleep(duration: Duration) {
             // No-op test clock.
-        }
-    }
-
-    /**
-     * Minimal loopback HTTP/1.1 probe server that holds headers for [headersHoldMs] while watching
-     * for client-side disconnect, and then streams 32 MiB to verify late-response closure.
-     */
-    private class WireCancelProbeServer(
-        private val headersHoldMs: Long,
-    ) : AutoCloseable {
-        private val serverSocket = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
-        private val arrived = CountDownLatch(1)
-        private val done = CountDownLatch(1)
-        val abortedBeforeHeaders: AtomicBoolean = AtomicBoolean(false)
-        val bodyWriteFailed: AtomicBoolean = AtomicBoolean(false)
-        private val serverExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-
-        init {
-            serverExecutor.execute { serve() }
-        }
-
-        fun url(path: String): URL = URL("http://127.0.0.1:${serverSocket.localPort}$path")
-
-        fun awaitRequestArrived(timeoutMs: Long): Boolean = arrived.await(timeoutMs, TimeUnit.MILLISECONDS)
-
-        fun awaitServerDone(timeoutMs: Long): Boolean = done.await(timeoutMs, TimeUnit.MILLISECONDS)
-
-        private fun serve() {
-            try {
-                serverSocket.accept().use { socket -> handleConnection(socket) }
-            } catch (_: IOException) {
-                // Server socket closed during teardown.
-            } finally {
-                done.countDown()
-            }
-        }
-
-        private fun handleConnection(socket: Socket) {
-            val input = socket.getInputStream()
-            readRequestHeaders(input)
-            arrived.countDown()
-            if (watchForAbortDuringHold(socket, input)) {
-                abortedBeforeHeaders.set(true)
-                return
-            }
-            writeLargeResponse(socket)
-        }
-
-        private fun readRequestHeaders(input: java.io.InputStream) {
-            var state = 0
-            while (state < 4) {
-                val b = input.read()
-                if (b == -1) {
-                    return
-                }
-                state =
-                    when {
-                        (state == 0 || state == 2) && b == '\r'.code -> state + 1
-                        (state == 1 || state == 3) && b == '\n'.code -> state + 1
-                        b == '\r'.code -> 1
-                        else -> 0
-                    }
-            }
-        }
-
-        private fun watchForAbortDuringHold(
-            socket: Socket,
-            input: java.io.InputStream,
-        ): Boolean {
-            socket.soTimeout = 50
-            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(headersHoldMs)
-            while (System.nanoTime() < deadline) {
-                try {
-                    val b = input.read()
-                    if (b == -1) {
-                        return true
-                    }
-                } catch (_: SocketTimeoutException) {
-                    // Still waiting for headers hold to elapse.
-                } catch (_: IOException) {
-                    return true
-                }
-            }
-            return false
-        }
-
-        private fun writeLargeResponse(socket: Socket) {
-            val totalBytes = 32 * 1024 * 1024
-            val out = socket.getOutputStream()
-            val chunk = ByteArray(64 * 1024) { 'x'.code.toByte() }
-            try {
-                val headers =
-                    "HTTP/1.1 200 OK\r\nContent-Length: $totalBytes\r\nConnection: close\r\n\r\n"
-                out.write(headers.toByteArray(Charsets.US_ASCII))
-                out.flush()
-                var remaining = totalBytes
-                while (remaining > 0) {
-                    val toWrite = minOf(chunk.size, remaining)
-                    out.write(chunk, 0, toWrite)
-                    out.flush()
-                    remaining -= toWrite
-                }
-            } catch (_: IOException) {
-                bodyWriteFailed.set(true)
-            }
-        }
-
-        override fun close() {
-            try {
-                serverSocket.close()
-            } catch (_: IOException) {
-                // Ignore close failures on teardown.
-            }
-            serverExecutor.shutdownNow()
         }
     }
 }

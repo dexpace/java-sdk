@@ -23,16 +23,13 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.plugin.testing.WireCancelProbeServer
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.slf4j.helpers.BasicMDCAdapter
 import org.slf4j.spi.MDCAdapter
 import java.io.IOException
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.Socket
-import java.net.SocketTimeoutException
 import java.net.URL
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -362,89 +359,6 @@ class NettyTest {
         Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, name).apply { isDaemon = true }
         }
-}
-
-private class WireCancelProbeServer(
-    private val headersHoldMs: Long,
-) : AutoCloseable {
-    private val serverSocket = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
-    private val arrived = CountDownLatch(1)
-    private val done = CountDownLatch(1)
-    val abortedBeforeHeaders: AtomicBoolean = AtomicBoolean(false)
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
-
-    init {
-        executor.execute { serve() }
-    }
-
-    fun url(path: String): URL = URL("http://127.0.0.1:${serverSocket.localPort}$path")
-
-    fun awaitRequestArrived(timeoutMs: Long): Boolean = arrived.await(timeoutMs, TimeUnit.MILLISECONDS)
-
-    fun awaitServerDone(timeoutMs: Long): Boolean = done.await(timeoutMs, TimeUnit.MILLISECONDS)
-
-    private fun serve() {
-        try {
-            serverSocket.accept().use { socket ->
-                val input = socket.getInputStream()
-                readHeaders(input)
-                arrived.countDown()
-                if (watchForDisconnect(socket, input)) {
-                    abortedBeforeHeaders.set(true)
-                }
-            }
-        } catch (_: IOException) {
-            // Closed during teardown.
-        } finally {
-            done.countDown()
-        }
-    }
-
-    private fun readHeaders(input: java.io.InputStream) {
-        var state = 0
-        while (state < 4) {
-            val b = input.read()
-            if (b == -1) {
-                return
-            }
-            state =
-                when {
-                    (state == 0 || state == 2) && b == '\r'.code -> state + 1
-                    (state == 1 || state == 3) && b == '\n'.code -> state + 1
-                    b == '\r'.code -> 1
-                    else -> 0
-                }
-        }
-    }
-
-    private fun watchForDisconnect(
-        socket: Socket,
-        input: java.io.InputStream,
-    ): Boolean {
-        socket.soTimeout = 50
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(headersHoldMs)
-        while (System.nanoTime() < deadline) {
-            try {
-                if (input.read() == -1) {
-                    return true
-                }
-            } catch (_: SocketTimeoutException) {
-                // Still holding headers.
-            } catch (_: IOException) {
-                return true
-            }
-        }
-        return false
-    }
-
-    override fun close() {
-        try {
-            serverSocket.close()
-        } catch (_: IOException) {
-            // Ignore close failures on teardown.
-        }
-        executor.shutdownNow()
-    }
 }
 
 private fun installBasicMdcAdapter() {
