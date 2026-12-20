@@ -207,6 +207,20 @@ val verifyAllocations =
                                             limit,
                                         )
                                 }
+                                // A baseline more than the margin above what the scenario allocates
+                                // lets a planted 512 B allocation pass (NFR-18): re-record it.
+                                val floor = baseline - marginBytes
+                                if (actual < floor) {
+                                    scenarioBreaches +=
+                                        String.format(
+                                            Locale.ROOT,
+                                            "%.4f B/op < %.2f - %.2f (%.2f B/op): stale baseline, re-record it",
+                                            actual,
+                                            baseline,
+                                            marginBytes,
+                                            floor,
+                                        )
+                                }
                             }
                         }
                         rule.startsWith("max:") -> {
