@@ -14,14 +14,12 @@
 # Target a desktop/server JVM, not Android: emit classfiles, do not require a min API, and keep
 # enough debug info that a stack trace from the shrunk run is legible.
 #
-# Obfuscation (member/class renaming) is deliberately OFF. This harness guards SHRINK survival:
-# that R8's dead-code elimination does not strip the SDK's reflective and SPI surface. It does not
-# guard obfuscation survival, because renaming would also rename the third-party libraries bundled
-# here (OkHttp, Okio, Jackson), each of which ships its own consumer keep-rules that a real
-# obfuscating consumer applies — reproducing that whole closure is out of scope for this module.
-# The SDK's own shipped rules use `-keep ... { *; }`, which already pins names against renaming, so
-# enabling obfuscation here would mostly test the bundled libraries' rules, not the SDK's.
--dontobfuscate
+# Obfuscation (member/class renaming) is ON, as in a real consumer's release build. The SDK reads
+# some of its own members by name: `Call`'s and `SyncDriver`'s atomic field updaters, and
+# `describe()`'s `getMethod("executeAsync", ...)` on a transport. R8 rewrites the updaters' name
+# strings along with the fields, and the shipped rules keep `HttpTransport`'s members, so this run
+# shows both survive renaming. The bundled libraries (OkHttp, Okio, Jackson) are renamed too, under
+# whatever consumer keep-rules their jars ship.
 -keepattributes SourceFile,LineNumberTable
 
 # The consumer's entry point. Everything the program needs is reachable from here, so this is
