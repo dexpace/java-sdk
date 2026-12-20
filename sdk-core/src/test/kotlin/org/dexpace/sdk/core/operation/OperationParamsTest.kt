@@ -202,7 +202,8 @@ class OperationParamsTest {
 
         val malformed =
             assertFailsWith<IllegalArgumentException> {
-                TestOp(Method.GET, "/pets").toRequest("htp://user:s3cret@api.example.com/v1?sig=s3cret")
+                // Scheme-relative, so java.net.URL's own message quotes the whole URL, secrets included.
+                TestOp(Method.GET, "/pets").toRequest("//user:s3cret@api.example.com/v1?sig=s3cret")
             }
         assertTrue(malformed.message.orEmpty().startsWith("Cannot assemble a request"), malformed.message)
         assertFalse(malformed.stackTraceToString().contains("s3cret"), malformed.stackTraceToString())
