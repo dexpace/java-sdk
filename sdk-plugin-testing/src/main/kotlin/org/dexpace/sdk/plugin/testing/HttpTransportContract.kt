@@ -526,6 +526,36 @@ public abstract class HttpTransportContract {
     }
 
     /**
+     * Reading a response body on an interrupted thread surfaces as [InterruptedIOException] with
+     * the interrupt flag set, with the idle read timeout on and off (`CLAUDE.md` "Conventions",
+     * XCUT-1). The body is larger than a transport buffers with the headers, so the read reaches
+     * the transport's own stream.
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    public fun bodyReadOnInterruptedThreadSurfacesAsInterruptedIOException() {
+        for (readTimeout in listOf(null, Duration.ZERO)) {
+            server.enqueue(MockResponse.Builder().code(200).body("x".repeat(INTERRUPTED_READ_BODY_BYTES)).build())
+            managedTransport(readTimeout).use { transport ->
+                transport.execute(getRequest("/interrupted-read"), Call.NONE).use { response ->
+                    try {
+                        Thread.currentThread().interrupt()
+                        val failure = catchFailure { response.body!!.source().readUtf8() }
+                        assertInstanceOf(
+                            InterruptedIOException::class.java,
+                            failure,
+                            "readTimeout=$readTimeout: interrupted body read must throw InterruptedIOException, got $failure",
+                        )
+                        assertTrue(Thread.currentThread().isInterrupted, "readTimeout=$readTimeout: flag must remain set")
+                    } finally {
+                        Thread.interrupted()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * [HttpTransport.canSend] returns `false` for exactly the URLs `execute` refuses with
      * [IllegalArgumentException] before sending anything (TRANSPORT-38, §10.3).
      */
@@ -1984,3 +2014,6 @@ public abstract class HttpTransportContract {
         }
     }
 }
+
+/** Larger than a transport buffers along with the headers, so a body read reaches its stream. */
+private const val INTERRUPTED_READ_BODY_BYTES: Int = 256 * 1024

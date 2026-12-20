@@ -28,9 +28,11 @@ import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.io.InterruptedIOException
 import java.net.Authenticator
 import java.net.CookieHandler
 import java.net.InetSocketAddress
@@ -48,6 +50,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
 
@@ -107,6 +111,52 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
      * `CONNECT` is refused by `execute` on the calling thread and returned as an already-failed
      * stage by `executeAsync` (TRANSPORT-21, §10.3).
      */
+
+    /**
+     * An interrupt that lands while a body read blocks surfaces as [InterruptedIOException] with
+     * the flag set, with and without the idle read timeout. The JDK's stream reports it as a plain
+     * `IOException` from JDK 16 on, which `InterruptibleInputStream` maps; JDK 11's swallows it, so
+     * the row runs from JDK 16 (`testOnJdk21` runs it on 21).
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    fun interruptDuringBlockedBodyReadSurfacesAsInterruptedIOException() {
+        assumeTrue(Runtime.version().feature() >= 16, "JDK 11's body stream swallows the interrupt")
+        for (readTimeout in listOf(null, Duration.ZERO)) {
+            server.enqueue(
+                MockResponse.Builder()
+                    .code(200)
+                    .body("x".repeat(64 * 1024))
+                    .throttleBody(1024, 1, TimeUnit.SECONDS)
+                    .build(),
+            )
+            managedTransport(readTimeout).use { transport ->
+                transport.execute(getRequest("/blocked-read"), Call.NONE).use { response ->
+                    val failure = AtomicReference<Throwable?>()
+                    val flagAfter = AtomicBoolean()
+                    val reader =
+                        Thread {
+                            try {
+                                response.body!!.source().readUtf8()
+                            } catch (t: Throwable) {
+                                failure.set(t)
+                            }
+                            flagAfter.set(Thread.currentThread().isInterrupted)
+                        }
+                    reader.start()
+                    Thread.sleep(300)
+                    reader.interrupt()
+                    reader.join(TimeUnit.SECONDS.toMillis(10))
+                    assertInstanceOf(
+                        InterruptedIOException::class.java,
+                        failure.get(),
+                        "readTimeout=$readTimeout: got ${failure.get()}",
+                    )
+                    assertTrue(flagAfter.get(), "readTimeout=$readTimeout: interrupt flag must remain set")
+                }
+            }
+        }
+    }
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
     fun connectRequestRejectedInSyncAndAsyncModes() {

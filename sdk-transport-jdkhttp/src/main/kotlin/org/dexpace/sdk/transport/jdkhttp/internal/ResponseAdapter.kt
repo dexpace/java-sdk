@@ -63,8 +63,8 @@ internal class ResponseAdapter(
                 when {
                     rawBody == null -> InputStream.nullInputStream()
                     readTimeoutNanos > 0L && readTimeoutScheduler != null ->
-                        IdleTimeoutInputStream(rawBody, readTimeoutNanos, readTimeoutScheduler)
-                    else -> rawBody
+                        IdleTimeoutInputStream(InterruptibleInputStream(rawBody), readTimeoutNanos, readTimeoutScheduler)
+                    else -> InterruptibleInputStream(rawBody)
                 }
             val bufferedSource = Io.provider.source(bodyStream)
             val created = SdkResponseBody.create(bufferedSource, mediaType, contentLength)
