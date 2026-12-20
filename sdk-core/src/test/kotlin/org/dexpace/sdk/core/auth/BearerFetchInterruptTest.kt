@@ -8,14 +8,11 @@
 package org.dexpace.sdk.core.auth
 
 import org.dexpace.sdk.core.client.Sender
-import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.TestExecutors
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.junit.jupiter.api.Timeout
 import java.io.InterruptedIOException
@@ -43,14 +40,6 @@ import kotlin.test.assertTrue
 @Timeout(30)
 class BearerFetchInterruptTest {
     private val request = Request.builder().get().url("https://api.example/v1/items").build()
-
-    private fun ok(req: Request): Response =
-        Response.builder()
-            .request(req)
-            .status(Status.OK)
-            .protocol(Protocol.HTTP_1_1)
-            .body(CloseCountingResponseBody.ofText("ok"))
-            .build()
 
     @Test
     fun `an interrupt during a blocking token fetch fails the call, flag kept, nothing sent`() {
@@ -119,7 +108,7 @@ class BearerFetchInterruptTest {
                     BearerToken("tok", null)
                 }
             val pipeline =
-                HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> ok(req) })
+                HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) })
                     .install(
                         Auth.builder()
                             .authenticator(HttpBearerAuthenticator("oauth", credential))
@@ -153,7 +142,8 @@ class BearerFetchInterruptTest {
         fetchStarted: CountDownLatch,
     ) {
         val sends = AtomicInteger()
-        val transport = FakeHttpTransport().respond { req, _ -> sends.incrementAndGet().let { ok(req) } }
+        val transport =
+            FakeHttpTransport().respond { req, _ -> sends.incrementAndGet().let { TestExecutors.okResponse(req) } }
         val pipeline =
             HttpPipeline.builder(transport)
                 .install(

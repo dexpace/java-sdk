@@ -8,14 +8,12 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.HttpTransport
-import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
@@ -47,23 +45,12 @@ class NullSpiResultTest {
     private val post = Request.builder().method(Method.POST).url(URL("https://api.example/n")).build()
     private val direct = Executor { it.run() }
 
-    private fun ok(
-        request: Request,
-        body: CloseCountingResponseBody = CloseCountingResponseBody.ofText("ok"),
-    ): Response =
-        Response.builder()
-            .request(request)
-            .status(Status.OK)
-            .protocol(Protocol.HTTP_1_1)
-            .body(body)
-            .build()
-
-    /** A transport answering every send with [ok], keeping each body it hands out in [bodies]. */
+    /** A transport answering every send with [TestExecutors.okResponse], keeping each body it hands out in [bodies]. */
     private fun bodyKeepingTransport(bodies: MutableList<CloseCountingResponseBody>): HttpTransport =
         HttpTransport { req, _ ->
             val body = CloseCountingResponseBody.ofText("ok")
             bodies += body
-            ok(req, body)
+            TestExecutors.okResponse(req, body)
         }
 
     /** The `null` a Java method returns where Kotlin declares a non-null type. */
@@ -179,7 +166,7 @@ class NullSpiResultTest {
     @Test
     fun `an onRequest returning null fails the call before the transport, named`() {
         val sends = AtomicInteger()
-        val transport = HttpTransport { req, _ -> sends.incrementAndGet().let { ok(req) } }
+        val transport = HttpTransport { req, _ -> sends.incrementAndGet().let { TestExecutors.okResponse(req) } }
         val pipeline = HttpPipeline.builder(transport).onRequest(Position.ATTEMPT) { _, _ -> javaNull() }.build()
 
         val failure = assertFailsWith<IllegalStateException> { pipeline.send(get) }
@@ -206,7 +193,7 @@ class NullSpiResultTest {
     @Test
     fun `an idempotency key generator returning null fails the call, named`() {
         val sends = AtomicInteger()
-        val transport = HttpTransport { req, _ -> sends.incrementAndGet().let { ok(req) } }
+        val transport = HttpTransport { req, _ -> sends.incrementAndGet().let { TestExecutors.okResponse(req) } }
         val pipeline =
             HttpPipeline.builder(transport)
                 .install(Idempotency.builder().keyGenerator { javaNull() }.build())
