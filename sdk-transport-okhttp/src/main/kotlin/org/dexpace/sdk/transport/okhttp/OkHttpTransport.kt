@@ -21,6 +21,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.internal.ResponseAssembly
+import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.internal.ceilMillisAtLeastOne
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
@@ -127,7 +128,7 @@ public class OkHttpTransport private constructor(
      * path `java.net.URL` holds.
      */
     override fun canSend(url: URL): Boolean =
-        !url.authority.isNullOrEmpty() && url.toExternalForm().toHttpUrlOrNull() != null
+        !UrlParts.hasNoAuthority(url) && url.toExternalForm().toHttpUrlOrNull() != null
 
     private fun armHeaderWatchdog(
         okCall: OkCall,

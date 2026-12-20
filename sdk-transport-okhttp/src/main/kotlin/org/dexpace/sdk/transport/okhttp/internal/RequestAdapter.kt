@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.OutboundHeaderPolicy
+import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.http.request.Request as SdkRequest
 import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
 
@@ -45,7 +46,7 @@ internal class RequestAdapter(
 
     fun adapt(request: SdkRequest): Request {
         val url = request.url
-        require(!url.authority.isNullOrEmpty()) { "Unsupported request URL (missing host): ${UrlRedactor.redact(url)}" }
+        require(!UrlParts.hasNoAuthority(url)) { "Unsupported request URL (missing host): ${UrlRedactor.redact(url)}" }
         val builder = Request.Builder().url(url.toExternalForm())
         headerPolicy.copyHeaders(
             headers = request.headers,

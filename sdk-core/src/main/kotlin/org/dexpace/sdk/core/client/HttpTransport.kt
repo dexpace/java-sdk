@@ -73,7 +73,7 @@ public fun interface HttpTransport : AutoCloseable {
      * out-of-range ports). Defaults to `true`, except for an `http` or `https` URL with no
      * authority, so no host, which every transport refuses (TRANSPORT-38, RFC 9110 section 4.2.1).
      */
-    public fun canSend(url: URL): Boolean = !(UrlParts.isHttpScheme(url.protocol) && url.authority.isNullOrEmpty())
+    public fun canSend(url: URL): Boolean = !UrlParts.hasNoAuthority(url)
 
     /** Releases transport-owned resources. Default implementation is a no-op. */
     override fun close() {

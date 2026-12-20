@@ -19,7 +19,7 @@ import java.net.URLDecoder
  * what logs and events redact matches what the secret check strips.
  *
  * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
- * for both Kotlin and Java callers. Only [isHttpScheme] is public, for the JDK transport.
+ * for both Kotlin and Java callers. Only [isHttpScheme] and [hasNoAuthority] are public, for the transports.
  */
 @InternalDexpaceApi
 public object UrlParts {
@@ -77,6 +77,14 @@ public object UrlParts {
      */
     public fun isHttpScheme(scheme: String?): Boolean =
         scheme != null && (asciiEqualsIgnoreCase(scheme, "http") || asciiEqualsIgnoreCase(scheme, "https"))
+
+    /**
+     * Returns `true` for an `http` or `https` [url] with no authority, so no host, which every
+     * transport refuses (TRANSPORT-38, RFC 9110 section 4.2.1). Read from [url] itself, never from a
+     * re-parse of its external form: `URL("http", "", -1, "//h/p")` prints as `http://h/p`, which a
+     * re-parse reads with host `h`. Public in the internal tier for the transports.
+     */
+    public fun hasNoAuthority(url: URL): Boolean = isHttpScheme(url.protocol) && url.authority.isNullOrEmpty()
 
     /**
      * Compares [a] and [b] for equality folding ASCII `'A'`..`'Z'` to `'a'`..`'z'` and nothing

@@ -77,6 +77,8 @@ internal class RequestAdapter(
         require(UrlParts.isHttpScheme(url.protocol)) {
             "Unsupported request URI (scheme '${url.protocol}' is not http or https): ${UrlRedactor.redact(url)}"
         }
+        // Before the re-parse: a URL with no authority whose path starts `//` re-parses with a host.
+        require(!UrlParts.hasNoAuthority(url)) { "Unsupported request URI (missing host): ${UrlRedactor.redact(url)}" }
         val uri =
             try {
                 url.toURI()
@@ -159,7 +161,7 @@ internal class RequestAdapter(
          * [URI] with a non-null host, and carries a port of at most 65535 (SD-29, TRANSPORT-38).
          */
         internal fun canSend(url: URL): Boolean {
-            if (!UrlParts.isHttpScheme(url.protocol)) {
+            if (!UrlParts.isHttpScheme(url.protocol) || UrlParts.hasNoAuthority(url)) {
                 return false
             }
             val uri =

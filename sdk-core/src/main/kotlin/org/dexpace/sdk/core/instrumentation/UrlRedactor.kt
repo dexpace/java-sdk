@@ -81,12 +81,11 @@ public object UrlRedactor {
         secretQueryParams: Set<String>,
     ): String =
         try {
-            val scheme = url.protocol
             val authority = url.authority
             // Reject http/https URLs with no authority (e.g. `https:/u:secret@h/x`), where
             // `java.net.URL` places userinfo in the path with `userInfo == null` while OkHttp
             // parses it as credentials. A two-`@` authority is non-empty and is handled below.
-            if (UrlParts.isHttpScheme(scheme) && authority.isNullOrEmpty()) {
+            if (UrlParts.hasNoAuthority(url)) {
                 MALFORMED
             } else {
                 val atIndex = UrlParts.userinfoEndIndex(authority)
