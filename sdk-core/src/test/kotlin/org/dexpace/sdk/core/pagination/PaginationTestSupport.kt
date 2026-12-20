@@ -138,7 +138,7 @@ private fun closeRecordingBody(
 /**
  * Convenience: a 200 OK response whose body reads normally but whose `close()` always throws an
  * [java.io.IOException] with [closeMessage]. Lets tests exercise the close-failure paths — the
- * parse-failure suppression in [parseOrClose] and the stream close handler's `UncheckedIOException`
+ * parse-failure suppression in [parseAndPrepareOrClose] and the stream close handler's `UncheckedIOException`
  * wrapping in [CloseablePages.stream].
  */
 internal fun closeFailingResponse(

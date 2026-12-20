@@ -56,18 +56,16 @@ internal object RequestRebuilder {
     }
 
     /**
-     * Returns a new [Request] cloned from [request] but with [newUrl] as the URL. Headers,
-     * method, and body are preserved from the original request.
-     *
-     * Used by strategies that follow an absolute next-page URL (e.g. `Link` header) — the
-     * server has already encoded the paging state into the URL, so the rebuilder just
-     * swaps the target while keeping all client-side context (auth headers, accept type,
-     * idempotency key, etc.) intact.
+     * Returns a new [Request] cloned from [request] with [newUrl] as the URL, preserving the
+     * template's method, body, and non-secret headers. When [newUrl] has a different origin from
+     * [request] (or no origin on a different scheme or authority, per TRUST-1), built-in secret
+     * headers (`Authorization`, `Proxy-Authorization`, `Cookie`) and URL userinfo are dropped
+     * (PAGE-23, PAGE-37, SD-44). Returns `null` when [newUrl]'s scheme is not `http` or `https`.
      */
     fun withUrl(
         request: Request,
         newUrl: URL,
-    ): Request = request.newBuilder().url(newUrl).build()
+    ): Request? = sanitizeNextPageRequest(request.newBuilder().url(newUrl).build(), request)
 
     /**
      * Returns a copy of [url] with the query parameter [name] set to [value]. Passing

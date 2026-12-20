@@ -29,10 +29,6 @@ internal class PageWalker<T>(
     private val source: () -> Page<T>?,
     private val maxPages: Long,
 ) {
-    init {
-        requirePositiveMaxPages(maxPages)
-    }
-
     /**
      * Lazy iterator over **live** pages: at most [maxPages], stopping early when [source] returns
      * `null`. Does NOT close pages — the caller (a [CloseablePages] view) owns page-level closing.

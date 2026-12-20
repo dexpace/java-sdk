@@ -7,17 +7,25 @@
 
 package org.dexpace.sdk.core.pagination
 
-import org.dexpace.sdk.core.client.AsyncHttpClient
+import io.netty.util.concurrent.EventExecutorGroup
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.io.BufferedSource
+import org.dexpace.sdk.core.testing.FakeHttpTransport
 import java.io.IOException
+import java.net.URL
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -34,10 +42,24 @@ import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+/**
+ * Tests for [AsyncPaginator] ported onto [Sender] (§6.10, SD-84, PAGE-25..33).
+ *
+ * Dispositions (S8 P1, SD-84, #406):
+ * - All 33 pre-redesign `AsyncPaginatorTest` cases are preserved and ported onto [StubSender] /
+ *   [Sender].
+ * - Tests that previously passed an [Executor] to the removed paired `forEachAsync(c, ex)` /
+ *   `collectAllAsync(ex)` / `forEachPageAsync(c, ex)` overloads now pass `executor` to the
+ *   [AsyncPaginator] constructor (#406).
+ * - Added coverage for #406 (no executor on paginator or sender fails at walk start with
+ *   `IllegalStateException`; sender-provided executor is used when constructor executor is null),
+ *   #237 (`collectAllAsync` cancellation reaches the in-flight walk and closes late responses),
+ *   #477 (Java strategy returning `null` closes the response), and SD-59 (`canSend`).
+ */
 class AsyncPaginatorTest {
     private val itemsExtractor =
         ItemsExtractor<String> { resp ->
-            val body = resp.body!!.source().use { it.readUtf8() }
+            val body = checkNotNull(resp.body).source().use { it.readUtf8() }
             if (body.isEmpty()) emptyList() else body.split(",")
         }
 
@@ -54,54 +76,96 @@ class AsyncPaginatorTest {
 
     private fun strategy(): LinkHeaderPaginationStrategy<String> = LinkHeaderPaginationStrategy(itemsExtractor)
 
-    /** A three-page Link-header stub: items -> ?page=2 -> ?page=3 (terminal). */
-    private fun threePageClient(executor: Executor? = null): StubAsyncHttpClient {
-        val client = StubAsyncHttpClient(executor)
-        client.on("https://api.example.com/items") { req ->
+    private fun asyncSender(
+        defaultExecutor: Executor? = Executor(Runnable::run),
+        handler: (Request) -> CompletableFuture<Response>,
+    ): Sender =
+        object : Sender {
+            override fun executor(): Executor? = defaultExecutor
+
+            override fun send(
+                request: Request,
+                options: RequestOptions,
+            ): Response = error("AsyncPaginator must call sendAsync")
+
+            override fun sendAsync(
+                request: Request,
+                options: RequestOptions,
+                executor: Executor,
+            ): CompletableFuture<Response> = handler(request)
+        }
+
+    private fun threePageSender(completionExecutor: Executor? = null): StubSender {
+        val sender = StubSender(completionExecutor = completionExecutor)
+        sender.on("https://api.example.com/items") { req ->
             textResponse(
                 req,
                 "a,b",
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
             )
         }
-        client.on("https://api.example.com/items?page=2") { req ->
+        sender.on("https://api.example.com/items?page=2") { req ->
             textResponse(
                 req,
                 "c,d",
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=3>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=3>; rel=\"next\""),
             )
         }
-        client.on("https://api.example.com/items?page=3") { req ->
+        sender.on("https://api.example.com/items?page=3") { req ->
             textResponse(req, "e")
         }
-        return client
+        return sender
+    }
+
+    private fun manyPageSender(pageCount: Int): StubSender {
+        val sender = StubSender()
+        for (page in 0 until pageCount) {
+            val url =
+                if (page == 0) {
+                    "https://api.example.com/items"
+                } else {
+                    "https://api.example.com/items?page=$page"
+                }
+            val isLast = page == pageCount - 1
+            sender.on(url) { req ->
+                if (isLast) {
+                    textResponse(req, "p$page")
+                } else {
+                    textResponse(
+                        req,
+                        "p$page",
+                        extraHeaders =
+                            mapOf("Link" to "<https://api.example.com/items?page=${page + 1}>; rel=\"next\""),
+                    )
+                }
+            }
+        }
+        return sender
     }
 
     @Test
     fun `collectAllAsync walks every page synchronously-completed`() {
-        val client = threePageClient()
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val sender = threePageSender()
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val items = paginator.collectAllAsync().get(5, TimeUnit.SECONDS)
 
         assertEquals(listOf("a", "b", "c", "d", "e"), items)
-        assertEquals(3, client.callCount)
+        assertEquals(3, sender.callCount)
         assertEquals(
             listOf(
                 "https://api.example.com/items",
                 "https://api.example.com/items?page=2",
                 "https://api.example.com/items?page=3",
             ),
-            client.receivedUrls,
+            sender.receivedUrls,
         )
     }
 
     @Test
     fun `forEachAsync visits each item in order`() {
-        val client = threePageClient()
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val sender = threePageSender()
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val seen = ArrayList<String>()
         paginator.forEachAsync { seen.add(it) }.get(5, TimeUnit.SECONDS)
@@ -113,13 +177,13 @@ class AsyncPaginatorTest {
     fun `walk completes when pages complete on a background executor`() {
         val executor = Executors.newFixedThreadPool(2)
         try {
-            val client = threePageClient(executor)
-            val paginator = AsyncPaginator(client, initialRequest(), strategy())
+            val sender = threePageSender(completionExecutor = executor)
+            val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
             val items = paginator.collectAllAsync().get(5, TimeUnit.SECONDS)
 
             assertEquals(listOf("a", "b", "c", "d", "e"), items)
-            assertEquals(3, client.callCount)
+            assertEquals(3, sender.callCount)
         } finally {
             executor.shutdownNow()
         }
@@ -127,57 +191,106 @@ class AsyncPaginatorTest {
 
     @Test
     fun `maxPages caps a server that returns the same cursor forever`() {
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { req ->
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
             textResponse(
                 req,
                 "x",
                 extraHeaders = mapOf("Link" to "<https://api.example.com/items>; rel=\"next\""),
             )
         }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy(), maxPages = 3L)
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy(), maxPages = 3L)
 
         val items = paginator.collectAllAsync().get(5, TimeUnit.SECONDS)
 
         assertEquals(listOf("x", "x", "x"), items)
-        assertEquals(3, client.callCount)
+        assertEquals(3, sender.callCount)
     }
 
     @Test
     fun `maxPages of one fetches only the first page`() {
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { req ->
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
             textResponse(
                 req,
                 "only",
                 extraHeaders = mapOf("Link" to "<https://api.example.com/items>; rel=\"next\""),
             )
         }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy(), maxPages = 1L)
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy(), maxPages = 1L)
 
         assertEquals(listOf("only"), paginator.collectAllAsync().get(5, TimeUnit.SECONDS))
-        assertEquals(1, client.callCount)
+        assertEquals(1, sender.callCount)
     }
 
     @Test
     fun `non-positive maxPages is rejected`() {
-        val client = StubAsyncHttpClient()
+        val sender = StubSender()
         assertFailsWith<IllegalArgumentException> {
-            AsyncPaginator(client, initialRequest(), strategy(), maxPages = 0L)
+            AsyncPaginator(sender, initialRequest(), strategy(), maxPages = 0L)
+        }
+    }
+
+    @Test
+    fun `starting a walk with neither paginator nor sender executor fails synchronously and sends nothing`() {
+        val calls = AtomicInteger(0)
+        val noExecSender =
+            Sender { req, _ ->
+                calls.incrementAndGet()
+                textResponse(req, "a")
+            }
+        val paginator = AsyncPaginator(noExecSender, initialRequest(), strategy())
+
+        assertFailsWith<IllegalStateException> { paginator.forEachAsync { } }
+        assertFailsWith<IllegalStateException> { paginator.collectAllAsync() }
+        assertFailsWith<IllegalStateException> { paginator.forEachPageAsync { } }
+        assertEquals(0, calls.get(), "no HTTP exchange may be dispatched when no executor is configured")
+    }
+
+    @Test
+    fun `walk uses sender executor when paginator executor is null`() {
+        val senderPool = Executors.newSingleThreadExecutor { r -> Thread(r, "sender-exec") }
+        try {
+            val transport =
+                FakeHttpTransport().respond { req, _ ->
+                    if (req.url.query == null) {
+                        textResponse(
+                            req,
+                            "a,b",
+                            extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                        )
+                    } else {
+                        textResponse(req, "c")
+                    }
+                }
+            val pipeline = HttpPipeline.builder(transport).executor(senderPool).build()
+            val paginator = AsyncPaginator(pipeline, initialRequest(), strategy())
+
+            val threads = ConcurrentHashMap.newKeySet<String>()
+            val seen = ArrayList<String>()
+            paginator
+                .forEachAsync { item ->
+                    threads.add(Thread.currentThread().name)
+                    seen.add(item)
+                }.get(5, TimeUnit.SECONDS)
+
+            assertEquals(listOf("a", "b", "c"), seen)
+            assertEquals(setOf("sender-exec"), threads, "walk and consumer must run on sender's executor")
+        } finally {
+            senderPool.shutdownNow()
         }
     }
 
     @Test
     fun `transport failure completes the result future exceptionally with the original cause`() {
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { error("boom from transport") }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { error("boom from transport") }
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val ex =
             assertFailsWith<ExecutionException> {
                 paginator.collectAllAsync().get(5, TimeUnit.SECONDS)
             }
-        // Futures.unwrap unwraps the CompletionException wrapper so callers see the cause.
         assertTrue(ex.cause is IllegalStateException, "cause was ${ex.cause}")
         assertEquals("boom from transport", ex.cause?.message)
     }
@@ -185,14 +298,12 @@ class AsyncPaginatorTest {
     @Test
     fun `strategy parse failure surfaces and still closes the response`() {
         val closed = AtomicInteger(0)
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { req ->
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
             countingResponse(req, "a,b", closed)
         }
-        // Strategy that always throws while parsing.
-        val failing =
-            PaginationStrategy<String> { _, _ -> throw IOException("parse exploded") }
-        val paginator = AsyncPaginator(client, initialRequest(), failing)
+        val failing = PaginationStrategy<String> { _, _ -> throw IOException("parse exploded") }
+        val paginator = AsyncPaginator(sender, initialRequest(), failing)
 
         val ex =
             assertFailsWith<ExecutionException> {
@@ -203,41 +314,61 @@ class AsyncPaginatorTest {
     }
 
     @Test
+    fun `async paginator closes the page response when a Java strategy returns null`() {
+        val closed = AtomicInteger(0)
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
+            closeRecordingResponse(req, closed, "items=a")
+        }
+        val paginator = AsyncPaginator(sender, initialRequest(), NullReturningPaginationStrategy())
+
+        val ex =
+            assertFailsWith<ExecutionException> {
+                paginator.collectAllAsync().get(5, TimeUnit.SECONDS)
+            }
+        assertTrue(ex.cause is NullPointerException, "cause was ${ex.cause}")
+        assertTrue(
+            ex.cause?.message?.contains(NullReturningPaginationStrategy::class.java.name) == true,
+            "NPE message must name the strategy class, was: ${ex.cause?.message}",
+        )
+        assertEquals(1, closed.get(), "response must be closed when a Java strategy returns null (#477)")
+    }
+
+    @Test
     fun `consumer throwing aborts the walk and surfaces the exception`() {
-        val client = threePageClient()
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val sender = threePageSender()
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val ex =
             assertFailsWith<ExecutionException> {
                 paginator
                     .forEachAsync { item ->
-                        if (item == "c") error("stop at c")
-                        // else: keep going
+                        if (item == "c") {
+                            error("stop at c")
+                        }
                     }.get(5, TimeUnit.SECONDS)
             }
         assertTrue(ex.cause is IllegalStateException, "cause was ${ex.cause}")
         assertEquals("stop at c", ex.cause?.message)
-        // The walk fetched page 1 (a,b) and page 2 (c,d), then aborted on 'c'. Page 3 untouched.
-        assertEquals(2, client.callCount)
+        assertEquals(2, sender.callCount)
     }
 
     @Test
     fun `each response is closed exactly once after parsing`() {
         val closes = AtomicInteger(0)
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { req ->
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
             countingResponse(
                 req,
                 "a",
                 closes,
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
             )
         }
-        client.on("https://api.example.com/items?page=2") { req ->
+        sender.on("https://api.example.com/items?page=2") { req ->
             countingResponse(req, "b", closes)
         }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         assertEquals(listOf("a", "b"), paginator.collectAllAsync().get(5, TimeUnit.SECONDS))
         assertEquals(2, closes.get(), "both responses must be closed")
@@ -245,57 +376,26 @@ class AsyncPaginatorTest {
 
     @Test
     fun `empty terminal page yields no extra items and stops`() {
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { req ->
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
             textResponse(
                 req,
                 "a,b",
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
             )
         }
-        client.on("https://api.example.com/items?page=2") { req ->
-            // Empty body, no Link header → end of stream.
-            textResponse(req, "")
-        }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        sender.on("https://api.example.com/items?page=2") { req -> textResponse(req, "") }
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         assertEquals(listOf("a", "b"), paginator.collectAllAsync().get(5, TimeUnit.SECONDS))
-        assertEquals(2, client.callCount)
+        assertEquals(2, sender.callCount)
     }
 
     @Test
     fun `deep run of synchronously-completed pages stays stack-safe`() {
-        // A server that advances its cursor every page for many pages. With synchronous
-        // completion, a naive recursive driver would overflow the stack; the trampoline must
-        // process these in a loop.
         val pageCount = 5_000
-        val client = StubAsyncHttpClient()
-        for (page in 0 until pageCount) {
-            val url =
-                if (page == 0) {
-                    "https://api.example.com/items"
-                } else {
-                    "https://api.example.com/items?page=$page"
-                }
-            val isLast = page == pageCount - 1
-            client.on(url) { req ->
-                if (isLast) {
-                    textResponse(req, "p$page")
-                } else {
-                    textResponse(
-                        req,
-                        "p$page",
-                        extraHeaders =
-                            mapOf(
-                                "Link" to
-                                    "<https://api.example.com/items?page=${page + 1}>; rel=\"next\"",
-                            ),
-                    )
-                }
-            }
-        }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val sender = manyPageSender(pageCount)
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val items = paginator.collectAllAsync().get(30, TimeUnit.SECONDS)
         assertEquals(pageCount, items.size)
@@ -305,12 +405,10 @@ class AsyncPaginatorTest {
 
     @Test
     fun `collectAllAsync wrapper rethrows as CompletionException on join`() {
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { error("kaboom") }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { error("kaboom") }
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
-        // join() (vs get()) wraps in CompletionException — confirms the failure path is wired
-        // through the standard CompletableFuture contract.
         assertFailsWith<CompletionException> {
             paginator.collectAllAsync().join()
         }
@@ -318,37 +416,95 @@ class AsyncPaginatorTest {
 
     @Test
     fun `cancelling the result future aborts the in-flight exchange and stops the walk`() {
-        // A transport that hands back a future which never completes on its own, so the walk
-        // suspends on the first page until the test cancels it.
-        val transportFuture = CompletableFuture<Response>()
+        val sendFuture = CompletableFuture<Response>()
         val callCount = AtomicInteger(0)
-        val client =
-            AsyncHttpClient {
+        val sender =
+            asyncSender {
                 callCount.incrementAndGet()
-                transportFuture
+                sendFuture
             }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val result = paginator.forEachAsync { }
         assertFalse(result.isDone, "walk should be suspended on the in-flight page")
 
         result.cancel(true)
 
-        assertTrue(transportFuture.isCancelled, "in-flight transport future must be cancelled")
+        assertTrue(sendFuture.isCancelled, "in-flight sendAsync future must be cancelled")
         assertTrue(result.isCancelled)
         assertEquals(1, callCount.get(), "no further pages fetched after cancellation")
     }
 
     @Test
+    fun `cancelling collectAllAsync aborts the in-flight page and fetches no further pages`() {
+        // #237: collectAllAsync must return the walk's own future directly, not a derived
+        // thenApply wrapper whose cancellation never reaches the walk.
+        val page1Future = CompletableFuture<Response>()
+        val page2Calls = AtomicInteger(0)
+        val sender =
+            asyncSender { req ->
+                if (req.url.toString() == "https://api.example.com/items") {
+                    page1Future
+                } else {
+                    page2Calls.incrementAndGet()
+                    CompletableFuture.completedFuture(textResponse(req, "c,d"))
+                }
+            }
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
+
+        val result = paginator.collectAllAsync()
+        assertFalse(result.isDone, "walk must be suspended on page 1")
+
+        result.cancel(true)
+
+        assertTrue(page1Future.isCancelled, "cancelling collectAllAsync must cancel page 1's sendAsync future (#237)")
+        assertTrue(result.isCancelled)
+        assertEquals(0, page2Calls.get(), "page 2 must never be requested after collectAllAsync cancel (#237)")
+    }
+
+    @Test
+    fun `late page response arriving after collectAllAsync cancel is closed and fetches no page 2`() {
+        // PAGE-33 + #237: if an already-dispatched sendAsync future ignores cancel and still
+        // completes with a Response, the paginator must close and discard it without fetching page 2.
+        val lateFuture =
+            object : CompletableFuture<Response>() {
+                override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+            }
+        val page1Closes = AtomicInteger(0)
+        val page2Calls = AtomicInteger(0)
+        val sender =
+            asyncSender { req ->
+                if (req.url.toString() == "https://api.example.com/items") {
+                    lateFuture
+                } else {
+                    page2Calls.incrementAndGet()
+                    CompletableFuture.completedFuture(textResponse(req, "c,d"))
+                }
+            }
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
+
+        val result = paginator.collectAllAsync()
+        result.cancel(true)
+
+        lateFuture.complete(
+            closeRecordingResponse(
+                initialRequest(),
+                page1Closes,
+                body = "a,b",
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+            ),
+        )
+
+        assertEquals(1, page1Closes.get(), "late response after cancel must be closed and discarded (PAGE-33)")
+        assertEquals(0, page2Calls.get(), "page 2 must not be fetched after cancel (#237)")
+    }
+
+    @Test
     fun `completing the result during the walk stops it before the next fetch`() {
-        // Page 1 is held by a future the test completes by hand; page 2 records whether it is
-        // ever fetched. The consumer completes the result future from inside the walk (on page 1's
-        // last item), which must make the driver terminate at the next fetch decision — exercising
-        // the result.isDone short-circuit in step(), not just the cancel hook.
         val page1 = CompletableFuture<Response>()
         val page2Calls = AtomicInteger(0)
-        val client =
-            AsyncHttpClient { req ->
+        val sender =
+            asyncSender { req ->
                 if (req.url.toString() == "https://api.example.com/items") {
                     page1
                 } else {
@@ -356,27 +512,26 @@ class AsyncPaginatorTest {
                     CompletableFuture.completedFuture(textResponse(req, "c,d"))
                 }
             }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val resultRef = AtomicReference<CompletableFuture<Void>>()
         val seen = ArrayList<String>()
         val result =
             paginator.forEachAsync { item ->
                 seen.add(item)
-                if (item == "b") resultRef.get().complete(null)
+                if (item == "b") {
+                    resultRef.get().complete(null)
+                }
             }
         resultRef.set(result)
 
-        // Walk is suspended on page 1; nothing consumed yet.
         assertTrue(seen.isEmpty(), "consumer should not run before page 1 completes")
 
-        // Completing page 1 drains "a","b" inline; the consumer settles the result on "b".
         page1.complete(
             textResponse(
                 initialRequest(),
                 "a,b",
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
             ),
         )
 
@@ -387,14 +542,12 @@ class AsyncPaginatorTest {
 
     @Test
     fun `a null Response completion fails the walk cleanly`() {
-        // A misbehaving transport that violates the AsyncHttpClient contract by completing with a
-        // null Response. The paginator must fail the walk rather than NPE inside parse/close.
         @Suppress("UNCHECKED_CAST")
-        val client =
-            AsyncHttpClient {
+        val sender =
+            asyncSender {
                 CompletableFuture.completedFuture<Response?>(null) as CompletableFuture<Response>
             }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val ex =
             assertFailsWith<ExecutionException> {
@@ -405,25 +558,25 @@ class AsyncPaginatorTest {
 
     @Test
     fun `a parse failure on a subsequent page surfaces through the result future`() {
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { req ->
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
             textResponse(
                 req,
                 "a,b",
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
             )
         }
-        client.on("https://api.example.com/items?page=2") { req -> textResponse(req, "c") }
-        // A strategy that succeeds on page 1 but throws from parse() on page 2.
+        sender.on("https://api.example.com/items?page=2") { req -> textResponse(req, "c") }
         val delegate = strategy()
         var callCount = 0
         val erroring =
             PaginationStrategy<String> { response, request ->
-                if (++callCount > 1) error("cannot parse subsequent page")
+                if (++callCount > 1) {
+                    error("cannot parse subsequent page")
+                }
                 delegate.parse(response, request)
             }
-        val paginator = AsyncPaginator(client, initialRequest(), erroring)
+        val paginator = AsyncPaginator(sender, initialRequest(), erroring)
 
         val ex =
             assertFailsWith<ExecutionException> {
@@ -434,29 +587,24 @@ class AsyncPaginatorTest {
     }
 
     @Test
-    fun `an eager throw from executeAsync fails the walk instead of escaping`() {
-        // Unlike StubAsyncHttpClient (which turns a responder throw into a failed future), this
-        // transport violates the contract by throwing synchronously out of executeAsync. The
-        // paginator must catch it and fail the walk rather than let it escape forEachAsync.
-        val client = AsyncHttpClient { throw IllegalStateException("eager executeAsync failure") }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+    fun `an eager throw from sendAsync fails the walk instead of escaping`() {
+        val sender = asyncSender { throw IllegalStateException("eager sendAsync failure") }
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val ex =
             assertFailsWith<ExecutionException> {
                 paginator.collectAllAsync().get(5, TimeUnit.SECONDS)
             }
         assertTrue(ex.cause is IllegalStateException, "cause was ${ex.cause}")
-        assertEquals("eager executeAsync failure", ex.cause?.message)
+        assertEquals("eager sendAsync failure", ex.cause?.message)
     }
 
     @Test
     fun `forEachAsync with an executor runs the consumer on that executor`() {
-        // Synchronous-completion transport: without the executor the consumer would run on the
-        // caller's thread. With it, even synchronously completed pages must drain on the executor.
         val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "consumer") }
         try {
-            val client = threePageClient()
-            val paginator = AsyncPaginator(client, initialRequest(), strategy())
+            val sender = threePageSender()
+            val paginator = AsyncPaginator(sender, initialRequest(), strategy(), executor = executor)
 
             val threads = ConcurrentHashMap.newKeySet<String>()
             val seen = ArrayList<String>()
@@ -465,7 +613,7 @@ class AsyncPaginatorTest {
                     threads.add(Thread.currentThread().name)
                     seen.add(item)
                 }
-            paginator.forEachAsync(recorder, executor).get(5, TimeUnit.SECONDS)
+            paginator.forEachAsync(recorder).get(5, TimeUnit.SECONDS)
 
             assertEquals(listOf("a", "b", "c", "d", "e"), seen)
             assertEquals(setOf("consumer"), threads, "consumer must run only on the supplied executor")
@@ -475,20 +623,26 @@ class AsyncPaginatorTest {
     }
 
     @Test
-    fun `executor overload isolates the consumer from the transport callback thread`() {
-        // Pages complete on a background "transport" pool; the consumer is pinned to its own
-        // "consumer" executor. The consumer must never observe a transport thread.
+    fun `executor isolates the consumer from the transport callback thread`() {
         val transport = Executors.newFixedThreadPool(2) { r -> Thread(r, "transport") }
         val consumerExec = Executors.newSingleThreadExecutor { r -> Thread(r, "consumer") }
         try {
-            val client = threePageClient(transport)
-            val paginator = AsyncPaginator(client, initialRequest(), strategy())
+            val sender = threePageSender(completionExecutor = transport)
+            val delegate = strategy()
+            val parseThreads = ConcurrentHashMap.newKeySet<String>()
+            val trackingStrategy =
+                PaginationStrategy<String> { response, initial ->
+                    parseThreads.add(Thread.currentThread().name)
+                    delegate.parse(response, initial)
+                }
+            val paginator = AsyncPaginator(sender, initialRequest(), trackingStrategy, executor = consumerExec)
 
-            val threads = ConcurrentHashMap.newKeySet<String>()
-            val recorder = Consumer<String> { threads.add(Thread.currentThread().name) }
-            paginator.forEachAsync(recorder, consumerExec).get(5, TimeUnit.SECONDS)
+            val consumerThreads = ConcurrentHashMap.newKeySet<String>()
+            val recorder = Consumer<String> { consumerThreads.add(Thread.currentThread().name) }
+            paginator.forEachAsync(recorder).get(5, TimeUnit.SECONDS)
 
-            assertEquals(setOf("consumer"), threads, "consumer ran on a transport thread")
+            assertEquals(setOf("consumer"), parseThreads, "strategy.parse must run on the walk executor (PAGE-29)")
+            assertEquals(setOf("consumer"), consumerThreads, "consumer ran on a transport thread")
         } finally {
             transport.shutdownNow()
             consumerExec.shutdownNow()
@@ -499,10 +653,10 @@ class AsyncPaginatorTest {
     fun `collectAllAsync with an executor collects every item in order`() {
         val executor = Executors.newSingleThreadExecutor()
         try {
-            val client = threePageClient()
-            val paginator = AsyncPaginator(client, initialRequest(), strategy())
+            val sender = threePageSender()
+            val paginator = AsyncPaginator(sender, initialRequest(), strategy(), executor = executor)
 
-            val items = paginator.collectAllAsync(executor).get(5, TimeUnit.SECONDS)
+            val items = paginator.collectAllAsync().get(5, TimeUnit.SECONDS)
 
             assertEquals(listOf("a", "b", "c", "d", "e"), items)
         } finally {
@@ -512,38 +666,12 @@ class AsyncPaginatorTest {
 
     @Test
     fun `deep run on an executor stays stack-safe`() {
-        // The trampoline must stay flat even when entered through an executor: a long run of
-        // synchronously completed pages is processed in a single drive loop on one executor task.
         val pageCount = 5_000
-        val client = StubAsyncHttpClient()
-        for (page in 0 until pageCount) {
-            val url =
-                if (page == 0) {
-                    "https://api.example.com/items"
-                } else {
-                    "https://api.example.com/items?page=$page"
-                }
-            val isLast = page == pageCount - 1
-            client.on(url) { req ->
-                if (isLast) {
-                    textResponse(req, "p$page")
-                } else {
-                    textResponse(
-                        req,
-                        "p$page",
-                        extraHeaders =
-                            mapOf(
-                                "Link" to
-                                    "<https://api.example.com/items?page=${page + 1}>; rel=\"next\"",
-                            ),
-                    )
-                }
-            }
-        }
+        val sender = manyPageSender(pageCount)
         val executor = Executors.newSingleThreadExecutor()
         try {
-            val paginator = AsyncPaginator(client, initialRequest(), strategy())
-            val items = paginator.collectAllAsync(executor).get(30, TimeUnit.SECONDS)
+            val paginator = AsyncPaginator(sender, initialRequest(), strategy(), executor = executor)
+            val items = paginator.collectAllAsync().get(30, TimeUnit.SECONDS)
             assertEquals(pageCount, items.size)
             assertEquals("p${pageCount - 1}", items.last())
         } finally {
@@ -553,27 +681,25 @@ class AsyncPaginatorTest {
 
     @Test
     fun `a rejected executor dispatch fails the walk`() {
-        // A shut-down executor rejects the very first dispatch; the walk must complete
-        // exceptionally with the rejection rather than hang or leak it.
         val executor = Executors.newSingleThreadExecutor()
         executor.shutdownNow()
-        val client = threePageClient()
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val sender = threePageSender()
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy(), executor = executor)
 
         val noop = Consumer<String> { }
         val ex =
             assertFailsWith<ExecutionException> {
-                paginator.forEachAsync(noop, executor).get(5, TimeUnit.SECONDS)
+                paginator.forEachAsync(noop).get(5, TimeUnit.SECONDS)
             }
         assertTrue(ex.cause is RejectedExecutionException, "cause was ${ex.cause}")
     }
 
     @Test
     fun `forEachPageAsync delivers rich pages in order`() {
-        val client = threePageClient()
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val sender = threePageSender()
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
-        val collectedPages = java.util.concurrent.CopyOnWriteArrayList<Page<String>>()
+        val collectedPages = CopyOnWriteArrayList<Page<String>>()
         paginator.forEachPageAsync { page -> collectedPages.add(page) }.join()
 
         assertEquals(3, collectedPages.size)
@@ -585,51 +711,39 @@ class AsyncPaginatorTest {
 
     @Test
     fun `forEachPageAsync delivers live pages closed only after the consumer returns`() {
-        // Each page carries its own close counter so we can prove the page is LIVE during the
-        // callback (counter still 0) and closed exactly once right after the consumer returns.
         val counters = listOf(AtomicInteger(0), AtomicInteger(0), AtomicInteger(0))
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { req ->
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
             closeRecordingResponse(
                 req,
                 counters[0],
                 body = "a,b",
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
             )
         }
-        client.on("https://api.example.com/items?page=2") { req ->
+        sender.on("https://api.example.com/items?page=2") { req ->
             closeRecordingResponse(
                 req,
                 counters[1],
                 body = "c,d",
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=3>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=3>; rel=\"next\""),
             )
         }
-        client.on("https://api.example.com/items?page=3") { req ->
+        sender.on("https://api.example.com/items?page=3") { req ->
             closeRecordingResponse(req, counters[2], body = "e")
         }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val index = AtomicInteger(0)
         val failure = AtomicReference<String?>(null)
         paginator
             .forEachPageAsync { page ->
                 val i = index.getAndIncrement()
-                // The page is live during the callback: its raw response, headers and items are
-                // all readable, and the response has NOT been closed yet (counter still 0).
-                if (page.statusCode != 200) {
-                    failure.compareAndSet(null, "page $i statusCode ${page.statusCode}")
-                }
-                if (page.response.status.code != 200) {
-                    failure.compareAndSet(null, "page $i response not readable")
+                if (page.statusCode != 200 || page.response.status.code != 200 || page.items.isEmpty()) {
+                    failure.compareAndSet(null, "page $i metadata or items unreadable")
                 }
                 if (i < 2 && page.headers.get("Link") == null) {
                     failure.compareAndSet(null, "page $i Link header not readable")
-                }
-                if (page.items.isEmpty()) {
-                    failure.compareAndSet(null, "page $i items not readable")
                 }
                 if (counters[i].get() != 0) {
                     failure.compareAndSet(null, "page $i closed during callback (counter=${counters[i].get()})")
@@ -645,14 +759,11 @@ class AsyncPaginatorTest {
 
     @Test
     fun `a page fetched but dropped on external settle is closed and never leaks`() {
-        // Drive the walk one trampoline task at a time on a manual executor so the test can
-        // settle the result AFTER page 1 is staged but BEFORE it is drained. step() must then drop
-        // the staged page AND close its response — proving the cancel path releases the connection.
         val page1Transport = CompletableFuture<Response>()
         val page1Closes = AtomicInteger(0)
         val secondPageCalls = AtomicInteger(0)
-        val client =
-            AsyncHttpClient { req ->
+        val sender =
+            asyncSender { req ->
                 if (req.url.toString() == "https://api.example.com/items") {
                     page1Transport
                 } else {
@@ -660,33 +771,27 @@ class AsyncPaginatorTest {
                     CompletableFuture.completedFuture(textResponse(req, "c,d"))
                 }
             }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
-
         val executor = ManualExecutor()
-        val pagesDelivered = AtomicInteger(0)
-        val result = paginator.forEachPageAsync({ pagesDelivered.incrementAndGet() }, executor)
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy(), executor = executor)
 
-        // Task 1: drive() fetches page 1 and suspends on the pending transport future.
+        val pagesDelivered = AtomicInteger(0)
+        val result = paginator.forEachPageAsync { pagesDelivered.incrementAndGet() }
+
         assertTrue(executor.runNext(), "the initial drive task must be queued")
         assertFalse(result.isDone, "walk must be suspended on the in-flight page")
 
-        // Completing the transport stages page 1 (live, retaining its response) and queues the
-        // next drive task — but does NOT drain it yet.
         page1Transport.complete(
             closeRecordingResponse(
                 initialRequest(),
                 page1Closes,
                 body = "a,b",
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
             ),
         )
         assertEquals(0, page1Closes.get(), "staged page must still be live before draining")
 
-        // Settle the result from the outside before the staged page is drained.
         result.cancel(true)
 
-        // Task 2: drive() sees a staged page with result already done → drops AND closes it.
         assertTrue(executor.runNext(), "the drain task must be queued")
         executor.runAll()
 
@@ -698,23 +803,20 @@ class AsyncPaginatorTest {
 
     @Test
     fun `forEachAsync closes each page after draining its items`() {
-        // Item path: drainPage copies items to the consumer and then closes the page in its
-        // finally, so every fetched page's response is released exactly once.
         val counters = listOf(AtomicInteger(0), AtomicInteger(0))
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { req ->
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
             closeRecordingResponse(
                 req,
                 counters[0],
                 body = "a,b",
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
             )
         }
-        client.on("https://api.example.com/items?page=2") { req ->
+        sender.on("https://api.example.com/items?page=2") { req ->
             closeRecordingResponse(req, counters[1], body = "c,d")
         }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val seen = ArrayList<String>()
         paginator.forEachAsync { seen.add(it) }.get(5, TimeUnit.SECONDS)
@@ -728,28 +830,28 @@ class AsyncPaginatorTest {
     fun `a parse failure on a subsequent page closes that page's response and fails the walk`() {
         val page1Closes = AtomicInteger(0)
         val page2Closes = AtomicInteger(0)
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { req ->
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
             closeRecordingResponse(
                 req,
                 page1Closes,
                 body = "a,b",
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
             )
         }
-        client.on("https://api.example.com/items?page=2") { req ->
+        sender.on("https://api.example.com/items?page=2") { req ->
             closeRecordingResponse(req, page2Closes, body = "c")
         }
-        // Succeeds on page 1, throws from parse() on page 2.
         val delegate = strategy()
         var callCount = 0
         val erroring =
             PaginationStrategy<String> { response, request ->
-                if (++callCount > 1) error("cannot parse subsequent page")
+                if (++callCount > 1) {
+                    error("cannot parse subsequent page")
+                }
                 delegate.parse(response, request)
             }
-        val paginator = AsyncPaginator(client, initialRequest(), erroring)
+        val paginator = AsyncPaginator(sender, initialRequest(), erroring)
 
         val ex =
             assertFailsWith<ExecutionException> {
@@ -763,38 +865,28 @@ class AsyncPaginatorTest {
 
     @Test
     fun `a staged page's response is closed when the re-entry dispatch is rejected`() {
-        // The executor allows the initial drive dispatch but rejects the re-entry that the
-        // deferred-completion callback schedules after staging page 1. The walk must fail with the
-        // rejection AND release the staged page's live Response — otherwise that connection leaks
-        // because drive() never runs again to drain or drop the page.
         val page1Transport = CompletableFuture<Response>()
         val page1Closes = AtomicInteger(0)
-        val client =
-            AsyncHttpClient { req ->
+        val sender =
+            asyncSender { req ->
                 if (req.url.toString() == "https://api.example.com/items") {
                     page1Transport
                 } else {
                     CompletableFuture.completedFuture(textResponse(req, "c,d"))
                 }
             }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
-
-        // allowed = 1: the initial dispatch runs inline; the re-entry dispatch is rejected.
         val executor = RejectAfterNExecutor(allowed = 1)
-        val result = paginator.forEachAsync({ }, executor)
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy(), executor = executor)
 
-        // The initial dispatch ran inline and suspended on the in-flight page; nothing failed yet.
+        val result = paginator.forEachAsync { }
         assertFalse(result.isDone, "walk must be suspended on the in-flight page")
 
-        // Completing the transport stages page 1 (live, retaining its response) and triggers the
-        // re-entry dispatch, which the executor now rejects.
         page1Transport.complete(
             closeRecordingResponse(
                 initialRequest(),
                 page1Closes,
                 body = "a,b",
-                extraHeaders =
-                    mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
             ),
         )
 
@@ -812,15 +904,11 @@ class AsyncPaginatorTest {
 
     @Test
     fun `a throwing close on the drain path completes the result exceptionally instead of hanging`() {
-        // A single terminal page whose response close() throws. drainPage delivers the page's
-        // items (sink succeeds), then close() throws in the release step. The walk must surface
-        // that failure through the result future rather than let it escape the trampoline and
-        // leave the result unsettled (a caller's get() would otherwise hang).
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { req ->
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
             closeThrowingResponse(req, "a,b")
         }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val seen = ArrayList<String>()
         val ex =
@@ -833,13 +921,9 @@ class AsyncPaginatorTest {
 
     @Test
     fun `a throwing sink over a throwing close surfaces the sink failure, not the close error`() {
-        // drainPage intersection: the sink throws AND the page's close() throws. The sink cause is
-        // recorded first and settles the result; the subsequent close IOException must be swallowed
-        // (result already done), so the caller sees the sink failure — not the close error. The two
-        // inputs were only ever tested in isolation before.
-        val client = StubAsyncHttpClient()
-        client.on("https://api.example.com/items") { req -> closeThrowingResponse(req, "a,b") }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req -> closeThrowingResponse(req, "a,b") }
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val sinkBoom = RuntimeException("sink exploded")
         val ex =
@@ -851,28 +935,21 @@ class AsyncPaginatorTest {
 
     @Test
     fun `a throwing close on a staged page dropped by a rejected re-dispatch is swallowed`() {
-        // closeStagedPageQuietly on the rejected-re-dispatch path: mirrors the rejected-re-dispatch
-        // leak test, but the staged page's close() throws. resume()'s catch calls
-        // closeStagedPageQuietly(), which must swallow the close IOException so the
-        // RejectedExecutionException — the real failure — is what the result carries.
         val page1Transport = CompletableFuture<Response>()
-        val client =
-            AsyncHttpClient { req ->
+        val sender =
+            asyncSender { req ->
                 if (req.url.toString() == "https://api.example.com/items") {
                     page1Transport
                 } else {
                     CompletableFuture.completedFuture(textResponse(req, "c,d"))
                 }
             }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
-
-        // allowed = 1: the initial dispatch runs inline; the re-entry dispatch is rejected.
         val executor = RejectAfterNExecutor(allowed = 1)
-        val result = paginator.forEachAsync({ }, executor)
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy(), executor = executor)
+
+        val result = paginator.forEachAsync { }
         assertFalse(result.isDone, "walk must be suspended on the in-flight page")
 
-        // Staging page 1 triggers the re-entry dispatch, which the executor rejects; the staged
-        // page's throwing close() must not mask the rejection.
         page1Transport.complete(closeThrowingResponse(initialRequest(), "a,b"))
 
         val ex =
@@ -887,30 +964,24 @@ class AsyncPaginatorTest {
 
     @Test
     fun `a throwing close on a page dropped by external settle is swallowed, leaving a clean cancellation`() {
-        // closeStagedPageQuietly on the external-settle drop path: mirrors the external-settle
-        // drop-leak test, but the dropped page's close() throws. drainStaged() drops the page via
-        // closeStagedPageQuietly() after the result was cancelled; the close IOException must be
-        // swallowed so the result stays a clean cancellation.
         val page1Transport = CompletableFuture<Response>()
-        val client =
-            AsyncHttpClient { req ->
+        val sender =
+            asyncSender { req ->
                 if (req.url.toString() == "https://api.example.com/items") {
                     page1Transport
                 } else {
                     CompletableFuture.completedFuture(textResponse(req, "c,d"))
                 }
             }
-        val paginator = AsyncPaginator(client, initialRequest(), strategy())
-
         val executor = ManualExecutor()
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy(), executor = executor)
+
         val pagesDelivered = AtomicInteger(0)
-        val result = paginator.forEachPageAsync({ pagesDelivered.incrementAndGet() }, executor)
+        val result = paginator.forEachPageAsync { pagesDelivered.incrementAndGet() }
 
         assertTrue(executor.runNext(), "the initial drive task must be queued")
         assertFalse(result.isDone, "walk must be suspended on the in-flight page")
 
-        // Stage page 1 (retaining its throwing-close response), then settle from outside before it
-        // is drained so drainStaged() drops-and-closes it.
         page1Transport.complete(closeThrowingResponse(initialRequest(), "a,b"))
         result.cancel(true)
 
@@ -920,13 +991,109 @@ class AsyncPaginatorTest {
         assertTrue(result.isCancelled, "external cancellation stands; the swallowed close error must not override it")
         assertEquals(0, pagesDelivered.get(), "a dropped page must not reach the consumer")
     }
+
+    @Test
+    fun `async paginator respects pipeline transport canSend`() {
+        val refusingBacking =
+            FakeHttpTransport().respond { req, _ ->
+                if (req.url.host == "api.example.com") {
+                    textResponse(req, "p1", extraHeaders = mapOf("Link" to "<http://my_host/p2>; rel=\"next\""))
+                } else {
+                    textResponse(req, "p2")
+                }
+            }
+        val refusingTransport =
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response = refusingBacking.execute(request, call)
+
+                override fun canSend(url: URL): Boolean = !url.host.contains('_')
+            }
+        val paginator =
+            AsyncPaginator(
+                sender = Sender.of(refusingTransport),
+                initialRequest = initialRequest(),
+                strategy = strategy(),
+                executor = Executor(Runnable::run),
+            )
+        assertEquals(listOf("p1"), paginator.collectAllAsync().get(5, TimeUnit.SECONDS))
+        assertEquals(1, refusingBacking.requests.size)
+    }
+
+    @Test
+    fun `async paginator closes the page response when pipeline transport canSend throws`() {
+        val closes = AtomicInteger(0)
+        val throwingTransport =
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response =
+                    closeRecordingResponse(
+                        request,
+                        closes,
+                        body = "a,b",
+                        extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                    )
+
+                override fun canSend(url: URL): Boolean = error("canSend exploded")
+            }
+        val paginator =
+            AsyncPaginator(
+                sender = Sender.of(throwingTransport),
+                initialRequest = initialRequest(),
+                strategy = strategy(),
+                executor = Executor(Runnable::run),
+            )
+
+        val ex =
+            assertFailsWith<ExecutionException> {
+                paginator.collectAllAsync().get(5, TimeUnit.SECONDS)
+            }
+        assertTrue(ex.cause is IllegalStateException, "cause was ${ex.cause}")
+        assertEquals("canSend exploded", ex.cause?.message)
+        assertEquals(1, closes.get(), "response must be closed when transport canSend throws (PAGE-27)")
+    }
+
+    @Test
+    fun `event-loop executor on paginator or sender fails synchronously at walk start with zero exchanges`() {
+        val eventLoop =
+            object : EventExecutorGroup {
+                override fun execute(command: Runnable) = command.run()
+            }
+        val calls = AtomicInteger(0)
+        val plainSender =
+            Sender { req, _ ->
+                calls.incrementAndGet()
+                textResponse(req, "a")
+            }
+        val paginatorWithEventLoop = AsyncPaginator(plainSender, initialRequest(), strategy(), executor = eventLoop)
+        assertFailsWith<IllegalStateException> { paginatorWithEventLoop.forEachAsync { } }
+        assertFailsWith<IllegalStateException> { paginatorWithEventLoop.collectAllAsync() }
+        assertFailsWith<IllegalStateException> { paginatorWithEventLoop.forEachPageAsync { } }
+
+        val eventLoopSender =
+            object : Sender {
+                override fun executor(): Executor = eventLoop
+
+                override fun send(
+                    request: Request,
+                    options: RequestOptions,
+                ): Response {
+                    calls.incrementAndGet()
+                    return textResponse(request, "a")
+                }
+            }
+        val paginatorWithSenderEventLoop = AsyncPaginator(eventLoopSender, initialRequest(), strategy())
+        assertFailsWith<IllegalStateException> { paginatorWithSenderEventLoop.forEachAsync { } }
+        assertFailsWith<IllegalStateException> { paginatorWithSenderEventLoop.collectAllAsync() }
+        assertFailsWith<IllegalStateException> { paginatorWithSenderEventLoop.forEachPageAsync { } }
+        assertEquals(0, calls.get(), "event-loop rejection must happen before any exchange")
+    }
 }
 
-/**
- * A single-thread, caller-driven [Executor]: tasks are queued and run only when the test pumps
- * them via [runNext]/[runAll]. Lets a test interleave external settling of the result future with
- * the paginator's trampoline tasks deterministically, without sleeps.
- */
 private class ManualExecutor : Executor {
     private val tasks = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
 
@@ -934,14 +1101,12 @@ private class ManualExecutor : Executor {
         tasks.add(command)
     }
 
-    /** Runs the next queued task, if any. Returns `true` if a task ran. */
     fun runNext(): Boolean {
         val task = tasks.poll() ?: return false
         task.run()
         return true
     }
 
-    /** Drains the queue, running tasks (including any they enqueue) until empty. */
     fun runAll() {
         while (runNext()) {
             // keep draining
@@ -949,11 +1114,6 @@ private class ManualExecutor : Executor {
     }
 }
 
-/**
- * An [Executor] that runs the first [allowed] dispatches inline and rejects every dispatch after
- * that with a [RejectedExecutionException]. Lets a test allow the paginator's initial drive entry
- * but reject the re-entry the deferred-completion callback schedules — deterministically, no sleeps.
- */
 private class RejectAfterNExecutor(
     private val allowed: Int,
 ) : Executor {
@@ -968,10 +1128,6 @@ private class RejectAfterNExecutor(
     }
 }
 
-/**
- * A [textResponse] whose body `close()` always throws, letting tests exercise the paginator's
- * defensive close handling on the drain path.
- */
 private fun closeThrowingResponse(
     request: Request,
     body: String,
@@ -983,7 +1139,7 @@ private fun closeThrowingResponse(
 
             override fun contentLength(): Long = delegate.body?.contentLength() ?: -1L
 
-            override fun source(): BufferedSource = delegate.body!!.source()
+            override fun source(): BufferedSource = checkNotNull(delegate.body).source()
 
             override fun close() {
                 throw IOException("close exploded on drain")
@@ -992,10 +1148,6 @@ private fun closeThrowingResponse(
     return delegate.newBuilder().body(throwingBody).build()
 }
 
-/**
- * A [textResponse] whose [Response.close] increments [closeCounter], letting tests assert the
- * paginator closes each response exactly once.
- */
 private fun countingResponse(
     request: Request,
     body: String,
@@ -1009,7 +1161,7 @@ private fun countingResponse(
 
             override fun contentLength(): Long = delegate.body?.contentLength() ?: -1L
 
-            override fun source(): BufferedSource = delegate.body!!.source()
+            override fun source(): BufferedSource = checkNotNull(delegate.body).source()
 
             override fun close() {
                 closeCounter.incrementAndGet()

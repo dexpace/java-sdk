@@ -7,19 +7,15 @@
 
 package org.dexpace.sdk.core.pagination
 
-import org.dexpace.sdk.core.http.common.UrlAuthority
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import java.net.MalformedURLException
-import java.net.URI
-import java.net.URISyntaxException
+import org.dexpace.sdk.core.internal.UrlResolver
 import java.net.URL
 
 /**
  * RFC 5988 `Link` header [PaginationStrategy]. The server emits a `Link` header on each
- * page response with a `rel="next"` segment carrying the next page's full URL; the
- * strategy follows that URL while preserving the initial request's method, headers, and
- * body.
+ * page response with a `rel="next"` segment carrying the next page's URL; the strategy follows
+ * that URL while preserving the initial request's method, body, and non-secret headers.
  *
  * Wire shape:
  *
@@ -29,14 +25,15 @@ import java.net.URL
  *   `rel="next"` segment.
  *
  * Per RFC 8288 a `rel="next"` target may be a relative reference (e.g.
- * `</things?page=2>; rel="next"`). The strategy resolves such targets against the
- * originating page's response URL, so both absolute and relative `next` links paginate
- * correctly. A target is followed only when `java.net.URI` parses both it and the URL it
- * resolves to, so a raw space, `|` or `\` ends the stream; when an absolute target names its own
- * authority, which `https:/host/p` does not; and when the resolved authority has a non-empty
- * host, at most one `@`, only RFC 3986 authority characters and a port of digits. Any other
- * target, or one `java.net.URL` cannot resolve, such as one with an unknown scheme, is treated as
- * end-of-stream rather than aborting iteration.
+ * `</things?page=2>; rel="next"` or `<?page=2>; rel="next"`). The strategy resolves relative
+ * references against the originating page's response URL per RFC 3986 §5.2.2 and §5.2.4, keeping
+ * the base path on query-only references and removing dot segments. A target whose resolved text
+ * `java.net.URI` or `java.net.URL` rejects, whose scheme is not `http` or `https`, whose host
+ * (after userinfo removal) is empty, or whose explicit port is outside `1..65535` is treated as
+ * end-of-stream rather than aborting iteration (PAGE-19, SD-59). When the resolved target has a
+ * different origin from `initialRequest` (or no origin on a different scheme or authority),
+ * built-in secret headers (`Authorization`, `Proxy-Authorization`, `Cookie`) and userinfo are
+ * dropped (PAGE-23, PAGE-37, SD-44).
  *
  * The parser implements the subset of RFC 5988 that REST APIs actually use:
  *
@@ -77,49 +74,20 @@ public class LinkHeaderPaginationStrategy<T>
         }
 
         /**
-         * Resolves [nextUrlString] (which may be an absolute or relative reference per
-         * RFC 8288) against the originating page's response URL. Returns `null` — signalling
-         * end-of-stream — when `java.net.URI` refuses the target or the URL it resolves to, when
-         * an absolute target has no authority of its own, when `java.net.URL` cannot resolve it
-         * (such as an unknown scheme), or when the resolved authority is not plain
-         * ([UrlAuthority.isPlain]).
+         * Resolves [nextUrlString] against the originating page's response URL via SD-59's shared
+         * RFC 3986 resolver ([UrlResolver.resolveFollowableLink]), returning `null` on any
+         * unresolvable, non-`http(s)`, empty-host, or out-of-range-port target (PAGE-19).
+         *
+         * Returns the raw resolved URL (with userinfo intact) so origin comparison runs before
+         * userinfo removal (SD-44, PAGE-23).
          */
         private fun resolveNextUrl(
             response: Response,
             nextUrlString: String,
         ): URL? =
-            try {
-                val base = response.request.url
-                val ref = nextUrlString.trim()
-                val refUri = URI(ref)
-                if (refUri.isAbsolute && refUri.rawAuthority.isNullOrEmpty()) return null
-                val resolved =
-                    if (ref.startsWith("?")) {
-                        // RFC 3986 query-only reference: keep the base's FULL path and replace only the
-                        // query. Both URL(base, ref) and URI.resolve follow the older RFC 2396 here and
-                        // drop the base's last path segment (".../repo/?page=2" instead of
-                        // ".../repo/issues?page=2"), pointing the next page at the wrong resource. Splice
-                        // the already-encoded base components directly so nothing is re-encoded.
-                        URL("${base.protocol}://${base.authority}${base.path}$ref")
-                    } else {
-                        // Full RFC 3986 dot-segment normalization and transport-unaddressable
-                        // host/port checks remain tracked in #565.
-                        URL(base, ref)
-                    }
-                // Validate the resolved URL with java.net.URI and RFC 3986 §3.2's authority
-                // grammar: '\' in userinfo, a second '@', an empty host or a non-ASCII authority
-                // makes java.net.URL read a host other than the one OkHttp connects to. A
-                // percent-encoded host, which OkHttp decodes, is left to #565; a link to another
-                // origin is followed with the initial request's headers, as #268 records.
-                URI(resolved.toExternalForm())
-                if (UrlAuthority.isPlain(resolved)) resolved else null
-            } catch (ignored: MalformedURLException) {
-                // Unresolvable next link (e.g. unknown scheme): stop paginating rather than letting
-                // the exception abort iteration.
-                null
-            } catch (ignored: URISyntaxException) {
-                // Invalid RFC 3986 URI syntax (e.g. backslash or whitespace): stop paginating.
-                null
+            when (val result = UrlResolver.resolveFollowableLink(response.request.url, nextUrlString.trim())) {
+                is UrlResolver.LinkResolution.Resolved -> result.rawUrl
+                is UrlResolver.LinkResolution.Unresolvable -> null
             }
 
         /**

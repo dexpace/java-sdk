@@ -487,6 +487,19 @@ class AsyncHttpPipelineTest {
                 next.processAsync()
             }
         val transport: AsyncHttpClient = AsyncHttpPipelineBuilder(transportClient).append(countingStep).build()
+        val sender =
+            object : org.dexpace.sdk.core.client.Sender {
+                override fun send(
+                    request: Request,
+                    options: RequestOptions,
+                ): Response = transport.executeAsync(request, options).join()
+
+                override fun sendAsync(
+                    request: Request,
+                    options: RequestOptions,
+                    executor: java.util.concurrent.Executor,
+                ): CompletableFuture<Response> = transport.executeAsync(request, options)
+            }
 
         val pageCount = AtomicInteger(0)
         val strategy =
@@ -495,7 +508,10 @@ class AsyncHttpPipelineTest {
                 PageInfo(listOf("item-$n"), if (n < 2) initial else null)
             }
 
-        val items = AsyncPaginator(transport, getRequest(), strategy).collectAllAsync().join()
+        val items =
+            AsyncPaginator(sender, getRequest(), strategy, executor = java.util.concurrent.Executor(Runnable::run))
+                .collectAllAsync()
+                .join()
 
         assertEquals(listOf("item-1", "item-2"), items)
         assertEquals(2, fetches.get(), "two page fetches routed through the pipeline")

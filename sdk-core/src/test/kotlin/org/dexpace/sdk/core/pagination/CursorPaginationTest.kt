@@ -34,7 +34,7 @@ class CursorPaginationTest {
      */
     private val extractor =
         CursorExtractor<String> { resp ->
-            val body = resp.body!!.source().use { it.readUtf8() }
+            val body = checkNotNull(resp.body).source().use { it.readUtf8() }
             val itemsLine = body.lineSequence().firstOrNull { it.startsWith("items=") } ?: "items="
             val cursorLine = body.lineSequence().firstOrNull { it.startsWith("cursor=") } ?: "cursor="
             val itemsRaw = itemsLine.removePrefix("items=")
@@ -45,7 +45,7 @@ class CursorPaginationTest {
 
     @Test
     fun `cursor strategy accepts a Java-style SAM extractor and walks two pages`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "items=a,b\ncursor=n1")
         }
@@ -58,7 +58,7 @@ class CursorPaginationTest {
         val javaStyle =
             object : CursorExtractor<String> {
                 override fun extract(response: Response): CursorResult<String> {
-                    val body = response.body!!.source().use { it.readUtf8() }
+                    val body = checkNotNull(response.body).source().use { it.readUtf8() }
                     val items = body.substringAfter("items=").substringBefore("\n").split(",")
                     val cursor = body.substringAfter("cursor=").ifEmpty { null }
                     return CursorResult(items, cursor)
@@ -71,7 +71,7 @@ class CursorPaginationTest {
 
     @Test
     fun `cursor pagination walks three pages then stops`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "items=a,b,c\ncursor=abc")
         }
@@ -101,7 +101,7 @@ class CursorPaginationTest {
 
     @Test
     fun `cursor pagination returns first-page items only when cursor is absent on page 1`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "items=only-1,only-2\ncursor=")
         }
@@ -113,7 +113,7 @@ class CursorPaginationTest {
 
     @Test
     fun `cursor pagination preserves headers on follow-up requests`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             // First request: confirm authorization header was sent.
             assertEquals("Bearer xyz", req.headers.get("Authorization"))
@@ -138,7 +138,7 @@ class CursorPaginationTest {
 
     @Test
     fun `streamAll yields the same items as iterateAll`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "items=1,2\ncursor=c1")
         }
@@ -159,7 +159,7 @@ class CursorPaginationTest {
         // param name (e.g. `page_token`) covers token-style APIs that reuse this strategy.
         val rawCursor = "a+b/c="
         val encoded = "a%2Bb%2Fc%3D"
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "items=one\ncursor=$rawCursor")
         }
@@ -181,10 +181,10 @@ class CursorPaginationTest {
 
     @Test
     fun `cursor strategy returns PageInfo with next request when cursor present`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req -> textResponse(req, "items=a,b\ncursor=abc") }
         val strategy = CursorPaginationStrategy(extractor, cursorQueryParam = "cursor")
-        val response = client.execute(initialRequest())
+        val response = client.send(initialRequest())
         val info: PageInfo<String> = strategy.parse(response, initialRequest())
         assertEquals(listOf("a", "b"), info.items)
         assertEquals("https://api.example.com/items?cursor=abc", info.nextRequest?.url.toString())

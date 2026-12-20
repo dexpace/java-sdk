@@ -25,7 +25,7 @@ class PaginatorByPageTest {
 
     private val extractor =
         CursorExtractor<String> { resp ->
-            val body = resp.body!!.source().use { it.readUtf8() }
+            val body = checkNotNull(resp.body).source().use { it.readUtf8() }
             val itemsLine = body.lineSequence().firstOrNull { it.startsWith("items=") } ?: "items="
             val cursorLine = body.lineSequence().firstOrNull { it.startsWith("cursor=") } ?: "cursor="
             val itemsRaw = itemsLine.removePrefix("items=")
@@ -37,7 +37,7 @@ class PaginatorByPageTest {
     @Test
     fun `byPage exposes one rich page per HTTP exchange with live response, then closes each`() {
         val closes = AtomicInteger(0)
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on(
             "https://api.example.com/items",
         ) { req -> closeRecordingResponse(req, closes, "items=a,b\ncursor=abc") }
@@ -70,7 +70,7 @@ class PaginatorByPageTest {
     @Test
     fun `byPage stream yields one page per HTTP exchange and closes each`() {
         val closes = AtomicInteger(0)
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on(
             "https://api.example.com/items",
         ) { req -> closeRecordingResponse(req, closes, "items=a,b\ncursor=abc") }

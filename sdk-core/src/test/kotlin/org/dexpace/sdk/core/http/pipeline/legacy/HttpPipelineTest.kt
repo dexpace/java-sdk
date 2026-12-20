@@ -195,6 +195,7 @@ class HttpPipelineTest {
                 }
             }
         val transport: HttpClient = HttpPipelineBuilder(client).append(countingStep).build()
+        val sender = org.dexpace.sdk.core.client.Sender { req, opts -> transport.execute(req, opts) }
 
         val pageCount = AtomicInteger(0)
         val strategy =
@@ -203,7 +204,7 @@ class HttpPipelineTest {
                 PageInfo(listOf("item-$n"), if (n < 2) initial else null)
             }
 
-        val items = Paginator(transport, request(), strategy).iterateAll().toList()
+        val items = Paginator(sender, request(), strategy).iterateAll().toList()
 
         assertEquals(listOf("item-1", "item-2"), items)
         assertEquals(2, client.requests.size, "two page fetches routed through the pipeline")

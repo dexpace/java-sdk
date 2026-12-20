@@ -28,13 +28,13 @@ class LazinessTest {
 
     private val itemsExtractor =
         ItemsExtractor<String> { resp ->
-            val body = resp.body!!.source().use { it.readUtf8() }
+            val body = checkNotNull(resp.body).source().use { it.readUtf8() }
             if (body.isEmpty()) emptyList() else body.split(",")
         }
 
     @Test
     fun `constructing a paginator triggers zero HTTP calls`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "a,b")
         }
@@ -56,7 +56,7 @@ class LazinessTest {
 
     @Test
     fun `each consumed page triggers exactly one fetch`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "a,b")
         }
@@ -95,7 +95,7 @@ class LazinessTest {
 
     @Test
     fun `independent iterators each drive their own fetch sequence`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "a")
         }
@@ -114,7 +114,7 @@ class LazinessTest {
 
     @Test
     fun `taking just one item only fetches the first page`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/items") { req ->
             textResponse(req, "first,second,third")
         }
