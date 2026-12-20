@@ -105,13 +105,4 @@ internal class LoggableRequestBody private constructor(
         }
         return capture.tap.peek().readByteArray(cap.toLong())
     }
-
-    internal companion object {
-        @JvmSynthetic
-        internal fun bounded(
-            delegate: RequestBody,
-            provider: IoProvider,
-            tapLimit: Long,
-        ): LoggableRequestBody = LoggableRequestBody(delegate, provider, tapLimit)
-    }
 }

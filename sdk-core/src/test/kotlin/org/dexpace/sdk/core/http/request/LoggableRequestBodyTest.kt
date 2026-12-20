@@ -254,7 +254,7 @@ class LoggableRequestBodyTest {
     fun `bounded wrapper caps the tap but streams the full body to the sink`() {
         val payload = "0123456789".toByteArray()
         val delegate = RequestBody.create(payload)
-        val wrapper = LoggableRequestBody.bounded(delegate, Io.provider, tapLimit = 4)
+        val wrapper = LoggableRequestBody(delegate, Io.provider, tapLimit = 4)
         val sink = Io.provider.buffer()
 
         wrapper.writeTo(sink)
@@ -267,7 +267,7 @@ class LoggableRequestBodyTest {
     @Test
     fun `bounded wrapper preserves the tap cap and shared capture across a replayable rewrite`() {
         val delegate = RequestBody.create(Io.provider.source("0123456789".toByteArray()))
-        val wrapper = LoggableRequestBody.bounded(delegate, Io.provider, tapLimit = 3)
+        val wrapper = LoggableRequestBody(delegate, Io.provider, tapLimit = 3)
         val replayable = wrapper.toReplayable(Io.provider)
         assertTrue(replayable is LoggableRequestBody)
 
