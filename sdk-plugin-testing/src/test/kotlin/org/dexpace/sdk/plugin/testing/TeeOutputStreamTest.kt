@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.plugin.testing
 
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -24,7 +25,7 @@ import kotlin.test.assertTrue
 @Timeout(30)
 class TeeOutputStreamTest {
     @Test
-    fun `a write returns while the original stream blocks, and drain waits for every byte and line`() {
+    fun `a queued write returns while the original stream blocks, and drain waits for every byte and line`() {
         // A pinned virtual thread printing its trace must not wait on the test runner's stream,
         // which takes locks of its own; the capture's thread does that waiting instead.
         val entered = CountDownLatch(1)
@@ -47,7 +48,7 @@ class TeeOutputStreamTest {
                 }
             }
         val lines = CopyOnWriteArrayList<String>()
-        val tee = TeeOutputStream(downstream, { lines.add(it) })
+        val tee = TeeOutputStream(downstream, { lines.add(it) }, queuesWrite = { true })
         try {
             tee.write("first\n".toByteArray(StandardCharsets.UTF_8))
             assertTrue(entered.await(5, TimeUnit.SECONDS), "the capture's thread must reach the original stream")
@@ -73,7 +74,7 @@ class TeeOutputStreamTest {
     }
 
     @Test
-    fun `a failing original stream loses no later line and drain still returns`() {
+    fun `a failing original stream loses no later queued line and drain still returns`() {
         val downstream =
             object : OutputStream() {
                 override fun write(b: Int): Unit = error("runner stream failed")
@@ -87,7 +88,8 @@ class TeeOutputStreamTest {
                 override fun flush(): Unit = error("runner stream failed")
             }
         val lines = CopyOnWriteArrayList<String>()
-        val tee = TeeOutputStream(downstream, { lines.add(it) }, drainTimeoutMillis = TimeUnit.SECONDS.toMillis(5))
+        val tee =
+            TeeOutputStream(downstream, { lines.add(it) }, TimeUnit.SECONDS.toMillis(5), queuesWrite = { true })
         try {
             tee.write("a\n".toByteArray(StandardCharsets.UTF_8))
             tee.write("b\n".toByteArray(StandardCharsets.UTF_8))
@@ -107,7 +109,7 @@ class TeeOutputStreamTest {
                     release.await()
                 }
             }
-        val tee = TeeOutputStream(downstream, {}, drainTimeoutMillis = DRAIN_WAIT_MILLIS)
+        val tee = TeeOutputStream(downstream, {}, DRAIN_WAIT_MILLIS, queuesWrite = { true })
         try {
             tee.write('x'.code)
             assertFailsWith<IllegalStateException> { tee.drain() }
@@ -118,10 +120,10 @@ class TeeOutputStreamTest {
     }
 
     @Test
-    fun `single-byte and offset writes reach the original stream and the recorded lines`() {
+    fun `single-byte and offset queued writes reach the original stream and the recorded lines`() {
         val copied = ByteArrayOutputStream()
         val lines = CopyOnWriteArrayList<String>()
-        val tee = TeeOutputStream(copied, { lines.add(it) })
+        val tee = TeeOutputStream(copied, { lines.add(it) }, queuesWrite = { true })
         try {
             tee.write('a'.code)
             tee.write('\n'.code)
@@ -130,6 +132,46 @@ class TeeOutputStreamTest {
             assertEquals(listOf("a", "bc"), lines)
             assertEquals("a\nbc\n", String(copied.toByteArray(), StandardCharsets.UTF_8))
         } finally {
+            tee.stop()
+        }
+    }
+
+    @Test
+    fun `a platform thread writes in place, so its bytes and lines are there when the write returns`() {
+        // The default for a platform thread: its output reaches the runner's stream before the
+        // print returns, so the runner reports it with the test that printed it.
+        val copied = ByteArrayOutputStream()
+        val lines = CopyOnWriteArrayList<String>()
+        val tee = TeeOutputStream(copied, { lines.add(it) })
+        try {
+            tee.write("a\nb".toByteArray(StandardCharsets.UTF_8))
+            assertEquals("a\nb", String(copied.toByteArray(), StandardCharsets.UTF_8))
+            assertEquals(listOf("a"), lines)
+            tee.drain()
+            assertEquals(listOf("a", "b"), lines)
+        } finally {
+            tee.stop()
+        }
+    }
+
+    @Test
+    fun `a virtual thread's write is queued, so it returns while the original stream blocks`() {
+        val executor = BuiltInRoutes.newVirtualThreadExecutorOrNull()
+        assumeTrue(executor != null, "Virtual threads require JDK 21+")
+        val release = CountDownLatch(1)
+        val downstream =
+            object : OutputStream() {
+                override fun write(b: Int) {
+                    release.await()
+                }
+            }
+        val tee = TeeOutputStream(downstream, {})
+        try {
+            val written = requireNotNull(executor).submit { tee.write('x'.code) }
+            written.get(5, TimeUnit.SECONDS)
+        } finally {
+            release.countDown()
+            executor?.shutdownNow()
             tee.stop()
         }
     }
