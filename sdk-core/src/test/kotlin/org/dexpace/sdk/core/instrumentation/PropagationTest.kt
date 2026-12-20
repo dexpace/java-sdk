@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.http.pipeline.CallSpanLifecycle
 import org.dexpace.sdk.core.http.pipeline.ChainAttributes
 import org.dexpace.sdk.core.http.pipeline.EngineDriver
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.descend
@@ -504,6 +505,35 @@ class PropagationTest {
             customLocal.set("inherited")
             derived.sendAsync(sampleRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS).close()
             assertEquals("inherited", seen.get())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `propagator a plugin registers from its install scope is captured and restored`() {
+        // CALL-10: a propagator registered through a plugin's install scope is captured on
+        // sendAsync like one the application registers.
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val seenInHook = AtomicReference<String?>()
+            val contextPlugin =
+                object : HttpPlugin {
+                    override val id: String = "acme.context"
+
+                    override fun install(builder: HttpPipeline.Builder) {
+                        builder.propagate(threadLocalPropagator(customLocal))
+                        builder.onRequest(Position.CALL) { req, _ ->
+                            seenInHook.set(customLocal.get())
+                            req
+                        }
+                    }
+                }
+            val pipeline = HttpPipeline.builder(okTransport()).install(contextPlugin).build()
+
+            customLocal.set("plugin-ctx")
+            pipeline.sendAsync(sampleRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS).close()
+            assertEquals("plugin-ctx", seenInHook.get())
         } finally {
             pool.shutdownNow()
         }

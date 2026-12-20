@@ -35,6 +35,13 @@ class OriginTest {
     }
 
     @Test
+    fun `ASCII case folding lowers the A and Z range bounds`() {
+        assertEquals("a.example", Origin.parseTrustedOrigin("https://A.example").host)
+        assertEquals("z.example", assertNotNull(Origin.of(URL("https://Z.example/p"))).host)
+        assertEquals("https://a.example", Origin.redactedTargetOrigin(URL("https://A.example/p")))
+    }
+
+    @Test
     fun `different port, different scheme, and trailing dot are untrusted`() {
         val root = URL("https://ibm.example/")
         assertFalse(Origin.isSameOriginOrIdentity(URL("https://ibm.example:8443/"), root))

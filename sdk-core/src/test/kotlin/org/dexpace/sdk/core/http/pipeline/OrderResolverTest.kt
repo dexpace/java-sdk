@@ -17,6 +17,7 @@ import java.net.URL
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class OrderResolverTest {
@@ -147,6 +148,12 @@ class OrderResolverTest {
         assertFailsWith<IllegalArgumentException> { Order.after("") }
         assertEquals(Order.before("a").andAfter("b"), Order.after("b").andBefore("a"))
         assertEquals(Order.NONE, Order.before())
+    }
+
+    @Test
+    fun `Order equality tells apart orders that differ only in their after ids`() {
+        assertNotEquals(Order.after("a"), Order.after("b"))
+        assertNotEquals(Order.before("x").andAfter("a"), Order.before("x"))
     }
 
     @Test

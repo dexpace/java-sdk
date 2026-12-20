@@ -8,13 +8,17 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import java.net.URL
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -350,6 +354,36 @@ class SecretCheckTest {
         assertNull(sent.headers.get(HttpHeaderName.AUTHORIZATION))
         assertEquals(1, events.size)
         assertEquals("[malformed url]", events.single().targetOrigin)
+    }
+
+    @Test
+    fun `empty pipeline strips secrets from a URL with no origin on both fast-path shapes`() {
+        // SD-18: an empty pipeline's fast paths, with and without a timeout, stand down for a URL
+        // with no valid origin, so the engine still strips its secrets. The transport is
+        // blocking-only: FakeHttpTransport overrides executeAsync, which keeps a pipeline off both
+        // fast paths whatever the URL.
+        val sent = ArrayList<Request>()
+        val sender =
+            Sender.of(
+                HttpTransport { req, _ ->
+                    sent.add(req)
+                    okResponse(req)
+                },
+            )
+        val req =
+            Request.builder()
+                .get()
+                .url(URL("https:evil.example/p"))
+                .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer secret")
+                .build()
+
+        sender.send(req).close()
+        sender.send(req, RequestOptions.builder().timeout(Duration.ofSeconds(30)).build()).close()
+
+        assertEquals(2, sent.size)
+        for (each in sent) {
+            assertNull(each.headers.get(HttpHeaderName.AUTHORIZATION))
+        }
     }
 
     @Test

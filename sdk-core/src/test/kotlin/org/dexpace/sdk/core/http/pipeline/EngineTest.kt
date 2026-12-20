@@ -44,6 +44,7 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
+import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
@@ -944,6 +945,25 @@ class EngineTest {
         assertFalse(interceptorSawFlag.get(), "cancel running on caller thread must leave flag clear")
         assertFalse(Thread.currentThread().isInterrupted, "caller flag must be clear after call deadline")
         assertNestedParkPreservesCallerInterrupt()
+    }
+
+    @Test
+    fun `sync park ends a pending async transport stage at the attempt deadline`() {
+        // CALL-5: with no scheduler the parked sync caller is what notices the attempt deadline,
+        // and with call time left the attempt ends with the retryable attempt-deadline error.
+        val never = CompletableFuture<Response>()
+        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> never }
+        val pipeline = HttpPipeline.builder(transport).remove(Retry.ID).build()
+        val opts =
+            RequestOptions.builder()
+                .timeout(Duration.ofSeconds(10))
+                .attemptTimeout(Duration.ofMillis(200))
+                .build()
+        val start = System.nanoTime()
+        val failure = assertFailsWith<NetworkException> { pipeline.send(sampleReq, opts) }
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+        assertEquals("Attempt deadline exceeded (RequestOptions.attemptTimeout)", failure.message)
+        assertTrue(elapsedMs < 5_000L, "the attempt deadline must end the attempt, elapsed=${elapsedMs}ms")
     }
 
     private fun assertNestedParkPreservesCallerInterrupt() {

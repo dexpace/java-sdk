@@ -48,6 +48,7 @@ import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -2731,6 +2732,56 @@ class AuthTest {
         } finally {
             perCallExecutor.shutdownNow()
         }
+    }
+
+    @Test
+    fun `inline token fetch claimed by a Call NONE waiter keeps the token request's own timeout`() {
+        // CALL-15: a fetch run inline is bound to the deadlines of the caller running it. Call.NONE
+        // has none, so its token request runs under the options the credential sends it with.
+        val tokenUrl = "https://api.example/token"
+        val tokenTimeout = Duration.ofSeconds(30)
+        val remainingAtToken = AtomicReference<Duration?>()
+        val tokenRequests = AtomicInteger(0)
+        val cred =
+            object : TokenCredential {
+                override fun getToken(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): BearerToken =
+                    sender.send(
+                        Request.builder().get().url(tokenUrl).build(),
+                        RequestOptions.builder().timeout(tokenTimeout).build(),
+                    ).use { BearerToken("none-waiter-tok", null) }
+            }
+        val pipelineCall = AtomicReference<Call>()
+        val transport =
+            FakeHttpTransport().respond { req, call ->
+                if (req.url.toString() == tokenUrl) {
+                    tokenRequests.incrementAndGet()
+                    remainingAtToken.set(call.remaining())
+                } else {
+                    pipelineCall.set(call)
+                }
+                okResponse(req)
+            }
+        // An executor that only queues leaves the fetch a pipeline call starts unstarted until a
+        // waiter claims it.
+        val queued = CopyOnWriteArrayList<Runnable>()
+        val pipeline = HttpPipeline.builder(transport).executor(Executor { queued.add(it) }).build()
+        pipeline.send(getRequest()).close()
+        val bearer = HttpBearerAuthenticator("oauth", cred)
+        val scopes = listOf("read")
+
+        val starterStage = bearer.authenticateAsync(getRequest(), pipelineCall.get(), scopes)
+        assertEquals(1, queued.size, "the starting call's fetch must wait on the pipeline executor")
+        val stamped = bearer.authenticate(getRequest(), Call.NONE, scopes)
+
+        assertEquals("Bearer none-waiter-tok", stamped.headers.get(HttpHeaderName.AUTHORIZATION))
+        assertEquals(1, tokenRequests.get())
+        val remaining = assertNotNull(remainingAtToken.get(), "the token request must keep its own timeout")
+        assertTrue(remaining > Duration.ZERO && remaining <= tokenTimeout, "remaining=$remaining")
+        val starterStamped = starterStage.toCompletableFuture().get(5, TimeUnit.SECONDS)
+        assertEquals("Bearer none-waiter-tok", starterStamped.headers.get(HttpHeaderName.AUTHORIZATION))
     }
 
     @Test

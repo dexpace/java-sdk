@@ -162,6 +162,19 @@ class DescribeTest {
     }
 
     @Test
+    fun `executor and scheduler lines each report their own setting`() {
+        val executorOnly = HttpPipeline.builder(BlockingFakeTransport()).executor(Executor { it.run() }).build()
+        val schedulerOnly = HttpPipeline.builder(BlockingFakeTransport()).scheduler(ManualScheduler()).build()
+
+        val executorLines = executorOnly.describe().lines()
+        assertTrue("  executor: configured" in executorLines, executorOnly.describe())
+        assertTrue("  scheduler: none" in executorLines, executorOnly.describe())
+        val schedulerLines = schedulerOnly.describe().lines()
+        assertTrue("  executor: none" in schedulerLines, schedulerOnly.describe())
+        assertTrue("  scheduler: configured" in schedulerLines, schedulerOnly.describe())
+    }
+
+    @Test
     fun `derived pipeline after replace-in-place and remove preserves order and omits removed defaults`() {
         val v1 = simpleCallPlugin("acme.alpha", "1.0.0")
         val v2 = simpleCallPlugin("acme.alpha", "2.0.0")
