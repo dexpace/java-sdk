@@ -1682,6 +1682,10 @@ public final class org/dexpace/sdk/core/http/pipeline/plugins/Auth$Companion {
 	public final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Auth$Builder;
 }
 
+public abstract interface class org/dexpace/sdk/core/http/pipeline/plugins/EventHandler {
+	public abstract fun handle (Ljava/lang/Object;J)V
+}
+
 public final class org/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel : java/lang/Enum {
 	public static final field BODY_AND_HEADERS Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
 	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel$Companion;
@@ -1758,6 +1762,21 @@ public final class org/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder : 
 
 public final class org/dexpace/sdk/core/http/pipeline/plugins/Logging$Companion {
 	public final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Monitor : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/Monitor$Companion;
+	public static final field ID Ljava/lang/String;
+	public synthetic fun <init> (Ljava/lang/Object;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun create ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Monitor;
+	public fun getId ()Ljava/lang/String;
+	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
+	public final fun subscribe (Lorg/dexpace/sdk/core/http/pipeline/events/EventDefinition;Lorg/dexpace/sdk/core/http/pipeline/plugins/EventHandler;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Subscription;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Monitor$Companion {
+	public final fun create ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Monitor;
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/plugins/Redirect : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
@@ -1887,6 +1906,10 @@ public final class org/dexpace/sdk/core/http/pipeline/plugins/SetDate : org/dexp
 
 public final class org/dexpace/sdk/core/http/pipeline/plugins/SetDate$Companion {
 	public final fun create ()Lorg/dexpace/sdk/core/http/pipeline/plugins/SetDate;
+}
+
+public abstract interface class org/dexpace/sdk/core/http/pipeline/plugins/Subscription : java/lang/AutoCloseable {
+	public abstract fun close ()V
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/plugins/ThrowOnHttpError : org/dexpace/sdk/core/http/pipeline/HttpPlugin {

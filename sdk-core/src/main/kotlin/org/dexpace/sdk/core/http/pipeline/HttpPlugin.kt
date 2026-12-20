@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
+import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.pipeline.plugins.SetDate
@@ -99,6 +100,7 @@ internal val builtInPluginClasses: Set<Class<*>> =
         Auth::class.java,
         Idempotency::class.java,
         Logging::class.java,
+        Monitor::class.java,
         Redirect::class.java,
         Retry::class.java,
         SetDate::class.java,

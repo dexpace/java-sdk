@@ -119,6 +119,7 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.plugins.Auth",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Idempotency",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Logging",
+                "org.dexpace.sdk.core.http.pipeline.plugins.Monitor",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Redirect",
                 "org.dexpace.sdk.core.http.pipeline.plugins.RedirectContext",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Retry",
@@ -435,13 +436,32 @@ class RedactedToStringTest {
             bindCallSpan = false,
         )
 
-    private fun sampleSmallPluginToStrings(): List<Pair<String, String>> =
-        listOf(
+    private fun sampleSmallPluginToStrings(): List<Pair<String, String>> {
+        val monitor = org.dexpace.sdk.core.http.pipeline.plugins.Monitor.create()
+        val secretHandler =
+            object : org.dexpace.sdk.core.http.pipeline.plugins.EventHandler<
+                org.dexpace.sdk.core.http.pipeline.events.CallStarted,
+                > {
+                override fun handle(
+                    payload: org.dexpace.sdk.core.http.pipeline.events.CallStarted,
+                    callId: Long,
+                ) = Unit
+
+                override fun toString(): String = "SecretHandler($PLANTED_AUTH, $PLANTED_QUERY)"
+            }
+        val sub =
+            monitor.subscribe(
+                org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED,
+                secretHandler,
+            )
+        return listOf(
             "Idempotency" to
                 org.dexpace.sdk.core.http.pipeline.plugins.Idempotency.builder()
                     .keyGenerator { PLANTED_API_KEY }
                     .build()
                     .toString(),
+            "Monitor" to monitor.toString(),
+            "Subscription" to sub.toString(),
             "SetDate" to org.dexpace.sdk.core.http.pipeline.plugins.SetDate.create().toString(),
             "ThrowOnHttpError" to org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError.create().toString(),
             "UserAgent" to
@@ -451,6 +471,7 @@ class RedactedToStringTest {
                     .build()
                     .toString(),
         )
+    }
 
     private fun sampleCoreEventPayloads(
         call: Call,

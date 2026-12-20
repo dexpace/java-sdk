@@ -26,6 +26,7 @@ import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletionStage
 
 /**
  * Single suspend call shell executed by both synchronous and asynchronous drivers (SD-24, §6.2.3).
@@ -343,37 +344,124 @@ private suspend fun executeTransportStageWithEvents(
     val transport = call.requirePlan().transport
     TransportFailures.checkBeforeSend(call)
     call.totalAttempts += 1
-    val attemptNum = call.attempt
-    val hopNum = call.hop
-    val isReplay = call.isReplay
-    emitAttemptStarted(call, attemptNum, hopNum, isReplay, request)
+    emitAttemptStarted(call, call.attempt, call.hop, call.isReplay, request)
     val measureAttempt = call.isObserved(CoreEvents.ATTEMPT_FINISHED)
     val attemptStartNanos = if (measureAttempt) call.clock.monotonic() else 0L
     val prevPhase = call.phase
     call.phase = Call.PHASE_TRANSPORT
+    val stage = startAsyncStageOrNullWithEvents(transport, request, call, measureAttempt, attemptStartNanos, prevPhase)
+    if (stage != null) {
+        return awaitTransportStageWithEvents(call, stage, measureAttempt, attemptStartNanos, prevPhase)
+    }
+    return executeBlockingBodyWithEvents(transport, call, request, measureAttempt, attemptStartNanos, prevPhase)
+}
+
+@Throws(IOException::class)
+private fun startAsyncStageOrNullWithEvents(
+    transport: HttpTransport,
+    request: Request,
+    call: Call,
+    measureAttempt: Boolean,
+    attemptStartNanos: Long,
+    prevPhase: Int,
+): CompletionStage<Response>? =
+    try {
+        startAsyncStageOrNull(transport, request, call, prevPhase)
+    } catch (io: IOException) {
+        val mapped = mapTransportIo(call, io)
+        recordTransportAbortPhaseIfNeeded(call, mapped)
+        emitAttemptFinished(
+            call,
+            call.attempt,
+            call.hop,
+            call.isReplay,
+            null,
+            mapped,
+            measureAttempt,
+            attemptStartNanos,
+        )
+        throw mapped
+    } catch (t: Throwable) {
+        recordTransportAbortPhaseIfNeeded(call, t)
+        emitAttemptFinished(call, call.attempt, call.hop, call.isReplay, null, t, measureAttempt, attemptStartNanos)
+        throw t
+    }
+
+@Throws(IOException::class)
+private suspend fun awaitTransportStageWithEvents(
+    call: Call,
+    stage: CompletionStage<Response>,
+    measureAttempt: Boolean,
+    attemptStartNanos: Long,
+    prevPhase: Int,
+): Response {
     var response: Response? = null
     try {
-        val stage = startAsyncStageOrNull(transport, request, call, prevPhase)
-        val raw =
-            if (stage != null) {
-                Suspensions.awaitStage(call, stage, isTransportStage = true, restorePhase = prevPhase)
-            } else {
-                BlockingRegions.run(call) { runTransportExecute(transport, request, call) }
-            }
+        val raw = Suspensions.awaitStage(call, stage, isTransportStage = true, restorePhase = prevPhase)
         response = raw
         checkUnabortedAfterTransport(call)
-        emitAttemptFinished(call, attemptNum, hopNum, isReplay, raw, null, measureAttempt, attemptStartNanos)
+        emitAttemptFinished(call, call.attempt, call.hop, call.isReplay, raw, null, measureAttempt, attemptStartNanos)
         return raw
     } catch (io: IOException) {
         closeIfHeld(response)
         val mapped = mapTransportIo(call, io)
         recordTransportAbortPhaseIfNeeded(call, mapped)
-        emitAttemptFinished(call, attemptNum, hopNum, isReplay, null, mapped, measureAttempt, attemptStartNanos)
+        emitAttemptFinished(
+            call,
+            call.attempt,
+            call.hop,
+            call.isReplay,
+            null,
+            mapped,
+            measureAttempt,
+            attemptStartNanos,
+        )
         throw mapped
     } catch (t: Throwable) {
         closeIfHeld(response)
         recordTransportAbortPhaseIfNeeded(call, t)
-        emitAttemptFinished(call, attemptNum, hopNum, isReplay, null, t, measureAttempt, attemptStartNanos)
+        emitAttemptFinished(call, call.attempt, call.hop, call.isReplay, null, t, measureAttempt, attemptStartNanos)
+        throw t
+    } finally {
+        call.phase = prevPhase
+    }
+}
+
+@Throws(IOException::class)
+private fun executeBlockingBodyWithEvents(
+    transport: HttpTransport,
+    call: Call,
+    request: Request,
+    measureAttempt: Boolean,
+    attemptStartNanos: Long,
+    prevPhase: Int,
+): Response {
+    var response: Response? = null
+    try {
+        val raw = BlockingRegions.run(call) { runTransportExecute(transport, request, call) }
+        response = raw
+        checkUnabortedAfterTransport(call)
+        emitAttemptFinished(call, call.attempt, call.hop, call.isReplay, raw, null, measureAttempt, attemptStartNanos)
+        return raw
+    } catch (io: IOException) {
+        closeIfHeld(response)
+        val mapped = mapTransportIo(call, io)
+        recordTransportAbortPhaseIfNeeded(call, mapped)
+        emitAttemptFinished(
+            call,
+            call.attempt,
+            call.hop,
+            call.isReplay,
+            null,
+            mapped,
+            measureAttempt,
+            attemptStartNanos,
+        )
+        throw mapped
+    } catch (t: Throwable) {
+        closeIfHeld(response)
+        recordTransportAbortPhaseIfNeeded(call, t)
+        emitAttemptFinished(call, call.attempt, call.hop, call.isReplay, null, t, measureAttempt, attemptStartNanos)
         throw t
     } finally {
         call.phase = prevPhase
@@ -393,34 +481,11 @@ internal fun executeBlockingTransport(
         call.phase = Call.PHASE_TRANSPORT
         return executeBlockingBodyNoEvents(transport, call, request, prevPhase)
     }
-    val attemptNum = call.attempt
-    val hopNum = call.hop
-    val isReplay = call.isReplay
-    emitAttemptStarted(call, attemptNum, hopNum, isReplay, request)
+    emitAttemptStarted(call, call.attempt, call.hop, call.isReplay, request)
     val measureAttempt = call.isObserved(CoreEvents.ATTEMPT_FINISHED)
     val attemptStartNanos = if (measureAttempt) call.clock.monotonic() else 0L
     call.phase = Call.PHASE_TRANSPORT
-    var response: Response? = null
-    try {
-        val raw = BlockingRegions.run(call) { runTransportExecute(transport, request, call) }
-        response = raw
-        checkUnabortedAfterTransport(call)
-        emitAttemptFinished(call, attemptNum, hopNum, isReplay, raw, null, measureAttempt, attemptStartNanos)
-        return raw
-    } catch (io: IOException) {
-        closeIfHeld(response)
-        val mapped = mapTransportIo(call, io)
-        recordTransportAbortPhaseIfNeeded(call, mapped)
-        emitAttemptFinished(call, attemptNum, hopNum, isReplay, null, mapped, measureAttempt, attemptStartNanos)
-        throw mapped
-    } catch (t: Throwable) {
-        closeIfHeld(response)
-        recordTransportAbortPhaseIfNeeded(call, t)
-        emitAttemptFinished(call, attemptNum, hopNum, isReplay, null, t, measureAttempt, attemptStartNanos)
-        throw t
-    } finally {
-        call.phase = prevPhase
-    }
+    return executeBlockingBodyWithEvents(transport, call, request, measureAttempt, attemptStartNanos, prevPhase)
 }
 
 @Throws(IOException::class)
