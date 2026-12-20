@@ -25,14 +25,10 @@ import java.net.URI
  *   `:`, which RFC 7617 section 2 makes invalid.
  */
 public class BasicChallengeHandler(username: String, password: String) : ChallengeHandler {
-    private val authHeaderValue: String
-
-    init {
-        // Non-empty, not non-blank: RFC 7617 permits whitespace-only credentials, where
-        // DigestChallengeHandler's isNotBlank follows RFC 7616. basicCredential also refuses a
-        // username holding ':' (RFC 7617 section 2).
-        authHeaderValue = basicCredential("username", username, password)
-    }
+    // Non-empty, not non-blank: RFC 7617 permits whitespace-only credentials, where
+    // DigestChallengeHandler's isNotBlank follows RFC 7616. basicCredential also refuses a
+    // username holding ':' (RFC 7617 section 2).
+    private val authHeaderValue = basicCredential("username", username, password)
 
     override fun canHandle(challenges: List<AuthenticateChallenge>): Boolean =
         challenges.any { it.scheme.equals("Basic", ignoreCase = true) }

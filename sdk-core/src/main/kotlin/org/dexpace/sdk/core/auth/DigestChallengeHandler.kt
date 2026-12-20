@@ -79,8 +79,8 @@ public class DigestChallengeHandler
             challenges: List<AuthenticateChallenge>,
             isProxy: Boolean,
         ): AuthorizationHeader? {
-            val picked = pickChallenge(challenges) ?: return null
-            val headerValue = buildAuthorization(method, uri, picked.first, picked.second)
+            val (challenge, algorithm) = pickChallenge(challenges) ?: return null
+            val headerValue = buildAuthorization(method, uri, challenge, algorithm)
             val headerName = if (isProxy) "Proxy-Authorization" else "Authorization"
             return AuthorizationHeader(headerName, headerValue)
         }
@@ -107,10 +107,9 @@ public class DigestChallengeHandler
             val candidates = challenges.mapNotNull(::toCandidate)
             // Pick the candidate whose algorithm appears earliest in our preference list.
             // Returns null when no candidate matches any preferred algorithm.
-            for (preferred in preferredAlgorithms) {
-                candidates.firstOrNull { it.second == preferred }?.let { return it }
+            return preferredAlgorithms.firstNotNullOfOrNull { preferred ->
+                candidates.firstOrNull { it.second == preferred }
             }
-            return null
         }
 
         /**
@@ -168,28 +167,29 @@ public class DigestChallengeHandler
                     hash(algorithm, "$ha1:$nonce:$ha2", charset)
                 }
 
-            val sb = StringBuilder(AUTH_HEADER_INITIAL_CAP).append("Digest ")
-            appendQuoted(sb, "username", username)
-            sb.append(", ")
-            appendQuoted(sb, "realm", realm)
-            sb.append(", ")
-            appendQuoted(sb, "nonce", nonce)
-            sb.append(", ")
-            appendQuoted(sb, "uri", uriValue)
-            if (qop != null) {
-                sb.append(", qop=").append(qop)
-                sb.append(", nc=").append(nc)
-                sb.append(", ")
-                appendQuoted(sb, "cnonce", cnonce)
+            return buildString(AUTH_HEADER_INITIAL_CAP) {
+                append("Digest ")
+                appendQuoted("username", username)
+                append(", ")
+                appendQuoted("realm", realm)
+                append(", ")
+                appendQuoted("nonce", nonce)
+                append(", ")
+                appendQuoted("uri", uriValue)
+                if (qop != null) {
+                    append(", qop=").append(qop)
+                    append(", nc=").append(nc)
+                    append(", ")
+                    appendQuoted("cnonce", cnonce)
+                }
+                append(", ")
+                appendQuoted("response", response)
+                append(", algorithm=").append(algorithm.headerName)
+                if (opaque != null) {
+                    append(", ")
+                    appendQuoted("opaque", opaque)
+                }
             }
-            sb.append(", ")
-            appendQuoted(sb, "response", response)
-            sb.append(", algorithm=").append(algorithm.headerName)
-            if (opaque != null) {
-                sb.append(", ")
-                appendQuoted(sb, "opaque", opaque)
-            }
-            return sb.toString()
         }
 
         /** HA1 = H(username:realm:password); -sess wraps it with nonce + cnonce per RFC 7616 §3.4.2. */
@@ -244,7 +244,7 @@ public class DigestChallengeHandler
          * challenge advertises `charset=UTF-8` (case-insensitive), ISO-8859-1 otherwise.
          */
         private fun resolveCharset(charsetParameter: String?): Charset =
-            if (charsetParameter != null && charsetParameter.equals("utf-8", ignoreCase = true)) {
+            if (charsetParameter.equals("utf-8", ignoreCase = true)) {
                 Charsets.UTF_8
             } else {
                 Charsets.ISO_8859_1
@@ -259,10 +259,8 @@ public class DigestChallengeHandler
          * — [pickChallenge] uses [qopSupportsAuth] to filter, so a non-null parameter that
          * reaches this code is expected to contain `auth`, but we re-check defensively.
          */
-        private fun pickQopToken(qopParameter: String?): String? {
-            if (qopParameter == null) return null // legacy RFC 2069
-            return if (qopSupportsAuth(qopParameter)) "auth" else null
-        }
+        private fun pickQopToken(qopParameter: String?): String? =
+            if (qopParameter != null && qopSupportsAuth(qopParameter)) "auth" else null
 
         /** Renders the digest-uri-value per RFC 7616 §3.4. We use the request-target form. */
         private fun digestUri(uri: URI): String {
@@ -325,7 +323,7 @@ public class DigestChallengeHandler
         }
 
         public companion object {
-            private val DEFAULT_PREFERENCE: List<DigestAlgorithm> =
+            private val DEFAULT_PREFERENCE =
                 listOf(
                     DigestAlgorithm.SHA_256,
                     DigestAlgorithm.SHA_256_SESS,
@@ -333,7 +331,7 @@ public class DigestChallengeHandler
                     DigestAlgorithm.MD5_SESS,
                 )
 
-            private val HEX_DIGITS: CharArray = "0123456789abcdef".toCharArray()
+            private val HEX_DIGITS = "0123456789abcdef".toCharArray()
 
             /**
              * Process-wide CSPRNG for the Digest client nonce (`cnonce`). A single shared
@@ -341,7 +339,7 @@ public class DigestChallengeHandler
              * sharing one avoids per-handler seeding cost while still drawing from a
              * cryptographically-strong source (RFC 7616 §3.4.6, S-3).
              */
-            private val SECURE_RANDOM: SecureRandom = SecureRandom()
+            private val SECURE_RANDOM = SecureRandom()
 
             // Initial capacity for the assembled `Authorization: Digest …` header. 256 chars
             // comfortably covers RFC 7616 fields (realm, nonce, cnonce, response hex …)
@@ -368,10 +366,8 @@ public class DigestChallengeHandler
             private const val U32_MASK = 0xFFFFFFFFL
 
             /** True if [qop] is absent (legacy) or contains the `auth` token (case-insensitive). */
-            private fun qopSupportsAuth(qop: String?): Boolean {
-                if (qop == null) return true
-                return qop.split(',').any { it.trim().equals("auth", ignoreCase = true) }
-            }
+            private fun qopSupportsAuth(qop: String?): Boolean =
+                qop == null || qop.split(',').any { it.trim().equals("auth", ignoreCase = true) }
 
             /** Lower-case hex of a byte array — minimal allocation, no intermediate strings. */
             private fun toHex(bytes: ByteArray): String {
@@ -386,17 +382,16 @@ public class DigestChallengeHandler
             }
 
             /** Appends `key="<quoted-value>"` with `\"` and `\\` escaping per RFC 7235. */
-            private fun appendQuoted(
-                sb: StringBuilder,
+            private fun StringBuilder.appendQuoted(
                 key: String,
                 value: String,
             ) {
-                sb.append(key).append("=\"")
+                append(key).append("=\"")
                 for (c in value) {
-                    if (c == '\\' || c == '"') sb.append('\\')
-                    sb.append(c)
+                    if (c == '\\' || c == '"') append('\\')
+                    append(c)
                 }
-                sb.append('"')
+                append('"')
             }
         }
     }

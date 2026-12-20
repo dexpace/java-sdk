@@ -24,15 +24,8 @@ public class AuthorizationHeader(
     public val value: String,
 ) {
     /** Value equality on [name] and [value]. */
-    override fun equals(other: Any?): Boolean {
-        if (this === other) {
-            return true
-        }
-        if (other !is AuthorizationHeader) {
-            return false
-        }
-        return name == other.name && value == other.value
-    }
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is AuthorizationHeader && name == other.name && value == other.value)
 
     /** Hash consistent with [equals]. */
     override fun hashCode(): Int = Objects.hash(name, value)

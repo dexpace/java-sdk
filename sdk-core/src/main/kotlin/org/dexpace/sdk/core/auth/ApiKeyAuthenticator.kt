@@ -103,7 +103,7 @@ public class ApiKeyAuthenticator private constructor(
                 queryIndex == withoutFragment.length - 1 || withoutFragment.endsWith('&') -> ""
                 else -> "&"
             }
-        val updatedUrl = URL(withoutFragment + separator + pair + fragment)
+        val updatedUrl = URL("$withoutFragment$separator$pair$fragment")
         return request.newBuilder().url(updatedUrl).build()
     }
 

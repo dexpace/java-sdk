@@ -35,12 +35,8 @@ public class SecurityRequirement private constructor(
      * Returns a new [SecurityRequirement] containing this requirement's alternatives followed by
      * [other]'s alternatives.
      */
-    public fun or(other: SecurityRequirement): SecurityRequirement {
-        val combined = ArrayList<Map<String, List<String>>>(alternatives.size + other.alternatives.size)
-        combined.addAll(alternatives)
-        combined.addAll(other.alternatives)
-        return SecurityRequirement(Collections.unmodifiableList(combined))
-    }
+    public fun or(other: SecurityRequirement): SecurityRequirement =
+        SecurityRequirement(Collections.unmodifiableList(alternatives + other.alternatives))
 
     /** Returns a new [Builder] prefilled with this requirement's alternatives. */
     public fun newBuilder(): Builder = Builder(this)

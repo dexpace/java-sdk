@@ -102,21 +102,13 @@ public class HttpBearerAuthenticator
         @JvmSynthetic
         internal fun hasInFlight(scopes: List<String>): Boolean = cache.hasInFlight(scopes)
 
-        private fun offersBearerChallenge(response: Response): Boolean {
-            val values = response.headers.values(HttpHeaderName.WWW_AUTHENTICATE)
-            for (value in values) {
-                val challenges = AuthChallengeParser.parse(value)
-                for (challenge in challenges) {
-                    if (challenge.scheme == BEARER_CHALLENGE_SCHEME) {
-                        return true
-                    }
-                }
+        private fun offersBearerChallenge(response: Response): Boolean =
+            response.headers.values(HttpHeaderName.WWW_AUTHENTICATE).any { value ->
+                AuthChallengeParser.parse(value).any { it.scheme == BEARER_CHALLENGE_SCHEME }
             }
-            return false
-        }
 
         private companion object {
-            private const val DEFAULT_REFRESH_AHEAD_SECONDS: Long = 30L
-            private const val BEARER_CHALLENGE_SCHEME: String = "bearer"
+            private const val DEFAULT_REFRESH_AHEAD_SECONDS = 30L
+            private const val BEARER_CHALLENGE_SCHEME = "bearer"
         }
     }

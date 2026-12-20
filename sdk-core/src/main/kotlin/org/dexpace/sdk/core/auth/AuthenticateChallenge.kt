@@ -29,15 +29,8 @@ public class AuthenticateChallenge(
     public val parameters: Map<String, String>,
 ) {
     /** Value equality on [scheme] and [parameters]. */
-    override fun equals(other: Any?): Boolean {
-        if (this === other) {
-            return true
-        }
-        if (other !is AuthenticateChallenge) {
-            return false
-        }
-        return scheme == other.scheme && parameters == other.parameters
-    }
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is AuthenticateChallenge && scheme == other.scheme && parameters == other.parameters)
 
     /** Hash consistent with [equals]. */
     override fun hashCode(): Int = Objects.hash(scheme, parameters)

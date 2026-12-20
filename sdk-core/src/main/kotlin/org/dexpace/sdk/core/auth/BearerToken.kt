@@ -51,15 +51,8 @@ public class BearerToken(
     ): Boolean = expiresAt != null && now.plus(marginBefore).isAfter(expiresAt)
 
     /** Value equality on [token] and [expiresAt]. */
-    override fun equals(other: Any?): Boolean {
-        if (this === other) {
-            return true
-        }
-        if (other !is BearerToken) {
-            return false
-        }
-        return token == other.token && expiresAt == other.expiresAt
-    }
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is BearerToken && token == other.token && expiresAt == other.expiresAt)
 
     /** Hash consistent with [equals]. */
     override fun hashCode(): Int = Objects.hash(token, expiresAt)

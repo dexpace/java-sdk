@@ -23,7 +23,7 @@ import java.net.URI
 internal class CompositeChallengeHandler(
     handlers: List<ChallengeHandler>,
 ) : ChallengeHandler {
-    private val handlers: List<ChallengeHandler> = handlers.toList()
+    private val handlers = handlers.toList()
 
     override fun canHandle(challenges: List<AuthenticateChallenge>): Boolean = handlers.any { it.canHandle(challenges) }
 

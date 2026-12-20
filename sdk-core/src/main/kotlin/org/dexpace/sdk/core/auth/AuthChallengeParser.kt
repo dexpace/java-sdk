@@ -43,15 +43,11 @@ public object AuthChallengeParser {
         if (header.isBlank()) return emptyList()
         val cursor = Cursor(header)
         val out = ArrayList<AuthenticateChallenge>(2)
-        // Top-level parse loop: distinct break/continue for `EOF after OWS+comma skip`,
-        // `unparseable challenge — recover and continue`. Flattening these would obscure
-        // the malformed-input recovery contract.
-        @Suppress("LoopWithTooManyJumpStatements")
         while (cursor.hasMore()) {
             cursor.skipOwsAndCommas()
             if (!cursor.hasMore()) break
-            val challenge = parseChallenge(cursor) ?: continue
-            out.add(challenge)
+            // A malformed challenge yields null after parseChallenge recovered past it; skip it.
+            parseChallenge(cursor)?.let(out::add)
         }
         return out
     }
@@ -85,12 +81,12 @@ public object AuthChallengeParser {
         }
 
         val params = LinkedHashMap<String, String>(PARAM_MAP_INITIAL_CAP)
-        val first =
+        val (firstName, firstValue) =
             parseAuthParamOrToken68(cursor) ?: run {
                 cursor.recoverToNextChallenge()
                 return null
             }
-        params[first.first] = first.second
+        params[firstName] = firstValue
 
         // Subsequent params; stop when we hit something that doesn't look like a
         // param (likely the next challenge's scheme).
@@ -197,8 +193,8 @@ public object AuthChallengeParser {
      * position past whatever they consume; methods that "peek" do not.
      */
     private class Cursor(private val src: String) {
-        var position: Int = 0
-        private val len: Int = src.length
+        var position = 0
+        private val len = src.length
 
         fun hasMore(): Boolean = position < len
 
@@ -209,17 +205,11 @@ public object AuthChallengeParser {
         }
 
         fun skipOws() {
-            while (position < len) {
-                val c = src[position]
-                if (c == ' ' || c == '\t') position++ else break
-            }
+            while (position < len && isOws(src[position])) position++
         }
 
         fun skipOwsAndCommas() {
-            while (position < len) {
-                val c = src[position]
-                if (c == ' ' || c == '\t' || c == ',') position++ else break
-            }
+            while (position < len && (isOws(src[position]) || src[position] == ',')) position++
         }
 
         /**
@@ -236,10 +226,7 @@ public object AuthChallengeParser {
          * Reads either a quoted string (with unescaping) or a token. Returns the
          * value with quotes stripped and escapes resolved.
          */
-        fun readTokenOrQuotedString(): String? {
-            if (!hasMore()) return null
-            return if (peek() == '"') readQuotedString() else readToken()
-        }
+        fun readTokenOrQuotedString(): String? = if (hasMore() && peek() == '"') readQuotedString() else readToken()
 
         /**
          * Reads a quoted-string per RFC 7230 §3.2.6. Handles `\"`, `\\`, and any
@@ -252,8 +239,7 @@ public object AuthChallengeParser {
             position++ // opening quote
             val sb = StringBuilder()
             while (position < len) {
-                val c = src[position]
-                when (c) {
+                when (val c = src[position]) {
                     '\\' -> {
                         position++
                         if (position >= len) return null // dangling escape
@@ -299,6 +285,9 @@ public object AuthChallengeParser {
     private const val TOKEN_PUNCTUATION = "!#$%&'*+-.^_`|~"
 
     private const val TOKEN68_PUNCTUATION = "-._~+/"
+
+    /** RFC 7230 optional whitespace (OWS) char: SP or HTAB. */
+    private fun isOws(c: Char): Boolean = c == ' ' || c == '\t'
 
     /** RFC 7230 token char: ALPHA / DIGIT / one of the punctuation set. */
     private fun isTokenChar(c: Char): Boolean =

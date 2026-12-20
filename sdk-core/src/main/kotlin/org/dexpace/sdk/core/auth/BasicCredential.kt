@@ -24,7 +24,7 @@ internal fun basicCredential(
     password: String,
 ): String {
     require(user.isNotEmpty()) { "$userName must not be empty" }
-    require(user.indexOf(':') < 0) { "$userName must not contain ':' (RFC 7617 section 2)" }
+    require(':' !in user) { "$userName must not contain ':' (RFC 7617 section 2)" }
     require(password.isNotEmpty()) { "password must not be empty" }
     return "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray(Charsets.UTF_8))
 }
