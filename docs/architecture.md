@@ -4,6 +4,11 @@ This document provides a comprehensive overview of the `java-sdk` project archit
 covering module structure, package responsibilities, design philosophy, and cross-cutting
 concerns (verified at #601's `f383b9f`).
 
+Code comments cite two documents. A requirement ID such as `RETRY-7` is in
+[`product-spec.md`](product-spec.md), which is normative. `SD-nn` and a bare `§N.M` are in
+[`superpowers/specs/2026-12-16-pipeline-plugins-system-design.md`](superpowers/specs/2026-12-16-pipeline-plugins-system-design.md),
+the plugin pipeline's design; a `§` after a named RFC or document cites that one.
+
 ## Table of Contents
 
 - [Design Philosophy](#design-philosophy)
