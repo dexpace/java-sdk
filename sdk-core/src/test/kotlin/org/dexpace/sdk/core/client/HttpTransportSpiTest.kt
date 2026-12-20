@@ -46,6 +46,17 @@ class HttpTransportSpiTest {
     }
 
     @Test
+    fun `default canSend refuses an http or https URL with no authority and allows the rest`() {
+        // TRANSPORT-38: every transport refuses an http(s) URL with no host (RFC 9110 section
+        // 4.2.1), so the SPI's default answers false for one, as such a transport's execute refuses.
+        val transport = HttpTransport { _, _ -> error("not sent") }
+        assertFalse(transport.canSend(URL("http:/a.example/p")))
+        assertFalse(transport.canSend(URL("https:/a.example/p")))
+        assertTrue(transport.canSend(URL("http://a.example/p")))
+        assertTrue(transport.canSend(URL("ftp:/a.example/p")))
+    }
+
+    @Test
     fun `delegating HttpTransport forwards the exact Call object unchanged`() {
         var innerCall: Call? = null
         val delegate =

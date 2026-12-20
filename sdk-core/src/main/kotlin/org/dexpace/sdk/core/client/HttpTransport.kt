@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.internal.UrlParts
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.CompletionStage
@@ -69,9 +70,10 @@ public fun interface HttpTransport : AutoCloseable {
     /**
      * Returns `true` when this transport would attempt to send a request to [url] rather than
      * refusing it before dispatch (for example, rejecting unsupported schemes, malformed hosts, or
-     * out-of-range ports). Defaults to `true`.
+     * out-of-range ports). Defaults to `true`, except for an `http` or `https` URL with no
+     * authority, so no host, which every transport refuses (TRANSPORT-38, RFC 9110 section 4.2.1).
      */
-    public fun canSend(url: URL): Boolean = true
+    public fun canSend(url: URL): Boolean = !(UrlParts.isHttpScheme(url.protocol) && url.authority.isNullOrEmpty())
 
     /** Releases transport-owned resources. Default implementation is a no-op. */
     override fun close() {
