@@ -195,9 +195,9 @@ public abstract class HttpPluginContract {
     /** Verifies no virtual-thread monitor pinning occurs across a park on JDK 21 (`testOnJdk21`). */
     @Test
     public fun noMonitorHeldAcrossAParkOnAVirtualThread() {
+        assumeTrue(PinnedThreadCapture.isTracingEnabled(), "Pinning check requires -Djdk.tracePinnedThreads=full")
         val vtExecutor = BuiltInRoutes.newVirtualThreadExecutorOrNull()
         assumeTrue(vtExecutor != null, "Virtual threads require JDK 21+")
-        assumeTrue(PinnedThreadCapture.isTracingEnabled(), "Pinning check requires -Djdk.tracePinnedThreads=full")
         val executor = requireNotNull(vtExecutor)
         val subject = plugin()
         val beforeUnexpected = PinnedThreadCapture.unexpectedTraceCount()

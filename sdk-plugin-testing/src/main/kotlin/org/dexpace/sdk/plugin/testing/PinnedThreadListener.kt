@@ -64,11 +64,9 @@ internal object PinnedThreadCapture {
     private val lock: ReentrantLock = ReentrantLock()
     private var installDepth: Int = 0
     private var originalOut: PrintStream? = null
+    private var installedOut: PrintStream? = null
     private var teeStream: TeeOutputStream? = null
-    private val activeTrace: StringBuilder = StringBuilder()
-    private var capturingTrace: Boolean = false
-    private val allTraces: MutableList<String> = ArrayList()
-    private val unexpectedTraces: MutableList<String> = ArrayList()
+    private val buffer: PinnedThreadTraceBuffer = PinnedThreadTraceBuffer(KNOWN_BAD_PINNING_CLASS)
 
     fun isTracingEnabled(): Boolean = !System.getProperty(TRACE_PROPERTY).isNullOrBlank()
 
@@ -79,97 +77,125 @@ internal object PinnedThreadCapture {
             if (installDepth == 0) {
                 val orig = System.out
                 val tee = TeeOutputStream(orig) { line -> recordLine(line) }
-                originalOut = orig
-                teeStream = tee
                 // Construct exact PrintStream.class (not a subclass) so JDK 21 uses internalLock.
-                System.setOut(PrintStream(tee, true, StandardCharsets.UTF_8.name()))
+                val wrapped = PrintStream(tee, true, StandardCharsets.UTF_8.name())
+                originalOut = orig
+                installedOut = wrapped
+                teeStream = tee
+                System.setOut(wrapped)
             }
             installDepth += 1
         }
     }
 
-    fun uninstallAndCollectUnexpected(): List<String> =
-        lock.withLock {
-            if (installDepth <= 0) {
-                return emptyList()
-            }
-            installDepth -= 1
-            if (installDepth > 0) {
-                return emptyList()
-            }
-            System.out.flush()
-            teeStream?.flushIncompleteLine()
-            flushPendingTraceLocked()
-            val orig = originalOut
-            originalOut = null
-            teeStream = null
-            if (orig != null) {
-                System.setOut(orig)
-            }
-            unexpectedTraces.toList()
-        }
-
-    fun recordLine(line: String) {
-        lock.withLock {
-            if (isTraceHeader(line)) {
-                flushPendingTraceLocked()
-                capturingTrace = true
-                activeTrace.append(line)
-            } else if (capturingTrace) {
-                if (isTraceFrame(line)) {
-                    activeTrace.append('\n').append(line)
+    fun uninstallAndCollectUnexpected(): List<String> {
+        var wrapped: PrintStream? = null
+        var tee: TeeOutputStream? = null
+        val shouldCollect =
+            lock.withLock {
+                if (installDepth <= 0) {
+                    false
                 } else {
-                    flushPendingTraceLocked()
+                    installDepth -= 1
+                    if (installDepth > 0) {
+                        false
+                    } else {
+                        val orig = originalOut
+                        wrapped = installedOut
+                        tee = teeStream
+                        originalOut = null
+                        installedOut = null
+                        teeStream = null
+                        if (orig != null) {
+                            System.setOut(orig)
+                        }
+                        true
+                    }
                 }
             }
+        if (!shouldCollect) {
+            return emptyList()
         }
+        wrapped?.flush()
+        tee?.flushIncompleteLine()
+        return lock.withLock { buffer.flushAndCollectUnexpected() }
+    }
+
+    fun recordLine(line: String) {
+        lock.withLock { buffer.recordLine(line) }
     }
 
     fun tracesContaining(marker: String): List<String> {
         flushStreams()
-        return lock.withLock {
-            flushPendingTraceLocked()
-            allTraces.filter { it.contains(marker) }
-        }
+        return lock.withLock { buffer.tracesContaining(marker) }
     }
 
     fun unexpectedTraceCount(): Int {
         flushStreams()
-        return lock.withLock {
-            flushPendingTraceLocked()
-            unexpectedTraces.size
-        }
+        return lock.withLock { buffer.unexpectedTraceCount() }
     }
 
     fun unexpectedTracesSince(startIndex: Int): List<String> {
         flushStreams()
-        return lock.withLock {
-            flushPendingTraceLocked()
-            if (startIndex >= unexpectedTraces.size) {
-                emptyList()
+        return lock.withLock { buffer.unexpectedTracesSince(startIndex) }
+    }
+
+    private fun flushStreams() {
+        val tee = lock.withLock { teeStream }
+        System.out.flush()
+        tee?.flushIncompleteLine()
+    }
+
+    internal fun isTraceHeader(line: String): Boolean = PinnedThreadTraceBuffer.isTraceHeader(line)
+}
+
+internal class PinnedThreadTraceBuffer(
+    private val knownBadClass: String,
+) {
+    private val activeTrace: StringBuilder = StringBuilder()
+    private var capturingTrace: Boolean = false
+    private val allTraces: MutableList<String> = ArrayList()
+    private val unexpectedTraces: MutableList<String> = ArrayList()
+
+    fun recordLine(line: String) {
+        if (isTraceHeader(line)) {
+            flushPendingTrace()
+            capturingTrace = true
+            activeTrace.append(line)
+        } else if (capturingTrace) {
+            if (isTraceFrame(line)) {
+                activeTrace.append('\n').append(line)
             } else {
-                unexpectedTraces.subList(startIndex, unexpectedTraces.size).toList()
+                flushPendingTrace()
             }
         }
     }
 
-    fun resetForTest() {
-        lock.withLock {
-            activeTrace.setLength(0)
-            capturingTrace = false
-            allTraces.clear()
-            unexpectedTraces.clear()
+    fun flushAndCollectUnexpected(): List<String> {
+        flushPendingTrace()
+        return unexpectedTraces.toList()
+    }
+
+    fun tracesContaining(marker: String): List<String> {
+        flushPendingTrace()
+        return allTraces.filter { it.contains(marker) }
+    }
+
+    fun unexpectedTraceCount(): Int {
+        flushPendingTrace()
+        return unexpectedTraces.size
+    }
+
+    fun unexpectedTracesSince(startIndex: Int): List<String> {
+        flushPendingTrace()
+        return if (startIndex >= unexpectedTraces.size) {
+            emptyList()
+        } else {
+            unexpectedTraces.subList(startIndex, unexpectedTraces.size).toList()
         }
     }
 
-    private fun flushStreams() {
-        System.out.flush()
-        lock.withLock {
-            teeStream?.flushIncompleteLine()
-        }
-    }
-
-    private fun flushPendingTraceLocked() {
+    private fun flushPendingTrace() {
         if (!capturingTrace) {
             return
         }
@@ -180,18 +206,20 @@ internal object PinnedThreadCapture {
             return
         }
         allTraces.add(completed)
-        if (!completed.contains(KNOWN_BAD_PINNING_CLASS)) {
+        if (!completed.contains(knownBadClass)) {
             unexpectedTraces.add(completed)
         }
     }
 
-    internal fun isTraceHeader(line: String): Boolean {
-        val startsWithThread = line.startsWith("VirtualThread[#") || line.startsWith("Thread[#")
-        return startsWithThread && line.contains("reason:")
-    }
+    companion object {
+        fun isTraceHeader(line: String): Boolean {
+            val startsWithThread = line.startsWith("VirtualThread[#") || line.startsWith("Thread[#")
+            return startsWithThread && line.contains("reason:")
+        }
 
-    private fun isTraceFrame(line: String): Boolean =
-        line.startsWith("    ") || line.startsWith("\t") || line.contains("<== monitors:")
+        private fun isTraceFrame(line: String): Boolean =
+            line.startsWith("    ") || line.startsWith("\t") || line.contains("<== monitors:")
+    }
 }
 
 private class TeeOutputStream(

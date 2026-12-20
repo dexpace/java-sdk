@@ -177,17 +177,6 @@ internal object ContractHelpers {
         }
     }
 
-    fun closeQuietly(response: Response?) {
-        if (response == null) {
-            return
-        }
-        try {
-            response.close()
-        } catch (_: Throwable) {
-            // Suppress close error during cleanup.
-        }
-    }
-
     fun extractOrderDescription(describe: String): String {
         val lines = describe.lines()
         val kept = ArrayList<String>()
@@ -722,24 +711,24 @@ internal object ContractScenarios {
             script(harness)
             val contextLocal = ThreadLocal<String?>()
             val expectedToken = "ctx-$routeName-${System.nanoTime()}"
-            val observed = ConcurrentHashMap<String, String?>()
+            val observed = ConcurrentHashMap<String, String>()
             val builder =
                 harness.pipeline(plugin)
                     .propagate(ThreadLocalContextPropagator(contextLocal))
                     .onRequest(Position.CALL) { req, _ ->
-                        observed["CALL.onRequest"] = contextLocal.get()
+                        observed["CALL.onRequest"] = contextLocal.get() ?: "<null>"
                         req
                     }
                     .onResponse(Position.CALL) { res, _ ->
-                        observed["CALL.onResponse"] = contextLocal.get()
+                        observed["CALL.onResponse"] = contextLocal.get() ?: "<null>"
                         res
                     }
                     .onRequest(Position.ATTEMPT) { req, _ ->
-                        observed["ATTEMPT.onRequest"] = contextLocal.get()
+                        observed["ATTEMPT.onRequest"] = contextLocal.get() ?: "<null>"
                         req
                     }
                     .onResponse(Position.ATTEMPT) { res, _ ->
-                        observed["ATTEMPT.onResponse"] = contextLocal.get()
+                        observed["ATTEMPT.onResponse"] = contextLocal.get() ?: "<null>"
                         res
                     }
             val pipeline = ContractHelpers.buildOrAssume(builder)
@@ -915,9 +904,10 @@ internal object ContractScenarios {
         }
         val query = recorded.url.query.orEmpty()
         val forbiddenParams = secretQueryParams + ContractDefaults.CONTRACT_SECRET_QUERY
+        val presentNames = extractQueryParamNames(query)
         for (param in forbiddenParams) {
             assertFalse(
-                query.contains("$param=", ignoreCase = true),
+                presentNames.any { it.equals(param, ignoreCase = true) },
                 "Secret query parameter '$param' leaked to untrusted origin ${recorded.url}",
             )
         }
@@ -939,4 +929,28 @@ internal object ContractScenarios {
             assertFalse(headerDump.contains(secret), "Planted secret '$secret' leaked in headers of $urlText")
         }
     }
+}
+
+private fun extractQueryParamNames(query: String): List<String> {
+    if (query.isEmpty()) {
+        return emptyList()
+    }
+    val names = ArrayList<String>()
+    for (segment in query.split('&')) {
+        if (segment.isEmpty()) {
+            continue
+        }
+        val rawName = segment.substringBefore('=')
+        names.add(rawName)
+        val decoded =
+            try {
+                java.net.URLDecoder.decode(rawName, "UTF-8")
+            } catch (_: IllegalArgumentException) {
+                rawName
+            }
+        if (decoded != rawName) {
+            names.add(decoded)
+        }
+    }
+    return names
 }

@@ -130,15 +130,19 @@ class HttpPluginContractSelfTest {
 
     @Test
     fun pinnedThreadCaptureDistinguishesUnexpectedFromKnownBadTraces() {
-        val before = PinnedThreadCapture.unexpectedTraceCount()
-        PinnedThreadCapture.recordLine("VirtualThread[#99]/runnable@ForkJoinPool-1-worker-1 reason:MONITOR")
-        PinnedThreadCapture.recordLine("    ${PinnedThreadCapture.KNOWN_BAD_PINNING_CLASS}.install(Sample.kt:1)")
-        PinnedThreadCapture.recordLine("non-indented terminator")
-        assertEquals(
-            before,
-            PinnedThreadCapture.unexpectedTraceCount(),
-            "Known-bad pinning trace must not count as unexpected",
-        )
+        val buffer = PinnedThreadTraceBuffer(PinnedThreadCapture.KNOWN_BAD_PINNING_CLASS)
+        buffer.recordLine("VirtualThread[#99]/runnable@ForkJoinPool-1-worker-1 reason:MONITOR")
+        buffer.recordLine("    ${PinnedThreadCapture.KNOWN_BAD_PINNING_CLASS}.install(Sample.kt:1)")
+        buffer.recordLine("non-indented terminator")
+        assertEquals(1, buffer.tracesContaining(PinnedThreadCapture.KNOWN_BAD_PINNING_CLASS).size)
+        assertEquals(0, buffer.unexpectedTraceCount(), "Known-bad pinning trace must not count as unexpected")
+
+        buffer.recordLine("VirtualThread[#100]/runnable@ForkJoinPool-1-worker-1 reason:MONITOR")
+        buffer.recordLine("    org.dexpace.sdk.core.SomeOtherClass.run(SomeOtherClass.kt:42)")
+        buffer.recordLine("non-indented terminator")
+        assertEquals(1, buffer.unexpectedTraceCount(), "Unexpected pinning trace must be recorded")
+        assertEquals(1, buffer.unexpectedTracesSince(0).size)
+        assertTrue(buffer.unexpectedTracesSince(0).single().contains("SomeOtherClass"))
         assertTrue(PinnedThreadCapture.isTraceHeader("VirtualThread[#22]/runnable@FJP-1 reason:MONITOR"))
         assertTrue(PinnedThreadCapture.isTraceHeader("Thread[#22,ForkJoinPool-1-worker-1] reason:MONITOR"))
         assertFalse(PinnedThreadCapture.isTraceHeader("normal log line"))

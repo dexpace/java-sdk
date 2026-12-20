@@ -18,6 +18,7 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.io.OkioIoProvider
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import java.util.concurrent.CopyOnWriteArrayList
@@ -136,7 +137,7 @@ internal class KnownBadThreadPluginContract : HttpPluginContract() {
 
     override fun plugin(): HttpPlugin = instance
 
-    @org.junit.jupiter.api.AfterEach
+    @AfterEach
     fun tearDownThreads() {
         instance.releaseThreads()
     }
@@ -233,14 +234,13 @@ internal class KnownBadPinningPlugin : HttpPlugin {
     override val id: String
         get() = "org.dexpace.knownbad.pinning"
 
-    @Suppress("TooGenericExceptionCaught")
     override fun install(builder: HttpPipeline.Builder) {
         builder.onRequest(Position.CALL) { request, _ ->
             // Intentional synchronized block for known-bad pinning sample (§10.2).
             synchronized(monitor) {
                 try {
                     Thread.sleep(PIN_SLEEP_MILLIS)
-                } catch (ie: InterruptedException) {
+                } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 }
             }

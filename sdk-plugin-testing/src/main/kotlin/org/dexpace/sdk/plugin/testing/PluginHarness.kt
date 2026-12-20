@@ -86,10 +86,6 @@ public class PluginHarness
             }
         }
 
-        /** Number of response bodies tracked by this harness so far. */
-        internal val trackedResponseCount: Int
-            get() = trackedBodies.size
-
         /** Releases the harness's [scheduler] and [transport]. Idempotent. */
         override fun close() {
             scheduler.close()
