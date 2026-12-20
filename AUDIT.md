@@ -1,5 +1,7 @@
 # Codebase Audit v2 — dexpace java-sdk (deep pass)
 
+> **Historical snapshot (revision `a204323`):** Not updated by the pipeline plugins redesign; SDK symbols referenced here predate that change (last pre-redesign revision `a204323`; audit body reflects `1f233bd` below).
+
 Audit v2 date: 2026-06-10. Audited at HEAD **`1f233bd`** ("fix: correctness and resource-safety fixes across the HTTP stack"), which landed in response to audit v1 (run at `a78a693`). This pass goes deeper into every v1 item: it verifies each fix's mechanism line-by-line, hunts for fix-introduced bugs, re-traces the residual paths, and reviews the new tests for coverage of each claim. No code was modified by the audit.
 
 **Verification method:** static deep-trace of every changed file plus the surrounding call graph; review of all 16 new/extended test files for coverage of each fix claim. The test suite was **not executed** in this environment (sandbox has JDK 11 only, no Gradle distribution/dependency cache; the build needs provisioned 8/11/21 toolchains). Where a claim would need a runtime check, it is marked Needs-verification.
