@@ -115,28 +115,21 @@ internal fun onCallFinish(
 
 internal fun emitAttemptStarted(
     call: Call,
-    attempt: Int,
-    hop: Int,
-    isReplay: Boolean,
     request: Request,
 ) {
     call.emitIfObserved(CoreEvents.ATTEMPT_STARTED) {
         AttemptStarted(
             callId = call.id,
-            attempt = attempt,
-            hop = hop,
-            isReplay = isReplay,
+            attempt = call.attempt,
+            hop = call.hop,
+            isReplay = call.isReplay,
             url = EventRedactor.redactUrl(call, request.url),
         )
     }
 }
 
-@Suppress("LongParameterList")
 internal fun emitAttemptFinished(
     call: Call,
-    attempt: Int,
-    hop: Int,
-    isReplay: Boolean,
     response: Response?,
     error: Throwable?,
     measureAttempt: Boolean,
@@ -151,9 +144,9 @@ internal fun emitAttemptFinished(
             }
         AttemptFinished(
             callId = call.id,
-            attempt = attempt,
-            hop = hop,
-            isReplay = isReplay,
+            attempt = call.attempt,
+            hop = call.hop,
+            isReplay = call.isReplay,
             status = response?.status?.code,
             headers =
                 if (response != null) {
