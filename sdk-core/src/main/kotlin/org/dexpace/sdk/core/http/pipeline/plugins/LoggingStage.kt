@@ -23,6 +23,7 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.peek
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.HeaderValueRedactor
+import org.dexpace.sdk.core.instrumentation.LogLevel
 import org.dexpace.sdk.core.instrumentation.LoggingEvent
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.instrumentation.Span
@@ -81,16 +82,28 @@ private class PreparedResponse(
 
 private class AttemptContext(
     val call: Call,
-    val plugin: Logging,
+    plugin: Logging,
+    request: Request,
     val level: HttpLogLevel,
-    val redactedUrl: String,
+    // `null` when the backend has INFO and WARNING off: no event of this stage could be emitted.
+    val logger: ClientLogger?,
     val startNanos: Long,
     val preparedReq: PreparedRequest,
-    val span: Span?,
 ) {
     val plan: CallPlan = call.requirePlan()
-    val logger: ClientLogger? = plugin.effectiveLogger()
     val maxPreview: Int = minOf(plugin.bodyPreviewMaxBytes, Buffer.MAX_BYTE_ARRAY_SIZE)
+
+    // Whether the request, response and read-ahead body events, all INFO, can be emitted.
+    val infoEnabled: Boolean = logger != null && logger.canLog(LogLevel.INFO)
+
+    // Only an event or the span reads it, so a call with neither skips the redaction.
+    val redactedUrl: String =
+        if (logger != null || plugin.tracer != null) {
+            UrlRedactor.redact(request.url, plugin.allowedQueryParamNames, plan.secretQueryParamNames)
+        } else {
+            ""
+        }
+    val span: Span? = plugin.tracer?.let { startAttemptSpan(it, request, call, redactedUrl) }
 }
 
 /**
@@ -125,9 +138,10 @@ internal class LoggingStage(
         var received: Response? = null
         var downstreamFailed = false
         try {
-            if (ctx.level != HttpLogLevel.NONE && ctx.logger != null) {
+            val logger = ctx.logger
+            if (ctx.level != HttpLogLevel.NONE && logger != null && ctx.infoEnabled) {
                 withOptionalSpanScope(ctx.span) {
-                    emitRequestEvent(ctx.logger, ctx.preparedReq.outgoing, ctx.redactedUrl, ctx.plan, plugin)
+                    emitRequestEvent(logger, ctx.preparedReq.outgoing, ctx.redactedUrl, ctx.plan, plugin)
                 }
             }
             val preparedResp =
@@ -162,14 +176,13 @@ internal class LoggingStage(
         chainAttributes: ChainAttributes?,
     ): AttemptContext {
         val level = resolveEffectiveLevel(plugin.level, call, chainAttributes)
-        val plan = call.requirePlan()
-        val logger = plugin.effectiveLogger()
+        // Decided once per attempt, so a backend with the levels off costs no redaction, body
+        // wrapping or event building (OBS-1).
+        val logger = plugin.effectiveLogger()?.takeIf { it.canLog(LogLevel.INFO) || it.canLog(LogLevel.WARNING) }
         val maxPreview = minOf(plugin.bodyPreviewMaxBytes, Buffer.MAX_BYTE_ARRAY_SIZE)
-        val redactedUrl = UrlRedactor.redact(request.url, plugin.allowedQueryParamNames, plan.secretQueryParamNames)
         val startNanos = if (level != HttpLogLevel.NONE) call.clock.monotonic() else 0L
         val preparedReq = prepareRequestForLogging(request, level, maxPreview, logger)
-        val span = plugin.tracer?.let { startAttemptSpan(it, request, call, redactedUrl) }
-        return AttemptContext(call, plugin, level, redactedUrl, startNanos, preparedReq, span)
+        return AttemptContext(call, plugin, request, level, logger, startNanos, preparedReq)
     }
 
     private fun emitSuccessLogs(
@@ -177,7 +190,7 @@ internal class LoggingStage(
         preparedResp: PreparedResponse,
     ) {
         val logger = ctx.logger
-        if (ctx.level == HttpLogLevel.NONE || logger == null) {
+        if (ctx.level == HttpLogLevel.NONE || logger == null || !ctx.infoEnabled) {
             return
         }
         val request = ctx.preparedReq.outgoing
@@ -220,7 +233,8 @@ internal class LoggingStage(
         val mediaType = effectiveMediaType(body, raw)
         val declaredLength = body.contentLength()
         val canReadAhead =
-            plugin.readAheadPreview &&
+            ctx.infoEnabled &&
+                plugin.readAheadPreview &&
                 declaredLength in 0L..ctx.maxPreview.toLong() &&
                 !isEventStream(mediaType)
         if (canReadAhead) {
