@@ -295,22 +295,21 @@ public class DigestChallengeHandler
          */
         private fun nextNonceCount(nonce: String): Long {
             val count = nonceCounters.computeIfAbsent(nonce) { AtomicLong(0) }.incrementAndGet()
-            while (nonceCounters.size > MAX_TRACKED_NONCES) {
-                evictOldestNonce()
-            }
+            drainNoncesToCap()
             return count
         }
 
         /**
-         * Evicts one entry to keep [nonceCounters] bounded. `ConcurrentHashMap` has no
-         * insertion order, so any single key is an acceptable victim; we drop the first
-         * the iterator yields. Re-admitting an evicted-but-still-live nonce simply restarts
-         * its `nc` at 1, which is spec-legal for a fresh nonce.
+         * Drains entries from [nonceCounters] until its size is at or below [MAX_TRACKED_NONCES].
+         * `ConcurrentHashMap` has no insertion order, so the evicted nonce is arbitrary; we drop
+         * the first key the iterator yields, returning early if the map empties concurrently.
+         * Re-admitting an evicted-but-still-live nonce simply restarts its `nc` at 1, which is
+         * spec-legal for a fresh nonce.
          */
-        private fun evictOldestNonce() {
-            val iterator = nonceCounters.keys.iterator()
-            if (iterator.hasNext()) {
-                nonceCounters.remove(iterator.next())
+        private fun drainNoncesToCap() {
+            while (nonceCounters.size > MAX_TRACKED_NONCES) {
+                val victim = nonceCounters.keys.firstOrNull() ?: return
+                nonceCounters.remove(victim)
             }
         }
 
@@ -354,8 +353,8 @@ public class DigestChallengeHandler
             private const val CNONCE_RANDOM_BYTES = 16
 
             // Upper bound on distinct server nonces tracked for per-nonce `nc` counting.
-            // Beyond this the least-recently-admitted nonce is evicted, keeping memory
-            // bounded against a server that rotates nonces aggressively (RFC 7616 §3.4, S-5).
+            // Beyond this an arbitrary nonce is evicted, keeping memory bounded against
+            // a server that rotates nonces aggressively (RFC 7616 §3.4, S-5).
             private const val MAX_TRACKED_NONCES = 1024
 
             // Bits per hex nibble.
