@@ -222,7 +222,6 @@ internal object PipelineCompiler {
                 compiledSecretHeaders,
                 unmatched,
             )
-        val hasCallSpan = buildSlots.callSpanLifecycle != null
         return CallPlan(
             transport = snapshot.transport,
             executor = snapshot.executor,
@@ -231,7 +230,6 @@ internal object PipelineCompiler {
             mergedDefaults = snapshot.defaults,
             stages = buildStageArray(callResolved.stage, attemptResolved.stage, buildSlots),
             hasRetrySlot = buildSlots.retrySlot != null,
-            hasCallSpan = hasCallSpan,
             callSpanLifecycle = buildSlots.callSpanLifecycle,
             propagators = buildPropagatorArray(buildSlots.propagators),
             canUseFastPath =

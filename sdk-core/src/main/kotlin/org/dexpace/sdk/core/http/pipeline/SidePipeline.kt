@@ -66,7 +66,6 @@ internal object SidePipeline {
             mergedDefaults = mainPlan.mergedDefaults,
             stages = sideStages.toTypedArray(),
             hasRetrySlot = mainPlan.hasRetrySlot,
-            hasCallSpan = mainPlan.hasCallSpan,
             callSpanLifecycle = mainPlan.callSpanLifecycle,
             propagators = mainPlan.propagators,
             // Side calls are never their own trust root and must always pass SecretCheckStage.

@@ -34,7 +34,6 @@ internal class CallPlan(
     val mergedDefaults: RequestOptions,
     val stages: Array<Stage>,
     val hasRetrySlot: Boolean,
-    val hasCallSpan: Boolean,
     val callSpanLifecycle: CallSpanLifecycle?,
     val propagators: Array<ContextPropagator>,
     val canUseFastPath: Boolean,
@@ -49,6 +48,9 @@ internal class CallPlan(
     val secretHeaders: Array<HttpHeaderName> = emptySecretHeaders,
 ) {
     private val sidePlanRef: AtomicReference<CallPlan?> = AtomicReference(null)
+
+    /** Whether the call opens a span of its own: derived, so it cannot disagree with [callSpanLifecycle]. */
+    val hasCallSpan: Boolean get() = callSpanLifecycle != null
 
     /**
      * Returns the lazily built side-pipeline [CallPlan], published via lock-free `compareAndSet`
@@ -78,7 +80,6 @@ internal class CallPlan(
             mergedDefaults = mergedDefaults,
             stages = stages,
             hasRetrySlot = hasRetrySlot,
-            hasCallSpan = hasCallSpan,
             callSpanLifecycle = callSpanLifecycle,
             propagators = propagators,
             canUseFastPath = canUseFastPath,
