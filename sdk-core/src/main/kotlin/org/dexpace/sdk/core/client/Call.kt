@@ -126,25 +126,31 @@ public class Call internal constructor(
             abortPhaseByte = value.toByte()
         }
 
+    // The state fields below are JVM fields for their atomic updaters; @field:JvmSynthetic keeps
+    // Java code, which a hook, transport or authenticator handed this Call could be, from naming them.
     // Flags word: FLAG_CANCELLED (1), FLAG_CALL_DEADLINE (2), FLAG_DONE (4), plus immutable
     // construction bits FLAG_HAS_CALL_DEADLINE (8), FLAG_SIDE_CALL (16), FLAG_CAPTURED_CONTEXT (32).
     // Updated after construction exclusively via FLAGS_UPDATER compare-and-set loops (Lincheck-safe).
     @Volatile
+    @field:JvmSynthetic
     @JvmField
     internal var flags: Int = 0
 
     // Single-thread fast path (Thread) or escalated RegionTable.
     @Volatile
+    @field:JvmSynthetic
     @JvmField
     internal var regionState: Any? = null
 
     // Per-attempt abort hooks: null, single Runnable, Array<Any>, ATTEMPT_ABORTED, or CALL_ABORTED.
     @Volatile
+    @field:JvmSynthetic
     @JvmField
     internal var abortHooks: Any? = null
 
     // Currently suspended engine leaf (AbortableLeaf) when in async/sync suspension.
     @Volatile
+    @field:JvmSynthetic
     @JvmField
     internal var activeLeaf: Any? = null
 

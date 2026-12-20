@@ -35,6 +35,7 @@ internal class SyncDriver(
     private val ownerThread: Thread = Thread.currentThread()
 
     @Volatile
+    @field:JvmSynthetic
     @JvmField
     internal var pendingTask: Runnable? = null
 
