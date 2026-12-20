@@ -148,48 +148,30 @@ internal class OkioBuffer(internal val delegate: okio.Buffer = okio.Buffer()) : 
         )
     }
 
-    override fun write(source: ByteArray): BufferedSink {
-        delegate.write(source)
-        return this
-    }
+    override fun write(source: ByteArray): BufferedSink = apply { delegate.write(source) }
 
     override fun write(
         source: ByteArray,
         offset: Int,
         byteCount: Int,
-    ): BufferedSink {
-        delegate.write(source, offset, byteCount)
-        return this
-    }
+    ): BufferedSink = apply { delegate.write(source, offset, byteCount) }
 
     override fun writeAll(source: Source): Long = writeAllInto(delegate, source)
 
-    override fun writeUtf8(string: String): BufferedSink {
-        delegate.writeUtf8(string)
-        return this
-    }
+    override fun writeUtf8(string: String): BufferedSink = apply { delegate.writeUtf8(string) }
 
     override fun writeUtf8(
         string: String,
         beginIndex: Int,
         endIndex: Int,
-    ): BufferedSink {
-        delegate.writeUtf8(string, beginIndex, endIndex)
-        return this
-    }
+    ): BufferedSink = apply { delegate.writeUtf8(string, beginIndex, endIndex) }
 
     override fun writeString(
         string: String,
         charset: Charset,
-    ): BufferedSink {
-        delegate.writeString(string, charset)
-        return this
-    }
+    ): BufferedSink = apply { delegate.writeString(string, charset) }
 
     override fun outputStream(): OutputStream = delegate.outputStream()
 
-    override fun emit(): BufferedSink {
-        delegate.emit()
-        return this
-    }
+    override fun emit(): BufferedSink = apply { delegate.emit() }
 }

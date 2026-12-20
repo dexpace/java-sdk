@@ -28,16 +28,15 @@ import java.io.IOException
 internal fun writeAllInto(
     sink: okio.BufferedSink,
     source: Source,
-): Long {
-    return when (source) {
+): Long =
+    when (source) {
         is OkioBufferedSource -> sink.writeAll(source.delegate)
         is OkioBuffer -> sink.writeAll(source.delegate)
         else -> {
             val tmp = OkioBuffer()
             var total = 0L
             while (true) {
-                val read = source.read(tmp, SEGMENT_SIZE)
-                when (read) {
+                when (val read = source.read(tmp, SEGMENT_SIZE)) {
                     -1L -> break // EOF — normal termination
                     0L -> throw IOException(
                         "Source returned 0 for byteCount=$SEGMENT_SIZE which violates the Source.read contract",
@@ -51,6 +50,5 @@ internal fun writeAllInto(
             total
         }
     }
-}
 
 private const val SEGMENT_SIZE: Long = 8 * 1024

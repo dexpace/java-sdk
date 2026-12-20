@@ -127,9 +127,7 @@ internal class SlicedOkioBufferedSource(
     override fun readByte(): Byte {
         checkOpen()
         if (!realizeOffset() || remaining == 0L) throw EOFException()
-        val byte = peeked.readByte()
-        remaining -= 1
-        return byte
+        return peeked.readByte().also { remaining -= 1 }
     }
 
     @Throws(IOException::class)
@@ -150,9 +148,7 @@ internal class SlicedOkioBufferedSource(
             throw EOFException()
         }
         if (byteCount > remaining) throw EOFException()
-        val bytes = peeked.readByteArray(byteCount)
-        remaining -= bytes.size
-        return bytes
+        return peeked.readByteArray(byteCount).also { remaining -= it.size }
     }
 
     @Throws(IOException::class)
@@ -170,9 +166,7 @@ internal class SlicedOkioBufferedSource(
             throw EOFException()
         }
         if (byteCount > remaining) throw EOFException()
-        val s = peeked.readUtf8(byteCount)
-        remaining -= byteCount
-        return s
+        return peeked.readUtf8(byteCount).also { remaining -= byteCount }
     }
 
     @Throws(IOException::class)
@@ -222,9 +216,7 @@ internal class SlicedOkioBufferedSource(
     @Throws(IOException::class)
     private fun drainRemaining(): ByteArray {
         if (!realizeOffset() || atEnd()) return EMPTY_BYTES
-        val bytes = readUpTo(remaining)
-        remaining -= bytes.size
-        return bytes
+        return readUpTo(remaining).also { remaining -= it.size }
     }
 
     @Throws(IOException::class)
