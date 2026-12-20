@@ -7,8 +7,10 @@
 
 package org.dexpace.sdk.transport.okhttp
 
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import mockwebserver3.junit5.StartStop
 import okhttp3.EventListener
 import okhttp3.Interceptor
@@ -378,6 +380,46 @@ class OkHttpTransportTest {
         }
     }
 
+    // -------- origin authentication --------
+
+    @Test
+    fun originChallengeIsLeftToThePipelineEvenWithAJvmDefaultAuthenticator() {
+        // OkHttp's java.net authenticator would answer a 401 from the JVM-wide default; both the
+        // managed and the derived client must leave the challenge to the pipeline's Auth slot
+        // (TRANSPORT-35). Nothing else in this module sets the default, so the test clears it after.
+        java.net.Authenticator.setDefault(
+            object : java.net.Authenticator() {
+                override fun getPasswordAuthentication(): java.net.PasswordAuthentication =
+                    java.net.PasswordAuthentication("u", "p".toCharArray())
+            },
+        )
+        // Challenges every request without credentials and accepts any that carries them.
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (request.headers["Authorization"] == null) {
+                        MockResponse.Builder().code(401).addHeader("WWW-Authenticate", "Basic realm=\"r\"").build()
+                    } else {
+                        MockResponse.Builder().code(200).body("answered").build()
+                    }
+            }
+        val byoClient = OkHttpClient()
+        try {
+            for (candidate in listOf(OkHttpTransport.builder().build(), OkHttpTransport.create(byoClient))) {
+                candidate.use { managed ->
+                    val before = server.requestCount
+                    managed.execute(simpleGet("/origin-401")).use { response ->
+                        assertEquals(401, response.status.code, "the 401 must reach the caller unanswered")
+                    }
+                    assertEquals(1, server.requestCount - before, "no re-send may follow the 401")
+                }
+            }
+        } finally {
+            java.net.Authenticator.setDefault(null)
+            byoClient.dispatcher.executorService.shutdown()
+        }
+    }
+
     // -------- timeouts --------
 
     @Test
@@ -431,6 +473,25 @@ class OkHttpTransportTest {
         )
         // Let MockWebServer's pending dispatch drain before @StartStop shuts it down.
         Thread.sleep(900)
+    }
+
+    @Test
+    fun builderTimeoutsReachTheManagedClient() {
+        // Each builder timeout configures the OkHttp client the builder makes; distinct values keep
+        // one setter from passing for another.
+        OkHttpTransport.builder()
+            .connectTimeout(Duration.ofMillis(1_100))
+            .readTimeout(Duration.ofMillis(1_200))
+            .writeTimeout(Duration.ofMillis(1_300))
+            .callTimeout(Duration.ofMillis(1_400))
+            .build()
+            .use { managed ->
+                val client = underlyingClient(managed)
+                assertEquals(1_100, client.connectTimeoutMillis, "connectTimeout")
+                assertEquals(1_200, client.readTimeoutMillis, "readTimeout")
+                assertEquals(1_300, client.writeTimeoutMillis, "writeTimeout")
+                assertEquals(1_400, client.callTimeoutMillis, "callTimeout")
+            }
     }
 
     // -------- per-call RequestOptions.timeout --------
