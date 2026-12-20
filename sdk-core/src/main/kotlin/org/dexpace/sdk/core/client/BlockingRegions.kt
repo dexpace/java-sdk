@@ -278,6 +278,18 @@ internal object BlockingRegions {
     }
 
     /**
+     * Returns `true` when [call]'s cancel delivered an interrupt to the current thread inside one
+     * of the call's blocking regions: it found the flag clear and set it (ASYNC-4). Read it while
+     * still inside the region, before leaving the outermost one clears that interrupt, to tell an
+     * interrupt a blocking wait has consumed from the caller's own, which must be restored.
+     */
+    internal fun cancelDeliveredInterrupt(call: Call): Boolean {
+        val table = call.regionState as? RegionTable ?: return false
+        val current = Thread.currentThread()
+        return table.lock.withLockYielding { table.findThread(current)?.deliveredInterrupt == true }
+    }
+
+    /**
      * Runs [block] inside a blocking region of [call], guaranteeing [exit] runs in `finally`.
      */
     @Throws(IOException::class)

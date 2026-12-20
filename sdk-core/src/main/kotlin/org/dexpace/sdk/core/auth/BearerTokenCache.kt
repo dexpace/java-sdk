@@ -635,8 +635,9 @@ internal class BearerTokenCache(
                     finishWithError(vm, runnerCall)
                     throw vm
                 } catch (t: Throwable) {
+                    val cancelDelivered = cancelDeliveredInterrupt(t, runnerCall)
                     val cacheInterrupted = releaseRunnerThread()
-                    finishWithError(asCallerInterrupt(t, cacheInterrupted, runnerCall), runnerCall)
+                    finishWithError(asCallerInterrupt(t, cacheInterrupted, cancelDelivered), runnerCall)
                     return
                 }
             if (asyncStage != null) {
@@ -660,12 +661,18 @@ internal class BearerTokenCache(
         ) {
             var token: BearerToken? = null
             var failure: Throwable? = null
+            var cancelDelivered = false
             var cacheInterrupted = false
             try {
                 token =
                     if (runnerCall != null && runnerCall !== Call.NONE) {
                         BlockingRegions.run(runnerCall) {
-                            invokeGetTokenNullSafe(credential, key, sender)
+                            try {
+                                invokeGetTokenNullSafe(credential, key, sender)
+                            } catch (t: Throwable) {
+                                cancelDelivered = cancelDeliveredInterrupt(t, runnerCall)
+                                throw t
+                            }
                         }
                     } else {
                         invokeGetTokenNullSafe(credential, key, sender)
@@ -676,7 +683,7 @@ internal class BearerTokenCache(
                 cacheInterrupted = releaseRunnerThread()
             }
             if (failure != null) {
-                failure = asCallerInterrupt(failure, cacheInterrupted, runnerCall)
+                failure = asCallerInterrupt(failure, cacheInterrupted, cancelDelivered)
                 finishWithError(failure, runnerCall)
                 if (failure is VirtualMachineError) {
                     throw failure
@@ -700,22 +707,36 @@ internal class BearerTokenCache(
         }
 
         /**
+         * Whether [failure] is an [InterruptedException] for an interrupt [runnerCall]'s cancel
+         * delivered, read inside the call's blocking region before leaving it clears that
+         * interrupt (ASYNC-4).
+         */
+        private fun cancelDeliveredInterrupt(
+            failure: Throwable,
+            runnerCall: Call?,
+        ): Boolean =
+            failure is InterruptedException &&
+                runnerCall != null &&
+                BlockingRegions.cancelDeliveredInterrupt(runnerCall)
+
+        /**
          * A credential that sleeps or waits throws [InterruptedException] with the flag already
-         * cleared. Unless this fetch or the cancel of [runnerCall] delivered that interrupt, it was
-         * the caller's: restore the flag and surface it as the interrupted-I/O error XCUT-1 asks
-         * for, which [isCallerBoundFailure] then reads as the caller's, so the call ends instead of
-         * fetching again with the interrupt lost. A cancel's interrupt stays cleared, as the
-         * blocking region cleared it, so a pooled thread is not left interrupted (ASYNC-4).
+         * cleared. Unless this fetch ([cacheInterrupted]) or the runner call's cancel
+         * ([cancelDelivered]) delivered that interrupt, it was the caller's: restore the flag and
+         * surface it as the interrupted-I/O error XCUT-1 asks for, which [isCallerBoundFailure]
+         * then reads as the caller's, so the call ends instead of fetching again with the
+         * interrupt lost. A cancel's interrupt stays cleared, so a pooled thread is not left
+         * interrupted, while one the thread already had when the cancel came survives (ASYNC-4).
          */
         private fun asCallerInterrupt(
             failure: Throwable,
             cacheInterrupted: Boolean,
-            runnerCall: Call?,
+            cancelDelivered: Boolean,
         ): Throwable {
             if (failure !is InterruptedException) {
                 return failure
             }
-            if (!cacheInterrupted && runnerCall?.isSelfOrAncestorAborted() != true) {
+            if (!cacheInterrupted && !cancelDelivered) {
                 Thread.currentThread().interrupt()
             }
             return InterruptedIOException("Token fetch interrupted").apply { initCause(failure) }

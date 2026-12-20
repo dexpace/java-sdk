@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -83,14 +84,46 @@ class BearerFetchInterruptTest {
     fun `cancelling the call during a blocking token fetch leaves the pooled thread clear`() {
         // ASYNC-4: the interrupt a cancel delivers to a pooled thread is the call's, not the thread
         // owner's, and must not outlive the SDK's task on that thread.
+        assertEquals(
+            false,
+            flagAtTaskEndAfterCancel(ownerInterruptFirst = false),
+            "the pooled thread must end the SDK's task with its flag clear",
+        )
+    }
+
+    @Test
+    fun `an interrupt the pooled thread already had when the call was cancelled survives the fetch`() {
+        // ASYNC-4: a flag already set when the cancel reaches the thread (its owner's, such as an
+        // executor's shutdown) is not the cancel's to clear; the credential's sleep consumes it and
+        // the fetch must restore it.
+        assertEquals(
+            true,
+            flagAtTaskEndAfterCancel(ownerInterruptFirst = true),
+            "the owner's interrupt must outlive the SDK's task",
+        )
+    }
+
+    /**
+     * Runs a Bearer-authenticated call on a one-thread pool whose token fetch runs inline, inside a
+     * blocking region, cancels the call while the credential works, and returns the pooled thread's
+     * interrupt flag at the end of the SDK's task. With [ownerInterruptFirst], the pooled thread is
+     * interrupted before the cancel, so the cancel finds its flag set and delivers nothing. The
+     * credential sleeps only once the cancel has happened, so the sleep consumes whichever
+     * interrupt the thread then holds.
+     */
+    private fun flagAtTaskEndAfterCancel(ownerInterruptFirst: Boolean): Boolean? {
         val pool = Executors.newSingleThreadExecutor()
         try {
             val flagAtTaskEnd = AtomicReference<Boolean?>()
+            val worker = AtomicReference<Thread>()
             val firstTask = AtomicBoolean(true)
             val observing =
                 Executor { task ->
                     pool.execute {
                         val first = firstTask.getAndSet(false)
+                        if (first) {
+                            worker.set(Thread.currentThread())
+                        }
                         try {
                             task.run()
                         } finally {
@@ -101,9 +134,14 @@ class BearerFetchInterruptTest {
                     }
                 }
             val fetchStarted = CountDownLatch(1)
+            val cancelled = CountDownLatch(1)
             val credential =
                 TokenCredential { _, _ ->
                     fetchStarted.countDown()
+                    // Waits without consuming an interrupt: an interrupted await throws at once.
+                    while (cancelled.count > 0) {
+                        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1))
+                    }
                     Thread.sleep(TimeUnit.SECONDS.toMillis(10))
                     BearerToken("tok", null)
                 }
@@ -121,12 +159,15 @@ class BearerFetchInterruptTest {
             val options = RequestOptions.builder().timeout(Duration.ofSeconds(30)).build()
             val future = pipeline.sendAsync(request, options)
             assertTrue(fetchStarted.await(5, TimeUnit.SECONDS))
+            if (ownerInterruptFirst) {
+                worker.get().interrupt()
+            }
             assertTrue(future.cancel(true))
+            cancelled.countDown()
             val drained = CountDownLatch(1)
             pool.execute { drained.countDown() }
             assertTrue(drained.await(15, TimeUnit.SECONDS))
-
-            assertEquals(false, flagAtTaskEnd.get(), "the pooled thread must end the SDK's task with its flag clear")
+            return flagAtTaskEnd.get()
         } finally {
             pool.shutdownNow()
         }
