@@ -57,18 +57,16 @@ during initial adoption" and saying to "Tighten incrementally".
 ## Keep a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks
 `java-8-modules-on-jdk-8`
 
-- **Rule.** Rule kotlin-jvm 8.10 tests on a JDK 21+ toolchain, and a library on each JDK it supports.
-  Here each published module but `sdk-transport-jdkhttp` (11)
-  compiles Java 8 bytecode on a JDK 8 toolchain that also runs its tests
-  (`CLAUDE.md`, "Conventions (enforced …)"); of those, CI runs on JDK 21 only the suites
-  `sdk-core`'s `testOnJdk21` task names. A finding asking such a module to compile on 21 or call a
-  newer JDK's API is wrong; one asking to test the rest of it on a newer JDK too stands (#523).
-- **Why.** #6 kept modules on `jvmToolchain(8)` so the compiler refuses Java 9+ APIs and JDK 8
-  consumers can load the bytecode.
+- **Rule.** Rule kotlin-jvm 8.10 tests on JDK 21+, and a library on each JDK it supports. Here
+  every published module but `sdk-transport-jdkhttp` (11) builds and tests Java 8 bytecode on a
+  JDK 8 toolchain (`CLAUDE.md`), and only `sdk-core` runs suites on JDK 21 too. A finding asking
+  such a module to compile on 21 or call newer APIs is wrong; one asking to test more of it on a
+  newer JDK stands (#523).
+- **Why.** #6 kept modules on `jvmToolchain(8)` so the compiler refuses Java 9+ APIs that JDK 8
+  consumers lack.
 - **Probe.** `./gradlew :sdk-io-okio3:test --rerun --info | grep "Starting process 'Gradle Test Executor"`
   names a JDK 8 `java`, `grep -c matrix .github/workflows/ci.yml` prints 0, and
-  `git grep -l 'id("dexpace.jdk21-tests")' -- '*.kts'` names `sdk-core` and no other
-  published Java 8 module.
+  `git grep -l 'id("dexpace.jdk21-tests")' -- '*.kts'` names no other published Java 8 module.
 
 ## Compile interfaces with `JvmDefaultMode.NO_COMPATIBILITY`, not rule kotlin-jvm 1.10's compatibility mode
 `jvm-default-no-compatibility`

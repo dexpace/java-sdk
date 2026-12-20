@@ -167,11 +167,10 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   `Io.provider.bufferedSource` reads a wrapped `0` as `-1`.
 - **Why.** `writeAllInto` took `0` as end of stream until #13; the old logging response body's
   drain spun until #80 (#14); `bufferErrorBody` and `ResponseHandler`'s discard loop spun until
-  `readNonZero` replaced their raw loops (#476).
+  `readNonZero` replaced them (#476).
 - **Probe.** At #601's `f383b9f`, `git grep -n 'readNonZero' -- 'sdk-core/src/main/**.kt'` lists
-  the converted loops, and `git grep -n -E '[.]read\(' -- 'sdk-core/src/main/**.kt'` lists every
-  other single-line read call (four hits: two loops to hold to the three results, a KDoc line and a
-  forwarding `tail.read`).
+  the converted loops, and `git grep -n -E '[.]read\(' -- 'sdk-core/src/main/**.kt'` lists the
+  other one-line reads: two conforming loops, a KDoc line and `tail.read`.
 
 ## Read no byte past what the consumer asked for on a live source
 `no-read-ahead-on-a-live-source`
