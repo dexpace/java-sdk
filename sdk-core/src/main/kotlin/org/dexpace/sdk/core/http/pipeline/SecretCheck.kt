@@ -351,9 +351,17 @@ internal object SecretCheck {
             // origin the check judged and its path cannot take the host's place.
             val hostAndPort = authority?.substring(atIndex + 1) ?: url.host
             val portSeparator = portSeparatorIndex(hostAndPort)
-            val port = if (portSeparator < 0) null else hostAndPort.substring(portSeparator + 1).toIntOrNull()
-            val host = if (port == null) hostAndPort else hostAndPort.substring(0, portSeparator)
-            URL(url.protocol, host, port ?: -1, file.toString())
+            val host = if (portSeparator < 0) hostAndPort else hostAndPort.substring(0, portSeparator)
+            val portText = if (portSeparator < 0) "" else hostAndPort.substring(portSeparator + 1)
+            val port = if (portText.isEmpty()) -1 else portText.takeIf { it.all { c -> c in '0'..'9' } }?.toIntOrNull()
+            if (port == null) {
+                // A port that is not a number gives the URL no origin (SD-40) and no `URL` can hold
+                // it. Drop the authority instead of throwing (TRUST-3): no transport sends a URL with
+                // no authority (TRANSPORT-38), so none reads a host from what remains.
+                URL(url.protocol, "", -1, file.toString())
+            } else {
+                URL(url.protocol, host, port, file.toString())
+            }
         }
     }
 

@@ -182,6 +182,30 @@ class SecretCheckTest {
     }
 
     @Test
+    fun `a stripped spelling whose port is not a number loses its authority rather than throwing`() {
+        // `b:-5` and `b:abc` name no port a URL can hold, so the parts cannot be rebuilt either. The
+        // check never throws (TRUST-3): it drops the authority, which no transport sends, and never
+        // folds the port into the host.
+        for (authority in listOf("b:-5", "b:abc")) {
+            val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .secretQueryParameter("api_key")
+                    .onRequest(Position.ATTEMPT) { req, _ ->
+                        req.newBuilder().url("http://u:pw@x@$authority/p?api_key=SECRET&k=v").build()
+                    }
+                    .build()
+
+            pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
+
+            val sent = transport.requests.single().url
+            assertTrue(sent.authority.isNullOrEmpty(), "authority=$authority sent=$sent")
+            assertEquals("", sent.host, "authority=$authority")
+            assertEquals("/p?k=v", sent.file, "authority=$authority")
+        }
+    }
+
+    @Test
     fun `strips secret query names decoded and case-insensitively while keeping remaining query byte-exact`() {
         val events = mutableListOf<SecretStripped>()
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
