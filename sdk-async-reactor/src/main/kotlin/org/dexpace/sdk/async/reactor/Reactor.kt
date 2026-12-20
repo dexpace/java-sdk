@@ -175,9 +175,8 @@ private class SseResource(
     }
 
     override fun close() {
-        val activeStream = stream
-        if (activeStream != null) {
-            activeStream.close()
+        if (stream != null) {
+            stream.close()
         } else {
             response.close()
         }
