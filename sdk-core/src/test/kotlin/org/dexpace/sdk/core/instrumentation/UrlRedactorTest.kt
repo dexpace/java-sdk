@@ -86,6 +86,15 @@ class UrlRedactorTest {
     }
 
     @Test
+    fun `allow-list name given in mixed case matches the param name`() {
+        val url = URL("https://api.example.com/x?api-version=2024-01")
+        assertEquals(
+            "https://api.example.com/x?api-version=2024-01",
+            UrlRedactor.redact(url, setOf("Api-Version")),
+        )
+    }
+
+    @Test
     fun `empty allow-list redacts every value`() {
         val url = URL("https://api.example.com/x?api-version=2024-01&token=abc")
         val out = UrlRedactor.redact(url, emptySet())

@@ -67,6 +67,14 @@ class RequestRebuilderTest {
     }
 
     @Test
+    fun `setQueryParam matches a value-less flag by its name`() {
+        val replaced = RequestRebuilder.setQueryParam(url("https://api.example.com/items?page&sort=asc"), "page", "2")
+        assertEquals("https://api.example.com/items?page=2&sort=asc", replaced.toString())
+        val removed = RequestRebuilder.setQueryParam(url("https://api.example.com/items?flag&page=1"), "flag", null)
+        assertEquals("https://api.example.com/items?page=1", removed.toString())
+    }
+
+    @Test
     fun `setQueryParam preserves reserved chars in untouched params verbatim`() {
         val result = RequestRebuilder.setQueryParam(url("https://api.example.com/items?filter=a:b&page=1"), "page", "2")
         assertEquals("filter=a:b&page=2", result.query)

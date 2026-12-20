@@ -58,6 +58,16 @@ class FuturesTest {
         assertSame(leaf, Futures.unwrap(current))
     }
 
+    @Test
+    fun `unwrap stops at a nested wrapper with no cause and returns that wrapper`() {
+        // The single-arg CompletionException constructor is protected, so subclass to build a
+        // cause-less wrapper.
+        class NoCauseCE(message: String) : CompletionException(message)
+        val inner = NoCauseCE("inner")
+        val outer = CompletionException("outer", inner)
+        assertSame(inner, Futures.unwrap(outer))
+    }
+
     // Without the cycle guard the walk spins and never reads the interrupt flag, so only a timeout
     // on a separate thread fails this test by name instead of hanging the run.
     @Test

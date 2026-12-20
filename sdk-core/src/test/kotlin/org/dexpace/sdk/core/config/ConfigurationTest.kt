@@ -186,6 +186,13 @@ class ConfigurationTest {
     }
 
     @Test
+    fun `getDuration ignores whitespace before the number`() {
+        val cfg = Configuration.Builder().put("S", " 5s").put("B", " 1000").build()
+        assertEquals(Duration.ofSeconds(5), cfg.getDuration("S", Duration.ZERO))
+        assertEquals(Duration.ofMillis(1000), cfg.getDuration("B", Duration.ZERO))
+    }
+
+    @Test
     fun `getDuration parses ISO-8601 day`() {
         val cfg = Configuration.Builder().put("T", "P1D").build()
         assertEquals(Duration.ofDays(1), cfg.getDuration("T", Duration.ZERO))
