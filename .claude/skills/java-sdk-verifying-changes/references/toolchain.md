@@ -25,7 +25,7 @@ A scoped Gradle run answers for the tasks it ran. What it skipped, it says nothi
 - **Rule.** A branch taken only on some JDKs (`client as? AutoCloseable` on 21 and later) runs in
   a test task on a JDK that takes it. Until #503 (for `sdk-transport-jdkhttp`) or #523 (for the
   Java 8 modules) lands, run that test on a second launcher by hand and say so in the PR.
-- **Why.** `JdkHttpTransport.close()` calls `HttpClient.close()` on JDK 21 and later, which waits
+- **Why.** `JdkHttpTransport.close()` calls `java.net.http.HttpClient.close()` on JDK 21 and later, which waits
   for open response bodies; the module's tests run only on JDK 11, so the hang ran in no test
   (#242, `docs/product-spec.md` TRANSPORT-16).
 - **Probe.** `git grep -n -E 'as\? AutoCloseable|Runtime\.version\(\)' -- 'sdk-*/src/main/*.kt'`
@@ -48,7 +48,7 @@ A scoped Gradle run answers for the tasks it ran. What it skipped, it says nothi
   documented 80% floor unreachable from `check`, and detekt off on `sdk-transport-okhttp`, which
   the crash never affected.
 - **Probe.** With a JDK 21 as `JAVA_HOME`,
-  `./gradlew :sdk-transport-jdkhttp:detekt :sdk-async-virtualthreads:detekt :sdk-shrink-test:detekt --console=plain`
+  `./gradlew :sdk-transport-jdkhttp:detekt :sdk-shrink-test:detekt --console=plain`
   prints `SKIPPED` for each, which a terminal's default rich console hides. With the
   `enabled = false` block deleted from `sdk-transport-jdkhttp/build.gradle.kts`, its `detekt` runs
   and fails on findings.

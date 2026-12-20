@@ -24,36 +24,30 @@ must hold so that the plant has something to redden.
 ## Test each value of each input a retry or redirect change reads
 `each-axis-the-change-reads`
 
-- **Rule.** A change to retry eligibility or redirect handling gets a case per value of each input
-  it reads, not only the one its PR names: body absent, replayable and one-shot, crossed with
-  idempotent and non-idempotent methods; host as name, IPv4 and bracketed IPv6, with and without
-  userinfo and port; each of 301, 302, 303, 307 and 308; each target scheme.
+- **Rule.** Test each value of each input retry eligibility or redirect handling reads: body
+  absent, replayable and one-shot, crossed with idempotent and non-idempotent methods; host as
+  name, IPv4 and bracketed IPv6, with/without userinfo and port; 301, 302, 303, 307 and 308; each
+  target scheme.
 - **Why.** #13 stopped retrying a body-less POST but tested only the body axis (#17), and rebuilt
-  userinfo stripping textually but tested only percent-encoding, not an IPv6 host (#20).
-- **Probe.** In `stripUserInfo` in
-  `git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/DefaultRedirectStep.kt`,
-  replace `.append(uri.host)` with `.append(uri.host.removeSurrounding("[", "]"))`: of
-  `RedirectStepTest`, only the IPv6 userinfo case fails. In
-  `git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/RetryPolicySupport.kt`,
-  replace `return request.method in IDEMPOTENT_METHODS` with `return true`: of `*Retry*` and
-  `*Pipeline*` tests, only body-less POST cases fail.
+  userinfo stripping without testing an IPv6 host (#20).
+- **Probe.** In `stripUserInfo` in the old redirect step at `941cb74`, replacing `.append(uri.host)`
+  with `.append(uri.host.removeSurrounding("[", "]"))` fails only the IPv6 userinfo case. In the
+  old retry policy helper at `941cb74`, returning `true` for `IDEMPOTENT_METHODS` fails only
+  body-less POST cases.
 
 ## Delete a branch that changes no result instead of testing it for coverage
 `unreachable-branch-deleted-not-covered`
 
-- **Rule.** Before writing a test to reach a fallback, catch or guard, name an input through the
-  public API that takes it and changes the result. Where no input changes the result, delete the
-  branch, bar one
+- **Rule.** Before testing a fallback, catch or guard, name a public-API input that takes it and
+  changes the result. Otherwise delete it, bar one
   `.claude/skills/java-sdk-reviewing-prs/references/testing.md#guard-no-input-observes` keeps:
-  the Kover floor is met by behaviour, not by visiting lines no caller reaches.
-- **Why.** `SetDateStepTest` reaches a fallback formatter that throws whenever the primary throws,
-  "for coverage" (#379); `AsyncResponseHandlers` closes a response `handle` never passes on failure
-  (#389); `ByteArrayBuilder.grow` kept an arm its one caller never took until #190 (#176).
-- **Probe.** At `941cb74`, replace the `try`/`catch` in `formatNow`
-  (`git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/SetDateStep.kt`)
-  with `return DateTimeRfc1123.format(now)`: all nine `SetDateStepTest` tests stay green, and
-  `Instant.MIN`, `Instant.MAX` and the edges of the `LocalDateTime` range give the same `Date` or
-  `DateTimeException` as before.
+  meet the Kover floor by behaviour, not unreachable lines.
+- **Why.** The old date step's test reached a fallback formatter that threw whenever the primary
+  did, "for coverage" (#379); the old async response handler closed a response `handle` never
+  passed on failure (#389); `ByteArrayBuilder.grow` kept an arm its caller never took (#176, #190).
+- **Probe.** At `941cb74`, replacing `formatNow`'s `try`/`catch` in the old date step with
+  `return DateTimeRfc1123.format(now)` left all nine tests green, matching on `Instant.MIN`,
+  `Instant.MAX` and `LocalDateTime` bounds.
 
 ## Test a transport behaviour on both managed builders, past the native default, at the wire
 `transport-test-at-the-wire`

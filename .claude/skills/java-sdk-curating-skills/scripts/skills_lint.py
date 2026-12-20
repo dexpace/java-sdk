@@ -90,7 +90,7 @@ SPEC = "docs/product-spec.md"
 BULLET_LINE = re.compile(r"^[ \t]*- \*\*.*$", re.M)
 BOLD_IDS = re.compile(rf"\*\*({REQUIREMENT_ID}(?: / {REQUIREMENT_ID})*)(?![A-Za-z0-9])")
 # A row of the spec's requirement index, which defines some IDs no bullet line holds:
-# | RECOV-20 | MUST | ... |.
+# | RETRY-20 | MUST | ... |.
 INDEX_ROW = re.compile(rf"^\| ({REQUIREMENT_ID}) \|", re.M)
 SECTION = re.compile(r"(product-spec)(?:\.md)? ?§ ?([0-9]+(?:\.[0-9]+)*)")
 # A § after the name of a document it can be in, a line break between them allowed: the product

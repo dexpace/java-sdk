@@ -708,7 +708,7 @@ class LintTest(unittest.TestCase):
                  ("- **HTTP-36 / BODY-1** (**MUST**): x", "BODY-1", True),
                  ("  - **RETRY-7** (**MUST**): an indented bullet", "RETRY-7", True),
                  # A row of the specification's requirement index.
-                 ("| RECOV-20 | MUST | Recovery | x |", "RECOV-20", True),
+                 ("| RETRY-20 | MUST | Retry and resilience | x |", "RETRY-20", True),
                  # A bold ID in a prose paragraph is a cross-reference.
                  ("Retries back off (**RETRY-7**), as\n**RETRY-7** says.\n", "RETRY-7", False),
                  ("| x | RETRY-7 | y |", "RETRY-7", False)]

@@ -50,14 +50,13 @@ it.
 - **Rule.** Grep each old name as a plain substring, `git grep -nF '<old>'`, not a whole word, so
   a name embedding it matches, and a renamed term with its article ("a interceptor").
   A hit counts only where it means the removed declaration: where a surviving symbol shares or
-  contains the old name, grep the qualified spelling (`step.retry.RetryStep`) too, and read the
+  contains the old name, grep the qualified spelling (`<old-pkg>.<OldName>`) too, and read the
   prose around each hit.
-- **Why.** KDoc still names the recovery-aware `RetryStep` #208 renamed `RetryRecovery`, beside
-  the `http.pipeline.steps` one it kept (#408).
-- **Probe.** At `b88e042`, #208's merge, `git grep -n -F RetryStep b88e042 | wc -l` prints 259,
-  `-w` in place of `-F` prints 50, dropping each line naming it only inside another name, as
-  `RetryStepTest` or `DefaultRetryStep`, and
-  `git grep -n -F step.retry.RetryStep b88e042 | wc -l` prints 5.
+- **Why.** KDoc still named the old recovery-aware retry step that #208 renamed, beside the
+  `http.pipeline` step that kept the same simple name (#408).
+- **Probe.** At `b88e042`, #208's merge, `git grep -n -F` for that simple name prints 259 lines,
+  while `-w` prints 50 (dropping occurrences inside test and default-step names), and grepping the
+  qualified recovery-package spelling prints 5.
 
 ## Sweep the spellings of a declaration a design document moves
 `sweep-a-design-stated-move`

@@ -13,7 +13,7 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
   an `object` member or an enum made a class does. The PR's Breaking section names each, with what
   a caller writes instead.
 - **Why.** #8 and #202 listed their removals with their replacements, #8's
-  `HttpRedirectOptions.allowedMethods` returning `Set` for `EnumSet` among them. #208 listed "the
+  redirect options' `allowedMethods` returning `Set` for `EnumSet` among them. #208 listed "the
   notable ones", leaving out `Io.installProvider` and `Io.provider` turning static.
 - **Probe.** Each line `references/api-lessons.md#lost-signature-read-by-class` reads as lost has
   an entry in the Breaking section (`gh pr view N -R dexpace/java-sdk --json body --jq .body`). On
@@ -27,8 +27,8 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
   `public` or adds supertypes to its header, or, bar a constructor, a supertype still implements
   it. Synthetic lines: `references/api-lessons.md#added-parameter-moves-default-stub`.
 - **Why.** #208 removed `HttpPipeline`'s header for "an additive public-supertype change"; #161
-  dropped `ConfigurationBuilder.build`'s `final`; #189 removed overrides `RequestBody` and `Enum`
-  still implement.
+  dropped the configuration builder's `build` `final`; #189 removed overrides `RequestBody` and
+  `Enum` still implement.
 - **Probe.** `git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^-[^-]'` lists each removed
   line; read each against its class's block in the new dump for the exceptions above. On
   `3421dc2` it lists `FileRequestBody`'s `toReplayable` and `Method`'s `toString`, overrides
@@ -55,12 +55,11 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
 `abstract-member-breaks-implementers`
 
 - **Rule.** An abstract member a published interface or abstract class gains, directly or through
-  an added supertype, breaks each outside implementation, a Java one included: its source stops
-  compiling, and one compiled before throws `AbstractMethodError` when the SDK calls it. Give it a
-  body or list the break. Widening an overridable `protected` member to `public` breaks the source
-  of an override left `protected`.
-- **Why.** #8 listed its abstract `CallContext.callKey` under Breaking; #208 gave the new SPI
-  `execute(request, options)` overloads bodies so third-party transports kept compiling.
+  an added supertype, breaks each outside implementation, Java included: source stops compiling,
+  and pre-compiled code throws `AbstractMethodError` when called. Give it a body or list the break.
+  Widening an overridable `protected` member to `public` breaks overrides left `protected`.
+- **Why.** #8 listed abstract `callKey` on the old call-context SPI under Breaking; #208 gave the
+  new SPI `execute(request, options)` overloads bodies so third-party transports kept compiling.
 - **Probe.** `git diff origin/main...HEAD -- '*/api/*.api' | grep -E '^(\+[[:space:]]+(public|protected) abstract |\+public .* : |-[[:space:]]+protected )'`
   lists each abstract member added, a new type's included, each header with supertypes to check,
   and each `protected` member removed, which may be widened; on `a78a693`, `getCallKey` among them.
@@ -155,7 +154,8 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
   each call site catch or declare it. The dump records no `throws`, so `apiCheck` passes either:
   list it under Breaking.
 - **Why.** #208 dropped `MalformedURLException` from `url(String)`, listing it under Breaking, and
-  added `IOException` to `HttpClient.execute`, not listing it; neither moved a line of its dump.
+  added `IOException` to the transport `execute` method, not listing it; neither moved a line of
+  its dump.
 - **Probe.** `git diff origin/main...HEAD -- '*/src/main/*' | grep -E '^[-+][[:space:]]*@Throws'`
   lists each; `git show b88e042 -- sdk-core/api/sdk-core.api | grep -E '^[-+].*(fun url \(Ljava/lang/String;\)|abstract fun execute \(Lorg/dexpace/sdk/core/http/request/Request;\))'`
   prints nothing.
@@ -167,28 +167,25 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
   name, such as `parse-1jReFK8`, which Java can neither call nor implement. Use a plain final class
   with value semantics. Until #507 fails the build on one, the Probe's grep holds it.
 - **Why.** #208 demoted `ETag` and `HttpRange` from value classes for this, listing their changed
-  member names under Breaking; #264 records `InstrumentationContext`'s members still mangled.
+  member names under Breaking; #264 records the old instrumentation context's members still mangled.
 - **Probe.** `grep -nE ' fun [^ (]+-[A-Za-z0-9_-]{7} \(' */api/*.api` lists each mangled member:
-  at `941cb74`, those of `InstrumentationContext`, its no-op implementation, `SpanId`, `TraceFlags`,
-  `TraceId` and `TraceState`. Run on `git show 'b88e042~1:sdk-core/api/sdk-core.api'`, it lists
-  `HttpRange`'s `parse-1jReFK8`.
+  at `941cb74`, those of the old instrumentation context, its no-op implementation, and its span-id,
+  trace-flags, trace-id and trace-state value classes. Run on
+  `git show 'b88e042~1:sdk-core/api/sdk-core.api'`, it lists `HttpRange`'s `parse-1jReFK8`.
 
 ## Check how Java reaches each published member in the dump
 `java-spelling-in-the-dump`
 
-- **Rule.** Read each published member a change adds as Java reaches it in its dump. A member of
-  an `object` or companion that Java calls on the type is `public static` (`@JvmStatic`, or
-  `@JvmField` for a field), not only under `<Type>$Companion` or behind `INSTANCE`. Defaulted
-  parameters carry the `@JvmOverloads` arities Java calls, and a type whose Java caller sets one
-  later field alone takes a `Builder` (`CLAUDE.md`'s "Conventions").
-- **Why.** #208 made `Io.installProvider` and `Io.provider` `@JvmStatic`, as the documented Java
-  spelling did not compile, and gave `HttpRetryOptions`, `HttpInstrumentationOptions` and
-  `HttpRedirectOptions` builders so a Java caller need not re-supply each default before its
-  field.
-- **Probe.** `awk '/request.Request /,/^}/' sdk-core/api/sdk-core.api | grep ' fun builder '`
+- **Rule.** Read each added member as Java reaches it in the dump. An `object` or companion member
+  called on the type is `public static` (`@JvmStatic`, or `@JvmField` for a field). Defaulted
+  parameters carry `@JvmOverloads`, and a type where Java sets one later field takes a `Builder`
+  (`CLAUDE.md`'s "Conventions").
+- **Why.** #208 made `Io.installProvider` and `Io.provider` `@JvmStatic`, and gave the retry,
+  instrumentation and redirect options builders so Java need not re-supply defaults.
+- **Probe.** `awk '/request\/Request /,/^}/' sdk-core/api/sdk-core.api | grep ' fun builder '`
   prints `public static final`;
-  `awk '/steps.HttpRetryOptions /,/^}/' sdk-core/api/sdk-core.api | grep -E '<init>|builder'` shows
-  each arity Java calls, the `synthetic` one being Kotlin's.
+  `awk '/plugins\/Retry /,/^}/' sdk-core/api/sdk-core.api | grep -E '<init>|builder'` shows the
+  synthetic constructor and `builder()`.
 
 ## Take a fun interface, not a Kotlin function type, where Java passes a function
 `fun-interface-for-java-functions`
@@ -198,25 +195,24 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
   types.
 - **Why.** #208 replaced the pagination strategies' `Function1` parameters with SAM extractors,
   as `Function1` is awkward to implement from Java, listing the change under Breaking; #469
-  records `MdcSnapshot.withMdc`, `IdempotencyKeyStep.keyStrategy` and `Tristate.fold` as left.
+  recorded `MdcSnapshot.withMdc`, the old idempotency step's `keyStrategy` and `Tristate.fold` as
+  left before their SAM migration.
 - **Probe.** `grep -n 'Lkotlin/jvm/functions/Function[0-9]' */api/*.api` lists each published
   signature taking or returning one.
 
 ## Keep a published type unchanged by any mutation of a collection it returns
 `returned-collections-leave-the-owner-unchanged`
 
-- **Rule.** A `List`, `Set` or `Map` a published type exposes is a `Collections.unmodifiable*`
-  view of a build-time copy, or a copy per call (`HTTP-5` and `XCUT-15` in
-  `docs/product-spec.md`). Kotlin's read-only type stops no Java caller or cast, and `toList()`,
-  `toMap()`, `ArrayList(…)` and `asList()` can return a mutable `java.util` collection. Until #506
-  lands, a change's test downcasts and mutates each accessor it adds, expecting
-  `UnsupportedOperationException` or an unchanged owner.
-- **Why.** #201 dropped the wrappers for Kotlin's read-only types, failing `HTTP-5`'s
-  downcast-and-mutate check: `Headers.values` (#253), `ServerSentEvent.data` (#304) and
-  `HttpPipeline.steps` (#281) hand out live backing lists, the last letting `set` swap a step.
+- **Rule.** Expose a `List`, `Set` or `Map` as a `Collections.unmodifiable*` view of a copy or a
+  copy per call (`HTTP-5`, `XCUT-15` in `docs/product-spec.md`); Kotlin's read-only type stops no
+  Java cast, and `toList()`/`toMap()`/`ArrayList`/`asList()` may return mutable collections. Until
+  #506, downcast and mutate each new accessor in a test, expecting `UnsupportedOperationException`
+  or an unchanged owner.
+- **Why.** #201 dropped wrappers: `Headers.values` (#253), `ServerSentEvent.data` (#304) and the
+  old pipeline's `steps` (#281) exposed mutable lists.
 - **Probe.** `git grep -n -E 'public val [a-zA-Z]+: (List|Set|Map)<[^=]*> = .*(toList\(\)|toMap\(\)|ArrayList\(|asList\(\)|toCollection\()' -- '*/src/main/*'`
-  lists properties built mutable. At `941cb74`, a scratch `sdk-core` test's
-  `(ServerSentEvent(data = listOf("a")).data as MutableList<String>).add("b")` changes the event.
+  lists mutable builds. At `941cb74`,
+  `(ServerSentEvent(data = listOf("a")).data as MutableList<String>).add("b")` mutated the event.
 
 ## Declare a library `api` when its types are in the module's ABI, and drop one only tests use
 `dependency-scope-follows-the-abi`
@@ -243,27 +239,25 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
   constant aliasing a public `object`, no second verb that only calls the first, no adapter
   function per spelling. Keep one; make the other `internal` or delete it before a release freezes
   both.
-- **Why.** `Span.NOOP` and `NoopSpan` are one singleton (#373); `HttpPipeline.execute` only calls
-  `send`, and each async adapter exports both spellings, as `sendMono` and `executeMono` (#447).
-- **Probe.** At `941cb74`,
+- **Why.** `Span.NOOP` and `NoopSpan` are one singleton (#373); the old pipeline's `execute` only
+  called `send`, and each async adapter exported both spellings, as `sendMono` and its `execute`
+  alias (#447).
+- **Probe.** At `f383b9f`,
   `grep -n 'NOOP: Span = NoopSpan' sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/Span.kt`
-  and
-  `grep -n 'fun execute(request: Request): Response = send(request)' sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipeline.kt`
-  each print a line.
+  prints the alias line; `git show a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipeline.kt | grep -n 'fun execute('`
+  shows the removed `execute` alias.
 
 ## Give Java a short call by the declaration's kind, not a companion helper or an overload pair
 `java-short-form-by-kind`
 
-- **Rule.** For a Java caller's shorter form, an interface gets an overload with a body delegating
-  to the full member, which Java sees as a default method; a class member or top-level function
-  gets one function with a default argument and `@JvmOverloads`. Never add a companion `@JvmStatic`
-  helper taking the receiver, nor, outside an interface, two hand-written functions differing by
-  one argument, bar the old signature
-  `references/api-lessons.md#added-parameter-moves-default-stub` keeps.
-- **Why.** `Tracer`, `LongCounter` and `DoubleHistogram` carry companion helpers such as
-  `Tracer.startSpan(tracer, name)` (#366); the Reactor and Netty adapters declare each of
-  `executeMono`, `sendMono`, `executeNetty` and `sendNetty` twice, with and without `options`
-  (#434).
-- **Probe.** `grep -n 'Tracer\$Companion' sdk-core/api/sdk-core.api` prints the helper's class;
+- **Rule.** For a shorter Java form, an interface gets a delegating default overload; a class
+  member or top-level function gets one function with a default argument and `@JvmOverloads`. Never
+  add a companion `@JvmStatic` helper taking the receiver, or two hand-written functions differing
+  by one argument (bar `references/api-lessons.md#added-parameter-moves-default-stub`).
+- **Why.** `Tracer` and the removed core counter/histogram instruments had companion helpers like
+  `Tracer.startSpan(tracer, name)` (#366); Reactor and Netty duplicated `send` and `execute` with
+  and without `options` (#434).
+- **Probe.** `git show a204323:sdk-core/api/sdk-core.api | grep -n 'Tracer\$Companion'` prints the
+  old class, and
   `git show a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipeline.kt | grep -n 'public fun send('`
-  prints a hand-written pair outside the adapters.
+  prints a hand-written pair.

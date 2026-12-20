@@ -8,20 +8,19 @@ design rules.
 ## Define each policy and constant once, and call it from every twin
 `decide-each-policy-once`
 
-- **Rule.** Before writing a status set, throwable classifier, re-send check, backoff formula,
-  limit, default, constant or helper, search for code that already decides it (`Status`,
-  `RetryPolicySupport`, `IDEMPOTENT_METHODS`), as
-  `.claude/skills/java-sdk-reviewing-prs/references/reuse.md#mechanism-exists` searches, and call
-  it. A value two sites need is declared
-  once, in the narrowest scope both reach (an `internal const`, `gradle/libs.versions.toml`), so
-  both retry stacks, both transports, or a sync step and its async mirror call one definition.
+- **Rule.** Before writing a status set, classifier, re-send check, backoff formula, limit,
+  default, constant or helper, search for code that already decides it (`Status`, `RetryUtils`,
+  `IDEMPOTENT_METHODS`), as
+  `.claude/skills/java-sdk-reviewing-prs/references/reuse.md#mechanism-exists` does, and call it.
+  Declare shared values once in the narrowest scope both reach (`internal const`,
+  `gradle/libs.versions.toml`).
 - **Why.** The two retry stacks drifted on defaults, jitter and 408 until #97 (#38);
-  `HttpExceptionFactory` keeps 20 private `SC_*` status constants beside `Status` (#339); the
-  8 KiB pump size is declared seven times (#348).
+  `HttpExceptionFactory` kept 20 private `SC_*` constants beside `Status` (#339); the 8 KiB pump
+  size is declared across several modules (#348).
 - **Probe.** At `941cb74`,
-  `grep -c 'private const val SC_' sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/HttpExceptionFactory.kt`
-  prints 20, and `git grep -nE '= *(8 \* 1024|8192L?)$' -- 'sdk-*/src/main/**.kt'` lists seven
-  pump-size declarations beside two 8 KiB limits.
+  `git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/HttpExceptionFactory.kt | grep -c 'private const val SC_'`
+  prints 20; at `f383b9f`, `git grep -nE '= *(8 \* 1024|8192L?)$' -- 'sdk-*/src/main/**.kt'` lists
+  the 8 KiB declarations.
 
 ## Decide once the precedence of the keys a log event merges from several sources
 `one-precedence-for-merged-keys`
@@ -85,20 +84,20 @@ design rules.
 - **Why.** The dropped-header warning dedup, its cap and its test were copied into both transports
   (#390); private `closeQuietly` copies sit beside the one in
   `sdk-core/src/main/kotlin/org/dexpace/sdk/core/internal/Closeables.kt` (#396); both transports
-  declare the same private `NonProxyHostSelector` (#392).
-- **Probe.** `git grep -nE 'fun (<T> )?(closeQuietly|failed|failedFuture)\b|class NonProxyHostSelector' -- '*/src/main/*.kt'`
+  declare the same private non-proxy-host selector (#392).
+- **Probe.** `git grep -nE 'fun (<T> )?(closeQuietly|failed|failedFuture)\b' -- '*/src/main/*.kt'`
   lists each copy beside the shared `closeQuietly` and `Futures.failed`.
 
 ## Hold each redirect safety property on the path every request takes
 `redirect-safety-at-the-choke-point`
 
-- **Rule.** No `X-Dexpace-Internal-*` header on the wire, only `http` and `https` targets followed,
-  a followed 303 re-issued as a body-less GET: each holds where every request passes (terminal
-  dispatch, the follow branch), not in an optional step, the default predicate, `follow303`, or an
-  exception `URI.toURL()` happens to throw (`docs/product-spec.md` REDIR-5, REDIR-11, REDIR-18).
-  Test each under `HttpPipeline.standard` (no auth step) and with `shouldRedirect = { true }`.
-- **Why.** The marker reaches a foreign host under the standard preset (#219); a `file:` target is
-  followed (#245); a custom predicate re-sends a POST body on 303 (#246).
-- **Probe.** In a `FakeHttpClient` test at `941cb74`, the second request carries marker `1` after a
-  cross-origin 302 through `HttpPipeline.standard`, targets `file:/etc/passwd` after that
-  `Location`, and is a POST with a body after a 303 with `shouldRedirect = { true }`.
+- **Rule.** No `X-Dexpace-Internal-*` header on the wire, only `http`/`https` followed, and 303
+  re-issued as a body-less GET: hold each on the shared path (terminal dispatch, follow branch),
+  not an optional plugin, default predicate, `follow303`, or `URI.toURL()` exception
+  (`docs/product-spec.md` REDIR-5, REDIR-18, TRUST-1). Test under
+  `HttpPipeline.builder(transport).build()` and with `shouldRedirect = { true }`.
+- **Why.** The marker leaked under the default preset (#219); a `file:` target was followed (#245);
+  a custom predicate re-sent a POST body on 303 (#246).
+- **Probe.** In a `FakeHttpTransport` test at `941cb74`, the follow-up carried marker `1` after a
+  cross-origin 302, targeted `file:/etc/passwd`, and kept POST's body after a 303 with
+  `shouldRedirect = { true }`.

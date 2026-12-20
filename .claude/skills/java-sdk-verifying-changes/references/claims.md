@@ -54,8 +54,8 @@ execute, not to read, and to execute outside the case its author measured.
   and names the component that consumes the input.
 - **Why.** Claims from memory were wrong: a YAML library's alias budget never fires on node decode,
   a JSON package still sat behind an experiment flag, and section numbers were wrong
-  (dexpace/morphic#480, dexpace/morphic#525). `BearerTokenProvider`'s KDoc says Java sees only the
-  two-argument `fetch`, though `sdk-core/api/sdk-core.api` lists a one-argument one (#361).
+  (dexpace/morphic#480, dexpace/morphic#525). The old bearer-token provider's KDoc said Java saw
+  only the two-argument `fetch`, though `sdk-core/api/sdk-core.api` listed a one-argument one (#361).
 - **Probe.** Read the dependency's source at the version `gradle/libs.versions.toml` pins, or the
   cited section, or write a one-off test calling it with the cited input.
 
@@ -125,7 +125,7 @@ execute, not to read, and to execute outside the case its author measured.
   or type rule gives the exact condition the code accepts.
 - **Why.** Comments described memoization the function lacked, a check it left to callers, and a
   grammar with `digits*` where the code requires a digit (dexpace/morphic#266,
-  dexpace/morphic#290). `DefaultRetryStep`'s KDoc says `Error`s are not caught beside a
+  dexpace/morphic#290). The old retry step's KDoc said `Error`s are not caught beside a
   `runCatching`, which catches every `Throwable` (#381).
 - **Probe.** Read the comment verb by verb beside the body, list callers for each flow word, and
   test a stated grammar at its boundary input.
@@ -235,8 +235,8 @@ execute, not to read, and to execute outside the case its author measured.
   case naming its issue).
 - **Why.** Unenforced claims rot silently: widening a check's scope or breaking the described wiring
   leaves every test green, and a benchmark no CI job runs checks nothing (dexpace/morphic#111,
-  dexpace/morphic#361). `AuthRequirement.oauthScopes`, documented as a read-only view, accepts
-  `add` through a cast (#292).
+  dexpace/morphic#361). The old auth requirement's `oauthScopes`, documented as a read-only view,
+  accepted `add` through a cast (#292).
 - **Probe.** For each such comment, make the claim false (drop the wiring, widen the scope, fix the
   known-wrong case) and confirm a test reddens; if the claim rests on a measurement, confirm a CI
   step runs it.

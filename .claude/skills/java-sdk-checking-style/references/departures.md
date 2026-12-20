@@ -33,7 +33,7 @@ during initial adoption" and saying to "Tighten incrementally".
   `ReentrantLock` taken by `withLock` (`CLAUDE.md`, "Conventions (enforced …)"), as `lock` in
   `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/plugins/Monitor.kt`
   is. #512 will forbid both.
-- **Why.** On JDK 21, the target of `sdk-async-virtualthreads`, a virtual thread blocking inside a
+- **Why.** On JDK 21 (the runtime `testOnJdk21` exercises), a virtual thread blocking inside a
   monitor pins its carrier thread, where one blocking under a `ReentrantLock` unmounts; #6 set the
   convention for that reason. #13 replaced the published `RequestRecorder` fixture's
   `synchronized` with `withLock`.
@@ -48,18 +48,17 @@ during initial adoption" and saying to "Tighten incrementally".
   (`references/departures.md#no-synchronized-block`), so code passes `lazy` a mode, `PUBLICATION`
   where running the initializer twice is harmless or `NONE` inside a single-threaded scope, or else
   initializes under a `ReentrantLock`. #512 will forbid the default.
-- **Why.** `ccc72c7` moved `DefaultInstrumentationStep`'s metric handles to `PUBLICATION`;
+- **Why.** `ccc72c7` moved the old instrumentation step's metric handles to `PUBLICATION`;
   `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/BodyPublishers.kt`
   still builds its writer executor under a default-mode `by lazy` (#478).
-- **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt' ':!*/RetryRecovery.kt'` lists
-  each default-mode `by lazy` in main sources but `RetryRecovery`'s, code #472 may retire: at
-  `941cb74`, `BodyPublishers.kt`'s alone.
+- **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt'` lists
+  each default-mode `by lazy` in main sources: at `f383b9f`, `BodyPublishers.kt`'s alone.
 
 ## Keep a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks
 `java-8-modules-on-jdk-8`
 
 - **Rule.** Rule kotlin-jvm 8.10 tests on a JDK 21+ toolchain, and a library on each JDK it supports.
-  Here each published module but `sdk-transport-jdkhttp` (11) and `sdk-async-virtualthreads` (21)
+  Here each published module but `sdk-transport-jdkhttp` (11)
   compiles Java 8 bytecode on a JDK 8 toolchain that also runs its tests
   (`CLAUDE.md`, "Conventions (enforced …)"), and CI tests it on no other. A finding asking such a
   module to compile on 21 or call a newer JDK's API is wrong; one asking to test it on a newer JDK
@@ -87,8 +86,8 @@ during initial adoption" and saying to "Tighten incrementally".
 ## Review the modules detekt skips against the rules it holds elsewhere
 `detekt-skipped-modules-reviewed`
 
-- **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp`,
-  `sdk-async-virtualthreads` and `sdk-shrink-test` disable its task, so a line a change adds there is
+- **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp`
+  and `sdk-shrink-test` disable its task, so a line a change adds there is
   held in review to detekt's defaults as amended by `config/detekt.yml`, or checked by running detekt
   in a throwaway worktree with the module's disable block removed, on a JDK below 25, reading
   findings on the change's lines only.
@@ -97,7 +96,7 @@ during initial adoption" and saying to "Tighten incrementally".
   `941cb74`, with the blocks removed, detekt crashes on JDK 27; on JDK 21 it runs and fails
   `sdk-transport-jdkhttp` on findings already there, `sdk-shrink-test` too from `d9b4a86`.
 - **Probe.** Each task prints `SKIPPED` in
-  `./gradlew :sdk-transport-jdkhttp:detekt :sdk-async-virtualthreads:detekt :sdk-shrink-test:detekt --console=plain`.
+  `./gradlew :sdk-transport-jdkhttp:detekt :sdk-shrink-test:detekt --console=plain`.
 
 ## Hold a function to rule 1.5's 60 lines, though detekt allows 80
 `function-length-sixty-in-review`
@@ -118,7 +117,7 @@ during initial adoption" and saying to "Tighten incrementally".
 - **Rule.** Rules 8.3 and 9.4 name detekt's `TooGenericExceptionCaught` and `SwallowedException`, which
   `config/detekt.yml` turns off. A catch of `Exception` or `Throwable` a change adds, or one that drops
   what it caught, is held to them in review, bar one a requirement in `docs/product-spec.md` asks for,
-  such as `PIPE-29`'s failed future or `OBS-15`'s redaction sentinel.
+  such as `PIPE-57`'s failed future or `OBS-15`'s redaction sentinel.
 - **Why.** `5085d74` turned both off in a file that leaves the guide's value the target
   (`config/detekt.yml:1-3`). #518 asks to turn both on.
 - **Probe.** `grep -n -A1 -E 'SwallowedException:|TooGenericExceptionCaught:' config/detekt.yml` prints
