@@ -1636,7 +1636,9 @@ class RetryTest {
     fun `bound side call Retry gives up at parent attempt deadline without scheduling a retry`() {
         for (mode in drivers) {
             verifyBoundSideCallGivesUpAtParentAttemptTimeout(mode)
-            verifyBoundSideCallJudgesRetryAfterAgainstParentAttemptDeadline(mode)
+            // Without a call timeout only the parent's attempt deadline bounds the side call's wait.
+            verifyBoundSideCallJudgesRetryAfterAgainstParentAttemptDeadline(mode, callTimeout = Duration.ofSeconds(60))
+            verifyBoundSideCallJudgesRetryAfterAgainstParentAttemptDeadline(mode, callTimeout = null)
         }
     }
 
@@ -1727,7 +1729,10 @@ class RetryTest {
         assertTrue(sideRetries.isEmpty(), "[$mode] bound side Retry must emit zero RetryScheduled past attemptTimeout")
     }
 
-    private fun verifyBoundSideCallJudgesRetryAfterAgainstParentAttemptDeadline(mode: DriverMode) {
+    private fun verifyBoundSideCallJudgesRetryAfterAgainstParentAttemptDeadline(
+        mode: DriverMode,
+        callTimeout: Duration?,
+    ) {
         val clock = FixedClock()
         val scheduler = ManualScheduler(clock)
         val scheduled = CopyOnWriteArrayList<RetryScheduled>()
@@ -1756,7 +1761,7 @@ class RetryTest {
         val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ofMillis(50)).build()
         val opts =
             RequestOptions.builder()
-                .timeout(Duration.ofSeconds(60))
+                .timeout(callTimeout)
                 .attemptTimeout(Duration.ofSeconds(2))
                 .build()
         val resp =
@@ -1776,6 +1781,59 @@ class RetryTest {
         assertEquals(2, fitsCount.get(), "[$mode] Retry-After: 1 with 1.5s left must wait and retry")
         assertEquals(1, scheduled.size, "[$mode] only the fitting side retry may emit RetryScheduled")
         assertEquals(Duration.ofSeconds(1), scheduled.single().delay)
+    }
+
+    @Test
+    fun `an earlier attempt's abort hook stays silent when a later attempt is aborted`() {
+        // CALL-7: an attempt's abort hooks stay live only until the next attempt starts.
+        val earlierHookRuns = AtomicInteger(0)
+        val attempts = AtomicInteger(0)
+        val transport =
+            FakeHttpTransport().respond { r, call ->
+                if (attempts.incrementAndGet() == 1) {
+                    call.onAbort { earlierHookRuns.incrementAndGet() }
+                    throw IOException("attempt 1 fails")
+                }
+                call.sleep(Duration.ofSeconds(10))
+                response(r, Status.OK)
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .install(Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).build())
+                .build()
+        val options = RequestOptions.builder().timeout(Duration.ofMillis(300)).build()
+        assertFailsWith<DeadlineExceededException> { pipeline.send(request(), options) }
+        assertEquals(2, attempts.get())
+        assertEquals(0, earlierHookRuns.get(), "attempt 1's hook must not fire when the deadline aborts attempt 2")
+    }
+
+    @Test
+    fun `a custom RetryDelay below zero waits zero`() {
+        for (mode in drivers) {
+            val scheduled = CopyOnWriteArrayList<RetryScheduled>()
+            val transport =
+                FakeHttpTransport(asyncMode = mode == DriverMode.ASYNC_SCHEDULER)
+                    .enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val retry = Retry.builder().maxRetries(1).delay { Duration.ofSeconds(-5) }.build()
+            runCall(mode, transport, retry) { eventSink(retryScheduledSink(scheduled)) }.close()
+            assertEquals(Duration.ZERO, scheduled.single().delay, "[$mode]")
+        }
+    }
+
+    @Test
+    fun `RetryScheduled after a failed attempt names the next attempt`() {
+        // RETRY-48 on the exception path; the status path is held by the events tests.
+        for (mode in drivers) {
+            val scheduled = CopyOnWriteArrayList<RetryScheduled>()
+            val transport =
+                FakeHttpTransport(asyncMode = mode == DriverMode.ASYNC_SCHEDULER)
+                    .enqueueFailure(IOException("reset"))
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).build()
+            runCall(mode, transport, retry) { eventSink(retryScheduledSink(scheduled)) }.close()
+            assertEquals(2, scheduled.single().nextAttempt, "[$mode]")
+        }
     }
 
     private fun retryScheduledSink(out: MutableList<RetryScheduled>): EventSink =

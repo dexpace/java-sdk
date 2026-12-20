@@ -208,7 +208,8 @@ public class Retry private constructor(
 
         /**
          * Sets a custom [RetryDelay] function consulted before server pacing hints, [fixedDelay],
-         * and exponential backoff. Returning `null` falls through to the next delay source.
+         * and exponential backoff. Returning `null` falls through to the next delay source. A
+         * negative result counts as zero, and one above 365 days as 365 days (RETRY-13).
          */
         public fun delay(value: RetryDelay): Builder =
             apply {

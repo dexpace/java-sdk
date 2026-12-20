@@ -381,10 +381,13 @@ class RedirectTest {
     @Test
     fun `303 followed by follow303 or custom predicate re-issues as body-less GET`() {
         forEachDriver { mode ->
-            for (viaPredicate in listOf(false, true)) {
+            // The same-origin target holds REDIR-7's own strip: a cross-origin hop also loses
+            // Authorization to the secret check (REDIR-9), which would hide a 303 rebuild keeping it.
+            for ((viaPredicate, target) in listOf(false, true).flatMap { p -> TARGETS_303.map { p to it } }) {
+                val sameOrigin = target.startsWith("https://api.example/")
                 val transport =
                     newTransport(mode)
-                        .enqueueSync { req, _ -> redirectResponse(req, 303, "https://foreign.example/result") }
+                        .enqueueSync { req, _ -> redirectResponse(req, 303, target) }
                         .enqueueSync { req, _ -> okResponse(req) }
                 val redirectBuilder = Redirect.builder()
                 if (viaPredicate) {
@@ -417,18 +420,20 @@ class RedirectTest {
                         .build()
 
                 val resp = execute(mode, pipeline, request)
-                assertEquals(200, resp.status.code, "mode=$mode viaPredicate=$viaPredicate")
+                val row = "mode=$mode viaPredicate=$viaPredicate target=$target"
+                assertEquals(200, resp.status.code, row)
                 assertEquals(2, transport.callCount)
                 val second = transport.requests[1]
-                assertEquals(
-                    Method.GET,
-                    second.method,
-                    "303 must always become GET (mode=$mode viaPredicate=$viaPredicate)",
-                )
-                assertNull(second.body, "303 must drop body (mode=$mode viaPredicate=$viaPredicate)")
-                assertNull(second.headers.get(HttpHeaderName.AUTHORIZATION))
-                assertNull(second.headers.get(HttpHeaderName.COOKIE), "cross-origin Cookie stripped by SecretCheck")
-                assertNull(second.headers.get(HttpHeaderName.PROXY_AUTHORIZATION))
+                assertEquals(Method.GET, second.method, "303 must always become GET ($row)")
+                assertNull(second.body, "303 must drop body ($row)")
+                assertNull(second.headers.get(HttpHeaderName.AUTHORIZATION), "REDIR-7 ($row)")
+                if (sameOrigin) {
+                    assertEquals("sid=secret", second.headers.get(HttpHeaderName.COOKIE), "REDIR-10 ($row)")
+                    assertEquals("Basic proxy", second.headers.get(HttpHeaderName.PROXY_AUTHORIZATION), row)
+                } else {
+                    assertNull(second.headers.get(HttpHeaderName.COOKIE), "cross-origin Cookie stripped by SecretCheck")
+                    assertNull(second.headers.get(HttpHeaderName.PROXY_AUTHORIZATION), row)
+                }
                 assertNull(second.headers.get("Content-Type"))
                 assertNull(second.headers.get("Content-Length"))
                 assertNull(second.headers.get("Content-Encoding"))
@@ -436,6 +441,29 @@ class RedirectTest {
                 resp.close()
             }
         }
+    }
+
+    @Test
+    fun `an earlier hop's abort hook stays silent when a later hop is aborted`() {
+        // CALL-7: an attempt's abort hooks stay live only until the next attempt starts, and each
+        // hop starts at attempt 1, where Retry clears none.
+        val earlierHookRuns = AtomicInteger(0)
+        val transport =
+            FakeHttpTransport()
+                .enqueueSync { req, call ->
+                    call.onAbort { earlierHookRuns.incrementAndGet() }
+                    redirectResponse(req, 302, "https://api.example/hop2")
+                }
+                .enqueueSync { req, call ->
+                    call.sleep(Duration.ofSeconds(10))
+                    okResponse(req)
+                }
+        val pipeline = HttpPipeline.builder(transport).build()
+        val request = Request.builder().get().url("https://api.example/hop1").build()
+        val options = RequestOptions.builder().timeout(Duration.ofMillis(300)).build()
+        assertFailsWith<DeadlineExceededException> { pipeline.send(request, options) }
+        assertEquals(2, transport.callCount)
+        assertEquals(0, earlierHookRuns.get(), "hop 1's hook must not fire when the deadline aborts hop 2")
     }
 
     // ----------------- 3. Credential hygiene & Origin rules (SD-40, SD-46, REDIR-7..10) -----------------
@@ -1794,3 +1822,6 @@ class RedirectTest {
         }
     }
 }
+
+/** A cross-origin and a same-origin target for the 303 rebuild, from `https://api.example/submit`. */
+private val TARGETS_303: List<String> = listOf("https://foreign.example/result", "https://api.example/result")
