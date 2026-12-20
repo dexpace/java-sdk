@@ -1,5 +1,9 @@
 # Pipeline plugins — `docs/product-spec.md` ledger
 
+> **A record, not a source.** #601 applied every text below to `docs/product-spec.md`, which is
+> normative and has since moved on wherever the two differ. Read a requirement there; this file keeps
+> the verdicts and the reasons behind them as they stood when the change was designed.
+
 **Date:** 2026-12-16 · **Checked against:** `a204323` (`git diff --stat a204323 -- docs/product-spec.md`
 prints nothing at the design's head) · **Status:** confirmed by maintainer 2026-12-17 with the system design it
 belongs to (every recommended answer confirmed, so every "waits on SD-n" row below applies) ·
