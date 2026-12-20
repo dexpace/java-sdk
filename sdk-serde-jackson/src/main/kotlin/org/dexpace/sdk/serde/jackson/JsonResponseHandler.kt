@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.exception.HttpException
 import org.dexpace.sdk.core.http.response.throwOnError
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
 import java.io.IOException
@@ -122,7 +123,7 @@ public fun <T> jsonHandlerOrThrow(
  * Any other non-success status (a 1xx, or an unfollowed 3xx such as a `304 Not Modified` from a
  * conditional request) is a **protocol/status condition, not a decode failure**: it raises a
  * [SerdeException] whose message leads with the status code and carries any `ETag` / `Location`
- * header — captured before the response is closed — so the caller can tell it apart from a codec
+ * header — captured before the response is closed, the `Location` redacted — so the caller can tell it apart from a codec
  * bug and still recover the conditional-request / redirect context. The type stays [SerdeException]
  * so existing `catch` sites keep working. Returns normally on a 2xx so the caller proceeds to decode.
  */
@@ -142,7 +143,10 @@ private fun throwIfNotSuccess(response: Response) {
             append("HTTP ").append(status.code)
             append(" is not a 2xx success status; refusing to decode a body from a non-success response.")
             response.headers.get(HttpHeaderName.ETAG)?.let { append(" ETag=").append(it) }
-            response.headers.get(HttpHeaderName.LOCATION)?.let { append(" Location=").append(it) }
+            // Location can carry userinfo or a token in its query: quote it redacted (XCUT-19).
+            response.headers.get(HttpHeaderName.LOCATION)?.let {
+                append(" Location=").append(UrlRedactor.redactUrlValue(it))
+            }
         }
     response.close()
     throw SerdeException(message)

@@ -184,7 +184,10 @@ internal fun <T> successOnly(decode: ResponseHandler<T>): ResponseHandler<T> =
                 buildString {
                     append("HTTP ").append(status.code).append(" is not a success status for this operation")
                     response.headers.get(HttpHeaderName.ETAG)?.let { append("; ETag=").append(it) }
-                    response.headers.get(HttpHeaderName.LOCATION)?.let { append("; Location=").append(it) }
+                    // Location can carry userinfo or a token: quote it redacted (XCUT-19).
+                    response.headers.get(HttpHeaderName.LOCATION)?.let {
+                        append("; Location=").append(UrlRedactor.redactUrlValue(it))
+                    }
                 }
             response.close()
             throw SerdeException(message)
