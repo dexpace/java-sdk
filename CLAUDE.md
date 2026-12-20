@@ -103,7 +103,7 @@ subsystem's.
   when it breaks ("Commits & pull requests" below).
 - **Cite a requirement by its ID with the file**: `RETRY-7` in `docs/product-spec.md`. Rules, reviews and
   issues cite it that way rather than restating it.
-- **`SD-nn` and a bare `§N.M` in a code comment cite
+- **`SD-nn`, a measurement `Mnn` and a bare `§N.M` in a code comment cite
   `docs/superpowers/specs/2026-12-16-pipeline-plugins-system-design.md`**, the plugin pipeline's
   design, which `docs/product-spec.md` overrides where the two differ. A `§` after a named RFC or
   document cites that one.

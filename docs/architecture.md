@@ -2,10 +2,11 @@
 
 This document provides a comprehensive overview of the `java-sdk` project architecture,
 covering module structure, package responsibilities, design philosophy, and cross-cutting
-concerns (verified at #601's `f383b9f`).
+concerns, as #601 merges them.
 
 Code comments cite two documents. A requirement ID such as `RETRY-7` is in
-[`product-spec.md`](product-spec.md), which is normative. `SD-nn` and a bare `§N.M` are in
+[`product-spec.md`](product-spec.md), which is normative. `SD-nn`, a measurement `Mnn` and a bare
+`§N.M` are in
 [`superpowers/specs/2026-12-16-pipeline-plugins-system-design.md`](superpowers/specs/2026-12-16-pipeline-plugins-system-design.md),
 the plugin pipeline's design; a `§` after a named RFC or document cites that one.
 
@@ -307,7 +308,9 @@ public fun interface HttpTransport : AutoCloseable {
   or answering origin auth challenges.
 - They bound time-to-headers by `call.remaining()`, register abort hooks via `call.onAbort(...)`,
   check `TransportFailures.checkBeforeSend`, and classify native failures via
-  `TransportFailures.classify` / `TransportFailures.interrupted`.
+  `TransportFailures.classify` / `TransportFailures.interrupted`. An `executeAsync` uses
+  `TransportFailures.checkBeforeSendAsync` and `TransportFailures.classifyAsync` instead, which
+  ignore the submitting thread's interrupt flag.
 - Override `executeAsync` only when the transport starts the exchange without blocking the
   calling thread; the default returns `null`, signaling the engine to run `execute` on the call's
   executor.
@@ -648,8 +651,8 @@ keys on `Configuration`:
 | Package | Key Types |
 |---|---|
 | `(root)` | `Builder`, `InternalDexpaceApi` |
-| `auth` | `Authenticator`, `ApiKeyAuthenticator`, `HttpBasicAuthenticator`, `HttpBearerAuthenticator`, `TokenCredential`, `TokenRequest`, `BearerToken`, `BearerTokenCache` (internal), `SecurityRequirement`, `ChallengeHandler`, `AuthorizationHeader`, `BasicChallengeHandler`, `DigestChallengeHandler`, `CompositeChallengeHandler` (internal), `DigestAlgorithm`, `AuthChallengeParser`, `AuthenticateChallenge` |
-| `client` | `Call`, `HttpTransport`, `Sender`, `ProxyOptions`, `SdkTask` (internal), `TimedWait`, `TransportFailures`, `BlockingRegions` (internal), `CallForks` (internal) |
+| `auth` | `Authenticator`, `ApiKeyAuthenticator`, `HttpBasicAuthenticator`, `HttpBearerAuthenticator`, `TokenCredential`, `TokenRequest`, `BearerToken`, `BearerTokenCache` (internal), `SecurityRequirement`, `BasicCredential` (internal), `ChallengeHandler`, `AuthorizationHeader`, `BasicChallengeHandler`, `DigestChallengeHandler`, `CompositeChallengeHandler` (internal), `DigestAlgorithm`, `AuthChallengeParser`, `AuthenticateChallenge` |
+| `client` | `Call`, `HttpTransport`, `Sender`, `ProxyOptions`, `SdkTask` (internal), `TimedWait`, `TransportFailures`, `BlockingRegions` (internal), `CallForks` (internal), `CallFailureMessages` (internal) |
 | `config` | `Configuration`, `Clock` |
 | `http.common` | `Headers`, `HttpHeaderName`, `HeaderValidation` (internal), `MediaType`, `CommonMediaTypes`, `Protocol`, `ETag`, `HttpRange`, `PercentEncoding` (internal), `QueryParams`, `RequestConditions` |
 | `http.pipeline` | `HttpPipeline`, `HttpPlugin`, `Position`, `Order`, `RequestHook`, `ResponseHook`, `FailureHook`, `Interceptor`, `Chain`, `OrderResolver` (internal), `PipelineCompiler` (internal), `CallPlan` (internal), `Engine` (internal), `SyncDriver` (internal), `AsyncDriver` (internal), `Suspensions` (internal), `Origin` (internal), `SecretCheck` (internal), `SidePipeline` (internal), `SlotStage` (internal), `EventLoopCheck` (internal), `CallEventLifecycle` (internal), `FetchBoundSender` (internal), `SemVer` (internal) |
@@ -660,7 +663,7 @@ keys on `Configuration`:
 | `http.response.exception` | `HttpException`, `HttpExceptionFactory`, `HttpExceptions`, `DeadlineExceededException`, `NetworkException`, `Retryable` |
 | `http.sse` | `ServerSentEvent`, `ServerSentEventParser` (internal), `ServerSentEventReader`, `ServerSentEventListener`, `SseEventMapper`, `SseStream`, `TypedSseStream`, `ServerSentEventExtensions` |
 | `instrumentation` | `Tracer`, `NoopTracer`, `Span`, `NoopSpan`, `TracingScope`, `ContextPropagator`, `Restorer`, `ContextScope`, `CapturedContext`, `MdcPropagator` (internal), `ClientLogger`, `LoggingEvent`, `LogLevel`, `UrlRedactor`, `HeaderValueRedactor` (internal), `DroppedHeaderLogging`, `SpanLoggingExtensions`, `LeakDetector` (internal) |
-| `internal` | `BuilderChecks`, `Closeables`, `DateTimeRfc1123`, `Futures`, `OutboundHeaderPolicy`, `ResponseAssembly`, `RetryUtils`, `SdkInfo`, `UrlParts`, `UrlResolver`, `Uuids`, `ValueEquality` |
+| `internal` | `BuilderChecks`, `Closeables`, `DateTimeRfc1123`, `Futures`, `OutboundHeaderPolicy`, `ResponseAssembly`, `RetryUtils`, `SdkInfo`, `SseResponses`, `Timeouts`, `UrlParts`, `UrlResolver`, `Uuids`, `ValueEquality` |
 | `io` | `Source`, `Sink`, `BufferedSource`, `BufferedSink`, `Buffer`, `IoProvider`, `Io`, `Sources` (internal), `TeeSink` (internal) |
 | `operation` | `OperationParams`, `OperationRequestAssembler` (internal) |
 | `pagination` | `Page`, `PageInfo`, `CloseablePages`, `Paginator`, `AsyncPaginator`, `PaginationStrategy`, `CursorPaginationStrategy`, `CursorResult`, `PageNumberPaginationStrategy`, `LinkHeaderPaginationStrategy`, `ItemsExtractor`, `PagingOptions`, `RequestRebuilder` (internal), `PagedIterable`, `PageWalker` (internal), `PaginationInternal` (internal) |
@@ -675,10 +678,10 @@ keys on `Configuration`:
 | `sdk-async-reactor` | `Sender.sendMono`, `Sender.serverSentEvents`, `ServerSentEventReader.toFlux` (`Reactor.kt`) |
 | `sdk-async-netty` | `Sender.sendNetty` (`Netty.kt`) |
 | `sdk-transport-okhttp` | `OkHttpTransport` (public), internal `RequestAdapter`, `ResponseAdapter`, `FileRequestBodyAdapter`, `SdkRequestBodyAdapter`, `TunnelGatedProxyAuthenticator` |
-| `sdk-transport-jdkhttp` | `JdkHttpTransport` (public), internal `AsyncResponseBridge`, `BodyPublishers`, `IdleTimeoutInputStream`, `RequestAdapter`, `ResponseAdapter` |
+| `sdk-transport-jdkhttp` | `JdkHttpTransport` (public), internal `AsyncResponseBridge`, `BodyPublishers`, `IdleTimeoutInputStream`, `InterruptibleInputStream`, `RequestAdapter`, `ResponseAdapter` |
 | `sdk-serde-jackson` | `JacksonSerde`, `JacksonObjectMappers`, `TristateModule`, `OpenEnumModule`, `JsonFieldModule`, `JsonResponseHandler`, `Extensions` |
 | `sdk-instrumentation-otel` | `OpenTelemetryTracing` (public), internal `OpenTelemetryTracer`, `OpenTelemetrySpan` |
-| `sdk-plugin-testing` | `HttpTransportContract`, `PluginHarness`, `HttpPluginContract`, `HttpPluginContractSupport`, `PinnedThreadListener`, `Route` |
+| `sdk-plugin-testing` | `HttpTransportContract`, `PluginHarness`, `HttpPluginContract`, `HttpPluginContractSupport`, `PinnedThreadListener`, `ProbeServers`, `Route` |
 | `sdk-shrink-test` | `ShrinkSurvivalApp` (R8 shrink-survival verification) |
 | `sdk-example` | `ExampleApp`, `SimpleGetApp` |
 | `sdk-benchmarks` | JMH benchmark scenarios and allocation gate baseline |

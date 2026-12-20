@@ -170,7 +170,8 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   `readNonZero` replaced their raw loops (#476).
 - **Probe.** At #601's `f383b9f`, `git grep -n 'readNonZero' -- 'sdk-core/src/main/**.kt'` lists
   the converted loops, and `git grep -n -E '[.]read\(' -- 'sdk-core/src/main/**.kt'` lists every
-  other read call, each a loop to hold to the three results.
+  other single-line read call (four hits: two loops to hold to the three results, a KDoc line and a
+  forwarding `tail.read`).
 
 ## Read no byte past what the consumer asked for on a live source
 `no-read-ahead-on-a-live-source`

@@ -624,7 +624,10 @@ fun interface HttpTransport : AutoCloseable {
   - Transports call `TransportFailures.checkBeforeSend(call)` before sending, bound
     time-to-headers by `call.remaining()`, register cancellation hooks with `call.onAbort(...)`,
     and classify failures through `TransportFailures.classify(error, call)` and
-    `TransportFailures.interrupted(error, call)`.
+    `TransportFailures.interrupted(error, call)`. An `executeAsync` calls
+    `TransportFailures.checkBeforeSendAsync(call)` and completes its stage with failures
+    classified by `TransportFailures.classifyAsync(error, call)`, which ignore the submitting
+    thread's interrupt flag.
   - `close()` defaults to a no-op so SAM literals stay valid; transports that own threads,
     pools, or executors override it to release them (BYO clients are never closed by the SDK).
 

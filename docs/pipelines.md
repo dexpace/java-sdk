@@ -1,7 +1,7 @@
 # Pipeline Mechanism
 
 This document covers the design, architecture, and usage of the SDK's unified plugin pipeline
-(`org.dexpace.sdk.core.http.pipeline`) and single execution engine (verified at #601's `f383b9f`).
+(`org.dexpace.sdk.core.http.pipeline`) and single execution engine, as #601 merges them.
 
 ## Table of Contents
 

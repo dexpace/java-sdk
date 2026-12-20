@@ -67,7 +67,7 @@ during initial adoption" and saying to "Tighten incrementally".
   consumers can load the bytecode.
 - **Probe.** `./gradlew :sdk-io-okio3:test --rerun --info | grep "Starting process 'Gradle Test Executor"`
   names a JDK 8 `java`, `grep -c matrix .github/workflows/ci.yml` prints 0, and
-  `git grep -l 'register<Test>("testOnJdk21")' -- '*.kts'` names `sdk-core` and no other
+  `git grep -l 'id("dexpace.jdk21-tests")' -- '*.kts'` names `sdk-core` and no other
   published Java 8 module.
 
 ## Compile interfaces with `JvmDefaultMode.NO_COMPATIBILITY`, not rule kotlin-jvm 1.10's compatibility mode
