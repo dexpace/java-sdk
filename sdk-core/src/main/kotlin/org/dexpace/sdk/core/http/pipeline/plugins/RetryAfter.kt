@@ -45,7 +45,6 @@ internal object RetryAfter {
     private const val RFC850_FUTURE_CUTOFF_YEARS: Int = 50
     private const val WEEKDAY_COMMA_MAX_INDEX: Int = 4
     private const val ZONE_UTC_LEN: Int = 4
-    private const val ZONE_NUMERIC_LEN: Int = 6
     private const val ZONE_NUMERIC_COLON_LEN: Int = 7
     private const val IMF_YEAR_DIGITS: Int = 4
     private const val TWO_DIGIT_FIELD: Int = 2
@@ -368,7 +367,6 @@ internal object RetryAfter {
     private fun normalizeZone(s: String): String =
         when {
             s.endsWith(" UTC", ignoreCase = true) -> s.substring(0, s.length - ZONE_UTC_LEN) + " GMT"
-            s.endsWith(" +0000") -> s.substring(0, s.length - ZONE_NUMERIC_LEN) + " GMT"
             s.endsWith(" +00:00") -> s.substring(0, s.length - ZONE_NUMERIC_COLON_LEN) + " GMT"
             else -> s
         }

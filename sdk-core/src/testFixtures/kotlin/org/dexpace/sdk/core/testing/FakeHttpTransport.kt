@@ -81,10 +81,6 @@ class FakeHttpTransport
         fun enqueue(build: MockResponse.Builder.() -> Unit): FakeHttpTransport =
             enqueue(MockResponse.Builder().apply(build).build())
 
-        /** Enqueues a pre-built [Response]. */
-        fun enqueueResponse(response: Response): FakeHttpTransport =
-            enqueueHandler { _, _ -> CompletableFuture.completedFuture(response) }
-
         /** Enqueues a failure to be thrown (sync) or delivered via a failed stage (async). */
         fun enqueueFailure(error: Throwable): FakeHttpTransport =
             enqueueHandler { _, _ ->

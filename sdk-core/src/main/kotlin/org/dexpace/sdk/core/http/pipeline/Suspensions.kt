@@ -432,7 +432,6 @@ private class StageLeaf<T>(
 
     private var outcomeValue: T? = null
     private var outcomeError: Throwable? = null
-    private var hasError: Boolean = false
 
     override fun toByte(): Byte = toInt().toByte()
 
@@ -471,7 +470,6 @@ private class StageLeaf<T>(
             Suspensions.clearActiveLeafIfSelf(call, this)
             if (error != null) {
                 outcomeError = error
-                hasError = true
             } else {
                 outcomeValue = value
             }
@@ -491,7 +489,6 @@ private class StageLeaf<T>(
                 } else {
                     InterruptedIOException("Call cancelled")
                 }
-            hasError = true
             driver.dispatch(this)
         }
     }
@@ -511,7 +508,6 @@ private class StageLeaf<T>(
             // Fire this attempt's onAbort hooks BEFORE handing resumption to the driver (SD-27).
             call.fireAbortHooks(finalAbort = false)
             outcomeError = NetworkException("Attempt deadline exceeded")
-            hasError = true
             driver.dispatch(this)
         }
     }
@@ -555,7 +551,7 @@ private class StageLeaf<T>(
 
     private fun deliverOutcome() {
         val err = outcomeError
-        if (hasError && err != null) {
+        if (err != null) {
             val mapped = Suspensions.mapStageThrowable(call, err, isTransportStage)
             continuation.resumeWith(Result.failure(mapped))
             return

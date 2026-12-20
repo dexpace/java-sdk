@@ -34,16 +34,6 @@ internal object UrlParts {
     }
 
     /**
-     * Returns the userinfo portion of [url]'s authority (everything before its last `'@'`), or
-     * `null` when [url] has no authority or no `'@'` in its authority.
-     */
-    internal fun userinfoOf(url: URL): String? {
-        val authority = url.authority
-        val at = userinfoEndIndex(authority)
-        return if (at < 0) null else authority.substring(0, at)
-    }
-
-    /**
      * Returns a copy of [url] with everything in its authority up to and including the last `'@'`
      * removed, or [url] unchanged when it has no authority or no `'@'` in its authority.
      */

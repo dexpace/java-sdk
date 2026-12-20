@@ -7,6 +7,10 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.request.RequestOptions
 import java.net.URL
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -190,16 +194,26 @@ class OriginTest {
     }
 
     @Test
-    fun `isTrusted checks trustRoot and extraTrusted origins`() {
-        val root = URL("https://a.example/v1")
-        val extra = arrayOf(Origin.parseTrustedOrigin("https://b.example/ignored?q=1"))
+    fun `isTrusted checks the call's trust root and its pipeline's trusted origins`() {
+        val pipeline =
+            HttpPipeline.builder(HttpTransport { _, _ -> error("not called") })
+                .trustOrigin("https://b.example/ignored?q=1")
+                .build()
+        val call =
+            Call(
+                id = 1L,
+                options = RequestOptions.EMPTY,
+                clock = Clock.SYSTEM,
+                trustRoot = URL("https://a.example/v1"),
+                plan = pipeline.plan,
+            )
 
-        assertTrue(Origin.isTrusted(URL("https://a.example/v2"), root, extra))
-        assertTrue(Origin.isTrusted(URL("HTTPS://B.EXAMPLE:443/v2"), root, extra))
-        assertFalse(Origin.isTrusted(URL("https://b.example:8443/v2"), root, extra))
-        assertFalse(Origin.isTrusted(URL("https://c.example/v2"), root, extra))
-        assertFalse(Origin.isTrusted(URL("https://\u0131bm.example/"), root, extra))
-        assertFalse(Origin.isTrusted(URL("https:b.example/p"), root, extra))
+        assertTrue(Origin.isTrusted(call, URL("https://a.example/v2")))
+        assertTrue(Origin.isTrusted(call, URL("HTTPS://B.EXAMPLE:443/v2")))
+        assertFalse(Origin.isTrusted(call, URL("https://b.example:8443/v2")))
+        assertFalse(Origin.isTrusted(call, URL("https://c.example/v2")))
+        assertFalse(Origin.isTrusted(call, URL("https://\u0131bm.example/")))
+        assertFalse(Origin.isTrusted(call, URL("https:b.example/p")))
     }
 
     @Test

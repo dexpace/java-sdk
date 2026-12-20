@@ -5,8 +5,9 @@
  * SPDX-License-Identifier: MIT
  */
 
-package org.dexpace.sdk.core.http.common
+package org.dexpace.sdk.core.http.pipeline
 
+import org.dexpace.sdk.core.http.common.JdkUrlParsing
 import java.net.MalformedURLException
 import java.net.URL
 import kotlin.test.Test
@@ -15,7 +16,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class UrlAuthorityTest {
+class OriginAuthorityTest {
     @Test
     fun `each RFC 3986 authority character keeps the authority plain`() {
         for (ch in RFC_3986_AUTHORITY_CHARS) {
@@ -25,7 +26,7 @@ class UrlAuthorityTest {
             } else {
                 val url = URL(spec)
                 assertEquals("api.example", url.host, "precondition: '$ch' stays in the userinfo")
-                assertTrue(UrlAuthority.isPlain(url), "'$ch' in the userinfo must keep the authority plain")
+                assertTrue(Origin.hasValidOrigin(url), "'$ch' in the userinfo must keep the authority plain")
             }
         }
         // A ':' in the host would start the port.
@@ -36,7 +37,7 @@ class UrlAuthorityTest {
             } else {
                 val url = URL("https://$host/a")
                 assertEquals(host, url.host, "precondition: '$ch' stays in the host")
-                assertTrue(UrlAuthority.isPlain(url), "'$ch' in the host must keep the authority plain")
+                assertTrue(Origin.hasValidOrigin(url), "'$ch' in the host must keep the authority plain")
             }
         }
     }
@@ -53,7 +54,7 @@ class UrlAuthorityTest {
             } else {
                 val url = URL(spec)
                 assertEquals("api.example", url.host, "precondition: $code stays in the userinfo")
-                assertFalse(UrlAuthority.isPlain(url), "$code in the userinfo must make the authority not plain")
+                assertFalse(Origin.hasValidOrigin(url), "$code in the userinfo must make the authority not plain")
             }
         }
         // java.net.URL refuses a control character or DEL in a host on every JDK measured (8u514,
@@ -66,7 +67,7 @@ class UrlAuthorityTest {
             } else {
                 val url = URL("https://$host/a")
                 assertEquals(host, url.host, "precondition: $code stays in the host")
-                assertFalse(UrlAuthority.isPlain(url), "$code in the host must make the authority not plain")
+                assertFalse(Origin.hasValidOrigin(url), "$code in the host must make the authority not plain")
             }
         }
     }
@@ -84,7 +85,7 @@ class UrlAuthorityTest {
         for (host in hosts) {
             val url = URL("https://$host/a")
             assertEquals(host, url.host, "precondition: java.net.URL keeps the host as written")
-            assertFalse(UrlAuthority.isPlain(url), "$host must not be plain")
+            assertFalse(Origin.hasValidOrigin(url), "$host must not be plain")
         }
     }
 
@@ -100,7 +101,7 @@ class UrlAuthorityTest {
         assertEquals("", emptyHost.host, "precondition: java.net.URL reads no host from ':443'")
 
         for (url in listOf(noAuthority, emptyAuthority, emptyHost)) {
-            assertFalse(UrlAuthority.isPlain(url), "$url must not be plain")
+            assertFalse(Origin.hasValidOrigin(url), "$url must not be plain")
         }
     }
 
@@ -109,7 +110,7 @@ class UrlAuthorityTest {
         val parsed = URL("https://a@b@ibm.example/a")
         val parsedHost = if (JdkUrlParsing.splitsTwoAtAuthorityAtFirst) "b@ibm.example" else ""
         assertEquals(parsedHost, parsed.host, "precondition: the host java.net.URL reads from two '@'")
-        assertFalse(UrlAuthority.isPlain(parsed), "$parsed must not be plain")
+        assertFalse(Origin.hasValidOrigin(parsed), "$parsed must not be plain")
 
         // URL(protocol, host, port, file) keeps the '@' in the host before JDK 20, so only the '@'
         // count makes this one not plain; from JDK 20 the constructor refuses it.
@@ -118,7 +119,7 @@ class UrlAuthorityTest {
         } else {
             val constructed = URL("https", "a@b@ibm.example", -1, "/a")
             assertEquals("a@b@ibm.example", constructed.host, "precondition: java.net.URL keeps the '@' in the host")
-            assertFalse(UrlAuthority.isPlain(constructed), "$constructed must not be plain")
+            assertFalse(Origin.hasValidOrigin(constructed), "$constructed must not be plain")
         }
     }
 
@@ -135,7 +136,7 @@ class UrlAuthorityTest {
                 "https://user:pass@api.example:8443/a",
             )
         for (spec in plain) {
-            assertTrue(UrlAuthority.isPlain(URL(spec)), "$spec must be plain")
+            assertTrue(Origin.hasValidOrigin(URL(spec)), "$spec must be plain")
         }
     }
 
@@ -143,7 +144,7 @@ class UrlAuthorityTest {
     fun `a signed port makes the authority not plain`() {
         // java.net.URL reads these ports as 443 and as none; OkHttp reads 443 and refuses -1.
         for (spec in listOf("https://api.example:+443/a", "https://api.example:-1/a", "https://u:p@[::1]:+80/a")) {
-            assertFalse(UrlAuthority.isPlain(URL(spec)), "$spec must not be plain")
+            assertFalse(Origin.hasValidOrigin(URL(spec)), "$spec must not be plain")
         }
     }
 

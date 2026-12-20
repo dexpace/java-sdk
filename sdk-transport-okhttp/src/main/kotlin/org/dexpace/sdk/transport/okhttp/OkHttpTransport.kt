@@ -79,12 +79,6 @@ public class OkHttpTransport private constructor(
     private val closed: AtomicBoolean = AtomicBoolean(false)
 
     /**
-     * Synchronously executes [request] outside a pipeline using [Call.NONE].
-     */
-    @Throws(IOException::class)
-    override fun execute(request: Request): Response = execute(request, Call.NONE)
-
-    /**
      * Executes a single HTTP exchange for [request] under [call], bounding time-to-headers by
      * [Call.remaining] via an [AsyncTimeout] that exits as soon as headers arrive so body reads
      * keep OkHttp's read timeout (SD-30).

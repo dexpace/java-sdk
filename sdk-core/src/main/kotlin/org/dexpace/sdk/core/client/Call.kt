@@ -476,17 +476,6 @@ public class Call internal constructor(
         return false
     }
 
-    internal fun hasAnyCallDeadline(): Boolean {
-        var cur: Call? = this
-        while (cur != null) {
-            if (cur.hasCallDeadline) {
-                return true
-            }
-            cur = cur.parent
-        }
-        return false
-    }
-
     internal fun isCallDeadlineFlagSet(): Boolean = (flags and FLAG_CALL_DEADLINE) != 0
 
     internal fun isDone(): Boolean = (flags and FLAG_DONE) != 0

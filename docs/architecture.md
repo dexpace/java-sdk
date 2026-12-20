@@ -173,7 +173,7 @@ The core HTTP models live under `org.dexpace.sdk.core.http.*`:
   `DeadlineExceededException`, `NetworkException`, and the `Retryable` interface.
 - **`http.common`**: `Headers`, `HttpHeaderName`, `HeaderValidation`, `MediaType`,
   `CommonMediaTypes`, `Protocol`, `ETag`, `HttpRange`, `PercentEncoding`, `QueryParams`,
-  `RequestConditions`, `UrlAuthority`.
+  `RequestConditions`.
 - **`http.sse`**: `ServerSentEvent`, `ServerSentEventParser`, `ServerSentEventReader`,
   `ServerSentEventListener`, `SseEventMapper`, `SseStream`, `TypedSseStream`, and extensions.
 
@@ -348,7 +348,7 @@ disables `FAIL_ON_UNKNOWN_PROPERTIES`, and disables `WRITE_DATES_AS_TIMESTAMPS`.
 | `CapturedContext` | Container for captured propagators and active call span |
 | `MdcPropagator` (internal) | Built-in SLF4J MDC propagator |
 | `ClientLogger` / `LoggingEvent` / `LogLevel` | Structured logging façade over SLF4J |
-| `UrlRedactor` / `HeaderValueRedactor` (internal) / `DroppedHeaderLogging` / `MdcSnapshot` (internal) | Log-safe redaction and MDC capture |
+| `UrlRedactor` / `HeaderValueRedactor` (internal) / `DroppedHeaderLogging` | Log-safe redaction |
 | `LeakDetector` (internal) | Opt-in, log-only phantom-reference leak detector |
 
 There is **no core metrics SPI** in `sdk-core`: metrics are implemented by subscribing to
@@ -646,7 +646,7 @@ keys on `Configuration`:
 | `auth` | `Authenticator`, `ApiKeyAuthenticator`, `HttpBasicAuthenticator`, `HttpBearerAuthenticator`, `TokenCredential`, `TokenRequest`, `BearerToken`, `BearerTokenCache` (internal), `SecurityRequirement`, `ChallengeHandler`, `AuthorizationHeader`, `BasicChallengeHandler`, `DigestChallengeHandler`, `CompositeChallengeHandler` (internal), `DigestAlgorithm`, `AuthChallengeParser`, `AuthenticateChallenge` |
 | `client` | `Call`, `HttpTransport`, `Sender`, `ProxyOptions`, `SdkTask` (internal), `TimedWait`, `TransportFailures`, `BlockingRegions` (internal), `CallForks` (internal) |
 | `config` | `Configuration`, `Clock` |
-| `http.common` | `Headers`, `HttpHeaderName`, `HeaderValidation` (internal), `MediaType`, `CommonMediaTypes`, `Protocol`, `ETag`, `HttpRange`, `PercentEncoding` (internal), `QueryParams`, `RequestConditions`, `UrlAuthority` (internal) |
+| `http.common` | `Headers`, `HttpHeaderName`, `HeaderValidation` (internal), `MediaType`, `CommonMediaTypes`, `Protocol`, `ETag`, `HttpRange`, `PercentEncoding` (internal), `QueryParams`, `RequestConditions` |
 | `http.pipeline` | `HttpPipeline`, `HttpPlugin`, `Position`, `Order`, `RequestHook`, `ResponseHook`, `FailureHook`, `Interceptor`, `Chain`, `OrderResolver` (internal), `PipelineCompiler` (internal), `CallPlan` (internal), `Engine` (internal), `SyncDriver` (internal), `AsyncDriver` (internal), `Suspensions` (internal), `Origin` (internal), `SecretCheck` (internal), `SidePipeline` (internal), `SlotStage` (internal), `EventLoopCheck` (internal), `CallEventLifecycle` (internal), `FetchBoundSender` (internal), `SemVer` (internal) |
 | `http.pipeline.events` | `CoreEvents`, `CoreEventPayloads`, `EventDefinition`, `EventSink`, `EventRedactor` (internal) |
 | `http.pipeline.plugins` | `Redirect`, `Retry`, `ServerOverrideRetryPredicate`, `Auth`, `Logging`, `HttpLogLevel`, `Monitor`, `EventHandler`, `Subscription`, `ThrowOnHttpError`, `Idempotency`, `IdempotencyKeyGenerator`, `UserAgent`, `SetDate`, `ObservedResponseBody` (internal), `RequestBodyPreview` (internal), `BodyPreviewFormat` (internal), `RetryAfter` (internal), `RetryBackoff` (internal) |
@@ -654,7 +654,7 @@ keys on `Configuration`:
 | `http.response` | `Response`, `ResponseBody`, `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `Status`, `ResponseExtensions` |
 | `http.response.exception` | `HttpException`, `HttpExceptionFactory`, `HttpExceptions`, `DeadlineExceededException`, `NetworkException`, `Retryable` |
 | `http.sse` | `ServerSentEvent`, `ServerSentEventParser` (internal), `ServerSentEventReader`, `ServerSentEventListener`, `SseEventMapper`, `SseStream`, `TypedSseStream`, `ServerSentEventExtensions` |
-| `instrumentation` | `Tracer`, `NoopTracer`, `Span`, `NoopSpan`, `TracingScope`, `ContextPropagator`, `Restorer`, `ContextScope`, `CapturedContext`, `MdcPropagator` (internal), `ClientLogger`, `LoggingEvent`, `LogLevel`, `UrlRedactor`, `HeaderValueRedactor` (internal), `DroppedHeaderLogging`, `MdcSnapshot` (internal), `SpanLoggingExtensions`, `LeakDetector` (internal) |
+| `instrumentation` | `Tracer`, `NoopTracer`, `Span`, `NoopSpan`, `TracingScope`, `ContextPropagator`, `Restorer`, `ContextScope`, `CapturedContext`, `MdcPropagator` (internal), `ClientLogger`, `LoggingEvent`, `LogLevel`, `UrlRedactor`, `HeaderValueRedactor` (internal), `DroppedHeaderLogging`, `SpanLoggingExtensions`, `LeakDetector` (internal) |
 | `internal` | `BuilderChecks`, `Closeables`, `DateTimeRfc1123`, `Futures`, `OutboundHeaderPolicy`, `ResponseAssembly`, `RetryUtils`, `SdkInfo`, `UrlParts`, `UrlResolver`, `Uuids`, `ValueEquality` |
 | `io` | `Source`, `Sink`, `BufferedSource`, `BufferedSink`, `Buffer`, `IoProvider`, `Io`, `Sources` (internal), `TeeSink` (internal) |
 | `operation` | `OperationParams`, `OperationRequestAssembler` (internal) |

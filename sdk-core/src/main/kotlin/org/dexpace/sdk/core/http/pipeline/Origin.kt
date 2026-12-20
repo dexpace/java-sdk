@@ -202,43 +202,6 @@ internal class Origin private constructor(
             return hasValidOrigin(url) && matchesAnyCallOrigin(call, url)
         }
 
-        /**
-         * Zero-allocation trust check against [trustRoot] and an array of [extraTrusted] origins
-         * (SD-40, TRUST-1).
-         */
-        fun isTrusted(
-            target: URL,
-            trustRoot: URL?,
-            extraTrusted: Array<Origin>,
-        ): Boolean {
-            if (target.authority.isNullOrEmpty()) {
-                return false
-            }
-            if (trustRoot != null && isSameOriginOrIdentity(target, trustRoot)) {
-                return true
-            }
-            return extraTrusted.isNotEmpty() && hasValidOrigin(target) && matchesAnyOrigin(extraTrusted, target)
-        }
-
-        /**
-         * Convenience overload for callers holding a [Set] of [Origin]s.
-         */
-        fun isTrusted(
-            target: URL,
-            trustRoot: URL?,
-            extraTrusted: Set<Origin>,
-        ): Boolean {
-            if (target.authority.isNullOrEmpty()) {
-                return false
-            }
-            if (trustRoot != null && isSameOriginOrIdentity(target, trustRoot)) {
-                return true
-            }
-            return extraTrusted.isNotEmpty() &&
-                hasValidOrigin(target) &&
-                extraTrusted.any { it.matchesValidUrl(target) }
-        }
-
         private fun matchesAnyCallOrigin(
             call: Call,
             url: URL,

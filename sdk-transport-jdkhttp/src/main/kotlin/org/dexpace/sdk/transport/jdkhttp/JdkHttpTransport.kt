@@ -101,12 +101,6 @@ public class JdkHttpTransport private constructor(
     private val closed: AtomicBoolean = AtomicBoolean(false)
 
     /**
-     * Synchronously executes [request] outside a pipeline using [Call.NONE].
-     */
-    @Throws(IOException::class)
-    override fun execute(request: Request): Response = execute(request, Call.NONE)
-
-    /**
      * Executes a single HTTP exchange for [request] under [call] over `client.sendAsync`, awaiting
      * headers interruptibly and classifying failures via [TransportFailures] (SD-32).
      */
