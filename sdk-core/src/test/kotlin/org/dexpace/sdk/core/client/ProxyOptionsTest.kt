@@ -1029,10 +1029,20 @@ class ProxyOptionsTest {
             "http.nonProxyHosts" to null,
             "no.proxy" to null,
         ) {
-            assertEquals(
-                ProxyOptions.fromConfiguration(Configuration.builder().build()),
-                ProxyOptions.fromEnvironment(),
-            )
+            val expected = ProxyOptions.fromConfiguration(Configuration.builder().build())
+            val actual = ProxyOptions.fromEnvironment()
+            if (expected == null) {
+                assertNull(actual)
+            } else {
+                assertNotNull(actual)
+                assertEquals(expected.type, actual.type)
+                assertEquals(expected.address, actual.address)
+                assertEquals(expected.nonProxyHosts, actual.nonProxyHosts)
+                assertEquals(expected.username, actual.username)
+                assertEquals(expected.password, actual.password)
+                assertEquals(expected.challengeHandler, actual.challengeHandler)
+                assertEquals(expected.bypassAllHosts, actual.bypassAllHosts)
+            }
         }
     }
 
