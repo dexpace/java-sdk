@@ -85,4 +85,7 @@ internal const val RESERVED_PLUGIN_ID_PREFIX: String = "dexpace."
  * Exact set of SDK built-in plugin classes permitted to claim a `dexpace.` plugin id (SD-36,
  * PLUG-15). Checked by exact `Class` identity during [HttpPipeline.Builder.build].
  */
-internal val builtInPluginClasses: Set<Class<*>> = emptySet()
+internal val builtInPluginClasses: Set<Class<*>> =
+    setOf(
+        org.dexpace.sdk.core.http.pipeline.plugins.Redirect::class.java,
+    )

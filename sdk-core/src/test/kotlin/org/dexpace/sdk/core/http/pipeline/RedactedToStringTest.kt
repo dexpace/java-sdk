@@ -105,6 +105,8 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.events.RedirectFollowed",
                 "org.dexpace.sdk.core.http.pipeline.events.RetryScheduled",
                 "org.dexpace.sdk.core.http.pipeline.events.SecretStripped",
+                "org.dexpace.sdk.core.http.pipeline.plugins.Redirect",
+                "org.dexpace.sdk.core.http.pipeline.plugins.RedirectContext",
             )
     }
 
@@ -192,6 +194,7 @@ class RedactedToStringTest {
 
         val capturedContext = sampleCapturedContext()
         val coreEventSamples = sampleCoreEventPayloads(call, req)
+        val redirectSamples = sampleRedirectTypes(call, req, response)
 
         try {
             val samples =
@@ -211,6 +214,7 @@ class RedactedToStringTest {
                     "EventDefinition" to
                         org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED.toString(),
                 )
+            samples.addAll(redirectSamples)
             samples.addAll(coreEventSamples)
             for (event in capturedEvents) {
                 samples.add(event.javaClass.simpleName to event.toString())
@@ -223,6 +227,39 @@ class RedactedToStringTest {
         } finally {
             peeked.response.close()
         }
+    }
+
+    private fun sampleRedirectTypes(
+        call: Call,
+        req: Request,
+        response: Response,
+    ): List<Pair<String, String>> {
+        val redirectPredicate =
+            object : org.dexpace.sdk.core.http.pipeline.plugins.RedirectPredicate {
+                override fun shouldRedirect(
+                    context: org.dexpace.sdk.core.http.pipeline.plugins.RedirectContext,
+                ): Boolean = false
+
+                override fun toString(): String = "SecretPredicate($PLANTED_AUTH, $PLANTED_QUERY)"
+            }
+        val redirectBuilder =
+            org.dexpace.sdk.core.http.pipeline.plugins.Redirect.builder()
+                .maxHops(3)
+                .shouldRedirect(redirectPredicate)
+        val redirect = redirectBuilder.build()
+        val redirectContext =
+            org.dexpace.sdk.core.http.pipeline.plugins.RedirectContext(
+                request = req,
+                response = response,
+                location = req.url,
+                isCrossOrigin = true,
+                call = call,
+            )
+        return listOf(
+            "Redirect" to redirect.toString(),
+            "Redirect.Builder" to redirectBuilder.toString(),
+            "RedirectContext" to redirectContext.toString(),
+        )
     }
 
     private fun assertNoPlantedSecrets(samples: List<Pair<String, String>>) {
