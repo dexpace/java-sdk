@@ -417,6 +417,25 @@ class ReactorTest {
     }
 
     @Test
+    fun `serverSentEvents fails on a non-2xx status that is not an error, closing the response`() {
+        // The flux never hands the response to its subscriber, so it must close it (ASYNC-26).
+        val body = CloseCountingResponseBody.ofText("")
+        val sender =
+            Sender { request, _ ->
+                Response.builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .status(Status.NOT_MODIFIED)
+                    .body(body)
+                    .build()
+            }
+        StepVerifier.create(sender.serverSentEvents(getRequest()))
+            .expectErrorMatches { it is IOException && it.message.orEmpty().contains("304") }
+            .verify(FAILSAFE_TIMEOUT)
+        assertEquals(1, body.closeCount, "the refused response is closed once")
+    }
+
+    @Test
     fun `serverSentEvents reads on boundedElastic when requested from parallel`() {
         val readThread = AtomicReference<String?>()
         val sender =

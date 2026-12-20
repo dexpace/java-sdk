@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.AfterEach
@@ -22,19 +23,22 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInfo
 import org.junit.platform.engine.TestDescriptor
 import org.junit.platform.engine.discovery.DiscoverySelectors.selectClass
 import org.junit.platform.engine.support.descriptor.MethodSource
 import org.junit.platform.testkit.engine.EngineExecutionResults
 import org.junit.platform.testkit.engine.EngineTestKit
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 
 /**
  * Self-tests for [HttpPluginContract], [PluginHarness], [Route], and [PinnedThreadListener]
  * (SD-76, SD-78, §10.2, §10.6 plant "The plugin contract can fail").
  *
- * Drives each of the six known-bad sample plugins through JUnit Platform's [EngineTestKit] and
- * asserts that each sample fails **exactly** its intended contract method and zero others.
+ * Drives each known-bad sample plugin through JUnit Platform's [EngineTestKit] and asserts that
+ * each sample fails **exactly** its intended contract method and zero others.
  */
 class HttpPluginContractSelfTest {
     @BeforeEach
@@ -69,13 +73,48 @@ class HttpPluginContractSelfTest {
     }
 
     @Test
-    fun optionsReachEveryCaseSoAnOptionGatedLeakFails() {
+    fun knownBadOptionGatedLeakPluginFailsOnlyEveryResponseClosedCase() {
         // The leak happens only under the contract's options(); before the hook existed, every
         // case sent RequestOptions.EMPTY and this sample passed them all.
         assertFailsExactly(
             KnownBadOptionGatedLeakPluginContract::class.java,
             "everyResponseClosed",
         )
+    }
+
+    @Test
+    fun optionsReachEveryCallOfEachCaseThatTakesThem() {
+        // HTTP-34: a plugin keyed on its own options is exercised only by a call carrying them, so
+        // each of these cases must send options() on every call it makes, in every scenario.
+        // derivedPipelineSharesStateAndReRunsInstall and noThreadLeftRunningByPlugin are not listed:
+        // they send request() without options().
+        val casesTakingOptions =
+            listOf(
+                "concurrentCallsLeaveNoCrossCallState",
+                "cancellationMidHookMidInterceptorMidWait",
+                "reSendThroughProceedTwice",
+                "contextVisibleInEveryHandlerOnAnExecutorThread",
+                "everyResponseClosed",
+                "noSecretReachesAnUntrustedOrigin",
+            ) +
+                listOfNotNull(
+                    "noMonitorHeldAcrossAParkOnAVirtualThread".takeIf {
+                        BuiltInRoutes.isVirtualThreadSupported() && PinnedThreadCapture.isTracingEnabled()
+                    },
+                )
+        OptionsRecordingPluginContract.operationsByCase.clear()
+
+        val results = executeContract(OptionsRecordingPluginContract::class.java)
+
+        assertEquals(emptySet<String>(), failedMethodNames(results), "The recording sample must pass every case")
+        for (case in casesTakingOptions) {
+            val operations = OptionsRecordingPluginContract.operationsByCase[case].orEmpty().toSet()
+            assertEquals(
+                setOf(OptionsRecordingPluginContract.OPERATION),
+                operations,
+                "$case must send options() on every call; its calls carried $operations",
+            )
+        }
     }
 
     @Test
@@ -243,4 +282,43 @@ internal class WellBehavedSamplePluginContract : HttpPluginContract() {
                     pipeline.sendAsync(request, options, customExecutor)
                 },
         )
+}
+
+/**
+ * Runs the contract with a plugin that records, per contract case, the operation name each call
+ * carried, so a self-test can tell which calls were sent with [HttpPluginContract.options].
+ */
+@Tag("known-bad")
+internal class OptionsRecordingPluginContract : HttpPluginContract() {
+    private lateinit var operations: MutableCollection<String>
+
+    private val samplePlugin =
+        object : HttpPlugin {
+            override val id: String = "org.dexpace.sample.options-recording"
+
+            override fun install(builder: HttpPipeline.Builder) {
+                builder.onRequest(Position.CALL) { request, call ->
+                    operations += call.options.operationName ?: NO_OPERATION
+                    request
+                }
+            }
+        }
+
+    @BeforeEach
+    fun setUp(testInfo: TestInfo) {
+        Io.installProvider(OkioIoProvider)
+        operations = operationsByCase.getOrPut(testInfo.testMethod.get().name) { ConcurrentLinkedQueue() }
+    }
+
+    override fun plugin(): HttpPlugin = samplePlugin
+
+    override fun options(): RequestOptions = RequestOptions.builder().operationName(OPERATION).build()
+
+    companion object {
+        const val OPERATION: String = "contract-options"
+        private const val NO_OPERATION: String = "<no operation name>"
+
+        /** The operation name of every call the plugin saw, keyed by the contract method that sent it. */
+        val operationsByCase: ConcurrentHashMap<String, MutableCollection<String>> = ConcurrentHashMap()
+    }
 }

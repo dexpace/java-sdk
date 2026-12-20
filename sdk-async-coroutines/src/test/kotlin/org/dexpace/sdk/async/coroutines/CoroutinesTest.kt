@@ -449,11 +449,22 @@ class CoroutinesTest {
         }
 
     @Test
-    fun `serverSentEvents fails on a non-2xx status that is not an error`() =
+    fun `serverSentEvents fails on a non-2xx status that is not an error, closing the response`() =
         runBlocking {
-            val sender = Sender { request, _ -> mockResponse(request, 304) }
+            // The flow never hands the response to its collector, so it must close it (ASYNC-26).
+            val body = CloseCountingResponseBody.ofText("")
+            val sender =
+                Sender { request, _ ->
+                    Response.builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.NOT_MODIFIED)
+                        .body(body)
+                        .build()
+                }
             val failure = assertFailsWith<IOException> { sender.serverSentEvents(getRequest()).toList() }
             assertTrue(failure.message.orEmpty().contains("304"), failure.message)
+            assertEquals(1, body.closeCount, "the refused response is closed once")
         }
 
     @Test
