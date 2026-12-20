@@ -440,59 +440,153 @@ class SenderTest {
     }
 
     @Test
-    fun `a send completed after sendAsync returned runs the handler on the completing thread`() {
-        // The hand-off covers only a send already complete when sendAsync attaches the handler. Once
-        // sendAsync has returned, the thread completing the send runs the handler, the calling thread
-        // included, so an executor that has since shut down is never asked.
-        val pending = CompletableFuture<Response>()
-        val handlerThread = AtomicReference<Thread>()
-        val future =
-            FutureSender { pending }.sendAsync(
-                sampleReq,
-                ResponseHandler {
-                    handlerThread.set(Thread.currentThread())
-                    it.status.code
-                },
-                RequestOptions.EMPTY,
-                Executor { throw RejectedExecutionException("shut down") },
-            )
+    fun `a send completed after sendAsync returned still runs the handler on the executor`() {
+        // PIPE-57: the handler runs as an executor task, never inside the send's completion, where a
+        // virtual-machine error it threw would be recorded and lost.
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val pending = CompletableFuture<Response>()
+            val handlerThread = AtomicReference<Thread>()
+            val future =
+                FutureSender { pending }.sendAsync(
+                    sampleReq,
+                    ResponseHandler {
+                        handlerThread.set(Thread.currentThread())
+                        it.status.code
+                    },
+                    RequestOptions.EMPTY,
+                    pool,
+                )
 
-        pending.complete(okResponse(sampleReq))
+            pending.complete(okResponse(sampleReq))
 
-        assertEquals(200, future.get(5, TimeUnit.SECONDS))
-        assertSame(Thread.currentThread(), handlerThread.get())
+            assertEquals(200, future.get(5, TimeUnit.SECONDS))
+            assertNotSame(Thread.currentThread(), handlerThread.get(), "the handler ran inside the completion")
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test
-    fun `a send another thread completes while the handler is attached runs the handler there`() {
-        // The hand-off keeps the handler off the calling thread only: a send another thread completes
-        // while sendAsync attaches the handler runs it on that thread, so the executor is not asked.
-        val completer = AtomicReference<Thread>()
+    fun `a handler's virtual-machine error fails the future and leaves the executor's task`() {
+        // PIPE-57: the error completes the future and is rethrown out of the task the executor ran.
+        val body = CloseCountingResponseBody.ofText("ok")
+        val overflow = StackOverflowError("handler")
+        val thrownFromTask = AtomicReference<Throwable>()
+        val executor =
+            Executor { task ->
+                thread {
+                    try {
+                        task.run()
+                    } catch (t: Throwable) {
+                        thrownFromTask.set(t)
+                    }
+                }.join()
+            }
+        val pending = CompletableFuture<Response>()
+        val future =
+            FutureSender { pending }.sendAsync(
+                sampleReq,
+                ResponseHandler<Int> { throw overflow },
+                RequestOptions.EMPTY,
+                executor,
+            )
+
+        pending.complete(okResponse(sampleReq, body))
+
+        val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertSame(overflow, failure.cause)
+        assertSame(overflow, thrownFromTask.get(), "the error must leave the executor's task")
+        assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    @Test
+    fun `an executor's virtual-machine error while the handler is attached is rethrown to the caller`() {
+        // PIPE-57, ASYNC-2: the error completes the future and is rethrown on the thread that caught
+        // it, here the caller's, still inside sendAsync.
+        val body = CloseCountingResponseBody.ofText("ok")
+        val overflow = StackOverflowError("executor")
+        val sender = completedSender(okResponse(sampleReq, body))
+
+        val thrown =
+            assertFailsWith<StackOverflowError> {
+                sender.sendAsync(
+                    sampleReq,
+                    ResponseHandler { it.status.code },
+                    RequestOptions.EMPTY,
+                    Executor { throw overflow },
+                )
+            }
+
+        assertSame(overflow, thrown)
+        assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    @Test
+    fun `a handler's virtual-machine error on a direct executor reaches the caller and closes the response once`() {
+        // ASYNC-2: on a direct executor the thread that caught the error is the caller's. The task
+        // ran, so the response it closed is not closed again.
+        val body = CloseCountingResponseBody.ofText("ok")
+        val overflow = StackOverflowError("handler")
+        val sender = completedSender(okResponse(sampleReq, body))
+
+        val thrown =
+            assertFailsWith<StackOverflowError> {
+                sender.sendAsync(
+                    sampleReq,
+                    ResponseHandler<Int> { throw overflow },
+                    RequestOptions.EMPTY,
+                    Executor { it.run() },
+                )
+            }
+
+        assertSame(overflow, thrown)
+        assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    @Test
+    fun `an executor's virtual-machine error on another thread is not thrown to the caller`() {
+        // Only the thread that caught the error rethrows it: a send another thread completes while
+        // sendAsync attaches the handler leaves the caller unthrown, and the future failed with it.
+        val body = CloseCountingResponseBody.ofText("ok")
+        val overflow = StackOverflowError("executor")
         val completesDuringAttach =
             object : CompletableFuture<Response>() {
                 override fun whenComplete(action: BiConsumer<in Response, in Throwable>): CompletableFuture<Response> {
                     val dependent = super.whenComplete(action)
-                    thread {
-                        completer.set(Thread.currentThread())
-                        complete(okResponse(sampleReq))
-                    }.join()
+                    thread { complete(okResponse(sampleReq, body)) }.join()
                     return dependent
                 }
             }
-        val handlerThread = AtomicReference<Thread>()
+
         val future =
             FutureSender { completesDuringAttach }.sendAsync(
                 sampleReq,
-                ResponseHandler {
-                    handlerThread.set(Thread.currentThread())
-                    it.status.code
-                },
+                ResponseHandler { it.status.code },
                 RequestOptions.EMPTY,
-                Executor { throw RejectedExecutionException("full") },
+                Executor { throw overflow },
             )
 
-        assertEquals(200, future.get(5, TimeUnit.SECONDS))
-        assertSame(completer.get(), handlerThread.get())
+        val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertSame(overflow, failure.cause)
+        assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    @Test
+    fun `a null response fails the future as such, whatever the executor does`() {
+        // ASYNC-1: a send with no response completes through the failure channel; it runs no handler,
+        // so the executor is not asked and its failure cannot take that failure's place.
+        val future =
+            FutureSender { CompletableFuture<Response>().apply { complete(null) } }.sendAsync(
+                sampleReq,
+                ResponseHandler { it.status.code },
+                RequestOptions.EMPTY,
+                Executor { throw IllegalStateException("executor") },
+            )
+
+        val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertIs<IllegalStateException>(failure.cause)
+        assertEquals("Sender completed with null response", failure.cause?.message)
     }
 
     /** A Sender whose sendAsync returns an already-completed future holding [response]. */

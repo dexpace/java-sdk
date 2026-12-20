@@ -111,8 +111,8 @@ public fun interface Sender {
     /**
      * Executes [request] asynchronously on [executor], applies [handler] to the response, closes
      * the response on every exit (normal return, handler failure, or arrival after cancellation),
-     * and completes with the handler's result. The handler never runs on the calling thread, unless
-     * [executor] runs its tasks there.
+     * and completes with the handler's result. The handler runs as a task on [executor], so never
+     * inside this call on the calling thread unless [executor] runs its tasks there.
      *
      * External completion of the returned future cancels the underlying call directly.
      */
@@ -167,11 +167,16 @@ private fun Sender.requireExecutor(): Executor =
     }
 
 /**
- * Applies [handler] once [inner] completes. A response that arrived before the handler was attached
- * would run it inline, on the thread calling `sendAsync`; it is handed to [executor] instead, so a
- * handler never blocks that caller (PIPE-42). An executor that throws fails the future with what it
- * threw and closes the response (ASYNC-2, PIPE-57). A failed send runs no handler, so it completes
- * the future with the call's own failure in place, as before.
+ * Applies [handler] once [inner] completes, always as a task on [executor]: never inline in
+ * `sendAsync` on its caller's thread (PIPE-42), and never inside the completion of [inner], where a
+ * virtual-machine error the handler threw would be recorded in a stage nobody reads instead of
+ * leaving the task (PIPE-57). An executor that throws fails the future with what it threw and closes
+ * the response (ASYNC-2); a virtual-machine error it throws while `sendAsync` attaches the handler is
+ * also rethrown to that caller. A send that failed or gave no response runs no handler, so it
+ * completes the future in place.
+ *
+ * An executor's virtual-machine error on another thread is thrown inside that completion, as the
+ * engine's own dispatch does, and the future records it: no code of the SDK runs there to rethrow it.
  */
 private fun <T> sendAsyncWithHandler(
     inner: CompletableFuture<Response>,
@@ -180,52 +185,92 @@ private fun <T> sendAsyncWithHandler(
 ): CompletableFuture<T> {
     val outer = HandlerFuture<T>(inner)
     val caller = Thread.currentThread()
-    val attaching = AtomicBoolean(true)
+    var callerError: VirtualMachineError? = null
     inner.whenComplete { response, error ->
-        val inline = attaching.get() && Thread.currentThread() === caller
-        if (inline && error == null && response != null) {
-            try {
-                executor.execute { applyHandler(outer, handler, response, null) }
-            } catch (vm: VirtualMachineError) {
-                closeQuietly(response)
-                outer.finishExceptionally(vm)
-                throw vm
-            } catch (t: Throwable) {
-                closeQuietly(response)
-                outer.finishExceptionally(t)
-            }
+        if (response == null) {
+            completeWithoutHandler(outer, error)
         } else {
-            applyHandler(outer, handler, response, error)
+            try {
+                handOff(outer, handler, response, executor)
+            } catch (vm: VirtualMachineError) {
+                if (Thread.currentThread() === caller) {
+                    // Still inside `whenComplete` below, which records what this throws: the caller
+                    // rethrows it once that returns.
+                    callerError = vm
+                }
+                throw vm
+            }
         }
     }
-    attaching.set(false)
+    callerError?.let { throw it }
     return outer
 }
 
-private fun <T> applyHandler(
-    outer: HandlerFuture<T>,
-    handler: ResponseHandler<T>,
-    response: Response?,
+/** Completes [outer] for a send that ran no handler: with its failure, or for a `null` response (ASYNC-1). */
+private fun completeWithoutHandler(
+    outer: HandlerFuture<*>,
     error: Throwable?,
 ) {
-    when {
-        error != null -> outer.finishExceptionally(normalizeHandlerError(Futures.unwrap(error)))
-        response == null -> outer.finishExceptionally(IllegalStateException("Sender completed with null response"))
-        outer.isDone -> closeQuietly(response)
-        else ->
-            try {
-                val value = response.use { handler.handle(it) }
-                if (!outer.finishNormally(value) && value is AutoCloseable) {
-                    // The caller completed or cancelled the future while the handler ran, so
-                    // nobody receives this result: close it, as SdkTask closes its orphan (ASYNC-5).
-                    closeQuietly(value)
-                }
-            } catch (vm: VirtualMachineError) {
-                outer.finishExceptionally(vm)
-                throw vm
-            } catch (t: Throwable) {
-                outer.finishExceptionally(normalizeHandlerError(t))
-            }
+    if (error != null) {
+        outer.finishExceptionally(normalizeHandlerError(Futures.unwrap(error)))
+    } else {
+        outer.finishExceptionally(IllegalStateException("Sender completed with null response"))
+    }
+}
+
+/**
+ * Runs [handler] on [response] as a task on [executor]. An executor that throws before running it
+ * fails [outer] with what it threw and closes [response]; a virtual-machine error is rethrown, also
+ * one the task threw when [executor] ran it in place.
+ */
+private fun <T> handOff(
+    outer: HandlerFuture<T>,
+    handler: ResponseHandler<T>,
+    response: Response,
+    executor: Executor,
+) {
+    val started = AtomicBoolean(false)
+
+    fun failUnlessStarted(cause: Throwable) {
+        if (!started.get()) {
+            closeQuietly(response)
+            outer.finishExceptionally(cause)
+        }
+    }
+    try {
+        executor.execute {
+            started.set(true)
+            runHandler(outer, handler, response)
+        }
+    } catch (vm: VirtualMachineError) {
+        failUnlessStarted(vm)
+        throw vm
+    } catch (t: Throwable) {
+        failUnlessStarted(t)
+    }
+}
+
+private fun <T> runHandler(
+    outer: HandlerFuture<T>,
+    handler: ResponseHandler<T>,
+    response: Response,
+) {
+    if (outer.isDone) {
+        closeQuietly(response)
+        return
+    }
+    try {
+        val value = response.use { handler.handle(it) }
+        if (!outer.finishNormally(value) && value is AutoCloseable) {
+            // The caller completed or cancelled the future while the handler ran, so
+            // nobody receives this result: close it, as SdkTask closes its orphan (ASYNC-5).
+            closeQuietly(value)
+        }
+    } catch (vm: VirtualMachineError) {
+        outer.finishExceptionally(vm)
+        throw vm
+    } catch (t: Throwable) {
+        outer.finishExceptionally(normalizeHandlerError(t))
     }
 }
 
