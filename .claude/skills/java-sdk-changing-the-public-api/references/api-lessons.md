@@ -176,10 +176,11 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
 ## Check how Java reaches each published member in the dump
 `java-spelling-in-the-dump`
 
-- **Rule.** Read each added member as Java reaches it in the dump. An `object` or companion member
-  called on the type is `public static` (`@JvmStatic`, or `@JvmField` for a field). Defaulted
-  parameters carry `@JvmOverloads`, and a type where Java sets one later field takes a `Builder`
-  (`CLAUDE.md`'s "Conventions").
+- **Rule.** Read each published member a change adds as Java reaches it in its dump. An `object`
+  or companion member Java calls on the type is `public static` (`@JvmStatic`, or `@JvmField` for a
+  field), not only under `<Type>$Companion` or behind `INSTANCE`. Defaulted parameters carry the
+  `@JvmOverloads` arities Java calls, and a type whose Java caller sets one later field alone takes a
+  `Builder` (`CLAUDE.md`'s "Conventions").
 - **Why.** #208 made `Io.installProvider` and `Io.provider` `@JvmStatic`, and gave the retry,
   instrumentation and redirect options builders so Java need not re-supply defaults.
 - **Probe.** `awk '/request\/Request /,/^}/' sdk-core/api/sdk-core.api | grep ' fun builder '`
@@ -242,7 +243,7 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
 - **Why.** `Span.NOOP` and `NoopSpan` are one singleton (#373); the old pipeline's `execute` only
   called `send`, and each async adapter exported both spellings, as `sendMono` and its `execute`
   alias (#447).
-- **Probe.** At `f383b9f`,
+- **Probe.** At #601's `f383b9f`,
   `grep -n 'NOOP: Span = NoopSpan' sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/Span.kt`
   prints the alias line; `git show a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipeline.kt | grep -n 'fun execute('`
   shows the removed `execute` alias.

@@ -118,12 +118,12 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Rule.** At each exit holding a `Response` (a throw from a predicate, hook, logger or rebuild, a
   transform to failure, a cycle or cap stop), close any response dropped before exiting (close
   failures suppressed) and leave the returned one open (`docs/product-spec.md` SEAM-30, REDIR-22).
-  One close-on-throw guard spans the region; test close counts per exit
+  One close-on-throw guard spans the region, not one per call; test close counts per exit
   (`.claude/skills/java-sdk-verifying-changes/references/tests-that-bite.md#failure-path-tests-count-closes`).
 - **Why.** The old redirect step leaked the 3xx when `recreateRedirectRequest` threw, then closed
   the one it returned on a cycle (`b86a98c`, `796d9b6`); a throwing retry predicate leaked until #13;
   `shouldRedirect` throwing leaked until `RedirectStage` wrapped the hop loop (#282).
-- **Probe.** At `f383b9f`,
+- **Probe.** At #601's `f383b9f`,
   `HttpPipeline.builder(transport).install(Redirect.builder().shouldRedirect { error("boom") }.build()).build().send(request)`
   over a 302 with a close-counting body throws `boom` with one close.
 
@@ -168,9 +168,9 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Why.** `writeAllInto` took `0` as end of stream until #13; the old logging response body's
   drain spun until #80 (#14); `bufferErrorBody` and `ResponseHandler`'s discard loop spun until
   `readNonZero` replaced their raw loops (#476).
-- **Probe.** At `f383b9f`, `git grep -n 'readNonZero' -- 'sdk-core/src/main/**.kt'` lists the
-  converted loops, and `git grep -n -A2 -E 'while \(.*\.read\(|val n = (src|stream)\.read\(' -- 'sdk-core/src/main/**.kt'`
-  catches any new raw read loop.
+- **Probe.** At #601's `f383b9f`, `git grep -n 'readNonZero' -- 'sdk-core/src/main/**.kt'` lists
+  the converted loops, and `git grep -n -E '[.]read\(' -- 'sdk-core/src/main/**.kt'` lists every
+  other read call, each a loop to hold to the three results.
 
 ## Read no byte past what the consumer asked for on a live source
 `no-read-ahead-on-a-live-source`
@@ -250,7 +250,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 
 - **Rule.** Call `Thread.currentThread().interrupt()` only to restore a caught interrupt; clear it
   only on a thread this code interrupted; restore it in `catch (Throwable)` around user code before
-  completing a future (`CLAUDE.md`; `docs/product-spec.md` XCUT-1). Check the flag before every
+  completing a future (`CLAUDE.md`, "Conventions"; `docs/product-spec.md` XCUT-1). Check the flag before every
   re-send, zero-delay included (`docs/architecture.md`, "Cancellation"; RETRY-23).
 - **Why.** The old future helper cleared the flag inline (#259); zero-delay retry kept re-sending
   on an interrupted thread (#283); the old bearer provider's `fetchAsync` left it clear (#294).

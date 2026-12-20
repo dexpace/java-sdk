@@ -19,8 +19,8 @@ design rules.
   size is declared across several modules (#348).
 - **Probe.** At `941cb74`,
   `git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/HttpExceptionFactory.kt | grep -c 'private const val SC_'`
-  prints 20; at `f383b9f`, `git grep -nE '= *(8 \* 1024|8192L?)$' -- 'sdk-*/src/main/**.kt'` lists
-  the 8 KiB declarations.
+  prints 20; at #601's `f383b9f`, `git grep -nE '= *(8 \* 1024|8192L?)$' -- 'sdk-*/src/main/**.kt'`
+  lists, among other 8 KiB limits, a pump or chunk size in eight files across three modules.
 
 ## Decide once the precedence of the keys a log event merges from several sources
 `one-precedence-for-merged-keys`
@@ -98,6 +98,6 @@ design rules.
   `HttpPipeline.builder(transport).build()` and with `shouldRedirect = { true }`.
 - **Why.** The marker leaked under the default preset (#219); a `file:` target was followed (#245);
   a custom predicate re-sent a POST body on 303 (#246).
-- **Probe.** In a `FakeHttpTransport` test at `941cb74`, the follow-up carried marker `1` after a
+- **Probe.** In a `FakeHttpClient` test at `941cb74`, the follow-up carried marker `1` after a
   cross-origin 302, targeted `file:/etc/passwd`, and kept POST's body after a 303 with
   `shouldRedirect = { true }`.

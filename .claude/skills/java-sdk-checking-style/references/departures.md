@@ -52,7 +52,7 @@ during initial adoption" and saying to "Tighten incrementally".
   `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/BodyPublishers.kt`
   still builds its writer executor under a default-mode `by lazy` (#478).
 - **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt'` lists
-  each default-mode `by lazy` in main sources: at `f383b9f`, `BodyPublishers.kt`'s alone.
+  each default-mode `by lazy` in main sources: at #601's `f383b9f`, `BodyPublishers.kt`'s alone.
 
 ## Keep a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks
 `java-8-modules-on-jdk-8`
@@ -60,13 +60,15 @@ during initial adoption" and saying to "Tighten incrementally".
 - **Rule.** Rule kotlin-jvm 8.10 tests on a JDK 21+ toolchain, and a library on each JDK it supports.
   Here each published module but `sdk-transport-jdkhttp` (11)
   compiles Java 8 bytecode on a JDK 8 toolchain that also runs its tests
-  (`CLAUDE.md`, "Conventions (enforced …)"), and CI tests it on no other. A finding asking such a
-  module to compile on 21 or call a newer JDK's API is wrong; one asking to test it on a newer JDK
-  too stands (#523).
+  (`CLAUDE.md`, "Conventions (enforced …)"); of those, CI runs on JDK 21 only the suites
+  `sdk-core`'s `testOnJdk21` task names. A finding asking such a module to compile on 21 or call a
+  newer JDK's API is wrong; one asking to test the rest of it on a newer JDK too stands (#523).
 - **Why.** #6 kept modules on `jvmToolchain(8)` so the compiler refuses Java 9+ APIs and JDK 8
   consumers can load the bytecode.
 - **Probe.** `./gradlew :sdk-io-okio3:test --rerun --info | grep "Starting process 'Gradle Test Executor"`
-  names a JDK 8 `java`, and `grep -c matrix .github/workflows/ci.yml` prints 0.
+  names a JDK 8 `java`, `grep -c matrix .github/workflows/ci.yml` prints 0, and
+  `git grep -l 'register<Test>("testOnJdk21")' -- '*.kts'` names `sdk-core` and no other
+  published Java 8 module.
 
 ## Compile interfaces with `JvmDefaultMode.NO_COMPATIBILITY`, not rule kotlin-jvm 1.10's compatibility mode
 `jvm-default-no-compatibility`
