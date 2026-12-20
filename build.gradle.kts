@@ -59,6 +59,7 @@ dependencies {
     kover(project(":sdk-transport-jdkhttp"))
     kover(project(":sdk-serde-jackson"))
     kover(project(":sdk-plugin-testing"))
+    kover(project(":sdk-instrumentation-otel"))
 }
 
 kover {
@@ -94,6 +95,7 @@ tasks.named("check") {
 // artifact, so none needs a committed `.api` file; without these exclusions apiCheck would
 // demand one (and apiDump would generate a spurious snapshot for an unpublished module).
 //   - `sdk-plugin-testing`: the unpublished internal contract-test kit (included in Kover).
+//   - `sdk-instrumentation-otel`: the unpublished OpenTelemetry tracer bridge (included in Kover).
 //   - `sdk-shrink-test`: the test-only R8 shrink-survival guard (excluded from Kover).
 //   - `sdk-example`: the runnable end-to-end usage sample (an `application` module, no stable ABI;
 //     excluded from Kover).
@@ -101,6 +103,7 @@ tasks.named("check") {
 //     from Kover).
 apiValidation {
     ignoredProjects += "sdk-plugin-testing"
+    ignoredProjects += "sdk-instrumentation-otel"
     ignoredProjects += "sdk-shrink-test"
     ignoredProjects += "sdk-example"
     ignoredProjects += "sdk-benchmarks"

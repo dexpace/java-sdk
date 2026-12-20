@@ -37,6 +37,11 @@ include("sdk-serde-jackson")
 // binary-compatibility snapshots, included in the root Kover aggregate (SD-76, SD-77).
 include("sdk-plugin-testing")
 
+// Unpublished OpenTelemetry tracer bridge (SD-102). Targets Java 8; excluded from publication
+// and binary-compatibility snapshots until the BOM/support-matrix work lands, included in the
+// root Kover aggregate.
+include("sdk-instrumentation-otel")
+
 // Test-only, unpublished: runs R8 against a consumer of the SDK to verify the toolkit survives
 // downstream shrinking with its shipped consumer keep-rules. Kept out of the kover aggregate and
 // the binary-compatibility snapshot (see root build.gradle.kts).
