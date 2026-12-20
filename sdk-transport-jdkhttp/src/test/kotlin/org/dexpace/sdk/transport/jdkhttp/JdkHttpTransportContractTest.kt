@@ -23,6 +23,7 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
@@ -467,6 +468,37 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                 }
             }
         }
+    }
+
+    /**
+     * Closing a managed transport closes the `HttpClient` it built, which is `AutoCloseable` from
+     * JDK 21 (JEP 461), so the client has terminated when `close()` returns; a caller-supplied
+     * client is left running (SEAM-14). Runs on JDK 21 only (`testOnJdk21`): before it the JDK
+     * client has no close.
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    fun closeTerminatesTheManagedClientAndNotACallerSuppliedOne() {
+        assumeTrue(Runtime.version().feature() >= 21, "HttpClient is AutoCloseable from JDK 21")
+        val isTerminated = HttpClient::class.java.getMethod("isTerminated")
+        val managed = JdkHttpTransport.builder().build()
+        val managedClient = clientOf(managed)
+        managed.close()
+        assertTrue(isTerminated.invoke(managedClient) as Boolean, "close() must terminate the managed client")
+
+        val byoClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+        try {
+            JdkHttpTransport.create(byoClient).close()
+            assertFalse(isTerminated.invoke(byoClient) as Boolean, "close() must not touch a caller-supplied client")
+        } finally {
+            (byoClient as? AutoCloseable)?.close()
+        }
+    }
+
+    private fun clientOf(transport: JdkHttpTransport): HttpClient {
+        val field = JdkHttpTransport::class.java.getDeclaredField("client")
+        field.isAccessible = true
+        return field.get(transport) as HttpClient
     }
 
     /**

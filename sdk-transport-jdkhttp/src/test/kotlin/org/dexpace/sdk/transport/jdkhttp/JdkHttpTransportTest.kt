@@ -146,6 +146,22 @@ class JdkHttpTransportTest {
         assertEquals("/echo", recorded.url.encodedPath)
     }
 
+    @Test
+    fun `a URL naming port 65535 is sent with that port`() {
+        // 65535 is the top of the TCP port range: canSend accepts it, so execute must send it rather
+        // than refuse it (TRANSPORT-38). Through an HTTP proxy the absolute-form target keeps the port.
+        server.enqueue(MockResponse.Builder().code(200).body("top-port").build())
+        val url = URL("http://downstream.example:65535/top-port")
+        assertTrue(transport.canSend(url), "canSend must accept port 65535")
+        proxiedTransport().use { proxied ->
+            proxied.execute(Request.builder().method(Method.GET).url(url).build()).use { response ->
+                assertEquals("top-port", response.body?.string())
+            }
+        }
+        val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        assertEquals("http://downstream.example:65535/top-port", recorded.target)
+    }
+
     // -------- body on a body-forbidden method (GET/HEAD/TRACE/CONNECT) --------
 
     @Test

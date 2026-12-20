@@ -26,8 +26,11 @@ import java.util.Optional
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSession
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -135,6 +138,26 @@ class AsyncResponseBridgeTest {
         assertSame(boom, ex.cause, "an adaptation failure must surface to the caller")
     }
 
+    @Test
+    fun `a response adapted after the result settled is closed exactly once`() {
+        val inFlight = CompletableFuture<HttpResponse<InputStream>>()
+        val closes = AtomicInteger()
+        val bridged = AtomicReference<CompletableFuture<SdkResponse>>()
+        val result =
+            bridgeAsyncResponse(inFlight, Call.NONE, supportsNativeCancel = true) {
+                // The caller cancels while the response is being adapted, so the adapted response
+                // loses the completion race and no caller will receive it (TRANSPORT-9, SEAM-30).
+                bridged.get().cancel(true)
+                countingResponse(closes)
+            }
+        bridged.set(result)
+
+        inFlight.complete(fakeJdkResponse())
+
+        assertTrue(result.isCancelled, "the caller's cancel must settle the result")
+        assertEquals(1, closes.get(), "the adapted response that lost the race must be closed exactly once")
+    }
+
     // ----------------- Helpers -----------------
 
     private fun trackingInputStream(closed: AtomicBoolean): InputStream =
@@ -146,7 +169,11 @@ class AsyncResponseBridgeTest {
             }
         }
 
-    private fun trackingResponse(closed: AtomicBoolean): SdkResponse =
+    private fun trackingResponse(closed: AtomicBoolean): SdkResponse = responseClosing { closed.set(true) }
+
+    private fun countingResponse(closes: AtomicInteger): SdkResponse = responseClosing { closes.incrementAndGet() }
+
+    private fun responseClosing(onClose: () -> Unit): SdkResponse =
         SdkResponse.builder()
             .request(
                 SdkRequest.builder().url("https://api.example.test/x").method(Method.GET).build(),
@@ -162,7 +189,7 @@ class AsyncResponseBridgeTest {
                     override fun source(): BufferedSource = error("body must not be read in this test")
 
                     override fun close() {
-                        closed.set(true)
+                        onClose()
                     }
                 },
             )
