@@ -528,7 +528,7 @@ class ConfigurationTest {
     @Test
     fun `parseDuration rejects negative ISO-8601 duration`() {
         // `PT-5S` is a syntactically valid ISO-8601 duration that yields a negative Duration.
-        // Consumers (Clock.sleep, Futures.delay) throw on negatives, so the parser must reject
+        // Clock.sleep throws on negatives, so the parser must reject
         // it here rather than letting a negative value escape — matching the shorthand path.
         assertNull(Configuration.parseDuration("PT-5S"))
         assertNull(Configuration.parseDuration("P-1D"))

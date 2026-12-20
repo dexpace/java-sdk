@@ -8,27 +8,14 @@
 package org.dexpace.sdk.core.internal
 
 import java.io.IOException
-import java.time.Duration
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import kotlin.test.AfterTest
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class FuturesTest {
-    private val scheduler = Executors.newSingleThreadScheduledExecutor()
-
-    @AfterTest
-    fun shutdown() {
-        scheduler.shutdownNow()
-    }
-
     @Test
     fun `failed returns a completed-exceptionally future carrying the given throwable`() {
         val cause = IOException("boom")
@@ -82,38 +69,5 @@ class FuturesTest {
         b.initCause(a)
         val result = Futures.unwrap(a)
         assertTrue(result === a || result === b, "expected the call to return on cycle detection")
-    }
-
-    @Test
-    fun `delay completes after the requested duration elapses`() {
-        val before = System.nanoTime()
-        Futures.delay(scheduler, Duration.ofMillis(40)).join()
-        val elapsedMs = (System.nanoTime() - before) / 1_000_000
-        assertTrue(elapsedMs >= 35, "expected ~40ms elapsed, was $elapsedMs ms")
-    }
-
-    @Test
-    fun `delay of zero duration completes immediately with null`() {
-        val future = Futures.delay(scheduler, Duration.ZERO)
-        assertTrue(future.isDone)
-        assertEquals(null, future.join())
-    }
-
-    @Test
-    fun `delay rejects a negative duration`() {
-        assertFails { Futures.delay(scheduler, Duration.ofMillis(-1)) }
-    }
-
-    @Test
-    fun `cancelling the delay future cancels the scheduled task`() {
-        val future = Futures.delay(scheduler, Duration.ofSeconds(5))
-        // Cancel before the scheduled task could possibly fire.
-        future.cancel(false)
-        assertTrue(future.isCancelled)
-        // The scheduler thread is single — if cancel didn't propagate, the next submit
-        // would queue behind a 5-second task. Submit a sentinel and ensure it runs fast.
-        val sentinel = CompletableFuture<String>()
-        scheduler.schedule({ sentinel.complete("ran") }, 10, TimeUnit.MILLISECONDS)
-        assertEquals("ran", sentinel.get(1, TimeUnit.SECONDS))
     }
 }

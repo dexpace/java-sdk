@@ -274,8 +274,8 @@ public class Configuration internal constructor(
         internal fun parseDuration(raw: String): Duration? {
             if (raw.isEmpty()) return null
             // ISO-8601 path: `PT5S`, `P1D`, etc. Reject negative durations (e.g. `PT-5S`) for the
-            // same reason the shorthand path does below — downstream consumers (Clock.sleep,
-            // Futures.delay) assume a non-negative duration and throw on a negative one.
+            // same reason the shorthand path does below — downstream consumer (Clock.sleep)
+            // assumes a non-negative duration and throws on a negative one.
             if (raw[0].uppercaseChar() == 'P') {
                 return try {
                     val d = Duration.parse(raw)
