@@ -23,7 +23,9 @@ import kotlin.concurrent.withLock
  *
  * Registered via `META-INF/services/org.junit.platform.launcher.LauncherSessionListener`.
  * When `jdk.tracePinnedThreads` is unset (e.g., on JDK 8 test tasks), this listener is a no-op
- * and leaves `System.out` untouched.
+ * and leaves `System.out` untouched. JDK 24 removed the property with JEP 491, so a later JDK
+ * ignores it and prints no trace for this listener to fail on: the tasks that rely on it must keep
+ * a JDK 21 launcher.
  *
  * Traces whose stack names the kit's intentional known-bad pinning sample are still recorded for
  * the self-test to assert, but do not fail the outer launcher session.
