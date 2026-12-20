@@ -47,6 +47,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -212,6 +213,19 @@ class NettyTest {
         sourceFuture.cancel(true)
         assertTrue(nettyFuture.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         assertTrue(nettyFuture.isCancelled, "cancelling underlying future must cancel Netty promise")
+    }
+
+    @Test
+    fun `a Sender completing with a null response fails the Netty future`() {
+        // A future completing with no response is a broken Sender (TRANSPORT-23): the promise fails
+        // with a message naming that, rather than succeeding with null.
+        val sourceFuture = CompletableFuture<Response>()
+        val nettyFuture =
+            futureSender(sourceFuture).sendNetty(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
+        sourceFuture.complete(null)
+        assertTrue(nettyFuture.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        val cause = assertIs<IllegalStateException>(nettyFuture.cause())
+        assertEquals("Sender completed with null response", cause.message)
     }
 
     @Test
