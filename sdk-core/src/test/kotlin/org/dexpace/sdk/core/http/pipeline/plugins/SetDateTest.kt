@@ -15,7 +15,6 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.internal.DateTimeRfc1123
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
@@ -107,7 +106,7 @@ class SetDateTest {
                     "[$label] Date header missing",
                 )
             assertEquals("Mon, 01 Jan 2024 00:00:00 GMT", raw, "[$label]")
-            assertEquals(instant, DateTimeRfc1123.parse(raw), "[$label]")
+            assertEquals(instant, RetryAfter.parseHttpDateInstant(raw, instant), "[$label]")
         }
     }
 
@@ -174,7 +173,7 @@ class SetDateTest {
                     transport.requests.single().headers.get(HttpHeaderName.DATE),
                     "[$label] Date header missing",
                 )
-            val parsed = DateTimeRfc1123.parse(raw)
+            val parsed = assertNotNull(RetryAfter.parseHttpDateInstant(raw, before), "[$label] unparseable Date $raw")
             assertTrue(!parsed.isBefore(before.minusSeconds(1)), "[$label] Date precedes test start")
             assertTrue(!parsed.isAfter(after.plusSeconds(1)), "[$label] Date follows test end")
         }
