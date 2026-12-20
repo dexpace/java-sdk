@@ -8,9 +8,13 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.pipeline.plugins.SetDate
+import org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError
+import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
 
 /**
  * Composable extension unit installed into an [HttpPipeline] via [HttpPipeline.Builder.install]
@@ -93,7 +97,11 @@ internal const val RESERVED_PLUGIN_ID_PREFIX: String = "dexpace."
 internal val builtInPluginClasses: Set<Class<*>> =
     setOf(
         Auth::class.java,
+        Idempotency::class.java,
         Logging::class.java,
         Redirect::class.java,
         Retry::class.java,
+        SetDate::class.java,
+        ThrowOnHttpError::class.java,
+        UserAgent::class.java,
     )

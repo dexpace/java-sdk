@@ -117,12 +117,16 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.http.pipeline.events.RetryScheduled",
                 "org.dexpace.sdk.core.http.pipeline.events.SecretStripped",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Auth",
+                "org.dexpace.sdk.core.http.pipeline.plugins.Idempotency",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Logging",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Redirect",
                 "org.dexpace.sdk.core.http.pipeline.plugins.RedirectContext",
                 "org.dexpace.sdk.core.http.pipeline.plugins.Retry",
                 "org.dexpace.sdk.core.http.pipeline.plugins.RetryContext",
                 "org.dexpace.sdk.core.http.pipeline.plugins.ServerOverrideRetryPredicate",
+                "org.dexpace.sdk.core.http.pipeline.plugins.SetDate",
+                "org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError",
+                "org.dexpace.sdk.core.http.pipeline.plugins.UserAgent",
             )
     }
 
@@ -195,48 +199,17 @@ class RedactedToStringTest {
                 plan = pipeline.plan,
                 initialRequest = req,
             )
-        val chain = Chain(call, ChainInvocation(Thread.currentThread()), null) { r, _ -> okResponse(r) }
-        val order = Order.before("com.example.a").andAfter("com.example.b")
-        val security = SecurityRequirement.of("apiKey", "items:read")
-        val proxy =
-            ProxyOptions.builder()
-                .type(ProxyOptions.Type.HTTP)
-                .address(InetSocketAddress.createUnresolved("proxy.example", 8080))
-                .username(PLANTED_USERINFO_USER)
-                .password(PLANTED_USERINFO_PASS)
-                .build()
         val response: Response = okResponse(req, "hello-world")
         val peeked: PeekedResponse = response.peek(16)
-
-        val authSamples = sampleAuthSamples(transport)
-        val capturedContext = sampleCapturedContext()
-        val coreEventSamples = sampleCoreEventPayloads(call, req)
-        val redirectSamples = sampleRedirectTypes(call, req, response)
-        val retrySamples = sampleRetryToStrings(call, req, peeked.response)
-
         try {
-            val samples =
-                mutableListOf(
-                    "Call" to call.toString(),
-                    "CapturedContext" to capturedContext.toString(),
-                    "Chain" to chain.toString(),
-                    "Order" to order.toString(),
-                    "RequestOptions" to options.toString(),
-                    "AttributeKey" to requestKey.toString(),
-                    "PeekedResponse" to peeked.toString(),
-                    "SecurityRequirement" to security.toString(),
-                    "HttpPipeline" to pipeline.toString(),
-                    "HttpPipeline.describe" to pipeline.describe(),
-                    "HttpPipeline.Builder" to builder.toString(),
-                    "ProxyOptions" to proxy.toString(),
-                    "EventDefinition" to
-                        org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED.toString(),
-                )
-            samples.addAll(authSamples)
+            val samples = mutableListOf<Pair<String, String>>()
+            samples.addAll(sampleCorePipelineTypes(call, options, requestKey, peeked, pipeline, builder))
+            samples.addAll(sampleAuthSamples(transport))
             samples.addAll(sampleLoggingToStrings())
-            samples.addAll(redirectSamples)
-            samples.addAll(retrySamples)
-            samples.addAll(coreEventSamples)
+            samples.addAll(sampleRedirectTypes(call, req, response))
+            samples.addAll(sampleRetryToStrings(call, req, peeked.response))
+            samples.addAll(sampleSmallPluginToStrings())
+            samples.addAll(sampleCoreEventPayloads(call, req))
             for (event in capturedEvents) {
                 samples.add(event.javaClass.simpleName to event.toString())
             }
@@ -248,6 +221,42 @@ class RedactedToStringTest {
         } finally {
             peeked.response.close()
         }
+    }
+
+    private fun sampleCorePipelineTypes(
+        call: Call,
+        options: RequestOptions,
+        requestKey: AttributeKey<Request>,
+        peeked: PeekedResponse,
+        pipeline: HttpPipeline,
+        builder: HttpPipeline.Builder,
+    ): List<Pair<String, String>> {
+        val chain = Chain(call, ChainInvocation(Thread.currentThread()), null) { r, _ -> okResponse(r) }
+        val order = Order.before("com.example.a").andAfter("com.example.b")
+        val security = SecurityRequirement.of("apiKey", "items:read")
+        val proxy =
+            ProxyOptions.builder()
+                .type(ProxyOptions.Type.HTTP)
+                .address(InetSocketAddress.createUnresolved("proxy.example", 8080))
+                .username(PLANTED_USERINFO_USER)
+                .password(PLANTED_USERINFO_PASS)
+                .build()
+        return listOf(
+            "Call" to call.toString(),
+            "CapturedContext" to sampleCapturedContext().toString(),
+            "Chain" to chain.toString(),
+            "Order" to order.toString(),
+            "RequestOptions" to options.toString(),
+            "AttributeKey" to requestKey.toString(),
+            "PeekedResponse" to peeked.toString(),
+            "SecurityRequirement" to security.toString(),
+            "HttpPipeline" to pipeline.toString(),
+            "HttpPipeline.describe" to pipeline.describe(),
+            "HttpPipeline.Builder" to builder.toString(),
+            "ProxyOptions" to proxy.toString(),
+            "EventDefinition" to
+                org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED.toString(),
+        )
     }
 
     private fun sampleRedirectTypes(
@@ -424,6 +433,23 @@ class RedactedToStringTest {
                 },
             ),
             bindCallSpan = false,
+        )
+
+    private fun sampleSmallPluginToStrings(): List<Pair<String, String>> =
+        listOf(
+            "Idempotency" to
+                org.dexpace.sdk.core.http.pipeline.plugins.Idempotency.builder()
+                    .keyGenerator { PLANTED_API_KEY }
+                    .build()
+                    .toString(),
+            "SetDate" to org.dexpace.sdk.core.http.pipeline.plugins.SetDate.create().toString(),
+            "ThrowOnHttpError" to org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError.create().toString(),
+            "UserAgent" to
+                org.dexpace.sdk.core.http.pipeline.plugins.UserAgent.builder()
+                    .headerName(HttpHeaderName.fromString("X-Api-Key"))
+                    .addToken(PLANTED_API_KEY)
+                    .build()
+                    .toString(),
         )
 
     private fun sampleCoreEventPayloads(

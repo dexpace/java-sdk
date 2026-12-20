@@ -1700,6 +1700,37 @@ public final class org/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel$Compa
 	public static synthetic fun fromConfiguration$default (Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel$Companion;Ljava/lang/String;Lorg/dexpace/sdk/core/config/Configuration;Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;
 }
 
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Idempotency : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Companion;
+	public static final field DEFAULT_HEADER Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
+	public static final field DEFAULT_METHODS Ljava/util/Set;
+	public static final field DEFAULT_RESPECT_EXISTING Z
+	public static final field ID Ljava/lang/String;
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/common/HttpHeaderName;Ljava/util/Set;Lorg/dexpace/sdk/core/http/pipeline/plugins/IdempotencyKeyGenerator;ZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
+	public fun getId ()Ljava/lang/String;
+	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
+	public final fun newBuilder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder : org/dexpace/sdk/core/Builder {
+	public synthetic fun build ()Ljava/lang/Object;
+	public fun build ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency;
+	public final fun header (Lorg/dexpace/sdk/core/http/common/HttpHeaderName;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
+	public final fun keyGenerator (Lorg/dexpace/sdk/core/http/pipeline/plugins/IdempotencyKeyGenerator;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
+	public final fun methods (Ljava/util/Set;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
+	public final fun respectExisting (Z)Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Companion {
+	public final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
+}
+
+public abstract interface class org/dexpace/sdk/core/http/pipeline/plugins/IdempotencyKeyGenerator {
+	public abstract fun newKey ()Ljava/lang/String;
+}
+
 public final class org/dexpace/sdk/core/http/pipeline/plugins/Logging : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
 	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Companion;
 	public static final field ID Ljava/lang/String;
@@ -1843,6 +1874,64 @@ public final class org/dexpace/sdk/core/http/pipeline/plugins/ServerOverrideRetr
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/plugins/ServerOverrideRetryPredicate$Companion {
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/SetDate : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/SetDate$Companion;
+	public static final field ID Ljava/lang/String;
+	public static final fun create ()Lorg/dexpace/sdk/core/http/pipeline/plugins/SetDate;
+	public fun getId ()Ljava/lang/String;
+	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/SetDate$Companion {
+	public final fun create ()Lorg/dexpace/sdk/core/http/pipeline/plugins/SetDate;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/ThrowOnHttpError : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/ThrowOnHttpError$Companion;
+	public static final field ID Ljava/lang/String;
+	public static final fun create ()Lorg/dexpace/sdk/core/http/pipeline/plugins/ThrowOnHttpError;
+	public fun getId ()Ljava/lang/String;
+	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/ThrowOnHttpError$Companion {
+	public final fun create ()Lorg/dexpace/sdk/core/http/pipeline/plugins/ThrowOnHttpError;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/UserAgent : org/dexpace/sdk/core/http/pipeline/HttpPlugin {
+	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Companion;
+	public static final field DEFAULT_HEADER_NAME Lorg/dexpace/sdk/core/http/common/HttpHeaderName;
+	public static final field ID Ljava/lang/String;
+	public synthetic fun <init> (Ljava/util/List;Lorg/dexpace/sdk/core/http/common/HttpHeaderName;Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Mode;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Builder;
+	public fun getId ()Ljava/lang/String;
+	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
+	public final fun newBuilder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Builder : org/dexpace/sdk/core/Builder {
+	public final fun addToken (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Builder;
+	public synthetic fun build ()Ljava/lang/Object;
+	public fun build ()Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent;
+	public final fun headerName (Lorg/dexpace/sdk/core/http/common/HttpHeaderName;)Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Builder;
+	public final fun mode (Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Mode;)Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Builder;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Companion {
+	public final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Builder;
+}
+
+public final class org/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Mode : java/lang/Enum {
+	public static final field APPEND Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Mode;
+	public static final field REPLACE Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Mode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Mode;
+	public static fun values ()[Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Mode;
 }
 
 public final class org/dexpace/sdk/core/http/request/AttributeKey {
