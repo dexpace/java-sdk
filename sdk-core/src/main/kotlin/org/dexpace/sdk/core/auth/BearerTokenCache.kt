@@ -11,7 +11,7 @@ import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.isCancellationIo
-import org.dexpace.sdk.core.client.lockYielding
+import org.dexpace.sdk.core.client.withLockYielding
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.FetchBoundSender
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
@@ -1163,15 +1163,6 @@ internal class BearerTokenCache(
 
         internal fun canSyncWaiterRetry(call: Call): Boolean =
             !Thread.currentThread().isInterrupted && canAsyncWaiterRetry(call)
-    }
-}
-
-private inline fun <T> ReentrantLock.withLockYielding(action: () -> T): T {
-    lockYielding()
-    return try {
-        action()
-    } finally {
-        unlock()
     }
 }
 

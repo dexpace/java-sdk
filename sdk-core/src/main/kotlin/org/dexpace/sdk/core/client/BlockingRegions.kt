@@ -10,6 +10,9 @@ package org.dexpace.sdk.core.client
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.contracts.ExperimentalContracts
+import kotlin.contracts.InvocationKind
+import kotlin.contracts.contract
 
 /**
  * Internal handle for a suspended engine leaf (`awaitStage` or `delay`) so [Call.cancel] can
@@ -160,6 +163,18 @@ internal fun ReentrantLock.lockYielding() {
     }
 }
 
+/** Runs [action] holding [this] lock, taken by [lockYielding] and released on every exit. */
+@OptIn(ExperimentalContracts::class)
+internal inline fun <T> ReentrantLock.withLockYielding(action: () -> T): T {
+    contract { callsInPlace(action, InvocationKind.EXACTLY_ONCE) }
+    lockYielding()
+    try {
+        return action()
+    } finally {
+        unlock()
+    }
+}
+
 /**
  * Lock-free fast-path and escalated-table protocol for blocking regions on a [Call].
  *
@@ -290,8 +305,7 @@ internal object BlockingRegions {
         table: RegionTable,
         current: Thread,
     ): Int {
-        table.lock.lockYielding()
-        try {
+        table.lock.withLockYielding {
             if (call.isAborted()) {
                 throw call.abortException()
             }
@@ -300,8 +314,6 @@ internal object BlockingRegions {
             }
             table.threads.add(RegionTable.ThreadEntry(current))
             return TOKEN_OUTERMOST
-        } finally {
-            table.lock.unlock()
         }
     }
 
@@ -315,14 +327,11 @@ internal object BlockingRegions {
         val state = call.regionState
         if (state is RegionTable) {
             var delivered = false
-            state.lock.lockYielding()
-            try {
+            state.lock.withLockYielding {
                 val entry = state.removeThread(current)
                 if (entry != null) {
                     delivered = entry.deliveredInterrupt
                 }
-            } finally {
-                state.lock.unlock()
             }
             if (delivered) {
                 // Clear ONLY the interrupt this call's cancel delivered so pooled threads are never

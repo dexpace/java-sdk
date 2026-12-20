@@ -128,26 +128,20 @@ private fun Call.captureContextForFork(): CapturedContext {
 
 internal fun Call.registerFork(fork: RegisteredFork) {
     val table = BlockingRegions.ensureTable(this)
-    table.lock.lockYielding()
-    try {
+    table.lock.withLockYielding {
         check(!isDone()) { "Cannot fork on a call that has already ended" }
         check(!isAborted()) { "Cannot fork on an aborted call" }
         check(!table.isOwnerReturned(fork.owner)) { "Cannot fork for an owner that has already returned" }
         val list = table.forks ?: ArrayList<RegisteredFork>(2).also { table.forks = it }
         list.add(fork)
-    } finally {
-        table.lock.unlock()
     }
 }
 
 internal fun Call.unregisterFork(fork: RegisteredFork) {
     val state = regionState
     if (state is RegionTable) {
-        state.lock.lockYielding()
-        try {
+        state.lock.withLockYielding {
             state.forks?.remove(fork)
-        } finally {
-            state.lock.unlock()
         }
     }
 }
@@ -160,14 +154,11 @@ internal fun Call.onForkOwnerReturn(owner: Any) {
     val table = BlockingRegions.ensureTable(this)
     val forksToCancel: List<RegisteredFork>?
     val boundToCancel: List<Call>?
-    table.lock.lockYielding()
-    try {
+    table.lock.withLockYielding {
         val returned = table.returnedOwners ?: ArrayList<Any>(2).also { table.returnedOwners = it }
         returned.add(owner)
         forksToCancel = table.drainForksForOwner(owner)
         boundToCancel = table.drainBoundCallsForOwner(owner)
-    } finally {
-        table.lock.unlock()
     }
     cancelForkList(forksToCancel)
     cancelBoundCallList(boundToCancel, byDeadline = false)
@@ -185,8 +176,7 @@ internal fun Call.registerBoundCall(child: Call): Boolean {
     val table = BlockingRegions.ensureTable(this)
     var rejected = false
     var rejectByDeadline = false
-    table.lock.lockYielding()
-    try {
+    table.lock.withLockYielding {
         when {
             isAborted() -> {
                 rejected = true
@@ -205,8 +195,6 @@ internal fun Call.registerBoundCall(child: Call): Boolean {
                 list.add(RegionTable.BoundCallEntry(child, forkOwner))
             }
         }
-    } finally {
-        table.lock.unlock()
     }
     if (rejected) {
         child.cancel(byDeadline = rejectByDeadline)
@@ -218,11 +206,8 @@ internal fun Call.registerBoundCall(child: Call): Boolean {
 internal fun Call.unregisterBoundCall(child: Call) {
     val state = regionState
     if (state is RegionTable) {
-        state.lock.lockYielding()
-        try {
+        state.lock.withLockYielding {
             state.removeBoundCall(child)
-        } finally {
-            state.lock.unlock()
         }
     }
 }
@@ -238,6 +223,8 @@ internal fun Call.cancelRemainingOnCallEnd() {
     }
     val forksToCancel: List<RegisteredFork>?
     val boundToCancel: List<Call>?
+    // Written out rather than through withLockYielding, under which Kotlin 2.4.0 boxes
+    // forksToCancel and boundToCancel in a Ref object each, allocated on every run.
     state.lock.lockYielding()
     try {
         forksToCancel =
@@ -321,6 +308,8 @@ internal fun Call.performCancelActionsInternal(byDeadline: Boolean) {
     val table = BlockingRegions.ensureTable(this)
     val forksToCancel: List<RegisteredFork>?
     val boundToCancel: List<Call>?
+    // Written out rather than through withLockYielding, under which Kotlin 2.4.0 boxes
+    // forksToCancel and boundToCancel in a Ref object each, allocated on every run.
     table.lock.lockYielding()
     try {
         for (i in 0 until table.threads.size) {

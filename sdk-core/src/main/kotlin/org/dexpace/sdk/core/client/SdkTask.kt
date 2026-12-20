@@ -78,15 +78,12 @@ internal open class SdkTask<T>(
 
     private fun executeIfClaimed(): Boolean {
         val current = Thread.currentThread()
-        lock.lockYielding()
-        try {
+        lock.withLockYielding {
             if (state != STATE_NEW || isDone) {
                 return false
             }
             state = STATE_RUNNING
             runner = current
-        } finally {
-            lock.unlock()
         }
 
         var result: T? = null
@@ -97,13 +94,10 @@ internal open class SdkTask<T>(
             failure = t
         } finally {
             var clearInterrupt = false
-            lock.lockYielding()
-            try {
+            lock.withLockYielding {
                 state = STATE_FINISHED
                 runner = null
                 clearInterrupt = deliveredInterrupt
-            } finally {
-                lock.unlock()
             }
             if (clearInterrupt) {
                 // Clear ONLY the interrupt this SdkTask delivered (CFG-20 / #259).
@@ -182,8 +176,7 @@ internal open class SdkTask<T>(
 
     private fun abortRunner() {
         val current = Thread.currentThread()
-        lock.lockYielding()
-        try {
+        lock.withLockYielding {
             when (state) {
                 STATE_NEW -> state = STATE_CANCELLED
                 STATE_RUNNING -> {
@@ -194,8 +187,6 @@ internal open class SdkTask<T>(
                     }
                 }
             }
-        } finally {
-            lock.unlock()
         }
     }
 

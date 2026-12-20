@@ -9,7 +9,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.Sender
-import org.dexpace.sdk.core.client.lockYielding
+import org.dexpace.sdk.core.client.withLockYielding
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -91,8 +91,7 @@ internal class FetchBoundSender private constructor(
     internal fun cancelAll() {
         val callsToCancel: List<Call>
         val futuresToCancel: List<CompletableFuture<Response>>
-        lock.lockYielding()
-        try {
+        lock.withLockYielding {
             if (cancelled) {
                 return
             }
@@ -101,8 +100,6 @@ internal class FetchBoundSender private constructor(
             futuresToCancel = ArrayList(activeFutures)
             activeCalls.clear()
             activeFutures.clear()
-        } finally {
-            lock.unlock()
         }
         for (active in callsToCancel) {
             active.cancel(byDeadline = false)
@@ -152,43 +149,34 @@ internal class FetchBoundSender private constructor(
 
     @Throws(IOException::class)
     private fun registerCallOrThrow(call: Call) {
-        lock.lockYielding()
-        try {
+        lock.withLockYielding {
             if (cancelled) {
                 throw InterruptedIOException("Token fetch cancelled")
             }
             activeCalls.add(call)
-        } finally {
-            lock.unlock()
         }
     }
 
     private fun registerCallIfActive(call: Call): Boolean {
-        lock.lockYielding()
-        return try {
+        return lock.withLockYielding {
             if (cancelled) {
                 false
             } else {
                 activeCalls.add(call)
                 true
             }
-        } finally {
-            lock.unlock()
         }
     }
 
     private fun registerFutureOrCancel(future: CompletableFuture<Response>) {
-        lock.lockYielding()
         val cancelNow =
-            try {
+            lock.withLockYielding {
                 if (cancelled) {
                     true
                 } else {
                     activeFutures.add(future)
                     false
                 }
-            } finally {
-                lock.unlock()
             }
         if (cancelNow) {
             future.cancel(true)
@@ -196,20 +184,14 @@ internal class FetchBoundSender private constructor(
     }
 
     private fun unregisterCall(call: Call) {
-        lock.lockYielding()
-        try {
+        lock.withLockYielding {
             activeCalls.remove(call)
-        } finally {
-            lock.unlock()
         }
     }
 
     private fun unregisterFuture(future: CompletableFuture<Response>) {
-        lock.lockYielding()
-        try {
+        lock.withLockYielding {
             activeFutures.remove(future)
-        } finally {
-            lock.unlock()
         }
     }
 
