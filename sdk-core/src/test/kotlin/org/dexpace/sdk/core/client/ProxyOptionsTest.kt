@@ -1260,4 +1260,19 @@ class ProxyOptionsTest {
         val failure = assertFailsWith<IllegalArgumentException> { builder.build() }
         assertEquals("username must not contain ':' (RFC 7617 section 2)", failure.message)
     }
+
+    @Test
+    fun `a SOCKS proxy username may contain a colon`() {
+        // RFC 1929 section 2 lets a SOCKS5 username hold any octet; only Basic splits at a colon.
+        for (type in listOf(ProxyOptions.Type.SOCKS4, ProxyOptions.Type.SOCKS5)) {
+            val options =
+                ProxyOptions.builder()
+                    .type(type)
+                    .address(InetSocketAddress.createUnresolved("proxy.example", 1080))
+                    .username("al:ice")
+                    .password("pw")
+                    .build()
+            assertEquals("al:ice", options.username, "type=$type")
+        }
+    }
 }

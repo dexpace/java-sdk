@@ -207,11 +207,14 @@ public class ProxyOptions private constructor(
          * Materializes the immutable [ProxyOptions].
          *
          * @throws IllegalStateException if [type] or [address] has not been set.
-         * @throws IllegalArgumentException if [username] contains `:`, which RFC 7617 section 2 makes
-         *   invalid in the Basic credential the transports send the proxy (AUTH-14).
+         * @throws IllegalArgumentException if [type] is [Type.HTTP] and [username] contains `:`, which
+         *   RFC 7617 section 2 makes invalid in the Basic credential the transports send an HTTP proxy
+         *   (AUTH-14). A SOCKS username may hold one (RFC 1929 section 2).
          */
         override fun build(): ProxyOptions {
-            require(username?.contains(':') != true) { "username must not contain ':' (RFC 7617 section 2)" }
+            require(type != Type.HTTP || username?.contains(':') != true) {
+                "username must not contain ':' (RFC 7617 section 2)"
+            }
             return ProxyOptions(
                 type = checkRequired("type", type),
                 address = checkRequired("address", address),
