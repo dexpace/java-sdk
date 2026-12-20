@@ -166,7 +166,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   one ending on `0` truncates. A test's zero-read source is a `BufferedSource` itself, as
   `Io.provider.bufferedSource` reads a wrapped `0` as `-1`.
 - **Why.** `writeAllInto` took `0` as end of stream until #13; the old logging response body's
-  drain spun until #80 (#14); `bufferErrorBody` and `ResponseHandler`'s discard loop spun until
+  drain spun until #80 (#14); `bufferErrorBody`'s and `ResponseHandler`'s loops spun until
   `readNonZero` replaced them (#476).
 - **Probe.** At #601's `f383b9f`, `git grep -n 'readNonZero' -- 'sdk-core/src/main/**.kt'` lists
   the converted loops, and `git grep -n -E '[.]read\(' -- 'sdk-core/src/main/**.kt'` lists the
