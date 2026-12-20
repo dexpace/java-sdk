@@ -104,11 +104,38 @@ internal object OrderResolver {
 
         val cycleMembers =
             if (ordered.size < n) {
-                (0 until n).filter { inDegree[it] > 0 }.map { nodes[it].label }.sorted()
+                // Kahn leaves every node downstream of a cycle unordered too; name only those on one.
+                val unordered = BooleanArray(n) { inDegree[it] > 0 }
+                (0 until n)
+                    .filter { unordered[it] && reachesItself(it, adj, unordered) }
+                    .map { nodes[it].label }
+                    .sorted()
             } else {
                 emptyList()
             }
         return Resolution(ordered, unmatched, cycleMembers)
+    }
+
+    /** Whether [start] lies on a cycle of edges among the [unordered] nodes. */
+    private fun reachesItself(
+        start: Int,
+        adj: Array<LinkedHashSet<Int>>,
+        unordered: BooleanArray,
+    ): Boolean {
+        val seen = BooleanArray(adj.size)
+        val pending = ArrayDeque<Int>()
+        pending.addAll(adj[start])
+        while (pending.isNotEmpty()) {
+            val next = pending.removeLast()
+            if (next == start) {
+                return true
+            }
+            if (unordered[next] && !seen[next]) {
+                seen[next] = true
+                pending.addAll(adj[next])
+            }
+        }
+        return false
     }
 
     @Suppress("LongParameterList")

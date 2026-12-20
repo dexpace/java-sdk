@@ -105,6 +105,20 @@ class OrderResolverTest {
             )
         val cycleRes = OrderResolver.resolve(cyclic)
         assertEquals(listOf("p.a", "p.b"), cycleRes.cycleMembers)
+
+        // A node ordered after a cycle, a node between two cycles, and a self-constrained node:
+        // only nodes on a cycle are members (PLUG-9).
+        val downstream =
+            listOf(
+                OrderResolver.Node("A", "p.a", "p.a", 0, 0, beforeIds = setOf("p.b"), afterIds = emptySet()),
+                OrderResolver.Node("B", "p.b", "p.b", 1, 0, beforeIds = setOf("p.a"), afterIds = emptySet()),
+                OrderResolver.Node("C", "p.c", "p.c", 2, 0, beforeIds = emptySet(), afterIds = setOf("p.a")),
+                OrderResolver.Node("D", "p.d", "p.d", 3, 0, beforeIds = setOf("p.e"), afterIds = setOf("p.c")),
+                OrderResolver.Node("E", "p.e", "p.e", 4, 0, beforeIds = setOf("p.f"), afterIds = emptySet()),
+                OrderResolver.Node("F", "p.f", "p.f", 5, 0, beforeIds = setOf("p.e"), afterIds = emptySet()),
+                OrderResolver.Node("G", "p.g", "p.g", 6, 0, beforeIds = setOf("p.g"), afterIds = emptySet()),
+            )
+        assertEquals(listOf("p.a", "p.b", "p.e", "p.f", "p.g"), OrderResolver.resolve(downstream).cycleMembers)
     }
 
     @Test
