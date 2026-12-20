@@ -393,18 +393,16 @@ private const val LEAF_STATE_PENDING = 0
 private const val LEAF_STATE_DECIDED = 1
 
 /**
- * Single-object leaf for [Suspensions.awaitStage]: extends [AtomicInteger] for the one-shot CAS
- * state and simultaneously serves as the [BiConsumer] callback, [AbortableLeaf], [TimerTarget],
- * and [ResumptionTask] handed to the driver (SD-25 (3), §6.2.3).
+ * One-shot suspension leaf shared by [StageLeaf] and [DelayLeaf]: extends [AtomicInteger] for the
+ * CAS state and serves as the [AbortableLeaf], [TimerTarget], and [ResumptionTask] handed to the
+ * driver, so each suspension still allocates one object (SD-25 (3), §6.2.3).
  */
-private class StageLeaf<T>(
-    private val call: Call,
-    private val driver: EngineDriver,
-    private val continuation: Continuation<T>,
-    private val isTransportStage: Boolean,
+private abstract class TimedLeaf<T>(
+    protected val call: Call,
+    protected val driver: EngineDriver,
+    protected val continuation: Continuation<T>,
     private val restorePhase: Int,
 ) : AtomicInteger(LEAF_STATE_PENDING),
-    BiConsumer<T?, Throwable?>,
     AbortableLeaf,
     TimerTarget,
     ResumptionTask {
@@ -417,20 +415,22 @@ private class StageLeaf<T>(
     @Volatile
     private var started: Boolean = false
 
-    private var outcomeValue: T? = null
-    private var outcomeError: Throwable? = null
+    protected var outcomeError: Throwable? = null
 
     override fun toByte(): Byte = toInt().toByte()
 
     override fun toShort(): Short = toInt().toShort()
 
-    fun armDeadlineTimer(scheduler: ScheduledExecutorService) {
-        if (!call.hasAnyDeadlineInForce()) {
-            return
-        }
-        val isCallDeadline = call.isEarliestDeadlineCallDeadline()
-        val delayNanos = call.remainingNanosUnchecked().coerceAtLeast(0L)
-        val task = LeafTimerTask(this, isDeadlineExpiry = true, isCallDeadline = isCallDeadline)
+    /** Resumes [continuation] with the decided outcome; runs inside the call's context segment. */
+    protected abstract fun deliverOutcome()
+
+    protected fun scheduleTimer(
+        scheduler: ScheduledExecutorService,
+        delayNanos: Long,
+        isDeadlineExpiry: Boolean,
+        isCallDeadline: Boolean,
+    ) {
+        val task = LeafTimerTask(this, isDeadlineExpiry = isDeadlineExpiry, isCallDeadline = isCallDeadline)
         timerTask = task
         val future =
             try {
@@ -448,28 +448,21 @@ private class StageLeaf<T>(
         }
     }
 
-    override fun accept(
-        value: T?,
-        error: Throwable?,
-    ) {
-        if (compareAndSet(LEAF_STATE_PENDING, LEAF_STATE_DECIDED)) {
-            clearAndCancelTimer()
-            Suspensions.clearActiveLeafIfSelf(call, this)
-            if (error != null) {
-                outcomeError = error
-            } else {
-                outcomeValue = value
-            }
-            driver.dispatch(this)
-        } else if (value is Response) {
-            closeQuietly(value)
+    /**
+     * Claims the leaf's one-shot decision by compare-and-set; the winner disarms the timer and
+     * clears the call's active leaf before returning `true`.
+     */
+    protected fun tryDecide(): Boolean {
+        if (!compareAndSet(LEAF_STATE_PENDING, LEAF_STATE_DECIDED)) {
+            return false
         }
+        clearAndCancelTimer()
+        Suspensions.clearActiveLeafIfSelf(call, this)
+        return true
     }
 
     override fun abort(byDeadline: Boolean) {
-        if (compareAndSet(LEAF_STATE_PENDING, LEAF_STATE_DECIDED)) {
-            clearAndCancelTimer()
-            Suspensions.clearActiveLeafIfSelf(call, this)
+        if (tryDecide()) {
             outcomeError =
                 if (byDeadline) {
                     DeadlineExceededException(CALL_DEADLINE_EXCEEDED)
@@ -489,9 +482,7 @@ private class StageLeaf<T>(
             call.cancel(byDeadline = true)
             return
         }
-        if (compareAndSet(LEAF_STATE_PENDING, LEAF_STATE_DECIDED)) {
-            clearAndCancelTimer()
-            Suspensions.clearActiveLeafIfSelf(call, this)
+        if (tryDecide()) {
             // Fire this attempt's onAbort hooks BEFORE handing resumption to the driver (SD-27).
             call.fireAbortHooks(finalAbort = false)
             outcomeError = NetworkException(ATTEMPT_DEADLINE_EXCEEDED)
@@ -499,65 +490,28 @@ private class StageLeaf<T>(
         }
     }
 
-    override fun onDelayTimer() {
-        // Not used by StageLeaf.
-    }
-
     override fun hasStarted(): Boolean = started
 
-    override fun closeCarriedResponse() {
-        val value = outcomeValue
-        outcomeValue = null
-        if (value is Response) {
-            closeQuietly(value)
-        }
-    }
-
     override fun unwindRejected(cause: Throwable) {
-        started = true
-        call.phase = restorePhase
-        val scope = call.context.enterSegment()
-        try {
+        resumeInSegment {
             val err = InterruptedIOException("Executor rejected resumption").apply { initCause(cause) }
             continuation.resumeWith(Result.failure(err))
-        } finally {
-            scope.close()
         }
     }
 
     override fun run() {
+        resumeInSegment { deliverOutcome() }
+    }
+
+    private inline fun resumeInSegment(block: () -> Unit) {
         started = true
         call.phase = restorePhase
         val scope = call.context.enterSegment()
         try {
-            deliverOutcome()
+            block()
         } finally {
             scope.close()
         }
-    }
-
-    private fun deliverOutcome() {
-        val err = outcomeError
-        if (err != null) {
-            val mapped = Suspensions.mapStageThrowable(call, err, isTransportStage)
-            continuation.resumeWith(Result.failure(mapped))
-            return
-        }
-        val value = outcomeValue
-        outcomeValue = null
-        if (call.isAborted()) {
-            if (value is Response) {
-                closeQuietly(value)
-            }
-            continuation.resumeWith(Result.failure(call.abortException()))
-            return
-        }
-        if (isTransportStage && value == null) {
-            continuation.resumeWith(Result.failure(IOException("Async transport completed with null response")))
-            return
-        }
-        @Suppress("UNCHECKED_CAST")
-        continuation.resumeWith(Result.success(value as T))
     }
 
     private fun clearAndCancelTimer() {
@@ -585,29 +539,90 @@ private class StageLeaf<T>(
 }
 
 /**
- * Single-object leaf for scheduler-backed async [Suspensions.delay] (SD-25 (6)–(8)).
+ * Leaf for [Suspensions.awaitStage], which is also the stage's [BiConsumer] completion callback
+ * (SD-25 (3)).
+ */
+private class StageLeaf<T>(
+    call: Call,
+    driver: EngineDriver,
+    continuation: Continuation<T>,
+    private val isTransportStage: Boolean,
+    restorePhase: Int,
+) : TimedLeaf<T>(call, driver, continuation, restorePhase),
+    BiConsumer<T?, Throwable?> {
+    private var outcomeValue: T? = null
+
+    fun armDeadlineTimer(scheduler: ScheduledExecutorService) {
+        if (!call.hasAnyDeadlineInForce()) {
+            return
+        }
+        val isCallDeadline = call.isEarliestDeadlineCallDeadline()
+        val delayNanos = call.remainingNanosUnchecked().coerceAtLeast(0L)
+        scheduleTimer(scheduler, delayNanos, isDeadlineExpiry = true, isCallDeadline = isCallDeadline)
+    }
+
+    override fun accept(
+        value: T?,
+        error: Throwable?,
+    ) {
+        if (tryDecide()) {
+            if (error != null) {
+                outcomeError = error
+            } else {
+                outcomeValue = value
+            }
+            driver.dispatch(this)
+        } else if (value is Response) {
+            closeQuietly(value)
+        }
+    }
+
+    override fun onDelayTimer() {
+        // Not used by StageLeaf.
+    }
+
+    override fun closeCarriedResponse() {
+        val value = outcomeValue
+        outcomeValue = null
+        if (value is Response) {
+            closeQuietly(value)
+        }
+    }
+
+    override fun deliverOutcome() {
+        val err = outcomeError
+        if (err != null) {
+            val mapped = Suspensions.mapStageThrowable(call, err, isTransportStage)
+            continuation.resumeWith(Result.failure(mapped))
+            return
+        }
+        val value = outcomeValue
+        outcomeValue = null
+        if (call.isAborted()) {
+            if (value is Response) {
+                closeQuietly(value)
+            }
+            continuation.resumeWith(Result.failure(call.abortException()))
+            return
+        }
+        if (isTransportStage && value == null) {
+            continuation.resumeWith(Result.failure(IOException("Async transport completed with null response")))
+            return
+        }
+        @Suppress("UNCHECKED_CAST")
+        continuation.resumeWith(Result.success(value as T))
+    }
+}
+
+/**
+ * Leaf for scheduler-backed async [Suspensions.delay] (SD-25 (6)–(8)).
  */
 private class DelayLeaf(
-    private val call: Call,
-    private val driver: EngineDriver,
-    private val continuation: Continuation<Unit>,
-    private val restorePhase: Int,
-) : AtomicInteger(LEAF_STATE_PENDING), AbortableLeaf, TimerTarget, ResumptionTask {
-    @Volatile
-    private var timerTask: LeafTimerTask? = null
-
-    @Volatile
-    private var timerFuture: ScheduledFuture<*>? = null
-
-    @Volatile
-    private var started: Boolean = false
-
-    private var outcomeError: Throwable? = null
-
-    override fun toByte(): Byte = toInt().toByte()
-
-    override fun toShort(): Short = toInt().toShort()
-
+    call: Call,
+    driver: EngineDriver,
+    continuation: Continuation<Unit>,
+    restorePhase: Int,
+) : TimedLeaf<Unit>(call, driver, continuation, restorePhase) {
     fun schedule(
         scheduler: ScheduledExecutorService,
         duration: Duration,
@@ -625,118 +640,25 @@ private class DelayLeaf(
                 isCallDeadline = call.isEarliestDeadlineCallDeadline()
             }
         }
-        val task = LeafTimerTask(this, isDeadlineExpiry = isDeadlineExpiry, isCallDeadline = isCallDeadline)
-        timerTask = task
-        val future =
-            try {
-                scheduler.schedule(task, delayNanos, TimeUnit.NANOSECONDS)
-            } catch (re: RejectedExecutionException) {
-                task.leaf = null
-                timerTask = null
-                driver.recordRejection(re)
-                call.cancel(byDeadline = false)
-                return
-            }
-        timerFuture = future
-        if (get() != LEAF_STATE_PENDING) {
-            clearAndCancel(task, future)
-        }
+        scheduleTimer(scheduler, delayNanos, isDeadlineExpiry = isDeadlineExpiry, isCallDeadline = isCallDeadline)
     }
 
     override fun onDelayTimer() {
-        if (compareAndSet(LEAF_STATE_PENDING, LEAF_STATE_DECIDED)) {
-            clearAndCancelTimer()
-            Suspensions.clearActiveLeafIfSelf(call, this)
+        if (tryDecide()) {
             driver.dispatch(this)
         }
     }
-
-    override fun onDeadlineTimer(isCallDeadline: Boolean) {
-        if (isCallDeadline || call.isCallDeadlineExceededNow()) {
-            call.cancel(byDeadline = true)
-            return
-        }
-        if (compareAndSet(LEAF_STATE_PENDING, LEAF_STATE_DECIDED)) {
-            clearAndCancelTimer()
-            Suspensions.clearActiveLeafIfSelf(call, this)
-            call.fireAbortHooks(finalAbort = false)
-            outcomeError = NetworkException(ATTEMPT_DEADLINE_EXCEEDED)
-            driver.dispatch(this)
-        }
-    }
-
-    override fun abort(byDeadline: Boolean) {
-        if (compareAndSet(LEAF_STATE_PENDING, LEAF_STATE_DECIDED)) {
-            clearAndCancelTimer()
-            Suspensions.clearActiveLeafIfSelf(call, this)
-            outcomeError =
-                if (byDeadline) {
-                    DeadlineExceededException(CALL_DEADLINE_EXCEEDED)
-                } else {
-                    InterruptedIOException(CALL_CANCELLED)
-                }
-            driver.dispatch(this)
-        }
-    }
-
-    override fun abortAttemptDeadline() {
-        onDeadlineTimer(isCallDeadline = false)
-    }
-
-    override fun hasStarted(): Boolean = started
 
     override fun closeCarriedResponse() {
         // DelayLeaf carries no Response.
     }
 
-    override fun unwindRejected(cause: Throwable) {
-        started = true
-        call.phase = restorePhase
-        val scope = call.context.enterSegment()
-        try {
-            val err = InterruptedIOException("Executor rejected resumption").apply { initCause(cause) }
-            continuation.resumeWith(Result.failure(err))
-        } finally {
-            scope.close()
+    override fun deliverOutcome() {
+        val err = outcomeError
+        when {
+            err != null -> continuation.resumeWith(Result.failure(err))
+            call.isAborted() -> continuation.resumeWith(Result.failure(call.abortException()))
+            else -> continuation.resumeWith(Result.success(Unit))
         }
-    }
-
-    override fun run() {
-        started = true
-        call.phase = restorePhase
-        val scope = call.context.enterSegment()
-        try {
-            val err = outcomeError
-            when {
-                err != null -> continuation.resumeWith(Result.failure(err))
-                call.isAborted() -> continuation.resumeWith(Result.failure(call.abortException()))
-                else -> continuation.resumeWith(Result.success(Unit))
-            }
-        } finally {
-            scope.close()
-        }
-    }
-
-    private fun clearAndCancelTimer() {
-        val task = timerTask
-        val future = timerFuture
-        timerTask = null
-        timerFuture = null
-        if (task != null) {
-            task.leaf = null
-        }
-        if (future != null) {
-            future.cancel(false)
-        }
-    }
-
-    private fun clearAndCancel(
-        task: LeafTimerTask,
-        future: ScheduledFuture<*>,
-    ) {
-        timerTask = null
-        timerFuture = null
-        task.leaf = null
-        future.cancel(false)
     }
 }
