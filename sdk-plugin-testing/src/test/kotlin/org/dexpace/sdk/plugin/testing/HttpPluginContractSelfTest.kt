@@ -8,10 +8,14 @@
 package org.dexpace.sdk.plugin.testing
 
 import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.ResponseBody
+import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.AfterEach
@@ -161,6 +165,24 @@ class HttpPluginContractSelfTest {
             results.testEvents().succeeded().count() > 0L,
             "Well-behaved sample plugin must execute and pass contract cases",
         )
+        // Each per-route case runs the contract's own routes() beside the built-in ones.
+        val succeeded = results.testEvents().succeeded().list().map { it.testDescriptor.displayName }
+        val directRuns = succeeded.count { it == BuiltInRoutes.DIRECT }
+        assertTrue(directRuns > 0, "The built-in direct route must run")
+        assertEquals(
+            directRuns,
+            succeeded.count { it == "custom-single-thread" },
+            "The custom route must run in every case the built-in direct route runs in",
+        )
+    }
+
+    @Test
+    fun knownBadEncodedQuerySecretPluginFailsOnlyNoSecretReachesUntrustedOriginCase() {
+        // The secret parameter reaches the untrusted origin only under its percent-encoded name.
+        assertFailsExactly(
+            KnownBadEncodedQuerySecretPluginContract::class.java,
+            "noSecretReachesAnUntrustedOrigin",
+        )
     }
 
     @Test
@@ -174,6 +196,68 @@ class HttpPluginContractSelfTest {
             }
             response.close()
             harness.assertEveryResponseClosedOnce()
+        }
+    }
+
+    @Test
+    fun pluginHarnessTracksAResponseBodyItDidNotCreate() {
+        // A scripted response may carry any ResponseBody; the harness counts its closes too.
+        PluginHarness().use { harness ->
+            harness.transport.respond { req, _ ->
+                Response.builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .status(Status.OK)
+                    .body(ResponseBody.create(Io.provider.source("plain".toByteArray())))
+                    .build()
+            }
+            val response = harness.pipeline().build().send(ContractDefaults.defaultRequest())
+            assertThrows(AssertionError::class.java) {
+                harness.assertEveryResponseClosedOnce()
+            }
+            response.close()
+            harness.assertEveryResponseClosedOnce()
+        }
+    }
+
+    @Test
+    fun pluginHarnessKeepsAnEchoIdTheTransportResponseCarries() {
+        // The harness stamps the request's call id as the echo id only on a response without one,
+        // so a response the transport served for another call still shows that call's id.
+        PluginHarness().use { harness ->
+            harness.transport.respond { req, _ ->
+                ContractDefaults.okResponse(req)
+                    .newBuilder()
+                    .setHeader(PluginHarness.CONTRACT_ECHO_ID_HEADER.caseSensitiveName, "call-0")
+                    .build()
+            }
+            val request =
+                ContractDefaults.defaultRequest()
+                    .newBuilder()
+                    .setHeader(PluginHarness.CONTRACT_CALL_ID_HEADER, "call-1")
+                    .build()
+            harness.pipeline().build().send(request).use { response ->
+                assertEquals("call-0", response.headers.get(PluginHarness.CONTRACT_ECHO_ID_HEADER))
+            }
+        }
+    }
+
+    @Test
+    fun contractContextPropagatorRestoresTheThreadsOwnValue() {
+        // ASYNC-9: reinstating a captured context saves the thread's own value and puts it back.
+        val local = ThreadLocal<String?>()
+        val restorer =
+            try {
+                local.set("captured")
+                ThreadLocalContextPropagator(local).capture()
+            } finally {
+                local.set("thread-own")
+            }
+        try {
+            restorer.restore().use { assertEquals("captured", local.get()) }
+            assertEquals("thread-own", local.get(), "Closing the scope must restore the thread's own value")
+        } finally {
+            local.remove()
         }
     }
 

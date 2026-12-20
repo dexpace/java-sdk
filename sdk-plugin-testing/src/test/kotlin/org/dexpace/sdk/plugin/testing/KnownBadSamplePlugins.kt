@@ -21,6 +21,7 @@ import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
+import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -249,6 +250,46 @@ internal class KnownBadSecretPluginContract : HttpPluginContract() {
     override fun secretHeaders(): Set<HttpHeaderName> = setOf(KnownBadSecretPlugin.SECRET_HEADER)
 
     override fun plantedSecretValues(): Set<String> = setOf(KnownBadSecretPlugin.SECRET_VALUE)
+}
+
+/**
+ * Known-bad sample plugin: appends its secret query parameter under a percent-encoded name
+ * (`x%2Dsig` for `x-sig`) without registering it via `builder.secretQueryParameter(...)`, so
+ * only a check that decodes query parameter names sees it leak.
+ */
+internal class KnownBadEncodedQuerySecretPlugin : HttpPlugin {
+    override val id: String
+        get() = "org.dexpace.knownbad.encoded-query-secret"
+
+    override fun install(builder: HttpPipeline.Builder) {
+        builder.onRequest(Position.CALL) { request, _ ->
+            val separator = if (request.url.query == null) '?' else '&'
+            request.newBuilder()
+                .url(URL("${request.url.toExternalForm()}$separator$ENCODED_NAME=opaque"))
+                .build()
+        }
+    }
+
+    override fun toString(): String = "KnownBadEncodedQuerySecretPlugin(id=$id)"
+
+    companion object {
+        const val SECRET_PARAMETER: String = "x-sig"
+        const val ENCODED_NAME: String = "x%2Dsig"
+    }
+}
+
+@Tag("known-bad")
+internal class KnownBadEncodedQuerySecretPluginContract : HttpPluginContract() {
+    private val instance = KnownBadEncodedQuerySecretPlugin()
+
+    @BeforeEach
+    fun setUpIo() {
+        Io.installProvider(OkioIoProvider)
+    }
+
+    override fun plugin(): HttpPlugin = instance
+
+    override fun secretQueryParameters(): Set<String> = setOf(KnownBadEncodedQuerySecretPlugin.SECRET_PARAMETER)
 }
 
 /**
