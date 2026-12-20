@@ -289,6 +289,8 @@ internal class CallFinishedSink(
     }
 }
 
+// One object holds every scenario the contract runs, as HttpTransportContract holds its cases.
+@Suppress("LargeClass")
 internal object ContractScenarios {
     fun runConcurrentCalls(
         plugin: HttpPlugin,
@@ -306,7 +308,16 @@ internal object ContractScenarios {
                 List(ContractDefaults.CONCURRENT_CALLS) { index ->
                     Thread(
                         {
-                            runOneConcurrentCall(index, barrier, pipeline, baseRequest, options, route, harness, failures)
+                            runOneConcurrentCall(
+                                index,
+                                barrier,
+                                pipeline,
+                                baseRequest,
+                                options,
+                                route,
+                                harness,
+                                failures,
+                            )
                         },
                         "contract-concurrent-$index",
                     ).apply { isDaemon = true }

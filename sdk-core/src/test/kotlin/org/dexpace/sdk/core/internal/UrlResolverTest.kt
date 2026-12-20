@@ -25,7 +25,10 @@ class UrlResolverTest {
         // walk ends (PAGE-19), as main's URI-based resolution did.
         for (reference in listOf("ht!tp://x", "1http://x", "a b:c", ":x", "_x:y/z")) {
             assertNull(UrlResolver.resolveReference(base, reference), reference)
-            assertIs<UrlResolver.LinkResolution.Unresolvable>(UrlResolver.resolveFollowableLink(base, reference), reference)
+            assertIs<UrlResolver.LinkResolution.Unresolvable>(
+                UrlResolver.resolveFollowableLink(base, reference),
+                reference,
+            )
         }
     }
 
@@ -33,7 +36,10 @@ class UrlResolverTest {
     fun `a colon past the first segment, query or fragment keeps the reference relative`() {
         assertEquals("https://a.example/base/x/a:b", UrlResolver.resolveReference(base, "x/a:b")?.toExternalForm())
         assertEquals("https://a.example/base/a:b", UrlResolver.resolveReference(base, "./a:b")?.toExternalForm())
-        assertEquals("https://a.example/base/page?q=a:b", UrlResolver.resolveReference(base, "?q=a:b")?.toExternalForm())
+        assertEquals(
+            "https://a.example/base/page?q=a:b",
+            UrlResolver.resolveReference(base, "?q=a:b")?.toExternalForm(),
+        )
         assertEquals("https://a.example/base/page#a:b", UrlResolver.resolveReference(base, "#a:b")?.toExternalForm())
         assertEquals("https://a.example/a:b", UrlResolver.resolveReference(base, "/a:b")?.toExternalForm())
     }

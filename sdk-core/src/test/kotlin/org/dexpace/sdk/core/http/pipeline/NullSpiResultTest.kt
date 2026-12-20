@@ -57,7 +57,10 @@ class NullSpiResultTest {
     @Suppress("UNCHECKED_CAST")
     private fun <T> javaNull(): T = null as T
 
-    private fun noWaitRetry(maxRetries: Int): Retry = Retry.builder().maxRetries(maxRetries).fixedDelay(Duration.ZERO).build()
+    private fun noWaitRetry(maxRetries: Int): Retry =
+        Retry.builder().maxRetries(
+            maxRetries,
+        ).fixedDelay(Duration.ZERO).build()
 
     private fun sendBoth(
         pipeline: HttpPipeline,
@@ -182,7 +185,10 @@ class NullSpiResultTest {
                 .build()
 
         val failure = assertFailsWith<IllegalStateException> { pipeline.send(post) }
-        assertTrue(failure.message.orEmpty().contains("IdempotencyKeyGenerator.newKey returned null"), failure.toString())
+        assertTrue(
+            failure.message.orEmpty().contains("IdempotencyKeyGenerator.newKey returned null"),
+            failure.toString(),
+        )
         assertEquals(0, sends.get())
     }
 }

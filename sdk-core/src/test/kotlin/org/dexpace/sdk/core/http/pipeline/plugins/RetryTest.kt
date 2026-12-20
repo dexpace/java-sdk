@@ -123,7 +123,7 @@ class RetryTest {
         // the 503 open (SEAM-30); the parser now reads it as no hint (RETRY-16, RETRY-22).
         val throwingNow =
             object : Clock {
-                override fun now(): Instant = throw IllegalStateException("clock-now-boom")
+                override fun now(): Instant = error("clock-now-boom")
 
                 override fun monotonic(): Long = System.nanoTime()
 
@@ -134,7 +134,12 @@ class RetryTest {
             val transport =
                 FakeHttpTransport()
                     .enqueueSync { r, _ ->
-                        response(r, Status.SERVICE_UNAVAILABLE, mapOf("Retry-After" to "Wed, 21 Oct 2099 07:28:00 GMT"), first)
+                        response(
+                            r,
+                            Status.SERVICE_UNAVAILABLE,
+                            mapOf("Retry-After" to "Wed, 21 Oct 2099 07:28:00 GMT"),
+                            first,
+                        )
                     }
                     .enqueueSync { r, _ -> response(r, Status.OK) }
             val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO)

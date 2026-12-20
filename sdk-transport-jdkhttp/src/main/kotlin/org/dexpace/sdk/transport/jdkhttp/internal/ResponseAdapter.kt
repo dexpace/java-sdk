@@ -63,7 +63,11 @@ internal class ResponseAdapter(
                 when {
                     rawBody == null -> InputStream.nullInputStream()
                     readTimeoutNanos > 0L && readTimeoutScheduler != null ->
-                        IdleTimeoutInputStream(InterruptibleInputStream(rawBody), readTimeoutNanos, readTimeoutScheduler)
+                        IdleTimeoutInputStream(
+                            InterruptibleInputStream(rawBody),
+                            readTimeoutNanos,
+                            readTimeoutScheduler,
+                        )
                     else -> InterruptibleInputStream(rawBody)
                 }
             val bufferedSource = Io.provider.source(bodyStream)

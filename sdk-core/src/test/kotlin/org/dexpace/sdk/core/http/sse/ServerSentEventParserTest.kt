@@ -294,6 +294,7 @@ class ServerSentEventParserTest {
     fun `a long line's buffer is dropped once the line ends, a short line's kept`() {
         val parser = ServerSentEventParser()
         val field = ServerSentEventParser::class.java.getDeclaredField("lineBuffer").apply { isAccessible = true }
+
         fun feedInTwoChunks(line: String) {
             // Split so the line is buffered rather than decoded in place from one chunk.
             val bytes = line.toByteArray(Charsets.UTF_8)

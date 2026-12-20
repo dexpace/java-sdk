@@ -108,11 +108,6 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         )
 
     /**
-     * `CONNECT` is refused by `execute` on the calling thread and returned as an already-failed
-     * stage by `executeAsync` (TRANSPORT-21, §10.3).
-     */
-
-    /**
      * An interrupt that lands while a body read blocks surfaces as [InterruptedIOException] with
      * the flag set, with and without the idle read timeout. The JDK's stream reports it as a plain
      * `IOException` from JDK 16 on, which `InterruptibleInputStream` maps; JDK 11's swallows it, so
@@ -157,6 +152,11 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             }
         }
     }
+
+    /**
+     * `CONNECT` is refused by `execute` on the calling thread and returned as an already-failed
+     * stage by `executeAsync` (TRANSPORT-21, §10.3).
+     */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
     fun connectRequestRejectedInSyncAndAsyncModes() {

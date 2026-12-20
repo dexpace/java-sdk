@@ -331,7 +331,11 @@ class RetryAfterTest {
         // First parseable header wins
         assertEquals(
             Duration.ofSeconds(4),
-            RetryAfter.parse(headers("Retry-After" to "4", "retry-after-ms" to "9999"), defaultHeaders, FixedClock(now)),
+            RetryAfter.parse(
+                headers("Retry-After" to "4", "retry-after-ms" to "9999"),
+                defaultHeaders,
+                FixedClock(now),
+            ),
         )
         // Malformed earlier header falls through to next header
         assertEquals(
@@ -402,7 +406,7 @@ class RetryAfterTest {
     fun `a clock that throws while dating a Retry-After reads as no hint`() {
         val throwingClock =
             object : Clock {
-                override fun now(): Instant = throw IllegalStateException("clock-now-boom")
+                override fun now(): Instant = error("clock-now-boom")
 
                 override fun monotonic(): Long = 0L
 
@@ -413,7 +417,11 @@ class RetryAfterTest {
         // A later header that needs no clock is still read.
         assertEquals(
             Duration.ofMillis(250),
-            RetryAfter.parse(headers("Retry-After" to "Wed, 21 Oct 2099 07:28:00 GMT", "retry-after-ms" to "250"), Retry.defaultRetryAfterHeaders, throwingClock),
+            RetryAfter.parse(
+                headers("Retry-After" to "Wed, 21 Oct 2099 07:28:00 GMT", "retry-after-ms" to "250"),
+                Retry.defaultRetryAfterHeaders,
+                throwingClock,
+            ),
         )
     }
 }

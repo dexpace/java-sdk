@@ -547,9 +547,13 @@ public abstract class HttpTransportContract {
                         assertInstanceOf(
                             InterruptedIOException::class.java,
                             failure,
-                            "readTimeout=$readTimeout: interrupted body read must throw InterruptedIOException, got $failure",
+                            "readTimeout=$readTimeout: an interrupted body read must throw " +
+                                "InterruptedIOException, got $failure",
                         )
-                        assertTrue(Thread.currentThread().isInterrupted, "readTimeout=$readTimeout: flag must remain set")
+                        assertTrue(
+                            Thread.currentThread().isInterrupted,
+                            "readTimeout=$readTimeout: flag must remain set",
+                        )
                     } finally {
                         Thread.interrupted()
                     }
