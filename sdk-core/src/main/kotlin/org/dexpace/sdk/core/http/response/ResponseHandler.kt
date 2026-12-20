@@ -9,7 +9,6 @@ package org.dexpace.sdk.core.http.response
 
 import org.dexpace.sdk.core.io.Io
 import java.io.IOException
-import java.nio.charset.StandardCharsets
 
 /**
  * Maps a raw [Response] to a typed result of type [T].
@@ -72,13 +71,7 @@ public fun interface ResponseHandler<out T> {
          * @return A stateless [String] handler.
          */
         @JvmStatic
-        public fun string(): ResponseHandler<String> =
-            ResponseHandler { response ->
-                response.use {
-                    val body = it.body ?: return@use ""
-                    body.source().readString(body.mediaType()?.charset ?: StandardCharsets.UTF_8)
-                }
-            }
+        public fun string(): ResponseHandler<String> = ResponseHandler { r -> r.use { it.body?.string() ?: "" } }
 
         /**
          * A handler that fully drains and closes the body, discarding its bytes, and returns

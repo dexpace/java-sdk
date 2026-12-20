@@ -23,15 +23,16 @@ import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.TypeRef
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 private val logger = ClientLogger("org.dexpace.sdk.core.http.response.ResponseExtensions")
 
 /**
- * Maximum bytes buffered from an error body by [throwOnError] and the pipeline's error-mapping
- * recovery so the two share one bound. Bodies exceeding this limit are truncated.
+ * Maximum bytes buffered from an error body by [throwOnError]. Bodies exceeding this limit are
+ * truncated.
  */
-internal const val MAX_BUFFERED_ERROR_BODY_BYTES: Long = 1L * 1024 * 1024
+private const val MAX_BUFFERED_ERROR_BODY_BYTES: Long = 1L * 1024 * 1024
 
 /** Largest byte-array size safely allocatable on the JVM (`Int.MAX_VALUE - 8`). */
 private const val MAX_BUFFER_BYTES: Long = (Int.MAX_VALUE - 8).toLong()
@@ -236,31 +237,27 @@ private class PrefixThenTailSource(
  */
 public fun Response.throwOnError(): Response {
     if (!status.isError) return this
-    throw HttpExceptionFactory.fromResponse(bufferErrorBody(this, MAX_BUFFERED_ERROR_BODY_BYTES))
+    throw HttpExceptionFactory.fromResponse(bufferErrorBody(this))
 }
 
 /**
- * Returns a copy of [response] whose body has been drained (up to [maxBytes]; further bytes are
- * dropped) into memory and made **replayable** — every [ResponseBody.source] call reads the full
- * buffered bytes again — so the body survives the original transport connection being released and
- * can be read more than once (e.g. decode via [HttpException.bodyAs], then log a snapshot). Returns
- * [response] unchanged when it has no body.
+ * Returns a copy of [response] whose body has been drained (up to [MAX_BUFFERED_ERROR_BODY_BYTES];
+ * further bytes are dropped) into memory and made **replayable** — every [ResponseBody.source] call
+ * reads the full buffered bytes again — so the body survives the original transport connection
+ * being released and can be read more than once (e.g. decode via [HttpException.bodyAs], then log a
+ * snapshot). Returns [response] unchanged when it has no body.
  *
  * The in-memory buffer is acquired inside the original body's `use` block, so a failure to resolve
- * an [Io] provider still closes the original body rather than leaking the connection. Shared by
- * [throwOnError] and the pipeline's error-mapping recovery step so the two cannot drift.
+ * an [Io] provider still closes the original body rather than leaking the connection.
  */
-internal fun bufferErrorBody(
-    response: Response,
-    maxBytes: Long,
-): Response {
+private fun bufferErrorBody(response: Response): Response {
     val original = response.body ?: return response
     val mediaType = original.mediaType()
     val bytes =
         original.use { b ->
             val buffer = Io.provider.buffer()
             val src = b.source()
-            var remaining = maxBytes
+            var remaining = MAX_BUFFERED_ERROR_BODY_BYTES
             while (remaining > 0L) {
                 val n = src.read(buffer, remaining)
                 if (n < 0L) break
@@ -311,14 +308,7 @@ public fun <T> HttpException.bodyAs(
 public fun <T> Response.deserialize(
     serde: Serde,
     type: Class<T>,
-): T {
-    val b = body ?: throw SerdeException("Response body is null — cannot deserialize into $type")
-    return try {
-        serde.deserializer.deserialize(b.source().inputStream(), type)
-    } finally {
-        close()
-    }
-}
+): T = decodeAndClose(type) { serde.deserializer.deserialize(it, type) }
 
 /**
  * Decodes the response body as the parametric type captured by [ref] using [serde]'s deserializer,
@@ -337,10 +327,15 @@ public fun <T> Response.deserialize(
 public fun <T> Response.deserialize(
     serde: Serde,
     ref: TypeRef<T>,
+): T = decodeAndClose(ref.type) { serde.deserializer.deserialize(it, ref) }
+
+private inline fun <T> Response.decodeAndClose(
+    target: Any,
+    decode: (InputStream) -> T,
 ): T {
-    val b = body ?: throw SerdeException("Response body is null — cannot deserialize into ${ref.type}")
+    val b = body ?: throw SerdeException("Response body is null — cannot deserialize into $target")
     return try {
-        serde.deserializer.deserialize(b.source().inputStream(), ref)
+        decode(b.source().inputStream())
     } finally {
         close()
     }
