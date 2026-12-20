@@ -7,14 +7,11 @@
 
 package org.dexpace.sdk.transport.jdkhttp
 
-import org.dexpace.sdk.core.client.AsyncHttpClient
 import org.dexpace.sdk.core.client.Call
-import org.dexpace.sdk.core.client.HttpClient
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
@@ -47,8 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
- * `java.net.http.HttpClient` implementation of [HttpTransport] (plus legacy [HttpClient] and
- * [AsyncHttpClient] during the redesign migration).
+ * `java.net.http.HttpClient` implementation of [HttpTransport].
  *
  * Both [execute] and [executeAsync] run over `HttpClient.sendAsync`. On JDK 16 and later,
  * cancelling the call cancels the in-flight `sendAsync` future natively; on JDK 11–15, `sendAsync`
@@ -91,7 +87,7 @@ public class JdkHttpTransport private constructor(
     private val ownedExecutor: ExecutorService?,
     droppedHeaderLogging: DroppedHeaderLogging,
     readTimeoutNanos: Long,
-) : HttpTransport, HttpClient, AsyncHttpClient {
+) : HttpTransport {
     private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport")
     private val requestAdapter: RequestAdapter = RequestAdapter(log, droppedHeaderLogging)
     private val readTimeoutScheduler: ScheduledThreadPoolExecutor? =
@@ -181,54 +177,6 @@ public class JdkHttpTransport private constructor(
      * with a host, and has a port of at most 65535 (SD-29, TRANSPORT-38).
      */
     override fun canSend(url: URL): Boolean = RequestAdapter.canSend(url)
-
-    /**
-     * Legacy [HttpClient] overload accepting per-call [RequestOptions]; kept until S9 retires
-     * `HttpClient`.
-     */
-    @Throws(IOException::class)
-    override fun execute(
-        request: Request,
-        options: RequestOptions,
-    ): Response {
-        TransportFailures.checkBeforeSend(Call.NONE)
-        val jdkRequest = requestAdapter.adapt(request, toJdkRequestTimeout(options.timeout, responseTimeout))
-        val inFlight = client.sendAsync(jdkRequest, HttpResponse.BodyHandlers.ofInputStream())
-        val abortHook = createAbortHook(inFlight)
-        val jdkResponse = awaitInFlight(inFlight, Call.NONE)
-        val adapted = responseAdapter.adapt(request, jdkResponse)
-        return ResponseAssembly.attachAbortHook(adapted, Call.NONE, abortHook)
-    }
-
-    /**
-     * Legacy [AsyncHttpClient] overload; kept until S9 retires `AsyncHttpClient`.
-     */
-    override fun executeAsync(request: Request): CompletableFuture<Response> =
-        executeAsync(request, RequestOptions.EMPTY)
-
-    /**
-     * Legacy [AsyncHttpClient] overload accepting per-call [RequestOptions]; kept until S9 retires
-     * `AsyncHttpClient`.
-     */
-    override fun executeAsync(
-        request: Request,
-        options: RequestOptions,
-    ): CompletableFuture<Response> {
-        var inFlight: CompletableFuture<HttpResponse<InputStream>>? = null
-        return try {
-            val jdkRequest = requestAdapter.adapt(request, toJdkRequestTimeout(options.timeout, responseTimeout))
-            inFlight = client.sendAsync(jdkRequest, HttpResponse.BodyHandlers.ofInputStream())
-            val abortHook = createAbortHook(inFlight)
-            bridgeAsyncResponse(inFlight, Call.NONE, supportsNativeCancel) { jdkResponse ->
-                ResponseAssembly.attachAbortHook(responseAdapter.adapt(request, jdkResponse), Call.NONE, abortHook)
-            }
-        } catch (e: Exception) {
-            if (inFlight != null) {
-                abandonInFlight(inFlight)
-            }
-            CompletableFuture.failedFuture<Response>(e)
-        }
-    }
 
     private fun awaitInFlight(
         inFlight: CompletableFuture<HttpResponse<InputStream>>,

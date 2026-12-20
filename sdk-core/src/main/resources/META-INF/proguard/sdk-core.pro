@@ -26,12 +26,10 @@
 -keep class org.dexpace.sdk.core.io.Io { *; }
 -keep class org.dexpace.sdk.core.io.IoProvider { *; }
 
-# Transport SPIs. Concrete transports (e.g. OkHttpTransport) are reached only through these
-# interfaces, and HttpPipeline.describe() inspects HttpTransport.executeAsync by reflection,
-# so their member names must survive.
+# Transport SPI. Concrete transports (e.g. OkHttpTransport) are reached only through this
+# interface, and HttpPipeline.describe() inspects HttpTransport.executeAsync by reflection,
+# so its member names must survive.
 -keep class org.dexpace.sdk.core.client.HttpTransport { *; }
--keep class org.dexpace.sdk.core.client.HttpClient { *; }
--keep class org.dexpace.sdk.core.client.AsyncHttpClient { *; }
 
 # Serde SPI. JacksonSerde and any other implementation are reached through these interfaces.
 -keep class org.dexpace.sdk.core.serde.Serde { *; }

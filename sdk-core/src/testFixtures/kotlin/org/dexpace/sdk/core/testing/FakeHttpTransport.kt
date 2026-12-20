@@ -24,8 +24,6 @@ import kotlin.concurrent.withLock
 /**
  * Thread-safe test [HttpTransport] backed by a FIFO queue of scripted actions (responses,
  * failures, or custom handlers) with optional non-blocking [executeAsync] support.
- *
- * Lives beside [FakeHttpClient] while the legacy runtime remains in tree.
  */
 class FakeHttpTransport
     @JvmOverloads

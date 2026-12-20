@@ -8,21 +8,16 @@
 package org.dexpace.sdk.transport.okhttp
 
 import okhttp3.Authenticator
-import okhttp3.Callback
 import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okio.AsyncTimeout
-import org.dexpace.sdk.core.client.AsyncHttpClient
 import org.dexpace.sdk.core.client.Call
-import org.dexpace.sdk.core.client.HttpClient
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.internal.ResponseAssembly
@@ -31,20 +26,16 @@ import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
 import org.dexpace.sdk.transport.okhttp.internal.TunnelGatedProxyAuthenticator
 import java.io.IOException
-import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.time.Duration
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Call as OkCall
-import okhttp3.Response as OkResponse
 import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
- * OkHttp 5.x implementation of [HttpTransport] (plus legacy [HttpClient] and [AsyncHttpClient]
- * during the redesign migration).
+ * OkHttp 5.x implementation of [HttpTransport].
  *
  * Implements blocking [execute] only; [HttpTransport.executeAsync] stays `null` because OkHttp's
  * dispatcher imposes a per-host concurrency cap and spins up a second thread per call. For each
@@ -77,7 +68,7 @@ public class OkHttpTransport private constructor(
      */
     private val owned: Boolean,
     droppedHeaderLogging: DroppedHeaderLogging,
-) : HttpTransport, HttpClient, AsyncHttpClient {
+) : HttpTransport {
     private val requestAdapter: RequestAdapter = RequestAdapter(log, droppedHeaderLogging)
     private val responseAdapter: ResponseAdapter = ResponseAdapter(log)
 
@@ -140,29 +131,6 @@ public class OkHttpTransport private constructor(
      */
     override fun canSend(url: URL): Boolean = url.toExternalForm().toHttpUrlOrNull() != null
 
-    /**
-     * Legacy [HttpClient] overload accepting per-call [RequestOptions]; kept until S9 retires
-     * `HttpClient`.
-     */
-    @Throws(IOException::class)
-    override fun execute(
-        request: Request,
-        options: RequestOptions,
-    ): Response {
-        val okRequest = requestAdapter.adapt(request)
-        val okCall = client.newCall(okRequest)
-        applyCallTimeout(okCall, options)
-        val okResponse =
-            try {
-                okCall.execute()
-            } catch (e: IOException) {
-                throw TransportFailures.classify(e, Call.NONE)
-            } catch (e: InterruptedException) {
-                throw TransportFailures.interrupted(e, Call.NONE)
-            }
-        return responseAdapter.adapt(request, okResponse)
-    }
-
     private fun armHeaderWatchdog(
         okCall: OkCall,
         call: Call,
@@ -207,115 +175,6 @@ public class OkHttpTransport private constructor(
         override fun timedOut() {
             fired = true
             okCall.cancel()
-        }
-    }
-
-    /**
-     * Asynchronously executes [request]. Returns a [CompletableFuture] that completes with
-     * the [Response] on success or completes exceptionally with the transport failure on
-     * error — including a request-adaptation failure, which runs on the calling thread but is
-     * delivered through the future rather than thrown synchronously. Cancelling the future
-     * cancels the underlying OkHttp [Call]. Delegates to the per-call overload with
-     * [RequestOptions.EMPTY], so the configured client timeouts apply unchanged.
-     */
-    override fun executeAsync(request: Request): CompletableFuture<Response> =
-        executeAsync(request, RequestOptions.EMPTY)
-
-    /**
-     * Asynchronously executes [request] with per-call [options]. When [RequestOptions.timeout] is
-     * non-null it is applied as OkHttp's per-call timeout for this call only, overriding the
-     * client's configured `callTimeout`; a null timeout leaves the client default in force.
-     * Otherwise identical to [executeAsync]: the returned [CompletableFuture] completes with the
-     * [Response] on success or exceptionally with the transport failure, and cancelling it cancels
-     * the underlying OkHttp [Call].
-     */
-    override fun executeAsync(
-        request: Request,
-        options: RequestOptions,
-    ): CompletableFuture<Response> {
-        val okRequest =
-            try {
-                requestAdapter.adapt(request)
-            } catch (e: Exception) {
-                // The async contract is that errors arrive through the returned future. Request
-                // adaptation runs on the caller's thread and can throw (e.g. a method/body
-                // mismatch OkHttp rejects), so route the failure into a completed-exceptionally
-                // future instead of throwing synchronously where a future-composing caller's
-                // .exceptionally/.handle would never observe it. The breadth is intentional:
-                // catching `Exception` (not `RuntimeException`) also funnels an unexpected adapter
-                // bug such as an NPE through the future so the caller can observe it. Only `Error`
-                // (OOM and other JVM-fatal conditions) is left to propagate up the caller's stack
-                // rather than be packaged into a future that may never be awaited.
-                return failedFuture(e)
-            }
-        // The post-adaptation dispatch needs no guard: `newCall(...)` does no throwing work, and a
-        // dispatch failure (including a `RejectedExecutionException` from a shut-down dispatcher)
-        // is delivered through `Callback.onFailure` below, so it already reaches the future.
-        val call = client.newCall(okRequest)
-        applyCallTimeout(call, options)
-        val future = CompletableFuture<Response>()
-        call.enqueue(
-            object : Callback {
-                override fun onResponse(
-                    call: OkCall,
-                    response: OkResponse,
-                ) {
-                    val adapted =
-                        try {
-                            responseAdapter.adapt(request, response)
-                        } catch (t: Throwable) {
-                            // ResponseAdapter.adapt already closed the response on failure; we only
-                            // need to surface the error to the future.
-                            future.completeExceptionally(t)
-                            return
-                        }
-                    // The consumer may have cancelled `future` while the exchange was being
-                    // adapted. In that race complete() returns false and nothing else will ever
-                    // close `adapted` — a live connection — so close it here to release it.
-                    if (!future.complete(adapted)) {
-                        closeQuietly(adapted)
-                    }
-                }
-
-                override fun onFailure(
-                    call: OkCall,
-                    e: IOException,
-                ) {
-                    if (call.isCanceled() && e !is InterruptedIOException) {
-                        val cancelled = InterruptedIOException(e.message ?: "Canceled")
-                        cancelled.initCause(e)
-                        future.completeExceptionally(cancelled)
-                    } else {
-                        future.completeExceptionally(asNetworkException(e))
-                    }
-                }
-            },
-        )
-        future.whenComplete { _, _ ->
-            if (future.isCancelled) {
-                call.cancel()
-            }
-        }
-        return future
-    }
-
-    /**
-     * A future already completed exceptionally with [t]. Routes a synchronous request-adaptation
-     * failure through the async contract's single error channel rather than throwing on the
-     * caller's thread. ([CompletableFuture.failedFuture] is JDK 9+; this module targets Java 8.)
-     */
-    private fun failedFuture(t: Throwable): CompletableFuture<Response> =
-        CompletableFuture<Response>().apply { completeExceptionally(t) }
-
-    /**
-     * Applies [RequestOptions.timeout], when present, as the per-[call] timeout for this exchange.
-     */
-    private fun applyCallTimeout(
-        call: OkCall,
-        options: RequestOptions,
-    ) {
-        options.timeout?.let {
-            call.timeout().timeout(maxOf(1L, it.toMillis()), TimeUnit.MILLISECONDS)
         }
     }
 
@@ -665,23 +524,3 @@ public class OkHttpTransport private constructor(
         }
     }
 }
-
-/**
- * Maps an OkHttp transport-level [IOException] onto the SDK's [NetworkException] contract for the
- * async path. The failure arrives on OkHttp's dispatcher thread rather than the caller's, and every
- * failure OkHttp reports through `Callback.onFailure` — a connection/DNS/TLS error, a
- * [SocketTimeoutException] read/connect deadline, or the call-timeout watchdog's bare
- * `InterruptedIOException("timeout")` — is a transport failure that produced no response. All are
- * wrapped as a retryable [NetworkException] (itself an [IOException], so `catch (IOException)` sites
- * keep matching), so async timeouts retry exactly like the sync path and the JDK transport.
- *
- * There is no genuine-interrupt case to preserve here as there is on the sync path: the SDK never
- * interrupts OkHttp's dispatcher threads (`close()` uses `shutdown`, not `shutdownNow`). Two
- * cancellation shapes are handled by the `onFailure` caller before this function is reached:
- * consumer-driven future cancellation is delivered via `call.cancel()` — surfacing as a plain
- * `IOException("Canceled")` after the future is already cancelled, so the exception is discarded in
- * that race rather than observed by a caller — and an OkHttp-internal cancellation (`cancelAll()` or
- * an interceptor's `call.cancel()`, where the future is still live) is completed as a non-retryable
- * `InterruptedIOException` in `onFailure`. Only a genuine no-response failure reaches this function.
- */
-private fun asNetworkException(e: IOException): IOException = NetworkException(e.message, e)

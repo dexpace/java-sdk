@@ -13,7 +13,9 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import mockwebserver3.junit5.StartStop
 import okio.Buffer
+import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.ProxyOptions
+import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.MediaType
@@ -54,6 +56,7 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.Flow
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -73,8 +76,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * MockWebServer-driven matrix exercising [JdkHttpTransport] over the sync [HttpClient] and
- * async [org.dexpace.sdk.core.client.AsyncHttpClient] paths.
+ * MockWebServer-driven matrix exercising [JdkHttpTransport] over [org.dexpace.sdk.core.client.HttpTransport].
  *
  * `Io.installProvider(OkioIoProvider)` is invoked once in `@BeforeTest` — install is
  * idempotent for the same provider so repeated invocations across tests are a no-op.
@@ -181,7 +183,7 @@ class JdkHttpTransportTest {
     fun `executeAsyncReturnsBody`() {
         server.enqueue(MockResponse.Builder().code(200).body("async-hello").build())
         val request = simpleGet("/async-get")
-        val future = transport.executeAsync(request)
+        val future = transport.executeAsync(request, Call.NONE).toCompletableFuture()
         val response = future.get(5, TimeUnit.SECONDS)
         response.use {
             assertEquals(200, it.status.code)
@@ -199,7 +201,7 @@ class JdkHttpTransportTest {
                 .url(server.url("/async-echo").toUrl())
                 .body(RequestBody.create(payload, CommonMediaTypes.TEXT_PLAIN))
                 .build()
-        val response = transport.executeAsync(request).get(5, TimeUnit.SECONDS)
+        val response = transport.executeAsync(request, Call.NONE).toCompletableFuture().get(5, TimeUnit.SECONDS)
         response.use {
             assertEquals(202, it.status.code)
         }
@@ -211,9 +213,9 @@ class JdkHttpTransportTest {
 
     @Test
     fun `perCallTimeoutFiresOnSlowResponse`() {
-        // A short per-call timeout replaces the transport's 30s default response timeout for this
+        // A short per-attempt timeout replaces the transport's 30s default response timeout for this
         // request only. The headers delay comfortably exceeds the 200ms budget, so the JDK's
-        // per-request timeout fires and surfaces as an IOException (HttpTimeoutException).
+        // per-request timeout fires and surfaces as an IOException (NetworkException).
         server.enqueue(
             MockResponse.Builder()
                 .code(200)
@@ -221,10 +223,10 @@ class JdkHttpTransportTest {
                 .headersDelay(800, TimeUnit.MILLISECONDS)
                 .build(),
         )
-        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
+        val options = RequestOptions.builder().attemptTimeout(Duration.ofMillis(200)).build()
         val ex =
             assertFails {
-                transport.execute(simpleGet("/slow-percall"), options).close()
+                Sender.of(transport).send(simpleGet("/slow-percall"), options).close()
             }
         assertTrue(ex is IOException, "expected IOException, got ${ex::class}")
     }
@@ -242,14 +244,14 @@ class JdkHttpTransportTest {
                 .headersDelay(150, TimeUnit.MILLISECONDS)
                 .build(),
         )
-        val generous = RequestOptions.builder().timeout(Duration.ofSeconds(10)).build()
-        transport.execute(simpleGet("/generous-percall"), generous).use { response ->
+        val generous = RequestOptions.builder().attemptTimeout(Duration.ofSeconds(10)).build()
+        Sender.of(transport).send(simpleGet("/generous-percall"), generous).use { response ->
             assertEquals(200, response.status.code)
             assertEquals("on-time", response.body?.source()?.readUtf8())
         }
 
         server.enqueue(MockResponse.Builder().code(200).body("empty-opts").build())
-        transport.execute(simpleGet("/empty-opts"), RequestOptions.EMPTY).use { response ->
+        Sender.of(transport).send(simpleGet("/empty-opts"), RequestOptions.EMPTY).use { response ->
             assertEquals(200, response.status.code)
             assertEquals("empty-opts", response.body?.source()?.readUtf8())
         }
@@ -266,11 +268,16 @@ class JdkHttpTransportTest {
                 .headersDelay(800, TimeUnit.MILLISECONDS)
                 .build(),
         )
-        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
-        val future = transport.executeAsync(simpleGet("/slow-percall-async"), options)
-        val ex = assertFails { future.get(5, TimeUnit.SECONDS) }
-        assertTrue(ex is ExecutionException, "expected ExecutionException, got ${ex::class}")
-        assertTrue(ex.cause is IOException, "expected IOException cause, got ${ex.cause?.let { it::class }}")
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val options = RequestOptions.builder().attemptTimeout(Duration.ofMillis(200)).build()
+            val future = Sender.of(transport).sendAsync(simpleGet("/slow-percall-async"), options, executor)
+            val ex = assertFails { future.get(5, TimeUnit.SECONDS) }
+            assertTrue(ex is ExecutionException, "expected ExecutionException, got ${ex::class}")
+            assertTrue(ex.cause is IOException, "expected IOException cause, got ${ex.cause?.let { it::class }}")
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     // -------- async adaptation failures --------
@@ -288,7 +295,7 @@ class JdkHttpTransportTest {
                 .url(server.url("/async-adapt-fail").toUrl())
                 .build()
         // Must return a future rather than throwing on the caller's thread.
-        val future = transport.executeAsync(request)
+        val future = transport.executeAsync(request, Call.NONE).toCompletableFuture()
         // Completion is synchronous, not merely eventual: the future is already completed
         // exceptionally on return, before anything is awaited.
         assertTrue(
@@ -323,7 +330,7 @@ class JdkHttpTransportTest {
         val throwingTransport = JdkHttpTransport.create(SyncThrowingDispatchClient(boom))
 
         // Must return a future rather than throwing on the caller's thread.
-        val future = throwingTransport.executeAsync(simpleGet("/async-dispatch-throw"))
+        val future = throwingTransport.executeAsync(simpleGet("/async-dispatch-throw"), Call.NONE).toCompletableFuture()
         // Completion is synchronous, not merely eventual: the future is already completed
         // exceptionally on return, before anything is awaited.
         assertTrue(
@@ -501,7 +508,7 @@ class JdkHttpTransportTest {
                 .addHeader("X-Uni" + space + "code", "plain")
                 .addHeader("X-Pass-Through", "kept")
                 .build()
-        val response = transport.executeAsync(request).get(5, TimeUnit.SECONDS)
+        val response = transport.executeAsync(request, Call.NONE).toCompletableFuture().get(5, TimeUnit.SECONDS)
         response.use {
             assertEquals(200, it.status.code)
         }
@@ -978,7 +985,7 @@ class JdkHttpTransportTest {
                 Thread.currentThread().interrupt()
                 val future =
                     try {
-                        transport.executeAsync(request)
+                        transport.executeAsync(request, Call.NONE).toCompletableFuture()
                     } finally {
                         // Reads and clears the flag, so the wait below and later tests run uninterrupted.
                         interruptedAfterDispatch = Thread.interrupted()
@@ -1964,7 +1971,7 @@ class JdkHttpTransportTest {
                 .method(Method.GET)
                 .url(URL("http://127.0.0.1:$deadPort/"))
                 .build()
-        val future = transport.executeAsync(request)
+        val future = transport.executeAsync(request, Call.NONE).toCompletableFuture()
         val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
         val cause = ex.cause
         assertTrue(cause is NetworkException, "expected NetworkException, got ${cause?.let { it::class }}")
@@ -2014,7 +2021,7 @@ class JdkHttpTransportTest {
                 .headersDelay(800, TimeUnit.MILLISECONDS)
                 .build(),
         )
-        val future = transport.executeAsync(simpleGet("/cancel-me"))
+        val future = transport.executeAsync(simpleGet("/cancel-me"), Call.NONE).toCompletableFuture()
         // give the JDK a moment to schedule the call onto its dispatcher
         Thread.sleep(100)
         val cancelled = future.cancel(true)
@@ -2117,7 +2124,7 @@ class JdkHttpTransportTest {
                     .executor(customExecutor)
                     .build()
             val byoTransport = JdkHttpTransport.create(customClient)
-            val future = byoTransport.executeAsync(simpleGet("/byo-redirect"))
+            val future = byoTransport.executeAsync(simpleGet("/byo-redirect"), Call.NONE).toCompletableFuture()
             // Chain via thenApplyAsync with the SAME executor to confirm the BYO executor is
             // hot-driving completion stages (rather than the JDK's default common pool).
             val response =
@@ -2197,7 +2204,7 @@ class JdkHttpTransportTest {
     ) {
         if (async) {
             try {
-                client.executeAsync(request).get(20, TimeUnit.SECONDS).close()
+                client.executeAsync(request, Call.NONE).toCompletableFuture().get(20, TimeUnit.SECONDS).close()
             } catch (e: ExecutionException) {
                 throw e.cause ?: e
             }

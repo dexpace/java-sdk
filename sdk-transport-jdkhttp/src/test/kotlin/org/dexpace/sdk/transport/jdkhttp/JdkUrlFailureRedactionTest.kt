@@ -92,7 +92,7 @@ class JdkUrlFailureRedactionTest {
             val sync = assertFailsWith<IllegalArgumentException>("execute($url)") { transport.execute(request) }
             assertRedacted(sync, expectedMessage, secrets, "execute($url)")
 
-            val future = transport.executeAsync(request)
+            val future = transport.executeAsync(request, org.dexpace.sdk.core.client.Call.NONE).toCompletableFuture()
             assertTrue(future.isCompletedExceptionally, "executeAsync($url) must return an already-failed future")
             val failure = assertFailsWith<ExecutionException>("executeAsync($url)") { future.get(5, TimeUnit.SECONDS) }
             val async = assertIs<IllegalArgumentException>(failure.cause, "executeAsync($url) cause")

@@ -324,17 +324,6 @@ public final class org/dexpace/sdk/core/auth/TokenRequest$Companion {
 	public final fun of (Ljava/util/List;)Lorg/dexpace/sdk/core/auth/TokenRequest;
 }
 
-public abstract interface class org/dexpace/sdk/core/client/AsyncHttpClient : java/lang/AutoCloseable {
-	public fun close ()V
-	public abstract fun executeAsync (Lorg/dexpace/sdk/core/http/request/Request;)Ljava/util/concurrent/CompletableFuture;
-	public fun executeAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Ljava/util/concurrent/CompletableFuture;
-}
-
-public final class org/dexpace/sdk/core/client/AsyncHttpClients {
-	public static final fun asAsync (Lorg/dexpace/sdk/core/client/HttpClient;Ljava/util/concurrent/Executor;)Lorg/dexpace/sdk/core/client/AsyncHttpClient;
-	public static final fun asBlocking (Lorg/dexpace/sdk/core/client/AsyncHttpClient;)Lorg/dexpace/sdk/core/client/HttpClient;
-}
-
 public final class org/dexpace/sdk/core/client/Call {
 	public static final field Companion Lorg/dexpace/sdk/core/client/Call$Companion;
 	public static final field NONE Lorg/dexpace/sdk/core/client/Call;
@@ -358,12 +347,6 @@ public final class org/dexpace/sdk/core/client/Call {
 }
 
 public final class org/dexpace/sdk/core/client/Call$Companion {
-}
-
-public abstract interface class org/dexpace/sdk/core/client/HttpClient : java/lang/AutoCloseable {
-	public fun close ()V
-	public abstract fun execute (Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/http/response/Response;
-	public fun execute (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lorg/dexpace/sdk/core/http/response/Response;
 }
 
 public abstract interface class org/dexpace/sdk/core/client/HttpTransport : java/lang/AutoCloseable {

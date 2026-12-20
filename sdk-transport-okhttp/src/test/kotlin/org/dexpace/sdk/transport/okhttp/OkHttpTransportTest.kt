@@ -15,6 +15,7 @@ import okhttp3.OkHttpClient
 import okio.Buffer
 import org.dexpace.sdk.core.auth.BasicChallengeHandler
 import org.dexpace.sdk.core.client.ProxyOptions
+import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.Protocol
@@ -23,8 +24,6 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
-import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.io.Io
@@ -38,10 +37,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
-import java.util.concurrent.CancellationException
-import java.util.concurrent.CompletionException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -58,8 +53,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * MockWebServer-driven matrix exercising [OkHttpTransport] over the sync [HttpClient] and
- * async [org.dexpace.sdk.core.client.AsyncHttpClient] paths.
+ * MockWebServer-driven matrix exercising [OkHttpTransport] over [org.dexpace.sdk.core.client.HttpTransport].
  *
  * `Io.installProvider(OkioIoProvider)` is invoked once in `@BeforeTest` — install is
  * idempotent for the same provider so repeated invocations across tests are a no-op.
@@ -201,75 +195,6 @@ class OkHttpTransportTest {
         assertEquals("/bodyless-get", recorded.url.encodedPath)
     }
 
-    // -------- async golden paths --------
-
-    @Test
-    fun executeAsyncReturnsBody() {
-        server.enqueue(MockResponse.Builder().code(200).body("async-hello").build())
-        val request = simpleGet("/async-get")
-        val future = transport.executeAsync(request)
-        val response = future.get(5, TimeUnit.SECONDS)
-        response.use {
-            assertEquals(200, it.status.code)
-            assertEquals("async-hello", it.body?.source()?.readUtf8())
-        }
-    }
-
-    @Test
-    fun executeAsyncPostSendsBody() {
-        server.enqueue(MockResponse.Builder().code(202).build())
-        val payload = "async-request-bytes"
-        val request =
-            Request.builder()
-                .method(Method.POST)
-                .url(server.url("/async-echo").toUrl())
-                .body(RequestBody.create(payload, CommonMediaTypes.TEXT_PLAIN))
-                .build()
-        val response = transport.executeAsync(request).get(5, TimeUnit.SECONDS)
-        response.use {
-            assertEquals(202, it.status.code)
-        }
-        val recorded = server.takeRequest()
-        assertEquals(payload, recorded.body?.utf8())
-    }
-
-    // -------- async adaptation failures --------
-
-    @Test
-    fun executeAsyncDeliversAdaptationFailureThroughFuture() {
-        // A non-http(s) URL scheme makes request adaptation throw synchronously inside
-        // executeAsync: java.net.URL accepts an ftp:// URL, but OkHttp's Request.Builder.url
-        // rejects any scheme other than http/https with IllegalArgumentException. The contract is
-        // that executeAsync completes exceptionally on error, so the failure must arrive through
-        // the returned future — a future-composing caller's .exceptionally/.handle would never
-        // observe a synchronous throw.
-        val request =
-            Request.builder()
-                .method(Method.GET)
-                .url(URL("ftp://example.test/async-adapt-fail"))
-                .build()
-        // Must return a future rather than throwing on the caller's thread.
-        val future = transport.executeAsync(request)
-        // Completion is synchronous, not merely eventual: the future is already completed
-        // exceptionally on return, before anything is awaited.
-        assertTrue(
-            future.isCompletedExceptionally,
-            "adaptation failure must complete the future exceptionally synchronously on return",
-        )
-        val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
-        assertTrue(
-            ex.cause is IllegalArgumentException,
-            "adaptation failure must surface as the future's cause, was: ${ex.cause?.let { it::class }}",
-        )
-        // Assert the message so an unrelated IllegalArgumentException cannot satisfy the test.
-        // OkHttp's Request.Builder.url rejects a non-http(s) scheme with "Expected URL scheme
-        // 'http' or 'https' but was '<scheme>'".
-        assertTrue(
-            ex.cause?.message?.contains("scheme") == true,
-            "expected OkHttp's URL-scheme rejection message, was: ${ex.cause?.message}",
-        )
-    }
-
     // -------- headers round-trip --------
 
     @Test
@@ -409,29 +334,6 @@ class OkHttpTransportTest {
         assertEquals("kept", recorded.headers["X-Pass-Through"])
     }
 
-    @Test
-    fun headerRejectedByOkHttpStricterRuleIsDroppedNotThrownAsync() {
-        // The adapter runs on the async path too. A header OkHttp rejects (here a non-token name
-        // carrying an interior space) must be dropped so the future completes normally (not
-        // exceptionally) and the request still dispatches.
-        val space = 32.toChar() // 0x20: model-valid printable ASCII, not an RFC 7230 token char
-        server.enqueue(MockResponse.Builder().code(200).body("ok").build())
-        val request =
-            Request.builder()
-                .method(Method.GET)
-                .url(server.url("/non-token-name-async").toUrl())
-                .addHeader("X-Uni" + space + "code", "plain")
-                .addHeader("X-Pass-Through", "kept")
-                .build()
-        val response = transport.executeAsync(request).get(5, TimeUnit.SECONDS)
-        response.use {
-            assertEquals(200, it.status.code)
-        }
-        val recorded = server.takeRequest()
-        assertNull(recorded.headers["X-Uni" + space + "code"], "non-token name must be dropped")
-        assertEquals("kept", recorded.headers["X-Pass-Through"])
-    }
-
     // -------- request body streaming --------
 
     @Test
@@ -529,9 +431,9 @@ class OkHttpTransportTest {
 
     @Test
     fun perCallTimeoutFiresOnSlowResponse() {
-        // A short per-call timeout must bound a slow exchange even though the default-built
+        // A short per-attempt timeout must bound a slow exchange even though the default-built
         // transport imposes no callTimeout of its own. The headers delay comfortably exceeds the
-        // 200ms per-call budget so the timeout fires.
+        // 200ms per-attempt budget so the timeout fires.
         server.enqueue(
             MockResponse.Builder()
                 .code(200)
@@ -539,12 +441,12 @@ class OkHttpTransportTest {
                 .headersDelay(800, TimeUnit.MILLISECONDS)
                 .build(),
         )
-        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
+        val options = RequestOptions.builder().attemptTimeout(Duration.ofMillis(200)).build()
         // A timeout is a retryable transport failure, not a cancellation: it surfaces as a
         // NetworkException (an IOException subtype) so Retry re-attempts it.
         val ex =
             assertFailsWith<NetworkException> {
-                transport.execute(simpleGet("/slow-percall"), options).close()
+                Sender.of(transport).send(simpleGet("/slow-percall"), options).close()
             }
         assertTrue(ex.isRetryable, "a timeout must be retryable")
         // The timeout must NOT set the caller thread's interrupt flag; only a genuine interrupt
@@ -559,9 +461,9 @@ class OkHttpTransportTest {
 
     @Test
     fun subMillisPerCallTimeoutIsClampedNotDisabled() {
-        // A positive sub-millisecond per-call timeout truncates to 0ms via Duration.toMillis(), and
-        // okio's Timeout treats 0 as "no timeout". Without clamping this would silently DISABLE the
-        // per-call timeout and let the slow exchange run to completion. The transport clamps the
+        // A positive sub-millisecond per-attempt timeout truncates to 0ms via Duration.toMillis(),
+        // and okio's Timeout treats 0 as "no timeout". Without clamping this would silently DISABLE
+        // the per-call timeout and let the slow exchange run to completion. The transport clamps the
         // applied deadline to at least 1ms, so the timeout stays finite and fires on the slow
         // response rather than being disabled.
         server.enqueue(
@@ -572,11 +474,11 @@ class OkHttpTransportTest {
                 .build(),
         )
         // 500_000 ns = 0.5 ms → toMillis() == 0, the truncation the clamp exists to defend against.
-        val subMillis = RequestOptions.builder().timeout(Duration.ofNanos(500_000)).build()
+        val subMillis = RequestOptions.builder().attemptTimeout(Duration.ofNanos(500_000)).build()
         // The clamped-but-finite timeout must still fire, surfacing as a retryable NetworkException.
         val ex =
             assertFailsWith<NetworkException> {
-                transport.execute(simpleGet("/sub-ms-timeout"), subMillis).close()
+                Sender.of(transport).send(simpleGet("/sub-ms-timeout"), subMillis).close()
             }
         assertTrue(ex.isRetryable, "a timeout must be retryable")
         assertFalse(
@@ -600,40 +502,17 @@ class OkHttpTransportTest {
                 .headersDelay(150, TimeUnit.MILLISECONDS)
                 .build(),
         )
-        val generous = RequestOptions.builder().timeout(Duration.ofSeconds(10)).build()
-        transport.execute(simpleGet("/generous-percall"), generous).use { response ->
+        val generous = RequestOptions.builder().attemptTimeout(Duration.ofSeconds(10)).build()
+        Sender.of(transport).send(simpleGet("/generous-percall"), generous).use { response ->
             assertEquals(200, response.status.code)
             assertEquals("on-time", response.body?.source()?.readUtf8())
         }
 
         server.enqueue(MockResponse.Builder().code(200).body("empty-opts").build())
-        transport.execute(simpleGet("/empty-opts"), RequestOptions.EMPTY).use { response ->
+        Sender.of(transport).send(simpleGet("/empty-opts"), RequestOptions.EMPTY).use { response ->
             assertEquals(200, response.status.code)
             assertEquals("empty-opts", response.body?.source()?.readUtf8())
         }
-    }
-
-    @Test
-    fun perCallTimeoutFiresOnSlowResponseAsync() {
-        // Async mirror of perCallTimeoutFiresOnSlowResponse: the per-call timeout is applied to the
-        // enqueued OkHttp call, so the returned future completes exceptionally.
-        server.enqueue(
-            MockResponse.Builder()
-                .code(200)
-                .body("late")
-                .headersDelay(800, TimeUnit.MILLISECONDS)
-                .build(),
-        )
-        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
-        val future = transport.executeAsync(simpleGet("/slow-percall-async"), options)
-        val ex = assertFails { future.join() }
-        // join() wraps the failure in CompletionException. The async path must surface an OkHttp
-        // call-timeout as a retryable NetworkException, mirroring the sync path and the JDK transport.
-        assertTrue(ex is CompletionException, "expected CompletionException, got ${ex::class}")
-        val cause = ex.cause
-        assertTrue(cause is NetworkException, "expected NetworkException cause, got ${cause?.let { it::class }}")
-        assertTrue(cause.isRetryable, "an async timeout must be retryable")
-        Thread.sleep(900)
     }
 
     // -------- transport error contract: NetworkException --------
@@ -655,21 +534,6 @@ class OkHttpTransportTest {
                 transport.execute(request).close()
             }
         assertTrue(ex.isRetryable, "a transport-level failure must be retryable")
-    }
-
-    @Test
-    fun connectionFailureSurfacesAsNetworkExceptionAsync() {
-        val deadPort = freePort()
-        val request =
-            Request.builder()
-                .method(Method.GET)
-                .url(URL("http://127.0.0.1:$deadPort/"))
-                .build()
-        val future = transport.executeAsync(request)
-        val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
-        val cause = ex.cause
-        assertTrue(cause is NetworkException, "expected NetworkException, got ${cause?.let { it::class }}")
-        assertTrue(cause.isRetryable, "a transport-level failure must be retryable")
     }
 
     @Test
@@ -749,115 +613,6 @@ class OkHttpTransportTest {
             "expected InterruptedIOException, got ${captured::class}",
         )
         assertTrue(interruptedAfter.get(), "Thread.currentThread().interrupt() should have been re-asserted")
-    }
-
-    @Test
-    fun asyncCancellationPropagates() {
-        // Headers delay is bounded so MockWebServer's shutdown doesn't observe a still-
-        // pending response after the test. The test only needs the call to be in-flight
-        // long enough for future.cancel() to propagate to Call.cancel().
-        server.enqueue(
-            MockResponse.Builder()
-                .code(200)
-                .body("eventual")
-                .headersDelay(800, TimeUnit.MILLISECONDS)
-                .build(),
-        )
-        val future = transport.executeAsync(simpleGet("/cancel-me"))
-        // give OkHttp a moment to schedule the call onto its dispatcher
-        Thread.sleep(100)
-        val cancelled = future.cancel(true)
-        assertTrue(cancelled, "future.cancel should report success")
-        val ex =
-            assertFails {
-                future.get(2, TimeUnit.SECONDS)
-            }
-        // CompletableFuture.get on a cancelled future throws CancellationException.
-        assertTrue(
-            ex is CancellationException || ex is CompletionException,
-            "expected cancellation surface, got ${ex::class}",
-        )
-        // Drain MockWebServer's pending dispatch so shutdown doesn't observe a stale task.
-        // Clear the interrupt flag (CancellationException paths may leave it set on JDK 25).
-        Thread.interrupted()
-        Thread.sleep(900)
-    }
-
-    @Test
-    fun asyncResponseThatLosesTheRaceIsClosed() {
-        // The consumer can complete/cancel the returned future in the window *between* OkHttp
-        // finishing the exchange and Callback.onResponse adapting it. In that race
-        // `future.complete(adapted)` returns false and nothing else will ever close `adapted` — a
-        // live connection — so the transport must close it. We reproduce the race deterministically
-        // without tripping OkHttp's own cancel handling (which, once the call is canceled, routes a
-        // completed exchange to onFailure rather than onResponse): a BYO interceptor parks the
-        // already-received response on the dispatcher thread while the test completes the future
-        // with a decoy value. When the interceptor is released, onResponse runs, observes a
-        // future it cannot complete, and must close the adapted response.
-        val responseReady = CountDownLatch(1)
-        val releaseInterceptor = CountDownLatch(1)
-        val racingClient =
-            OkHttpClient.Builder()
-                .followRedirects(false)
-                .retryOnConnectionFailure(false)
-                .addInterceptor(
-                    Interceptor { chain ->
-                        val response = chain.proceed(chain.request())
-                        // The exchange is complete; signal the test, then block on the dispatcher
-                        // thread so the future is already settled by the time onResponse adapts.
-                        responseReady.countDown()
-                        releaseInterceptor.await(2, TimeUnit.SECONDS)
-                        response
-                    },
-                )
-                .build()
-        val racingTransport = OkHttpTransport.create(racingClient)
-
-        server.enqueue(MockResponse.Builder().code(200).body("dropped").build())
-        val future = racingTransport.executeAsync(simpleGet("/race"))
-
-        assertTrue(responseReady.await(2, TimeUnit.SECONDS), "interceptor should have received the response")
-        // Settle the future from the test thread so the in-flight onResponse will lose the
-        // `future.complete(adapted)` race. Completing (rather than cancelling) avoids triggering
-        // `call.cancel()`, which would otherwise re-route the completed exchange to onFailure.
-        val decoy =
-            Request.builder()
-                .method(Method.GET)
-                .url(server.url("/decoy").toUrl())
-                .build()
-                .let { req ->
-                    Response.builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .status(Status.OK)
-                        .build()
-                }
-        assertTrue(future.complete(decoy), "test must win the race so onResponse is the loser")
-        // Release the parked interceptor; onResponse now adapts and must close the response it
-        // cannot publish. get() returns the decoy immediately and does not wait for onResponse.
-        releaseInterceptor.countDown()
-        future.get(2, TimeUnit.SECONDS).close()
-
-        // onResponse runs on the dispatcher thread; wait until its closeQuietly has returned the
-        // connection to the pool (it becomes idle) before issuing the follow-up. A leaked response
-        // would never produce an idle connection here.
-        assertTrue(
-            awaitCondition { racingClient.connectionPool.idleConnectionCount() >= 1 },
-            "the dropped response's connection must be released back to the pool",
-        )
-
-        // Proof the connection was released cleanly: the follow-up reuses the same physical
-        // connection rather than opening a fresh one.
-        server.enqueue(MockResponse.Builder().code(200).body("reused").build())
-        val firstIndex = server.takeRequest().connectionIndex
-        val followUp = racingTransport.executeAsync(simpleGet("/after-race")).get(5, TimeUnit.SECONDS)
-        followUp.use { assertEquals(200, it.status.code) }
-        val secondIndex = server.takeRequest().connectionIndex
-        assertEquals(
-            firstIndex,
-            secondIndex,
-            "the dropped response's connection must be released so the follow-up reuses it",
-        )
     }
 
     // -------- proxy: unsupported challenge handler --------
@@ -1207,24 +962,5 @@ class OkHttpTransportTest {
 
     private fun freePort(): Int {
         ServerSocket(0).use { socket -> return socket.localPort }
-    }
-
-    /**
-     * Polls [condition] until it is `true` or [timeoutMillis] elapses. Returns whether the
-     * condition was met. Used to wait deterministically for asynchronous dispatcher-thread work
-     * (e.g. a connection being returned to the pool) without a fixed sleep.
-     */
-    private fun awaitCondition(
-        timeoutMillis: Long = 2_000,
-        condition: () -> Boolean,
-    ): Boolean {
-        val deadline = System.nanoTime() + timeoutMillis * 1_000_000
-        while (System.nanoTime() < deadline) {
-            if (condition()) {
-                return true
-            }
-            Thread.sleep(10)
-        }
-        return condition()
     }
 }
