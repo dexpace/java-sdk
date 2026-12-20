@@ -11,8 +11,6 @@ import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.instrumentation.NoopTracer
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
-import org.dexpace.sdk.core.instrumentation.metrics.Meter
-import org.dexpace.sdk.core.instrumentation.metrics.NoopMeter
 
 /**
  * Configuration for [InstrumentationStep].
@@ -68,7 +66,6 @@ public class HttpInstrumentationOptions
         public val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
         public val isRedactedHeaderNamesLoggingEnabled: Boolean = true,
         public val tracer: Tracer = NoopTracer,
-        public val meter: Meter = NoopMeter,
         public val bodyPreviewMaxBytes: Int = DEFAULT_BODY_PREVIEW_MAX_BYTES,
     ) {
         /**
@@ -82,7 +79,6 @@ public class HttpInstrumentationOptions
                 allowedQueryParamNames(this@HttpInstrumentationOptions.allowedQueryParamNames)
                 isRedactedHeaderNamesLoggingEnabled(this@HttpInstrumentationOptions.isRedactedHeaderNamesLoggingEnabled)
                 tracer(this@HttpInstrumentationOptions.tracer)
-                meter(this@HttpInstrumentationOptions.meter)
                 bodyPreviewMaxBytes(this@HttpInstrumentationOptions.bodyPreviewMaxBytes)
             }
 
@@ -96,7 +92,6 @@ public class HttpInstrumentationOptions
             private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
             private var isRedactedHeaderNamesLoggingEnabled: Boolean = true
             private var tracer: Tracer = NoopTracer
-            private var meter: Meter = NoopMeter
             private var bodyPreviewMaxBytes: Int = DEFAULT_BODY_PREVIEW_MAX_BYTES
 
             /** Sets the log level applied to every request/response pair. */
@@ -115,9 +110,6 @@ public class HttpInstrumentationOptions
             /** Sets the tracer used for span creation. */
             public fun tracer(value: Tracer): Builder = apply { tracer = value }
 
-            /** Sets the meter used for emitting metrics. */
-            public fun meter(value: Meter): Builder = apply { meter = value }
-
             /** Sets the maximum byte count buffered for body previews under [HttpLogLevel.BODY_AND_HEADERS]. */
             public fun bodyPreviewMaxBytes(value: Int): Builder = apply { bodyPreviewMaxBytes = value }
 
@@ -128,7 +120,6 @@ public class HttpInstrumentationOptions
                     allowedQueryParamNames = allowedQueryParamNames,
                     isRedactedHeaderNamesLoggingEnabled = isRedactedHeaderNamesLoggingEnabled,
                     tracer = tracer,
-                    meter = meter,
                     bodyPreviewMaxBytes = bodyPreviewMaxBytes,
                 )
         }

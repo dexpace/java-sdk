@@ -1435,15 +1435,13 @@ public final class org/dexpace/sdk/core/http/pipeline/legacy/steps/HttpInstrumen
 	public fun <init> (Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpLogLevel;Ljava/util/Set;Ljava/util/Set;)V
 	public fun <init> (Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpLogLevel;Ljava/util/Set;Ljava/util/Set;Z)V
 	public fun <init> (Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpLogLevel;Ljava/util/Set;Ljava/util/Set;ZLorg/dexpace/sdk/core/instrumentation/Tracer;)V
-	public fun <init> (Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpLogLevel;Ljava/util/Set;Ljava/util/Set;ZLorg/dexpace/sdk/core/instrumentation/Tracer;Lorg/dexpace/sdk/core/instrumentation/metrics/Meter;)V
-	public fun <init> (Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpLogLevel;Ljava/util/Set;Ljava/util/Set;ZLorg/dexpace/sdk/core/instrumentation/Tracer;Lorg/dexpace/sdk/core/instrumentation/metrics/Meter;I)V
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpLogLevel;Ljava/util/Set;Ljava/util/Set;ZLorg/dexpace/sdk/core/instrumentation/Tracer;Lorg/dexpace/sdk/core/instrumentation/metrics/Meter;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpLogLevel;Ljava/util/Set;Ljava/util/Set;ZLorg/dexpace/sdk/core/instrumentation/Tracer;I)V
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpLogLevel;Ljava/util/Set;Ljava/util/Set;ZLorg/dexpace/sdk/core/instrumentation/Tracer;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpInstrumentationOptions$Builder;
 	public final fun getAllowedHeaderNames ()Ljava/util/Set;
 	public final fun getAllowedQueryParamNames ()Ljava/util/Set;
 	public final fun getBodyPreviewMaxBytes ()I
 	public final fun getLogLevel ()Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpLogLevel;
-	public final fun getMeter ()Lorg/dexpace/sdk/core/instrumentation/metrics/Meter;
 	public final fun getTracer ()Lorg/dexpace/sdk/core/instrumentation/Tracer;
 	public final fun isRedactedHeaderNamesLoggingEnabled ()Z
 	public final fun newBuilder ()Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpInstrumentationOptions$Builder;
@@ -1458,7 +1456,6 @@ public final class org/dexpace/sdk/core/http/pipeline/legacy/steps/HttpInstrumen
 	public fun build ()Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpInstrumentationOptions;
 	public final fun isRedactedHeaderNamesLoggingEnabled (Z)Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpInstrumentationOptions$Builder;
 	public final fun logLevel (Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpLogLevel;)Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpInstrumentationOptions$Builder;
-	public final fun meter (Lorg/dexpace/sdk/core/instrumentation/metrics/Meter;)Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpInstrumentationOptions$Builder;
 	public final fun tracer (Lorg/dexpace/sdk/core/instrumentation/Tracer;)Lorg/dexpace/sdk/core/http/pipeline/legacy/steps/HttpInstrumentationOptions$Builder;
 }
 
@@ -3035,39 +3032,6 @@ public final class org/dexpace/sdk/core/instrumentation/UrlRedactor {
 	public static final fun redactUrlValue (Ljava/lang/String;)Ljava/lang/String;
 	public static final fun redactUrlValue (Ljava/lang/String;Ljava/util/Set;)Ljava/lang/String;
 	public static synthetic fun redactUrlValue$default (Ljava/lang/String;Ljava/util/Set;ILjava/lang/Object;)Ljava/lang/String;
-}
-
-public abstract interface class org/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram {
-	public static final field Companion Lorg/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram$Companion;
-	public abstract fun record (DLjava/util/Map;)V
-	public static fun record (Lorg/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram;D)V
-	public static synthetic fun record$default (Lorg/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram;DLjava/util/Map;ILjava/lang/Object;)V
-}
-
-public final class org/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram$Companion {
-	public final fun record (Lorg/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram;D)V
-}
-
-public abstract interface class org/dexpace/sdk/core/instrumentation/metrics/LongCounter {
-	public static final field Companion Lorg/dexpace/sdk/core/instrumentation/metrics/LongCounter$Companion;
-	public abstract fun add (JLjava/util/Map;)V
-	public static fun add (Lorg/dexpace/sdk/core/instrumentation/metrics/LongCounter;J)V
-	public static synthetic fun add$default (Lorg/dexpace/sdk/core/instrumentation/metrics/LongCounter;JLjava/util/Map;ILjava/lang/Object;)V
-}
-
-public final class org/dexpace/sdk/core/instrumentation/metrics/LongCounter$Companion {
-	public final fun add (Lorg/dexpace/sdk/core/instrumentation/metrics/LongCounter;J)V
-}
-
-public abstract interface class org/dexpace/sdk/core/instrumentation/metrics/Meter {
-	public abstract fun counter (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/metrics/LongCounter;
-	public abstract fun histogram (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/metrics/NoopMeter : org/dexpace/sdk/core/instrumentation/metrics/Meter {
-	public static final field INSTANCE Lorg/dexpace/sdk/core/instrumentation/metrics/NoopMeter;
-	public fun counter (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/metrics/LongCounter;
-	public fun histogram (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/metrics/DoubleHistogram;
 }
 
 public abstract interface class org/dexpace/sdk/core/io/Buffer : org/dexpace/sdk/core/io/BufferedSink, org/dexpace/sdk/core/io/BufferedSource {

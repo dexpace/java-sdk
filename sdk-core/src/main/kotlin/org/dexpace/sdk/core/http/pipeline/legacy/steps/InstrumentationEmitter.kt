@@ -17,53 +17,29 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.HeaderValueRedactor
 import org.dexpace.sdk.core.instrumentation.LoggingEvent
-import org.dexpace.sdk.core.instrumentation.metrics.DoubleHistogram
-import org.dexpace.sdk.core.instrumentation.metrics.LongCounter
 import org.dexpace.sdk.core.io.Io
 
 /**
  * Shared emission surface for [DefaultInstrumentationStep] and [DefaultAsyncInstrumentationStep].
  *
- * Owns the request-count / latency instruments, body wrapping for preview capture, the
- * `http.request` / `http.response` / failure events (including header allow-listing and
- * URL-valued header redaction via [HeaderValueRedactor]), metric recording, and the best-effort
- * `http.instrumentation.*` diagnostics. Each step constructs one emitter and delegates to it, so
- * the event shape and redaction policy cannot drift between the sync and async paths. The steps
- * keep only their control flow and span lifecycle.
+ * Owns body wrapping for preview capture, the `http.request` / `http.response` / failure events
+ * (including header allow-listing and URL-valued header redaction via [HeaderValueRedactor]), and
+ * the best-effort `http.instrumentation.*` diagnostics. Each step constructs one emitter and
+ * delegates to it, so the event shape and redaction policy cannot drift between the sync and
+ * async paths. The steps keep only their control flow and span lifecycle.
  *
  * The single sync/async difference is explicit at the call site: [wrapResponseForLogging]'s
  * `skipUnknownLength` flag, which the async step sets so an unknown-length body is never drained on
  * a future-completion thread.
  *
- * Stateless after construction (the [ClientLogger], counter, and histogram are reused). Safe to
- * share across concurrent requests.
+ * Stateless after construction (the [ClientLogger] is reused). Safe to share across concurrent
+ * requests.
  */
 internal class InstrumentationEmitter(
     private val options: HttpInstrumentationOptions,
     private val clock: Clock,
     private val logger: ClientLogger,
 ) {
-    // Lazily constructed so a step instance never installed in a pipeline doesn't pay
-    // the counter/histogram registration cost. `PUBLICATION` mode avoids the synchronized
-    // block that the default `SYNCHRONIZED` mode uses for first-read coordination — that
-    // monitor would pin a virtual-thread carrier during init (see CLAUDE.md "ReentrantLock
-    // over synchronized"). With OTel meter implementations being idempotent on register-by-
-    // name, racing initializers cost at most one redundant registration that is discarded.
-    private val requestCounter: LongCounter by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        options.meter.counter(
-            name = "http.client.request.count",
-            description = "Total HTTP requests sent through this pipeline.",
-            unit = "{request}",
-        )
-    }
-    private val latencyHistogram: DoubleHistogram by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        options.meter.histogram(
-            name = "http.client.request.duration",
-            description = "End-to-end duration of the downstream pipeline per request.",
-            unit = "ms",
-        )
-    }
-
     private fun shouldCaptureBody(): Boolean = options.logLevel == HttpLogLevel.BODY_AND_HEADERS
 
     /**
@@ -243,28 +219,6 @@ internal class InstrumentationEmitter(
             "http.request.method" to request.method.name,
             "url.full" to redactedUrl,
         )
-
-    internal fun recordMetrics(
-        request: Request,
-        statusCode: Int,
-        elapsedMs: Double,
-        errorType: String?,
-    ) {
-        val attrs: Map<String, Any> =
-            if (errorType != null) {
-                mapOf(
-                    "http.request.method" to request.method.name,
-                    "error.type" to errorType,
-                )
-            } else {
-                mapOf(
-                    "http.request.method" to request.method.name,
-                    "http.response.status_code" to statusCode,
-                )
-            }
-        requestCounter.add(1L, attrs)
-        latencyHistogram.record(elapsedMs, attrs)
-    }
 
     internal fun elapsedMillis(startNanos: Long): Double = (clock.monotonic() - startNanos) / NANOS_PER_MILLI_DOUBLE
 

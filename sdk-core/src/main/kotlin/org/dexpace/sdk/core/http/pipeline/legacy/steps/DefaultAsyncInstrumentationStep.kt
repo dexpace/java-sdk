@@ -25,11 +25,11 @@ import java.util.concurrent.CompletionException
 
 /**
  * Async counterpart of [DefaultInstrumentationStep]. Emits the same `http.request` /
- * `http.response` / failure events, drives the same span and metric lifecycle, and is
- * configured with the same [HttpInstrumentationOptions]. The event, redaction, body-wrapping,
- * and metric logic is shared with the sync step through an internal emitter; the only
- * structural difference is that [processAsync] returns a [CompletableFuture] composed via
- * `.handle` so the response event fires on the completion thread.
+ * `http.response` / failure events, drives the same span lifecycle, and is configured with the
+ * same [HttpInstrumentationOptions]. The event, redaction, and body-wrapping logic is shared with
+ * the sync step through an internal emitter; the only structural difference is that [processAsync]
+ * returns a [CompletableFuture] composed via `.handle` so the response event fires on the
+ * completion thread.
  *
  * ## Span-thread caveat
  *
@@ -51,8 +51,8 @@ import java.util.concurrent.CompletionException
  *
  * ## Thread-safety
  *
- * Stateless after construction (the `ClientLogger`, counters, and histograms are reused). Safe
- * to share across concurrent requests.
+ * Stateless after construction (the `ClientLogger` is reused). Safe to share across concurrent
+ * requests.
  */
 public class DefaultAsyncInstrumentationStep
     @JvmOverloads
@@ -97,12 +97,6 @@ public class DefaultAsyncInstrumentationStep
                         // Normalise to a failed future so callers get the uniform async contract.
                         val elapsedMs = emitter.elapsedMillis(startNanos)
                         emitter.emitFailureEvent(outgoing, redactedUrl, e, elapsedMs, wrappedRequestBody)
-                        emitter.recordMetrics(
-                            request,
-                            statusCode = -1,
-                            elapsedMs,
-                            errorType = e::class.java.simpleName ?: "Throwable",
-                        )
                         span.end(e)
                         return Futures.failed(e)
                     }
@@ -116,7 +110,6 @@ public class DefaultAsyncInstrumentationStep
                     raw = raw,
                     err = err,
                     startNanos = startNanos,
-                    request = request,
                     outgoing = outgoing,
                     redactedUrl = redactedUrl,
                     wrappedRequestBody = wrappedRequestBody,
@@ -126,8 +119,8 @@ public class DefaultAsyncInstrumentationStep
 
         /**
          * Handles completion of the downstream future (either success or failure).
-         * Emits the appropriate instrumentation events, records metrics, ends the span,
-         * and returns the (possibly logging-wrapped) response on success or re-throws on failure.
+         * Emits the appropriate instrumentation events, ends the span, and returns the
+         * (possibly logging-wrapped) response on success or re-throws on failure.
          *
          * This is the body of the `.handle { raw, err -> … }` callback, extracted to keep
          * [processAsync] within the line-count budget. The wide parameter list captures the
@@ -142,7 +135,6 @@ public class DefaultAsyncInstrumentationStep
             raw: Response?,
             err: Throwable?,
             startNanos: Long,
-            request: Request,
             outgoing: Request,
             redactedUrl: String,
             wrappedRequestBody: LoggableRequestBody?,
@@ -153,12 +145,6 @@ public class DefaultAsyncInstrumentationStep
                 val cause = Futures.unwrap(err)
                 mdc.withMdc {
                     emitter.emitFailureEvent(outgoing, redactedUrl, cause, elapsedMs, wrappedRequestBody)
-                    emitter.recordMetrics(
-                        request,
-                        statusCode = -1,
-                        elapsedMs,
-                        errorType = cause::class.java.simpleName ?: "Throwable",
-                    )
                     span.end(cause)
                 }
                 // Re-throw via the future graph — handle's return becomes the new value/completion.
@@ -178,7 +164,6 @@ public class DefaultAsyncInstrumentationStep
                     // completion thread and could block it on a slow/idle producer.
                     val wrapped = emitter.wrapResponseForLogging(raw!!, skipUnknownLength = true)
                     emitter.emitResponseEvent(outgoing, wrapped, redactedUrl, elapsedMs, wrappedRequestBody)
-                    emitter.recordMetrics(request, statusCode = wrapped.status.code, elapsedMs, errorType = null)
                     span.end()
                     wrapped
                 }

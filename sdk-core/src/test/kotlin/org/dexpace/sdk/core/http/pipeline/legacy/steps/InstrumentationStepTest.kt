@@ -26,9 +26,6 @@ import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
 import org.dexpace.sdk.core.instrumentation.NoopTracer
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
-import org.dexpace.sdk.core.instrumentation.metrics.DoubleHistogram
-import org.dexpace.sdk.core.instrumentation.metrics.LongCounter
-import org.dexpace.sdk.core.instrumentation.metrics.Meter
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpClient
@@ -201,69 +198,15 @@ class InstrumentationStepTest {
     }
 
     @Test
-    fun `metrics counter and histogram are emitted with method and status_code`() {
-        val fake = FakeHttpClient().enqueue { status(201) }
-        val meter = RecordingMeter()
-        val pipeline =
-            HttpPipelineBuilder(fake)
-                .append(
-                    DefaultInstrumentationStep(
-                        HttpInstrumentationOptions(logLevel = HttpLogLevel.HEADERS, meter = meter),
-                    ),
-                )
-                .build()
-
-        pipeline.send(getRequest("https://api.example.com/x"))
-
-        val counter = meter.counters.single()
-        assertEquals("http.client.request.count", counter.name)
-        assertEquals(listOf(1L), counter.records.map { it.value })
-        val counterAttrs = counter.records.single().attributes
-        assertEquals("GET", counterAttrs["http.request.method"])
-        assertEquals(201, counterAttrs["http.response.status_code"])
-
-        val hist = meter.histograms.single()
-        assertEquals("http.client.request.duration", hist.name)
-        assertEquals(1, hist.records.size)
-        assertTrue(hist.records.single().value >= 0.0)
-    }
-
-    @Test
-    fun `metrics on failure tag error type instead of status_code`() {
-        val failing = ThrowingClient(java.lang.RuntimeException("kaboom"))
-        val meter = RecordingMeter()
-        val pipeline =
-            HttpPipelineBuilder(failing)
-                .append(
-                    DefaultInstrumentationStep(
-                        HttpInstrumentationOptions(logLevel = HttpLogLevel.HEADERS, meter = meter),
-                    ),
-                )
-                .build()
-
-        assertFails {
-            pipeline.send(getRequest("https://api.example.com/x"))
-        }
-        val counter = meter.counters.single()
-        val attrs = counter.records.single().attributes
-        assertEquals("GET", attrs["http.request.method"])
-        assertEquals("RuntimeException", attrs["error.type"])
-        assertFalse(attrs.containsKey("http.response.status_code"))
-    }
-
-    @Test
     fun `NoopTracer returns Span_NOOP for every startSpan call`() {
         val s = NoopTracer.startSpan("anything", mapOf("a" to "b"))
         assertSame(Span.NOOP, s)
     }
 
     @Test
-    fun `default options use NoopTracer and NoopMeter`() {
+    fun `default options use NoopTracer`() {
         val opts = HttpInstrumentationOptions()
         assertSame(NoopTracer, opts.tracer)
-        // Sanity: NoopMeter.counter returns a no-op counter that doesn't throw.
-        val counter = opts.meter.counter("c", "d", "u")
-        counter.add(5L, emptyMap())
     }
 
     @Test
@@ -286,19 +229,24 @@ class InstrumentationStepTest {
     fun `FixedClock drives elapsed-time measurement deterministically`() {
         val fake = FakeHttpClient().enqueue { status(200) }
         val clock = FixedClock(Instant.parse("2026-01-01T00:00:00Z"))
-        val meter = RecordingMeter()
+        val fakeSlf4j = FakeSlf4jLogger("test.instrumentation")
         val pipeline =
             HttpPipelineBuilder(fake)
                 .append(
                     DefaultInstrumentationStep(
-                        HttpInstrumentationOptions(logLevel = HttpLogLevel.HEADERS, meter = meter),
+                        HttpInstrumentationOptions(logLevel = HttpLogLevel.HEADERS),
                         clock,
+                        ClientLogger.forTesting(fakeSlf4j),
                     ),
                 )
                 .build()
 
-        pipeline.send(getRequest("https://api.example.com/x"))
-        val measuredMs = meter.histograms.single().records.single().value
+        pipeline.send(getRequest("https://api.example.com/x")).close()
+        val responseRecord =
+            fakeSlf4j.records.last { rec ->
+                rec.keyValues.any { it.key == "event" && it.value == "http.response" }
+            }
+        val measuredMs = responseRecord.keyValues.first { it.key == "http.response.duration_ms" }.value
         // With a FixedClock that does NOT auto-advance, the difference between two monotonic()
         // reads is zero — confirming the step uses the injected clock end-to-end.
         assertEquals(0.0, measuredMs)
@@ -488,35 +436,6 @@ class InstrumentationStepTest {
     }
 
     @Test
-    fun `meter records both counter and histogram with method-specific attributes`() {
-        // Drive a PUT request and verify the captured attributes include the method tag.
-        val fake = FakeHttpClient().enqueue { status(200) }
-        val meter = RecordingMeter()
-        val pipeline =
-            HttpPipelineBuilder(fake)
-                .append(
-                    DefaultInstrumentationStep(
-                        HttpInstrumentationOptions(logLevel = HttpLogLevel.HEADERS, meter = meter),
-                    ),
-                )
-                .build()
-
-        val put =
-            Request.builder()
-                .method(Method.PUT)
-                .url("https://api.example.com/resource")
-                .body(RequestBody.create("update", MediaType.parse("text/plain")))
-                .build()
-        pipeline.send(put)
-
-        val counter = meter.counters.single()
-        val hist = meter.histograms.single()
-        assertEquals("PUT", counter.records.single().attributes["http.request.method"])
-        assertEquals(200, counter.records.single().attributes["http.response.status_code"])
-        assertEquals("PUT", hist.records.single().attributes["http.request.method"])
-    }
-
-    @Test
     fun `response body drain failure captures the error on the wrapper and emits the event`() {
         // Force a drain failure: a ResponseBody whose source() throws. The wrapper records
         // the exception via captureException and the instrumentation step's emitResponseEvent
@@ -566,7 +485,7 @@ class InstrumentationStepTest {
 
     @Test
     fun `POST PUT PATCH and DELETE methods are all reflected in the span name and event`() {
-        // Smoke-coverage: exercises emitRequestEvent and recordMetrics with every common
+        // Smoke-coverage: exercises emitRequestEvent with every common
         // method. Catches a regression that hard-codes GET in any of the format strings.
         for (method in listOf(Method.POST, Method.PUT, Method.PATCH, Method.DELETE)) {
             val fake = FakeHttpClient().enqueue { status(200) }
@@ -901,16 +820,16 @@ class InstrumentationStepTest {
     @Test
     fun `failure path on NONE log level skips event emission entirely`() {
         // Cover the early-return branch in emitFailureEvent when logLevel == NONE — span
-        // still ends with the throwable, metrics still record an error attribute, but no
-        // log event is emitted.
+        // still ends with the throwable, and no log event is emitted.
         val tracer = RecordingTracer()
-        val meter = RecordingMeter()
+        val fakeSlf4j = FakeSlf4jLogger("test.instrumentation")
         val failing = ThrowingClient(IOException("network down"))
         val pipeline =
             HttpPipelineBuilder(failing)
                 .append(
                     DefaultInstrumentationStep(
-                        HttpInstrumentationOptions(logLevel = HttpLogLevel.NONE, tracer = tracer, meter = meter),
+                        HttpInstrumentationOptions(logLevel = HttpLogLevel.NONE, tracer = tracer),
+                        logger = ClientLogger.forTesting(fakeSlf4j),
                     ),
                 )
                 .build()
@@ -918,33 +837,31 @@ class InstrumentationStepTest {
         assertFails {
             pipeline.send(getRequest("https://api.example.com/x"))
         }
-        // Span ended with throwable, metrics recorded the error type.
+        // Span ended with throwable, and no log event was emitted.
         val span = tracer.starts.single()
         assertFalse(span.endedNormally)
-        val counter = meter.counters.single()
-        assertEquals("IOException", counter.records.single().attributes["error.type"])
+        assertEquals(0, fakeSlf4j.records.size)
     }
 
     @Test
     fun `request event emission on NONE log level is skipped`() {
-        // Branch: emitRequestEvent returns early when logLevel == NONE. No assertion on
-        // events themselves; the test confirms the request still goes through and metrics
-        // still record (span and metrics are independent of log level).
+        // Branch: emitRequestEvent returns early when logLevel == NONE. Confirms the request
+        // still goes through and no log event is emitted.
         val fake = FakeHttpClient().enqueue { status(200) }
-        val meter = RecordingMeter()
+        val fakeSlf4j = FakeSlf4jLogger("test.instrumentation")
         val pipeline =
             HttpPipelineBuilder(fake)
                 .append(
                     DefaultInstrumentationStep(
-                        HttpInstrumentationOptions(logLevel = HttpLogLevel.NONE, meter = meter),
+                        HttpInstrumentationOptions(logLevel = HttpLogLevel.NONE),
+                        logger = ClientLogger.forTesting(fakeSlf4j),
                     ),
                 )
                 .build()
 
         val response = pipeline.send(getRequest("https://api.example.com/x"))
         assertEquals(200, response.status.code)
-        // Metrics still emit regardless of log level.
-        assertEquals(1, meter.counters.single().records.size)
+        assertEquals(0, fakeSlf4j.records.size)
     }
 
     // -- Helpers --------------------------------------------------------------------------------
@@ -1061,57 +978,6 @@ class InstrumentationStepTest {
             val span = RecordedSpan(name, attributes)
             starts.add(span)
             return span
-        }
-    }
-
-    private class RecordedMetric(val value: Long, val attributes: Map<String, Any>)
-
-    private class RecordedHistogramSample(val value: Double, val attributes: Map<String, Any>)
-
-    private class RecordingCounter(val name: String) : LongCounter {
-        val records: MutableList<RecordedMetric> = mutableListOf()
-
-        override fun add(
-            value: Long,
-            attributes: Map<String, Any>,
-        ) {
-            records.add(RecordedMetric(value, attributes))
-        }
-    }
-
-    private class RecordingHistogram(val name: String) : DoubleHistogram {
-        val records: MutableList<RecordedHistogramSample> = mutableListOf()
-
-        override fun record(
-            value: Double,
-            attributes: Map<String, Any>,
-        ) {
-            records.add(RecordedHistogramSample(value, attributes))
-        }
-    }
-
-    private class RecordingMeter : Meter {
-        val counters: MutableList<RecordingCounter> = mutableListOf()
-        val histograms: MutableList<RecordingHistogram> = mutableListOf()
-
-        override fun counter(
-            name: String,
-            description: String,
-            unit: String,
-        ): LongCounter {
-            val c = RecordingCounter(name)
-            counters.add(c)
-            return c
-        }
-
-        override fun histogram(
-            name: String,
-            description: String,
-            unit: String,
-        ): DoubleHistogram {
-            val h = RecordingHistogram(name)
-            histograms.add(h)
-            return h
         }
     }
 }

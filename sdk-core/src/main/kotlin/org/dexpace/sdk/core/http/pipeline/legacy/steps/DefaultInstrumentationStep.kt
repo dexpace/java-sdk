@@ -22,11 +22,10 @@ import java.io.IOException
 /**
  * Default [InstrumentationStep]. Emits per-request `http.request` and `http.response` structured
  * events, wraps the request/response body in [LoggableRequestBody] / [LoggableResponseBody] when
- * [HttpLogLevel.BODY_AND_HEADERS] is configured, starts/ends a span via the configured
- * [org.dexpace.sdk.core.instrumentation.Tracer], and records request count + latency on the
- * configured [org.dexpace.sdk.core.instrumentation.metrics.Meter].
+ * [HttpLogLevel.BODY_AND_HEADERS] is configured, and starts/ends a span via the configured
+ * [org.dexpace.sdk.core.instrumentation.Tracer].
  *
- * The event, redaction, body-wrapping, and metric logic is shared with
+ * The event, redaction, and body-wrapping logic is shared with
  * [DefaultAsyncInstrumentationStep] through an internal emitter; this step owns only the
  * synchronous control flow and the span lifecycle.
  *
@@ -52,8 +51,8 @@ import java.io.IOException
  *
  * ## Thread-safety
  *
- * Stateless after construction (the `ClientLogger`, counters, and histograms are reused). Safe
- * to share across concurrent requests.
+ * Stateless after construction (the `ClientLogger` is reused). Safe to share across concurrent
+ * requests.
  *
  * ## Cancellation
  *
@@ -92,18 +91,11 @@ public class DefaultInstrumentationStep
                         val wrapped = emitter.wrapResponseForLogging(raw, skipUnknownLength = false)
                         val elapsedMs = emitter.elapsedMillis(startNanos)
                         emitter.emitResponseEvent(outgoing, wrapped, redactedUrl, elapsedMs, wrappedRequestBody)
-                        emitter.recordMetrics(request, statusCode = wrapped.status.code, elapsedMs, errorType = null)
                         span.end()
                         wrapped
                     } catch (t: Throwable) {
                         val elapsedMs = emitter.elapsedMillis(startNanos)
                         emitter.emitFailureEvent(outgoing, redactedUrl, t, elapsedMs, wrappedRequestBody)
-                        emitter.recordMetrics(
-                            request,
-                            statusCode = -1,
-                            elapsedMs,
-                            errorType = t::class.java.simpleName ?: "Throwable",
-                        )
                         span.end(t)
                         throw t
                     }

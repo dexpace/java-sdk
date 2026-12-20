@@ -33,18 +33,13 @@ import org.dexpace.sdk.core.instrumentation.TraceState
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.TracingScope
 import org.dexpace.sdk.core.instrumentation.installBasicMdcAdapter
-import org.dexpace.sdk.core.instrumentation.metrics.DoubleHistogram
-import org.dexpace.sdk.core.instrumentation.metrics.LongCounter
-import org.dexpace.sdk.core.instrumentation.metrics.Meter
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpClient
-import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.io.OkioIoProvider
 import org.slf4j.MDC
 import java.io.IOException
-import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -346,42 +341,6 @@ class AsyncInstrumentationStepTest {
     }
 
     @Test
-    fun `recordMetrics fires counter and histogram on success`() {
-        val meter = RecordingMeter()
-        val clock = FixedClock(Instant.parse("2026-01-01T00:00:00Z"))
-        val fakeAsync =
-            AsyncHttpClient { request ->
-                CompletableFuture.completedFuture(okResponse(request, 201))
-            }
-        val pipeline =
-            AsyncHttpPipelineBuilder(fakeAsync)
-                .append(
-                    DefaultAsyncInstrumentationStep(
-                        options = HttpInstrumentationOptions(logLevel = HttpLogLevel.NONE, meter = meter),
-                        clock = clock,
-                    ),
-                )
-                .build()
-
-        pipeline.sendAsync(getRequest("https://api.example.com/created")).join()
-
-        // Counter assertions.
-        val counter = meter.counters.single()
-        assertEquals("http.client.request.count", counter.name)
-        assertEquals(listOf(1L), counter.records.map { it.value })
-        val counterAttrs = counter.records.single().attributes
-        assertEquals("GET", counterAttrs["http.request.method"])
-        assertEquals(201, counterAttrs["http.response.status_code"])
-
-        // Histogram assertions.
-        val hist = meter.histograms.single()
-        assertEquals("http.client.request.duration", hist.name)
-        assertEquals(1, hist.records.size)
-        // FixedClock that does not auto-advance yields 0ms.
-        assertEquals(0.0, hist.records.single().value)
-    }
-
-    @Test
     fun `NONE log level spans still start and end on success`() {
         val tracer = RecordingTracer()
         val fakeAsync =
@@ -402,34 +361,6 @@ class AsyncInstrumentationStepTest {
         assertEquals(1, tracer.starts.size)
         assertEquals("http GET", tracer.starts.single().name)
         assertTrue(tracer.starts.single().endedNormally, "span must end normally on success")
-    }
-
-    @Test
-    fun `metrics on failure tag error_type instead of status_code`() {
-        val meter = RecordingMeter()
-        val fakeAsync =
-            AsyncHttpClient { _ ->
-                CompletableFuture<Response>().apply {
-                    completeExceptionally(RuntimeException("kaboom"))
-                }
-            }
-        val pipeline =
-            AsyncHttpPipelineBuilder(fakeAsync)
-                .append(
-                    DefaultAsyncInstrumentationStep(
-                        options = HttpInstrumentationOptions(logLevel = HttpLogLevel.NONE, meter = meter),
-                    ),
-                )
-                .build()
-
-        val future = pipeline.sendAsync(getRequest("https://api.example.com/x"))
-        assertTrue(future.isCompletedExceptionally)
-
-        val counter = meter.counters.single()
-        val attrs = counter.records.single().attributes
-        assertEquals("GET", attrs["http.request.method"])
-        assertEquals("RuntimeException", attrs["error.type"])
-        assertFalse(attrs.containsKey("http.response.status_code"))
     }
 
     @Test
@@ -657,57 +588,6 @@ class AsyncInstrumentationStepTest {
             val span = RecordedSpan(name, attributes)
             starts.add(span)
             return span
-        }
-    }
-
-    private class RecordedMetric(val value: Long, val attributes: Map<String, Any>)
-
-    private class RecordedHistogramSample(val value: Double, val attributes: Map<String, Any>)
-
-    private class RecordingCounter(val name: String) : LongCounter {
-        val records: MutableList<RecordedMetric> = mutableListOf()
-
-        override fun add(
-            value: Long,
-            attributes: Map<String, Any>,
-        ) {
-            records.add(RecordedMetric(value, attributes))
-        }
-    }
-
-    private class RecordingHistogram(val name: String) : DoubleHistogram {
-        val records: MutableList<RecordedHistogramSample> = mutableListOf()
-
-        override fun record(
-            value: Double,
-            attributes: Map<String, Any>,
-        ) {
-            records.add(RecordedHistogramSample(value, attributes))
-        }
-    }
-
-    private class RecordingMeter : Meter {
-        val counters: MutableList<RecordingCounter> = mutableListOf()
-        val histograms: MutableList<RecordingHistogram> = mutableListOf()
-
-        override fun counter(
-            name: String,
-            description: String,
-            unit: String,
-        ): LongCounter {
-            val c = RecordingCounter(name)
-            counters.add(c)
-            return c
-        }
-
-        override fun histogram(
-            name: String,
-            description: String,
-            unit: String,
-        ): DoubleHistogram {
-            val h = RecordingHistogram(name)
-            histograms.add(h)
-            return h
         }
     }
 
