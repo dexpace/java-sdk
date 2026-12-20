@@ -527,6 +527,13 @@ internal object ContractScenarios {
                         Thread.currentThread().interrupt()
                         throw InterruptedIOException("cancelled mid-hook").apply { initCause(ie) }
                     }
+                    // CountDownLatch.await returns normally with the interrupt still set when the
+                    // cancel's interrupt lands after await's entry check and the release before it
+                    // parks. Failing on that interrupt too gives the hook one outcome per route and
+                    // plugin shape instead of a race.
+                    if (Thread.currentThread().isInterrupted) {
+                        throw InterruptedIOException("cancelled mid-hook")
+                    }
                     response
                 }
         return ContractHelpers.buildOrAssume(builder)
