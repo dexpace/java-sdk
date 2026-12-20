@@ -11,6 +11,8 @@ plugins {
     kotlin("jvm")
     `java-library`
     id("org.jetbrains.kotlinx.kover")
+    // Registers `testOnJdk21` and runs it in `check` (build-logic/src/main/kotlin/dexpace.jdk21-tests.gradle.kts).
+    id("dexpace.jdk21-tests")
 }
 
 // Unpublished conformance kit (SD-76, SD-77): targets Java 8 (inherited from the root build)
@@ -42,27 +44,14 @@ tasks.test {
     }
 }
 
-val testOnJdk21 =
-    tasks.register<Test>("testOnJdk21") {
-        description = "Runs the plugin contract and self-tests on JDK 21 with pinned-thread tracing."
-        group = "verification"
-        testClassesDirs = sourceSets.test.get().output.classesDirs
-        classpath = sourceSets.test.get().runtimeClasspath
-        javaLauncher.set(
-            javaToolchains.launcherFor {
-                languageVersion.set(JavaLanguageVersion.of(21))
-            },
-        )
-        jvmArgs(
-            "-Djdk.tracePinnedThreads=full",
-            "-Djdk.virtualThreadScheduler.parallelism=1",
-            "-Djdk.virtualThreadScheduler.maxPoolSize=1",
-        )
-        useJUnitPlatform {
-            excludeTags("known-bad")
-        }
+tasks.named<Test>("testOnJdk21") {
+    description = "Runs the plugin contract and self-tests on JDK 21 with pinned-thread tracing."
+    jvmArgs(
+        "-Djdk.tracePinnedThreads=full",
+        "-Djdk.virtualThreadScheduler.parallelism=1",
+        "-Djdk.virtualThreadScheduler.maxPoolSize=1",
+    )
+    useJUnitPlatform {
+        excludeTags("known-bad")
     }
-
-tasks.named("check") {
-    dependsOn(testOnJdk21)
 }

@@ -14,6 +14,8 @@ plugins {
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
     id("dexpace.published-module")
+    // Registers `testOnJdk21` and runs it in `check` (build-logic/src/main/kotlin/dexpace.jdk21-tests.gradle.kts).
+    id("dexpace.jdk21-tests")
 }
 
 // repositories and shared compileOnly/implementation deps come from the root build.gradle.kts.
@@ -59,34 +61,25 @@ tasks.test {
     }
 }
 
-val testOnJdk21 =
-    tasks.register<Test>("testOnJdk21") {
-        description = "Runs engine, wait, propagation, and URL corpus suites on JDK 21 with a single VT carrier."
-        group = "verification"
-        testClassesDirs = sourceSets.test.get().output.classesDirs
-        classpath = sourceSets.test.get().runtimeClasspath
-        javaLauncher.set(
-            javaToolchains.launcherFor {
-                languageVersion.set(JavaLanguageVersion.of(21))
-            },
-        )
-        jvmArgs(
-            "-Djdk.virtualThreadScheduler.parallelism=1",
-            "-Djdk.virtualThreadScheduler.maxPoolSize=1",
-        )
-        useJUnitPlatform()
-        filter {
-            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.EngineTest")
-            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.CompleteAsyncAbortTest")
-            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.DispatchTest")
-            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.PoisoningTest")
-            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.ForkTest")
-            includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SidePipelineTest")
-            includeTestsMatching("org.dexpace.sdk.core.client.WaitsTest")
-            includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")
-            includeTestsMatching("org.dexpace.sdk.core.instrumentation.PropagationTest")
-        }
+tasks.named<Test>("testOnJdk21") {
+    description = "Runs engine, wait, propagation, and URL corpus suites on JDK 21 with a single VT carrier."
+    jvmArgs(
+        "-Djdk.virtualThreadScheduler.parallelism=1",
+        "-Djdk.virtualThreadScheduler.maxPoolSize=1",
+    )
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.EngineTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.CompleteAsyncAbortTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.DispatchTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.PoisoningTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.ForkTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SidePipelineTest")
+        includeTestsMatching("org.dexpace.sdk.core.client.WaitsTest")
+        includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")
+        includeTestsMatching("org.dexpace.sdk.core.instrumentation.PropagationTest")
     }
+}
 
 val interleavingTest =
     tasks.register<Test>("interleavingTest") {
@@ -130,5 +123,5 @@ kover {
 }
 
 tasks.named("check") {
-    dependsOn(testOnJdk21, interleavingTest, noSlf4jTest)
+    dependsOn(interleavingTest, noSlf4jTest)
 }
