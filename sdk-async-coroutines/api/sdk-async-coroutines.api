@@ -1,10 +1,7 @@
 public final class org/dexpace/sdk/async/coroutines/Coroutines {
-	public static final fun asAsyncCoroutines (Lorg/dexpace/sdk/core/client/HttpClient;Lkotlinx/coroutines/CoroutineScope;)Lorg/dexpace/sdk/core/client/AsyncHttpClient;
-	public static final fun completableFutureOf (Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;)Ljava/util/concurrent/CompletableFuture;
-	public static synthetic fun completableFutureOf$default (Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Ljava/util/concurrent/CompletableFuture;
-	public static final fun execute (Lorg/dexpace/sdk/core/client/AsyncHttpClient;Lorg/dexpace/sdk/core/http/request/Request;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static final fun execute (Lorg/dexpace/sdk/core/client/AsyncHttpClient;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static final fun send (Lorg/dexpace/sdk/core/http/pipeline/legacy/AsyncHttpPipeline;Lorg/dexpace/sdk/core/http/request/Request;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static final fun send (Lorg/dexpace/sdk/core/http/pipeline/legacy/AsyncHttpPipeline;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun sendAwait (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;Ljava/util/concurrent/Executor;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun sendAwait$default (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;Ljava/util/concurrent/Executor;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun serverSentEvents (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;)Lkotlinx/coroutines/flow/Flow;
+	public static synthetic fun serverSentEvents$default (Lorg/dexpace/sdk/core/client/Sender;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/request/RequestOptions;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
 }
 
