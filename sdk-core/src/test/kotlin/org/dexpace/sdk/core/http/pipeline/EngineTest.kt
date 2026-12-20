@@ -1916,6 +1916,7 @@ class EngineTest {
             val pipeline = cancelPipeline(transport, pool, tracer)
             val future = pipeline.sendAsync(sampleReq)
             assertTrue(entered.await(5, TimeUnit.SECONDS), "async transport must be invoked before cancel")
+            flushExecutor(pool)
             assertEquals("k-235", seenKey.get(), "Auth plugin must stamp X-Api-Key on async request")
             assertTrue(future.cancel(true))
             val lateBody = CloseCountingResponseBody.ofText("late-235")
