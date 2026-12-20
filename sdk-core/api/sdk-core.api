@@ -1475,7 +1475,7 @@ public final class org/dexpace/sdk/core/http/request/RequestBody$Companion {
 public final class org/dexpace/sdk/core/http/request/RequestOptions {
 	public static final field Companion Lorg/dexpace/sdk/core/http/request/RequestOptions$Companion;
 	public static final field EMPTY Lorg/dexpace/sdk/core/http/request/RequestOptions;
-	public synthetic fun <init> (Ljava/time/Duration;Ljava/time/Duration;Ljava/lang/Integer;Lorg/dexpace/sdk/core/auth/SecurityRequirement;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/net/URL;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/time/Duration;Ljava/time/Duration;Ljava/lang/Integer;Lorg/dexpace/sdk/core/auth/SecurityRequirement;Ljava/lang/String;Ljava/util/Map;Ljava/net/URL;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun attribute (Lorg/dexpace/sdk/core/http/request/AttributeKey;)Ljava/lang/Object;
 	public static final fun builder ()Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1483,7 +1483,6 @@ public final class org/dexpace/sdk/core/http/request/RequestOptions {
 	public final fun getMaxRetries ()Ljava/lang/Integer;
 	public final fun getOperationName ()Ljava/lang/String;
 	public final fun getSecurity ()Lorg/dexpace/sdk/core/auth/SecurityRequirement;
-	public final fun getTags ()Ljava/util/Map;
 	public final fun getTimeout ()Ljava/time/Duration;
 	public fun hashCode ()I
 	public final fun newBuilder ()Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
@@ -1502,7 +1501,6 @@ public final class org/dexpace/sdk/core/http/request/RequestOptions$Builder : or
 	public final fun maxRetriesFrom (Lorg/dexpace/sdk/core/config/Configuration;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 	public final fun operationName (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 	public final fun security (Lorg/dexpace/sdk/core/auth/SecurityRequirement;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
-	public final fun tag (Ljava/lang/String;Ljava/lang/Object;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 	public final fun timeout (Ljava/time/Duration;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 	public final fun timeoutFrom (Lorg/dexpace/sdk/core/config/Configuration;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/RequestOptions$Builder;
 }

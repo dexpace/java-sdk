@@ -31,7 +31,6 @@ class RequestOptionsTest {
         assertNull(empty.security)
         assertNull(empty.operationName)
         assertNull(empty.attribute(key))
-        assertTrue(empty.tags.isEmpty())
     }
 
     @Test
@@ -46,8 +45,6 @@ class RequestOptionsTest {
                 .security(security)
                 .operationName("orders.create")
                 .attribute(key, "us-east-1")
-                .tag("route", "checkout")
-                .tag("attempt", 3)
                 .build()
 
         assertEquals(Duration.ofSeconds(5), options.timeout)
@@ -56,7 +53,6 @@ class RequestOptionsTest {
         assertEquals(security, options.security)
         assertEquals("orders.create", options.operationName)
         assertEquals("us-east-1", options.attribute(key))
-        assertEquals(mapOf<String, Any>("route" to "checkout", "attempt" to 3), options.tags)
     }
 
     @Test
@@ -147,7 +143,6 @@ class RequestOptionsTest {
                 .operationName("default.op")
                 .attribute(keyA, "default-a")
                 .attribute(keyB, 1)
-                .tag("t1", "v1")
                 .trustAnchor(URL("https://ignored-default.example/"))
                 .build()
         val callOptions =
@@ -155,7 +150,6 @@ class RequestOptionsTest {
                 .maxRetries(0)
                 .attribute(keyB, 2)
                 .attribute(keyC, "call-c")
-                .tag("t2", "v2")
                 .trustAnchor(URL("https://call-anchor.example/"))
                 .build()
 
@@ -169,7 +163,6 @@ class RequestOptionsTest {
         assertEquals("default-a", merged.attribute(keyA))
         assertEquals(2, merged.attribute(keyB))
         assertEquals("call-c", merged.attribute(keyC))
-        assertEquals(mapOf<String, Any>("t1" to "v1", "t2" to "v2"), merged.tags)
         assertEquals(URL("https://call-anchor.example/"), merged.trustAnchor)
     }
 
@@ -182,39 +175,16 @@ class RequestOptionsTest {
     }
 
     @Test
-    fun `build with no tags shares the empty map`() {
-        val a = RequestOptions.builder().maxRetries(2).build()
-        val b = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
-        assertTrue(a.tags.isEmpty())
-        assertSame(a.tags, b.tags)
-    }
-
-    @Test
-    fun `tag insertion order is preserved and later tag replaces earlier value`() {
-        val options =
-            RequestOptions.builder()
-                .tag("a", 1)
-                .tag("b", 2)
-                .tag("c", 3)
-                .tag("b", 20)
-                .build()
-
-        assertEquals(listOf("a", "b", "c"), options.tags.keys.toList())
-        assertEquals(20, options.tags["b"])
-    }
-
-    @Test
     fun `built options snapshot is decoupled from later builder mutations`() {
         val key1 = AttributeKey.of("k1", String::class.java)
         val key2 = AttributeKey.of("k2", String::class.java)
-        val builder = RequestOptions.builder().attribute(key1, "v1").tag("t1", "v1")
+        val builder = RequestOptions.builder().attribute(key1, "v1")
         val built = builder.build()
 
-        builder.attribute(key2, "v2").tag("t2", "v2").timeout(Duration.ofSeconds(9))
+        builder.attribute(key2, "v2").timeout(Duration.ofSeconds(9))
 
         assertEquals("v1", built.attribute(key1))
         assertNull(built.attribute(key2))
-        assertEquals(setOf("t1"), built.tags.keys)
         assertNull(built.timeout)
     }
 
@@ -230,7 +200,6 @@ class RequestOptionsTest {
                 .security(SecurityRequirement.of("bearer", "write"))
                 .operationName("items.list")
                 .attribute(key, "val")
-                .tag("x", "y")
                 .trustAnchor(anchor)
                 .build()
 
@@ -263,7 +232,6 @@ class RequestOptionsTest {
         assertFalse(base == base.newBuilder().security(SecurityRequirement.ANONYMOUS).build())
         assertFalse(base == base.newBuilder().operationName("op2").build())
         assertFalse(base == base.newBuilder().attribute(key, "v2").build())
-        assertFalse(base == base.newBuilder().tag("t", "v").build())
         assertEquals(RequestOptions.EMPTY, RequestOptions.builder().build())
     }
 

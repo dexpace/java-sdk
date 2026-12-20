@@ -2245,7 +2245,6 @@ class AuthTest {
         observations.add(call.toString())
         observations.add(call.options.toString())
         observations.add(call.options.attributes.values.toString())
-        observations.add(call.options.tags.values.toString())
         call.options.operationName?.let { observations.add(it) }
     }
 

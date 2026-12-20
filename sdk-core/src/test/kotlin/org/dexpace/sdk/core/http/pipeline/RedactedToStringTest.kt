@@ -168,7 +168,6 @@ class RedactedToStringTest {
                 .operationName("getItems")
                 .security(SecurityRequirement.of("bearer", "read"))
                 .attribute(requestKey, req)
-                .tag("rawReq", req)
                 .trustAnchor(req.url)
                 .build()
 

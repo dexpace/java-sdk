@@ -58,8 +58,6 @@ public class RequestOptions private constructor(
     public val operationName: String?,
     @get:JvmSynthetic
     internal val attributes: Map<AttributeKey<*>, Any>,
-    /** Legacy string-keyed opaque tags. Read-only; never `null`, may be empty. */
-    public val tags: Map<String, Any>,
     @get:JvmSynthetic
     internal val trustAnchor: URL?,
 ) {
@@ -102,18 +100,6 @@ public class RequestOptions private constructor(
                         },
                     )
             }
-        val mergedTags =
-            when {
-                override.tags.isEmpty() -> this.tags
-                this.tags.isEmpty() -> override.tags
-                else ->
-                    Collections.unmodifiableMap(
-                        LinkedHashMap<String, Any>(this.tags.size + override.tags.size).apply {
-                            putAll(this@RequestOptions.tags)
-                            putAll(override.tags)
-                        },
-                    )
-            }
         return RequestOptions(
             timeout = override.timeout ?: this.timeout,
             attemptTimeout = override.attemptTimeout ?: this.attemptTimeout,
@@ -121,12 +107,11 @@ public class RequestOptions private constructor(
             security = override.security ?: this.security,
             operationName = override.operationName ?: this.operationName,
             attributes = mergedAttributes,
-            tags = mergedTags,
             trustAnchor = override.trustAnchor ?: this.trustAnchor,
         )
     }
 
-    /** Value equality over all public fields, attributes, and tags. */
+    /** Value equality over all public fields and attributes. */
     override fun equals(other: Any?): Boolean {
         if (this === other) {
             return true
@@ -139,17 +124,16 @@ public class RequestOptions private constructor(
             maxRetries == other.maxRetries &&
             security == other.security &&
             operationName == other.operationName &&
-            attributes == other.attributes &&
-            tags == other.tags
+            attributes == other.attributes
     }
 
     /** Hash consistent with [equals]. */
     override fun hashCode(): Int =
-        Objects.hash(timeout, attemptTimeout, maxRetries, security, operationName, attributes, tags)
+        Objects.hash(timeout, attemptTimeout, maxRetries, security, operationName, attributes)
 
     override fun toString(): String =
         "RequestOptions(timeout=$timeout, attemptTimeout=$attemptTimeout, maxRetries=$maxRetries, " +
-            "security=$security, operationName=$operationName, attributes=${attributes.keys}, tags=${tags.keys})"
+            "security=$security, operationName=$operationName, attributes=${attributes.keys})"
 
     /**
      * Mutable builder for [RequestOptions]. Implements the generic [org.dexpace.sdk.core.Builder]
@@ -162,7 +146,6 @@ public class RequestOptions private constructor(
         private var security: SecurityRequirement? = null
         private var operationName: String? = null
         private var attributes: MutableMap<AttributeKey<*>, Any>? = null
-        private val tags: MutableMap<String, Any> = LinkedHashMap()
         private var trustAnchor: URL? = null
 
         /** Creates a fresh empty builder. */
@@ -178,7 +161,6 @@ public class RequestOptions private constructor(
             if (options.attributes.isNotEmpty()) {
                 this.attributes = LinkedHashMap(options.attributes)
             }
-            this.tags.putAll(options.tags)
             this.trustAnchor = options.trustAnchor
         }
 
@@ -244,15 +226,6 @@ public class RequestOptions private constructor(
                 map[key] = value
             }
 
-        /** Adds or replaces the legacy tag stored under [key]. Insertion order is preserved. */
-        public fun tag(
-            key: String,
-            value: Any,
-        ): Builder =
-            apply {
-                this.tags[key] = value
-            }
-
         @JvmSynthetic
         internal fun trustAnchor(anchor: URL?): Builder =
             apply {
@@ -314,14 +287,12 @@ public class RequestOptions private constructor(
             }
         }
 
-        /** Builds an immutable [RequestOptions] with defensive copies of attributes and tags. */
+        /** Builds an immutable [RequestOptions] with a defensive copy of attributes. */
         override fun build(): RequestOptions {
             val attrSnapshot =
                 attributes.let { map ->
                     if (map.isNullOrEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(map))
                 }
-            val tagSnapshot =
-                if (tags.isEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(tags))
             return RequestOptions(
                 timeout = timeout,
                 attemptTimeout = attemptTimeout,
@@ -329,7 +300,6 @@ public class RequestOptions private constructor(
                 security = security,
                 operationName = operationName,
                 attributes = attrSnapshot,
-                tags = tagSnapshot,
                 trustAnchor = trustAnchor,
             )
         }
