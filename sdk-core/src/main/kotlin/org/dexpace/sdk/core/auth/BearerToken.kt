@@ -29,7 +29,7 @@ import java.util.Objects
 public class BearerToken(
     public val token: String,
     public val expiresAt: Instant?,
-) : Credential {
+) {
     init {
         require(token.isNotBlank()) { "token must not be blank" }
     }

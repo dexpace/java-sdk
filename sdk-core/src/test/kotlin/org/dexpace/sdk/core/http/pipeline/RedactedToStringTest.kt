@@ -81,11 +81,8 @@ class RedactedToStringTest {
                 "org.dexpace.sdk.core.auth.AuthorizationHeader",
                 "org.dexpace.sdk.core.auth.BasicChallengeHandler",
                 "org.dexpace.sdk.core.auth.BearerToken",
-                "org.dexpace.sdk.core.auth.BearerTokenProvider",
                 "org.dexpace.sdk.core.auth.CompositeChallengeHandler",
                 "org.dexpace.sdk.core.auth.DigestChallengeHandler",
-                "org.dexpace.sdk.core.auth.KeyCredential",
-                "org.dexpace.sdk.core.auth.NamedKeyCredential",
                 "org.dexpace.sdk.core.client.ProxyOptions",
             )
 

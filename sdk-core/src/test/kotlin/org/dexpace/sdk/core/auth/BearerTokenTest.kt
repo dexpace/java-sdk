@@ -81,12 +81,6 @@ class BearerTokenTest {
     }
 
     @Test
-    fun `BearerToken is a Credential`() {
-        val cred: Credential = BearerToken("tk", null)
-        assertEquals("tk", (cred as BearerToken).token)
-    }
-
-    @Test
     fun `toString redacts the token but keeps expiresAt`() {
         // S-4: the secret token must never reach a log line, exception, or debugger via
         // the default data-class toString.
