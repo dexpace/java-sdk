@@ -11,13 +11,17 @@ import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.junit.jupiter.api.Timeout
 import java.io.InterruptedIOException
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -85,5 +89,58 @@ class BearerFetchInterruptTest {
         assertIs<InterruptedIOException>(failure.get(), "got ${failure.get()}")
         assertTrue(flagAfter.get(), "the caller's interrupt flag must stay set")
         assertEquals(0, sends.get(), "nothing reaches the transport")
+    }
+
+    @Test
+    fun `cancelling the call during a blocking token fetch leaves the pooled thread clear`() {
+        // ASYNC-4: the interrupt a cancel delivers to a pooled thread is the call's, not the thread
+        // owner's, and must not outlive the SDK's task on that thread.
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val flagAtTaskEnd = AtomicReference<Boolean?>()
+            val firstTask = AtomicBoolean(true)
+            val observing =
+                Executor { task ->
+                    pool.execute {
+                        val first = firstTask.getAndSet(false)
+                        try {
+                            task.run()
+                        } finally {
+                            if (first) {
+                                flagAtTaskEnd.set(Thread.currentThread().isInterrupted)
+                            }
+                        }
+                    }
+                }
+            val fetchStarted = CountDownLatch(1)
+            val credential =
+                TokenCredential { _, _ ->
+                    fetchStarted.countDown()
+                    Thread.sleep(TimeUnit.SECONDS.toMillis(10))
+                    BearerToken("tok", null)
+                }
+            val pipeline =
+                HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> ok(req) })
+                    .install(
+                        Auth.builder()
+                            .authenticator(HttpBearerAuthenticator("oauth", credential))
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
+                    )
+                    .executor(observing)
+                    .build()
+            // A call timeout with no scheduler makes the fetch run inline, inside a blocking region.
+            val options = RequestOptions.builder().timeout(Duration.ofSeconds(30)).build()
+            val future = pipeline.sendAsync(request, options)
+            assertTrue(fetchStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(future.cancel(true))
+            val drained = CountDownLatch(1)
+            pool.execute { drained.countDown() }
+            assertTrue(drained.await(15, TimeUnit.SECONDS))
+
+            assertEquals(false, flagAtTaskEnd.get(), "the pooled thread must end the SDK's task with its flag clear")
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }
