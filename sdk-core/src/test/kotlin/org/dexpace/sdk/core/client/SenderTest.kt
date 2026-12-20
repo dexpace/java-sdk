@@ -358,15 +358,20 @@ class SenderTest {
                     sampleReq,
                     ResponseHandler {
                         handlerRunning.countDown()
-                        release.await(5, TimeUnit.SECONDS)
+                        // No timeout: the handler must not return before the cancel, however
+                        // long the test thread takes to reach it.
+                        release.await()
                         java.io.Closeable { closes.incrementAndGet() }
                     },
                     RequestOptions.EMPTY,
                     pool,
                 )
-            assertTrue(handlerRunning.await(5, TimeUnit.SECONDS))
-            assertTrue(future.cancel(false))
-            release.countDown()
+            try {
+                assertTrue(handlerRunning.await(5, TimeUnit.SECONDS))
+                assertTrue(future.cancel(false))
+            } finally {
+                release.countDown()
+            }
             pool.submit {}.get(5, TimeUnit.SECONDS)
             assertEquals(1, closes.get(), "the orphaned result must be closed once")
         } finally {
