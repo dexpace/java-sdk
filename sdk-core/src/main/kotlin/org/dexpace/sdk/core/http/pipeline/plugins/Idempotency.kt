@@ -43,15 +43,12 @@ public class Idempotency private constructor(
 
     override fun install(builder: HttpPipeline.Builder) {
         builder.onRequest(Position.CALL) { request, _ ->
-            if (request.method !in methods) {
-                return@onRequest request
+            if (request.method !in methods || (respectExisting && request.headers.contains(headerName))) {
+                request
+            } else {
+                val key = requireNonNullResult(keyGenerator.newKey(), "IdempotencyKeyGenerator.newKey")
+                request.newBuilder().setHeader(headerName, key).build()
             }
-            if (respectExisting && request.headers.contains(headerName)) {
-                return@onRequest request
-            }
-            request.newBuilder()
-                .setHeader(headerName, requireNonNullResult(keyGenerator.newKey(), "IdempotencyKeyGenerator.newKey"))
-                .build()
         }
     }
 
@@ -69,16 +66,16 @@ public class Idempotency private constructor(
         private var respectExisting: Boolean = DEFAULT_RESPECT_EXISTING
 
         internal constructor(plugin: Idempotency) : this() {
-            this.headerName = plugin.headerName
-            this.methods = plugin.methods
-            this.keyGenerator = plugin.keyGenerator
-            this.respectExisting = plugin.respectExisting
+            headerName = plugin.headerName
+            methods = plugin.methods
+            keyGenerator = plugin.keyGenerator
+            respectExisting = plugin.respectExisting
         }
 
         /** Sets the header name to write. Defaults to [HttpHeaderName.IDEMPOTENCY_KEY]. */
         public fun headerName(value: HttpHeaderName): Builder =
             apply {
-                this.headerName = value
+                headerName = value
             }
 
         /**
@@ -87,13 +84,13 @@ public class Idempotency private constructor(
          */
         public fun methods(value: Set<Method>): Builder =
             apply {
-                this.methods = freezeMethods(value)
+                methods = freezeMethods(value)
             }
 
         /** Sets the [IdempotencyKeyGenerator] used to produce keys. */
         public fun keyGenerator(value: IdempotencyKeyGenerator): Builder =
             apply {
-                this.keyGenerator = value
+                keyGenerator = value
             }
 
         /**
@@ -102,7 +99,7 @@ public class Idempotency private constructor(
          */
         public fun respectExisting(value: Boolean): Builder =
             apply {
-                this.respectExisting = value
+                respectExisting = value
             }
 
         /** Builds an immutable [Idempotency] plugin. */

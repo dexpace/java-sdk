@@ -83,7 +83,7 @@ internal fun resolveCapturedRequestBody(
 private fun captureReplayablePreview(
     body: RequestBody,
     maxPreviewBytes: Int,
-    logger: ClientLogger?,
+    logger: ClientLogger,
 ): CapturedRequestBody? =
     try {
         if (body is FileRequestBody) {
@@ -92,9 +92,7 @@ private fun captureReplayablePreview(
             previewGenericReplayableBody(body, maxPreviewBytes)
         }
     } catch (t: Throwable) {
-        if (logger != null) {
-            emitInstrumentationError(logger, "http.instrumentation.request_preview_failed", "request_preview", t)
-        }
+        emitInstrumentationError(logger, "http.instrumentation.request_preview_failed", "request_preview", t)
         null
     }
 

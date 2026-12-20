@@ -218,11 +218,8 @@ public class Redirect private constructor(
         @JvmStatic
         public fun builder(): Builder = Builder()
 
-        private fun copyMethodEnumSet(methods: Set<Method>): EnumSet<Method> {
-            val copy = EnumSet.noneOf(Method::class.java)
-            copy.addAll(methods)
-            return copy
-        }
+        private fun copyMethodEnumSet(methods: Set<Method>): EnumSet<Method> =
+            EnumSet.noneOf(Method::class.java).apply { addAll(methods) }
 
         private fun unmodifiableMethodCopy(methods: Set<Method>): Set<Method> =
             if (methods.isEmpty()) {

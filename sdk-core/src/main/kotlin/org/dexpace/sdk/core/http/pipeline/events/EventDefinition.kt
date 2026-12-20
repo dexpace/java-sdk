@@ -101,6 +101,6 @@ internal inline fun <T : Any> Call.emitIfObserved(
     build: () -> T,
 ) {
     if (isObserved(definition)) {
-        this.emit(definition, build())
+        emit(definition, build())
     }
 }

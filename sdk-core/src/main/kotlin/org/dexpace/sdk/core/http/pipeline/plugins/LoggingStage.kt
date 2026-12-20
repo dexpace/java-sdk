@@ -119,12 +119,8 @@ internal class LoggingStage(
     override fun isActiveFor(
         call: Call,
         chainAttributes: ChainAttributes?,
-    ): Boolean {
-        if (plugin.tracer != null) {
-            return true
-        }
-        return resolveEffectiveLevel(plugin.level, call, chainAttributes) != HttpLogLevel.NONE
-    }
+    ): Boolean =
+        plugin.tracer != null || resolveEffectiveLevel(plugin.level, call, chainAttributes) != HttpLogLevel.NONE
 
     @Throws(IOException::class)
     override suspend fun execute(
@@ -270,9 +266,7 @@ internal class LoggingStage(
         spanEnded: Boolean,
         error: Throwable,
     ) {
-        if (receivedResponse != null) {
-            closeQuietly(receivedResponse)
-        }
+        closeQuietly(receivedResponse)
         val logger = ctx.logger
         if (downstreamFailed && ctx.level != HttpLogLevel.NONE && logger != null) {
             val elapsedMs = elapsedMillis(ctx.call.clock, ctx.startNanos)
@@ -310,16 +304,13 @@ internal fun resolveEffectiveLevel(
 ): HttpLogLevel {
     val base = call.options.attribute(Logging.LEVEL) ?: pluginLevel
     val chainLevel = chainAttributes?.get(Logging.LEVEL)
-    var effective =
+    val effective =
         if (chainLevel != null && chainLevel.ordinal < base.ordinal) {
             chainLevel
         } else {
             base
         }
-    if (call.isSideCall && effective.ordinal > HttpLogLevel.HEADERS.ordinal) {
-        effective = HttpLogLevel.HEADERS
-    }
-    return effective
+    return if (call.isSideCall && effective.ordinal > HttpLogLevel.HEADERS.ordinal) HttpLogLevel.HEADERS else effective
 }
 
 private fun effectiveMediaType(

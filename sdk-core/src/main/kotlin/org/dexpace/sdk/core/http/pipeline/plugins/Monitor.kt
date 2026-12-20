@@ -94,15 +94,7 @@ public class Monitor private constructor(
         val entry = SubscriberEntry(definition, handler)
         lock.withLock {
             val current = subscribersByDefinition[definition]
-            val updated =
-                if (current == null) {
-                    arrayOf<SubscriberEntry<*>>(entry)
-                } else {
-                    Array<SubscriberEntry<*>>(current.size + 1) { i ->
-                        if (i < current.size) current[i] else entry
-                    }
-                }
-            subscribersByDefinition[definition] = updated
+            subscribersByDefinition[definition] = if (current == null) arrayOf(entry) else current + entry
             activeCount += 1
         }
         return MonitorSubscription(entry)
@@ -167,16 +159,8 @@ public class Monitor private constructor(
     }
 
     private inner class MonitorEventSink : EventSink {
-        override fun observes(definition: EventDefinition<*>): Boolean {
-            if (activeCount == 0) {
-                return false
-            }
-            val entries = subscribersByDefinition[definition]
-            if (entries == null || entries.isEmpty()) {
-                return false
-            }
-            return delivering.get() != true
-        }
+        override fun observes(definition: EventDefinition<*>): Boolean =
+            activeCount != 0 && !subscribersByDefinition[definition].isNullOrEmpty() && delivering.get() != true
 
         override fun <T : Any> accept(
             definition: EventDefinition<T>,
@@ -187,7 +171,7 @@ public class Monitor private constructor(
                 return
             }
             val entries = subscribersByDefinition[definition]
-            if (entries == null || entries.isEmpty()) {
+            if (entries.isNullOrEmpty()) {
                 return
             }
             if (delivering.get() == true) {

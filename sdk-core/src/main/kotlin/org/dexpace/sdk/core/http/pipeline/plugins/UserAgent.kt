@@ -76,8 +76,7 @@ public class UserAgent private constructor(
         val existingValues = request.headers.values(headerName)
         val newValues =
             when {
-                existingValues.isEmpty() -> listOf(tokenLine)
-                mode == Mode.REPLACE -> listOf(tokenLine)
+                existingValues.isEmpty() || mode == Mode.REPLACE -> listOf(tokenLine)
                 else -> {
                     val head = existingValues.first()
                     val appendedHead = if (head.isEmpty()) tokenLine else "$head $tokenLine"
@@ -97,11 +96,11 @@ public class UserAgent private constructor(
         private var mode: Mode = Mode.APPEND
 
         internal constructor(plugin: UserAgent) : this() {
-            this.tokens.clear()
-            this.tokens.addAll(plugin.tokens)
-            this.seeded = true
-            this.headerName = plugin.headerName
-            this.mode = plugin.mode
+            tokens.clear()
+            tokens.addAll(plugin.tokens)
+            seeded = true
+            headerName = plugin.headerName
+            mode = plugin.mode
         }
 
         /**
@@ -123,13 +122,13 @@ public class UserAgent private constructor(
         /** Sets the header name to write. Defaults to [HttpHeaderName.USER_AGENT]. */
         public fun headerName(value: HttpHeaderName): Builder =
             apply {
-                this.headerName = value
+                headerName = value
             }
 
         /** Sets the reconciliation [Mode]. Defaults to [Mode.APPEND]. */
         public fun mode(value: Mode): Builder =
             apply {
-                this.mode = value
+                mode = value
             }
 
         /** Builds an immutable [UserAgent] plugin. */

@@ -289,18 +289,15 @@ internal class RetryStage(
         customDelay: Duration?,
         parsedHint: Duration?,
     ): ScheduledWait {
-        if (customDelay != null) {
-            return ScheduledWait(RetryAfter.clampPacingDelay(customDelay), isRetryAfterUsed = false)
-        }
-        if (parsedHint != null) {
-            return ScheduledWait(RetryAfter.clampPacingDelay(parsedHint), isRetryAfterUsed = true)
-        }
-        val fixed = config.fixedDelay
-        if (fixed != null) {
-            return ScheduledWait(RetryAfter.clampPacingDelay(fixed), isRetryAfterUsed = false)
-        }
-        val backoff = RetryBackoff.computeDelay(attempt, config.baseDelay, config.maxDelay)
-        return ScheduledWait(RetryAfter.clampPacingDelay(backoff), isRetryAfterUsed = false)
+        val delay =
+            customDelay
+                ?: parsedHint
+                ?: config.fixedDelay
+                ?: RetryBackoff.computeDelay(attempt, config.baseDelay, config.maxDelay)
+        return ScheduledWait(
+            RetryAfter.clampPacingDelay(delay),
+            isRetryAfterUsed = customDelay == null && parsedHint != null,
+        )
     }
 
     private fun shouldGiveUpBeforeWait(

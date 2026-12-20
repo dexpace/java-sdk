@@ -139,21 +139,16 @@ public class Auth private constructor(
             }
 
         /** Builds an immutable [Auth] plugin instance. */
-        override fun build(): Auth {
-            val ordered =
-                if (authenticators.isEmpty()) {
-                    emptyList()
-                } else {
-                    Collections.unmodifiableList(ArrayList(authenticators.values))
-                }
-            val byScheme =
-                if (authenticators.isEmpty()) {
-                    emptyMap()
-                } else {
-                    Collections.unmodifiableMap(LinkedHashMap(authenticators))
-                }
-            return Auth(ordered, byScheme, defaultSecurity)
-        }
+        override fun build(): Auth =
+            if (authenticators.isEmpty()) {
+                Auth(emptyList(), emptyMap(), defaultSecurity)
+            } else {
+                Auth(
+                    orderedAuthenticators = Collections.unmodifiableList(ArrayList(authenticators.values)),
+                    authenticatorsByScheme = Collections.unmodifiableMap(LinkedHashMap(authenticators)),
+                    defaultSecurity = defaultSecurity,
+                )
+            }
     }
 
     /** Constants and factory for [Auth]. */
@@ -180,15 +175,9 @@ internal class AuthStage(
     private val authenticatorsByScheme: Map<String, Authenticator>,
     private val defaultSecurity: SecurityRequirement?,
 ) : SlotStage {
+    // Unset, a call without a security option is anonymous (AUTH-4): say so, as it sends no credential.
     override val description: String =
-        buildString {
-            append("authenticators=[")
-            append(orderedAuthenticators.joinToString(", ") { it.toString() })
-            append(']')
-            append(", defaultSecurity=")
-            // Unset, a call without a security option is anonymous (AUTH-4): say so, as it sends no credential.
-            append(defaultSecurity ?: "none")
-        }
+        "authenticators=$orderedAuthenticators, defaultSecurity=${defaultSecurity ?: "none"}"
 
     override fun isActiveFor(
         call: Call,
@@ -289,7 +278,7 @@ internal class AuthStage(
         var current = initial
         for (item in selected) {
             val stage = item.authenticator.authenticateAsync(current, call, item.scopes)
-            val next =
+            current =
                 if (stage != null) {
                     val resolved = Suspensions.awaitStage(call, stage, isTransportStage = false)
                     checkNotNull(resolved) {
@@ -307,7 +296,6 @@ internal class AuthStage(
                         "Authenticator '${item.authenticator.scheme}' returned null from authenticate"
                     }
                 }
-            current = next
         }
         return current
     }
@@ -421,16 +409,9 @@ internal class AuthStage(
         }
     }
 
-    private fun firstChallengeScheme(response: Response): String? {
-        val values = response.headers.values(HttpHeaderName.WWW_AUTHENTICATE)
-        for (value in values) {
-            val challenges = AuthChallengeParser.parse(value)
-            if (challenges.isNotEmpty()) {
-                return challenges[0].scheme
-            }
-        }
-        return null
-    }
+    private fun firstChallengeScheme(response: Response): String? =
+        response.headers.values(HttpHeaderName.WWW_AUTHENTICATE)
+            .firstNotNullOfOrNull { AuthChallengeParser.parse(it).firstOrNull()?.scheme }
 
     private companion object {
         private const val HTTPS_SCHEME: String = "https"

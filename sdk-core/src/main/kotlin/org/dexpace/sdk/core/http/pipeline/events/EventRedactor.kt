@@ -72,12 +72,10 @@ internal object EventRedactor {
             return emptyHeaders
         }
         val builder = Headers.builder()
-        for (entry in entries) {
-            val name = entry.key
-            val values = entry.value
+        for ((name, values) in entries) {
             val allowed = name in allowedHeaderNames && name !in secretHeaderNames
             if (!allowed) {
-                for (i in values.indices) {
+                repeat(values.size) {
                     builder.addUnsafeNonAscii(name, REDACTED_VALUE)
                 }
             } else if (name in HeaderValueRedactor.urlValuedLowerNames) {

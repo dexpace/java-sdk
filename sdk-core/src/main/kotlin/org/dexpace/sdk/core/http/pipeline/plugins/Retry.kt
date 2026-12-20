@@ -125,16 +125,16 @@ public class Retry private constructor(
         private var attemptHeader: HttpHeaderName? = null
 
         internal constructor(source: Retry) : this() {
-            this.maxRetries = source.maxRetries
-            this.baseDelay = source.baseDelay
-            this.maxDelay = source.maxDelay
-            this.maxWait = source.maxWait
-            this.fixedDelay = source.fixedDelay
-            this.retryAfterHeaders = ArrayList(source.retryAfterHeaders)
-            this.shouldRetry = source.shouldRetry
-            this.delay = source.delay
-            this.idempotencyHeader = source.idempotencyHeader
-            this.attemptHeader = source.attemptHeader
+            maxRetries = source.maxRetries
+            baseDelay = source.baseDelay
+            maxDelay = source.maxDelay
+            maxWait = source.maxWait
+            fixedDelay = source.fixedDelay
+            retryAfterHeaders = ArrayList(source.retryAfterHeaders)
+            shouldRetry = source.shouldRetry
+            delay = source.delay
+            idempotencyHeader = source.idempotencyHeader
+            attemptHeader = source.attemptHeader
         }
 
         /**
@@ -143,7 +143,7 @@ public class Retry private constructor(
          */
         public fun maxRetries(value: Int): Builder =
             apply {
-                this.maxRetries = value
+                maxRetries = value
             }
 
         /**
@@ -152,7 +152,7 @@ public class Retry private constructor(
          */
         public fun baseDelay(value: Duration): Builder =
             apply {
-                this.baseDelay = value
+                baseDelay = value
             }
 
         /**
@@ -161,7 +161,7 @@ public class Retry private constructor(
          */
         public fun maxDelay(value: Duration): Builder =
             apply {
-                this.maxDelay = value
+                maxDelay = value
             }
 
         /**
@@ -172,7 +172,7 @@ public class Retry private constructor(
          */
         public fun maxWait(value: Duration): Builder =
             apply {
-                this.maxWait = value
+                maxWait = value
             }
 
         /**
@@ -182,7 +182,7 @@ public class Retry private constructor(
          */
         public fun fixedDelay(value: Duration?): Builder =
             apply {
-                this.fixedDelay = value
+                fixedDelay = value
             }
 
         /**
@@ -192,7 +192,7 @@ public class Retry private constructor(
          */
         public fun retryAfterHeaders(value: List<HttpHeaderName>): Builder =
             apply {
-                this.retryAfterHeaders = ArrayList(value)
+                retryAfterHeaders = ArrayList(value)
             }
 
         /**
@@ -205,7 +205,7 @@ public class Retry private constructor(
          */
         public fun shouldRetry(value: RetryPredicate): Builder =
             apply {
-                this.shouldRetry = value
+                shouldRetry = value
             }
 
         /**
@@ -215,7 +215,7 @@ public class Retry private constructor(
          */
         public fun delay(value: RetryDelay): Builder =
             apply {
-                this.delay = value
+                delay = value
             }
 
         /**
@@ -224,7 +224,7 @@ public class Retry private constructor(
          */
         public fun idempotencyHeader(value: HttpHeaderName): Builder =
             apply {
-                this.idempotencyHeader = value
+                idempotencyHeader = value
             }
 
         /**
@@ -233,7 +233,7 @@ public class Retry private constructor(
          */
         public fun attemptHeader(value: HttpHeaderName?): Builder =
             apply {
-                this.attemptHeader = value
+                attemptHeader = value
             }
 
         /**

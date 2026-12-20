@@ -68,12 +68,7 @@ public class Logging private constructor(
     override fun install(builder: HttpPipeline.Builder) {
         builder.configureLoggingSlot(LoggingStage(this))
         builder.configureEventRedaction(allowedHeaderNames, allowedQueryParamNames)
-        val activeTracer = tracer
-        if (activeTracer != null) {
-            builder.configureCallSpan(LoggingCallSpanLifecycle(activeTracer))
-        } else {
-            builder.configureCallSpan(null)
-        }
+        builder.configureCallSpan(tracer?.let { LoggingCallSpanLifecycle(it) })
     }
 
     /**
@@ -86,16 +81,10 @@ public class Logging private constructor(
             b.allowedHeaderNames(allowedHeaderNames)
             b.allowedQueryParamNames(allowedQueryParamNames)
             b.redactedHeaderNamesLogged(redactedHeaderNamesLogged)
-            val activeTracer = tracer
-            if (activeTracer != null) {
-                b.tracer(activeTracer)
-            }
+            tracer?.let { b.tracer(it) }
             b.bodyPreviewMaxBytes(bodyPreviewMaxBytes)
             b.readAheadPreview(readAheadPreview)
-            val customLogger = configuredLogger
-            if (customLogger != null) {
-                b.logger(customLogger)
-            }
+            configuredLogger?.let { b.logger(it) }
         }
 
     override fun toString(): String =
@@ -121,20 +110,17 @@ public class Logging private constructor(
          * Sets the default [HttpLogLevel] applied when per-call options omit [LEVEL]. Defaults to
          * [HttpLogLevel.NONE].
          */
-        public fun level(value: HttpLogLevel): Builder {
-            this.level = value
-            return this
-        }
+        public fun level(value: HttpLogLevel): Builder = apply { level = value }
 
         /**
          * Sets the header names allowed to be logged verbatim (unless registered as secrets).
          *
          * Copies [value] defensively so later caller mutations never affect the built plugin.
          */
-        public fun allowedHeaderNames(value: Set<HttpHeaderName>): Builder {
-            this.allowedHeaderNames = Collections.unmodifiableSet(LinkedHashSet(value))
-            return this
-        }
+        public fun allowedHeaderNames(value: Set<HttpHeaderName>): Builder =
+            apply {
+                allowedHeaderNames = Collections.unmodifiableSet(LinkedHashSet(value))
+            }
 
         /**
          * Sets the query parameter names allowed to appear unredacted in logged URLs and
@@ -142,52 +128,37 @@ public class Logging private constructor(
          *
          * Copies [value] defensively so later caller mutations never affect the built plugin.
          */
-        public fun allowedQueryParamNames(value: Set<String>): Builder {
-            this.allowedQueryParamNames = Collections.unmodifiableSet(LinkedHashSet(value))
-            return this
-        }
+        public fun allowedQueryParamNames(value: Set<String>): Builder =
+            apply {
+                allowedQueryParamNames = Collections.unmodifiableSet(LinkedHashSet(value))
+            }
 
         /**
          * Controls whether non-allow-listed and secret headers are emitted with `"REDACTED"`
          * (`true`, the default) or omitted from log lines (`false`).
          */
-        public fun redactedHeaderNamesLogged(value: Boolean): Builder {
-            this.redactedHeaderNamesLogged = value
-            return this
-        }
+        public fun redactedHeaderNamesLogged(value: Boolean): Builder = apply { redactedHeaderNamesLogged = value }
 
         /**
          * Configures the [Tracer] used to open one call span per call and one child span per
          * transport attempt.
          */
-        public fun tracer(value: Tracer): Builder {
-            this.tracer = value
-            return this
-        }
+        public fun tracer(value: Tracer): Builder = apply { tracer = value }
 
         /**
          * Sets the maximum number of body bytes retained for logging previews under
          * [HttpLogLevel.BODY_AND_HEADERS]. Defaults to 8 KiB. A negative value fails [build].
          */
-        public fun bodyPreviewMaxBytes(value: Int): Builder {
-            this.bodyPreviewMaxBytes = value
-            return this
-        }
+        public fun bodyPreviewMaxBytes(value: Int): Builder = apply { bodyPreviewMaxBytes = value }
 
         /**
          * Enables opt-in bounded read-ahead preview via [org.dexpace.sdk.core.http.response.peek]
          * for known-length non-SSE responses at or below [bodyPreviewMaxBytes]. Defaults to `false`.
          */
-        public fun readAheadPreview(value: Boolean): Builder {
-            this.readAheadPreview = value
-            return this
-        }
+        public fun readAheadPreview(value: Boolean): Builder = apply { readAheadPreview = value }
 
         @JvmSynthetic
-        internal fun logger(value: ClientLogger): Builder {
-            this.configuredLogger = value
-            return this
-        }
+        internal fun logger(value: ClientLogger): Builder = apply { configuredLogger = value }
 
         /**
          * Validates configuration and constructs an immutable [Logging] plugin.
@@ -237,32 +208,30 @@ public class Logging private constructor(
 
         internal val defaultAllowedHeaders: Set<HttpHeaderName> =
             Collections.unmodifiableSet(
-                LinkedHashSet(
-                    listOf(
-                        HttpHeaderName.ACCEPT,
-                        HttpHeaderName.ACCEPT_ENCODING,
-                        HttpHeaderName.ACCEPT_LANGUAGE,
-                        HttpHeaderName.CACHE_CONTROL,
-                        HttpHeaderName.CONNECTION,
-                        HttpHeaderName.CONTENT_DISPOSITION,
-                        HttpHeaderName.CONTENT_ENCODING,
-                        HttpHeaderName.CONTENT_LENGTH,
-                        HttpHeaderName.CONTENT_RANGE,
-                        HttpHeaderName.CONTENT_TYPE,
-                        HttpHeaderName.DATE,
-                        HttpHeaderName.ETAG,
-                        HttpHeaderName.EXPIRES,
-                        HttpHeaderName.HOST,
-                        HttpHeaderName.LAST_MODIFIED,
-                        HttpHeaderName.LOCATION,
-                        HttpHeaderName.RANGE,
-                        HttpHeaderName.RETRY_AFTER,
-                        HttpHeaderName.TRANSFER_ENCODING,
-                        HttpHeaderName.USER_AGENT,
-                        HttpHeaderName.VIA,
-                        HttpHeaderName.X_FORWARDED_FOR,
-                        HttpHeaderName.X_REQUEST_ID,
-                    ),
+                linkedSetOf(
+                    HttpHeaderName.ACCEPT,
+                    HttpHeaderName.ACCEPT_ENCODING,
+                    HttpHeaderName.ACCEPT_LANGUAGE,
+                    HttpHeaderName.CACHE_CONTROL,
+                    HttpHeaderName.CONNECTION,
+                    HttpHeaderName.CONTENT_DISPOSITION,
+                    HttpHeaderName.CONTENT_ENCODING,
+                    HttpHeaderName.CONTENT_LENGTH,
+                    HttpHeaderName.CONTENT_RANGE,
+                    HttpHeaderName.CONTENT_TYPE,
+                    HttpHeaderName.DATE,
+                    HttpHeaderName.ETAG,
+                    HttpHeaderName.EXPIRES,
+                    HttpHeaderName.HOST,
+                    HttpHeaderName.LAST_MODIFIED,
+                    HttpHeaderName.LOCATION,
+                    HttpHeaderName.RANGE,
+                    HttpHeaderName.RETRY_AFTER,
+                    HttpHeaderName.TRANSFER_ENCODING,
+                    HttpHeaderName.USER_AGENT,
+                    HttpHeaderName.VIA,
+                    HttpHeaderName.X_FORWARDED_FOR,
+                    HttpHeaderName.X_REQUEST_ID,
                 ),
             )
 
