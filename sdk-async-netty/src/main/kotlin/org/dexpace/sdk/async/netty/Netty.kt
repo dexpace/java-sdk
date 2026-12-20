@@ -61,19 +61,21 @@ private fun bridgeToNetty(
 ): Future<Response> {
     val promise = promiseExecutor.newPromise<Response>()
     source.whenComplete { response, error ->
-        if (error != null) {
-            val cause = Futures.unwrap(error)
-            if (cause is CancellationException) {
-                promise.cancel(false)
-            } else {
-                promise.tryFailure(cause)
+        when {
+            error != null -> {
+                val cause = Futures.unwrap(error)
+                if (cause is CancellationException) {
+                    promise.cancel(false)
+                } else {
+                    promise.tryFailure(cause)
+                }
             }
-        } else if (response != null) {
-            if (!promise.trySuccess(response)) {
-                closeQuietly(response)
+            response != null -> {
+                if (!promise.trySuccess(response)) {
+                    closeQuietly(response)
+                }
             }
-        } else {
-            promise.tryFailure(IllegalStateException("Sender completed with null response"))
+            else -> promise.tryFailure(IllegalStateException("Sender completed with null response"))
         }
     }
     promise.addListener { future ->
