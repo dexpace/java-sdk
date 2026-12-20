@@ -157,8 +157,9 @@ internal class RequestAdapter(
             )
 
         /**
-         * Returns `true` when [url] has an ASCII `http` or `https` scheme, converts cleanly to
-         * [URI] with a non-null host, and carries a port of at most 65535 (SD-29, TRANSPORT-38).
+         * Returns `true` when [url] has an ASCII `http` or `https` scheme and an authority, converts
+         * cleanly to [URI] with a non-null host, and carries a port of at most 65535 (SD-29,
+         * TRANSPORT-38).
          */
         internal fun canSend(url: URL): Boolean {
             if (!UrlParts.isHttpScheme(url.protocol) || UrlParts.hasNoAuthority(url)) {

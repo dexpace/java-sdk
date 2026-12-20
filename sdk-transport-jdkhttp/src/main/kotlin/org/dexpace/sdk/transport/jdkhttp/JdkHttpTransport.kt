@@ -168,8 +168,8 @@ public class JdkHttpTransport private constructor(
         }
 
     /**
-     * Returns `true` when [url] has an ASCII `http` or `https` scheme, converts to a [java.net.URI]
-     * with a host, and has a port of at most 65535 (SD-29, TRANSPORT-38).
+     * Returns `true` when [url] has an ASCII `http` or `https` scheme and an authority, converts to a
+     * [java.net.URI] with a host, and has a port of at most 65535 (SD-29, TRANSPORT-38).
      */
     override fun canSend(url: URL): Boolean = RequestAdapter.canSend(url)
 
