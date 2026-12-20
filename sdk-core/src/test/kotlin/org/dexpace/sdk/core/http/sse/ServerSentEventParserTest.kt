@@ -289,4 +289,26 @@ class ServerSentEventParserTest {
         assertEquals(ServerSentEvent(data = listOf("sliced")), parser.poll())
         assertNull(parser.poll())
     }
+
+    @Test
+    fun `a long line's buffer is dropped once the line ends, a short line's kept`() {
+        val parser = ServerSentEventParser()
+        val field = ServerSentEventParser::class.java.getDeclaredField("lineBuffer").apply { isAccessible = true }
+        fun feedInTwoChunks(line: String) {
+            // Split so the line is buffered rather than decoded in place from one chunk.
+            val bytes = line.toByteArray(Charsets.UTF_8)
+            val half = bytes.size / 2
+            parser.feed(bytes, 0, half)
+            parser.feed(bytes, half, bytes.size - half)
+        }
+
+        val initial = field.get(parser)
+        feedInTwoChunks("data: short\n")
+        assertTrue(field.get(parser) === initial, "a short line keeps the buffer")
+
+        feedInTwoChunks("data: " + "x".repeat(1 shl 20) + "\n")
+        assertTrue(field.get(parser) !== initial, "a 1 MiB line's buffer must not be kept for the stream's life")
+        feedInTwoChunks("\n")
+        assertEquals(listOf("short", "x".repeat(1 shl 20)), parser.poll()!!.data)
+    }
 }

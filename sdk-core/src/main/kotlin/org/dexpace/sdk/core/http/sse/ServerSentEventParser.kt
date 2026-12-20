@@ -30,7 +30,7 @@ import java.util.ArrayDeque
  * **Threading**: not thread-safe. Drive from a single thread.
  */
 internal class ServerSentEventParser {
-    private val lineBuffer = ByteArrayOutputStream()
+    private var lineBuffer = ByteArrayOutputStream()
     private val pendingEvents = ArrayDeque<ServerSentEvent>()
 
     private var bomResolved: Boolean = false
@@ -82,7 +82,7 @@ internal class ServerSentEventParser {
         }
         if (lineBuffer.size() > 0) {
             val line = lineBuffer.toString(UTF_8_NAME)
-            lineBuffer.reset()
+            clearLineBuffer()
             processLine(line)
         }
         if (hasField) {
@@ -169,7 +169,7 @@ internal class ServerSentEventParser {
             lineBuffer.write(bytes, start, end - start)
         }
         val line = lineBuffer.toString(UTF_8_NAME)
-        lineBuffer.reset()
+        clearLineBuffer()
         return line
     }
 
@@ -261,7 +261,21 @@ internal class ServerSentEventParser {
             line.substring(start)
         }
 
+    /**
+     * `reset()` keeps the buffer's peak capacity, so one long line would pin its memory for the rest
+     * of the stream; a buffer grown past [RETAINED_LINE_BUFFER_BYTES] is dropped instead.
+     */
+    private fun clearLineBuffer() {
+        if (lineBuffer.size() > RETAINED_LINE_BUFFER_BYTES) {
+            lineBuffer = ByteArrayOutputStream()
+        } else {
+            lineBuffer.reset()
+        }
+    }
+
     private companion object {
+        private const val RETAINED_LINE_BUFFER_BYTES: Int = 8 * 1024
+
         private const val LF: Byte = 0x0A
         private const val CR: Byte = 0x0D
         private const val NULL_CHAR: Char = '\u0000'
