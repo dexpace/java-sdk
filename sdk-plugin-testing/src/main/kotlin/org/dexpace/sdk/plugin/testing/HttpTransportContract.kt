@@ -597,16 +597,19 @@ public abstract class HttpTransportContract {
                     )
                 }
             }
-            // No authority, so no host, in each spelling `URL` allows: a parser that read a host
+            // No authority, so no host, in three spellings `URL` allows: a parser that read a host
             // from the rest, as a re-parse of `http://localhost:<port>/` does, would reach the server.
             val sentBefore = server.requestCount
             for (url in noAuthorityUrls("localhost:$port/")) {
-                assertFalse(transport.canSend(url), "canSend must refuse the no-authority URL ${spelled(url)}")
+                assertFalse(
+                    transport.canSend(url),
+                    "canSend must refuse the no-authority URL ${describeWithAuthority(url)}",
+                )
                 val req = Request.builder().method(Method.GET).url(url).build()
                 assertInstanceOf(
                     IllegalArgumentException::class.java,
                     catchFailure { transport.execute(req, Call.NONE).close() },
-                    "execute must refuse the no-authority URL ${spelled(url)}",
+                    "execute must refuse the no-authority URL ${describeWithAuthority(url)}",
                 )
             }
             assertEquals(sentBefore, server.requestCount, "a no-authority URL must never reach the server")
@@ -1140,7 +1143,7 @@ public abstract class HttpTransportContract {
                     assertInstanceOf(
                         IllegalArgumentException::class.java,
                         failure,
-                        "transport must refuse ${spelled(url)} with IAE, got $failure",
+                        "transport must refuse ${describeWithAuthority(url)} with IAE, got $failure",
                     )
                     assertNoPlantedSecretInCauseChain(failure, "planted")
                     assertNull(failure.cause, "URL adaptation failure must carry no native cause")
@@ -1802,7 +1805,7 @@ public abstract class HttpTransportContract {
         }
 
     /**
-     * `http` URLs with no authority, so no host (RFC 9110 section 4.2.1), in each spelling `URL`
+     * `http` URLs with no authority, so no host (RFC 9110 section 4.2.1), in three spellings `URL`
      * allows, followed by [rest]: one with no `//`, one with an empty authority, which prints the
      * same, and one whose path starts `//`, which prints as `http://` and [rest].
      */
@@ -1814,7 +1817,8 @@ public abstract class HttpTransportContract {
         )
 
     /** [url] with its authority beside it, which tells apart spellings that print the same. */
-    private fun spelled(url: URL): String = "$url (authority ${url.authority?.let { "\"$it\"" } ?: "none"})"
+    private fun describeWithAuthority(url: URL): String =
+        "$url (authority ${url.authority?.let { "\"$it\"" } ?: "none"})"
 
     private fun holdHeadersDispatcher(
         release: CountDownLatch,
