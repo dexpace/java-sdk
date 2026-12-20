@@ -277,6 +277,28 @@ class OpenTelemetryTracingTest {
     }
 
     @Test
+    fun `empty ids from another OpenTelemetry implementation report the W3C invalid sentinels`() {
+        // The OpenTelemetry SDK's SpanContext never holds an empty id, but SpanContext is an interface
+        // another implementation may answer with one; the bridge reports the sentinels (OBS-26).
+        val emptyIds: SpanContext =
+            recordingProxy(mutableListOf()) { method ->
+                when (method.name) {
+                    "getTraceId", "getSpanId" -> ""
+                    else -> chainedOrDefault(method, null)
+                }
+            }
+        val otelSpan: io.opentelemetry.api.trace.Span =
+            recordingProxy(mutableListOf()) { method ->
+                if (method.name == "getSpanContext") emptyIds else chainedOrDefault(method, null)
+            }
+
+        val span = OpenTelemetrySpan(otelSpan)
+
+        assertEquals(TraceId.getInvalid(), span.traceId)
+        assertEquals(OtelSpanId.getInvalid(), span.spanId)
+    }
+
+    @Test
     fun `secret header and secret query parameter never leak into exported spans`() {
         val authSecret = "planted-auth-secret-991"
         val querySecret = "planted-query-secret-773"
