@@ -465,7 +465,7 @@ class OpenTelemetryTracingTest {
 
     @Test
     fun `end with throwable whose getMessage throws still ends and exports error span`() {
-        val sdkTracer = OpenTelemetryTracing.tracer(requireNotNull(tracerProvider).get("test"))
+        val sdkTracer = OpenTelemetryTracing.tracer(activeProvider().get("test"))
         val span = sdkTracer.startSpan("throwing-message-span")
         val broken =
             object : RuntimeException() {
@@ -473,14 +473,14 @@ class OpenTelemetryTracingTest {
                     get() = error("message boom")
             }
         span.end(broken)
-        val exported = requireNotNull(exporter).finishedSpanItems
+        val exported = activeExporter().finishedSpanItems
         assertEquals(1, exported.size, "span must still end and export even when recordException throws")
         assertEquals(StatusCode.ERROR, exported.single().status.statusCode)
     }
 
     @Test
     fun `tracer and span callbacks are safe under concurrent start, mutation, and end`() {
-        val sdkTracer = OpenTelemetryTracing.tracer(requireNotNull(tracerProvider).get("test"))
+        val sdkTracer = OpenTelemetryTracing.tracer(activeProvider().get("test"))
         val shared = sdkTracer.startSpan("shared-concurrent-span")
         val threads = 8
         val barrier = CyclicBarrier(threads)
@@ -506,8 +506,8 @@ class OpenTelemetryTracingTest {
                     }
                 }
             futures.forEach { it.get(5, TimeUnit.SECONDS) }
-            assertEquals(null, failure.get(), "concurrent tracer/span callbacks must not throw")
-            assertEquals(threads + 1, requireNotNull(exporter).finishedSpanItems.size)
+            assertNull(failure.get(), "concurrent tracer/span callbacks must not throw")
+            assertEquals(threads + 1, activeExporter().finishedSpanItems.size)
         } finally {
             pool.shutdownNow()
         }
