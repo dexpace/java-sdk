@@ -217,7 +217,7 @@ class NettyTest {
 
     @Test
     fun `a Sender completing with a null response fails the Netty future`() {
-        // A future completing with no response is a broken Sender (TRANSPORT-23): the promise fails
+        // A future completing with no response is a broken Sender (ASYNC-1, PIPE-57): the promise fails
         // with a message naming that, rather than succeeding with null.
         val sourceFuture = CompletableFuture<Response>()
         val nettyFuture =
