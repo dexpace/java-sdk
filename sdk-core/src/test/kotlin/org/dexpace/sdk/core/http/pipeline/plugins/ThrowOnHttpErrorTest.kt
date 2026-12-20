@@ -10,9 +10,9 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.TestExecutors.forEachDriver
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.ClientErrorException
 import org.dexpace.sdk.core.http.response.exception.HttpException
@@ -24,8 +24,6 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.io.OkioIoProvider
-import java.util.concurrent.CompletionException
-import java.util.concurrent.Executor
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -99,25 +97,9 @@ import kotlin.test.assertTrue
  * `Redirect` (intermediate 301) live in join commit J3.
  */
 class ThrowOnHttpErrorTest {
-    private val directExecutor = Executor { command -> command.run() }
-
     @BeforeTest
     fun installIo() {
         Io.installProvider(OkioIoProvider)
-    }
-
-    private fun forEachDriver(block: (send: (HttpPipeline, Request) -> Response, label: String) -> Unit) {
-        block({ pipeline, req -> pipeline.send(req) }, "sync")
-        block(
-            { pipeline, req ->
-                try {
-                    pipeline.sendAsync(req, RequestOptions.EMPTY, directExecutor).join()
-                } catch (e: CompletionException) {
-                    throw e.cause ?: e
-                }
-            },
-            "async",
-        )
     }
 
     private fun getRequest(url: String = "https://api.example.com/thing"): Request =

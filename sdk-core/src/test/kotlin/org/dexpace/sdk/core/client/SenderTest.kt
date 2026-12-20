@@ -7,7 +7,7 @@
 
 package org.dexpace.sdk.core.client
 
-import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -45,17 +45,6 @@ class SenderTest {
     fun setUp() {
         Io.installProvider(OkioIoProvider)
     }
-
-    private fun okResponse(
-        req: Request = sampleReq,
-        body: CloseCountingResponseBody = CloseCountingResponseBody.ofText("ok"),
-    ): Response =
-        Response.builder()
-            .request(req)
-            .status(Status.OK)
-            .protocol(Protocol.HTTP_1_1)
-            .body(body)
-            .build()
 
     @Test
     fun `sendAsync without an executor throws IllegalStateException synchronously and reaches no transport`() {

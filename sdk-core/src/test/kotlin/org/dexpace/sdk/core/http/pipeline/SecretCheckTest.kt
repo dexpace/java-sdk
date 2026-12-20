@@ -9,15 +9,10 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.HttpHeaderName
-import org.dexpace.sdk.core.http.common.Protocol
-import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
-import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
-import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
-import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import java.net.URL
 import kotlin.test.Test
@@ -29,29 +24,6 @@ import kotlin.test.assertTrue
 
 class SecretCheckTest {
     private val xApiKey = HttpHeaderName.fromString("X-Api-Key")
-
-    private fun okResponse(req: Request): Response =
-        Response.builder()
-            .request(req)
-            .status(Status.OK)
-            .protocol(Protocol.HTTP_1_1)
-            .body(CloseCountingResponseBody.ofText("ok"))
-            .build()
-
-    private fun secretStrippedSink(out: MutableList<SecretStripped>): EventSink =
-        object : EventSink {
-            override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.SECRET_STRIPPED
-
-            override fun <T : Any> accept(
-                definition: EventDefinition<T>,
-                payload: T,
-                callId: Long,
-            ) {
-                if (definition === CoreEvents.SECRET_STRIPPED) {
-                    out.add(payload as SecretStripped)
-                }
-            }
-        }
 
     @Test
     fun `builtInHeaders contains exactly Authorization, Proxy-Authorization, and Cookie`() {

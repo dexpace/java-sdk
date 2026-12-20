@@ -10,16 +10,21 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import java.net.URL
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
+import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 internal object TestExecutors {
+    private val directExecutor = Executor { command -> command.run() }
+
     fun virtualThreadExecutorOrNull(): ExecutorService? =
         try {
             val method = Executors::class.java.getMethod("newVirtualThreadPerTaskExecutor")
@@ -67,4 +72,23 @@ internal object TestExecutors {
             .protocol(Protocol.HTTP_1_1)
             .body(body)
             .build()
+
+    /**
+     * Runs [block] once per driver: labelled `sync`, `send` calls [HttpPipeline.send]; labelled
+     * `async`, it joins [HttpPipeline.sendAsync] on a direct executor and rethrows a failure's
+     * cause rather than its [CompletionException].
+     */
+    fun forEachDriver(block: (send: (HttpPipeline, Request) -> Response, label: String) -> Unit) {
+        block({ pipeline, req -> pipeline.send(req) }, "sync")
+        block(
+            { pipeline, req ->
+                try {
+                    pipeline.sendAsync(req, RequestOptions.EMPTY, directExecutor).join()
+                } catch (e: CompletionException) {
+                    throw e.cause ?: e
+                }
+            },
+            "async",
+        )
+    }
 }

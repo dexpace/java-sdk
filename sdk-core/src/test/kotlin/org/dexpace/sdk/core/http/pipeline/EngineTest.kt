@@ -26,6 +26,7 @@ import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse
 import org.dexpace.sdk.core.http.pipeline.events.CallFinished
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
@@ -97,17 +98,6 @@ import kotlin.test.assertTrue
 class EngineTest {
     private val sampleReq = Request.builder().method(Method.GET).url(URL("https://api.example/e")).build()
     private val markerHeader = "X-Call-Marker"
-
-    private fun okResponse(
-        req: Request = sampleReq,
-        body: CloseCountingResponseBody = CloseCountingResponseBody.ofText("ok"),
-    ): Response =
-        Response.builder()
-            .request(req)
-            .status(Status.OK)
-            .protocol(Protocol.HTTP_1_1)
-            .body(body)
-            .build()
 
     @Test
     fun `fast path 2 checks the deadline before calling the transport`() {

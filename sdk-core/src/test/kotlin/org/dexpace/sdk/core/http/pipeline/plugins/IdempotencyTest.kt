@@ -10,15 +10,14 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.TestExecutors.forEachDriver
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.io.OkioIoProvider
 import java.util.UUID
-import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -62,19 +61,12 @@ import kotlin.test.assertTrue
  * join commit J3.
  */
 class IdempotencyTest {
-    private val directExecutor = Executor { command -> command.run() }
-
     private val uuidRegex: Regex =
         Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
     @BeforeTest
     fun installIo() {
         Io.installProvider(OkioIoProvider)
-    }
-
-    private fun forEachDriver(block: (send: (HttpPipeline, Request) -> Response, label: String) -> Unit) {
-        block({ pipeline, req -> pipeline.send(req) }, "sync")
-        block({ pipeline, req -> pipeline.sendAsync(req, RequestOptions.EMPTY, directExecutor).join() }, "async")
     }
 
     private fun request(

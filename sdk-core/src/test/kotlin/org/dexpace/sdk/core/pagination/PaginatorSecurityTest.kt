@@ -26,11 +26,9 @@ import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
-import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
-import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
-import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.secretStrippedSink
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -124,21 +122,6 @@ class PaginatorSecurityTest {
                 .get(10, TimeUnit.SECONDS)
         } else {
             Paginator(sender, initial, strategy, options = options).iterateAll().toList()
-        }
-
-    private fun secretStrippedSink(out: MutableList<SecretStripped>): EventSink =
-        object : EventSink {
-            override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.SECRET_STRIPPED
-
-            override fun <T : Any> accept(
-                definition: EventDefinition<T>,
-                payload: T,
-                callId: Long,
-            ) {
-                if (definition === CoreEvents.SECRET_STRIPPED) {
-                    out.add(payload as SecretStripped)
-                }
-            }
         }
 
     private fun allBuiltInAuthenticators(): List<Pair<String, Authenticator>> =

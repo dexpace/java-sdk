@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse
 import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
 import org.dexpace.sdk.core.http.pipeline.events.AttemptStarted
 import org.dexpace.sdk.core.http.pipeline.events.AuthChallenged
@@ -147,17 +148,6 @@ class AuthTest {
 
     private fun getRequest(url: String = "https://api.example/v1/items"): Request =
         Request.builder().get().url(url).build()
-
-    private fun okResponse(
-        req: Request,
-        body: CloseCountingResponseBody = CloseCountingResponseBody.ofText("ok"),
-    ): Response =
-        Response.builder()
-            .request(req)
-            .status(Status.OK)
-            .protocol(Protocol.HTTP_1_1)
-            .body(body)
-            .build()
 
     private fun unauthorizedResponse(
         req: Request,
