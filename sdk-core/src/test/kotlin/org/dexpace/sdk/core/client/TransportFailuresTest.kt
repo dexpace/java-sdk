@@ -277,6 +277,8 @@ class TransportFailuresTest {
         val live = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
         val foreign = CancellationException("someone else's stage")
         assertSame(foreign, TransportFailures.classifyAsync(foreign, live))
+        val wrappedForeign = CompletionException(foreign)
+        assertSame(wrappedForeign, TransportFailures.classifyAsync(wrappedForeign, live), "unchanged means as given")
     }
 
     @Test

@@ -313,6 +313,24 @@ class ProxyOptionsTest {
     }
 
     @Test
+    fun `fromConfiguration decodes an HTTPS_PROXY username given with no password`() {
+        // The userinfo holds no literal colon, so it is all username: decoded, and refused when
+        // the decoding yields a colon (AUTH-14).
+        fun resolve(url: String): ProxyOptions? =
+            ProxyOptions.fromConfiguration(
+                Configuration.Builder()
+                    .envSource { name -> if (name == "HTTPS_PROXY") url else null }
+                    .propsSource { null }
+                    .build(),
+            )
+        val decoded = resolve("http://al%40ice@proxy.example.com:8080")
+        assertNotNull(decoded)
+        assertEquals("al@ice", decoded.username)
+        assertNull(decoded.password)
+        assertNull(resolve("http://dom%3Aalice@proxy.example.com:8080"))
+    }
+
+    @Test
     fun `fromConfiguration refuses an https proxyUser holding a colon`() {
         val cfg =
             Configuration.Builder()

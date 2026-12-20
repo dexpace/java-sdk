@@ -163,6 +163,7 @@ class MediaTypeTest {
         assertEquals("abc\\", MediaType.parse("multipart/form-data; boundary=\"abc\\\\\"").parameters["boundary"])
         assertEquals("abc\"", MediaType.parse("multipart/form-data; boundary=\"abc\\\"\"").parameters["boundary"])
         val rendered = MediaType.of("multipart", "form-data", mapOf("boundary" to "ends\\"))
+        assertTrue(rendered.toString().endsWith("boundary=\"ends\\\\\""), rendered.toString())
         assertEquals(rendered, MediaType.parse(rendered.toString()))
     }
 
