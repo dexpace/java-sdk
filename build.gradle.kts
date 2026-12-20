@@ -139,15 +139,19 @@ allprojects {
             explicitApi = org.jetbrains.kotlin.gradle.dsl.ExplicitApiMode.Strict
         }
 
-        // NOTE: Any new module that REQUIRES JDK 21+ APIs (e.g. virtual threads, sequenced
-        // collections) MUST override both `jvmToolchain(21)` in its kotlin/java extension
-        // blocks AND set `compilerOptions { jvmTarget.set(JvmTarget.JVM_21) }` in its own
-        // build script. Failing to do so produces bytecode that references Java 21 stdlib
-        // symbols but targets JVM_1_8 format — consumers on JDK 8 will see NoSuchMethodError
-        // at runtime, and Gradle's JVM-target-validation will reject the mismatch.
+        // NOTE: Any new module that REQUIRES a newer JDK's APIs (e.g. virtual threads, sequenced
+        // collections) MUST override all three of `jvmToolchain(N)`, the `java { sourceCompatibility
+        // / targetCompatibility + toolchain }` block, and `compilerOptions { jvmTarget.set(...) }`
+        // in its own build script (CLAUDE.md, "Conventions"). Overriding only the toolchain
+        // produces bytecode that references newer stdlib symbols but targets JVM_1_8 format —
+        // consumers on JDK 8 will see NoSuchMethodError at runtime — and omitting the `java {}`
+        // block trips Gradle's JVM-target validation.
         tasks.withType<KotlinCompile>().configureEach {
             compilerOptions {
                 jvmTarget.set(JvmTarget.JVM_1_8)
+                // Interface default methods compile to real JVM defaults with no `DefaultImpls`
+                // shims: nothing has been published that compiled against the shims
+                // (.claude/skills/java-sdk-checking-style/references/departures.md#jvm-default-no-compatibility).
                 jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)
                 allWarningsAsErrors.set(true)
             }

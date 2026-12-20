@@ -377,10 +377,10 @@ On the request side, replayable bodies (including `FileRequestBody`) are preview
 Wire authenticators through the `Auth` plugin and select them with `SecurityRequirement`:
 
 - `ApiKeyAuthenticator.header(...)`, `.query(...)`, `.cookie(...)`
-- `HttpBearerAuthenticator(scheme, tokenCredential, refreshBuffer)` (supports `onChallenge` replay on `401`)
-- `HttpBasicAuthenticator(scheme, username, password)`
+- `HttpBearerAuthenticator(scheme, credential, refreshAhead)` (supports `onChallenge` replay on `401`)
+- `HttpBasicAuthenticator(scheme, user, password)`
 
-`Auth` runs only for trusted HTTPS origins; requests to untrusted origins skip authenticators and have registered secret headers/query parameters stripped.
+`Auth` attaches credentials only to trusted origins: requests to untrusted origins skip authenticators and have registered secret headers/query parameters stripped, and a request to a trusted origin over plain `http` that an authenticator would apply to fails with an `IllegalStateException` rather than send credentials in clear text (AUTH-28).
 
 > **Note:** `DigestChallengeHandler` exists in `org.dexpace.sdk.core.auth` as a standalone RFC 7616 helper, but it is **not** wired into `Auth` and Digest authentication is not supported out of the box (#464).
 

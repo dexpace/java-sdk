@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
  * `HttpRequest.Builder.header(...)` (where it would throw `IllegalArgumentException` and escape
  * `execute`).
  */
-class RestrictedHeadersTest {
+class RequestAdapterRestrictedHeadersTest {
     private val policy = OutboundHeaderPolicy(RequestAdapter.restrictedHeaders)
 
     @Test

@@ -75,7 +75,7 @@ public data class Request private constructor(
 
     /**
      * Mutable builder for [Request]. Implements the generic [SdkBuilder] contract so it can be
-     * driven by builder-folding pipeline steps.
+     * driven by builder-folding helpers.
      */
     public class Builder : SdkBuilder<Request> {
         private var method: Method? = null

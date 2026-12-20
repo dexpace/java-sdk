@@ -205,7 +205,7 @@ internal object BodyPublishers {
      * A failure thrown by the body's own `writeTo` is not caught: it propagates unchanged out of
      * request adaptation, before dispatch. It is not re-typed as an I/O failure, so an unchecked
      * one (a consume-once `IllegalStateException`, a serialisation bug) surfaces as it does on the
-     * OkHttp transport rather than as something `catch (IOException)` sites or a retry step act on.
+     * OkHttp transport rather than as something `catch (IOException)` sites or the Retry plugin act on.
      *
      * The copy runs on the caller's thread and ignores its interrupt flag (see [CopySink]); a body
      * whose own `writeTo` does blocking I/O still honours an interrupt there.

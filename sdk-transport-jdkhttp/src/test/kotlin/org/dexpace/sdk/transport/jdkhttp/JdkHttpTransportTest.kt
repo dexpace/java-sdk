@@ -520,7 +520,7 @@ class JdkHttpTransportTest {
     fun `expectHeaderDoesNotCrashTheRequest`() {
         // `Expect` is in the JDK's disallowed-header set — setting it directly on
         // HttpRequest.Builder throws IllegalArgumentException. The adapter must pre-drop it
-        // (RestrictedHeaders) so a user-set `Expect: 100-continue` never reaches the builder
+        // (`RequestAdapter.restrictedHeaders`) so a user-set `Expect: 100-continue` never reaches the builder
         // and the request completes normally.
         server.enqueue(MockResponse.Builder().code(200).body("ok").build())
         val request =

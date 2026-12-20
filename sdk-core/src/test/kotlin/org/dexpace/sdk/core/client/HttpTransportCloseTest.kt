@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
  *    for their own idempotency latch.
  *  - The interface is usable as `AutoCloseable` (try-with-resources / `use { ... }`).
  */
-class HttpClientCloseTest {
+class HttpTransportCloseTest {
     private val request: Request =
         Request.builder()
             .method(Method.GET)

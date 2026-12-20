@@ -147,8 +147,8 @@ class JsonResponseHandlerTest {
         val serde = JacksonSerde.withDefaults()
         val handler = jsonHandlerOrThrow(serde, Dto::class.java)
         val resp = jsonResponse("""{"error":"boom"}""", status = Status.INTERNAL_SERVER_ERROR)
-        // Mirrors handleWith: the handler runs inside response.use { }, so the live response (and its
-        // body) is closed as the block unwinds via the thrown exception.
+        // Mirrors `Sender.sendAsync(request, handler)`: the handler runs inside response.use { }, so
+        // the live response (and its body) is closed as the block unwinds via the thrown exception.
         val ex =
             assertFailsWith<HttpException> {
                 resp.use { handler.handle(it) }

@@ -1,7 +1,7 @@
 # Pipeline Mechanism
 
 This document covers the design, architecture, and usage of the SDK's unified plugin pipeline
-(`org.dexpace.sdk.core.http.pipeline`) and single execution engine (verified at `f383b9f`).
+(`org.dexpace.sdk.core.http.pipeline`) and single execution engine (verified at #601's `f383b9f`).
 
 ## Table of Contents
 
@@ -55,27 +55,27 @@ outermost to innermost:
 
 ```text
 CALL position (interceptors wrapping onRequest / onResponse / onFailure hooks)
-  → REDIRECT slot (Redirect)
-    → RETRY slot (Retry)
+  → Redirect slot (Redirect)
+    → Retry slot (Retry)
       → ATTEMPT position (interceptors wrapping onRequest / onResponse / onFailure hooks)
-        → AUTH slot (Auth)
+        → Auth slot (Auth)
           → SecretCheckStage (always present)
-            → LOGGING slot (Logging)
+            → Logging slot (Logging)
               → TransportStage (HttpTransport)
 ```
 
 - `Position.CALL` runs once per call, outside Redirect and Retry loops. Plugins like
   `Idempotency`, `UserAgent`, and `ThrowOnHttpError` attach here so an idempotency key is
   stamped once across retries and HTTP error mapping inspects only the final response.
-- The `REDIRECT` slot follows `3xx` responses across hops.
-- The `RETRY` slot retries eligible failed attempts within the active redirect hop.
+- The Redirect slot follows `3xx` responses across hops.
+- The Retry slot retries eligible failed attempts within the active redirect hop.
 - `Position.ATTEMPT` runs once per transport attempt, inside Redirect and Retry and outside Auth
   and Logging. `SetDate` attaches here so every attempt gets a fresh RFC 1123 `Date` header.
-- The `AUTH` slot attaches credentials, handles `401` challenges, and replays the attempt
+- The Auth slot attaches credentials, handles `401` challenges, and replays the attempt
   when an authenticator's `onChallenge` produces credentials.
 - `SecretCheckStage` runs inline on every attempt (including auth challenge replays) after Auth
   and before Logging and the transport.
-- The `LOGGING` slot emits structured `http.request` / `http.response` log events, wraps
+- The Logging slot emits structured `http.request` / `http.response` log events, wraps
   observed response bodies when body logging is enabled, and manages call/attempt tracing spans
   when a `Tracer` is configured on `Logging.Builder`.
 - `TransportStage` invokes `HttpTransport.executeAsync(request, call)` (when non-blocking) or
@@ -277,10 +277,10 @@ Four functional interfaces live in `org.dexpace.sdk.core.http.pipeline`:
 
 Four internal slots occupy fixed positions in the compiled `CallPlan`:
 
-1. `REDIRECT` — configured by `Redirect`
-2. `RETRY` — configured by `Retry`
-3. `AUTH` — configured by `Auth`
-4. `LOGGING` — configured by `Logging`
+1. Redirect — configured by `Redirect`
+2. Retry — configured by `Retry`
+3. Auth — configured by `Auth`
+4. Logging — configured by `Logging`
 
 Because `HttpPipeline.Builder.install(plugin)` replaces an existing plugin with the same `id`,
 and slot configuration methods are `@JvmSynthetic internal` to `sdk-core`, each slot holds at most
@@ -295,10 +295,10 @@ All built-in plugins live in `org.dexpace.sdk.core.http.pipeline.plugins`:
 
 | Plugin | `ID` | Default in `HttpPipeline.builder`? | Placement / Role |
 |---|---|---|---|
-| `Redirect` | `"dexpace.redirect"` | **Yes** | `REDIRECT` slot. Follows `3xx` responses (`maxHops = 3`, `allowedMethods = {GET, HEAD}`, `follow303 = false`, `allowSchemeDowngrade = false`, optional `RedirectPredicate`). |
-| `Retry` | `"dexpace.retry"` | **Yes** | `RETRY` slot. Iterative retry loop with backoff, server pacing headers, idempotency check, and optional attempt header. |
-| `Auth` | `"dexpace.auth"` | No | `AUTH` slot. Applies configured `Authenticator`s according to `SecurityRequirement` and answers `401` challenges. |
-| `Logging` | `"dexpace.logging"` | No | `LOGGING` slot. Emits structured `http.request`/`http.response` logs with redaction, observes response bodies via `ObservedResponseBody`, and starts call/attempt spans when `tracer(...)` is set on `Logging.Builder`. |
+| `Redirect` | `"dexpace.redirect"` | **Yes** | Redirect slot. Follows `3xx` responses (`maxHops = 3`, `allowedMethods = {GET, HEAD}`, `follow303 = false`, `allowSchemeDowngrade = false`, optional `RedirectPredicate`). |
+| `Retry` | `"dexpace.retry"` | **Yes** | Retry slot. Iterative retry loop with backoff, server pacing headers, idempotency check, and optional attempt header. |
+| `Auth` | `"dexpace.auth"` | No | Auth slot. Applies configured `Authenticator`s according to `SecurityRequirement` and answers `401` challenges. |
+| `Logging` | `"dexpace.logging"` | No | Logging slot. Emits structured `http.request`/`http.response` logs with redaction, observes response bodies via `ObservedResponseBody`, and starts call/attempt spans when `tracer(...)` is set on `Logging.Builder`. |
 | `Monitor` | `"dexpace.monitor"` | No | Registers an `EventSink`; `subscribe(definition, handler)` returns an `AutoCloseable` `Subscription` for runtime event observation (synchronous delivery on the raising thread, with a sync re-entrancy guard). |
 | `ThrowOnHttpError` | `"dexpace.throw-on-http-error"` | No | `Position.CALL` `onResponse`. Calls `response.throwOnError()` on final `4xx`/`5xx` responses (buffers up to 1 MiB, closes original body, throws typed `HttpException`). |
 | `Idempotency` | `"dexpace.idempotency"` | No | `Position.CALL` `onRequest`. Stamps `Idempotency-Key` (default UUID) once per call on `POST`, `PUT`, `PATCH` (respecting existing headers by default). |
@@ -385,7 +385,7 @@ folding and default ports (`80` for `http`, `443` for `https`):
 `org.dexpace.sdk.core.http.pipeline.events.CoreEvents` defines the 11 well-known
 `EventDefinition<T>` constants emitted by the runtime and built-in plugins:
 
-| Event constant | Wire name | Payload | Raised by |
+| Event constant | Name | Payload | Raised by |
 |---|---|---|---|
 | `CALL_STARTED` | `dexpace.call.started` | `CallStarted` | Runtime, before `CALL` handlers |
 | `CALL_FINISHED` | `dexpace.call.finished` | `CallFinished` | Runtime, when terminal outcome is known |
@@ -468,7 +468,7 @@ The plugin pipeline replaces it with three cleaner mechanisms:
    response and re-runs the position's hooks and downstream stages. There is no cursor to copy.
 2. **Runtime-owned slots for "exactly one" invariants**: The guarantee that there is at most one
    redirect handler, retry loop, auth handler, and logging handler survives as the four internal
-   runtime-owned slots (`REDIRECT`, `RETRY`, `AUTH`, `LOGGING`), enforced by plugin ID
+   runtime-owned slots (Redirect, Retry, Auth, Logging), enforced by plugin ID
    replacement and internal slot setters rather than a public stage enum.
 3. **Inspection via `describe()`**: Post-build inspectability moves from reading a raw step list
    to `pipeline.describe()`, which prints the compiled stages, resolved handler order with
@@ -608,8 +608,8 @@ Key files under `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/`:
 | `plugins/Retry.kt` / `RetryStage.kt` | public / internal | Built-in `Retry` plugin, eligibility rules, and slot stage |
 | `plugins/RetryBackoff.kt` / `RetryAfter.kt` | internal | Exponential backoff with jitter and server pacing header parser |
 | `plugins/ServerOverrideRetryPredicate.kt` | public | Retry predicate honoring `X-Should-Retry` |
-| `plugins/Auth.kt` | public | Built-in `Auth` plugin and `AUTH` slot |
-| `plugins/Logging.kt` / `LoggingStage.kt` | public / internal | Built-in `Logging` plugin, `LOGGING` slot, and call span lifecycle |
+| `plugins/Auth.kt` | public | Built-in `Auth` plugin and Auth slot |
+| `plugins/Logging.kt` / `LoggingStage.kt` | public / internal | Built-in `Logging` plugin, Logging slot, and call span lifecycle |
 | `plugins/ObservedResponseBody.kt` | internal | Records response body bytes as read without read-ahead |
 | `plugins/RequestBodyPreview.kt` / `BodyPreviewFormat.kt` | internal | Request preview capture and preview formatting |
 | `plugins/HttpLogLevel.kt` | public | `HttpLogLevel` enum |

@@ -112,7 +112,7 @@ public data class Response private constructor(
 
     /**
      * Mutable builder for [Response]. Implements the generic [SdkBuilder] contract so it can be
-     * driven by builder-folding pipeline steps.
+     * driven by builder-folding helpers.
      */
     public class Builder : SdkBuilder<Response> {
         private var request: Request? = null

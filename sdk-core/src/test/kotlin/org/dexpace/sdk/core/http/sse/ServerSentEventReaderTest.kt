@@ -507,12 +507,12 @@ class ServerSentEventReaderTest {
     }
 
     // ---------------------------------------------------------------------
-    // ByteArrayBuilder grow path (very long lines)
+    // Very long lines (the parser's line buffer grows past its initial size)
     // ---------------------------------------------------------------------
 
     @Test
-    fun `line longer than initial capacity triggers ByteArrayBuilder grow`() {
-        // Initial capacity is 64 bytes; a 200-char data value forces a single grow.
+    fun `line longer than the line buffer's initial size is read whole`() {
+        // A 200-char data value is longer than ByteArrayOutputStream's default 32-byte buffer.
         val payload = "a".repeat(200)
         val src = source("data: $payload\n\n")
         val event = ServerSentEventReader(src).next()
@@ -521,8 +521,8 @@ class ServerSentEventReaderTest {
     }
 
     @Test
-    fun `line longer than 8KB triggers multiple grow iterations`() {
-        // Forces several rounds of doubling.
+    fun `line longer than 8KB is read whole`() {
+        // Longer than one 8 KiB read chunk, so the line spans several chunks and buffer growths.
         val payload = "x".repeat(10_000)
         val src = source("data: $payload\n\n")
         val event = ServerSentEventReader(src).next()

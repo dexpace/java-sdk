@@ -27,7 +27,7 @@ import java.io.IOException
  * response on the wire is by definition transient from the SDK's standpoint: nothing was
  * processed by the server, so a retry can attempt the request from scratch. Whether the
  * operation is *safe* to retry still depends on idempotency (HTTP method + replayable body) —
- * that decision lives at the retry step, not here.
+ * that decision lives in the Retry plugin, not here.
  *
  * @property isRetryable Always `true`; satisfies [Retryable] so the retry classifier treats
  *   transport failures uniformly with retryable [HttpException]s.

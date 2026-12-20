@@ -165,6 +165,12 @@ public object TransportFailures {
             else -> NetworkException(cause.message, cause)
         }
 
+    /**
+     * Newer JDKs (e.g. 27) deliver an unchecked body failure on the async path wrapped in an
+     * `IOException(cause)`, whose message is the cause's `toString()`. Taking the
+     * [UncheckedIOException]'s own message keeps the `java.io.UncheckedIOException: ` prefix out,
+     * so the surfaced message reads the same on every JDK and on both paths.
+     */
     private fun messageOf(failure: IOException): String? {
         val wrapped = failure.cause
         return if (wrapped is UncheckedIOException && failure.message == wrapped.toString()) {
@@ -178,6 +184,8 @@ public object TransportFailures {
         error: IOException,
         fallbackMessage: String,
     ): InterruptedIOException =
+        // A SocketTimeoutException extends InterruptedIOException but is a timeout, not a
+        // cancellation, so it is wrapped rather than surfaced as the cancellation itself.
         if (error is InterruptedIOException && error !is SocketTimeoutException) {
             error
         } else {

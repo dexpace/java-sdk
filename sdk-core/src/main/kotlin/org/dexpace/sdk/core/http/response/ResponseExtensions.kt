@@ -225,7 +225,7 @@ private class PrefixThenTailSource(
  * [HttpExceptionFactory.fromResponse].
  *
  * Only 4xx/5xx responses are mapped, so a non-error, non-2xx response (e.g. a `304 Not Modified`
- * from a conditional request, or a `3xx` that no redirect step followed) is returned with its body
+ * from a conditional request, or a `3xx` the Redirect plugin did not follow) is returned with its body
  * intact rather than having it consumed and an exception raised.
  *
  * The error body is buffered in memory (up to 1 MiB; bytes beyond that limit are dropped)

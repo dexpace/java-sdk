@@ -2,7 +2,7 @@
 
 This document provides a comprehensive overview of the `java-sdk` project architecture,
 covering module structure, package responsibilities, design philosophy, and cross-cutting
-concerns (verified at `f383b9f`).
+concerns (verified at #601's `f383b9f`).
 
 ## Table of Contents
 
@@ -235,8 +235,8 @@ One unified engine (`Engine`, `SyncDriver`, `AsyncDriver`, `CallPlan`, `Pipeline
 
 - `HttpPipeline` implements `Sender` and owns no resources (no `close()`).
 - `HttpPlugin` bundles hooks, interceptors, context propagators, event sinks, secret names, or
-  (for built-in plugins) one of the four runtime-owned slots (`REDIRECT`, `RETRY`, `AUTH`,
-  `LOGGING`).
+  (for built-in plugins) one of the four runtime-owned slots (Redirect, Retry, Auth,
+  Logging).
 - `Position` defines two positions: `CALL` (outside Redirect/Retry) and `ATTEMPT` (inside
   Redirect/Retry, outside Auth/Logging).
 - `Order` constraints and `HttpPlugin.requires` are resolved once at `build()` time using Kahn's
@@ -268,8 +268,8 @@ One unified package over `Sender`, offering strategy-driven and functional style
 | `PagedIterable<T>` | Functional, transport-agnostic first/next-page fetcher with `maxPages`. |
 | `PageWalker<T>` (internal) | Shared driver behind the sync views. |
 
-**Trust anchor and cross-origin hygiene (`TRUST-9`, `PAGE-37`)**: Both `Paginator` and
-`AsyncPaginator` set the initial request's URL as the internal trust anchor on every page's
+**Trust root and cross-origin hygiene (`TRUST-9`, `PAGE-37`)**: Both `Paginator` and
+`AsyncPaginator` set the initial request's URL as the call's trust root on every page's
 `RequestOptions`, so a cross-origin next page is untrusted by the pipeline (Auth skips it and
 `SecretCheckStage` strips registered secrets). Paginators also strip built-in secret headers
 (`Authorization`, `Proxy-Authorization`, `Cookie`) and URL userinfo themselves before dispatching
@@ -383,19 +383,19 @@ HttpPipeline.send(request, options) / sendAsync(request, options, executor)
 CALL position (interceptors → onRequest hooks)
   │
   ▼
-REDIRECT slot → RETRY slot
+Redirect slot → Retry slot
   │
   ▼
 ATTEMPT position (interceptors → onRequest hooks)
   │
   ▼
-AUTH slot (Authenticator / challenge replay)
+Auth slot (Authenticator / challenge replay)
   │
   ▼
 SecretCheckStage (strips registered secrets if target origin is untrusted)
   │
   ▼
-LOGGING slot (http.request event, request preview if enabled, span start)
+Logging slot (http.request event, request preview if enabled, span start)
   │
   ▼
 HttpTransport.execute(request, call) / executeAsync(request, call)
@@ -407,16 +407,16 @@ HttpTransport.execute(request, call) / executeAsync(request, call)
 HttpTransport returns Response (or throws IOException)
   │
   ▼
-LOGGING slot (wraps body in ObservedResponseBody if body logging enabled; emits http.response)
+Logging slot (wraps body in ObservedResponseBody if body logging enabled; emits http.response)
   │
   ▼
 ATTEMPT position (onResponse / onFailure hooks → interceptor returns)
   │
   ▼
-RETRY slot (may loop back to ATTEMPT on eligible failure/status)
+Retry slot (may loop back to ATTEMPT on eligible failure/status)
   │
   ▼
-REDIRECT slot (may follow 3xx hop back to RETRY)
+Redirect slot (may follow 3xx hop back to Retry)
   │
   ▼
 CALL position (onResponse / onFailure hooks → interceptor returns)
