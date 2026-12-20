@@ -17,6 +17,7 @@ import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
+import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
@@ -57,7 +58,9 @@ public open class PipelineAllocationBenchmark {
     private lateinit var apiKeyPipeline: HttpPipeline
     private lateinit var logHeadersPipeline: HttpPipeline
     private lateinit var transportDonePipeline: HttpPipeline
+    private lateinit var monitorIdlePipeline: HttpPipeline
     private lateinit var eventPathPipeline: HttpPipeline
+    private lateinit var eventPathMonitorIdlePipeline: HttpPipeline
 
     /**
      * Initializes the shared zero-allocation requests, responses, transports, and pipelines.
@@ -95,6 +98,14 @@ public open class PipelineAllocationBenchmark {
                 .build()
         directExecutor = Executor { runnable -> runnable.run() }
 
+        initSlotAndEventPipelines(okResponse, redirectResponse, retryResponse)
+    }
+
+    private fun initSlotAndEventPipelines(
+        okResponse: Response,
+        redirectResponse: Response,
+        retryResponse: Response,
+    ) {
         redirectRetryPipeline = HttpPipeline.builder(transport).build()
         standardPipeline =
             HttpPipeline.builder(transport)
@@ -117,8 +128,16 @@ public open class PipelineAllocationBenchmark {
                 .build()
         transportDonePipeline =
             HttpPipeline.builder(ZeroAllocCompletedAsyncTransport(okResponse)).build()
+        monitorIdlePipeline =
+            HttpPipeline.builder(transport)
+                .install(Monitor.create())
+                .build()
         eventPathPipeline =
             HttpPipeline.builder(ScriptedEventPathTransport(redirectResponse, retryResponse, okResponse))
+                .build()
+        eventPathMonitorIdlePipeline =
+            HttpPipeline.builder(ScriptedEventPathTransport(redirectResponse, retryResponse, okResponse))
+                .install(Monitor.create())
                 .build()
     }
 
@@ -162,9 +181,17 @@ public open class PipelineAllocationBenchmark {
     @Benchmark
     public open fun transportDone(): Response = transportDonePipeline.send(request)
 
+    /** Executes through the default pipeline with an idle Monitor installed. */
+    @Benchmark
+    public open fun monitorIdle(): Response = monitorIdlePipeline.send(request)
+
     /** Executes a cross-origin 302 -> 503 (`Retry-After: 0`) -> 200 path with no event sink. */
     @Benchmark
     public open fun eventPath(): Response = eventPathPipeline.send(eventPathRequest)
+
+    /** Executes the eventPath scenario with an idle Monitor installed. */
+    @Benchmark
+    public open fun eventPathMonitorIdle(): Response = eventPathMonitorIdlePipeline.send(eventPathRequest)
 
     private fun buildResponse(
         req: Request,
