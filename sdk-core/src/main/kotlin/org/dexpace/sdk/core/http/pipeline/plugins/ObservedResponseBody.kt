@@ -39,7 +39,10 @@ internal class BodyObservation(
  * ahead (SD-63, SD-107, BODY-26, BODY-27, BODY-29, BODY-38, OBS-36, OBS-42, #257, #448, #476).
  *
  * ## Concurrency and locking (#257)
- * No lock is ever held across a delegate read or close. [previewLock] (a non-pinning
+ * No lock is held across a delegate read. [sourceLock] is held while [source] opens the delegate's
+ * source once, and, when that open fails, across [onComplete] and the delegate's close; the only
+ * lock taken under it is [previewLock], briefly, to copy the preview, and nothing takes
+ * [sourceLock] while holding [previewLock]. [previewLock] (a non-pinning
  * [ReentrantLock]) is held only while appending captured preview bytes on the reading thread or
  * copying the preview snapshot when [onComplete] fires. An atomic [emitted] once-guard ensures
  * [onComplete] runs exactly once across EOF, read errors, and concurrent [close] calls.

@@ -393,7 +393,9 @@ public class OkHttpTransport private constructor(
             }
 
         /**
-         * Sets the total per-call timeout (connect + write + read + handshake). OkHttp-specific.
+         * Sets OkHttp's call timeout (connect + write + read + handshake), which bounds one attempt
+         * of an SDK call, as each attempt is one OkHttp call. OkHttp-specific. To bound a whole SDK
+         * call, its retries and redirects included, use `RequestOptions.timeout`.
          */
         public fun callTimeout(d: Duration): Builder =
             apply {

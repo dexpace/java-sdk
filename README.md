@@ -593,6 +593,7 @@ See [docs/pipelines.md](docs/pipelines.md) for the plugin-author guide.
 | `serde` | `Serde`, `Serializer`, `Deserializer`, `TypeRef`, `Tristate<T>`, `OpenEnum<K, V>`, `JsonField<T>`, `RawJson`, `SerdeException`, `SerializationException`, `DeserializationException`. |
 | `io` | `Source`, `Sink`, `Buffer`, `BufferedSource`, `BufferedSink`, `IoProvider`, `Io`. |
 | `instrumentation` | `ClientLogger`, `LoggingEvent`, `LogLevel`, `DroppedHeaderLogging`, `UrlRedactor`, `Tracer` / `NoopTracer`, `Span` / `NoopSpan`, `ContextPropagator`, `CapturedContext`. |
+| `internal` | Helpers shared by the SDK's own modules, `public` only for that and marked `@InternalDexpaceApi` (`OutboundHeaderPolicy`, `ResponseAssembly`, `Futures`, `UrlParts`, …): excluded from the binary-compatibility snapshot and changed or removed without notice. |
 
 ## Shrinking with R8 / ProGuard
 
