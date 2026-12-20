@@ -7,11 +7,13 @@
 
 package org.dexpace.sdk.core.http.sse
 
+import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.LeakDetector
 import org.dexpace.sdk.core.io.BufferedSource
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * An [AutoCloseable] [Iterable] of [ServerSentEvent] whose lifecycle is bound to the
@@ -53,11 +55,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * **Threading**: not thread-safe for iteration — drive a single iterator from one thread, as
  * with the backing reader. [close] is safe to call from another thread (e.g. to cancel a
- * long-lived stream); it flips an atomic guard, so a concurrent [close] races cleanly with
- * iteration. A thread parked **between** pulls observes the closed state and ends cleanly on
- * its next pull; a thread blocked **inside** an in-flight read when [close] tears the resource
- * down typically sees that read fail, so the cancellation surfaces to the iterating thread as
- * an [java.io.IOException] rather than a clean end. Either way the resource is released once.
+ * long-lived stream); one atomic state coordinates ownership of [resource] (#260, SD-83, SSE-31):
+ *
+ * - A [close] observed **between** pulls closes [resource] at once on the calling thread and
+ *   ends iteration cleanly on the next pull.
+ * - A [close] arriving **during** an in-flight read leaves [resource]'s single-threaded buffer
+ *   (IO-37) to the reading thread and fires the response's abort handle, if any, to unblock the
+ *   read; the reading thread releases [resource] once when its read returns. A response with no
+ *   abort handle ends its blocked read only when that read returns.
  *
  * @property reader The WHATWG parser driving the byte stream. Owned by this stream.
  * @property resource The response (or body) whose lifecycle this stream governs; closed once
@@ -70,7 +75,7 @@ public class SseStream private constructor(
     private val resource: Closeable,
     private val logger: ClientLogger,
 ) : AutoCloseable, Iterable<ServerSentEvent> {
-    private val closed = AtomicBoolean(false)
+    private val state = AtomicInteger(STATE_OPEN)
     private val iteratorTaken = AtomicBoolean(false)
 
     // Opt-in leak detection: null (one static read, no allocation) unless enabled.
@@ -87,7 +92,7 @@ public class SseStream private constructor(
      *   already called on this instance (the stream is single-pass).
      */
     override fun iterator(): Iterator<ServerSentEvent> {
-        check(!closed.get()) { "SseStream is closed" }
+        check(state.get() < STATE_CLOSING_IN_READ) { "SseStream is closed" }
         check(iteratorTaken.compareAndSet(false, true)) {
             "SseStream is single-pass; iterator() may only be called once"
         }
@@ -96,14 +101,29 @@ public class SseStream private constructor(
 
     /**
      * Closes the stream and the underlying [resource]. Idempotent: only the first call
-     * propagates to [resource]; later calls are no-ops. Safe to call concurrently with
-     * iteration. A failure to release [resource] is propagated to the caller — an explicit
-     * close is the caller asking to release, so they own the failure.
+     * transitions state and either closes [resource] directly (when no read is in progress) or
+     * fires the [Response] abort handle so the reading thread releases [resource] when its read
+     * returns (#260, SD-83, SSE-31). A failure to release [resource] on an immediate close is
+     * propagated to the caller.
      */
     override fun close() {
-        if (closed.compareAndSet(false, true)) {
-            leakTracker?.closed()
-            resource.close()
+        while (true) {
+            when (state.get()) {
+                STATE_OPEN -> {
+                    if (state.compareAndSet(STATE_OPEN, STATE_CLOSED)) {
+                        leakTracker?.closed()
+                        resource.close()
+                        return
+                    }
+                }
+                STATE_READING -> {
+                    if (state.compareAndSet(STATE_READING, STATE_CLOSING_IN_READ)) {
+                        fireAbortHandle()
+                        return
+                    }
+                }
+                else -> return
+            }
         }
     }
 
@@ -114,11 +134,36 @@ public class SseStream private constructor(
      * release must not become the iteration's outcome. A close failure is attached to [primary] as
      * a suppressed throwable when an error is in flight; when there is no [primary] to carry it
      * (a clean terminal path) the failure is logged at `WARN` and swallowed, since the events were
-     * already delivered. Mirrors the close-on-failure helper in
-     * [org.dexpace.sdk.core.pipeline.ResponseRecoveryChain].
+     * already delivered.
      */
     internal fun releaseQuietly(primary: Throwable?) {
-        if (!closed.compareAndSet(false, true)) return
+        while (true) {
+            when (state.get()) {
+                STATE_OPEN -> {
+                    if (state.compareAndSet(STATE_OPEN, STATE_CLOSED)) {
+                        closeResourceQuietly(primary)
+                        return
+                    }
+                }
+                STATE_READING -> {
+                    if (state.compareAndSet(STATE_READING, STATE_CLOSING_IN_READ)) {
+                        fireAbortHandle()
+                        return
+                    }
+                }
+                else -> return
+            }
+        }
+    }
+
+    private fun releaseAfterRead(primary: Throwable?) {
+        val prev = state.getAndSet(STATE_CLOSED)
+        if (prev == STATE_READING || prev == STATE_CLOSING_IN_READ) {
+            closeResourceQuietly(primary)
+        }
+    }
+
+    private fun closeResourceQuietly(primary: Throwable?) {
         leakTracker?.closed()
         try {
             resource.close()
@@ -134,11 +179,15 @@ public class SseStream private constructor(
         }
     }
 
+    private fun fireAbortHandle() {
+        (resource as? Response)?.fireAbortHandle()
+    }
+
     private inner class SseIterator : AbstractIterator<ServerSentEvent>() {
         override fun computeNext() {
-            // An out-of-band close() (e.g. cancellation from another thread, between pulls) ends
-            // iteration cleanly rather than reading from a resource that is being torn down.
-            if (closed.get()) {
+            // An out-of-band close() observed between pulls ends iteration cleanly rather than
+            // reading from a resource that is being torn down.
+            if (!state.compareAndSet(STATE_OPEN, STATE_READING)) {
                 done()
                 return
             }
@@ -146,18 +195,20 @@ public class SseStream private constructor(
                 try {
                     reader.next()
                 } catch (readerError: Throwable) {
-                    // A mid-stream reader failure (e.g. a dropped connection) releases the response
-                    // before propagating, so a consumer iterating without use{} never strands the
-                    // connection; any release failure is attached as suppressed. AbstractIterator
-                    // then transitions to FAILED. (A close() racing an in-flight read also lands
-                    // here, surfacing the cancellation as that read's IOException.)
-                    releaseQuietly(readerError)
+                    // A mid-stream reader failure (including cancellation of an in-flight read)
+                    // releases the response on the reading thread before propagating; any release
+                    // failure is attached as suppressed.
+                    releaseAfterRead(readerError)
                     throw readerError
                 }
+            if (!state.compareAndSet(STATE_READING, STATE_OPEN)) {
+                // close() raced this read: leave no event delivered after close and release now
+                // that the reader no longer touches the buffer.
+                done()
+                releaseAfterRead(primary = null)
+                return
+            }
             if (event == null) {
-                // Clean end-of-stream: release the response. The events were already delivered, so
-                // a release failure must not turn a successful read into a thrown result — it is
-                // logged at WARN and swallowed here (an explicit close()/use{} still surfaces one).
                 done()
                 releaseQuietly(primary = null)
                 return
@@ -218,5 +269,10 @@ public class SseStream private constructor(
 
         /** Resource label used in leak reports for SSE streams. */
         private const val LEAK_DESCRIPTION: String = "SseStream"
+
+        private const val STATE_OPEN: Int = 0
+        private const val STATE_READING: Int = 1
+        private const val STATE_CLOSING_IN_READ: Int = 2
+        private const val STATE_CLOSED: Int = 3
     }
 }

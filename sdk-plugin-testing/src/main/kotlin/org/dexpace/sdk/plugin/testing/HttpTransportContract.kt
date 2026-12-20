@@ -21,6 +21,7 @@ import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.request.FileRequestBody
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
@@ -29,6 +30,7 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.http.sse.sseStream
 import org.dexpace.sdk.core.io.Io
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -1173,6 +1175,189 @@ public abstract class HttpTransportContract {
             }
         }
     }
+
+    /**
+     * An SSE response written in full and closed from a second thread mid-read over 20 runs never
+     * corrupts an event or throws anything other than the cancellation's [IOException] (#260,
+     * SD-83, SSE-31, §10.3).
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    public fun sseCloseMidReadOnFullStreamDoesNotCorruptEvents() {
+        val padding = "x".repeat(120)
+        val payload =
+            buildString {
+                for (i in 0 until 2_000) {
+                    append("data: event-")
+                    append(i.toString().padStart(4, '0'))
+                    append('-')
+                    append(padding)
+                    append("\n\n")
+                }
+            }
+        managedTransport(readTimeout = Duration.ZERO).use { transport ->
+            for (run in 0 until 20) {
+                runSseCloseMidReadOnce(transport, payload, padding, run)
+            }
+        }
+    }
+
+    private fun runSseCloseMidReadOnce(
+        transport: HttpTransport,
+        payload: String,
+        padding: String,
+        run: Int,
+    ) {
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "text/event-stream")
+                .body(payload)
+                .build(),
+        )
+        val response = transport.execute(getRequest("/sse-race-$run"))
+        val stream = response.sseStream()
+        val iter = stream.iterator()
+        val readStarted = CountDownLatch(1)
+        val readerFailure = AtomicReference<Throwable?>()
+        val corruption = AtomicReference<String?>()
+        val reader =
+            Thread({ readSseRaceEvents(iter, padding, readStarted, readerFailure, corruption) }, "sse-reader-$run")
+        try {
+            reader.start()
+            assertTrue(readStarted.await(5, TimeUnit.SECONDS), "run $run: reader must start")
+            val parkNanos = (run % 10) * 100_000L
+            if (parkNanos > 0L) {
+                java.util.concurrent.locks.LockSupport.parkNanos(parkNanos)
+            }
+            stream.close()
+            reader.join(5_000L)
+            assertFalse(reader.isAlive, "run $run: reader thread must exit after close")
+            assertNull(corruption.get(), "run $run: corrupted SSE event: ${corruption.get()}")
+            val failure = readerFailure.get()
+            if (failure != null) {
+                assertInstanceOf(
+                    IOException::class.java,
+                    failure,
+                    "run $run: close-mid-read must surface only IOException, got $failure",
+                )
+            }
+        } finally {
+            stream.close()
+            reader.join(5_000L)
+            response.close()
+        }
+    }
+
+    private fun readSseRaceEvents(
+        iter: Iterator<org.dexpace.sdk.core.http.sse.ServerSentEvent>,
+        padding: String,
+        readStarted: CountDownLatch,
+        readerFailure: AtomicReference<Throwable?>,
+        corruption: AtomicReference<String?>,
+    ) {
+        var index = 0
+        try {
+            while (iter.hasNext()) {
+                readStarted.countDown()
+                val event = iter.next()
+                val expected = "event-${index.toString().padStart(4, '0')}-$padding"
+                if (event.data.size != 1 || event.data[0] != expected) {
+                    corruption.compareAndSet(null, "at $index expected '$expected' got ${event.data}")
+                    return
+                }
+                index++
+            }
+        } catch (t: Throwable) {
+            readerFailure.set(t)
+        } finally {
+            readStarted.countDown()
+        }
+    }
+
+    /**
+     * Closing an SSE stream from another thread 300 ms into a read stalled after the first event
+     * unblocks the reader promptly with an [IOException] well before the server's next write —
+     * both through a pipeline with a slot and through a direct `execute(request)` on `Call.NONE`
+     * (SD-83, SD-32, SD-105, SSE-31, §10.3).
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    public fun sseCloseWhileStalledAfterFirstEventUnblocksReaderPromptly() {
+        managedTransport(readTimeout = Duration.ZERO).use { transport ->
+            val pipeline = HttpPipeline.builder(transport).onRequest(Position.ATTEMPT) { req, _ -> req }.build()
+            verifyStalledSseClose(label = "pipeline") { req -> pipeline.send(req) }
+            verifyStalledSseClose(label = "direct-call-none") { req -> transport.execute(req) }
+        }
+    }
+
+    private fun verifyStalledSseClose(
+        label: String,
+        openResponse: (Request) -> Response,
+    ) {
+        val release = CountDownLatch(1)
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "text/event-stream")
+                .body(stalledSseBody(release))
+                .build(),
+        )
+        val response = openResponse(getRequest("/sse-stalled-$label"))
+        val stream = response.sseStream()
+        val iter = stream.iterator()
+        val readerFailure = AtomicReference<Throwable?>()
+        val pullStarted = CountDownLatch(1)
+        val reader =
+            Thread(
+                {
+                    pullStarted.countDown()
+                    runCatching { iter.hasNext() }.onFailure { readerFailure.set(it) }
+                },
+                "sse-stalled-reader-$label",
+            )
+        try {
+            assertTrue(iter.hasNext(), "$label: expected first SSE event")
+            assertEquals(listOf("first"), iter.next().data, "$label: first event payload mismatch")
+            reader.start()
+            assertTrue(pullStarted.await(5, TimeUnit.SECONDS), "$label: reader thread must start")
+            Thread.sleep(300L)
+            assertTrue(reader.isAlive, "$label: reader must still be blocked on stalled stream before close")
+            val closeStartNanos = System.nanoTime()
+            stream.close()
+            reader.join(2_000L)
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - closeStartNanos)
+            assertFalse(reader.isAlive, "$label: close must unblock stalled read before server writes")
+            assertTrue(elapsedMs < 2_000L, "$label: close took $elapsedMs ms to unblock stalled read")
+            assertInstanceOf(
+                IOException::class.java,
+                readerFailure.get(),
+                "$label: cancelled stalled read must surface as IOException, got ${readerFailure.get()}",
+            )
+        } finally {
+            release.countDown()
+            stream.close()
+            reader.join(5_000L)
+            response.close()
+        }
+    }
+
+    private fun stalledSseBody(release: CountDownLatch): MockResponseBody =
+        object : MockResponseBody {
+            override val contentLength: Long = -1L
+
+            override fun writeTo(sink: BufferedSink) {
+                sink.writeUtf8("data: first\n\n")
+                sink.flush()
+                release.await(5, TimeUnit.SECONDS)
+                try {
+                    sink.writeUtf8("data: second\n\n")
+                    sink.flush()
+                } catch (_: IOException) {
+                    // Expected once client aborts the stalled read.
+                }
+            }
+        }
 
     /**
      * Headers arrive immediately and the body stalls 3 s under a 1 s read timeout: both transports

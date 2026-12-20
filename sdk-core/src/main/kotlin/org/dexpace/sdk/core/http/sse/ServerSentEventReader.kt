@@ -7,25 +7,33 @@
 
 package org.dexpace.sdk.core.http.sse
 
+import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
+import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.readNonZero
 import java.io.IOException
-import java.time.Duration
 
 /**
  * Parses a Server-Sent Event stream from a [BufferedSource], per the WHATWG spec
  * (https://html.spec.whatwg.org/multipage/server-sent-events.html).
  *
- * Each call to [next] returns one event, or `null` at stream end. The reader is
- * stateful — only the BOM consumption flag persists across calls; per-event field
- * accumulators are reset at each blank-line dispatch.
+ * Delegates parsing to the internal push-based [ServerSentEventParser] (SD-83). Each call to
+ * [next] polls the parser first and reads one chunk from [source] via the zero-read-safe
+ * [readNonZero] helper (SD-107, IO-1) only when no complete event is already queued.
  *
- * The reader does not own the underlying [source] and does not close it. Callers
- * are responsible for the source's lifecycle.
+ * Each call to [next] returns one event, or `null` at stream end. The reader is stateful — only
+ * the BOM consumption flag, partial line bytes, and pending event state persist across calls;
+ * `last-event-id` is never carried forward between events (SSE-16).
+ *
+ * The reader does not own the underlying [source] and does not close it. Callers are responsible
+ * for the source's lifecycle.
  *
  * **Threading**: not thread-safe. Drive it from one thread.
  */
 public class ServerSentEventReader(private val source: BufferedSource) {
-    private var bomConsumed: Boolean = false
+    private val parser = ServerSentEventParser()
+    private var readBuffer: Buffer? = null
+    private var eof: Boolean = false
 
     /**
      * Returns the next event from the stream, or `null` once the stream is exhausted.
@@ -37,228 +45,32 @@ public class ServerSentEventReader(private val source: BufferedSource) {
      * fields was set, so `id`-only or `retry`-only events are visible. Pure blank
      * lines (no fields seen) are skipped.
      *
-     * SSE is a stateful line-by-line dispatch with one branch per spec-defined field.
-     * Detekt counts each `when` arm and conditional dispatch (EOF, blank line, comment,
-     * id, event, data, retry) into the cyclomatic threshold; splitting would require
-     * hoisting per-field handlers into separate methods at the cost of obscuring the
-     * WHATWG SSE §9.2.6 flow. Loop similarly fans out into multiple early-exit paths.
+     * @throws IOException if reading from [source] fails or returns `0` for a positive read
+     *   (IO-1, SD-107).
      */
-    @Suppress("CyclomaticComplexMethod", "LoopWithTooManyJumpStatements")
     @Throws(IOException::class)
     public fun next(): ServerSentEvent? {
-        consumeBomIfNeeded()
-
-        var id: String? = null
-        var event: String? = null
-        var comment: String? = null
-        var retry: Duration? = null
-        var data: MutableList<String>? = null
-        var hasField = false
-
-        fun dispatch() =
-            ServerSentEvent(
-                id = id,
-                event = event,
-                data = data ?: emptyList(),
-                comment = comment,
-                retry = retry,
-            )
-
         while (true) {
-            // EOF: emit whatever accumulated state remains (if any), else terminate.
-            val line = readLine() ?: return if (hasField) dispatch() else null
-
-            // Blank line: dispatch the accumulated event, or skip if nothing was set.
-            if (line.isEmpty()) {
-                if (hasField) return dispatch()
-                continue
+            val queued = parser.poll()
+            if (queued != null) {
+                return queued
             }
-
-            // Comment line: latest wins. Per WHATWG SSE §9.2.6 the optional single
-            // leading space after the `:` is stripped (same rule applied to field values).
-            if (line[0] == ':') {
-                comment = valueFrom(line, 1)
-                hasField = true
-                continue
+            if (eof) {
+                return null
             }
-
-            val colon = line.indexOf(':')
-            val field: String
-            val rawValue: String
-            if (colon < 0) {
-                // No colon at all — entire line is the field name; value is empty.
-                field = line
-                rawValue = ""
+            val buffer = readBuffer ?: Io.provider.buffer().also { readBuffer = it }
+            val bytesRead = source.readNonZero(buffer, READ_CHUNK_SIZE)
+            if (bytesRead == -1L) {
+                eof = true
+                parser.endOfInput()
             } else {
-                field = line.substring(0, colon)
-                rawValue = valueFrom(line, colon + 1)
-            }
-
-            when (field) {
-                "id" -> {
-                    // Per WHATWG SSE §9.2.6: "If the field value does not contain U+0000
-                    // NULL, then set the last event ID buffer to the field value. Otherwise,
-                    // ignore the field." A value with an embedded NUL leaves the id unset and
-                    // does not count as a field, so it cannot revive an otherwise-empty event
-                    // or overwrite a previously-seen valid id within the same block.
-                    if (NULL_CHAR !in rawValue) {
-                        id = rawValue
-                        hasField = true
-                    }
-                }
-                "event" -> {
-                    event = rawValue
-                    hasField = true
-                }
-                "data" -> {
-                    val accumulator = data ?: ArrayList<String>(DATA_ACCUMULATOR_INITIAL_CAP).also { data = it }
-                    accumulator.add(rawValue)
-                    hasField = true
-                }
-                "retry" -> {
-                    // Non-numeric retry values are ignored per spec.
-                    val parsed = parseRetryMillis(rawValue) ?: continue
-                    retry = Duration.ofMillis(parsed)
-                    hasField = true
-                }
-                // Unknown field: silently discard.
+                val chunk = buffer.readByteArray(bytesRead)
+                parser.feed(chunk, 0, chunk.size)
             }
         }
     }
-
-    /**
-     * Consumes the optional leading BOM (U+FEFF, UTF-8 `EF BB BF`) at stream start.
-     * Per the WHATWG SSE spec, exactly one BOM at the head of the stream is stripped;
-     * any later occurrence is preserved as data.
-     */
-    @Throws(IOException::class)
-    private fun consumeBomIfNeeded() {
-        if (bomConsumed) return
-        bomConsumed = true
-        // peek() returns a non-consuming view, so we can inspect the first three bytes
-        // without advancing the real cursor if they aren't a BOM.
-        val peek = source.peek()
-        for (expected in BOM_BYTES) {
-            if (peek.exhausted() || peek.readByte() != expected) return
-        }
-        // Confirmed BOM — advance the real source past it.
-        source.skip(BOM_BYTES.size.toLong())
-    }
-
-    /**
-     * Reads the next line from [source], handling all three SSE-legal terminators:
-     * `\n`, `\r`, and `\r\n`. Returns the line contents (without the terminator),
-     * or `null` when the source is exhausted before any byte is read.
-     *
-     * A line without a terminator at end of stream is returned as-is.
-     *
-     * The okio implementation of [BufferedSource.readUtf8Line] handles `\n` and `\r\n`
-     * but not bare `\r`, so this reader does line-splitting itself byte-by-byte. ASCII
-     * `\r` (0x0D) and `\n` (0x0A) never appear as UTF-8 continuation bytes, so a
-     * byte-level scan is safe.
-     */
-    @Throws(IOException::class)
-    private fun readLine(): String? {
-        if (source.exhausted()) return null
-
-        // Accumulate raw bytes until we see a terminator or EOF, then decode once.
-        val out = ByteArrayBuilder()
-        while (!source.exhausted()) {
-            val b = source.readByte()
-            when (b) {
-                LF -> return out.toUtf8()
-                CR -> {
-                    // Consume a following \n if present, so \r\n behaves as one terminator.
-                    if (!source.exhausted()) {
-                        val peek = source.peek()
-                        if (!peek.exhausted() && peek.readByte() == LF) {
-                            source.skip(1)
-                        }
-                    }
-                    return out.toUtf8()
-                }
-                else -> out.append(b)
-            }
-        }
-        return out.toUtf8()
-    }
-
-    /**
-     * Parses [value] as a non-negative integer number of milliseconds. The SSE spec
-     * mandates ASCII digit characters only — leading sign, whitespace, or any
-     * non-digit byte causes the field to be ignored. Returns `null` for any
-     * non-matching input, including an empty string.
-     *
-     * Numbers larger than `Long.MAX_VALUE` are ignored to stay within `Duration`'s
-     * representable range. The spec is silent on overflow; ignoring is conservative.
-     */
-    private fun parseRetryMillis(value: String): Long? {
-        // Spec allows ASCII digits only; this guard rejects signs and any other
-        // non-digit up front (toLongOrNull would otherwise accept a leading +/-).
-        // toLongOrNull then parses base-10 and returns null on empty input or on
-        // values past Long.MAX_VALUE — the same overflow boundary as the former
-        // hand-rolled loop.
-        if (value.any { it !in '0'..'9' }) return null
-        return value.toLongOrNull()
-    }
-
-    /**
-     * Returns the value portion of [line] starting at [start], dropping a single
-     * leading U+0020 SPACE if present. WHATWG SSE §9.2.6 applies this optional
-     * single-space strip to both comment text and field values, so both code
-     * paths share this one implementation.
-     */
-    private fun valueFrom(
-        line: String,
-        start: Int,
-    ): String =
-        if (start < line.length && line[start] == ' ') {
-            line.substring(start + 1)
-        } else {
-            line.substring(start)
-        }
 
     private companion object {
-        private const val LF: Byte = 0x0A
-        private const val CR: Byte = 0x0D
-        private const val NULL_CHAR: Char = '\u0000'
-        private val BOM_BYTES: ByteArray = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
-
-        // Initial capacity for the per-event `data` line accumulator. SSE servers tend to
-        // emit small numbers of data lines per event (one is typical); 4 covers the long tail.
-        private const val DATA_ACCUMULATOR_INITIAL_CAP = 4
-    }
-
-    /**
-     * Minimal append-only byte accumulator. Avoids the synchronization overhead of
-     * `java.io.ByteArrayOutputStream` (we are single-threaded by contract) and the
-     * intermediate `Buffer` allocation an Io-provider call would imply. Per-line
-     * allocation is unavoidable; this just keeps the per-allocation cost low.
-     */
-    private class ByteArrayBuilder {
-        private var bytes: ByteArray = EMPTY
-        private var count: Int = 0
-
-        fun append(b: Byte) {
-            if (count == bytes.size) grow()
-            bytes[count++] = b
-        }
-
-        fun toUtf8(): String = if (count == 0) "" else String(bytes, 0, count, Charsets.UTF_8)
-
-        // Called only when the array is full (count == bytes.size), so the first
-        // allocation is INITIAL_CAP and every later growth simply doubles.
-        private fun grow() {
-            val newCap = if (bytes.isEmpty()) INITIAL_CAP else bytes.size * 2
-            bytes = bytes.copyOf(newCap)
-        }
-
-        companion object {
-            private val EMPTY = ByteArray(0)
-
-            // Initial capacity (in bytes) for the first allocation; line accumulators typically
-            // hold one short SSE field value. Grows by doubling thereafter.
-            private const val INITIAL_CAP = 64
-        }
+        private const val READ_CHUNK_SIZE: Long = 8192L
     }
 }
