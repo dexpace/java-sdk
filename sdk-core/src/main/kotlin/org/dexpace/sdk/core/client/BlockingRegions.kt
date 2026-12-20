@@ -283,7 +283,7 @@ internal object BlockingRegions {
      * still inside the region, before leaving the outermost one clears that interrupt, to tell an
      * interrupt a blocking wait has consumed from the caller's own, which must be restored.
      */
-    internal fun cancelDeliveredInterrupt(call: Call): Boolean {
+    internal fun isInterruptDeliveredByCancel(call: Call): Boolean {
         val table = call.regionState as? RegionTable ?: return false
         val current = Thread.currentThread()
         return table.lock.withLockYielding { table.findThread(current)?.deliveredInterrupt == true }

@@ -635,7 +635,7 @@ internal class BearerTokenCache(
                     finishWithError(vm, runnerCall)
                     throw vm
                 } catch (t: Throwable) {
-                    val cancelDelivered = cancelDeliveredInterrupt(t, runnerCall)
+                    val cancelDelivered = isInterruptFromCancel(t, runnerCall)
                     val cacheInterrupted = releaseRunnerThread()
                     finishWithError(asCallerInterrupt(t, cacheInterrupted, cancelDelivered), runnerCall)
                     return
@@ -670,7 +670,7 @@ internal class BearerTokenCache(
                             try {
                                 invokeGetTokenNullSafe(credential, key, sender)
                             } catch (t: Throwable) {
-                                cancelDelivered = cancelDeliveredInterrupt(t, runnerCall)
+                                cancelDelivered = isInterruptFromCancel(t, runnerCall)
                                 throw t
                             }
                         }
@@ -711,13 +711,13 @@ internal class BearerTokenCache(
          * delivered, read inside the call's blocking region before leaving it clears that
          * interrupt (ASYNC-4).
          */
-        private fun cancelDeliveredInterrupt(
+        private fun isInterruptFromCancel(
             failure: Throwable,
             runnerCall: Call?,
         ): Boolean =
             failure is InterruptedException &&
                 runnerCall != null &&
-                BlockingRegions.cancelDeliveredInterrupt(runnerCall)
+                BlockingRegions.isInterruptDeliveredByCancel(runnerCall)
 
         /**
          * A credential that sleeps or waits throws [InterruptedException] with the flag already
