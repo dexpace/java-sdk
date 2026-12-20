@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
+import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.testing.FixedClock
@@ -35,7 +36,7 @@ import kotlin.test.assertTrue
  * - All `X-RateLimit-Reset` cases: ported below, extended with `Long.MAX_VALUE / 2` and strict
  *   single-exit ceiling enforcement after positive `[100%, 120%]` jitter; `X-RateLimit-Reset` is
  *   consulted only when explicitly listed in the caller's header list.
- * - Header precedence and fall-through cases: ported onto `RetryAfter.parse(headers, headerNames, now)`.
+ * - Header precedence and fall-through cases: ported onto `RetryAfter.parse(headers, headerNames, clock)`, the walk production runs.
  */
 class RetryAfterTest {
     private val now: Instant = Instant.parse("2024-06-01T12:00:00Z")
@@ -330,7 +331,7 @@ class RetryAfterTest {
         // First parseable header wins
         assertEquals(
             Duration.ofSeconds(4),
-            RetryAfter.parse(headers("Retry-After" to "4", "retry-after-ms" to "9999"), defaultHeaders, now),
+            RetryAfter.parse(headers("Retry-After" to "4", "retry-after-ms" to "9999"), defaultHeaders, FixedClock(now)),
         )
         // Malformed earlier header falls through to next header
         assertEquals(
@@ -338,14 +339,14 @@ class RetryAfterTest {
             RetryAfter.parse(
                 headers("Retry-After" to "bad", "retry-after-ms" to "bad", "x-ms-retry-after-ms" to "1750"),
                 defaultHeaders,
-                now,
+                FixedClock(now),
             ),
         )
         // X-RateLimit-Reset is ignored under the default header list
-        assertNull(RetryAfter.parse(headers("X-RateLimit-Reset" to futureEpoch), defaultHeaders, now))
+        assertNull(RetryAfter.parse(headers("X-RateLimit-Reset" to futureEpoch), defaultHeaders, FixedClock(now)))
         // X-RateLimit-Reset IS parsed when caller lists it
         val withRateLimit = defaultHeaders + rateLimitReset
-        val parsed = RetryAfter.parse(headers("X-RateLimit-Reset" to futureEpoch), withRateLimit, now)
+        val parsed = RetryAfter.parse(headers("X-RateLimit-Reset" to futureEpoch), withRateLimit, FixedClock(now))
         assertNotNull(parsed)
         assertTrue(parsed >= Duration.ofSeconds(60))
 
@@ -353,10 +354,10 @@ class RetryAfterTest {
         val reversed = listOf(HttpHeaderName.RETRY_AFTER_MS, HttpHeaderName.RETRY_AFTER)
         assertEquals(
             Duration.ofMillis(200),
-            RetryAfter.parse(headers("Retry-After" to "10", "retry-after-ms" to "200"), reversed, now),
+            RetryAfter.parse(headers("Retry-After" to "10", "retry-after-ms" to "200"), reversed, FixedClock(now)),
         )
         // Empty headers returns null
-        assertNull(RetryAfter.parse(Headers.builder().build(), defaultHeaders, now))
+        assertNull(RetryAfter.parse(Headers.builder().build(), defaultHeaders, FixedClock(now)))
     }
 
     @Test
@@ -395,5 +396,24 @@ class RetryAfterTest {
         assertEquals(Duration.ZERO, RetryAfter.clampPacingDelay(Duration.ZERO))
         assertEquals(Duration.ofSeconds(30), RetryAfter.clampPacingDelay(Duration.ofSeconds(30)))
         assertEquals(maxPacingDelay, RetryAfter.clampPacingDelay(Duration.ofDays(366)))
+    }
+
+    @Test
+    fun `a clock that throws while dating a Retry-After reads as no hint`() {
+        val throwingClock =
+            object : Clock {
+                override fun now(): Instant = throw IllegalStateException("clock-now-boom")
+
+                override fun monotonic(): Long = 0L
+
+                override fun sleep(duration: Duration) {}
+            }
+        val dated = headers("Retry-After" to "Wed, 21 Oct 2099 07:28:00 GMT")
+        assertNull(RetryAfter.parse(dated, Retry.defaultRetryAfterHeaders, throwingClock))
+        // A later header that needs no clock is still read.
+        assertEquals(
+            Duration.ofMillis(250),
+            RetryAfter.parse(headers("Retry-After" to "Wed, 21 Oct 2099 07:28:00 GMT", "retry-after-ms" to "250"), Retry.defaultRetryAfterHeaders, throwingClock),
+        )
     }
 }

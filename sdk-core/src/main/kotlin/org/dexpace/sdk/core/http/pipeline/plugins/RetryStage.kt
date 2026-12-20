@@ -121,7 +121,15 @@ internal class RetryStage(
         maxRetries: Int,
         suppressed: List<Throwable>?,
     ): Duration? {
-        val wait = decideResponseWait(call, request, response, attempt, maxRetries, suppressed) ?: return null
+        val wait =
+            try {
+                decideResponseWait(call, request, response, attempt, maxRetries, suppressed)
+            } catch (t: Throwable) {
+                // One guard for the region: a throwing predicate, delay or clock abandons the response
+                // this attempt holds, closed here once (SEAM-30).
+                closeDiscardedResponse(response)
+                throw t
+            } ?: return null
         val statusCode = response.status.code
         closeDiscardedResponse(response)
         emitRetryScheduled(call, "status:$statusCode", wait, attempt + 1)
@@ -163,10 +171,8 @@ internal class RetryStage(
             try {
                 config.retryIf.shouldRetry(context)
             } catch (e: Error) {
-                closeDiscardedResponse(response)
                 throw e
             } catch (t: Throwable) {
-                closeDiscardedResponse(response)
                 attachSuppressed(t, suppressed)
                 throw t
             }
@@ -194,7 +200,7 @@ internal class RetryStage(
         val customDelay =
             if (hasCustomDelay) {
                 val ctx = existingContext ?: RetryContext(request, call, response, null, parsedHint)
-                invokeCustomDelayForResponse(ctx, response, suppressed)
+                invokeCustomDelayForResponse(ctx, suppressed)
             } else {
                 null
             }
@@ -255,16 +261,13 @@ internal class RetryStage(
 
     private fun invokeCustomDelayForResponse(
         context: RetryContext,
-        response: Response,
         suppressed: List<Throwable>?,
     ): Duration? =
         try {
             config.delay?.delay(context)
         } catch (e: Error) {
-            closeDiscardedResponse(response)
             throw e
         } catch (t: Throwable) {
-            closeDiscardedResponse(response)
             attachSuppressed(t, suppressed)
             throw t
         }

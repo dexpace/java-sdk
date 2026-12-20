@@ -117,6 +117,37 @@ class RetryTest {
         Io.installProvider(OkioIoProvider)
     }
 
+    @Test
+    fun `a clock that throws while dating Retry-After falls back to backoff and closes the 503 once`() {
+        // A throwing Clock.now() during Retry-After parsing used to escape the Retry slot, leaving
+        // the 503 open (SEAM-30); the parser now reads it as no hint (RETRY-16, RETRY-22).
+        val throwingNow =
+            object : Clock {
+                override fun now(): Instant = throw IllegalStateException("clock-now-boom")
+
+                override fun monotonic(): Long = System.nanoTime()
+
+                override fun sleep(duration: Duration) {}
+            }
+        for (custom in listOf(false, true)) {
+            val first = CloseCountingResponseBody.ofText("busy")
+            val transport =
+                FakeHttpTransport()
+                    .enqueueSync { r, _ ->
+                        response(r, Status.SERVICE_UNAVAILABLE, mapOf("Retry-After" to "Wed, 21 Oct 2099 07:28:00 GMT"), first)
+                    }
+                    .enqueueSync { r, _ -> response(r, Status.OK) }
+            val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO)
+            if (custom) {
+                retry.retryIf { true }
+            }
+            val pipeline = HttpPipeline.builder(transport).clock(throwingNow).install(retry.build()).build()
+
+            pipeline.send(request()).use { assertEquals(200, it.status.code, "custom=$custom") }
+            assertEquals(1, first.closeCount, "custom=$custom: the 503 is closed once")
+        }
+    }
+
     // ---- Helpers ----
 
     private fun request(

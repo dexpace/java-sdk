@@ -130,23 +130,15 @@ internal object RetryAfter {
         for (i in headerNames.indices) {
             val name = headerNames[i]
             val raw = headers.get(name) ?: continue
-            parseHeaderValueLazy(name, raw, nowProvider)?.let { return it }
-        }
-        return null
-    }
-
-    /**
-     * Walks [headerNames] in order and returns the first parseable pacing delay relative to [now].
-     */
-    internal fun parse(
-        headers: Headers,
-        headerNames: List<HttpHeaderName>,
-        now: Instant,
-    ): Duration? {
-        for (i in headerNames.indices) {
-            val name = headerNames[i]
-            val raw = headers.get(name) ?: continue
-            parseHeaderValue(name, raw, now)?.let { return it }
+            val parsed =
+                try {
+                    parseHeaderValueLazy(name, raw, nowProvider)
+                } catch (_: RuntimeException) {
+                    // Only the caller's clock can throw here. The parser never throws (RETRY-16), so a
+                    // value it cannot date reads as no hint and Retry falls back to backoff (RETRY-22).
+                    null
+                }
+            parsed?.let { return it }
         }
         return null
     }
