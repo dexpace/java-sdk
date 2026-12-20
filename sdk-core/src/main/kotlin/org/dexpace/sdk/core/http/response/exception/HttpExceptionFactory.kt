@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.response.exception
 
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.Status
 
 /**
  * Maps a non-2xx [Response] to the matching [HttpException] subclass.
@@ -41,43 +42,6 @@ import org.dexpace.sdk.core.http.response.Response
  * than silently producing a "successful exception".
  */
 public object HttpExceptionFactory {
-    // Status-code constants. Spelled out as named consts per the project's MagicNumber
-    // discipline (`config/detekt.yml` style.MagicNumber).
-    private const val SC_BAD_REQUEST = 400
-    private const val SC_UNAUTHORIZED = 401
-    private const val SC_FORBIDDEN = 403
-    private const val SC_NOT_FOUND = 404
-    private const val SC_METHOD_NOT_ALLOWED = 405
-    private const val SC_REQUEST_TIMEOUT = 408
-    private const val SC_CONFLICT = 409
-    private const val SC_GONE = 410
-    private const val SC_PAYLOAD_TOO_LARGE = 413
-    private const val SC_UNSUPPORTED_MEDIA_TYPE = 415
-    private const val SC_UNPROCESSABLE_ENTITY = 422
-    private const val SC_TOO_MANY_REQUESTS = 429
-    private const val SC_INTERNAL_SERVER_ERROR = 500
-    private const val SC_BAD_GATEWAY = 502
-    private const val SC_SERVICE_UNAVAILABLE = 503
-    private const val SC_GATEWAY_TIMEOUT = 504
-
-    private const val SC_CLIENT_ERROR_MIN = 400
-    private const val SC_CLIENT_ERROR_MAX = 499
-    private const val SC_SERVER_ERROR_MIN = 500
-    private const val SC_SERVER_ERROR_MAX = 599
-
-    /**
-     * Whether [code] is in the 400..599 error range this factory maps to an [HttpException].
-     *
-     * A plain integer range check for raw-`Int` callers (e.g. [fromResponse] / [fromResponseOrNull]
-     * pre-checking a wire code before mapping) — it never allocates a
-     * [org.dexpace.sdk.core.http.response.Status]. A caller that already holds a
-     * [org.dexpace.sdk.core.http.response.Status] should prefer its
-     * [org.dexpace.sdk.core.http.response.Status.isError] property directly rather than unwrapping
-     * to an `Int` and routing back through here.
-     */
-    @JvmStatic
-    public fun isErrorStatus(code: Int): Boolean = code in SC_CLIENT_ERROR_MIN..SC_SERVER_ERROR_MAX
-
     /**
      * Maps [response] to its [HttpException] subclass, or returns `null` when the status is not
      * an error (1xx / 2xx / 3xx). Unlike [fromResponse], a non-error status is a no-op rather
@@ -86,41 +50,45 @@ public object HttpExceptionFactory {
      */
     @JvmStatic
     public fun fromResponseOrNull(response: Response): HttpException? =
-        if (isErrorStatus(response.status.code)) fromResponse(response) else null
+        if (response.status.isError) fromResponse(response) else null
 
     /**
      * Returns the [HttpException] subclass that corresponds to [response]'s status code.
      *
-     * @throws IllegalArgumentException if `response.status.code` is not in the 400..599 range —
+     * @throws IllegalArgumentException if `response.status` is not in the 400..599 range —
      *   1xx/2xx/3xx outcomes are not exceptions and must not be funneled through this factory.
      */
     @JvmStatic
     @Throws(IllegalArgumentException::class)
     public fun fromResponse(response: Response): HttpException {
-        return when (response.status.code) {
-            SC_BAD_REQUEST -> BadRequestException(response)
-            SC_UNAUTHORIZED -> UnauthorizedException(response)
-            SC_FORBIDDEN -> ForbiddenException(response)
-            SC_NOT_FOUND -> NotFoundException(response)
-            SC_METHOD_NOT_ALLOWED -> MethodNotAllowedException(response)
-            SC_REQUEST_TIMEOUT -> RequestTimeoutException(response)
-            SC_CONFLICT -> ConflictException(response)
-            SC_GONE -> GoneException(response)
-            SC_PAYLOAD_TOO_LARGE -> PayloadTooLargeException(response)
-            SC_UNSUPPORTED_MEDIA_TYPE -> UnsupportedMediaTypeException(response)
-            SC_UNPROCESSABLE_ENTITY -> UnprocessableEntityException(response)
-            SC_TOO_MANY_REQUESTS -> TooManyRequestsException(response)
-            SC_INTERNAL_SERVER_ERROR -> InternalServerErrorException(response)
-            SC_BAD_GATEWAY -> BadGatewayException(response)
-            SC_SERVICE_UNAVAILABLE -> ServiceUnavailableException(response)
-            SC_GATEWAY_TIMEOUT -> GatewayTimeoutException(response)
-            in SC_CLIENT_ERROR_MIN..SC_CLIENT_ERROR_MAX -> ClientErrorException(response)
-            in SC_SERVER_ERROR_MIN..SC_SERVER_ERROR_MAX -> ServerErrorException(response)
+        val status = response.status
+        return when (status) {
+            Status.BAD_REQUEST -> BadRequestException(response)
+            Status.UNAUTHORIZED -> UnauthorizedException(response)
+            Status.FORBIDDEN -> ForbiddenException(response)
+            Status.NOT_FOUND -> NotFoundException(response)
+            Status.METHOD_NOT_ALLOWED -> MethodNotAllowedException(response)
+            Status.REQUEST_TIMEOUT -> RequestTimeoutException(response)
+            Status.CONFLICT -> ConflictException(response)
+            Status.GONE -> GoneException(response)
+            Status.PAYLOAD_TOO_LARGE -> PayloadTooLargeException(response)
+            Status.UNSUPPORTED_MEDIA_TYPE -> UnsupportedMediaTypeException(response)
+            Status.UNPROCESSABLE_ENTITY -> UnprocessableEntityException(response)
+            Status.TOO_MANY_REQUESTS -> TooManyRequestsException(response)
+            Status.INTERNAL_SERVER_ERROR -> InternalServerErrorException(response)
+            Status.BAD_GATEWAY -> BadGatewayException(response)
+            Status.SERVICE_UNAVAILABLE -> ServiceUnavailableException(response)
+            Status.GATEWAY_TIMEOUT -> GatewayTimeoutException(response)
             else ->
-                throw IllegalArgumentException(
-                    "HttpExceptionFactory.fromResponse called with non-error status ${response.status.code}; " +
-                        "use this factory only for 4xx / 5xx responses.",
-                )
+                when {
+                    status.isClientError -> ClientErrorException(response)
+                    status.isServerError -> ServerErrorException(response)
+                    else ->
+                        throw IllegalArgumentException(
+                            "HttpExceptionFactory.fromResponse called with non-error status ${status.code}; " +
+                                "use this factory only for 4xx / 5xx responses.",
+                        )
+                }
         }
     }
 }
