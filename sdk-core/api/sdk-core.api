@@ -2076,19 +2076,6 @@ public final class org/dexpace/sdk/core/instrumentation/LoggingEvent {
 public final class org/dexpace/sdk/core/instrumentation/LoggingEvent$Companion {
 }
 
-public final class org/dexpace/sdk/core/instrumentation/MdcSnapshot {
-	public static final field Companion Lorg/dexpace/sdk/core/instrumentation/MdcSnapshot$Companion;
-	public synthetic fun <init> (Ljava/util/Map;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public static final fun capture ()Lorg/dexpace/sdk/core/instrumentation/MdcSnapshot;
-	public final fun getSnapshot ()Ljava/util/Map;
-	public final fun restore ()V
-	public final fun withMdc (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/MdcSnapshot$Companion {
-	public final fun capture ()Lorg/dexpace/sdk/core/instrumentation/MdcSnapshot;
-}
-
 public final class org/dexpace/sdk/core/instrumentation/NoopSpan : org/dexpace/sdk/core/instrumentation/Span {
 	public static final field INSTANCE Lorg/dexpace/sdk/core/instrumentation/NoopSpan;
 	public fun end ()V
