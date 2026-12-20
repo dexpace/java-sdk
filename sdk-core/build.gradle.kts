@@ -62,7 +62,7 @@ tasks.test {
 }
 
 tasks.named<Test>("testOnJdk21") {
-    description = "Runs engine, wait, propagation, and URL corpus suites on JDK 21 with a single VT carrier."
+    description = "Runs engine, wait, propagation, URL and secret-check suites on JDK 21 with a single VT carrier."
     jvmArgs(
         "-Djdk.virtualThreadScheduler.parallelism=1",
         "-Djdk.virtualThreadScheduler.maxPoolSize=1",
@@ -77,6 +77,7 @@ tasks.named<Test>("testOnJdk21") {
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SidePipelineTest")
         includeTestsMatching("org.dexpace.sdk.core.client.WaitsTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SecretCheckTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.PropagationTest")
     }
 }

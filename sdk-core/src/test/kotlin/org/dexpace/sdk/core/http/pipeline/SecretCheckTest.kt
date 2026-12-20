@@ -160,14 +160,17 @@ class SecretCheckTest {
         assertFalse(sent.contains("pw"), sent)
         assertFalse(sent.contains("SECRET"), sent)
         assertTrue(sent.contains("k=v"), sent)
-        // The host TRUST-3 judged stays the host; a path segment must not become one.
-        assertTrue(sent.startsWith("http://[bad/"), sent)
+        // The host TRUST-3 judged stays the host where this JDK's URL holds it, as JDK 8's does
+        // `[bad`; where it refuses it, as JDK 21's does, the authority is dropped. A path segment
+        // never becomes the host.
+        assertEquals(if (urlHolds("[bad", -1)) "http://[bad/p?k=v" else "http:/p?k=v", sent)
     }
 
     @Test
-    fun `a stripped spelling that no longer parses keeps a bracketed host's port`() {
+    fun `a stripped spelling that no longer parses keeps a bracketed host's port where URL holds it`() {
         // `http://x@[bad]:8443/...` does not parse once stripped, so the URL is rebuilt from its
-        // parts: `[bad]` stays the host and 8443 the port, never folded into the host (TRUST-3).
+        // parts: where this JDK's URL holds `[bad]`, it stays the host and 8443 the port, never
+        // folded into the host; where it refuses it, the authority is dropped (TRUST-3).
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
@@ -180,10 +183,49 @@ class SecretCheckTest {
         pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
 
         val sent = transport.requests.single().url
-        assertEquals("[bad]", sent.host)
-        assertEquals(8443, sent.port)
+        if (urlHolds("[bad]", 8443)) {
+            assertEquals("[bad]", sent.host)
+            assertEquals(8443, sent.port)
+        } else {
+            assertTrue(sent.authority.isNullOrEmpty(), "$sent")
+        }
         assertEquals("/p?k=v", sent.file)
     }
+
+    @Test
+    fun `a stripped host this JDK's URL refuses loses its authority rather than throwing`() {
+        // JDK 21's URL refuses a bracketed host that is no IPv6 literal, and an unclosed `[`, which
+        // JDK 8's holds as written. The check never throws (TRUST-3): it keeps such a host where
+        // this JDK's URL holds it and drops the authority where it refuses it.
+        val hosts = listOf("[a:b]" to 80, "[g::1]" to 80, "[]" to -1, "[v1.x]" to 80, "[bad]" to 8443, "[bad" to -1)
+        val sent =
+            hosts.associate { (host, port) ->
+                val hostAndPort = if (port < 0) host else "$host:$port"
+                val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+                val pipeline =
+                    HttpPipeline.builder(transport)
+                        .secretQueryParameter("api_key")
+                        .onRequest(Position.ATTEMPT) { req, _ ->
+                            req.newBuilder().url("http://u:pw@x@$hostAndPort/p?api_key=SECRET&k=v").build()
+                        }
+                        .build()
+                pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
+                hostAndPort to transport.requests.single().url.toExternalForm()
+            }
+
+        val expected =
+            hosts.associate { (host, port) ->
+                val hostAndPort = if (port < 0) host else "$host:$port"
+                hostAndPort to if (urlHolds(host, port)) "http://$hostAndPort/p?k=v" else "http:/p?k=v"
+            }
+        assertEquals(expected, sent)
+    }
+
+    /** Whether this JDK's `URL` holds [host] and [port] as written: JDK 8's holds `[bad]`, JDK 21's does not. */
+    private fun urlHolds(
+        host: String,
+        port: Int,
+    ): Boolean = runCatching { URL("http", host, port, "/") }.isSuccess
 
     @Test
     fun `a stripped spelling with no origin loses its authority rather than throwing`() {

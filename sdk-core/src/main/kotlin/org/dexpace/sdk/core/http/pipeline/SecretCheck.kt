@@ -349,22 +349,38 @@ internal object SecretCheck {
             // `URL.host` reads no host from an authority such as `x@[bad`, where TRUST-3 reads
             // `[bad`, everything after the last `@`. Keep that host, so the rebuilt URL names the
             // origin the check judged and its path cannot take the host's place.
-            val hostAndPort = authority?.substring(atIndex + 1) ?: url.host
-            val portSeparator = portSeparatorIndex(hostAndPort)
-            val host = if (portSeparator < 0) hostAndPort else hostAndPort.substring(0, portSeparator)
-            val portText = if (portSeparator < 0) "" else hostAndPort.substring(portSeparator + 1)
-            val port = if (portText.isEmpty()) -1 else portText.takeIf { it.all { c -> c in '0'..'9' } }?.toIntOrNull()
-            if (port == null || (':' in host && !isOneBracketedLiteral(host))) {
-                // This authority names no origin (SD-40): a port that is not all digits or no `Int`
-                // holds, or a host with a colon that is not one bracketed literal, which `URL` would
-                // bracket into an IPv6 literal nobody wrote or keep as a host no transport reads.
-                // Drop the authority instead of throwing (TRUST-3): no transport sends a URL with no
-                // authority (TRANSPORT-38), so none reads a host from what remains.
-                URL(url.protocol, "", -1, file.toString())
-            } else {
-                URL(url.protocol, host, port, file.toString())
-            }
+            rebuildFromParts(url.protocol, authority?.substring(atIndex + 1) ?: url.host, file.toString())
         }
+    }
+
+    /**
+     * A URL of [protocol] and [file] whose authority is [hostAndPort] where it names an origin a
+     * `URL` can hold (SD-40), and none otherwise: for a port that is not all digits or no `Int`
+     * holds, for a host with a colon that is not one bracketed literal, which `URL` would bracket
+     * into an IPv6 literal nobody wrote, and for a host this JDK's `URL` refuses, as JDK 21's does a
+     * bracketed one that is no IPv6 literal. Dropping it rather than throwing (TRUST-3) leaves no
+     * authority, which no transport sends (TRANSPORT-38), so none reads a host from what remains.
+     */
+    private fun rebuildFromParts(
+        protocol: String,
+        hostAndPort: String,
+        file: String,
+    ): URL {
+        val portSeparator = portSeparatorIndex(hostAndPort)
+        val host = if (portSeparator < 0) hostAndPort else hostAndPort.substring(0, portSeparator)
+        val portText = if (portSeparator < 0) "" else hostAndPort.substring(portSeparator + 1)
+        val port = if (portText.isEmpty()) -1 else portText.takeIf { it.all { c -> c in '0'..'9' } }?.toIntOrNull()
+        val kept =
+            if (port == null || (':' in host && !isOneBracketedLiteral(host))) {
+                null
+            } else {
+                try {
+                    URL(protocol, host, port, file)
+                } catch (_: MalformedURLException) {
+                    null
+                }
+            }
+        return kept ?: URL(protocol, "", -1, file)
     }
 
     /** Whether [host] is one bracketed literal: `[`, then text holding no bracket, then `]`. */
