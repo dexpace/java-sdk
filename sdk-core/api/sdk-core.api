@@ -823,82 +823,6 @@ public final class org/dexpace/sdk/core/http/common/RequestConditions$Companion 
 	public final fun builder ()Lorg/dexpace/sdk/core/http/common/RequestConditions$Builder;
 }
 
-public abstract interface class org/dexpace/sdk/core/http/context/CallContext : java/lang/AutoCloseable {
-	public fun close ()V
-	public abstract fun getCallKey ()Ljava/lang/String;
-	public abstract fun getInstrumentationContext ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
-}
-
-public final class org/dexpace/sdk/core/http/context/ContextStore {
-	public static final field INSTANCE Lorg/dexpace/sdk/core/http/context/ContextStore;
-	public final fun get (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/context/CallContext;
-	public final fun put (Ljava/lang/String;Lorg/dexpace/sdk/core/http/context/CallContext;)V
-	public final fun remove (Ljava/lang/String;)V
-	public final fun remove (Ljava/lang/String;Lorg/dexpace/sdk/core/http/context/CallContext;)Z
-	public final fun set (Ljava/lang/String;Lorg/dexpace/sdk/core/http/context/CallContext;)V
-}
-
-public final class org/dexpace/sdk/core/http/context/DispatchContext : org/dexpace/sdk/core/http/context/CallContext {
-	public static final field Companion Lorg/dexpace/sdk/core/http/context/DispatchContext$Companion;
-	public fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Ljava/lang/String;)V
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
-	public final fun component2 ()Ljava/lang/String;
-	public final fun copy (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/context/DispatchContext;
-	public static synthetic fun copy$default (Lorg/dexpace/sdk/core/http/context/DispatchContext;Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Ljava/lang/String;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/context/DispatchContext;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getCallKey ()Ljava/lang/String;
-	public fun getInstrumentationContext ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
-	public fun hashCode ()I
-	public final fun toRequestContext (Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/http/context/RequestContext;
-	public final fun toRequestContext (Lorg/dexpace/sdk/core/http/request/Request;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/context/RequestContext;
-	public static synthetic fun toRequestContext$default (Lorg/dexpace/sdk/core/http/context/DispatchContext;Lorg/dexpace/sdk/core/http/request/Request;Ljava/lang/String;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/context/RequestContext;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/http/context/DispatchContext$Companion {
-	public final fun default ()Lorg/dexpace/sdk/core/http/context/DispatchContext;
-}
-
-public final class org/dexpace/sdk/core/http/context/ExchangeContext : org/dexpace/sdk/core/http/context/CallContext {
-	public fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Ljava/lang/String;Ljava/lang/String;)V
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
-	public final fun component2 ()Lorg/dexpace/sdk/core/http/request/Request;
-	public final fun component3 ()Lorg/dexpace/sdk/core/http/response/Response;
-	public final fun component4 ()Ljava/lang/String;
-	public final fun component5 ()Ljava/lang/String;
-	public final fun copy (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/context/ExchangeContext;
-	public static synthetic fun copy$default (Lorg/dexpace/sdk/core/http/context/ExchangeContext;Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/http/response/Response;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/context/ExchangeContext;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getCallKey ()Ljava/lang/String;
-	public fun getInstrumentationContext ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
-	public final fun getOperationName ()Ljava/lang/String;
-	public final fun getRequest ()Lorg/dexpace/sdk/core/http/request/Request;
-	public final fun getResponse ()Lorg/dexpace/sdk/core/http/response/Response;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/http/context/RequestContext : org/dexpace/sdk/core/http/context/CallContext {
-	public fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Ljava/lang/String;Ljava/lang/String;)V
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
-	public final fun component2 ()Lorg/dexpace/sdk/core/http/request/Request;
-	public final fun component3 ()Ljava/lang/String;
-	public final fun component4 ()Ljava/lang/String;
-	public final fun copy (Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Ljava/lang/String;Ljava/lang/String;)Lorg/dexpace/sdk/core/http/context/RequestContext;
-	public static synthetic fun copy$default (Lorg/dexpace/sdk/core/http/context/RequestContext;Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;Lorg/dexpace/sdk/core/http/request/Request;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lorg/dexpace/sdk/core/http/context/RequestContext;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getCallKey ()Ljava/lang/String;
-	public fun getInstrumentationContext ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
-	public final fun getOperationName ()Ljava/lang/String;
-	public final fun getRequest ()Lorg/dexpace/sdk/core/http/request/Request;
-	public fun hashCode ()I
-	public final fun toExchangeContext (Lorg/dexpace/sdk/core/http/response/Response;)Lorg/dexpace/sdk/core/http/context/ExchangeContext;
-	public fun toString ()Ljava/lang/String;
-}
-
 public final class org/dexpace/sdk/core/http/pipeline/Chain {
 	public final fun attribute (Lorg/dexpace/sdk/core/http/request/AttributeKey;)Ljava/lang/Object;
 	public final fun getCall ()Lorg/dexpace/sdk/core/client/Call;
@@ -2291,17 +2215,6 @@ public final class org/dexpace/sdk/core/instrumentation/DroppedHeaderLogging : j
 	public static fun values ()[Lorg/dexpace/sdk/core/instrumentation/DroppedHeaderLogging;
 }
 
-public abstract interface class org/dexpace/sdk/core/instrumentation/InstrumentationContext {
-	public abstract fun getSpan ()Lorg/dexpace/sdk/core/instrumentation/Span;
-	public abstract fun getSpanId-ozr2qno ()Ljava/lang/String;
-	public abstract fun getTraceFlags-DG3hc0k ()Ljava/lang/String;
-	public abstract fun getTraceId-Ku1tdqU ()Ljava/lang/String;
-	public abstract fun getTraceIdType ()Lorg/dexpace/sdk/core/instrumentation/TraceIdType;
-	public abstract fun getTraceState-0Ay6N4s ()Ljava/lang/String;
-	public abstract fun isRemote ()Z
-	public abstract fun isValid ()Z
-}
-
 public final class org/dexpace/sdk/core/instrumentation/LogLevel : java/lang/Enum {
 	public static final field ERROR Lorg/dexpace/sdk/core/instrumentation/LogLevel;
 	public static final field INFO Lorg/dexpace/sdk/core/instrumentation/LogLevel;
@@ -2345,18 +2258,6 @@ public final class org/dexpace/sdk/core/instrumentation/MdcSnapshot$Companion {
 	public final fun capture ()Lorg/dexpace/sdk/core/instrumentation/MdcSnapshot;
 }
 
-public final class org/dexpace/sdk/core/instrumentation/NoopInstrumentationContext : org/dexpace/sdk/core/instrumentation/InstrumentationContext {
-	public static final field INSTANCE Lorg/dexpace/sdk/core/instrumentation/NoopInstrumentationContext;
-	public fun getSpan ()Lorg/dexpace/sdk/core/instrumentation/Span;
-	public fun getSpanId-ozr2qno ()Ljava/lang/String;
-	public fun getTraceFlags-DG3hc0k ()Ljava/lang/String;
-	public fun getTraceId-Ku1tdqU ()Ljava/lang/String;
-	public fun getTraceIdType ()Lorg/dexpace/sdk/core/instrumentation/TraceIdType;
-	public fun getTraceState-0Ay6N4s ()Ljava/lang/String;
-	public fun isRemote ()Z
-	public fun isValid ()Z
-}
-
 public final class org/dexpace/sdk/core/instrumentation/NoopSpan : org/dexpace/sdk/core/instrumentation/Span {
 	public static final field INSTANCE Lorg/dexpace/sdk/core/instrumentation/NoopSpan;
 	public fun end ()V
@@ -2396,96 +2297,6 @@ public final class org/dexpace/sdk/core/instrumentation/Span$Companion {
 
 public final class org/dexpace/sdk/core/instrumentation/SpanExtensions {
 	public static final fun makeCurrentWithLoggingContext (Lorg/dexpace/sdk/core/instrumentation/Span;)Lorg/dexpace/sdk/core/instrumentation/TracingScope;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/SpanId {
-	public static final field Companion Lorg/dexpace/sdk/core/instrumentation/SpanId$Companion;
-	public static final synthetic fun box-impl (Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/SpanId;
-	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
-	public fun equals (Ljava/lang/Object;)Z
-	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
-	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
-	public static final fun getNOOP-ozr2qno ()Ljava/lang/String;
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static fun hashCode-impl (Ljava/lang/String;)I
-	public fun toString ()Ljava/lang/String;
-	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
-	public final synthetic fun unbox-impl ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/SpanId$Companion {
-	public final fun getNOOP-ozr2qno ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/TraceFlags {
-	public static final field Companion Lorg/dexpace/sdk/core/instrumentation/TraceFlags$Companion;
-	public static final synthetic fun box-impl (Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/TraceFlags;
-	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
-	public fun equals (Ljava/lang/Object;)Z
-	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
-	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
-	public static final fun getNOOP-DG3hc0k ()Ljava/lang/String;
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static fun hashCode-impl (Ljava/lang/String;)I
-	public fun toString ()Ljava/lang/String;
-	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
-	public final synthetic fun unbox-impl ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/TraceFlags$Companion {
-	public final fun getNOOP-DG3hc0k ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/TraceId {
-	public static final field Companion Lorg/dexpace/sdk/core/instrumentation/TraceId$Companion;
-	public static final synthetic fun box-impl (Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/TraceId;
-	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
-	public fun equals (Ljava/lang/Object;)Z
-	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
-	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
-	public static final fun getNOOP-Ku1tdqU ()Ljava/lang/String;
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static fun hashCode-impl (Ljava/lang/String;)I
-	public fun toString ()Ljava/lang/String;
-	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
-	public final synthetic fun unbox-impl ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/TraceId$Companion {
-	public final fun getNOOP-Ku1tdqU ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/TraceIdType : java/lang/Enum {
-	public static final field DATADOG Lorg/dexpace/sdk/core/instrumentation/TraceIdType;
-	public static final field NOOP Lorg/dexpace/sdk/core/instrumentation/TraceIdType;
-	public static final field W3C Lorg/dexpace/sdk/core/instrumentation/TraceIdType;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public final fun getGenerate ()Lkotlin/jvm/functions/Function0;
-	public static fun valueOf (Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/TraceIdType;
-	public static fun values ()[Lorg/dexpace/sdk/core/instrumentation/TraceIdType;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/TraceState {
-	public static final field Companion Lorg/dexpace/sdk/core/instrumentation/TraceState$Companion;
-	public static final synthetic fun box-impl (Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/TraceState;
-	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
-	public fun equals (Ljava/lang/Object;)Z
-	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
-	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
-	public static final fun getNOOP-0Ay6N4s ()Ljava/lang/String;
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static fun hashCode-impl (Ljava/lang/String;)I
-	public fun toString ()Ljava/lang/String;
-	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
-	public final synthetic fun unbox-impl ()Ljava/lang/String;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/TraceState$Companion {
-	public final fun getNOOP-0Ay6N4s ()Ljava/lang/String;
 }
 
 public abstract interface class org/dexpace/sdk/core/instrumentation/Tracer {
@@ -2585,7 +2396,6 @@ public abstract interface class org/dexpace/sdk/core/operation/OperationParams {
 	public fun pathParams ()Ljava/util/Map;
 	public fun queryParams ()Lorg/dexpace/sdk/core/http/common/QueryParams;
 	public fun toRequest (Ljava/lang/String;)Lorg/dexpace/sdk/core/http/request/Request;
-	public fun toRequestContext (Ljava/lang/String;Lorg/dexpace/sdk/core/http/context/DispatchContext;)Lorg/dexpace/sdk/core/http/context/RequestContext;
 }
 
 public final class org/dexpace/sdk/core/pagination/AsyncPaginator {

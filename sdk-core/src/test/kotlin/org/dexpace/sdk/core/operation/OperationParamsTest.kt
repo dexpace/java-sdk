@@ -10,8 +10,6 @@ package org.dexpace.sdk.core.operation
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.QueryParams
-import org.dexpace.sdk.core.http.context.ContextStore
-import org.dexpace.sdk.core.http.context.DispatchContext
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.RequestBody
 import kotlin.test.Test
@@ -131,41 +129,11 @@ class OperationParamsTest {
     }
 
     @Test
-    fun `toRequestContext feeds the request into the context chain`() {
-        val dispatch = DispatchContext.default()
-        val op = TestOp(Method.GET, "/pets")
-        val ctx = op.toRequestContext(base, dispatch)
-        try {
-            assertEquals(op.toRequest(base), ctx.request)
-            assertEquals(dispatch.callKey, ctx.callKey)
-            assertSame(dispatch.instrumentationContext, ctx.instrumentationContext)
-            assertSame(ctx, ContextStore.get(ctx.callKey))
-        } finally {
-            ctx.close()
-        }
-    }
-
-    @Test
-    fun `toRequestContext carries the operation name onto the context for the tracing seam`() {
-        val dispatch = DispatchContext.default()
-        val op = TestOp(Method.GET, "/pets", operationName = "ListPets")
-        val ctx = op.toRequestContext(base, dispatch)
-        try {
-            assertEquals("ListPets", ctx.operationName)
-        } finally {
-            ctx.close()
-        }
-    }
-
-    @Test
-    fun `toRequestContext leaves the operation name null when the operation declares none`() {
-        val dispatch = DispatchContext.default()
-        val ctx = TestOp(Method.GET, "/pets").toRequestContext(base, dispatch)
-        try {
-            assertNull(ctx.operationName)
-        } finally {
-            ctx.close()
-        }
+    fun `operationName does not affect the assembled request`() {
+        val unnamed = TestOp(Method.GET, "/pets").toRequest(base)
+        val named = TestOp(Method.GET, "/pets", operationName = "ListPets")
+        assertEquals("ListPets", named.operationName)
+        assertEquals(unnamed, named.toRequest(base))
     }
 
     @Test

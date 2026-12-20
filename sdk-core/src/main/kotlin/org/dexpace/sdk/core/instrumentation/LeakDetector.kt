@@ -65,11 +65,10 @@ import kotlin.concurrent.withLock
  *
  * Reports depend on the garbage collector. A leak is reported only after a GC finds the resource
  * unreachable, which can be late or never on a quiet heap. A resource that something else still
- * reaches is not reported until that reference is gone. For example, a response whose call context
- * was never closed stays pinned by the bounded context store until that context is evicted
- * (CTX-19). Only resources created through the two wired factories are tracked: a custom
- * `ResponseBody` subclass is not. A stream is tracked on its own, so an [org.dexpace.sdk.core.http.sse.SseStream]
- * dropped without its own `close()` is reported even when the response it wraps was closed directly.
+ * reaches is not reported until that reference is gone. Only resources created through the two
+ * wired factories are tracked: a custom `ResponseBody` subclass is not. A stream is tracked on its
+ * own, so an [org.dexpace.sdk.core.http.sse.SseStream] dropped without its own `close()` is
+ * reported even when the response it wraps was closed directly.
  */
 internal object LeakDetector {
     /** Name of the shared reaper daemon thread. */
