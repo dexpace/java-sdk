@@ -58,9 +58,10 @@ class NullSpiResultTest {
     private fun <T> javaNull(): T = null as T
 
     private fun noWaitRetry(maxRetries: Int): Retry =
-        Retry.builder().maxRetries(
-            maxRetries,
-        ).fixedDelay(Duration.ZERO).build()
+        Retry.builder()
+            .maxRetries(maxRetries)
+            .fixedDelay(Duration.ZERO)
+            .build()
 
     private fun sendBoth(
         pipeline: HttpPipeline,

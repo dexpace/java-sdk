@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+@file:JvmName("SseResponses")
+
 package org.dexpace.sdk.core.internal
 
 import org.dexpace.sdk.core.InternalDexpaceApi

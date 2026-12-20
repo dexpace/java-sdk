@@ -21,6 +21,7 @@ import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Origin
 import org.dexpace.sdk.core.http.pipeline.SlotStage
 import org.dexpace.sdk.core.http.pipeline.Suspensions
+import org.dexpace.sdk.core.http.pipeline.asReturnedByJava
 import org.dexpace.sdk.core.http.pipeline.descend
 import org.dexpace.sdk.core.http.pipeline.events.AuthChallenged
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
@@ -310,7 +311,7 @@ internal class AuthStage(
         request: Request,
         call: Call,
         scopes: List<String>,
-    ): Request? = authenticator.authenticate(request, call, scopes) as Request?
+    ): Request? = asReturnedByJava(authenticator.authenticate(request, call, scopes))
 
     @Throws(IOException::class)
     private suspend fun handleChallenge(

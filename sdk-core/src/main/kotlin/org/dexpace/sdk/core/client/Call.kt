@@ -460,13 +460,13 @@ public class Call internal constructor(
 
     /**
      * Whether a call or attempt deadline of this call or a bound parent is in force. With
-     * [ownAttempt] `false` this call's own attempt deadline is left out, as for a Retry backoff,
+     * [includeOwnAttempt] `false` this call's own attempt deadline is left out, as for a Retry backoff,
      * which no attempt deadline of its own bounds (CALL-4, RETRY-46).
      */
-    internal fun hasAnyDeadlineInForce(ownAttempt: Boolean = true): Boolean {
+    internal fun hasAnyDeadlineInForce(includeOwnAttempt: Boolean = true): Boolean {
         var cur: Call? = this
         while (cur != null) {
-            if (cur.hasCallDeadline || attemptDeadlineCounts(cur, ownAttempt)) {
+            if (cur.hasCallDeadline || attemptDeadlineCounts(cur, includeOwnAttempt)) {
                 return true
             }
             cur = cur.parent
@@ -544,14 +544,14 @@ public class Call internal constructor(
     /**
      * Returns the earliest active deadline in monotonic nanos across this call and all bound
      * parents, minus `clock.monotonic()`, leaving out this call's own attempt deadline when
-     * [ownAttempt] is `false`. Caller MUST check [hasAnyDeadlineInForce] first, with the same flag.
+     * [includeOwnAttempt] is `false`. Caller MUST check [hasAnyDeadlineInForce] first, with the same flag.
      */
     private fun attemptDeadlineCounts(
         call: Call,
-        ownAttempt: Boolean,
-    ): Boolean = call.hasAttemptDeadline && (ownAttempt || call !== this)
+        includeOwnAttempt: Boolean,
+    ): Boolean = call.hasAttemptDeadline && (includeOwnAttempt || call !== this)
 
-    internal fun remainingNanosUnchecked(ownAttempt: Boolean = true): Long {
+    internal fun remainingNanosUnchecked(includeOwnAttempt: Boolean = true): Long {
         val now = clock.monotonic()
         var minDeadline = Long.MAX_VALUE
         var cur: Call? = this
@@ -559,7 +559,7 @@ public class Call internal constructor(
             if (cur.hasCallDeadline && cur.callDeadlineNanos < minDeadline) {
                 minDeadline = cur.callDeadlineNanos
             }
-            if (attemptDeadlineCounts(cur, ownAttempt) && cur.attemptDeadlineNanos < minDeadline) {
+            if (attemptDeadlineCounts(cur, includeOwnAttempt) && cur.attemptDeadlineNanos < minDeadline) {
                 minDeadline = cur.attemptDeadlineNanos
             }
             cur = cur.parent

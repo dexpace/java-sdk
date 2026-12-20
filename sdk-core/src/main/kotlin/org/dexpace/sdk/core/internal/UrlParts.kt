@@ -73,7 +73,7 @@ public object UrlParts {
 
     /**
      * Returns `true` when [scheme] is `"http"` or `"https"` under ASCII-only case folding, and
-     * `false` for `null`. Public in the internal tier for the transports' request adapters.
+     * `false` for `null`. Public in the internal tier for the JDK transport's request adapter.
      */
     public fun isHttpScheme(scheme: String?): Boolean =
         scheme != null && (asciiEqualsIgnoreCase(scheme, "http") || asciiEqualsIgnoreCase(scheme, "https"))

@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.withLockYielding
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.FetchBoundSender
+import org.dexpace.sdk.core.http.pipeline.asReturnedByJava
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.CredentialRefreshed
 import org.dexpace.sdk.core.http.pipeline.events.emitIfObserved
@@ -756,7 +757,7 @@ internal class BearerTokenCache(
             credential: TokenCredential,
             request: TokenRequest,
             sender: FetchBoundSender,
-        ): BearerToken? = credential.getToken(request, sender) as BearerToken?
+        ): BearerToken? = asReturnedByJava(credential.getToken(request, sender))
 
         private companion object {
             private const val STATE_NEW = 0

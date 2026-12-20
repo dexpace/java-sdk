@@ -173,7 +173,8 @@ internal class LoggingStage(
     ): AttemptContext {
         val level = resolveEffectiveLevel(plugin.level, call, chainAttributes)
         // Decided once per attempt, so a backend with the levels off costs no redaction, body
-        // wrapping or event building (OBS-1).
+        // wrapping or event building: the product spec's observability section asks that
+        // disabled observability cost nothing on the hot path, beyond what OBS-1 asks of the facade.
         val logger = plugin.effectiveLogger()?.takeIf { it.canLog(LogLevel.INFO) || it.canLog(LogLevel.WARNING) }
         val maxPreview = minOf(plugin.bodyPreviewMaxBytes, Buffer.MAX_BYTE_ARRAY_SIZE)
         val startNanos = if (level != HttpLogLevel.NONE) call.clock.monotonic() else 0L

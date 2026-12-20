@@ -123,8 +123,8 @@ public fun <T> jsonHandlerOrThrow(
  * Any other non-success status (a 1xx, or an unfollowed 3xx such as a `304 Not Modified` from a
  * conditional request) is a **protocol/status condition, not a decode failure**: it raises a
  * [SerdeException] whose message leads with the status code and carries any `ETag` / `Location`
- * header — captured before the response is closed, the `Location` redacted — so the caller can tell it apart from a codec
- * bug and still recover the conditional-request / redirect context. The type stays [SerdeException]
+ * header — captured before the response is closed, the `Location` redacted — so the caller can tell
+ * it apart from a codec bug and still recover the conditional-request / redirect context. The type stays [SerdeException]
  * so existing `catch` sites keep working. Returns normally on a 2xx so the caller proceeds to decode.
  */
 private fun throwIfNotSuccess(response: Response) {

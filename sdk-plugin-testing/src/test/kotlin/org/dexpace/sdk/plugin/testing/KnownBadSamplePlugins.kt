@@ -164,8 +164,9 @@ internal class KnownBadUnclosedResponsePluginContract : HttpPluginContract() {
 }
 
 /**
- * Known-bad sample: leaks the downstream response like #3, but only on a call whose options carry
- * its operation name, so only a contract that sends [HttpPluginContract.options] reaches the leak.
+ * Known-bad sample: leaks the downstream response as [KnownBadUnclosedResponsePlugin] does, but
+ * only on a call whose options carry its operation name, so only a contract that sends
+ * [HttpPluginContract.options] reaches the leak.
  */
 internal class KnownBadOptionGatedLeakPlugin : HttpPlugin {
     override val id: String

@@ -11,7 +11,8 @@ import java.io.IOException
 
 /**
  * The chunk the core reads a body in, so buffers grow with what arrives and never with a declared
- * length (#348 tracks the other modules' copies of this size).
+ * length (#348 tracks the copies of this size that `RequestBody`, `ResponseHandler` and `TeeSink`
+ * still declare).
  */
 internal const val READ_CHUNK_BYTES: Long = 8192L
 

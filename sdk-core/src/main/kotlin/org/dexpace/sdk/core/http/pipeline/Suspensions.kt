@@ -44,6 +44,8 @@ import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
 import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 
+private const val NULL_STAGE_RESPONSE: String = "Async transport completed with null response"
+
 /**
  * Engine driver stored in the coroutine context of every call execution so suspension leaves can
  * hand off resumptions without knowing whether the caller is sync or async (SD-25, SD-26).
@@ -249,7 +251,7 @@ internal object Suspensions {
         }
         val value = readDoneFutureValue(call, cf, isTransportStage)
         if (isTransportStage && value == null) {
-            throw IOException("Async transport completed with null response")
+            throw IOException(NULL_STAGE_RESPONSE)
         }
         @Suppress("UNCHECKED_CAST")
         return value as T
@@ -604,7 +606,7 @@ private class StageLeaf<T>(
             return
         }
         if (isTransportStage && value == null) {
-            continuation.resumeWith(Result.failure(IOException("Async transport completed with null response")))
+            continuation.resumeWith(Result.failure(IOException(NULL_STAGE_RESPONSE)))
             return
         }
         @Suppress("UNCHECKED_CAST")
