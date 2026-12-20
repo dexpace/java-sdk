@@ -8,6 +8,15 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import io.netty.util.concurrent.EventExecutorGroup
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.EventListener
+import okhttp3.OkHttpClient
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
 import org.dexpace.sdk.core.auth.Authenticator
 import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.client.Call
@@ -27,6 +36,7 @@ import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -36,10 +46,18 @@ import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
+import org.dexpace.sdk.core.instrumentation.InstrumentationContext
+import org.dexpace.sdk.core.instrumentation.NoopInstrumentationContext
+import org.dexpace.sdk.core.instrumentation.Span
+import org.dexpace.sdk.core.instrumentation.Tracer
+import org.dexpace.sdk.core.instrumentation.TracingScope
+import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.slf4j.Logger
 import org.slf4j.event.Level
@@ -911,7 +929,8 @@ class EngineTest {
 
     @Test
     fun `nested park enforces call deadline with flag clear and preserves caller interrupt flag`() {
-        // 1. Nested park call deadline (200ms real clock): interceptor and caller see DeadlineExceededException, flag clear
+        // 1. Nested park call deadline (200ms real clock): interceptor and caller see DeadlineExceededException,
+        //    with interrupt flag clear.
         val interceptorSawFlag = AtomicBoolean(true)
         val interceptorSawDeadline = AtomicBoolean(false)
         val never = CompletableFuture<Response>()
@@ -936,7 +955,10 @@ class EngineTest {
         assertTrue(interceptorSawDeadline.get(), "interceptor must see DeadlineExceededException")
         assertFalse(interceptorSawFlag.get(), "cancel running on caller thread must leave flag clear")
         assertFalse(Thread.currentThread().isInterrupted, "caller flag must be clear after call deadline")
+        assertNestedParkPreservesCallerInterrupt()
+    }
 
+    private fun assertNestedParkPreservesCallerInterrupt() {
         // 2. Sync caller interrupted while parked inside CALL interceptor's proceed -> InterruptedIOException, flag set
         val parked = CountDownLatch(1)
         val interruptPipeline =
@@ -1837,6 +1859,215 @@ class EngineTest {
                     }
                 }
             }
+    }
+
+    @Test
+    fun `async cancel with ThrowOnHttpError, Auth, and Logging aborts wire, closes late body, and ends spans`() {
+        Io.installProvider(OkioIoProvider)
+        verifyStalledOkHttpCancelEndsSpansAndAborts()
+        verifyLateAsyncResponseClosesBodyAndEndsSpans()
+    }
+
+    private fun verifyStalledOkHttpCancelEndsSpansAndAborts() {
+        val arrived = CountDownLatch(1)
+        val releaseServer = CountDownLatch(1)
+        val seenKey = AtomicReference<String?>()
+        val okCanceled = CountDownLatch(1)
+        val okFailed = CountDownLatch(1)
+        val (serverCerts, clientCerts) = localhostCerts()
+        val server = stalledServer(serverCerts, arrived, releaseServer, seenKey)
+        val okClient = cancelObservingOkHttpClient(clientCerts, okCanceled, okFailed)
+        val pool = Executors.newSingleThreadExecutor()
+        val tracer = SpanRecordingTracer()
+        try {
+            val req = Request.builder().method(Method.GET).url(server.url("/stall").toUrl()).build()
+            val pipeline = cancelPipeline(OkHttpTransport.create(okClient), pool, tracer)
+            val future = pipeline.sendAsync(req)
+            assertTrue(arrived.await(5, TimeUnit.SECONDS), "server must receive request before cancel")
+            assertEquals("k-235", seenKey.get(), "Auth plugin must stamp X-Api-Key on stalled request")
+            assertTrue(future.cancel(true))
+            assertTrue(future.isCancelled)
+            assertTrue(okCanceled.await(5, TimeUnit.SECONDS), "OkHttp call must be canceled while server is stalled")
+            assertTrue(okFailed.await(5, TimeUnit.SECONDS), "OkHttp call must fail promptly after cancel")
+            assertCallAndAttemptSpansEnded(tracer, "GET")
+        } finally {
+            releaseServer.countDown()
+            server.close()
+            pool.shutdownNow()
+            assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS), "worker pool must exit cleanly")
+            okClient.dispatcher.executorService.shutdownNow()
+            okClient.connectionPool.evictAll()
+        }
+    }
+
+    private fun verifyLateAsyncResponseClosesBodyAndEndsSpans() {
+        val pool = Executors.newSingleThreadExecutor()
+        val tracer = SpanRecordingTracer()
+        val entered = CountDownLatch(1)
+        val stage = CompletableFuture<Response>()
+        val seenKey = AtomicReference<String?>()
+        val transport =
+            FakeHttpTransport(asyncMode = true).enqueueHandler { req, _ ->
+                seenKey.set(req.headers.get(HttpHeaderName.fromString("X-Api-Key")))
+                entered.countDown()
+                stage
+            }
+        try {
+            val pipeline = cancelPipeline(transport, pool, tracer)
+            val future = pipeline.sendAsync(sampleReq)
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "async transport must be invoked before cancel")
+            assertEquals("k-235", seenKey.get(), "Auth plugin must stamp X-Api-Key on async request")
+            assertTrue(future.cancel(true))
+            val lateBody = CloseCountingResponseBody.ofText("late-235")
+            stage.complete(okResponse(sampleReq, lateBody))
+            flushExecutor(pool)
+            assertEquals(1, lateBody.closeCount, "late response arriving after cancel must close once")
+            assertCallAndAttemptSpansEnded(tracer, "GET")
+        } finally {
+            pool.shutdownNow()
+            assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS), "worker pool must exit cleanly")
+        }
+    }
+
+    private fun cancelPipeline(
+        transport: HttpTransport,
+        pool: Executor,
+        tracer: Tracer,
+    ): HttpPipeline {
+        val keyHeader = HttpHeaderName.fromString("X-Api-Key")
+        val auth =
+            Auth.builder()
+                .authenticator(ApiKeyAuthenticator.header("k", keyHeader, "k-235"))
+                .defaultSecurity(SecurityRequirement.of("k"))
+                .build()
+        val logging =
+            Logging.builder()
+                .level(HttpLogLevel.HEADERS)
+                .tracer(tracer)
+                .logger(ClientLogger.forTesting(FakeSlf4jLogger()))
+                .build()
+        return HttpPipeline.builder(transport)
+            .executor(pool)
+            .install(ThrowOnHttpError.create())
+            .install(auth)
+            .install(logging)
+            .build()
+    }
+
+    private fun localhostCerts(): Pair<HandshakeCertificates, HandshakeCertificates> {
+        val held =
+            HeldCertificate.Builder()
+                .addSubjectAlternativeName("localhost")
+                .addSubjectAlternativeName("127.0.0.1")
+                .build()
+        val server = HandshakeCertificates.Builder().heldCertificate(held).build()
+        val client = HandshakeCertificates.Builder().addTrustedCertificate(held.certificate).build()
+        return server to client
+    }
+
+    private fun stalledServer(
+        serverCerts: HandshakeCertificates,
+        arrived: CountDownLatch,
+        releaseServer: CountDownLatch,
+        seenKey: AtomicReference<String?>,
+    ): MockWebServer =
+        MockWebServer().apply {
+            useHttps(serverCerts.sslSocketFactory())
+            dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        seenKey.set(request.headers["X-Api-Key"])
+                        arrived.countDown()
+                        releaseServer.await(10, TimeUnit.SECONDS)
+                        return MockResponse.Builder().code(200).body("after-release").build()
+                    }
+                }
+            start()
+        }
+
+    private fun cancelObservingOkHttpClient(
+        clientCerts: HandshakeCertificates,
+        canceled: CountDownLatch,
+        failed: CountDownLatch,
+    ): OkHttpClient =
+        OkHttpClient.Builder()
+            .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+            .eventListener(
+                object : EventListener() {
+                    override fun canceled(call: okhttp3.Call) {
+                        canceled.countDown()
+                    }
+
+                    override fun callFailed(
+                        call: okhttp3.Call,
+                        ioe: IOException,
+                    ) {
+                        failed.countDown()
+                    }
+                },
+            )
+            .build()
+
+    private fun assertCallAndAttemptSpansEnded(
+        tracer: SpanRecordingTracer,
+        method: String,
+    ) {
+        val callSpan = tracer.spans.single { "http.request.method" !in it.attributes }
+        val attemptSpan = tracer.spans.single { it.attributes["http.request.method"] == method }
+        assertEquals(2, tracer.spans.size, "expected exactly call and attempt spans")
+        assertTrue(attemptSpan.endedLatch.await(5, TimeUnit.SECONDS), "attempt span must end after cancel")
+        assertTrue(callSpan.endedLatch.await(5, TimeUnit.SECONDS), "call span must end after cancel")
+        assertSame(callSpan, attemptSpan.parentAtStart, "attempt span must be a child of call span")
+    }
+
+    private class SpanRecordingTracer : Tracer {
+        val spans: MutableList<RecordedSpan> = CopyOnWriteArrayList()
+        private val currentSpan: ThreadLocal<RecordedSpan?> = ThreadLocal()
+
+        override fun startSpan(
+            name: String,
+            attributes: Map<String, Any>,
+        ): Span {
+            val span = RecordedSpan(LinkedHashMap(attributes), currentSpan.get(), currentSpan)
+            spans.add(span)
+            return span
+        }
+    }
+
+    private class RecordedSpan(
+        initialAttributes: Map<String, Any>,
+        val parentAtStart: RecordedSpan?,
+        private val currentSpan: ThreadLocal<RecordedSpan?>,
+    ) : Span {
+        override val isRecording: Boolean = true
+        override val context: InstrumentationContext = NoopInstrumentationContext
+        val attributes: MutableMap<String, Any> =
+            java.util.Collections.synchronizedMap(LinkedHashMap(initialAttributes))
+        val endedLatch: CountDownLatch = CountDownLatch(1)
+
+        override fun setAttribute(
+            key: String,
+            value: Any,
+        ): Span {
+            attributes[key] = value
+            return this
+        }
+
+        override fun setError(errorType: String): Span = this
+
+        override fun makeCurrent(): TracingScope {
+            val previous = currentSpan.get()
+            currentSpan.set(this)
+            return TracingScope { currentSpan.set(previous) }
+        }
+
+        override fun end() {
+            endedLatch.countDown()
+        }
+
+        override fun end(throwable: Throwable) {
+            endedLatch.countDown()
+        }
     }
 
     private fun threadLocalPropagator(local: ThreadLocal<String?>): ContextPropagator =

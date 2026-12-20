@@ -477,14 +477,12 @@ class AuthTest {
             val headerAuth = ApiKeyAuthenticator.header("hKey", HttpHeaderName.fromString("X-Api-Key"), "hdr-val")
             val queryAuth = ApiKeyAuthenticator.query("qKey", "api_key", "q+val&1")
             val cookieAuth = ApiKeyAuthenticator.cookie("cKey", "session", "ck-val")
-
             assertEquals(setOf(HttpHeaderName.fromString("X-Api-Key")), headerAuth.secretHeaders)
             assertTrue(headerAuth.secretQueryParameters.isEmpty())
             assertTrue(queryAuth.secretHeaders.isEmpty())
             assertEquals(setOf("api_key"), queryAuth.secretQueryParameters)
             assertEquals(setOf(HttpHeaderName.COOKIE), cookieAuth.secretHeaders)
             assertTrue(cookieAuth.secretQueryParameters.isEmpty())
-
             val pipeline =
                 HttpPipeline.builder(transport)
                     .install(
@@ -495,52 +493,36 @@ class AuthTest {
                             .build(),
                     )
                     .build()
-
-            // Header placement replaces existing header value.
-            val reqWithOldHeader = getRequest().newBuilder().addHeader("X-Api-Key", "stale").build()
-            execute(
-                driver,
-                pipeline,
-                reqWithOldHeader,
-                RequestOptions.builder().security(SecurityRequirement.of("hKey")).build(),
-            ).close()
-            assertEquals(
-                listOf("hdr-val"),
-                transport.requests.last().headers.values(HttpHeaderName.fromString("X-Api-Key")),
-            )
-
-            // Query placement handles bare URL, existing query, and fragment cleanly.
-            val qOpts = RequestOptions.builder().security(SecurityRequirement.of("qKey")).build()
-            execute(driver, pipeline, getRequest("https://api.example/items"), qOpts).close()
-            assertEquals(
-                "https://api.example/items?api_key=q%2Bval%261",
-                transport.requests.last().url.toExternalForm(),
-            )
-
-            execute(driver, pipeline, getRequest("https://api.example/items?a=1#frag"), qOpts).close()
-            assertEquals(
-                "https://api.example/items?a=1&api_key=q%2Bval%261#frag",
-                transport.requests.last().url.toExternalForm(),
-            )
-
-            // Cookie placement sets Cookie when absent and appends to existing Cookie when present.
-            execute(
-                driver,
-                pipeline,
-                getRequest(),
-                RequestOptions.builder().security(SecurityRequirement.of("cKey")).build(),
-            ).close()
-            assertEquals("session=ck-val", transport.requests.last().headers.get(HttpHeaderName.COOKIE))
-
-            val reqWithCookie = getRequest().newBuilder().addHeader(HttpHeaderName.COOKIE, "theme=dark").build()
-            execute(
-                driver,
-                pipeline,
-                reqWithCookie,
-                RequestOptions.builder().security(SecurityRequirement.of("cKey")).build(),
-            ).close()
-            assertEquals("theme=dark; session=ck-val", transport.requests.last().headers.get(HttpHeaderName.COOKIE))
+            assertApiKeyPlacements(driver, pipeline, transport)
         }
+
+    private fun assertApiKeyPlacements(
+        driver: Driver,
+        pipeline: HttpPipeline,
+        transport: FakeHttpTransport,
+    ) {
+        val hOpts = RequestOptions.builder().security(SecurityRequirement.of("hKey")).build()
+        val reqWithOldHeader = getRequest().newBuilder().addHeader("X-Api-Key", "stale").build()
+        execute(driver, pipeline, reqWithOldHeader, hOpts).close()
+        assertEquals(
+            listOf("hdr-val"),
+            transport.requests.last().headers.values(HttpHeaderName.fromString("X-Api-Key")),
+        )
+        val qOpts = RequestOptions.builder().security(SecurityRequirement.of("qKey")).build()
+        execute(driver, pipeline, getRequest("https://api.example/items"), qOpts).close()
+        assertEquals("https://api.example/items?api_key=q%2Bval%261", transport.requests.last().url.toExternalForm())
+        execute(driver, pipeline, getRequest("https://api.example/items?a=1#frag"), qOpts).close()
+        assertEquals(
+            "https://api.example/items?a=1&api_key=q%2Bval%261#frag",
+            transport.requests.last().url.toExternalForm(),
+        )
+        val cOpts = RequestOptions.builder().security(SecurityRequirement.of("cKey")).build()
+        execute(driver, pipeline, getRequest(), cOpts).close()
+        assertEquals("session=ck-val", transport.requests.last().headers.get(HttpHeaderName.COOKIE))
+        val reqWithCookie = getRequest().newBuilder().addHeader(HttpHeaderName.COOKIE, "theme=dark").build()
+        execute(driver, pipeline, reqWithCookie, cOpts).close()
+        assertEquals("theme=dark; session=ck-val", transport.requests.last().headers.get(HttpHeaderName.COOKIE))
+    }
 
     @Test
     fun `HttpBasicAuthenticator encodes UTF-8 credentials up front and allows whitespace-only per RFC 7617`() =
@@ -1030,26 +1012,7 @@ class AuthTest {
                         okResponse(req, secondBody)
                     }
                 }
-            val auth =
-                object : Authenticator {
-                    override val scheme: String = "custom"
-
-                    override fun authenticate(
-                        request: Request,
-                        call: Call,
-                        scopes: List<String>,
-                    ): Request = request.newBuilder().setHeader(HttpHeaderName.AUTHORIZATION, "Custom old").build()
-
-                    override fun onChallenge(
-                        rejected: Request,
-                        response: Response,
-                        call: Call,
-                        scopes: List<String>,
-                    ): Request {
-                        challengeCalls.incrementAndGet()
-                        return rejected.newBuilder().setHeader(HttpHeaderName.AUTHORIZATION, "Custom fresh").build()
-                    }
-                }
+            val auth = replayingCustomAuth(challengeCalls)
             val pipeline =
                 HttpPipeline.builder(transport)
                     .eventSink(recordingSink(events))
@@ -1071,26 +1034,50 @@ class AuthTest {
                 assertEquals(1, challengeCalls.get())
                 assertEquals("Custom old", transport.requests[0].headers.get(HttpHeaderName.AUTHORIZATION))
                 assertEquals("Custom fresh", transport.requests[1].headers.get(HttpHeaderName.AUTHORIZATION))
-
-                val starts = events.filterIsInstance<AttemptStarted>()
-                assertEquals(2, starts.size)
-                assertEquals(1, starts[0].attempt)
-                assertFalse(starts[0].isReplay)
-                assertEquals(1, starts[1].attempt)
-                assertTrue(starts[1].isReplay)
-
-                val finishes = events.filterIsInstance<AttemptFinished>()
-                assertEquals(2, finishes.size)
-                assertFalse(finishes[0].isReplay)
-                assertTrue(finishes[1].isReplay)
-
-                val challenged = events.filterIsInstance<AuthChallenged>().single()
-                assertEquals("custom", challenged.scheme)
-                assertTrue(challenged.isReplayed)
+                assertChallengeReplayEvents(events)
             } finally {
                 response.close()
             }
         }
+
+    private fun replayingCustomAuth(challengeCalls: AtomicInteger): Authenticator =
+        object : Authenticator {
+            override val scheme: String = "custom"
+
+            override fun authenticate(
+                request: Request,
+                call: Call,
+                scopes: List<String>,
+            ): Request = request.newBuilder().setHeader(HttpHeaderName.AUTHORIZATION, "Custom old").build()
+
+            override fun onChallenge(
+                rejected: Request,
+                response: Response,
+                call: Call,
+                scopes: List<String>,
+            ): Request {
+                challengeCalls.incrementAndGet()
+                return rejected.newBuilder().setHeader(HttpHeaderName.AUTHORIZATION, "Custom fresh").build()
+            }
+        }
+
+    private fun assertChallengeReplayEvents(events: List<Any>) {
+        val starts = events.filterIsInstance<AttemptStarted>()
+        assertEquals(2, starts.size)
+        assertEquals(1, starts[0].attempt)
+        assertFalse(starts[0].isReplay)
+        assertEquals(1, starts[1].attempt)
+        assertTrue(starts[1].isReplay)
+
+        val finishes = events.filterIsInstance<AttemptFinished>()
+        assertEquals(2, finishes.size)
+        assertFalse(finishes[0].isReplay)
+        assertTrue(finishes[1].isReplay)
+
+        val challenged = events.filterIsInstance<AuthChallenged>().single()
+        assertEquals("custom", challenged.scheme)
+        assertTrue(challenged.isReplayed)
+    }
 
     @Test
     fun `second 401 after challenge replay is returned without consulting onChallenge again`() =
@@ -1446,97 +1433,110 @@ class AuthTest {
     @Test
     fun `bearer cache reads call pipeline FixedClock for expiry refreshAhead and failure pause`() =
         runBothDrivers { driver ->
-            // FixedClock starts at Instant.EPOCH (far from Clock.SYSTEM) so reading Clock.SYSTEM
-            // fails immediately (A2 Plant 4).
-            val clock = FixedClock(Instant.EPOCH)
-            val fetches = AtomicInteger(0)
-            val failedFetches = AtomicInteger(0)
-            val events = CopyOnWriteArrayList<Any>()
-            val failRefresh = AtomicReference<Boolean>(false)
-            val cred =
-                TokenCredential { _, _ ->
-                    val shouldFail = failRefresh.get()
-                    val n = fetches.incrementAndGet()
-                    if (shouldFail) {
-                        failedFetches.incrementAndGet()
-                        throw IOException("token endpoint down #$n")
-                    }
-                    BearerToken("tok-$n", clock.now().plusSeconds(120))
-                }
-            val bearer = HttpBearerAuthenticator("oauth", cred, Duration.ofSeconds(30))
-            val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
-            val executor = Executors.newFixedThreadPool(2)
+            val fixture = BearerClockFixture(driver)
             try {
-                val pipeline =
-                    HttpPipeline.builder(transport)
-                        .clock(clock)
-                        .executor(executor)
-                        .eventSink(recordingSink(events))
-                        .install(
-                            Auth.builder()
-                                .authenticator(bearer)
-                                .defaultSecurity(SecurityRequirement.of("oauth", "s1"))
-                                .build(),
-                        )
-                        .build()
-
-                // Cold fetch at EPOCH -> token expires at EPOCH+120s.
-                execute(driver, pipeline, getRequest()).close()
-                assertEquals(1, fetches.get())
-                assertEquals("Bearer tok-1", transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION))
-
-                // Fresh zone (EPOCH+60s, >30s left): zero fetches, authenticateAsync returns done stage.
-                clock.advance(Duration.ofSeconds(60))
-                val clockCall = Call(id = 1L, options = RequestOptions.EMPTY, clock = clock)
-                val cachedStage = bearer.authenticateAsync(getRequest(), clockCall, listOf("s1")).toCompletableFuture()
-                assertTrue(cachedStage.isDone)
-                execute(driver, pipeline, getRequest()).close()
-                assertEquals(1, fetches.get())
-
-                // Inside refreshAhead (EPOCH+100s, 20s left < 30s): stamps tok-1 and starts 1 detached refresh.
-                clock.advance(Duration.ofSeconds(40))
-                execute(driver, pipeline, getRequest()).close()
-                awaitCondition { fetches.get() == 2 && events.filterIsInstance<CredentialRefreshed>().size >= 2 }
-                val refreshedEvents = events.filterIsInstance<CredentialRefreshed>()
-                assertTrue(refreshedEvents.any { it.scheme == "oauth" && !it.isAheadOfExpiry })
-                assertTrue(refreshedEvents.any { it.scheme == "oauth" && it.isAheadOfExpiry })
-
-                // Next call stamps tok-2 (expires at EPOCH+220s).
-                execute(driver, pipeline, getRequest()).close()
-                assertEquals("Bearer tok-2", transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION))
-
-                // Advance into tok-2's refreshAhead (EPOCH+200s) with failing endpoint:
-                // 1,000 calls inside refreshAhead make ONE ahead-refresh attempt per 3s pause (AUTH-44).
-                failRefresh.set(true)
-                clock.advance(Duration.ofSeconds(100))
-                val beforeBurst = fetches.get()
-                repeat(1_000) {
-                    pipeline.send(getRequest()).close()
-                }
-                awaitCondition { failedFetches.get() == 1 && !bearer.hasInFlight(listOf("s1")) }
-                assertEquals(beforeBurst + 1, fetches.get())
-
-                // Advance to EPOCH+218s (2s left before tok-2 expires at EPOCH+220s, past previous 3s pause):
-                // triggers one more failed ahead-refresh whose 3s pause runs until EPOCH+221s.
-                clock.advance(Duration.ofSeconds(18))
-                pipeline.send(getRequest()).close()
-                awaitCondition { failedFetches.get() == 2 && !bearer.hasInFlight(listOf("s1")) }
-                assertEquals(beforeBurst + 2, fetches.get())
-
-                // Advance 2.5s to EPOCH+220.5s (past expiry 220s, STILL inside the 221s pause window!):
-                // expired caller MUST fetch even while ahead-of-expiry pause is active (AUTH-44).
-                failRefresh.set(false)
-                clock.advance(Duration.ofMillis(2_500))
-                execute(driver, pipeline, getRequest()).close()
-                assertEquals(beforeBurst + 3, fetches.get())
-                assertEquals(
-                    "Bearer tok-${beforeBurst + 3}",
-                    transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION),
-                )
+                fixture.assertFreshAndAheadRefresh()
+                fixture.assertFailurePauseAndExpiry()
             } finally {
-                executor.shutdownNow()
+                fixture.close()
             }
         }
+
+    private inner class BearerClockFixture(
+        private val driver: Driver,
+    ) {
+        // FixedClock starts at Instant.EPOCH (far from Clock.SYSTEM) so reading Clock.SYSTEM
+        // fails immediately (A2 Plant 4).
+        private val clock = FixedClock(Instant.EPOCH)
+        private val fetches = AtomicInteger(0)
+        private val failedFetches = AtomicInteger(0)
+        private val events = CopyOnWriteArrayList<Any>()
+        private val failRefresh = AtomicReference<Boolean>(false)
+        private val cred =
+            TokenCredential { _, _ ->
+                val shouldFail = failRefresh.get()
+                val n = fetches.incrementAndGet()
+                if (shouldFail) {
+                    failedFetches.incrementAndGet()
+                    throw IOException("token endpoint down #$n")
+                }
+                BearerToken("tok-$n", clock.now().plusSeconds(120))
+            }
+        private val bearer = HttpBearerAuthenticator("oauth", cred, Duration.ofSeconds(30))
+        private val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        private val executor = Executors.newFixedThreadPool(2)
+        private val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .executor(executor)
+                .eventSink(recordingSink(events))
+                .install(
+                    Auth.builder()
+                        .authenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("oauth", "s1"))
+                        .build(),
+                )
+                .build()
+
+        fun assertFreshAndAheadRefresh() {
+            // Cold fetch at EPOCH -> token expires at EPOCH+120s.
+            execute(driver, pipeline, getRequest()).close()
+            assertEquals(1, fetches.get())
+            assertEquals("Bearer tok-1", transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION))
+
+            // Fresh zone (EPOCH+60s, >30s left): zero fetches, authenticateAsync returns done stage.
+            clock.advance(Duration.ofSeconds(60))
+            val clockCall = Call(id = 1L, options = RequestOptions.EMPTY, clock = clock)
+            val cachedStage = bearer.authenticateAsync(getRequest(), clockCall, listOf("s1")).toCompletableFuture()
+            assertTrue(cachedStage.isDone)
+            execute(driver, pipeline, getRequest()).close()
+            assertEquals(1, fetches.get())
+
+            // Inside refreshAhead (EPOCH+100s, 20s left < 30s): stamps tok-1 and starts 1 detached refresh.
+            clock.advance(Duration.ofSeconds(40))
+            execute(driver, pipeline, getRequest()).close()
+            awaitCondition { fetches.get() == 2 && events.filterIsInstance<CredentialRefreshed>().size >= 2 }
+            val refreshedEvents = events.filterIsInstance<CredentialRefreshed>()
+            assertTrue(refreshedEvents.any { it.scheme == "oauth" && !it.isAheadOfExpiry })
+            assertTrue(refreshedEvents.any { it.scheme == "oauth" && it.isAheadOfExpiry })
+
+            // Next call stamps tok-2 (expires at EPOCH+220s).
+            execute(driver, pipeline, getRequest()).close()
+            assertEquals("Bearer tok-2", transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION))
+        }
+
+        fun assertFailurePauseAndExpiry() {
+            // 1,000 calls inside refreshAhead make ONE ahead-refresh attempt per 3s pause (AUTH-44).
+            failRefresh.set(true)
+            clock.advance(Duration.ofSeconds(100))
+            val beforeBurst = fetches.get()
+            repeat(1_000) {
+                pipeline.send(getRequest()).close()
+            }
+            awaitCondition { failedFetches.get() == 1 && !bearer.hasInFlight(listOf("s1")) }
+            assertEquals(beforeBurst + 1, fetches.get())
+
+            // Advance to EPOCH+218s (past previous 3s pause): triggers one more failed refresh until EPOCH+221s.
+            clock.advance(Duration.ofSeconds(18))
+            pipeline.send(getRequest()).close()
+            awaitCondition { failedFetches.get() == 2 && !bearer.hasInFlight(listOf("s1")) }
+            assertEquals(beforeBurst + 2, fetches.get())
+
+            // Advance to EPOCH+220.5s (past expiry 220s, inside 221s pause): expired caller MUST fetch (AUTH-44).
+            failRefresh.set(false)
+            clock.advance(Duration.ofMillis(2_500))
+            execute(driver, pipeline, getRequest()).close()
+            assertEquals(beforeBurst + 3, fetches.get())
+            assertEquals(
+                "Bearer tok-${beforeBurst + 3}",
+                transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION),
+            )
+        }
+
+        fun close() {
+            executor.shutdownNow()
+        }
+    }
 
     @Test
     fun `authenticateAsync returns completed stage when a valid token is cached`() {
@@ -1817,21 +1817,8 @@ class AuthTest {
         val fetchStarted = CountDownLatch(1)
         val releaseFetch = CountDownLatch(1)
         val fetches = AtomicInteger(0)
-        val cred =
-            TokenCredential { _, sender ->
-                val n = fetches.incrementAndGet()
-                val resp = sender.send(Request.builder().get().url("https://api.example/token/$n").build())
-                resp.use { BearerToken("det-$n", null) }
-            }
-        val bearer = HttpBearerAuthenticator("oauth", cred)
-        val transport =
-            FakeHttpTransport().respond { req, _ ->
-                if (req.url.path.startsWith("/token/")) {
-                    fetchStarted.countDown()
-                    releaseFetch.await(10, TimeUnit.SECONDS)
-                }
-                okResponse(req)
-            }
+        val bearer = HttpBearerAuthenticator("oauth", countingTokenCredential("det", fetches))
+        val transport = gatedTokenTransport(fetchStarted, releaseFetch)
         val executor = Executors.newFixedThreadPool(4)
         val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
         try {
@@ -1844,7 +1831,6 @@ class AuthTest {
                     )
                     .build()
 
-            // Starter with short 250ms deadline starts detached fetch on executor.
             val starterFuture =
                 pipeline.sendAsync(
                     getRequest("https://api.example/resource-1"),
@@ -1852,7 +1838,6 @@ class AuthTest {
                 )
             assertTrue(fetchStarted.await(5, TimeUnit.SECONDS))
 
-            // Second caller joins with long 10s deadline before starter times out.
             val waiterFuture =
                 pipeline.sendAsync(
                     getRequest("https://api.example/resource-2"),
@@ -1860,18 +1845,13 @@ class AuthTest {
                 )
             awaitCondition { bearer.activeWaiterCount(emptyList()) == 2 }
 
-            // Wait for starter to time out with DeadlineExceededException.
             val starterErr = assertFailsWith<Throwable> { starterFuture.get(5, TimeUnit.SECONDS) }
             assertTrue(Futures.unwrap(starterErr) is DeadlineExceededException, "got ${Futures.unwrap(starterErr)}")
 
-            // Detached fetch is STILL alive for waiter2; release it now -> waiter2 succeeds with 1 fetch total!
             releaseFetch.countDown()
-            val waiterResp = waiterFuture.get(5, TimeUnit.SECONDS)
-            try {
+            waiterFuture.get(5, TimeUnit.SECONDS).use { waiterResp ->
                 assertEquals(200, waiterResp.status.code)
                 assertEquals("Bearer det-1", waiterResp.request.headers.get(HttpHeaderName.AUTHORIZATION))
-            } finally {
-                waiterResp.close()
             }
             assertEquals(1, fetches.get(), "Detached fetch must outlive starter and make only one token request")
         } finally {
@@ -1879,6 +1859,28 @@ class AuthTest {
             executor.shutdownNow()
         }
     }
+
+    private fun countingTokenCredential(
+        prefix: String,
+        fetches: AtomicInteger,
+    ): TokenCredential =
+        TokenCredential { _, sender ->
+            val n = fetches.incrementAndGet()
+            val resp = sender.send(Request.builder().get().url("https://api.example/token/$n").build())
+            resp.use { BearerToken("$prefix-$n", null) }
+        }
+
+    private fun gatedTokenTransport(
+        fetchStarted: CountDownLatch,
+        releaseFetch: CountDownLatch,
+    ): FakeHttpTransport =
+        FakeHttpTransport().respond { req, _ ->
+            if (req.url.path.startsWith("/token/")) {
+                fetchStarted.countDown()
+                releaseFetch.await(10, TimeUnit.SECONDS)
+            }
+            okResponse(req)
+        }
 
     @Test
     fun `detached fetch is cancelled when its last waiter leaves and next caller starts a new fetch`() {
@@ -1942,20 +1944,12 @@ class AuthTest {
 
     @Test
     fun `inline claimed fetch on saturated executor is bound to claiming waiter deadline and starter fetches anew`() {
-        val blockerEntered = CountDownLatch(1)
         val releaseBlocker = CountDownLatch(1)
         val fetches = AtomicInteger(0)
-        val cred =
-            TokenCredential { _, sender ->
-                val n = fetches.incrementAndGet()
-                val resp = sender.send(Request.builder().get().url("https://api.example/token/$n").build())
-                resp.use { BearerToken("claim-$n", null) }
-            }
-        val bearer = HttpBearerAuthenticator("oauth", cred)
+        val bearer = HttpBearerAuthenticator("oauth", countingTokenCredential("claim", fetches))
         val transport =
             FakeHttpTransport().respond { req, call ->
                 if (req.url.path == "/token/1") {
-                    // Token endpoint takes 5s; claiming waiter has 200ms deadline (must abort at ~200ms, NOT 5s!).
                     call.sleep(Duration.ofSeconds(5))
                 }
                 okResponse(req)
@@ -1969,15 +1963,7 @@ class AuthTest {
                         Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
                     )
                     .build()
-
-            // Saturate the 1-thread executor so starter's fetch sits queued in STATE_NEW.
-            singleThread.execute {
-                blockerEntered.countDown()
-                releaseBlocker.await(10, TimeUnit.SECONDS)
-            }
-            assertTrue(blockerEntered.await(5, TimeUnit.SECONDS))
-
-            // Starter (NO deadline) starts fetch via authenticateAsync -> queued behind blocker.
+            saturateExecutor(singleThread, releaseBlocker)
             val starterCall =
                 Call(
                     id = 101L,
@@ -1988,22 +1974,7 @@ class AuthTest {
                 )
             val starterStage = bearer.authenticateAsync(getRequest(), starterCall, emptyList()).toCompletableFuture()
             assertFalse(starterStage.isDone)
-
-            // Waiter (200ms call deadline) calls sync pipeline.send -> claims queued fetch inline!
-            val startNanos = System.nanoTime()
-            assertFailsWith<DeadlineExceededException> {
-                pipeline.send(
-                    getRequest(),
-                    RequestOptions.builder().timeout(Duration.ofMillis(200)).build(),
-                )
-            }
-            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
-            assertTrue(
-                elapsedMs < 2_500L,
-                "Claiming waiter must end at its own ~200ms deadline, not 5s (took ${elapsedMs}ms)",
-            )
-
-            // Unblock the executor -> starter's retry fetch (fetch 2) runs detached and succeeds!
+            assertSyncWaiterTimesOutEarly(pipeline)
             releaseBlocker.countDown()
             val stampedStarter = starterStage.get(5, TimeUnit.SECONDS)
             assertEquals("Bearer claim-2", stampedStarter.headers.get(HttpHeaderName.AUTHORIZATION))
@@ -2012,6 +1983,30 @@ class AuthTest {
             releaseBlocker.countDown()
             singleThread.shutdownNow()
         }
+    }
+
+    private fun saturateExecutor(
+        executor: java.util.concurrent.Executor,
+        releaseBlocker: CountDownLatch,
+    ) {
+        val blockerEntered = CountDownLatch(1)
+        executor.execute {
+            blockerEntered.countDown()
+            releaseBlocker.await(10, TimeUnit.SECONDS)
+        }
+        assertTrue(blockerEntered.await(5, TimeUnit.SECONDS))
+    }
+
+    private fun assertSyncWaiterTimesOutEarly(pipeline: HttpPipeline) {
+        val startNanos = System.nanoTime()
+        assertFailsWith<DeadlineExceededException> {
+            pipeline.send(getRequest(), RequestOptions.builder().timeout(Duration.ofMillis(200)).build())
+        }
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+        assertTrue(
+            elapsedMs < 2_500L,
+            "Claiming waiter must end at its own ~200ms deadline, not 5s (took ${elapsedMs}ms)",
+        )
     }
 
     @Test
@@ -2214,55 +2209,16 @@ class AuthTest {
     @Test
     fun `hooks at CALL and ATTEMPT observe no planted key password or bearer token in call or options`() =
         runBothDrivers { driver ->
-            val plantedKey = "HYGIENE_API_KEY_111"
-            val plantedPass = "HYGIENE_BASIC_PASS_222"
-            val plantedToken = "HYGIENE_BEARER_TOK_333"
-            val secrets = listOf(plantedKey, plantedPass, plantedToken)
+            val secrets = listOf("HYGIENE_API_KEY_111", "HYGIENE_BASIC_PASS_222", "HYGIENE_BEARER_TOK_333")
             val observations = CopyOnWriteArrayList<String>()
-
-            fun record(call: Call) {
-                observations.add(call.toString())
-                observations.add(call.options.toString())
-                observations.add(call.options.attributes.values.toString())
-                observations.add(call.options.tags.values.toString())
-                call.options.operationName?.let { observations.add(it) }
-            }
-
             val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
-            val auth =
-                Auth.builder()
-                    .authenticator(ApiKeyAuthenticator.header("k", HttpHeaderName.fromString("X-Key"), plantedKey))
-                    .authenticator(HttpBasicAuthenticator("b", "user", plantedPass))
-                    .authenticator(
-                        HttpBearerAuthenticator(
-                            "o",
-                            TokenCredential {
-                                    _,
-                                    _,
-                                ->
-                                BearerToken(plantedToken, null)
-                            },
-                        ),
-                    )
-                    .build()
+            val auth = plantedSecretsAuth(secrets[0], secrets[1], secrets[2])
             val pipeline =
                 HttpPipeline.builder(transport)
-                    .onRequest(Position.CALL) { req, call ->
-                        record(call)
-                        req
-                    }
-                    .onResponse(Position.CALL) { resp, call ->
-                        record(call)
-                        resp
-                    }
-                    .onRequest(Position.ATTEMPT) { req, call ->
-                        record(call)
-                        req
-                    }
-                    .onResponse(Position.ATTEMPT) { resp, call ->
-                        record(call)
-                        resp
-                    }
+                    .onRequest(Position.CALL) { req, call -> req.also { recordCallHygiene(call, observations) } }
+                    .onResponse(Position.CALL) { resp, call -> resp.also { recordCallHygiene(call, observations) } }
+                    .onRequest(Position.ATTEMPT) { req, call -> req.also { recordCallHygiene(call, observations) } }
+                    .onResponse(Position.ATTEMPT) { resp, call -> resp.also { recordCallHygiene(call, observations) } }
                     .install(auth)
                     .build()
 
@@ -2281,6 +2237,28 @@ class AuthTest {
                 }
             }
         }
+
+    private fun recordCallHygiene(
+        call: Call,
+        observations: MutableList<String>,
+    ) {
+        observations.add(call.toString())
+        observations.add(call.options.toString())
+        observations.add(call.options.attributes.values.toString())
+        observations.add(call.options.tags.values.toString())
+        call.options.operationName?.let { observations.add(it) }
+    }
+
+    private fun plantedSecretsAuth(
+        key: String,
+        password: String,
+        token: String,
+    ): Auth =
+        Auth.builder()
+            .authenticator(ApiKeyAuthenticator.header("k", HttpHeaderName.fromString("X-Key"), key))
+            .authenticator(HttpBasicAuthenticator("b", "user", password))
+            .authenticator(HttpBearerAuthenticator("o", TokenCredential { _, _ -> BearerToken(token, null) }))
+            .build()
 
     @Test
     fun `401 with WWW-Authenticate when onChallenge returns null leaves body open and emits declined event`() =

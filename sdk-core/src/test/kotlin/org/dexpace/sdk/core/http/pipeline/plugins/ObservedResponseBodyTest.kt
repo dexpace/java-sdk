@@ -234,42 +234,7 @@ class ObservedResponseBodyTest {
         val allowReadToExit = CountDownLatch(1)
         val closeCalled = CountDownLatch(1)
         val observations = CopyOnWriteArrayList<BodyObservation>()
-        val blockingSource =
-            object : Source {
-                private var chunks = 0
-
-                override fun read(
-                    sink: Buffer,
-                    byteCount: Long,
-                ): Long {
-                    if (chunks == 0) {
-                        chunks += 1
-                        val first = "chunk-1".toByteArray()
-                        sink.write(first)
-                        return first.size.toLong()
-                    }
-                    readEntered.countDown()
-                    allowReadToExit.await(5, TimeUnit.SECONDS)
-                    throw IOException("closed while blocked")
-                }
-
-                override fun close() {}
-            }
-        val raw =
-            object : ResponseBody() {
-                private val buffered = OkioIoProvider.bufferedSource(blockingSource)
-
-                override fun mediaType(): MediaType? = MediaType.parse("text/plain")
-
-                override fun contentLength(): Long = -1L
-
-                override fun source(): BufferedSource = buffered
-
-                override fun close() {
-                    closeCalled.countDown()
-                }
-            }
-
+        val raw = blockingChunkedBody(readEntered, allowReadToExit, closeCalled)
         val observed = ObservedResponseBody(raw, maxPreviewBytes = 64) { observations.add(it) }
         val src = observed.source()
         assertEquals("chunk-1", src.readUtf8(7L))
@@ -309,68 +274,124 @@ class ObservedResponseBodyTest {
         try {
             val payload = "race-payload".toByteArray()
             repeat(1_000) { iteration ->
-                val emitCount = AtomicInteger(0)
-                val closeCount = AtomicInteger(0)
-                val barrier = CyclicBarrier(2)
-                val gateSource =
-                    object : Source {
-                        private var sent = false
-
-                        override fun read(
-                            sink: Buffer,
-                            byteCount: Long,
-                        ): Long {
-                            if (!sent) {
-                                sent = true
-                                sink.write(payload)
-                                return payload.size.toLong()
-                            }
-                            barrier.await(5, TimeUnit.SECONDS)
-                            return -1L
-                        }
-
-                        override fun close() {}
-                    }
-                val raw =
-                    object : ResponseBody() {
-                        private val buffered = OkioIoProvider.bufferedSource(gateSource)
-
-                        override fun mediaType(): MediaType? = null
-
-                        override fun contentLength(): Long = payload.size.toLong()
-
-                        override fun source(): BufferedSource = buffered
-
-                        override fun close() {
-                            closeCount.incrementAndGet()
-                        }
-                    }
-                val observed = ObservedResponseBody(raw, maxPreviewBytes = 64) { emitCount.incrementAndGet() }
-                val src = observed.source()
-                // Read first chunk so next read enters the EOF barrier.
-                assertContentEquals(payload, src.readByteArray(payload.size.toLong()))
-
-                val readerTask =
-                    pool.submit {
-                        try {
-                            src.exhausted()
-                        } catch (_: IOException) {
-                            // Allowed if close won first.
-                        }
-                    }
-                val closerTask =
-                    pool.submit {
-                        barrier.await(5, TimeUnit.SECONDS)
-                        observed.close()
-                    }
-                readerTask.get(5, TimeUnit.SECONDS)
-                closerTask.get(5, TimeUnit.SECONDS)
-
-                assertEquals(1, emitCount.get(), "iteration $iteration must emit http.response.body exactly once")
-                assertEquals(1, closeCount.get(), "iteration $iteration must close original exactly once")
+                runEofVsCloseRace(pool, payload, iteration)
             }
         } finally {
             pool.shutdownNow()
+        }
+    }
+
+    private fun blockingChunkedBody(
+        readEntered: CountDownLatch,
+        allowReadToExit: CountDownLatch,
+        closeCalled: CountDownLatch,
+    ): ResponseBody {
+        val blockingSource =
+            object : Source {
+                private var chunks = 0
+
+                override fun read(
+                    sink: Buffer,
+                    byteCount: Long,
+                ): Long {
+                    if (chunks == 0) {
+                        chunks += 1
+                        val first = "chunk-1".toByteArray()
+                        sink.write(first)
+                        return first.size.toLong()
+                    }
+                    readEntered.countDown()
+                    allowReadToExit.await(5, TimeUnit.SECONDS)
+                    throw IOException("closed while blocked")
+                }
+
+                override fun close() {}
+            }
+        return object : ResponseBody() {
+            private val buffered = OkioIoProvider.bufferedSource(blockingSource)
+
+            override fun mediaType(): MediaType? = MediaType.parse("text/plain")
+
+            override fun contentLength(): Long = -1L
+
+            override fun source(): BufferedSource = buffered
+
+            override fun close() {
+                closeCalled.countDown()
+            }
+        }
+    }
+
+    private fun runEofVsCloseRace(
+        pool: java.util.concurrent.ExecutorService,
+        payload: ByteArray,
+        iteration: Int,
+    ) {
+        val emitCount = AtomicInteger(0)
+        val closeCount = AtomicInteger(0)
+        val barrier = CyclicBarrier(2)
+        val raw = eofBarrierBody(payload, barrier, closeCount)
+        val observed = ObservedResponseBody(raw, maxPreviewBytes = 64) { emitCount.incrementAndGet() }
+        val src = observed.source()
+        // Read first chunk so next read enters the EOF barrier.
+        assertContentEquals(payload, src.readByteArray(payload.size.toLong()))
+
+        val readerTask =
+            pool.submit {
+                try {
+                    src.exhausted()
+                } catch (_: IOException) {
+                    // Allowed if close won first.
+                }
+            }
+        val closerTask =
+            pool.submit {
+                barrier.await(5, TimeUnit.SECONDS)
+                observed.close()
+            }
+        readerTask.get(5, TimeUnit.SECONDS)
+        closerTask.get(5, TimeUnit.SECONDS)
+
+        assertEquals(1, emitCount.get(), "iteration $iteration must emit http.response.body exactly once")
+        assertEquals(1, closeCount.get(), "iteration $iteration must close original exactly once")
+    }
+
+    private fun eofBarrierBody(
+        payload: ByteArray,
+        barrier: CyclicBarrier,
+        closeCount: AtomicInteger,
+    ): ResponseBody {
+        val gateSource =
+            object : Source {
+                private var sent = false
+
+                override fun read(
+                    sink: Buffer,
+                    byteCount: Long,
+                ): Long {
+                    if (!sent) {
+                        sent = true
+                        sink.write(payload)
+                        return payload.size.toLong()
+                    }
+                    barrier.await(5, TimeUnit.SECONDS)
+                    return -1L
+                }
+
+                override fun close() {}
+            }
+        return object : ResponseBody() {
+            private val buffered = OkioIoProvider.bufferedSource(gateSource)
+
+            override fun mediaType(): MediaType? = null
+
+            override fun contentLength(): Long = payload.size.toLong()
+
+            override fun source(): BufferedSource = buffered
+
+            override fun close() {
+                closeCount.incrementAndGet()
+            }
         }
     }
 
