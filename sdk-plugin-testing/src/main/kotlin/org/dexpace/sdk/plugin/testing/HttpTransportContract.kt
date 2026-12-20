@@ -1112,11 +1112,11 @@ public abstract class HttpTransportContract {
 
     /**
      * URLs `java.net.URL` accepts but `java.net.URI` rejects or reads with no host (`?q=a b`,
-     * two-`@`, and no-authority `http:/u:planted@...`, also spelled as a path starting `//`) never
-     * leak `"planted"` in any exception message or cause chain. The no-authority ones have no host
-     * (RFC 9110 section 4.2.1) and every transport refuses them with [IllegalArgumentException]
-     * before sending anything; the JDK transport refuses the other two as well (SD-29, #560, M16,
-     * §10.3).
+     * two-`@`, and no-authority `http:/u:planted@...`, also spelled `http:///` and as a path
+     * starting `//` after an empty authority) never leak `"planted"` in any exception message or
+     * cause chain. The no-authority ones have no host (RFC 9110 section 4.2.1) and every transport
+     * refuses them with [IllegalArgumentException] before sending anything; the JDK transport
+     * refuses the other two as well (SD-29, #560, M16, §10.3).
      */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
@@ -1126,6 +1126,7 @@ public abstract class HttpTransportContract {
         val noAuthority =
             listOf(
                 URL("http:/u:planted@$host:$port/no-auth?api_key=planted"),
+                URL("http:///u:planted@$host:$port/no-auth?api_key=planted"),
                 URL("http", "", -1, "//u:planted@$host:$port/no-auth?api_key=planted"),
             )
         val urls =
