@@ -103,15 +103,30 @@ class BearerFetchInterruptTest {
         )
     }
 
+    @Test
+    fun `an interrupt the pooled thread already had survives a cancelled fetch blocking in getTokenAsync`() {
+        // The same, where the credential blocks before getTokenAsync returns its stage: no blocking
+        // region covers that, so no cancel delivers the interrupt the credential's sleep consumes.
+        assertEquals(
+            true,
+            flagAtTaskEndAfterCancel(ownerInterruptFirst = true, blockInGetTokenAsync = true),
+            "the owner's interrupt must outlive the SDK's task",
+        )
+    }
+
     /**
-     * Runs a Bearer-authenticated call on a one-thread pool whose token fetch runs inline, inside a
-     * blocking region, cancels the call while the credential works, and returns the pooled thread's
-     * interrupt flag at the end of the SDK's task. With [ownerInterruptFirst], the pooled thread is
-     * interrupted before the cancel, so the cancel finds its flag set and delivers nothing. The
-     * credential sleeps only once the cancel has happened, so the sleep consumes whichever
-     * interrupt the thread then holds.
+     * Runs a Bearer-authenticated call on a one-thread pool whose token fetch runs inline, cancels
+     * the call while the credential works, and returns the pooled thread's interrupt flag at the
+     * end of the SDK's task. The credential blocks in `getToken`, inside a blocking region, or with
+     * [blockInGetTokenAsync] before `getTokenAsync` returns its stage. With [ownerInterruptFirst],
+     * the pooled thread is interrupted before the cancel, so the cancel finds its flag set and
+     * delivers nothing. The credential sleeps only once the cancel has happened, so the sleep
+     * consumes whichever interrupt the thread then holds.
      */
-    private fun flagAtTaskEndAfterCancel(ownerInterruptFirst: Boolean): Boolean? {
+    private fun flagAtTaskEndAfterCancel(
+        ownerInterruptFirst: Boolean,
+        blockInGetTokenAsync: Boolean = false,
+    ): Boolean? {
         val pool = Executors.newSingleThreadExecutor()
         try {
             val flagAtTaskEnd = AtomicReference<Boolean?>()
@@ -135,15 +150,30 @@ class BearerFetchInterruptTest {
                 }
             val fetchStarted = CountDownLatch(1)
             val cancelled = CountDownLatch(1)
+            val work = {
+                fetchStarted.countDown()
+                // Waits without consuming an interrupt: an interrupted await throws at once.
+                while (cancelled.count > 0) {
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1))
+                }
+                Thread.sleep(TimeUnit.SECONDS.toMillis(10))
+                BearerToken("tok", null)
+            }
             val credential =
-                TokenCredential { _, _ ->
-                    fetchStarted.countDown()
-                    // Waits without consuming an interrupt: an interrupted await throws at once.
-                    while (cancelled.count > 0) {
-                        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1))
+                if (blockInGetTokenAsync) {
+                    object : TokenCredential {
+                        override fun getToken(
+                            request: TokenRequest,
+                            sender: Sender,
+                        ): BearerToken = BearerToken("tok", null)
+
+                        override fun getTokenAsync(
+                            request: TokenRequest,
+                            sender: Sender,
+                        ): CompletionStage<BearerToken> = CompletableFuture.completedFuture(work())
                     }
-                    Thread.sleep(TimeUnit.SECONDS.toMillis(10))
-                    BearerToken("tok", null)
+                } else {
+                    TokenCredential { _, _ -> work() }
                 }
             val pipeline =
                 HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) })
