@@ -354,20 +354,22 @@ internal object SecretCheck {
             val host = if (portSeparator < 0) hostAndPort else hostAndPort.substring(0, portSeparator)
             val portText = if (portSeparator < 0) "" else hostAndPort.substring(portSeparator + 1)
             val port = if (portText.isEmpty()) -1 else portText.takeIf { it.all { c -> c in '0'..'9' } }?.toIntOrNull()
-            val bracketed = host.startsWith("[") && host.endsWith("]")
-            if (port == null || (':' in host && !bracketed)) {
-                // No `URL` holds this authority as written: a port that is not all digits or no `Int`
+            if (port == null || (':' in host && !isOneBracketedLiteral(host))) {
+                // This authority names no origin (SD-40): a port that is not all digits or no `Int`
                 // holds, or a host with a colon that is not one bracketed literal, which `URL` would
-                // bracket into an IPv6 literal nobody wrote or keep as no host a transport reads.
-                // Either gives the URL no origin (SD-40). Drop the authority instead of throwing
-                // (TRUST-3): no transport sends a URL with no authority (TRANSPORT-38), so none
-                // reads a host from what remains.
+                // bracket into an IPv6 literal nobody wrote or keep as a host no transport reads.
+                // Drop the authority instead of throwing (TRUST-3): no transport sends a URL with no
+                // authority (TRANSPORT-38), so none reads a host from what remains.
                 URL(url.protocol, "", -1, file.toString())
             } else {
                 URL(url.protocol, host, port, file.toString())
             }
         }
     }
+
+    /** Whether [host] is one bracketed literal: `[`, then text holding no bracket, then `]`. */
+    private fun isOneBracketedLiteral(host: String): Boolean =
+        host.startsWith("[") && host.indexOf(']') == host.length - 1 && host.lastIndexOf('[') == 0
 
     /** The index of the `:` before a port in [hostAndPort], or `-1`; an IPv6 literal's own colons are not it. */
     private fun portSeparatorIndex(hostAndPort: String): Int =

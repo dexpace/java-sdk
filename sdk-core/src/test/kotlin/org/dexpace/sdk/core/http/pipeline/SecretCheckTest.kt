@@ -186,30 +186,42 @@ class SecretCheckTest {
     }
 
     @Test
-    fun `a stripped spelling no URL can hold as written loses its authority rather than throwing`() {
+    fun `a stripped spelling with no origin loses its authority rather than throwing`() {
         // `b:-5`, `b:abc` and `b:99999999999` name no port a URL can hold as written; `a:b:80` and
         // `1:2:3:4:5:6:7:8:80` a host with a colon outside brackets, which URL would bracket into an
-        // IPv6 literal nobody wrote; and `[a]b:c:80` and `[1:2` a host with a colon that is not one
-        // bracketed literal. The check never throws (TRUST-3): it drops the authority, which no
-        // transport sends, and never folds the port into the host or brackets the host.
-        val authorities = listOf("b:-5", "b:abc", "b:99999999999", "a:b:80", "1:2:3:4:5:6:7:8:80", "[a]b:c:80", "[1:2")
-        for (authority in authorities) {
-            val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
-            val pipeline =
-                HttpPipeline.builder(transport)
-                    .secretQueryParameter("api_key")
-                    .onRequest(Position.ATTEMPT) { req, _ ->
-                        req.newBuilder().url("http://u:pw@x@$authority/p?api_key=SECRET&k=v").build()
-                    }
-                    .build()
+        // IPv6 literal nobody wrote; and `[a]b:c:80`, `[1:2`, `[1:2]x]`, `[a:1][b]` and `[a[1:2]` a
+        // host with a colon that is not one bracketed literal. The check never throws (TRUST-3): it
+        // drops the authority, which no transport sends, and never folds the port into the host or
+        // brackets the host.
+        val authorities =
+            listOf(
+                "b:-5",
+                "b:abc",
+                "b:99999999999",
+                "a:b:80",
+                "1:2:3:4:5:6:7:8:80",
+                "[a]b:c:80",
+                "[1:2",
+                "[1:2]x]",
+                "[a:1][b]",
+                "[a[1:2]",
+            )
+        val sent =
+            authorities.associateWith { authority ->
+                val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+                val pipeline =
+                    HttpPipeline.builder(transport)
+                        .secretQueryParameter("api_key")
+                        .onRequest(Position.ATTEMPT) { req, _ ->
+                            req.newBuilder().url("http://u:pw@x@$authority/p?api_key=SECRET&k=v").build()
+                        }
+                        .build()
+                pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
+                transport.requests.single().url.toExternalForm()
+            }
 
-            pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
-
-            val sent = transport.requests.single().url
-            assertTrue(sent.authority.isNullOrEmpty(), "authority=$authority sent=$sent")
-            assertEquals("", sent.host, "authority=$authority")
-            assertEquals("/p?k=v", sent.file, "authority=$authority")
-        }
+        // Every row is checked, so one run names each authority that kept a host.
+        assertEquals(authorities.associateWith { "http:/p?k=v" }, sent)
     }
 
     @Test
