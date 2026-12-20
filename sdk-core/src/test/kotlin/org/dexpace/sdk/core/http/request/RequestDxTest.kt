@@ -18,7 +18,7 @@ import kotlin.test.assertNull
 
 class RequestDxTest {
     // -------------------------------------------------------------------------
-    // T5 — typed HttpHeaderName overloads on Request.Builder
+    // Typed HttpHeaderName overloads on Request.Builder
     // -------------------------------------------------------------------------
 
     @Test
@@ -74,7 +74,7 @@ class RequestDxTest {
     }
 
     // -------------------------------------------------------------------------
-    // T6 — url(String) throws IllegalArgumentException; url(URI) overload
+    // url(String) throws IllegalArgumentException; url(URI) overload
     // -------------------------------------------------------------------------
 
     @Test
@@ -108,7 +108,7 @@ class RequestDxTest {
     }
 
     // -------------------------------------------------------------------------
-    // T7 — default GET, verb methods, companion factories
+    // Default GET, verb methods, companion factories
     // -------------------------------------------------------------------------
 
     @Test

@@ -198,7 +198,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `nc starts at 1 for each distinct server nonce`() {
-        // S-5: nc is tracked per server nonce, so the first request against any fresh
+        // nc is tracked per server nonce, so the first request against any fresh
         // nonce must be nc=00000001 regardless of how many other nonces were used before.
         val handler = DigestChallengeHandler("u", "p")
 
@@ -222,7 +222,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `nc reflects stale=true nonce rotation by restarting at 1`() {
-        // S-5: after the server rotates its nonce (stale=true), the new nonce is a fresh
+        // After the server rotates its nonce (stale=true), the new nonce is a fresh
         // counter — the client must send nc=1, not a continuation of the old counter.
         val handler = DigestChallengeHandler("u", "p")
         val oldNonce =
@@ -242,7 +242,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `per-nonce counter map is bounded by eviction`() {
-        // S-5: tracking nc per nonce must not grow without bound. Drive far more distinct
+        // Tracking nc per nonce must not grow without bound. Drive far more distinct
         // nonces than the cap and assert the map stays at or below MAX_TRACKED_NONCES.
         val handler = DigestChallengeHandler("u", "p")
         val cap =
@@ -280,7 +280,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `cnonce is 32 hex chars carrying 128 bits of entropy`() {
-        // S-3: the cnonce is drawn from SecureRandom as 16 bytes (128 bits) → 32 hex chars.
+        // The cnonce is drawn from SecureRandom as 16 bytes (128 bits) → 32 hex chars.
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
             AuthenticateChallenge(
@@ -296,7 +296,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `cnonce is high-entropy and distinct across many calls`() {
-        // S-3: a non-cryptographic / low-entropy source would collide or expose structure.
+        // A non-cryptographic / low-entropy source would collide or expose structure.
         // Assert all cnonces over many calls are distinct, full-length, and that the
         // aggregate nibble distribution is not degenerate (every hex digit observed).
         val handler = DigestChallengeHandler("u", "p")
@@ -321,7 +321,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `cnonce is sourced from SecureRandom`() {
-        // S-3: the handler must hold a java.security.SecureRandom as its cnonce source,
+        // The handler must hold a java.security.SecureRandom as its cnonce source,
         // never a ThreadLocalRandom / Uuids-derived value. Verify the static field's type.
         val secureRandomField =
             DigestChallengeHandler::class.java
