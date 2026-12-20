@@ -2,38 +2,38 @@
 
 This document provides a comprehensive overview of the `java-sdk` project architecture,
 covering module structure, package responsibilities, design philosophy, and cross-cutting
-concerns.
+concerns (verified at `f383b9f`).
 
 ## Table of Contents
 
 - [Design Philosophy](#design-philosophy)
 - [Module Structure](#module-structure)
 - [Kotlin Package Map](#kotlin-package-map)
-    - [I/O Layer](#io-layer)
-    - [HTTP Layer](#http-layer)
-    - [Body Logging](#body-logging)
-    - [Authentication](#authentication)
-    - [Context System](#context-system)
-    - [Pipeline Architecture](#pipeline-architecture)
-    - [Pagination](#pagination)
-    - [Client Interface](#client-interface)
-    - [Serialization](#serialization)
-    - [Instrumentation](#instrumentation)
-    - [Generics and Utilities](#generics-and-utilities)
+  - [I/O Layer](#io-layer)
+  - [HTTP Layer](#http-layer)
+  - [Body Logging](#body-logging)
+  - [Authentication](#authentication)
+  - [Call Model and Context Propagation](#call-model-and-context-propagation)
+  - [Pipeline Architecture](#pipeline-architecture)
+  - [Pagination](#pagination)
+  - [Client Interface](#client-interface)
+  - [Serialization](#serialization)
+  - [Instrumentation](#instrumentation)
+  - [Operation, Configuration, and Internal Utilities](#operation-configuration-and-internal-utilities)
 - [Data Flow](#data-flow)
-    - [Request Lifecycle](#request-lifecycle)
-    - [Response Lifecycle](#response-lifecycle)
+  - [Request Lifecycle](#request-lifecycle)
+  - [Response Lifecycle](#response-lifecycle)
 - [Cross-Cutting Design Decisions](#cross-cutting-design-decisions)
-    - [Zero Dependencies](#zero-dependencies)
-    - [JDK 8 Compatibility](#jdk-8-compatibility)
-    - [Cross-Compile Toolchain Discipline](#cross-compile-toolchain-discipline)
-    - [Immutability and Builders](#immutability-and-builders)
-    - [Request URL Model](#request-url-model)
-    - [Virtual Thread Safety](#virtual-thread-safety)
-    - [Internal Visibility](#internal-visibility)
-    - [Cancellation](#cancellation)
-    - [Lifecycle](#lifecycle)
-    - [Leak Detection](#leak-detection)
+  - [Zero Dependencies](#zero-dependencies)
+  - [JDK 8 Compatibility](#jdk-8-compatibility)
+  - [Cross-Compile Toolchain Discipline](#cross-compile-toolchain-discipline)
+  - [Immutability and Builders](#immutability-and-builders)
+  - [Request URL Model](#request-url-model)
+  - [Virtual Thread Safety](#virtual-thread-safety)
+  - [Internal Visibility](#internal-visibility)
+  - [Cancellation](#cancellation)
+  - [Lifecycle](#lifecycle)
+  - [Leak Detection](#leak-detection)
 - [File Inventory](#file-inventory)
 
 ---
@@ -42,92 +42,93 @@ concerns.
 
 The SDK is built around these principles:
 
-1. **Zero-dependency core**: `sdk-core` depends only on the SLF4J API (`compileOnly`) and the
-   Kotlin stdlib. No HTTP client implementation, no serialization library, and no concrete
-   I/O implementation — not even Okio. Every JDK API used is available since Java 8.
+1. **Zero-dependency core**: `sdk-core` has no third-party runtime dependencies beyond the
+   Kotlin stdlib (`slf4j-api` is `compileOnly`; `kotlin-reflect` is not on the runtime
+   classpath). No HTTP client implementation, no serialization library, and no concrete I/O
+   implementation — not even Okio. Every JDK API used in `sdk-core` is available since Java 8.
 
 2. **Modular composition**: Core components are interfaces or abstract classes. Concrete
-   implementations are plugged in by consuming libraries. The SDK provides the abstractions
-   and the plumbing, not the concrete HTTP transport.
+   implementations are plugged in by consuming libraries. The SDK provides the abstractions,
+   plugin pipeline, and plumbing, not the concrete HTTP transport.
 
-3. **Concurrency-model agnostic**: The SDK exposes blocking calls guarded by `ReentrantLock`
-   for thread safety. This works correctly on platform threads, virtual threads (Project
-   Loom), `Dispatchers.IO`, and reactive schedulers. No coroutines or reactive types leak
-   into the core API.
+3. **Concurrency-model agnostic**: The SDK uses non-pinning synchronization (`ReentrantLock` and
+   atomic field updaters) and a single suspend-backed engine that drives both blocking `send`
+   and non-blocking `sendAsync`. This works cleanly on platform threads, virtual threads (Project
+   Loom), `Dispatchers.IO`, and reactive schedulers without leaking coroutine or reactive types
+   into `sdk-core`.
 
 4. **Immutable data, mutable builders**: HTTP models (`Request`, `Response`, `Headers`,
-   `MediaType`) are immutable data classes. Mutation happens exclusively through builder
-   APIs that produce new instances.
+   `MediaType`) and compiled pipelines (`HttpPipeline`) are immutable. Mutation happens
+   exclusively through builder APIs that produce new instances.
 
-5. **Pluggable I/O**: `sdk-core` defines only I/O contracts (`Source`, `Sink`,
-   `BufferedSource`, `BufferedSink`, `Buffer`). Concrete I/O implementations live in
-   adapter modules (today: `sdk-io-okio3`). Performance characteristics are a property
-   of the chosen adapter, not of the core.
+5. **Pluggable I/O**: `sdk-core` defines only I/O contracts (`Source`, `Sink`, `BufferedSource`,
+   `BufferedSink`, `Buffer`). Concrete I/O implementations live in adapter modules (today:
+   `sdk-io-okio3`). Performance characteristics are a property of the chosen adapter, not of the
+   core.
 
 ---
 
 ## Module Structure
 
-The project is nine Gradle modules (`settings.gradle.kts`), all under group `org.dexpace`:
+The Gradle modules are the `include(...)` lines of `settings.gradle.kts` (all under group
+`org.dexpace`):
 
-```
+| Module | Purpose | JVM target | Published |
+|---|---|---|---|
+| `sdk-core` | All public contracts: HTTP models, plugin pipeline & single engine, `Call`, `Sender`, `HttpTransport`, auth, SSE, pagination, serde abstractions, instrumentation, I/O seam, operation params. | 8 | Yes |
+| `sdk-io-okio3` | Okio 3.x implementation of `IoProvider` (auto-discovered via `ServiceLoader`). | 8 | Yes |
+| `sdk-async-coroutines` | Kotlin coroutines adapter over `Sender.sendAsync`: `sendAwait`, SSE `Flow`. | 8 | Yes |
+| `sdk-async-reactor` | Reactor `Mono`/`Flux` adapter over `Sender.sendAsync`: `sendMono`, SSE `Flux` with backpressure. | 8 | Yes |
+| `sdk-async-netty` | Netty `Future` adapter over `Sender.sendAsync`: `sendNetty` with bidirectional cancellation. | 8 | Yes |
+| `sdk-transport-okhttp` | OkHttp 5.x `HttpTransport` reference transport. | 8 | Yes |
+| `sdk-transport-jdkhttp` | `java.net.http.HttpClient` (JEP 321) `HttpTransport` reference transport. | **11** | Yes |
+| `sdk-serde-jackson` | Jackson 2.18 `Serde` implementation + `Tristate`, `OpenEnum`, `JsonField`, `RawJson` modules. | 8 | Yes |
+| `sdk-plugin-testing` | Conformance kit (`HttpTransportContract`, `PluginHarness`, `HttpPluginContract`, `PinnedThreadListener`). | 8 | No |
+| `sdk-instrumentation-otel` | OpenTelemetry tracer bridge (`OpenTelemetryTracing.tracer(...)`). | 8 | No |
+| `sdk-shrink-test` | Test-only R8 shrink-survival guard verifying shipped consumer keep-rules. | **11** | No |
+| `sdk-example` | Runnable end-to-end usage sample (`ExampleApp`, `SimpleGetApp`). | 8 | No |
+| `sdk-benchmarks` | JMH benchmarks and per-call allocation gate (`:sdk-benchmarks:verifyAllocations`). | 8 | No |
+
+```text
 java-sdk/
-  sdk-core/                           Primary SDK module — all public contracts (Java 8 target)
-    src/main/kotlin/                  Kotlin sources — there is no Java source tree
-      org/dexpace/sdk/core/
-        io/                           I/O contracts: Source, Sink, BufferedSource, BufferedSink, Buffer, IoProvider, Io, TeeSink
-        http/request/                 Request, RequestBody, FileRequestBody, LoggableRequestBody, Method
-        http/response/                Response, ResponseBody, LoggableResponseBody, Status, typed exception hierarchy
-        http/common/                  Headers, MediaType, Protocol, CommonMediaTypes, ETag, HttpRange, conditions
-        http/context/                 Call/dispatch/request/exchange contexts + ContextStore
-        http/pipeline/                Stage-based sync/async pipeline runtime (+ .steps)
-        http/sse/                     WHATWG Server-Sent Events reader/listener/events
-        auth/                         Credentials, RFC 7235 challenge parsing, Basic/Digest/Composite handlers
-        pipeline/                     Recovery-aware Request/Response/Execution pipeline primitives (+ .step, .step.retry)
-        pagination/                   Unified paging: Page (raw per-page Response, Closeable)/PageInfo, Paginator/AsyncPaginator (item- + page-level views), CloseablePages, PagedIterable, strategies, PageWalker driver
-        client/                       HttpClient + AsyncHttpClient interfaces (transport SPI)
-        serde/                        Serialization abstractions + Tristate, OpenEnum, JsonField, RawJson
-        instrumentation/              Tracing, spans, scopes, logging (+ .metrics)
-        config/                       Configuration + ConfigurationBuilder
-        generics/                     Builder<T>
-        util/                         Clock, Futures, ProxyOptions, RetryUtils, SdkInfo, Uuids, DateTimeRfc1123, annotation helpers
-
-  sdk-io-okio3/                       Okio 3.x IoProvider implementation (Java 8 target)
-  sdk-async-coroutines/               Kotlin coroutines adapter — suspend extensions, MDC propagation (Java 8 target)
-  sdk-async-reactor/                  Reactor Mono/Flux adapter, incl. SSE → Flux (Java 8 target)
-  sdk-async-netty/                    Netty Future adapter with bidirectional cancellation (Java 8 target)
-  sdk-async-virtualthreads/           Virtual-thread executor adapter (Java 21 target)
-
-  sdk-transport-okhttp/               Reference transport: OkHttp 5.x (Java 8 target)
-    src/main/kotlin/
-      org/dexpace/sdk/transport/okhttp/
-        OkHttpTransport.kt            Public — implements HttpClient + AsyncHttpClient
-        internal/                     Internal adapters (request, response, body, restricted-headers)
-    src/test/kotlin/                  JUnit Platform tests (mockwebserver3)
-
-  sdk-transport-jdkhttp/              Reference transport: java.net.http.HttpClient (Java 11 target)
-    src/main/kotlin/
-      org/dexpace/sdk/transport/jdkhttp/
-        JdkHttpTransport.kt           Public — implements HttpClient + AsyncHttpClient
-        internal/                     Internal adapters (request, response, body publishers, restricted-headers)
-    src/test/kotlin/
-
-  sdk-serde-jackson/                  Jackson 2.18 Serde adapter (Java 8 target)
-    src/main/kotlin/
-      org/dexpace/sdk/serde/jackson/
-        JacksonSerde.kt               Public — Serde implementation + typed deserializeAs helpers
-        JacksonObjectMappers.kt       Public — defaultObjectMapper() factory
-        TristateModule.kt             Public — Jackson module wiring Tristate ser/de
-        OpenEnumModule.kt             Public — Jackson module wiring OpenEnum ser/de
-        JsonFieldModule.kt            Public — Jackson module wiring JsonField + RawJson ser/de
-    src/test/kotlin/
-
-  docs/                               Design documentation
+  sdk-core/
+    src/main/kotlin/org/dexpace/sdk/core/
+      Builder.kt                      Generic Builder<out T>
+      InternalDexpaceApi.kt           @InternalDexpaceApi opt-in marker
+      auth/                           Authenticators, tokens, RFC 7235 challenges
+      client/                         Call, HttpTransport, Sender, ProxyOptions, SdkTask, TimedWait, TransportFailures
+      config/                         Configuration, Clock
+      http/common/                    Headers, HttpHeaderName, HeaderValidation, MediaType, Protocol, ETag, HttpRange, QueryParams, RequestConditions
+      http/pipeline/                  HttpPipeline, HttpPlugin, Position, Order, Hooks, Chain, single engine, Origin, SecretCheck
+      http/pipeline/events/           CoreEvents, payloads, EventDefinition, EventSink, EventRedactor
+      http/pipeline/plugins/          Redirect, Retry, Auth, Logging, Monitor, ThrowOnHttpError, Idempotency, UserAgent, SetDate
+      http/request/                   Request, RequestOptions, AttributeKey, RequestBody, FileRequestBody, MultipartBody, LoggableRequestBody, Method
+      http/response/                  Response, ResponseBody, ResponseHandler, ParsedResponse, PeekedResponse, Status, extensions
+      http/response/exception/        HttpException, HttpExceptionFactory, HttpExceptions, DeadlineExceededException, NetworkException, Retryable
+      http/sse/                       ServerSentEvent, parser, reader, listener, SseStream, TypedSseStream, SseEventMapper
+      instrumentation/                Tracer, Span, TracingScope, ContextPropagator, CapturedContext, MdcPropagator, ClientLogger, LeakDetector
+      internal/                       Closeables, DateTimeRfc1123, Futures, OutboundHeaderPolicy, ResponseAssembly, RetryUtils, SdkInfo, UrlParts, UrlResolver, Uuids
+      io/                             Source, Sink, BufferedSource, BufferedSink, Buffer, IoProvider, Io, Sources, TeeSink
+      operation/                      OperationParams, OperationRequestAssembler
+      pagination/                     Page, PageInfo, CloseablePages, Paginator, AsyncPaginator, strategies, PagedIterable, PageWalker
+      serde/                          Serde, Serializer, Deserializer, SerdeException, TypeRef, Tristate, OpenEnum, JsonField, RawJson
+  sdk-io-okio3/
+  sdk-async-coroutines/
+  sdk-async-reactor/
+  sdk-async-netty/
+  sdk-transport-okhttp/
+  sdk-transport-jdkhttp/
+  sdk-serde-jackson/
+  sdk-plugin-testing/
+  sdk-instrumentation-otel/
+  sdk-shrink-test/
+  sdk-example/
+  sdk-benchmarks/
 ```
 
-All modules except `sdk-async-virtualthreads` and `sdk-transport-jdkhttp` target Java 8 bytecode. `sdk-async-virtualthreads` overrides the toolchain to JDK 21 because virtual threads require it; `sdk-transport-jdkhttp` overrides to JDK 11 because `java.net.http.HttpClient` was finalised in JEP 321. Consumers of each module must be on the corresponding JDK or newer.
-
-`sdk-core` is written entirely in Kotlin — there is no `src/main/java` tree. It defines only contracts and contains no concrete I/O implementation. Adapter modules depend on `sdk-core` and bring exactly one third-party library each; consumers pay only for what they use.
+`sdk-core` is written entirely in Kotlin — there is no `src/main/java` tree. Adapter modules
+depend on `sdk-core` and bring their own third-party library; consumers pay only for what they
+use.
 
 ---
 
@@ -137,74 +138,55 @@ All modules except `sdk-async-virtualthreads` and `sdk-transport-jdkhttp` target
 
 **Package**: `org.dexpace.sdk.core.io`
 
-A small set of **interface contracts** plus a single factory seam (`IoProvider`). `sdk-core`
-contains no concrete I/O implementation — that lives in adapter modules (today only
-`sdk-io-okio3`). The HTTP layer consumes the contracts; the consuming application installs
-one provider at startup via `Io.installProvider(...)`.
+Interface contracts plus a single factory seam (`IoProvider`). `sdk-core` contains no concrete
+I/O implementation — that lives in adapter modules (today: `sdk-io-okio3`). `Io.provider`
+uses an explicit `Io.installProvider(...)` when provided, otherwise auto-discovers a single
+provider via `ServiceLoader`. Zero or multiple providers with no explicit install throw
+`IllegalStateException`.
 
-| Type             | Visibility | Role                                                              |
-|------------------|------------|-------------------------------------------------------------------|
-| `Source`         | public     | Primitive byte source (`read(Buffer, byteCount): Long`)           |
-| `Sink`           | public     | Primitive byte sink (`write(Buffer, byteCount)`, `flush()`)       |
-| `BufferedSource` | public     | Typed reads: byte arrays, UTF-8 strings, lines, peek, java.io     |
-| `BufferedSink`   | public     | Typed writes: byte arrays, UTF-8 strings, writeAll, java.io       |
-| `Buffer`         | public     | In-memory queue (source + sink + `snapshot()` for body logging)   |
-| `IoProvider`     | public     | Single factory the adapter implements                             |
-| `Io`             | public     | `provider` getter + `installProvider(...)` (one-shot install seam) |
-| `TeeSink`        | internal   | `BufferedSink` that mirrors writes into a `Buffer` for logging    |
+| Type | Visibility | Role |
+|---|---|---|
+| `Source` | public | Primitive byte source (`read(Buffer, byteCount): Long`) |
+| `Sink` | public | Primitive byte sink (`write(Buffer, byteCount)`, `flush()`) |
+| `BufferedSource` | public | Typed reads: byte arrays, UTF-8 strings, lines, peek, `java.io` |
+| `BufferedSink` | public | Typed writes: byte arrays, UTF-8 strings, `writeAll`, `java.io` |
+| `Buffer` | public | In-memory queue (`Source` + `Sink` + `snapshot()` for body previews) |
+| `IoProvider` | public | Single factory the adapter implements |
+| `Io` | public | `provider` getter + `installProvider(...)` |
+| `Sources` | public | Helpers for adapting/constructing sources |
+| `TeeSink` | internal | `BufferedSink` that mirrors writes into a `Buffer` for logging |
 
 See [I/O Module](io.md) for full design documentation.
 
 ### HTTP Layer
 
-**Package**: `org.dexpace.sdk.core.http`
+The core HTTP models live under `org.dexpace.sdk.core.http.*`:
 
-The core HTTP models live in three sub-packages — `http.request`, `http.response`, and
-`http.common` — with body logging spanning the first two. The remaining `http.*` sub-packages
-(`auth`, `context`, `paging`, `pipeline`, `sse`) are documented in their own sections below.
-
-#### `http.request`
-
-| Type              | Role                                                                                                                                  |
-|-------------------|---------------------------------------------------------------------------------------------------------------------------------------|
-| `Request`         | Immutable HTTP request (method, URL, headers, body). Builder pattern.                                                                  |
-| `RequestBody`     | Abstract body with `writeTo(sink: BufferedSink)` and `isReplayable()`/`toReplayable()`. Factory methods for byte array, string, form data, buffer, file, and input-stream variants. |
-| `FileRequestBody` | Replayable file-backed body transports can recognize to dispatch a zero-copy `sendfile(2)`.                                            |
-| `Method`          | HTTP method enum (GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS)                                                                        |
-
-#### `http.response`
-
-| Type           | Role                                                                                                       |
-|----------------|------------------------------------------------------------------------------------------------------------|
-| `Response`     | Immutable HTTP response (request, protocol, status, message, headers, body). `Closeable`. Builder pattern. |
-| `ResponseBody` | Abstract body exposing `source(): BufferedSource`. Single-use contract; wrap with `LoggableResponseBody` for repeatable reads. |
-| `Status`       | A **total** status type — `fromCode(code)` never throws and returns an unknown `Status` for vendor codes (nginx 499, Cloudflare 520–526). Canonical codes carry a `statusName`. |
-
-A typed exception hierarchy lives in `http.response.exception`: `HttpException` (abstract, with a `retryable` flag derived from `RetryUtils.isRetryable(status.code)`), per-status subclasses including `RequestTimeoutException` (408, retryable), and `NetworkException`.
-
-#### `http.common`
-
-| Type               | Role                                                                           |
-|--------------------|--------------------------------------------------------------------------------|
-| `Headers`          | Immutable multi-map of HTTP headers. Builder pattern. Case-insensitive lookup. |
-| `MediaType`        | Parsed media type with type, subtype, and parameters. `charset` extraction.    |
-| `CommonMediaTypes` | Constants for common media types (JSON, XML, form-urlencoded, etc.)            |
-| `Protocol`         | HTTP protocol version (HTTP/1.0, HTTP/1.1, HTTP/2, etc.)                       |
+- **`http.request`**: `Request`, `Request.Builder`, `RequestOptions`, `AttributeKey`,
+  `RequestBody` (`isReplayable()` / `toReplayable()`), `FileRequestBody` (replayable file-backed
+  body for zero-copy dispatch), `MultipartBody`, `LoggableRequestBody`, `Method`.
+- **`http.response`**: `Response`, `Response.Builder` (`Closeable`), `ResponseBody`,
+  `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `Status` (total `fromCode(code)` never
+  throws), and `ResponseExtensions`.
+- **`http.response.exception`**: `HttpException` (with `retryable` flag derived from
+  `RetryUtils`), `HttpExceptionFactory`, typed status subclasses in `HttpExceptions`,
+  `DeadlineExceededException`, `NetworkException`, and the `Retryable` interface.
+- **`http.common`**: `Headers`, `HttpHeaderName`, `HeaderValidation`, `MediaType`,
+  `CommonMediaTypes`, `Protocol`, `ETag`, `HttpRange`, `PercentEncoding`, `QueryParams`,
+  `RequestConditions`, `UrlAuthority`.
+- **`http.sse`**: `ServerSentEvent`, `ServerSentEventParser`, `ServerSentEventReader`,
+  `ServerSentEventListener`, `SseEventMapper`, `SseStream`, `TypedSseStream`, and extensions.
 
 #### Body Logging
 
-`LoggableRequestBody` lives in `http.request`; `LoggableResponseBody` lives in `http.response`.
-There is no separate `http.logging` package.
+Request and response body logging have different designs:
 
-| Type                   | Package        | Role                                                                                  |
-|------------------------|----------------|----------------------------------------------------------------------------------------|
-| `LoggableRequestBody`  | `http.request` | Wraps a `RequestBody` and mirrors bytes through a `TeeSink` into a `Buffer` during write |
-| `LoggableResponseBody` | `http.response`| Drain-once wrapper over a `BufferedSource` — repeatable reads + `snapshot()` previews   |
+| Type | Package | Visibility | Role |
+|---|---|---|---|
+| `LoggableRequestBody` | `http.request` | public | Wraps a `RequestBody` and mirrors bytes through a `TeeSink` into a `Buffer` during write (replayable bodies are left unwrapped for transport fast paths) |
+| `ObservedResponseBody` | `http.pipeline.plugins` | internal | Observes response-body bytes as the caller reads them without reading ahead (`BODY-38`), emitting a bounded preview copy once at EOF, read error, or `close()` |
 
-Both wrappers stage captured bytes in the `io` package's `Buffer`/`TeeSink` and expose
-race-safe, consumed-once previews. There is no separate `http.logging` package, and no
-`BodySnapshot`/`BodySegment` types.
-
+Optional read-ahead preview capture is opt-in via `Logging.Builder.readAheadPreview(true)`.
 See [HTTP Body Logging & Concurrency](http-body-logging-and-concurrency.md) for full design
 documentation.
 
@@ -212,237 +194,172 @@ documentation.
 
 **Package**: `org.dexpace.sdk.core.auth`
 
-Credential types and RFC 7235 challenge handling. Credentials authorize a request; challenge
-handlers answer `WWW-Authenticate` challenges parsed from a 401/407.
+Authenticators apply credentials to outgoing requests and answer `401`/`407` challenges parsed
+per RFC 7235:
 
-| Type                                              | Role                                                                       |
-|---------------------------------------------------|----------------------------------------------------------------------------|
-| `Credential`                                      | Sealed interface for credential kinds                                      |
-| `KeyCredential` / `NamedKeyCredential`            | API-key credentials                                                        |
-| `BearerToken`                                     | OAuth bearer token with optional `expiresAt`                               |
-| `ChallengeHandler`                                | Answers a parsed `AuthenticateChallenge`, producing an `AuthorizationHeader` |
-| `BasicChallengeHandler` / `DigestChallengeHandler`| RFC 7617 Basic and RFC 7616 Digest handlers                                |
-| `CompositeChallengeHandler`                       | Picks the strongest handler that can answer a challenge set                |
-| `AuthChallengeParser`                             | Parses `WWW-Authenticate` / `Proxy-Authenticate` into `AuthenticateChallenge`s |
+| Type | Role |
+|---|---|
+| `Authenticator` | Strategy interface declaring `scheme`, `secretHeaders`, `secretQueryParameters`, `authenticate`, `authenticateAsync`, `onChallenge` |
+| `ApiKeyAuthenticator` | Header, query-parameter, or cookie API-key authenticator |
+| `HttpBasicAuthenticator` | RFC 7617 Basic authenticator |
+| `HttpBearerAuthenticator` | OAuth bearer authenticator backed by `TokenCredential` and `BearerTokenCache` |
+| `TokenCredential` / `TokenRequest` / `BearerToken` / `BearerTokenCache` | Token acquisition and caching primitives |
+| `SecurityRequirement` | Declares alternative scheme requirements (`ANONYMOUS`, `of(...)`, `or(...)`) |
+| `ChallengeHandler` / `AuthorizationHeader` | Answers parsed `AuthenticateChallenge` sets |
+| `BasicChallengeHandler` / `DigestChallengeHandler` / `CompositeChallengeHandler` | RFC 7617 Basic, RFC 7616 Digest (`DigestAlgorithm`), and composite challenge handlers |
+| `AuthChallengeParser` / `AuthenticateChallenge` | Parses `WWW-Authenticate` / `Proxy-Authenticate` headers |
 
-The matching pipeline steps that stamp credentials onto outgoing requests live in
-`http.pipeline.steps` (`BearerTokenAuthStep`, `KeyCredentialAuthStep`, `AuthStep`).
+The matching pipeline plugin (`Auth`, id `"dexpace.auth"`) lives in `http.pipeline.plugins`.
 
-### Context System
+### Call Model and Context Propagation
 
-**Package**: `org.dexpace.sdk.core.http.context`
+There is no context promotion chain or global call store. Per-call state travels explicitly on
+`org.dexpace.sdk.core.client.Call`:
 
-The context system carries metadata through the request/response lifecycle:
-
-| Type              | Role                                                                       |
-|-------------------|----------------------------------------------------------------------------|
-| `CallContext`     | Base interface — provides `instrumentationContext` and a per-call `callKey`; `AutoCloseable` |
-| `DispatchContext` | Head of the promotion chain — generates the `callKey` for the call             |
-| `RequestContext`  | Adds the outgoing `Request` to the chain                                   |
-| `ExchangeContext` | Full exchange context — carries both request and response                  |
-| `ContextStore`    | Thread-safe store keyed by `callKey` for retrieving a call's live context  |
-
-**Flow**: `DispatchContext` is created at dispatch time, promoted to `RequestContext` when
-the request is available, and promoted to `ExchangeContext` after the response arrives. The
-whole chain shares one `callKey` — a per-call key, **not** the trace id (which is not
-call-unique: untraced calls share a constant trace id, and an inbound W3C trace shares one
-trace id across many spans). Each context carries an `InstrumentationContext` for tracing.
-Only the terminal context of a chain should be closed; eviction from `ContextStore` is
-conditional on identity, so closing an earlier link never removes a live successor.
+| Type | Package | Role |
+|---|---|---|
+| `Call` | `client` | Process-unique `id`, merged `options`, `hop`/`attempt`, `isCancelled`, `remaining()`, `sleep`/`await`/`awaitUntil`, `fork`, `send`, `sideSender`, `onAbort`, `isObserved`/`emit`, `context` |
+| `AttributeKey<T>` | `http.request` | Typed key for `RequestOptions` and scoped `Chain.with(...)` / `Chain.attribute(...)` values |
+| `ContextPropagator` / `Restorer` / `ContextScope` | `instrumentation` | SPI captured once on `sendAsync` and restored around each engine segment |
+| `CapturedContext` | `instrumentation` | Holds captured propagator restorers plus the call `Span` (when configured) |
+| `MdcPropagator` | `instrumentation` (internal) | Built-in SLF4J MDC propagator (automatically active when `slf4j-api` is present at runtime) |
 
 ### Pipeline Architecture
 
-Two cooperating pipeline layers, both fully implemented — no placeholders.
+One unified engine (`Engine`, `SyncDriver`, `AsyncDriver`, `CallPlan`, `PipelineCompiler`) in
+`org.dexpace.sdk.core.http.pipeline` executes both blocking `send(...)` and non-blocking
+`sendAsync(...)`:
 
-> **Orientation.** The stage-based `http.pipeline` (`HttpPipeline`) is the user-facing **dispatch**
-> pipeline; the recovery-aware `pipeline` (`RecoveryChain`) is the **recovery** layer that threads a
-> sealed `ResponseOutcome`.
-
-#### Stage-based runtime (`org.dexpace.sdk.core.http.pipeline`)
-
-`HttpPipelineBuilder` assembles ordered `HttpStep`s into an `HttpPipeline`. Each step belongs
-to a `Stage`; lower-ordered stages run first. Five stages are **pillars** that admit exactly
-one step each — `REDIRECT`, `RETRY`, `AUTH`, `LOGGING`, `SERDE` — while the interleaved
-non-pillar stages (e.g. `PRE_AUTH`, `POST_LOGGING`) hold an ordered deque of user steps. The
-terminal `SEND` stage is `HttpClient.execute` itself. Installing a *distinct* second step in a
-pillar throws `IllegalStateException` (re-installing the same instance is idempotent); use
-`replace<T>()` to swap the occupant.
-
-| Type                  | Role                                                                            |
-|-----------------------|---------------------------------------------------------------------------------|
-| `HttpStep`            | `process(request, next): Response` — the stage-based step interface             |
-| `Stage`               | Ordered stage enum; `isPillar` stages take a single step                        |
-| `HttpPipelineBuilder` | Assembles steps; surgical edits via `insertAfter`/`insertBefore`/`replace`/`remove` taking a `Class` |
-| `HttpPipeline`        | The built, immutable pipeline                                                    |
-| `AsyncHttpPipeline` / `AsyncHttpStep` / `AsyncHttpPipelineBuilder` | The async mirror, with sync→async bridges (`AsyncPipelineBridges`) |
-
-Shipped pillar/step implementations live in `http.pipeline.steps`: `DefaultRedirectStep`,
-`DefaultRetryStep`, `AuthStep` (+ `BearerTokenAuthStep` / `KeyCredentialAuthStep`),
-`DefaultInstrumentationStep`, and the redirect/retry option types.
-
-For why this layer uses ordered stages with pillar-uniqueness rather than nested `HttpClient`
-decorators — and the one cost that buys (the `next.copy()` re-drive contract) — see
-[Pipeline Mechanism](pipelines.md#why-ordered-stages-not-nested-decorators).
-
-#### Recovery-aware primitives (`org.dexpace.sdk.core.pipeline`)
-
-A lower-level layer that threads a sealed `ResponseOutcome` so recovery steps observe and
-rescue failures uniformly, whether they originate in a request step, the transport, or a
-response step.
-
-| Type                | Role                                                                       |
-|---------------------|----------------------------------------------------------------------------|
-| `RequestRecoveryChain`   | Folds a `Request` through a sequence of `RequestPipelineStep`s              |
-| `ResponseRecoveryChain`  | Runs `ResponsePipelineStep`s on success and `ResponseRecoveryStep`s on every outcome |
-| `RecoveryChain` | Wires request pipeline → `HttpClient` → response pipeline                   |
-| `ResponseOutcome`   | Sealed `Success(Response)` / `Failure(Throwable)` sum type                  |
-
-##### Step System (`pipeline.step`)
-
-| Type                    | Role                                                                  |
-|-------------------------|-----------------------------------------------------------------------|
-| `PipelineStep<T, V>`    | Generic step interface: `execute(input: T, context: DispatchContext): V` |
-| `RequestPipelineStep`   | Specialized: `PipelineStep<Request, Request>`                         |
-| `ResponsePipelineStep`  | Specialized: `PipelineStep<Response, Response>`                       |
-| `ResponseRecoveryStep`  | `invoke(outcome): ResponseOutcome` — rescue / replace / pass-through  |
-| `ClientIdentityStep`    | Stamps client-identity tokens onto the request                        |
-| `IdempotencyKeyStep`    | Adds an idempotency-key header for configured methods                 |
-
-Retry primitives live in `pipeline.step.retry`:
-
-| Type               | Role                                                                  |
-|--------------------|-----------------------------------------------------------------------|
-| `RetryRecovery`        | Recovery step that re-invokes the transport with backoff + `Retry-After` honoring |
-| `RetrySettings`    | Immutable retry policy (timeout, backoff, max attempts, retryable statuses/methods) |
-| `BackoffCalculator`| Computes the per-attempt delay                                        |
-| `RetryAfterParser` | Parses `Retry-After` / `X-RateLimit-Reset` pacing hints              |
+- `HttpPipeline` implements `Sender` and owns no resources (no `close()`).
+- `HttpPlugin` bundles hooks, interceptors, context propagators, event sinks, secret names, or
+  (for built-in plugins) one of the four runtime-owned slots (`REDIRECT`, `RETRY`, `AUTH`,
+  `LOGGING`).
+- `Position` defines two positions: `CALL` (outside Redirect/Retry) and `ATTEMPT` (inside
+  Redirect/Retry, outside Auth/Logging).
+- `Order` constraints and `HttpPlugin.requires` are resolved once at `build()` time using Kahn's
+  algorithm (`OrderResolver`).
+- `Interceptor` wraps downstream stages with a re-callable `Chain.proceed(request)`.
+- `SecretCheckStage` always runs after Auth and before Logging and the transport.
+- Built-in plugins (`http.pipeline.plugins`): `Redirect`, `Retry`, `Auth`, `Logging`, `Monitor`,
+  `ThrowOnHttpError`, `Idempotency`, `UserAgent`, `SetDate`.
+- Core events (`http.pipeline.events`): `CoreEvents` defines 11 typed `EventDefinition` constants
+  observed via `EventSink` or `Monitor`.
 
 See [Pipeline Mechanism](pipelines.md) for full design documentation.
-
-### Client Interface
-
-**Package**: `org.dexpace.sdk.core.client`
-
-```kotlin
-fun interface HttpClient : AutoCloseable {
-    fun execute(request: Request): Response
-    override fun close() { /* default no-op */ }
-}
-```
-
-A minimal interface that consuming libraries implement against their chosen HTTP transport
-(HttpURLConnection, Apache HC, Jetty, Netty, etc.). The SDK provides everything around
-this interface — body abstractions, logging, pipelines, contexts — but not the transport.
-
-Both `HttpClient` and `AsyncHttpClient` extend `AutoCloseable` with a default no-op
-`close()`, so SAM literals (`HttpClient { req -> ... }`) and lightweight wrappers remain
-valid without an explicit close override. Transports that own background threads,
-connection pools, or executors override `close()` to release them. See the
-[Lifecycle](#lifecycle) cross-cutting section for the full contract (idempotency,
-ownership distinction, interrupt-safety).
-
-Two production-ready reference transports ship with the project today: `sdk-transport-okhttp`
-(OkHttp 5.x, Java 8 bytecode) and `sdk-transport-jdkhttp` (`java.net.http.HttpClient`, Java 11
-bytecode). Both implement `HttpClient` and `AsyncHttpClient` on a single class and can be
-instantiated either by passing a preconfigured underlying client (BYO factory — `close()` is a
-no-op, the caller owns the client's lifecycle) or by using the SDK-managed builder (`close()`
-releases the underlying transport resources). See the README's "Choosing a transport" section
-for usage examples.
 
 ### Pagination
 
 **Package**: `org.dexpace.sdk.core.pagination`
 
-One unified package for walking multi-page responses, offering two complementary entry styles
-(strategy-driven and functional) over a single `Page` type that exposes the raw per-page `Response`.
+One unified package over `Sender`, offering strategy-driven and functional styles over a single
+`Page` type:
 
-| Type                                                            | Role                                                                  |
-|-----------------------------------------------------------------|-----------------------------------------------------------------------|
-| `Page<T>` / `PageInfo<T>`                                       | `Page<T>` exposes the raw per-page `Response` and is `Closeable`: its `items` are materialized and its `statusCode` / `headers` / `request` survive `close()`, while the raw response body/connection is live only while the page is current. `PageInfo<T>` is the strategy's parse result (items + next request) |
-| `CloseablePages<T>`                                             | Auto-closing, single-use page-level view returned by `byPage()`: closes each page as you advance past it and closes the page still held on view-`close()`; exposes `iterator()` / `stream()`. Wrap in `use {}` (Kotlin) / try-with-resources (Java) so an early break still releases the held page |
-| `Paginator<T>`                                                  | Strategy-driven sync paginator over an `HttpClient`; exposes item-level (`iterateAll` / `streamAll`, which eager-close each page so item consumers carry no close burden) and page-level (`byPage`, returning a `CloseablePages`) views; carries a `maxPages` safety cap |
-| `AsyncPaginator<T>`                                             | Non-blocking counterpart over an `AsyncHttpClient` (`forEachAsync` / `collectAllAsync` / `forEachPageAsync`); `forEachPageAsync` delivers a live page valid only during the consumer callback (the driver closes it as soon as the callback returns) |
-| `PaginationStrategy<T>`                                         | Parses a response into a `PageInfo` — items plus the next-page request (or `null` to stop) |
-| `CursorPaginationStrategy` / `PageNumberPaginationStrategy` / `LinkHeaderPaginationStrategy` | The shipped strategies |
-| `PagedIterable<T>`                                              | Functional, transport-agnostic first/next-page fetcher abstraction, with its own `maxPages` cap |
-| `PageWalker<T>` (internal)                                      | Shared driver behind the sync paths, exposing a live-page iterator, an eager-closing item iterator, and an item stream |
+| Type | Role |
+|---|---|
+| `Page<T>` / `PageInfo<T>` | `Page<T>` is `Closeable` and exposes the live per-page `Response` alongside materialized `items` and metadata (`statusCode`, `headers`, `request`). `PageInfo<T>` is the strategy parse result. |
+| `CloseablePages<T>` | Auto-closing, single-use page-level view returned by `byPage()`. |
+| `Paginator<T>` | Sync paginator taking a `Sender`; exposes `iterateAll`, `streamAll`, and `byPage`, with `maxPages` safety cap. |
+| `AsyncPaginator<T>` | Non-blocking counterpart taking a `Sender` and optional `Executor` (`forEachAsync`, `collectAllAsync`, `forEachPageAsync`). |
+| `PaginationStrategy<T>` | Parses a response into `PageInfo<T>`. |
+| `CursorPaginationStrategy` / `PageNumberPaginationStrategy` / `LinkHeaderPaginationStrategy` | Shipped strategies (plus `CursorResult`, `ItemsExtractor`, `PagingOptions`, `RequestRebuilder`). |
+| `PagedIterable<T>` | Functional, transport-agnostic first/next-page fetcher with `maxPages`. |
+| `PageWalker<T>` (internal) | Shared driver behind the sync views. |
 
-Token-style APIs (`next_page_token`, `pageToken`, …) are handled by `CursorPaginationStrategy`
-constructed with the query-param name set (e.g. `"page_token"`), so no separate token strategy is needed.
+**Trust anchor and cross-origin hygiene (`TRUST-9`, `PAGE-37`)**: Both `Paginator` and
+`AsyncPaginator` set the initial request's URL as the internal trust anchor on every page's
+`RequestOptions`, so a cross-origin next page is untrusted by the pipeline (Auth skips it and
+`SecretCheckStage` strips registered secrets). Paginators also strip built-in secret headers
+(`Authorization`, `Proxy-Authorization`, `Cookie`) and URL userinfo themselves before dispatching
+cross-origin or origin-less pages (protecting non-pipeline `Sender` lambdas too), and stop on
+non-`http(s)` targets or targets refused by `canSend`.
+
+### Client Interface
+
+**Package**: `org.dexpace.sdk.core.client`
+
+`HttpTransport` is the low-level transport SPI invoked by `HttpPipeline`:
+
+```kotlin
+public fun interface HttpTransport : AutoCloseable {
+    @Throws(IOException::class)
+    public fun execute(request: Request, call: Call): Response
+
+    @Throws(IOException::class)
+    public fun execute(request: Request): Response = execute(request, Call.NONE)
+
+    public fun executeAsync(request: Request, call: Call): CompletionStage<Response>? = null
+
+    public fun canSend(url: URL): Boolean = true
+
+    override fun close() { /* default no-op */ }
+}
+```
+
+- Transports execute a single HTTP exchange on the wire without following redirects, retrying,
+  or answering origin auth challenges.
+- They bound time-to-headers by `call.remaining()`, register abort hooks via `call.onAbort(...)`,
+  check `TransportFailures.checkBeforeSend`, and classify native failures via
+  `TransportFailures.classify` / `TransportFailures.interrupted`.
+- Override `executeAsync` only when the transport starts the exchange without blocking the
+  calling thread; the default returns `null`, signaling the engine to run `execute` on the call's
+  executor.
+- Two reference transports ship today: `sdk-transport-okhttp` (OkHttp 5.x, Java 8) and
+  `sdk-transport-jdkhttp` (`java.net.http.HttpClient`, Java 11).
+
+`Sender` is the caller-facing send seam implemented by `HttpPipeline`, paginators, adapters, and
+caller decorators; `Sender.of(transport)` returns an empty pipeline with no plugins installed.
+`pipeline.asTransport()` nests a pipeline back under `HttpTransport`.
 
 ### Serialization
 
 **Package**: `org.dexpace.sdk.core.serde`
 
-| Type           | Role                                                                        |
-|----------------|----------------------------------------------------------------------------|
-| `Serde`        | Bundle exposing a `serializer` and a `deserializer` for one wire format     |
-| `Serializer`   | Encode values to bytes / strings / streams                                  |
-| `Deserializer` | Decode from `String`, `ByteArray`, or `InputStream` using an explicit `Class<T>` type token |
-| `Tristate<T>`  | Three-valued container (Absent / Null / Present) for `PATCH` payloads        |
-| `OpenEnum<K, V>` | Forward-compatible enum over a wire string: a closed `Known` enum plus a `Value` enum with an `UNKNOWN` sentinel, resolved once through a per-type `Descriptor` that rejects drift between the two enums at class initialization. Never throws on an unknown string and keeps it as `rawValue`; equality is by concrete type and `rawValue` |
-| `JsonField<T>` | Four-valued read-model field (Missing / Null / Known / Raw) for forward-compatible decoding |
-| `RawJson`      | Immutable JSON tree (Obj / Arr / Str / Num / Bool / Null); `Num` keeps its RFC 8259 literal verbatim |
+| Type | Role |
+|---|---|
+| `Serde` | Bundle exposing `serializer` and `deserializer` for one wire format |
+| `Serializer` | Encodes values to bytes / strings / streams |
+| `Deserializer` | Decodes from `String`, `ByteArray`, or `InputStream` using `Class<T>` or `TypeRef<T>` |
+| `SerdeException` | Typed serialization/deserialization failure |
+| `TypeRef<T>` | Captures generic type tokens without third-party dependencies |
+| `Tristate<T>` | Three-valued container (`Absent` / `Null` / `Present`) for `PATCH` write payloads |
+| `OpenEnum<K, V>` | Forward-compatible enum keeping unknown wire strings as `rawValue` |
+| `JsonField<T>` | Four-valued read-model field (`Missing` / `Null` / `Known` / `Raw`) |
+| `RawJson` | Immutable JSON tree keeping `Num` literals verbatim |
 
-The core module defines abstractions only. Concrete implementations (Jackson, Moshi, kotlinx.serialization) belong in
-optional extension modules. `sdk-serde-jackson` ships today as the reference Jackson 2.18 adapter, including a
-`TristateModule` that wires the `Tristate<T>` type through Jackson's
-serializer / deserializer pipeline, an `OpenEnumModule` that encodes every `OpenEnum` subtype as its raw JSON
-string and decodes any string through the subtype's public static `of(String)` factory, and a `JsonFieldModule`
-that wires `JsonField<T>` and `RawJson`.
-`Tristate` is the PATCH write model; `JsonField` is the read model, whose `Raw` state keeps a value that does not
-bind to the declared type instead of failing or dropping it. `JsonField.fromTristate` lifts a `Tristate`; there is
-deliberately no reverse conversion, because `Raw` has no lossless three-state mapping.
-
-#### Jackson adapter (`sdk-serde-jackson`)
-
-| Type                       | Visibility | Role                                                                 |
-|----------------------------|------------|----------------------------------------------------------------------|
-| `JacksonSerde`             | public     | `Serde` impl + typed `deserializeAs(input, TypeReference<T>)` helpers |
-| `JacksonObjectMappers`     | public     | `defaultObjectMapper()` factory with SDK-correct defaults             |
-| `TristateModule`           | public     | Jackson `SimpleModule` wiring `Tristate<T>` ser/de + property-omit hook |
-| `OpenEnumModule`           | public     | Jackson `SimpleModule` wiring `OpenEnum` ser/de: raw string out, any string in, non-string tokens rejected; `of(String)` found reflectively and cached per type, not per decode |
-| `JsonFieldModule`          | public     | Jackson `SimpleModule` wiring `JsonField<T>` + `RawJson` ser/de: Known bound from a `TokenBuffer` copy as Jackson binds buffered values, Raw fallback keeping float/big-integer literals exact, Missing omission |
-
-SDK-correct mapper defaults installed by `JacksonObjectMappers.defaultObjectMapper()`:
-
-- `KotlinModule`, `JavaTimeModule`, `Jdk8Module`, `TristateModule`, `OpenEnumModule`, `JsonFieldModule` all registered.
-  `JacksonSerde.from(mapper)` registers `OpenEnumModule` and `JsonFieldModule` (always) and `TristateModule` (unless
-  `registerTristate = false`) on its copy of a caller's mapper.
-- `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` disabled — payloads can grow without breaking clients.
-- `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS` disabled — emits ISO-8601 strings, not epoch numbers.
+`sdk-serde-jackson` ships the Jackson 2.18 adapter: `JacksonSerde`, `JacksonObjectMappers`,
+`TristateModule`, `OpenEnumModule`, `JsonFieldModule`, `JsonResponseHandler`, and
+`Extensions.kt`. `JacksonObjectMappers.defaultObjectMapper()` installs `KotlinModule`,
+`JavaTimeModule`, `Jdk8Module`, `TristateModule`, `OpenEnumModule`, and `JsonFieldModule`,
+disables `FAIL_ON_UNKNOWN_PROPERTIES`, and disables `WRITE_DATES_AS_TIMESTAMPS`.
 
 ### Instrumentation
 
 **Package**: `org.dexpace.sdk.core.instrumentation`
 
-| Type                         | Role                                               |
-|------------------------------|----------------------------------------------------|
-| `InstrumentationContext`     | Base context carrying trace/span ids and span management |
-| `Span` / `NoopSpan`          | A unit of work in a trace, plus its no-op default  |
-| `Tracer` / `HttpTracer` / `NoopTracer` | Span factories, plus the no-op default   |
-| `TracingScope`               | Scoped tracing lifecycle (`AutoCloseable`)         |
-| `TraceIdType`                | Trace-id generation strategy                        |
-| `NoopInstrumentationContext` | No-op default for non-instrumented calls           |
-| `ClientLogger` / `LoggingEvent` | Structured logging façade over SLF4J            |
-| `UrlRedactor` / `MdcSnapshot`   | Log-safe URL redaction and MDC capture          |
+| Type | Role |
+|---|---|
+| `Tracer` / `NoopTracer` | Span factory SPI and no-op default (configured on `Logging.Builder.tracer(...)`) |
+| `Span` / `NoopSpan` | Unit of work carrying `isRecording`, `traceId`, `spanId`, `setAttribute`, `setError`, `makeCurrent`, `end` (`Span.NOOP` singleton) |
+| `TracingScope` | Scoped tracing lifecycle (`AutoCloseable`) |
+| `ContextPropagator` / `Restorer` / `ContextScope` | Thread-bound context capture/restore SPI for `sendAsync` |
+| `CapturedContext` | Container for captured propagators and active call span |
+| `MdcPropagator` (internal) | Built-in SLF4J MDC propagator |
+| `ClientLogger` / `LoggingEvent` / `LogLevel` | Structured logging façade over SLF4J |
+| `UrlRedactor` / `HeaderValueRedactor` / `DroppedHeaderLogging` / `MdcSnapshot` | Log-safe redaction and MDC capture |
+| `LeakDetector` (internal) | Opt-in, log-only phantom-reference leak detector |
 
-The `instrumentation.metrics` sub-package adds metric abstractions (`Meter`, `LongCounter`,
-`DoubleHistogram`) with `NoopMeter` as the default. `sdk-core` ships only these abstractions
-and their no-op implementations; a concrete OpenTelemetry adapter is expected to live in a
-separate module.
+There is **no core metrics SPI** in `sdk-core`: metrics are implemented by subscribing to
+`CoreEvents` through the `Monitor` plugin. OpenTelemetry tracing lives in the optional
+`sdk-instrumentation-otel` module (`OpenTelemetryTracing.tracer(otelTracer)`).
 
-## Log correlation
+### Operation, Configuration, and Internal Utilities
 
-Log correlation is wired through SLF4J MDC: `Span.makeCurrentWithLoggingContext()` pushes `trace.id` / `span.id` for the scope, and `LoggingEvent.log()` folds MDC into every emitted event as structured fields. MDC is per-thread; callers using `CompletableFuture` chains or coroutines must propagate explicitly (see `TracingScope` KDoc).
-
-### Generics and Utilities
-
-| Type             | Package    | Role                                                                  |
-|------------------|------------|-----------------------------------------------------------------------|
-| `Builder<out T>` | `generics` | Generic builder interface implemented by every SDK builder: `fun build(): T` |
-| `util`           | `util`     | `Clock`, `Futures`, `ProxyOptions`, `RetryUtils`, `SdkInfo`, `Uuids`, `DateTimeRfc1123`, and small annotation helpers |
-| `config`         | `config`   | `Configuration` + `ConfigurationBuilder` — typed configuration lookup |
+| Package | Key types |
+|---|---|
+| `org.dexpace.sdk.core` | `Builder<out T>`, `@InternalDexpaceApi` |
+| `org.dexpace.sdk.core.operation` | `OperationParams`, `OperationRequestAssembler` |
+| `org.dexpace.sdk.core.config` | `Configuration` (`Configuration.Builder`, env/sysprop lookup — no global mutable slot), `Clock` |
+| `org.dexpace.sdk.core.internal` | `BuilderChecks`, `Closeables`, `DateTimeRfc1123`, `Futures`, `OutboundHeaderPolicy`, `ResponseAssembly`, `RetryUtils`, `SdkInfo`, `UrlParts`, `UrlResolver`, `Uuids`, `ValueEquality` |
 
 ---
 
@@ -450,57 +367,59 @@ Log correlation is wired through SLF4J MDC: `Span.makeCurrentWithLoggingContext(
 
 ### Request Lifecycle
 
-```
-                          Application Code
-                                │
-                                ▼
-                     Request.builder().build()
-                                │
-                                ▼
-                    ┌─── DispatchContext ───┐
-                    │  InstrumentationCtx   │
-                    └──────────┬────────────┘
-                               │
-                    ┌──────────▼────────────┐
-                    │    RequestRecoveryChain     │
-                    │  step1 → step2 → ...  │  Add headers, auth, validation
-                    └──────────┬────────────┘
-                               │
-                    ┌──────────▼────────────┐
-                    │   LoggableRequestBody  │  (if logging enabled)
-                    │   TeeSink mirror       │
-                    └──────────┬────────────┘
-                               │
-                    ┌──────────▼────────────┐
-                    │   HttpClient.execute() │  Transport layer
-                    └──────────┬────────────┘
-                               │
-                               ▼
-                          Response
+```text
+Application Code
+  │
+  ▼
+Request.builder().build()
+  │
+  ▼
+HttpPipeline.send(request, options) / sendAsync(request, options, executor)
+  │  (captures ContextPropagator state on sendAsync; merges RequestOptions; creates Call)
+  ▼
+CALL position (interceptors → onRequest hooks)
+  │
+  ▼
+REDIRECT slot → RETRY slot
+  │
+  ▼
+ATTEMPT position (interceptors → onRequest hooks)
+  │
+  ▼
+AUTH slot (Authenticator / challenge replay)
+  │
+  ▼
+SecretCheckStage (strips registered secrets if target origin is untrusted)
+  │
+  ▼
+LOGGING slot (http.request event, request preview if enabled, span start)
+  │
+  ▼
+HttpTransport.execute(request, call) / executeAsync(request, call)
 ```
 
 ### Response Lifecycle
 
-```
-                       HttpClient.execute()
-                               │
-                               ▼
-                    ┌──────────────────────┐
-                    │   ResponseRecoveryChain    │  Post-processing steps
-                    └──────────┬───────────┘
-                               │
-                    ┌──────────▼───────────┐
-                    │ LoggableResponseBody  │  (if logging enabled)
-                    │ Drain-once + snapshot │
-                    └──────────┬───────────┘
-                               │
-                    ┌──────────▼───────────┐
-                    │  ExchangeContext      │  Request + Response paired
-                    └──────────┬───────────┘
-                               │
-                               ▼
-                       Application Code
-                  response.body?.source()?.readUtf8()
+```text
+HttpTransport returns Response (or throws IOException)
+  │
+  ▼
+LOGGING slot (wraps body in ObservedResponseBody if body logging enabled; emits http.response)
+  │
+  ▼
+ATTEMPT position (onResponse / onFailure hooks → interceptor returns)
+  │
+  ▼
+RETRY slot (may loop back to ATTEMPT on eligible failure/status)
+  │
+  ▼
+REDIRECT slot (may follow 3xx hop back to RETRY)
+  │
+  ▼
+CALL position (onResponse / onFailure hooks → interceptor returns)
+  │
+  ▼
+Application Code (response.body?.source()?.readUtf8(), then response.close())
 ```
 
 ---
@@ -509,346 +428,249 @@ Log correlation is wired through SLF4J MDC: `Span.makeCurrentWithLoggingContext(
 
 ### Zero Dependencies
 
-The SDK core avoids all third-party dependencies (beyond SLF4J and Kotlin stdlib):
+`sdk-core` has zero third-party runtime dependencies beyond the Kotlin stdlib:
 
-- **No Okio**: `sdk-core` defines I/O interface contracts only (`Source`/`Sink`/`Buffer` …);
-  the Okio 3.x dependency lives in the optional `sdk-io-okio3` adapter (see [I/O Module](io.md))
-- **No Jackson/Moshi/kotlinx**: Serialization is abstract in core; concrete implementations
-  belong in extension modules (`sdk-serde-jackson` today)
-- **No coroutines**: The core exposes blocking calls that work on any scheduler; coroutine
-  support lives in the optional `sdk-async-coroutines` adapter
-- **No HTTP transport**: `HttpClient`/`AsyncHttpClient` are interfaces; consumers pick their transport
-
-This means any JVM project can depend on `sdk-core` without transitive dependency conflicts.
-
-The reference transport modules are the deliberate exception to the zero-dep rule: each pulls
-in exactly one transport library — OkHttp 5.x for `sdk-transport-okhttp`, and no additional
-runtime dependency for `sdk-transport-jdkhttp` (it uses the JDK standard library's
-`java.net.http.HttpClient`). The principle still holds: `sdk-core` itself has zero runtime
-deps; transport libraries are isolated to their own modules so consumers only pay for the
-transport they pick.
+- `slf4j-api` is `compileOnly` (the SDK runs without SLF4J on the runtime classpath; MDC
+  propagation and logging degrade cleanly when absent).
+- `kotlin-reflect` is not on `sdk-core`'s runtime classpath.
+- **No Okio**: `sdk-core` defines I/O contracts only; Okio 3.x lives in `sdk-io-okio3`.
+- **No Jackson/Moshi/kotlinx**: Serialization is abstract in `sdk-core`; Jackson 2.18 lives in
+  `sdk-serde-jackson`.
+- **No coroutines/Reactor/Netty**: Adapters live in `sdk-async-coroutines`, `sdk-async-reactor`,
+  and `sdk-async-netty`.
+- **No HTTP transport**: `HttpTransport` is an interface; transports live in
+  `sdk-transport-okhttp` and `sdk-transport-jdkhttp`.
 
 ### JDK 8 Compatibility
 
-All code targets Java 8 bytecode (`jvmTarget = "1.8"`). Specific implications:
+`sdk-core` and all Java-8 modules emit Java 8 bytecode (`jvmTarget = JVM_1_8`):
 
-- `InputStream.transferTo()` (Java 9+) is avoided; manual 8 KB copy loops are used instead
-- `Thread.threadId()` (Java 19+) is avoided; `Thread.currentThread().id` is used with
-  `@Suppress("DEPRECATION")`
-- `ReentrantLock` (Java 5+) replaces `synchronized` for future-proofing with virtual threads
-- No `java.net.http.HttpClient` (Java 11+); the `HttpClient` interface is transport-agnostic
+- `InputStream.transferTo()` (Java 9+) is avoided; manual copy loops are used instead.
+- `Thread.threadId()` (Java 19+) is avoided.
+- `ReentrantLock` (Java 5+) and atomic field updaters replace `synchronized` for Loom safety.
+- No `java.net.http.HttpClient` (Java 11+) in `sdk-core`.
 
 ### Cross-Compile Toolchain Discipline
 
-Most modules compile against Java 8 bytecode, but two need a newer JDK: `sdk-transport-jdkhttp`
-targets 11 (`java.net.http.HttpClient` was finalised in JEP 321) and `sdk-async-virtualthreads`
-targets 21 (virtual threads). Each of those modules raises its target by overriding **three**
-things in its own build script:
+All modules inherit JDK 8 from the root `build.gradle.kts` except the two modules that target
+JDK 11:
+
+- `sdk-transport-jdkhttp` — requires JDK 11 for `java.net.http.HttpClient` (JEP 321).
+- `sdk-shrink-test` — test-only R8 shrink-survival guard targeting JDK 11.
+
+Both override **all three** settings in their own `build.gradle.kts`:
 
 ```kotlin
 kotlin {
-    jvmToolchain(21)                       // which JDK compiles the module
+    jvmToolchain(11)
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21   // Java-source level
-    targetCompatibility = JavaVersion.VERSION_21   // bytecode version `compileJava` emits
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of(21))
+        languageVersion.set(JavaLanguageVersion.of(11))
     }
 }
 
 tasks.withType<KotlinCompile>().configureEach {
     compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_21)    // bytecode version `compileKotlin` emits
+        jvmTarget.set(JvmTarget.JVM_11)
     }
 }
 ```
 
-(`sdk-transport-jdkhttp` does the same with `11`/`VERSION_11`/`JVM_11`.) **All three** overrides
-are mandatory. The `java {}` block governs `compileJava` and keeps Gradle's JVM-target validation
-between `compileJava` and `compileKotlin` happy; a module that sets only the Kotlin toolchain and
-`jvmTarget` but omits the `java {}` block will trip that validation or compile its Java sources at
-the wrong level.
-
-The root build registers a `plugins.withId("org.jetbrains.kotlin.jvm")` callback that sets
-`jvmTarget` to `JVM_1_8` for every Kotlin module by default. A module that bumps only the
-toolchain — say to JDK 21 — but leaves `jvmTarget` at the inherited `1.8` will compile *against*
-the JDK 21 standard library while *emitting* Java-8-format class files. The result links fine on
-the build machine but references methods that do not exist on a Java 8 runtime, so a downstream
-Java 8 consumer fails at call time with `NoSuchMethodError`. Setting `jvmTarget` to match the
-toolchain makes the Kotlin compiler reject newer-than-target stdlib references at compile time
-instead, turning that runtime failure into a build error.
-
-This per-module override is the current, deliberately safe arrangement. The discipline matters
-under a hypothetical future consolidation onto a single newer toolchain (for build speed, or to
-sidestep the detekt-1.23.x crash on JDK 25+). If every module were compiled by, say, JDK 17 while
-the Java-8-target modules kept `jvmTarget = JVM_1_8`, those modules would again be compiling
-against a newer stdlib than they emit bytecode for. Guarding that arrangement requires a
-`--release 8` / `-Xjdk-release=8` flag on the Java-8-target modules so the compiler bounds the
-*visible* API to Java 8, not just the bytecode version. As long as each module that needs a newer
-runtime carries its own matched `jvmToolchain` + `jvmTarget` pair, no `--release` guard is needed;
-adopt one only if the toolchain is ever unified.
+Omitting `jvmTarget` would compile against JDK 11 stdlib APIs while emitting Java-8 class files
+(`NoSuchMethodError` on JDK 8); omitting the `java {}` block trips Gradle's JVM-target
+validation. Detekt is currently skipped on `sdk-transport-jdkhttp` and `sdk-shrink-test` due to
+detekt 1.23.x failing on non-8 toolchains under JDK 25+ (see those build scripts for details);
+ktlint and explicit-API strict mode remain enabled everywhere.
 
 ### Immutability and Builders
 
-All HTTP model classes follow the same pattern:
+HTTP models and configuration objects follow a uniform immutable pattern with private
+constructors, nested `Builder` classes implementing `org.dexpace.sdk.core.Builder<out T>`, and
+`newBuilder()`:
 
 ```kotlin
 @ConsistentCopyVisibility
-data class Request private constructor(
-    val method: Method,
-    val url: URL,
-    val headers: Headers,
-    val body: RequestBody?
+public data class Request private constructor(
+    public val method: Method,
+    public val url: URL,
+    public val headers: Headers,
+    public val body: RequestBody?,
 ) {
-    fun newBuilder(): RequestBuilder = RequestBuilder(this)
+    public fun newBuilder(): Builder = Builder(this)
 
-    class RequestBuilder : Builder<Request> {
-        fun method(method: Method) = apply { ... }
-        fun url(url: String) = apply { ... }
+    public class Builder : SdkBuilder<Request> {
+        public fun method(method: Method): Builder = apply { ... }
+        public fun url(url: String): Builder = apply { ... }
         override fun build(): Request = ...
     }
 
-    companion object {
-        fun builder(): RequestBuilder = RequestBuilder()
+    public companion object {
+        @JvmStatic
+        public fun builder(): Builder = Builder()
     }
 }
 ```
 
-- **Private constructor**: Forces use of builder
-- **`data class`**: Gives `equals()`, `hashCode()`, `toString()`, `copy()` for free
-- **`newBuilder()`**: Creates a pre-filled builder for modification
-- **`Builder<out T>`**: Generic interface ensuring all builders have `fun build(): T`
+`Request.Builder`, `Response.Builder`, and `Configuration.Builder` are nested inside their owning
+types.
 
 ### Request URL Model
 
-`Request` stores its target as a single resolved `java.net.URL` and layers the `QueryParams`
-multimap (`http.common`) on top for structured query manipulation, rather than modelling a fully
-deconstructed URL value object. This preserves the DNS-free equality contract — `Request` compares
-`url.toExternalForm()`, a pure string comparison, because `java.net.URL.equals` / `hashCode`
-resolve the host via DNS (blocking, and wrong for virtual hosts) — and puts a structured model
-where the manipulation pressure actually is (the query string). A deconstructed `Url` model and/or
-a `java.net.URI` migration remain deferred until richer path handling earns them; minimal
-path-template substitution lives in the `OperationParams` SPI. Full rationale and the alternatives
-weighed: see the "Request URL Model" section in [`http.md`](http.md).
+`Request` stores its target as a `java.net.URL` and layers `QueryParams` (`http.common`) on top
+for structured query manipulation. `Request` equality compares `url.toExternalForm()` — a pure
+string comparison — avoiding `java.net.URL.equals`/`hashCode`, which perform blocking DNS
+resolution. Origin comparison (`Origin`) applies ASCII-only case folding on scheme and host with
+RFC 3986 §3.2 authority validation. See [HTTP Module](http.md) for full rationale.
 
 ### Virtual Thread Safety
 
-The SDK uses `ReentrantLock` over `synchronized` wherever locking is needed:
+The SDK uses `ReentrantLock` and lock-free atomics over `synchronized`:
 
-| Aspect                  | `synchronized`           | `ReentrantLock`             |
-|-------------------------|--------------------------|-----------------------------|
-| Virtual thread behavior | **Pins** carrier thread  | Virtual thread **unmounts** |
-| JDK availability        | 1.0+                     | 5+ (within target)          |
-| Kotlin idiom            | `synchronized(lock) { }` | `lock.withLock { }`         |
-
-This is a forward-compatible choice: the SDK works correctly on Java 8 today and takes
-full advantage of virtual threads on Java 21+ without code changes.
+| Aspect | `synchronized` | `ReentrantLock` |
+|---|---|---|
+| Virtual thread behavior | **Pins** carrier thread | Virtual thread **unmounts** |
+| JDK availability | 1.0+ | 5+ (within target) |
+| Kotlin idiom | `synchronized(lock) { }` | `lock.withLock { }` |
 
 ### Internal Visibility
 
-Kotlin's `internal` modifier scopes visibility to the compilation module. The SDK uses
-this to hide implementation details:
-
-- `sdk-core` / `io` package — `TeeSink` is `internal`; callers interact through `Buffer`,
-  `Source`, `Sink`, `BufferedSource`, `BufferedSink`, `IoProvider`, and `Io` (all public).
-- `sdk-io-okio3` — the concrete adapter classes (`OkioBuffer`, `OkioBufferedSource`,
-  `OkioBufferedSink`) are `internal`; only `OkioIoProvider` is public.
-
-Concrete I/O implementations belong in adapter modules, not in `sdk-core`. This keeps the
-core dependency-free while still letting `internal` hide adapter internals within their
-respective modules.
+Kotlin's `internal` modifier (and `@JvmSynthetic internal` where mangled names would still be
+Java-callable) hides implementation details within each module. Adapter modules expose minimal
+public entry points (e.g., `OkioIoProvider` in `sdk-io-okio3`, `OpenTelemetryTracing` in
+`sdk-instrumentation-otel`). `org.dexpace.sdk.core.internal` and `@InternalDexpaceApi` are
+excluded from binary-compatibility snapshots.
 
 ### Cancellation
 
-Every blocking call in the SDK respects `Thread.interrupt()`. When a thread is interrupted
-while the SDK is blocked on a network read, a `Thread.sleep` inside a retry policy, a
-`ReentrantLock` acquire in a rate limiter, or any other blocking operation, the SDK
-responds in a uniform way:
+The SDK separates **async call cancellation** from **blocking thread interruption**:
 
-1. Catches `InterruptedException` at the blocking site.
-2. Calls `Thread.currentThread().interrupt()` to preserve the interrupt status so any
-   subsequent blocking call also surfaces it.
-3. Throws `InterruptedIOException` (or the operation's natural failure exception with
-   `InterruptedException` added as a suppressed cause).
-4. Classifies the interruption as **non-retryable** — an interrupt-driven failure is not a
-   `Retryable` condition, so the retry step never re-issues it.
+- **Async calls (`sendAsync`)**: Every external completion of the returned
+  `CompletableFuture` — `cancel(false)`, `cancel(true)`, `complete(...)`,
+  `completeExceptionally(...)`, `obtrudeValue(...)`, and `obtrudeException(...)` — aborts the
+  underlying `Call`. Active blocking-region threads are interrupted, structured forks are
+  cancelled, abort hooks run, and any late `Response` is closed automatically.
+  Adapters (`sdk-async-coroutines`, `sdk-async-reactor`, `sdk-async-netty`) propagate cancellation
+  through this returned `CompletableFuture` rather than relying on thread interruption.
+- **Blocking calls (`send` and wait primitives)**: Blocking calls respect `Thread.interrupt()`.
+  They catch `InterruptedException`, restore the interrupt flag (`Thread.currentThread().interrupt()`),
+  and throw `InterruptedIOException` (or attach the interrupt as suppressed). Interrupt-driven
+  failures are classified as non-retryable. Bounded loops check `Thread.currentThread().isInterrupted`
+  at the top of each iteration.
 
-Loops bounded by user input (retry attempts, paged iteration, server-sent-event
-consumption, drain loops in body logging) check `Thread.currentThread().isInterrupted` at
-the top of each iteration to abort early between blocking calls.
-
-What this means for consumers:
-
-- Calling `Thread.interrupt()` on a thread that's executing an SDK call is the supported
-  cancellation mechanism.
-- Threads that catch `InterruptedException` from the SDK should re-throw or re-interrupt
-  themselves — the SDK has already preserved the interrupt status, and swallowing the
-  exception silently breaks downstream cancellation.
-- Coroutine consumers running SDK calls inside `withContext(Dispatchers.IO)` get
-  cancellation propagation for free — `Job` cancellation interrupts the blocked thread,
-  which the SDK handles per the convention above.
-
-The convention covers calls the SDK makes on a caller's thread. The opt-in leak detector's
-reaper is the exception: it is an SDK-owned daemon that is never shut down and runs no
-caller's work, so it deliberately ignores interrupts and keeps draining (see
-[Leak Detection](#leak-detection), spec OBS-43).
+The opt-in leak detector's daemon reaper thread is an explicit exception: it runs no caller work
+and is never shut down, so it ignores interrupts and keeps draining (see
+[Leak Detection](#leak-detection)).
 
 ### Lifecycle
 
-`HttpClient` and `AsyncHttpClient` extend `java.lang.AutoCloseable`. The interfaces ship a
-default no-op `close()` so SAM literals (`HttpClient { req -> ... }`) and lightweight
-wrappers stay valid without modification. Transports that own background threads,
-connection pools, or executors override `close()` to release those resources.
+- **`HttpPipeline`** owns no threads, executors, schedulers, or connections, and has no
+  `close()`. There is **no process-wide retry scheduler**: callers wanting non-blocking async
+  retry waits supply a `ScheduledExecutorService` via `HttpPipeline.Builder.scheduler(...)` and
+  own its lifecycle.
+- **`HttpTransport`** extends `AutoCloseable` with a default no-op `close()`. Transport
+  implementations uphold four rules:
+  1. **Idempotent** (`AtomicBoolean.compareAndSet(false, true)`).
+  2. **Ownership-aware** (`owned: Boolean` is `true` only for SDK-built clients; BYO clients
+     passed to `create(...)` are never closed by the SDK).
+  3. **Interrupt-safe** (blocking close paths must respect `Thread.interrupt()`).
+  4. **Best-effort, non-throwing** (log sub-resource close failures at `WARN` and continue).
+- **Concrete transports**:
+  - `sdk-transport-okhttp` — on an SDK-owned client, calls `dispatcher.executorService.shutdown()`,
+    `connectionPool.evictAll()`, and `cache?.close()`.
+  - `sdk-transport-jdkhttp` — on an SDK-owned client, casts `java.net.http.HttpClient` to
+    `AutoCloseable` (JDK 21+, JEP 461; documented no-op on JDK 11–20).
+- **SDK-owned daemon threads**:
+  - `dexpace-jdkhttp-read-timeout-*` — `JdkHttpTransport`'s body-read idle watchdog
+    (`IdleTimeoutInputStream`), a single-threaded daemon `ScheduledThreadPoolExecutor` configured
+    with `removeOnCancelPolicy = true`, `allowCoreThreadTimeOut(true)`, and a 1-second keep-alive.
+    Its thread exits automatically when idle rather than waiting for `close()`.
+  - `dexpace-leak-detector` — `LeakDetector`'s opt-in daemon reaper (started lazily only when
+    leak detection is enabled; never shut down).
 
-The contract every transport implementation must uphold:
-
-1. **Idempotent.** Repeated `close()` calls must be safe. The canonical pattern uses
-   `private val closed = AtomicBoolean(false)` plus `closed.compareAndSet(false, true)` —
-   lock-free, virtual-thread-friendly, no `synchronized` (which would pin a carrier thread
-   under Loom).
-2. **Ownership-aware.** Distinguish SDK-owned resources from user-supplied dependencies.
-   An `internal val owned: Boolean` field — set to `true` only by the SDK's own builder
-   (`OkHttpTransport.builder().build()`, `JdkHttpTransport.builder().build()`) and `false`
-   by the BYO factory (`OkHttpTransport.create(yourClient)`,
-   `JdkHttpTransport.create(yourClient)`) — gates the close action. Caller-supplied
-   `OkHttpClient`s, `java.net.http.HttpClient`s, and `Executor`s are NEVER touched by the
-   SDK; their lifecycle belongs to the caller.
-3. **Interrupt-safe.** If `close()` waits on `executorService.shutdown()` or similar, it
-   must respect `Thread.interrupt()` per the [Cancellation](#cancellation) convention. The
-   current OkHttp adapter calls `shutdown()` (non-blocking) rather than `shutdownNow()` or
-   `awaitTermination(...)`, so this is enforced trivially — no blocking step exists. Any
-   future blocking close path must catch `InterruptedException`, restore the interrupt
-   status, and surface as `InterruptedIOException`.
-4. **Best-effort, non-throwing.** A failure to shut down one sub-resource must not
-   prevent the rest of the close path from running. Adapters log the failure at
-   `WARN` via the SDK's `ClientLogger` and continue.
-
-Concrete adapter behaviour:
-
-- **`sdk-transport-okhttp`** — `OkHttpTransport.close()` on an SDK-owned client calls
-  `dispatcher.executorService.shutdown()` (graceful drain), `connectionPool.evictAll()`
-  (release idle sockets), and `cache?.close()` (release file descriptors). On a
-  user-supplied client, all three are skipped.
-- **`sdk-transport-jdkhttp`** — `JdkHttpTransport.close()` on an SDK-owned client casts
-  the underlying `java.net.http.HttpClient` to `AutoCloseable`. The interface was added
-  in JDK 21 (JEP 461), so on JDK 11–20 the `instanceof` check returns `false` and the
-  close is a documented no-op; on JDK 21+ the JDK client's selector and internal daemon
-  executor are shut down promptly. The transport additionally shuts down any SDK-owned
-  `ExecutorService` it passed to `HttpClient.Builder.executor(...)`; today the builder
-  does not expose that knob, so the field is wired in advance for a future
-  `Builder.executor(...)` opt-in.
-
-After `close()` returns, the behaviour of subsequent `execute(...)` / `executeAsync(...)`
-calls is undefined — implementations may throw or return an error response, but the SDK
-does not mandate a specific failure mode. Callers should not reuse a closed transport;
-they should construct a fresh one.
+After `close()` returns on a transport, subsequent calls are undefined; callers should construct a
+fresh transport.
 
 ### Leak Detection
 
-Closing a response body is the caller's job (see [Response Lifecycle](#response-lifecycle)).
-An opt-in, log-only detector (spec OBS-41..OBS-43) helps callers find the places where they
-forget. It is internal to `sdk-core` (`instrumentation.LeakDetector`). Its only public surface
-is two well-known configuration keys:
+Closing a response body is the caller's job. An opt-in, log-only detector (`instrumentation.LeakDetector`,
+internal to `sdk-core`) helps locate forgotten closes. Its public surface is two configuration
+keys on `Configuration`:
 
-| Key (env / system property)                                                         | Effect                                                    |
-|-------------------------------------------------------------------------------------|-----------------------------------------------------------|
-| `DEXPACE_LEAK_DETECTION` / `dexpace.leak.detection`                                 | Turns detection on (strict `true`; default off)           |
-| `DEXPACE_LEAK_DETECTION_CAPTURE_STACK` / `dexpace.leak.detection.capture.stack`     | Also records each resource's creation stack               |
+| Key (env / system property) | Effect |
+|---|---|
+| `DEXPACE_LEAK_DETECTION` / `dexpace.leak.detection` | Turns detection on (strict `true`; default off) |
+| `DEXPACE_LEAK_DETECTION_CAPTURE_STACK` / `dexpace.leak.detection.capture.stack` | Also records each resource's creation stack |
 
-- **Resolution.** Both keys are read once through the global `Configuration`, when the
-  detector class initialises on the first response body or SSE stream. Any failure there leaves
-  detection off: a `SecurityException`, a `LinkageError` because `slf4j-api` is absent at runtime,
-  and even a `VirtualMachineError`. Containing fatal errors breaks the SDK's usual rule on purpose:
-  a throw from a class initialiser leaves the class unusable for the life of the process, so one
-  transient `StackOverflowError` or `OutOfMemoryError` during the first body creation would make
-  every later `ResponseBody.create` fail with `NoClassDefFoundError`, even with detection off.
-  After that one-time resolution, while detection is off, `track()` is a single static read that
-  returns `null`: no allocation, no lock, and no SLF4J logger is touched.
-- **Wiring.** `ResponseBody.create` (the factory both transports use) and `SseStream` register
-  themselves at construction. They deregister inside their existing `closed.compareAndSet`
-  close paths, including `SseStream`'s end-of-stream and mid-stream-failure releases, before
-  they release the underlying handle, so a closed resource is never reported even when that
-  release throws. `LoggableResponseBody` releases its delegate through the delegate's own
-  `close()` (BODY-23), including on the drain's full-capture and read-failure paths, so a
-  logged body is deregistered too. When a transport fails to build the SDK response after
-  creating the body, it closes that body rather than only the native handle.
-- **Mechanism.** Each tracked resource gets a `PhantomReference` on one process-wide
-  `ReferenceQueue`, so it works on JDK 8 with no `Cleaner`. The live set is a
-  `ConcurrentHashMap.newKeySet()`. Each tracker is removed from it at most once, by whichever of
-  `close()` and the reaper gets there first, which guarantees at most one report. A single daemon thread,
-  `dexpace-leak-detector`, drains the queue. It starts lazily under a `ReentrantLock`, at most
-  once per loaded copy of `sdk-core` (in practice once per process; an application that loads
-  `sdk-core` through several class loaders gets one per loader, as with the process-wide retry
-  scheduler), and is never shut down, the same pattern as that scheduler. Like
-  `java.lang.ref.Cleaner`'s thread, it swallows interrupts, logger failures and any other error,
-  so nothing short of the VM's death stops it; after an unexpected failure it pauses for 10 ms,
-  so a failure that keeps recurring cannot spin a core. It resets its context class loader to
-  `sdk-core`'s own and clears any MDC it inherited, so it neither pins the first registering
-  caller's context class loader nor reports with that caller's MDC. Other state a thread copies
-  from its creator stays: that caller's thread group (or the one a security manager picks), its
-  priority, its inheritable thread-locals and, on runtimes that still record one, its
-  access-control context. If the thread cannot be started (for example
-  `OutOfMemoryError: unable to create native thread`), resource creation still succeeds: the
-  resource is simply not tracked, detection stays off for the rest of the process (later
-  creations take the same single static read as a never-enabled detector), and one
-  `WARN` with event `resource.leak.reaper_failed` says so, logged on the registering caller's
-  thread. Only another `VirtualMachineError` from the start propagates to that caller; it marks
-  nothing failed, so the next registration retries.
-- **Log-only.** A leak is a single `WARN` with event `resource.leak` and a `resource` field,
-  emitted on the reaper thread through the SLF4J logger
-  `org.dexpace.sdk.core.instrumentation.LeakDetector`. That name is a literal, so it survives
-  R8/ProGuard renaming. When stack capture is on, the creation site is attached as the cause.
-  The detector never closes, releases, or reads the leaked resource, so program behaviour is
-  the same with it on or off, apart from the report and the rare fatal `VirtualMachineError`
-  from starting the reaper (above), which only an enabled detector can hit.
-- **Caveats.** Reports depend on the GC: late, or never on a quiet heap. `ContextStore` holds a
-  registered context's request and response strongly (CTX-19), so a body whose call context
-  was never closed is reported only after that context is evicted past the store's cap. Bodies
-  built outside `ResponseBody.create`, such as custom subclasses, are not tracked. An
-  `SseStream` is tracked on its own, so a stream dropped without its own `close()` is reported
-  even when the response it wraps was closed directly; close the stream, which closes the
-  response, rather than the response alone. Because the reaper is never stopped, it keeps its
-  own copy of `sdk-core` loaded, as the retry scheduler does once started. In a container that hot-redeploys
-  an application bundling `sdk-core`, each redeploy with detection on leaves one reaper thread
-  and that copy's class loader behind; enable detection in development or staging, or load
-  `sdk-core` from a shared library.
+- **Resolution**: There is no global mutable configuration slot. Both keys are read once from the
+  environment and system properties (a default `Configuration` with no overrides) when
+  `LeakDetector` initializes on the first response body or SSE stream. Any initialization failure
+  (including `SecurityException`, `LinkageError`, or `VirtualMachineError`) leaves detection off
+  so class initialization cannot poison subsequent calls. While off, `track()` is a single static
+  read returning `null` with zero allocation.
+- **Wiring**: `ResponseBody.create` and `SseStream` register on construction and deregister
+  inside their idempotent close paths before releasing the underlying handle.
+  `ObservedResponseBody` (`BODY-38`) guarantees its delegate is closed at most once across
+  explicit close, source close, EOF auto-release, and read-error auto-release, deregistering
+  tracked bodies on every terminal path.
+- **Mechanism**: Each tracked resource gets a `PhantomReference` on a shared `ReferenceQueue`
+  (JDK 8 compatible, no `Cleaner`). The live set is a `ConcurrentHashMap.newKeySet()`, so each
+  tracker is removed at most once by whichever of `close()` and the reaper wins. One daemon
+  thread (`dexpace-leak-detector`) starts lazily under a `ReentrantLock` (at most once per class
+  loader), clears inherited MDC, resets its context class loader to `sdk-core`'s own, swallows
+  interrupts/errors (backing off 10 ms on unexpected failures), and logs one `WARN`
+  (`event = "resource.leak"`) via SLF4J logger literal
+  `org.dexpace.sdk.core.instrumentation.LeakDetector`.
+- **Caveats**: Reports depend on GC timing. Custom `ResponseBody` subclasses built outside
+  `ResponseBody.create` are not tracked. `SseStream` is tracked independently of the wrapped
+  response — close the stream rather than only the response. Because the reaper is never shut
+  down, containers that hot-redeploy `sdk-core` with detection enabled retain one daemon thread
+  and class loader per deploy; enable detection in development/staging or load `sdk-core` from a
+  shared library.
 
 ---
 
 ## File Inventory
 
-### Kotlin Sources
+### `sdk-core` (`org.dexpace.sdk.core.*`)
 
-| Package              | Key Types                                                                                       |
-|----------------------|-------------------------------------------------------------------------------------------------|
-| `io`                 | Source, Sink, BufferedSource, BufferedSink, Buffer, IoProvider, Io, TeeSink (internal)          |
-| `http.request`       | Request, RequestBody, FileRequestBody, LoggableRequestBody, Method                              |
-| `http.response`      | Response, ResponseBody, LoggableResponseBody, Status                                            |
-| `http.response.exception` | HttpException, HttpExceptionFactory, Retryable, RequestTimeoutException (and siblings), NetworkException |
-| `http.common`        | Headers, MediaType, CommonMediaTypes, Protocol, ETag, HttpRange, RequestConditions             |
-| `http.context`       | CallContext, DispatchContext, RequestContext, ExchangeContext, ContextStore                     |
-| `http.pipeline`      | HttpPipeline, HttpPipelineBuilder, HttpStep, Stage, AsyncHttpPipeline (+ `.steps`)              |
-| `http.sse`           | ServerSentEvent, ServerSentEventReader, ServerSentEventListener                                 |
-| `auth`               | Credential, KeyCredential, BearerToken, ChallengeHandler, Basic/Digest/CompositeChallengeHandler, AuthChallengeParser |
-| `pipeline`           | RequestRecoveryChain, ResponseRecoveryChain, RecoveryChain, ResponseOutcome                           |
-| `pipeline.step`      | PipelineStep, RequestPipelineStep, ResponsePipelineStep, ResponseRecoveryStep, ClientIdentityStep, IdempotencyKeyStep |
-| `pipeline.step.retry`| RetryRecovery, RetrySettings, BackoffCalculator, RetryAfterParser                                   |
-| `pagination`         | Page (Closeable; raw per-page Response), PageInfo, CloseablePages, Paginator, AsyncPaginator, PaginationStrategy, Cursor/PageNumber/LinkHeader strategies, PagedIterable, PageWalker (internal) |
-| `client`             | HttpClient, AsyncHttpClient                                                                      |
-| `serde`              | Serde, Serializer, Deserializer, Tristate, OpenEnum, JsonField, RawJson                          |
-| `instrumentation`    | InstrumentationContext, Span, NoopSpan, NoopInstrumentationContext, Tracer, TracingScope, TraceIdType, ClientLogger, LeakDetector (internal) |
-| `instrumentation.metrics` | Meter, LongCounter, DoubleHistogram, NoopMeter                                              |
-| `config`             | Configuration, ConfigurationBuilder                                                              |
-| `generics`           | Builder                                                                                          |
-| `util`               | Clock, Futures, ProxyOptions, RetryUtils, SdkInfo, Uuids, DateTimeRfc1123                        |
+| Package | Key Types |
+|---|---|
+| `(root)` | `Builder`, `InternalDexpaceApi` |
+| `auth` | `Authenticator`, `ApiKeyAuthenticator`, `HttpBasicAuthenticator`, `HttpBearerAuthenticator`, `TokenCredential`, `TokenRequest`, `BearerToken`, `BearerTokenCache`, `SecurityRequirement`, `ChallengeHandler`, `AuthorizationHeader`, `BasicChallengeHandler`, `DigestChallengeHandler`, `CompositeChallengeHandler`, `DigestAlgorithm`, `AuthChallengeParser`, `AuthenticateChallenge` |
+| `client` | `Call`, `HttpTransport`, `Sender`, `ProxyOptions`, `SdkTask`, `TimedWait`, `TransportFailures`, `BlockingRegions` (internal), `CallForks` (internal) |
+| `config` | `Configuration`, `Clock` |
+| `http.common` | `Headers`, `HttpHeaderName`, `HeaderValidation`, `MediaType`, `CommonMediaTypes`, `Protocol`, `ETag`, `HttpRange`, `PercentEncoding`, `QueryParams`, `RequestConditions`, `UrlAuthority` |
+| `http.pipeline` | `HttpPipeline`, `HttpPlugin`, `Position`, `Order`, `RequestHook`, `ResponseHook`, `FailureHook`, `Interceptor`, `Chain`, `OrderResolver`, `PipelineCompiler`, `CallPlan`, `Engine`, `SyncDriver`, `AsyncDriver`, `Suspensions`, `Origin`, `SecretCheck`, `SidePipeline`, `SlotStage`, `EventLoopCheck`, `CallEventLifecycle`, `FetchBoundSender`, `SemVer` |
+| `http.pipeline.events` | `CoreEvents`, `CoreEventPayloads`, `EventDefinition`, `EventSink`, `EventRedactor` |
+| `http.pipeline.plugins` | `Redirect`, `Retry`, `ServerOverrideRetryPredicate`, `Auth`, `Logging`, `HttpLogLevel`, `Monitor`, `EventHandler`, `Subscription`, `ThrowOnHttpError`, `Idempotency`, `IdempotencyKeyGenerator`, `UserAgent`, `SetDate`, `ObservedResponseBody` (internal), `RequestBodyPreview` (internal), `BodyPreviewFormat` (internal), `RetryAfter` (internal), `RetryBackoff` (internal) |
+| `http.request` | `Request`, `RequestOptions`, `AttributeKey`, `RequestBody`, `FileRequestBody`, `MultipartBody`, `LoggableRequestBody`, `Method` |
+| `http.response` | `Response`, `ResponseBody`, `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `Status`, `ResponseExtensions` |
+| `http.response.exception` | `HttpException`, `HttpExceptionFactory`, `HttpExceptions`, `DeadlineExceededException`, `NetworkException`, `Retryable` |
+| `http.sse` | `ServerSentEvent`, `ServerSentEventParser`, `ServerSentEventReader`, `ServerSentEventListener`, `SseEventMapper`, `SseStream`, `TypedSseStream`, `ServerSentEventExtensions` |
+| `instrumentation` | `Tracer`, `NoopTracer`, `Span`, `NoopSpan`, `TracingScope`, `ContextPropagator`, `Restorer`, `ContextScope`, `CapturedContext`, `MdcPropagator` (internal), `ClientLogger`, `LoggingEvent`, `LogLevel`, `UrlRedactor`, `HeaderValueRedactor`, `DroppedHeaderLogging`, `MdcSnapshot`, `SpanLoggingExtensions`, `LeakDetector` (internal) |
+| `internal` | `BuilderChecks`, `Closeables`, `DateTimeRfc1123`, `Futures`, `OutboundHeaderPolicy`, `ResponseAssembly`, `RetryUtils`, `SdkInfo`, `UrlParts`, `UrlResolver`, `Uuids`, `ValueEquality` |
+| `io` | `Source`, `Sink`, `BufferedSource`, `BufferedSink`, `Buffer`, `IoProvider`, `Io`, `Sources`, `TeeSink` (internal) |
+| `operation` | `OperationParams`, `OperationRequestAssembler` |
+| `pagination` | `Page`, `PageInfo`, `CloseablePages`, `Paginator`, `AsyncPaginator`, `PaginationStrategy`, `CursorPaginationStrategy`, `CursorResult`, `PageNumberPaginationStrategy`, `LinkHeaderPaginationStrategy`, `ItemsExtractor`, `PagingOptions`, `RequestRebuilder`, `PagedIterable`, `PageWalker` (internal), `PaginationInternal` (internal) |
+| `serde` | `Serde`, `Serializer`, `Deserializer`, `SerdeException`, `TypeRef`, `Tristate`, `OpenEnum`, `JsonField`, `RawJson` |
 
-### Okio adapter (`sdk-io-okio3`)
+### Adapter and Supporting Modules
 
-| Type             | Visibility | Role                                                          |
-|------------------|------------|---------------------------------------------------------------|
-| `OkioIoProvider` | public     | Singleton `IoProvider` — `Io.installProvider(OkioIoProvider)` |
-| `OkioBuffer`     | internal   | `Buffer` wrapping `okio.Buffer`                               |
-| `OkioBufferedSource` | internal | `BufferedSource` wrapping `okio.BufferedSource`             |
-| `OkioBufferedSink`   | internal | `BufferedSink` wrapping `okio.BufferedSink`                 |
+| Module | Key Types |
+|---|---|
+| `sdk-io-okio3` | `OkioIoProvider` (public), `OkioIoProviderLoader` (`ServiceLoader`), internal `OkioBuffer`, `OkioBufferedSource`, `OkioBufferedSink`, `SlicedOkioBufferedSource`, `ForeignSourceAdapter`, `ForeignSinkAdapter`, `OkioBufferWrapperCache`, `WriteAllInto` |
+| `sdk-async-coroutines` | `Sender.sendAwait`, `Sender.serverSentEvents` (`Coroutines.kt`) |
+| `sdk-async-reactor` | `Sender.sendMono`, `Sender.serverSentEvents`, `ServerSentEventReader.toFlux` (`Reactor.kt`) |
+| `sdk-async-netty` | `Sender.sendNetty` (`Netty.kt`) |
+| `sdk-transport-okhttp` | `OkHttpTransport` (public), internal `RequestAdapter`, `ResponseAdapter`, `FileRequestBodyAdapter`, `SdkRequestBodyAdapter`, `TunnelGatedProxyAuthenticator` |
+| `sdk-transport-jdkhttp` | `JdkHttpTransport` (public), internal `AsyncResponseBridge`, `BodyPublishers`, `IdleTimeoutInputStream`, `RequestAdapter`, `ResponseAdapter` |
+| `sdk-serde-jackson` | `JacksonSerde`, `JacksonObjectMappers`, `TristateModule`, `OpenEnumModule`, `JsonFieldModule`, `JsonResponseHandler`, `Extensions` |
+| `sdk-instrumentation-otel` | `OpenTelemetryTracing` (public), internal `OpenTelemetryTracer`, `OpenTelemetrySpan` |
+| `sdk-plugin-testing` | `HttpTransportContract`, `PluginHarness`, `HttpPluginContract`, `HttpPluginContractSupport`, `PinnedThreadListener`, `Route` |
+| `sdk-shrink-test` | `ShrinkSurvivalApp` (R8 shrink-survival verification) |
+| `sdk-example` | `ExampleApp`, `SimpleGetApp` |
+| `sdk-benchmarks` | JMH benchmark scenarios and allocation gate baseline |

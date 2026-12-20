@@ -1,31 +1,26 @@
 # Pipeline Mechanism
 
-This document covers the design, architecture, and usage of the SDK's pipeline system for
-composable request/response processing.
-
-> **Orientation — two layers, two names.** This document describes the recovery-aware `pipeline`
-> package: `RecoveryChain` orchestrating `RequestRecoveryChain` / `ResponseRecoveryChain` over a
-> sealed `ResponseOutcome` — the resilience/recovery layer. The user-facing **dispatch** pipeline
-> is the separate stage-based `http.pipeline` package (`HttpPipeline` / `HttpStep` / `Stage`); see
-> [Async Dispatch](#async-dispatch) and `docs/architecture.md`.
+This document covers the design, architecture, and usage of the SDK's unified plugin pipeline
+(`org.dexpace.sdk.core.http.pipeline`) and single execution engine (verified at `f383b9f`).
 
 ## Table of Contents
 
 - [Overview](#overview)
-- [Architecture](#architecture)
-    - [Pipeline Types](#pipeline-types)
-    - [Step System](#step-system)
-    - [Context Flow](#context-flow)
-- [RequestRecoveryChain](#requestrecoverychain)
-- [ResponseRecoveryChain](#responserecoverychain)
-- [RecoveryChain](#recoverychain)
-- [Retry](#retry)
-- [Async Dispatch](#async-dispatch)
+- [Execution Shape](#execution-shape)
+- [Pipeline Builder and Sender](#pipeline-builder-and-sender)
+- [Call State and Side Work](#call-state-and-side-work)
+- [Plugins, Positions, and Ordering](#plugins-positions-and-ordering)
+- [Hooks, Interceptors, and Chain](#hooks-interceptors-and-chain)
+- [Runtime-Owned Slots](#runtime-owned-slots)
+- [Built-in Plugins](#built-in-plugins)
+- [Retry Eligibility and Defaults](#retry-eligibility-and-defaults)
+- [Trusted Origins and Secret Hygiene](#trusted-origins-and-secret-hygiene)
+- [Observability and CoreEvents](#observability-and-coreevents)
+- [Async Dispatch and Cancellation](#async-dispatch-and-cancellation)
+- [Fast Paths](#fast-paths)
 - [Design Decisions](#design-decisions)
-    - [Functional Interfaces](#functional-interfaces)
-    - [Immutable Pipeline State](#immutable-pipeline-state)
-    - [Step Ordering and Dependencies](#step-ordering-and-dependencies)
-    - [Why ordered stages, not nested decorators](#why-ordered-stages-not-nested-decorators)
+  - [Why plugins and nested interceptors, not flat ordered stages](#why-plugins-and-nested-interceptors-not-flat-ordered-stages)
+  - [Why one engine serves both sync and async](#why-one-engine-serves-both-sync-and-async)
 - [Usage Examples](#usage-examples)
 - [File Index](#file-index)
 
@@ -33,630 +28,593 @@ composable request/response processing.
 
 ## Overview
 
-The SDK uses a **pipeline-based approach** for processing HTTP requests and responses. Instead
-of a monolithic HTTP client with hardcoded behavior, functionality is composed from discrete,
-reusable steps that execute in sequence within a shared context.
+The SDK executes HTTP calls through a single immutable `HttpPipeline` that implements `Sender`
+and wraps one `HttpTransport`. Cross-cutting behaviour is packaged as composable `HttpPlugin`
+instances (or inline hooks and interceptors) that register handlers at well-defined positions or
+configure one of the runtime-owned slots.
 
-This enables:
-
-- **Modularity**: Each concern (logging, authentication, retry, header injection) is a
-  separate step that can be added, removed, or reordered independently.
-- **Extensibility**: Consuming libraries add custom steps without modifying the core.
-- **Testability**: Individual steps can be unit-tested in isolation with mock contexts.
-- **Composability**: Steps are combined into pipelines; pipelines are combined into
-  execution flows.
-
-> Pipeline steps inherit the SDK-wide cancellation convention — see `docs/architecture.md`
-> under Cancellation.
-
-### Key source files
-
-| File                       | Package               | Purpose                                                          |
-|----------------------------|-----------------------|------------------------------------------------------------------|
-| `RequestRecoveryChain.kt`       | `pipeline`            | Sequential request transformation                                |
-| `ResponseRecoveryChain.kt`      | `pipeline`            | Recovery-aware response fold (response + recovery steps)         |
-| `RecoveryChain.kt`     | `pipeline`            | Top-level request → transport → recovery → response orchestrator |
-| `ResponseOutcome.kt`       | `pipeline`            | Sealed `Success(Response)` / `Failure(Throwable)` sum type       |
-| `PipelineStep.kt`          | `pipeline.step`       | Generic `PipelineStep<T, V>` functional interface                |
-| `RequestPipelineStep.kt`   | `pipeline.step`       | `Request → Request` specialization                               |
-| `ResponsePipelineStep.kt`  | `pipeline.step`       | `Response → Response` success-path specialization                |
-| `ResponseRecoveryStep.kt`  | `pipeline.step`       | `ResponseOutcome → ResponseOutcome` recovery hook                |
-| `IdempotencyKeyStep.kt`    | `pipeline.step`       | `RequestPipelineStep` that injects an idempotency key            |
-| `ClientIdentityStep.kt`    | `pipeline.step`       | `RequestPipelineStep` that injects client identity headers       |
-| `RetryRecovery.kt`             | `pipeline.step.retry` | `ResponseRecoveryStep`: backoff retry on retryable failures      |
-| `RetrySettings.kt`         | `pipeline.step.retry` | Immutable retry configuration for `RetryRecovery`                    |
+- **Single engine**: Both blocking `send(...)` and non-blocking `sendAsync(...)` run the same
+  compiled `CallPlan` through one engine (`SyncDriver` / `AsyncDriver`), so redirect, retry,
+  auth, secret-hygiene, and logging behaviour cannot drift between sync and async callers.
+- **No owned resources**: `HttpPipeline` owns no threads, executors, schedulers, or connections,
+  and has no `close()`. The transport and any caller-supplied executor or scheduler remain owned
+  by the caller.
+- **Immutable after build**: `HttpPipeline.Builder.build()` validates plugins, resolves handler
+  order, compiles an immutable `CallPlan`, and returns a thread-safe `HttpPipeline`. Use
+  `newBuilder()` to derive a modified copy without mutating the original pipeline.
+- **Inspectable**: `pipeline.describe()` returns a deterministic multi-line summary of the
+  transport, executors, installed plugins, resolved handler order, interceptors, runtime slots,
+  unmatched constraints, trusted origins, registered secret names, and configuration warnings.
 
 ---
 
-## Architecture
+## Execution Shape
 
-### Pipeline Types
+Every call through a non-fast-path `HttpPipeline` executes the following fixed sequence from
+outermost to innermost:
 
-The SDK defines three pipeline types, each handling a different phase of the HTTP lifecycle:
-
-```
-                      RequestRecoveryChain
-                    (transform request — BeforeRequest)
-                            │
-                            ▼
-                       HttpClient.execute
-                    (transport — produces ResponseOutcome)
-                            │
-                            ▼
-                     ResponseRecoveryChain
-                    (response steps + recovery chain
-                     — AfterSuccess + AfterError)
-
-                  Orchestrated by RecoveryChain
-                  (catches all exceptions, threads through recovery)
+```text
+CALL position (interceptors wrapping onRequest / onResponse / onFailure hooks)
+  → REDIRECT slot (Redirect)
+    → RETRY slot (Retry)
+      → ATTEMPT position (interceptors wrapping onRequest / onResponse / onFailure hooks)
+        → AUTH slot (Auth)
+          → SecretCheckStage (always present)
+            → LOGGING slot (Logging)
+              → TransportStage (HttpTransport)
 ```
 
-| Pipeline            | Input             | Output            | Phase                                                  |
-|---------------------|-------------------|-------------------|--------------------------------------------------------|
-| `RequestRecoveryChain`   | `Request`         | `Request`         | Pre-execution: transform the request                   |
-| `RecoveryChain` | `Request`         | `Response`        | Top-level orchestrator: request + transport + recovery |
-| `ResponseRecoveryChain`  | `ResponseOutcome` | `ResponseOutcome` | Post-execution: response transforms + recovery chain   |
+- `Position.CALL` runs once per call, outside Redirect and Retry loops. Plugins like
+  `Idempotency`, `UserAgent`, and `ThrowOnHttpError` attach here so an idempotency key is
+  stamped once across retries and HTTP error mapping inspects only the final response.
+- The `REDIRECT` slot follows `3xx` responses across hops.
+- The `RETRY` slot retries eligible failed attempts within the active redirect hop.
+- `Position.ATTEMPT` runs once per transport attempt, inside Redirect and Retry and outside Auth
+  and Logging. `SetDate` attaches here so every attempt gets a fresh RFC 1123 `Date` header.
+- The `AUTH` slot attaches credentials, handles `401`/`407` challenges, and replays the attempt
+  when a challenge handler produces credentials.
+- `SecretCheckStage` runs inline on every attempt (including auth challenge replays) after Auth
+  and before Logging and the transport.
+- The `LOGGING` slot emits structured `http.request` / `http.response` log events, wraps
+  observed response bodies when body logging is enabled, and manages call/attempt tracing spans
+  when a `Tracer` is configured on `Logging.Builder`.
+- `TransportStage` invokes `HttpTransport.executeAsync(request, call)` (when non-blocking) or
+  `HttpTransport.execute(request, call)` for a single wire exchange.
 
-### Step System
+---
 
-Two distinct step shapes are wired into the pipeline. The first is the generic transformer
-used by `RequestRecoveryChain` and `ResponseRecoveryChain`:
+## Pipeline Builder and Sender
+
+### `Sender`
+
+`org.dexpace.sdk.core.client.Sender` is the caller-facing `fun interface` implemented by
+`HttpPipeline`, paginators, adapters, and caller decorators:
+
+- `send(request, options): Response` (the single abstract method)
+- `send(request): Response` (uses `RequestOptions.EMPTY`)
+- `sendAsync(request, options, executor): CompletableFuture<Response>`
+- `sendAsync(request, options): CompletableFuture<Response>` (uses `executor()`)
+- `sendAsync(request): CompletableFuture<Response>` (uses `executor()` and `RequestOptions.EMPTY`)
+- `sendAsync(request, handler, options, executor): CompletableFuture<T>` (applies `ResponseHandler<T>` and closes the `Response` on every exit)
+- `sendAsync(request, handler, options): CompletableFuture<T>`
+- `sendAsync(request, handler): CompletableFuture<T>`
+- `executor(): Executor?` (default `null`)
+
+The `sendAsync` overloads that omit an `Executor` fail fast synchronously with
+`IllegalStateException` if `executor()` returns `null`.
+
+For an empty pipeline with **no** plugins installed (not even `Redirect` or `Retry`), use
+`Sender.of(transport)`.
+
+> **Forwarding contract**: Any decorator or custom `Sender` that forwards calls MUST pass
+> `RequestOptions` through unchanged (or derive via `RequestOptions.newBuilder()`) so internal
+> trust-anchor metadata — such as a paginator's seed origin — is preserved.
+
+### `HttpPipeline`
+
+`HttpPipeline.builder(transport)` starts a builder with **`Redirect` and `Retry` installed by
+default**. Remove either with `remove(Redirect.ID)` / `remove(Retry.ID)`.
+
+Application-level methods on `HttpPipeline.Builder`:
+
+| Method | Purpose |
+|---|---|
+| `install(plugin)` | Installs an `HttpPlugin`; replacing an existing plugin with the same `id` in place. |
+| `remove(pluginId)` | Removes the plugin with `pluginId` (no-op if absent). |
+| `onRequest(position, order, hook)` | Registers an inline `RequestHook` at `Position.CALL` or `Position.ATTEMPT`. |
+| `onResponse(position, order, hook)` | Registers an inline `ResponseHook`. |
+| `onFailure(position, order, hook)` | Registers an inline `FailureHook`. |
+| `intercept(position, order, interceptor)` | Registers an around-style `Interceptor`. |
+| `defaults(options)` | Merges default `RequestOptions` per field onto existing defaults. |
+| `executor(executor)` | Sets the default `Executor` used by `sendAsync` overloads that omit one. |
+| `scheduler(scheduler)` | Sets an optional `ScheduledExecutorService` for non-blocking async retries and deadline timers. |
+| `clock(clock)` | Sets the `Clock` used for deadlines, sleeps, and timestamps (default `Clock.SYSTEM`). |
+| `trustOrigin(origin)` | Adds a normalized `(scheme, host, effectivePort)` origin to the trusted set (application-only). |
+| `secretHeader(name)` | Registers a header name to strip on untrusted origins and redact in logs/events. |
+| `secretQueryParameter(name)` | Registers a query parameter name to strip on untrusted origins and redact in logs/events. |
+| `propagate(propagator)` | Registers a `ContextPropagator` captured once on `sendAsync` and restored around engine segments. |
+| `eventSink(sink)` | Registers an `EventSink` receiving observed pipeline events in registration order. |
+| `build()` | Validates plugins, runs `install()` in topological order, resolves handler order, compiles `CallPlan`. |
+
+Methods on a built `HttpPipeline`:
+
+- `send(...)` / `sendAsync(...)` / `executor()` (from `Sender`)
+- `newBuilder(): HttpPipeline.Builder` — returns a builder seeded with this pipeline's entries,
+  defaults, and settings; calling `build()` re-runs every plugin's `install()` with a fresh
+  install scope and shares transport and plugin instances.
+- `asTransport(): HttpTransport` — exposes the pipeline as an `HttpTransport` for nesting inside
+  another pipeline. Nested calls inherit the outer `Call`'s deadlines, cancellation, and trusted
+  origins, and register an abort hook on the outer attempt so aborting the outer call also aborts
+  the nested exchange.
+- `describe(): String` — deterministic inspection report of the compiled pipeline, including
+  unmatched `Order` constraints and any mismatch between `Idempotency`'s header and `Retry`'s
+  `idempotencyHeader`.
+
+---
+
+## Call State and Side Work
+
+`org.dexpace.sdk.core.client.Call` carries all per-call state across hops, retries, and threads
+without any thread-local or global call registry:
+
+| Member | Purpose |
+|---|---|
+| `id: Long` | Process-unique positive identifier (`0` for `Call.NONE`). |
+| `options: RequestOptions` | Immutable merged options for the call (`timeout`, `attemptTimeout`, `maxRetries`, `security`, `operationName`, typed `AttributeKey` entries). |
+| `hop: Int` / `attempt: Int` | Current redirect hop (0-based) and attempt within that hop (1-based). |
+| `isCancelled: Boolean` | `true` once the call is cancelled (never `true` for a call-deadline abort). |
+| `context: CapturedContext` | Thread-bound context captured at `sendAsync` (plus any active call span), restorable via `CapturedContext.restore()`. |
+| `remaining(): Duration?` | Time remaining until the earliest active call/attempt deadline (including parent deadlines when bound), `Duration.ZERO` if passed, or `null` if unbounded. |
+| `sleep(duration)` | Interruptible sleep bounded by active deadlines. |
+| `await(future)` | Interruptible wait on a foreign `Future<T>` bounded by active deadlines (never cancels the foreign future on timeout). |
+| `awaitUntil(wait)` | Loops a `TimedWait` with remaining time until `tryWait` returns `true`, a deadline passes, or the call is cancelled. |
+| `fork(task)` | Structured concurrent subtask carrying this call's context, deadlines, and cancellation; awaited directly via `get`/`join`/`await` it claims unstarted tasks inline to prevent executor deadlock. |
+| `send(request)` | Bound side request through the lazily built side pipeline (no `Auth`, no handlers), inheriting trusted origins, deadlines, and cancellation; throws `IllegalStateException` before sending if hop 0 carries a registered secret to an untrusted origin. |
+| `sideSender: Sender` | Unbound `Sender` through the same side pipeline with independent per-call options and this call's trusted origins (for work such as token refreshes that may outlive the call). |
+| `onAbort(hook)` | Registers a non-blocking `Runnable` fired at most once when the attempt or call aborts. |
+| `isObserved(event)` / `emit(event, payload)` | Zero-allocation guard and synchronous delivery to registered `EventSink`s. |
+
+`Call.NONE` is passed when calling `HttpTransport.execute(request)` directly outside a pipeline.
+
+**No re-entrant sends**: A handler (`RequestHook`, `ResponseHook`, `FailureHook`, or
+`Interceptor`) MUST NOT call its own pipeline's `send` or `sendAsync` — doing so re-runs every
+plugin (including `Auth`, which may be awaiting the handler). Use `call.send(...)`,
+`call.sideSender`, or `call.fork(...)` for side work instead.
+
+---
+
+## Plugins, Positions, and Ordering
+
+### `HttpPlugin`
 
 ```kotlin
-public fun interface PipelineStep<in T, out V> {
-    public fun execute(input: T, context: DispatchContext): V
+public interface HttpPlugin {
+    public val id: String
+    public val version: String? get() = null
+    public val requires: Set<String> get() = emptySet()
+    public val requiresSdk: String? get() = null
+    public fun install(builder: HttpPipeline.Builder)
 }
 ```
 
-Specialized `fun interface`s narrow the generics for common use cases:
+- **Identity and replacement**: Use a stable reverse-DNS `id` (e.g. `"com.acme.trace"`). Installing
+  a plugin whose `id` is already present replaces it in place while preserving entry order. The
+  `"dexpace."` prefix is reserved for the SDK's built-in plugin classes and enforced by exact
+  class identity during `build()`.
+- **Dependencies and SDK version checks**: `requires` lists plugin IDs that must already be
+  installed (never auto-installed). `requiresSdk` specifies a minimum SDK version compared by
+  Semantic Versioning 2.0 precedence.
+- **Isolated install scope**: During `build()`, each plugin's `install(builder)` receives a
+  dedicated per-install scope `HttpPipeline.Builder` guarded by a `ReentrantLock`. Plugins may
+  register hooks, interceptors, context propagators, event sinks, secret headers/query params, or
+  (for built-in plugins) configure their internal slot. Application-only methods (`install`,
+  `remove`, `defaults`, `executor`, `scheduler`, `clock`, `trustOrigin`, `build`) throw
+  `IllegalStateException` on a plugin install scope. After `install()` returns, the scope is
+  closed and every method on it throws `IllegalStateException`.
 
-```kotlin
-public fun interface RequestPipelineStep : PipelineStep<Request, Request>
-public fun interface ResponsePipelineStep : PipelineStep<Response, Response>
-```
+### `Position`
 
-The second shape is the recovery hook used by `ResponseRecoveryChain`'s recovery chain — it takes
-the full outcome rather than a bare value so steps can inspect failures:
+`org.dexpace.sdk.core.http.pipeline.Position` has two values:
 
-```kotlin
-public fun interface ResponseRecoveryStep {
-    public fun invoke(outcome: ResponseOutcome): ResponseOutcome
-}
-```
+- `Position.CALL` — runs once per call, outside Redirect and Retry.
+- `Position.ATTEMPT` — runs once per transport attempt, inside Redirect and Retry and outside
+  Auth and Logging.
 
-Retry is implemented as a `ResponseRecoveryStep` (`RetryRecovery`) rather than a property of any
-single step, so it composes uniformly with the rest of the recovery chain. See
-[Retry](#retry).
+### `Order` and Kahn Topological Sorting
 
-### Context Flow
+Ordering is resolved **once at `build()` time** by `OrderResolver` using **Kahn's algorithm**
+with a smallest-`(entryIndex, regSeq)` tie-breaker (`PriorityQueue`):
 
-Every step receives a `DispatchContext` that carries the `InstrumentationContext`
-for tracing. As the request progresses through its lifecycle, the context is promoted:
-
-```
-DispatchContext                          Created at dispatch time
-    │
-    ├─► toRequestContext(request)
-    ▼
-RequestContext                           When the Request is available
-    │
-    ├─► toExchangeContext(response)
-    ▼
-ExchangeContext                          When the Response arrives
-```
-
-Each context level provides access to more information while maintaining the tracing
-chain through `InstrumentationContext`. Pipeline steps themselves receive the `DispatchContext`;
-the promoted `RequestContext`/`ExchangeContext` carry the request and response once those are
-known.
-
----
-
-## RequestRecoveryChain
-
-The `RequestRecoveryChain` processes a `Request` through an ordered list of
-`RequestPipelineStep`s. Each step receives the current request and the dispatch context,
-and returns a (potentially modified) request.
-
-```kotlin
-public class RequestRecoveryChain(
-    public val steps: List<RequestPipelineStep> = emptyList(),
-) {
-    public fun recover(request: Request, context: DispatchContext): Request
-}
-```
-
-Steps execute **sequentially** — the output of step N becomes the input of step N+1.
-Empty pipelines return the input request unchanged. Individual steps are typically lambdas
-courtesy of `fun interface RequestPipelineStep`:
-
-```kotlin
-val pipeline = RequestRecoveryChain(
-    steps = listOf(
-        RequestPipelineStep { request, context ->
-            request.newBuilder()
-                .header("X-Request-Id", context.instrumentationContext.traceId.value)
-                .build()
-        },
-    ),
-)
-```
-
-If a step throws, `RequestRecoveryChain.recover` propagates the throwable unchanged. The
-surrounding `RecoveryChain` is responsible for translating that throwable into a
-`ResponseOutcome.Failure` so it can be observed by recovery steps (see below).
-
-### Common request steps
-
-| Step                 | Purpose                                                  |
-|----------------------|----------------------------------------------------------|
-| `ClientIdentityStep` | Inject client identity headers (`User-Agent` and friends)|
-| `IdempotencyKeyStep` | Inject an idempotency key so retries are safely deduped  |
-| Header injection     | Add `Authorization`, `Content-Type`                      |
-| URL rewriting        | Base URL resolution, query parameter injection           |
-| Request validation   | Ensure required fields are present before dispatch       |
-| Logging              | Log request method, URL, headers, body preview           |
+1. **Plugin install order**: Plugins are sorted so every plugin listed in `requires` installs
+   before the plugin that requires it; ties break by entry position. Missing `requires` targets
+   and `requires` cycles are collected and reported together in a single `IllegalStateException`.
+2. **Handler execution order**: Within each `(Position, event)` group (`onRequest`,
+   `onResponse`, `onFailure`, `intercept`), handlers declare optional relative constraints using
+   `Order.before(...)`, `Order.after(...)`, `.andBefore(...)`, and `.andAfter(...)` (or
+   `Order.NONE`). Ties break by `(entryIndex, regSeq)`.
+   - Constraints targeting a plugin ID absent from that `(Position, event)` group are satisfied
+     vacuously and reported as unmatched by `pipeline.describe()`.
+   - Dependency cycles among handlers fail `build()` with an `IllegalStateException` naming the
+     cycle members.
+   - All configuration, version, dependency, reserved-ID, and ordering errors are collected,
+     sorted, and thrown in one `IllegalStateException`.
 
 ---
 
-## ResponseRecoveryChain
+## Hooks, Interceptors, and Chain
 
-The `ResponseRecoveryChain` is the recovery-aware post-execution counterpart to `RequestRecoveryChain`.
-It folds a `ResponseOutcome` (a sealed sum of `Success(Response)` and `Failure(Throwable)`)
-through two ordered step lists:
+Four functional interfaces live in `org.dexpace.sdk.core.http.pipeline`:
 
-```kotlin
-public class ResponseRecoveryChain(
-    responseSteps: List<ResponsePipelineStep> = emptyList(),
-    recoverySteps: List<ResponseRecoveryStep> = emptyList(),
-)
-```
+- **`RequestHook`**: `onRequest(request: Request, call: Call): Request` — runs inline before
+  downstream stages at its `Position`. MUST NOT block.
+- **`ResponseHook`**: `onResponse(response: Response, call: Call): Response` — runs inline after
+  downstream stages return at its `Position`. MUST NOT block.
+- **`FailureHook`**: `onFailure(error: IOException, call: Call): IOException` — runs when an
+  `IOException` is raised by its position's `RequestHook`s, anything downstream, or its
+  position's `ResponseHook`s. Multiple `FailureHook`s fold in resolved order; throwing an
+  `IOException` replaces the error (attaching the previous error as suppressed) and continues the
+  fold. Unchecked exceptions bypass `onFailure` and propagate immediately.
+- **`Interceptor`**: `intercept(request: Request, chain: Chain): Response` — wraps a position's
+  hooks and all downstream stages. Unlike hooks, an interceptor may block, short-circuit by
+  returning a `Response` without calling `chain.proceed`, or call `chain.proceed` **multiple
+  times**.
 
-1. **`responseSteps`** are the success-path transformers — Airbyte's `AfterSuccess` equivalent.
-   Each receives the current `Response` and returns the next. They run **only** when the
-   outcome is currently `Success`; if a response step throws, the throwable is converted into
-   a `ResponseOutcome.Failure` and threaded through the subsequent recovery chain.
-2. **`recoverySteps`** are the recovery hooks — Airbyte's `AfterError` equivalent, generalized
-   so they observe every outcome (success or failure). Each `ResponseRecoveryStep` receives
-   the current outcome and returns the next:
-   - **Rescue.** Receive `Failure`, return `Success` (cached fallback, stale-while-revalidate).
-   - **Replace.** Receive `Failure(t1)`, return `Failure(t2)` (typed-exception mapping).
-   - **Pass-through.** Return the input unchanged.
-   - **Retry (delegated).** Re-invoke the underlying transport and return the new outcome.
+### `Chain`
 
-Order: response steps run first on the success path, then **all** recovery steps run
-sequentially regardless of how many response steps ran. This guarantees recovery always sees
-the terminal outcome, including failures produced by response steps:
-
-```
-Outcome ──► [respStep1 ─► respStep2 ─► ...] ──► [recoveryStep1 ─► recoveryStep2 ─► ...]
-            (skipped when outcome is Failure)
-```
-
-If a recovery step itself throws, its throwable is wrapped in a `ResponseOutcome.Failure` and
-fed to the next recovery step — recovery exceptions never bypass downstream recovery. The
-pipeline's `apply` method never throws; callers inspect the returned outcome to decide whether
-to surface a `Response` or rethrow.
-
-#### Close ownership: discarding a `Success` response
-
-When a step is handed a `ResponseOutcome.Success`, the wrapped `Response` holds an open
-transport connection / body stream that must be closed exactly once. The `ResponseRecoveryChain`
-takes that responsibility on **only one path: when a step throws while holding the response.**
-Both the success-path (`applyResponseSteps`) and the recovery chain (`invokeRecovery`)
-close-before-propagate — they close the in-hand response and attach any close error to the
-step's throwable as suppressed, so a throwing step never strands the connection.
-
-The pipeline does **not** close the response on the path where a step is handed a `Success` and
-*deliberately returns a different outcome*:
-
-- **Success → Failure transform** — e.g. a status-to-typed-exception recovery step that turns a
-  `Success(response)` into a `Failure(HttpException)`. The original successful `response` is
-  discarded.
-- **Success → substitute Success** — replacing the response with a different one.
-
-On both of these the pipeline never observes the dropped response, so **the step that performs
-the transform owns closing the response it discards**. Such a step must call
-`outcome.response.close()` on the response it is dropping before returning the replacement
-outcome, or the connection leaks. (The recovery "Replace" path — `Failure(t1)` → `Failure(t2)`
-— operates on a `Failure`, which carries no response, so there is nothing to close there.)
-
-### ResponseOutcome
-
-```kotlin
-public sealed class ResponseOutcome {
-    public data class Success(val response: Response) : ResponseOutcome()
-    public data class Failure(val error: Throwable) : ResponseOutcome()
-
-    public fun isSuccess(): Boolean
-    public fun isFailure(): Boolean
-    public fun getOrNull(): Response?
-    public fun errorOrNull(): Throwable?
-    public inline fun <R> fold(onSuccess: (Response) -> R, onFailure: (Throwable) -> R): R
-}
-```
-
-The `fold` helper mirrors `kotlin.Result.fold` for ergonomic collapsing of an outcome into a
-single value.
-
-### Common response steps
-
-| Step              | Purpose                                             |
-|-------------------|-----------------------------------------------------|
-| Body logging      | Wrap body in `LoggableResponseBody` for diagnostics |
-| Header extraction | Pull rate limit headers, pagination tokens          |
-| Deserialization   | Convert body to domain objects                      |
-| Metric recording  | Record latency, status codes, body sizes            |
-
-### Common recovery steps
-
-| Step                | Purpose                                                                |
-|---------------------|------------------------------------------------------------------------|
-| `RetryRecovery`         | Re-invoke transport on retryable failures with exponential backoff     |
-| Status-to-exception | Map 4xx/5xx responses (or transport `IOException`) to typed exceptions |
-| Auth-401 eviction   | Evict cached OAuth token on `UnauthorizedException` and retry once     |
-| Circuit breaker     | Open the breaker on consecutive failures; fast-fail for the open phase |
+- **`chain.proceed(request)` is re-callable.** Calling `proceed` again within the same
+  interceptor invocation automatically closes the previous `Response` quietly before dispatching
+  the new request, and re-runs the position's hooks and downstream stages. There is no cursor or
+  copy method to forget.
+- **`chain.with(key, value)` / `chain.attribute(key)`** attach and read scoped `AttributeKey<T>`
+  values on a persistent singly-linked chain visible only downstream (never upstream).
+- **Lifetime and thread guards**: Using a `Chain` after its interceptor invocation or call ends,
+  calling `proceed` from another thread, or calling `proceed` from inside `Call.fork()` (even
+  when claimed inline) throws `IllegalStateException`.
 
 ---
 
-## RecoveryChain
+## Runtime-Owned Slots
 
-The `RecoveryChain` is the top-level entry point that ties `RequestRecoveryChain`, the
-`HttpClient` transport, and the recovery-aware `ResponseRecoveryChain` together. SDK consumers
-call `recoveryChain.recover(request, context)` and receive a `Response` (or rethrow the
-terminal failure).
+Four internal slots occupy fixed positions in the compiled `CallPlan`:
 
-```kotlin
-public class RecoveryChain(
-    public val httpClient: HttpClient,
-    public val requestChain: RequestRecoveryChain = RequestRecoveryChain(),
-    public val responseChain: ResponseRecoveryChain = ResponseRecoveryChain(),
-)
-```
+1. `REDIRECT` — configured by `Redirect`
+2. `RETRY` — configured by `Retry`
+3. `AUTH` — configured by `Auth`
+4. `LOGGING` — configured by `Logging`
 
-### Execution flow
-
-```
-                  ┌─────────────────────────────────────────┐
-                  │              RecoveryChain           │
-                  └─────────────────────────────────────────┘
-                                       │
-                                       ▼
-                              ┌────────────────┐
-                              │ RequestRecoveryChain│  (BeforeRequest)
-                              └────────┬───────┘
-                                       │     throw
-                                       │     ──────────────┐
-                                       ▼                   │
-                              ┌────────────────┐           │
-                              │ HttpClient     │           │
-                              │ .execute()     │           │
-                              └────────┬───────┘           │
-                                       │     throw         │
-                                       │     ────────────┐ │
-                                       ▼                 ▼ ▼
-                            ResponseOutcome.Success  ResponseOutcome.Failure
-                                       │                 │
-                                       └────────┬────────┘
-                                                ▼
-                              ┌────────────────────────────┐
-                              │      ResponseRecoveryChain       │
-                              │                             │
-                              │  [responseSteps (Success)]  │  (AfterSuccess)
-                              │             │               │
-                              │             ▼               │
-                              │  [recoverySteps (any)]      │  (AfterError, generalized)
-                              └────────────────────────────┘
-                                                │
-                                                ▼
-                                       ┌──────────────────┐
-                                       │ Unwrap outcome:   │
-                                       │  Success → return │
-                                       │  Failure → throw  │
-                                       └──────────────────┘
-```
-
-**Key correctness invariant.** **Every** exception raised inside a request step, the
-transport, or a response step is caught and converted into a `ResponseOutcome.Failure` before
-the recovery chain runs. Recovery steps observe the failure regardless of where in the
-pipeline it originated — this fixes Airbyte's design defect where a `BeforeRequest` exception
-bypassed `AfterError` entirely (`utils/Hook.java`).
-
-`recover` rethrows the terminal `Failure.error` unchanged when no recovery step rescued it.
-Wrapping into typed SDK exceptions is the recovery chain's job — the typed `HttpException`
-hierarchy and the auth steps map raw failures into domain exceptions there.
+Because `HttpPipeline.Builder.install(plugin)` replaces an existing plugin with the same `id`,
+and slot configuration methods are `@JvmSynthetic internal` to `sdk-core`, each slot holds at most
+one occupant per pipeline. `Monitor` is **not** a slot: it is a built-in plugin that registers an
+`EventSink` on the builder so applications can subscribe to pipeline events dynamically.
 
 ---
 
-## Retry
+## Built-in Plugins
 
-Retry is a `ResponseRecoveryStep` — `RetryRecovery` — wired into a `ResponseRecoveryChain`'s
-`recoverySteps`. It re-executes a failed request with exponential backoff, server-driven
-pacing (`Retry-After` / `X-RateLimit-Reset`), and a total-timeout budget that shrinks the
-per-attempt deadline as attempts accrue.
+All built-in plugins live in `org.dexpace.sdk.core.http.pipeline.plugins`:
 
-A `RetryRecovery` is constructed against a captured transport and a single request template:
-
-```kotlin
-public class RetryRecovery(
-    public val httpClient: HttpClient,
-    public val settings: RetrySettings,
-    public val request: Request,
-)
-```
-
-It retries only when the outcome is a `Failure` whose throwable is classified retryable. The
-classifier keys off the `Retryable` interface, not concrete exception types:
-
-- An `HttpException` (which is `Retryable`) with `isRetryable == true` whose status code is in
-  `RetrySettings.retryableStatuses`.
-- A `NetworkException` (also `Retryable`, always `true` — a transport failure with no response
-  on the wire).
-
-Idempotency is enforced independently of classification, keyed off whether the request carries
-a body. A request **with a body** is eligible only when its body is replayable (a non-replayable
-body cannot be re-sent — the second `writeTo` would trip its consume-once guard). A request
-**with no body** is eligible only when its method is in `RetrySettings.retryableMethods`.
-Body-less retry safety keys off method idempotency, not off the absence of a body: a body-less
-non-idempotent request — a bare `POST`/`PATCH` to a trigger / activate-style endpoint — is
-therefore never re-sent, even though there is no payload to replay, because the server may
-already have applied the side effect.
-
-Waits between attempts use a `ScheduledExecutorService` plus `CompletableFuture.get`, never
-`Thread.sleep`, so virtual-thread carriers can unmount during the delay. An interrupt restores
-the interrupt flag, cancels the pending scheduled future, and surfaces an
-`InterruptedIOException` through the recovery outcome.
-
-### RetrySettings
-
-`RetrySettings` is immutable, built via `RetrySettings.builder()` (or `RetrySettings.defaults()`),
-and carries:
-
-| Property            | Default                   | Purpose                                                       |
-|---------------------|---------------------------|---------------------------------------------------------------|
-| `totalTimeout`      | `30s`                     | Hard budget across all attempts; `Duration.ZERO` disables it  |
-| `initialDelay`      | `200ms`                   | Delay before the first retry, before jitter/scaling           |
-| `delayMultiplier`   | `2.0`                     | Per-attempt backoff multiplier (must be ≥ 1.0)                |
-| `maxDelay`          | `8s`                      | Cap on the scaled delay                                       |
-| `maxAttempts`       | `3`                       | Total attempts including the first send; `1` disables retries |
-| `jitter`            | `0.2`                     | Symmetric jitter fraction in `[0.0, 1.0]`                     |
-| `retryableStatuses` | `{408, 429, 500, 502, 503, 504}` | Status codes that trigger a retry on an `HttpException` |
-| `retryableMethods`  | `{GET, HEAD, OPTIONS, PUT, DELETE}` | Methods retryable by RFC 9110; others need a replayable body |
-| `scheduler`         | `null`                    | Optional caller scheduler; `null` uses a daemon scheduler     |
-
-These are the SDK's canonical retry defaults: the stage-based `DefaultRetryStep` (and its
-`HttpRetryOptions`) share the same base delay (`200ms`), max delay (`8s`), multiplier (`2.0`),
-jitter (`0.2`), retryable-status policy, and total send budget (3 attempts). Both stacks compute
-their exponential schedule through the one `BackoffCalculator`, so the two cannot drift apart;
-the only intentional difference is that the stage-based step has no `totalTimeout` deadline.
-`HttpRetryOptions` counts *retries* (`maxRetries`, default `2`) while `RetrySettings` counts
-*total attempts* (`maxAttempts`, default `3`) — both default to the same 3 sends.
-
-`408` (Request Timeout) **is** retryable by default, matching
-`RetryUtils.isRetryable`/`HttpException.retryable` and the stage-based step. Callers wanting a
-stricter posture can pass a tighter `retryableStatuses` set to the builder.
+| Plugin | `ID` | Default in `HttpPipeline.builder`? | Placement / Role |
+|---|---|---|---|
+| `Redirect` | `"dexpace.redirect"` | **Yes** | `REDIRECT` slot. Follows `3xx` responses (`maxHops = 3`, `allowedMethods = {GET, HEAD}`, `follow303 = false`, `allowSchemeDowngrade = false`, optional `RedirectPredicate`). |
+| `Retry` | `"dexpace.retry"` | **Yes** | `RETRY` slot. Iterative retry loop with backoff, server pacing headers, idempotency check, and optional attempt header. |
+| `Auth` | `"dexpace.auth"` | No | `AUTH` slot. Applies configured `Authenticator`s according to `SecurityRequirement` and answers `401`/`407` challenges. |
+| `Logging` | `"dexpace.logging"` | No | `LOGGING` slot. Emits structured `http.request`/`http.response` logs with redaction, observes response bodies via `ObservedResponseBody`, and starts call/attempt spans when `tracer(...)` is set on `Logging.Builder`. |
+| `Monitor` | `"dexpace.monitor"` | No | Registers an `EventSink`; `subscribe(definition, handler)` returns a `Closeable` `Subscription` for runtime event observation (synchronous delivery on the raising thread, with a sync re-entrancy guard). |
+| `ThrowOnHttpError` | `"dexpace.throw-on-http-error"` | No | `Position.CALL` `onResponse`. Calls `response.throwOnError()` on final `4xx`/`5xx` responses (buffers up to 1 MiB, closes original body, throws typed `HttpException`). |
+| `Idempotency` | `"dexpace.idempotency"` | No | `Position.CALL` `onRequest`. Stamps `Idempotency-Key` (default UUID) once per call on `POST`, `PUT`, `PATCH` (respecting existing headers by default). |
+| `UserAgent` | `"dexpace.user-agent"` | No | `Position.CALL` `onRequest`. Appends (or replaces) `User-Agent` tokens (default `dexpace-sdk/<sdkver> jvm/<javaver>`). |
+| `SetDate` | `"dexpace.set-date"` | No | `Position.ATTEMPT` `onRequest`. Stamps RFC 1123 `Date` from `call.clock.now()` on every attempt so retries stay fresh for signed requests. |
 
 ---
 
-## Async Dispatch
+## Retry Eligibility and Defaults
 
-The `pipeline` package described above is synchronous. The parallel `http.pipeline` package
-provides the stage-based dispatch runtime, including an async mirror (`AsyncHttpPipeline`,
-`AsyncHttpStep`) and a sync→async bridge. See `docs/architecture.md` for that layer; the one
-detail worth pinning here is how cancellation behaves when you adapt a synchronous pipeline.
+`Retry` (`Retry.builder()`) is configured with retry counts (not total attempts):
 
-`HttpPipeline.toAsync(executor)` wraps a synchronous `HttpPipeline` as an `AsyncHttpPipeline` by
-submitting each `send(request)` to the supplied `executor`. Cancellation of the returned future
-matches the native transports' `executeAsync` semantics:
+| Option | Default | Notes |
+|---|---|---|
+| `maxRetries` | `2` | 3 total sends (initial + 2 retries); `0` disables retries. |
+| `baseDelay` | `200 ms` | Exponential backoff base delay (multiplier `2.0`, symmetric jitter `0.2` in `RetryBackoff`). |
+| `maxDelay` | `8 s` | Upper cap on computed exponential backoff delays. |
+| `maxWait` | `60 s` | Longest single wait including server pacing hints; longer waits give up. |
+| `fixedDelay` | `null` | Optional flat delay replacing exponential backoff when no override or pacing hint applies. |
+| `retryAfterHeaders` | `[Retry-After, Retry-After-Ms, x-ms-retry-after-ms]` | Consulted in order for server pacing hints. |
+| `retryIf` | `Retry.defaultRetryIf()` | False if cancelled/deadline-exceeded/interrupted; responses `408`, `429`, `500..599` except `501` and `505`; errors checking first `Retryable`, else `IOException`/`TimeoutException` in cause chain. |
+| `delay` | `null` | Optional `RetryDelay` override consulted before pacing headers and backoff. |
+| `idempotencyHeader` | `Idempotency-Key` | Presence makes a body-less non-idempotent request eligible for retry. |
+| `attemptHeader` | `null` | Optional header stamped with the 1-based attempt number (`1`, `2`, ...). |
 
-- `cancel(true)` interrupts the worker thread running the in-flight `send(...)`. The interrupt
-  lands only while the send is actually executing — a task still queued on the executor is
-  abandoned, and an already-completed send is unaffected. For the interrupt to abort I/O the
-  wrapped transport must honour `Thread.interrupt()` (the shipped transports do; see the
-  cancellation contract in `docs/architecture.md`).
-- `cancel(false)` completes the future as cancelled without interrupting the worker, so a
-  blocking `send` that ignores interrupts runs to completion in the background.
+`ServerOverrideRetryPredicate` is also provided for APIs that honour an explicit response header
+(`X-Should-Retry` by default).
 
-The wrapped pipeline's individual steps stay synchronous and run on the dispatch thread; for
-true per-step concurrency, implement `AsyncHttpStep` directly via `AsyncHttpPipelineBuilder`
-rather than bridging.
+### Eligibility rules (including idempotency header)
+
+In `RetryStage.isRetrySafe(request)`:
+
+1. If the request carries a body, it must be resendable (`TransportFailures.isBodyResendable(request)` — i.e., replayable). Non-replayable bodies are never re-sent.
+2. If the request has **no body**, it is eligible when either:
+   - its method is in `IDEMPOTENT_METHODS`, **or**
+   - it carries the configured `idempotencyHeader` (default `Idempotency-Key`).
+
+So a **body-less `POST` IS re-sent when it carries the configured idempotency header** (e.g.
+stamped by `Idempotency` or supplied by the caller). A body-less non-idempotent request without
+that header is never re-sent.
+
+`pipeline.describe()` emits a warning when `Idempotency` is installed with a different header
+name than `Retry.idempotencyHeader`.
+
+### Waiting between attempts
+
+There is **no process-wide daemon retry scheduler**. On blocking `send(...)`, waits use
+`call.sleep(...)` bounded by active deadlines. On `sendAsync(...)`, when `scheduler(...)` is
+configured on `HttpPipeline.Builder`, waits schedule non-blockingly on that
+`ScheduledExecutorService` (set `removeOnCancelPolicy = true` on `ScheduledThreadPoolExecutor`);
+without a scheduler, waits fall back to `call.sleep(...)` on the executor thread.
+
+---
+
+## Trusted Origins and Secret Hygiene
+
+`Origin` normalizes `http`/`https` URLs to `(scheme, host, effectivePort)` using ASCII-only case
+folding and default ports (`80` for `http`, `443` for `https`):
+
+- The call's **trust root** is the parent call's trust root (for nested/bound calls), else
+  `RequestOptions.trustAnchor` (set internally by paginators), else the initial request URL.
+- Applications may widen the trusted set using `HttpPipeline.Builder.trustOrigin(origin)`.
+  Plugins **cannot** call `trustOrigin`. Only the normalized origin is kept; userinfo, path,
+  query, and fragment are discarded, and wildcards or non-`http(s)` schemes are rejected.
+- Built-in secret headers are always registered: `Authorization`, `Proxy-Authorization`, and
+  `Cookie`. Applications and authenticators add more via `secretHeader(...)` and
+  `secretQueryParameter(...)` (matched after UTF-8 percent-decoding and lower-casing).
+- On every attempt (including auth challenge replays), `SecretCheckStage` checks whether the
+  target origin is trusted:
+  - **Trusted origin**: returns the request untouched with zero allocation.
+  - **Untrusted origin (main pipeline)**: strips every registered secret header, every registered
+    secret query parameter (keeping remaining query parameters byte-exact), and any URL userinfo,
+    regardless of which caller or plugin added them. Emits `CoreEvents.SECRET_STRIPPED` when
+    observed.
+  - **Untrusted origin (side call, hop 0)**: throws `IllegalStateException` before sending,
+    naming the secret(s) and redacted origin (never values).
+- **Scope**: Secret checking covers headers, query parameters, and URL userinfo. Secrets written
+  into a request body are outside its scope.
+
+---
+
+## Observability and `CoreEvents`
+
+`org.dexpace.sdk.core.http.pipeline.events.CoreEvents` defines the 11 well-known
+`EventDefinition<T>` constants emitted by the runtime and built-in plugins:
+
+| Event constant | Wire name | Payload | Raised by |
+|---|---|---|---|
+| `CALL_STARTED` | `dexpace.call.started` | `CallStarted` | Runtime, before `CALL` handlers |
+| `CALL_FINISHED` | `dexpace.call.finished` | `CallFinished` | Runtime, when terminal outcome is known |
+| `ATTEMPT_STARTED` | `dexpace.attempt.started` | `AttemptStarted` | Runtime, immediately before each transport attempt |
+| `ATTEMPT_FINISHED` | `dexpace.attempt.finished` | `AttemptFinished` | Runtime, after each attempt gets headers or fails |
+| `RETRY_SCHEDULED` | `dexpace.retry.scheduled` | `RetryScheduled` | `Retry`, before waiting for next attempt |
+| `REDIRECT_FOLLOWED` | `dexpace.redirect.followed` | `RedirectFollowed` | `Redirect`, when following a redirect hop |
+| `AUTH_CHALLENGED` | `dexpace.auth.challenged` | `AuthChallenged` | `Auth`, on handling an auth challenge |
+| `CREDENTIAL_REFRESHED` | `dexpace.credential.refreshed` | `CredentialRefreshed` | Bearer authenticator on token refresh |
+| `SECRET_STRIPPED` | `dexpace.secret.stripped` | `SecretStripped` | `SecretCheckStage`, on stripping secrets |
+| `DEADLINE_EXCEEDED` | `dexpace.deadline.exceeded` | `DeadlineExceeded` | Runtime, unwinding after call deadline expiry |
+| `CALL_CANCELLED` | `dexpace.call.cancelled` | `CallCancelled` | Runtime, unwinding after cancellation |
+
+- Guard custom emissions with `call.isObserved(event)` so unobserved events allocate no payload.
+- Register static sinks via `HttpPipeline.Builder.eventSink(sink)`, or install `Monitor.create()`
+  for runtime `subscribe(...)` / `Subscription.close()`.
+- When `Monitor` has no subscribers, `observes` is a single volatile read with zero per-call
+  allocation.
+- Metrics are built outside `sdk-core` as a `Monitor` subscriber (there is no core metrics SPI).
+- Tracing attaches via `Logging.builder().tracer(tracer)`. The `sdk-instrumentation-otel` module
+  bridges OpenTelemetry via `OpenTelemetryTracing.tracer(otelTracer)`.
+
+---
+
+## Async Dispatch and Cancellation
+
+`HttpPipeline.sendAsync(request, options, executor)` captures thread-bound context once on the
+calling thread (built-in `MdcPropagator` when SLF4J is present, plus any registered
+`ContextPropagator`s), creates a `Call`, and drives the compiled `CallPlan` through
+`AsyncDriver`.
+
+- **Every external completion of the returned future aborts the call**: `cancel(false)`,
+  `cancel(true)`, `complete(...)`, `completeExceptionally(...)`, `obtrudeValue(...)`, and
+  `obtrudeException(...)` all cancel the underlying `Call` — there is no distinction where
+  `cancel(false)` leaves background work running. Active blocking-region threads are
+  interrupted, forks are cancelled, abort hooks fire, and any `Response` produced after
+  completion is closed automatically.
+- **Event-loop safety (`EventLoopCheck`)**: Executors implementing Netty's `EventExecutorGroup`
+  are rejected synchronously with `IllegalStateException`; Reactor `NonBlocking` threads fail the
+  returned future when the first task executes.
+- **Context restoration**: Around each engine resumption, the engine restores the captured
+  `ContextPropagator` scopes and makes the call span current (if configured).
+- **Direct executor**: Passing `Runnable::run` executes resumptions on the completing thread
+  while still routing through `Executor.execute`.
+
+Adapter modules (`sdk-async-coroutines`, `sdk-async-reactor`, `sdk-async-netty`) layer directly
+on top of `Sender.sendAsync`, bridging coroutine cancellation, Reactor `Mono` cancellation, and
+Netty `Future` cancellation directly to the returned `CompletableFuture`.
+
+---
+
+## Fast Paths
+
+When a compiled pipeline has **no** handlers, **no** runtime slots (`Redirect`, `Retry`, `Auth`,
+`Logging`), **no** call span lifecycle, a **blocking** transport, and **no** trusted origins, and
+the call has no parent and no explicit `trustAnchor` with a valid origin URL:
+
+- **Fast path 1**: If there are also no `EventSink`s, no `timeout`, and no `attemptTimeout`,
+  `send(...)` invokes `transport.execute(request, Call.NONE)` directly.
+- **Fast path 2**: Otherwise (events or deadlines present), a lightweight fast path runs without
+  the full stage machinery.
+
+This keeps `Sender.of(transport)` essentially zero-overhead for direct calls while keeping the
+full plugin pipeline available when needed.
 
 ---
 
 ## Design Decisions
 
-### Functional Interfaces
+### Why plugins and nested interceptors, not flat ordered stages
 
-`PipelineStep`, `RequestPipelineStep`, `ResponsePipelineStep`, and `ResponseRecoveryStep` are
-all `fun interface`s, enabling lambda-based implementations for simple steps:
+Earlier designs used a flat list of stage-ordered steps with a cursor object that had to be
+copied before re-driving downstream. That design had a silent failure mode (forgetting to copy
+skipped downstream steps without throwing) and coupled ordering to a fixed stage enum.
 
-```kotlin
-// As a class
-class AuthStep : RequestPipelineStep {
-    override fun execute(input: Request, context: DispatchContext): Request {
-        return input.newBuilder().header("Authorization", "Bearer ...").build()
-    }
-}
+The plugin pipeline replaces it with three cleaner mechanisms:
 
-// As a lambda
-val authStep = RequestPipelineStep { request, context ->
-    request.newBuilder().header("Authorization", "Bearer ...").build()
-}
-```
+1. **Nested interceptors with re-callable `Chain.proceed`**: Interceptors naturally nest around
+   downstream work, and calling `proceed(...)` more than once cleanly closes the previous
+   response and re-runs the position's hooks and downstream stages. There is no cursor to copy.
+2. **Runtime-owned slots for "exactly one" invariants**: The guarantee that there is at most one
+   redirect handler, retry loop, auth handler, and logging handler survives as the four internal
+   runtime-owned slots (`REDIRECT`, `RETRY`, `AUTH`, `LOGGING`), enforced by plugin ID
+   replacement and internal slot setters rather than a public stage enum.
+3. **Inspection via `describe()`**: Post-build inspectability moves from reading a raw step list
+   to `pipeline.describe()`, which prints the compiled stages, resolved handler order with
+   reasons, interceptors, slots, unmatched constraints, trusted origins, secret names, and
+   warnings.
 
-This keeps simple steps concise while allowing complex steps to use full class definitions
-with state, dependencies, and configuration.
+### Why one engine serves both sync and async
 
-### Immutable Pipeline State
-
-Steps operate on immutable `Request` and `Response` objects — each transforming step produces
-a new instance via `newBuilder().build()` rather than mutating in place. The pipelines
-themselves are immutable after construction: `RequestRecoveryChain` wraps its step list in an
-unmodifiable view, `ResponseRecoveryChain` does the same for both step lists, and `RecoveryChain`
-holds final references to its components. Instances are therefore safe to share across threads
-provided the steps they hold are themselves thread-safe.
-
-This is what makes retry tractable. Because a step never destroys its input, `RetryRecovery` can
-re-send the original `Request` template verbatim — the only safety question is idempotency
-(method + body replayability), not state corruption from a partially-applied step. Recovery is
-modelled as a fold over `ResponseOutcome` rather than rollback over mutated state: a failure
-flows through the recovery chain as data, and any step may rescue, replace, or pass it through.
-
-### Step Ordering and Dependencies
-
-Steps currently execute in list order — the order they appear in the `steps` list is the
-order they execute. There is no automatic dependency resolution or topological sorting.
-
-Consuming libraries are responsible for ensuring correct ordering. Common patterns:
-
-```
-RequestRecoveryChain.steps (BeforeRequest):
-  1. Validation steps     (fail fast on bad input)
-  2. Header injection     (User-Agent, Accept, Content-Type)
-  3. Authentication       (Authorization header)
-  4. Logging              (log the final request)
-```
-
-Retry is **not** a request step — it lives in `ResponseRecoveryChain.recoverySteps` so it can observe
-the transport outcome and re-issue the request. Order recovery steps so retry runs before any
-status-to-exception mapping you do not want a transient failure to surface prematurely.
-
-### Why ordered stages, not nested decorators
-
-> This decision concerns the stage-based `http.pipeline` layer (`HttpPipeline`, `HttpStep`,
-> `Stage`) introduced under [Async Dispatch](#async-dispatch) and detailed in
-> `docs/architecture.md`, not the recovery-aware `pipeline` primitives above.
-
-A common alternative to a step list is to nest cross-cutting concerns as `HttpClient`
-decorators — `RedirectClient(RetryClient(AuthClient(LoggingClient(transport))))` — where each
-wrapper calls `inner.execute(request)`. The `http.pipeline` layer deliberately uses an ordered
-list of `HttpStep`s keyed by a `Stage` enum instead, with five cross-cutting **pillar** stages
-(`REDIRECT` → `RETRY` → `AUTH` → `LOGGING` → `SERDE`, the last currently reserved/unused) that
-admit exactly one step each, plus the terminal `SEND` slot — also a singleton, but the transport
-hop itself rather than a configurable pillar. The reasons:
-
-- **Deterministic, inspectable ordering.** `Stage.order` is the single source of truth for run
-  order: lower-ordered stages run first (closer to the caller), higher ones run last (closer to
-  the wire). `HttpPipelineBuilder.build()` flattens the stages in that fixed order, and the
-  resulting `HttpPipeline.steps` is an unmodifiable, ordered list you can read back to see
-  exactly what runs and in what sequence. A decorator tower encodes the same order implicitly in
-  constructor nesting, which is harder to assemble correctly and impossible to enumerate after
-  the fact.
-- **One place to reason about precedence.** Because the order lives in the `Stage` enum rather
-  than scattered across nesting sites, "does auth run before or after the retry loop?" is
-  answered by reading one enum, not by tracing who-wrapped-whom across call sites. Sparse `order`
-  values (100s apart) and interleaved non-pillar stages (`PRE_AUTH`, `POST_LOGGING`, …) leave
-  room to slot user steps at a precise point without renumbering or rebuilding the tower. The
-  surgical `insertAfter` / `insertBefore` / `replace` edits operate against this declared order.
-- **Pillar-uniqueness invariants.** Redirect, retry, auth, logging, and serde are concerns you
-  want *exactly one* of — two retry layers or two auth layers is almost always a bug. A pillar
-  stage enforces that: installing a *distinct* second step in a pillar fails fast with an
-  `IllegalStateException` rather than silently overwriting the first — re-installing the *same*
-  instance is idempotent, and to swap the existing step you call `replace<T>()`
-  (`HttpPipelineBuilder` / `StagedSteps`). The shipped pillar steps go
-  further and lock their slot at the type level — `RedirectStep`, `RetryStep`, `AuthStep`, and
-  `InstrumentationStep` each declare `final override val stage`, so a subclass cannot relocate
-  itself out of its pillar. Nested decorators cannot express "there is exactly one auth layer";
-  nothing stops a caller wrapping `AuthClient` twice.
-- **Sync/async mirroring.** The async layer (`AsyncHttpStep`, `AsyncHttpPipeline`,
-  `AsyncHttpPipelineBuilder`) reuses the identical `Stage` semantics and shares the staging
-  policy via the internal `StagedSteps<S>` helper, so a step occupies the same ordered slot in
-  both the blocking and the `CompletableFuture`-returning pipeline. Keeping order in the data
-  (`Stage`) rather than in the control flow (constructor nesting) is what lets both runtimes
-  share one ordering definition instead of each re-deriving it.
-
-**The cost: the re-drive contract.** A decorator re-invokes downstream with a plain
-`inner.execute(request)`, which is hard to get wrong. A stage step instead receives a
-`PipelineNext` and calls `next.process()`; a step that needs to drive the downstream chain **more
-than once** — retry re-attempting, redirect following a hop, auth retrying after a 401 — must
-call `next.copy().process()` rather than reusing `next`. `PipelineNext` advances an internal
-cursor, so re-using the same instance resumes *past* the steps already visited on the previous
-pass instead of re-running the whole tail. Forgetting `copy()` fails silently — the second
-attempt skips steps rather than throwing — which is strictly more error-prone than a decorator's
-re-call. The shipped pillar steps follow the contract (`DefaultRetryStep`, `DefaultRedirectStep`,
-and `AuthStep` all re-drive via `next.copy().process()`); custom wrapping steps at the
-REDIRECT / RETRY / AUTH stages must do the same. See `PipelineNext.copy` and the `HttpStep`
-contract for the normative wording.
+Maintaining separate blocking and asynchronous pipeline implementations duplicates redirect,
+retry, auth, secret-hygiene, and logging logic and invites subtle divergence. With one compiled
+`CallPlan` executed by `SyncDriver` (for `send`) and `AsyncDriver` (for `sendAsync`), every
+built-in plugin and slot is written once as a suspend function inside `sdk-core` (with no
+`kotlinx-coroutines` dependency — only Kotlin's stdlib continuation machinery), and both sync
+and async callers observe identical semantics.
 
 ---
 
 ## Usage Examples
 
-### Basic request pipeline
+### Basic pipeline with defaults (`Redirect` + `Retry`) and `Logging`
 
 ```kotlin
-val loggingStep = RequestPipelineStep { request, context ->
-    logger.debug("Dispatching {} {}", request.method, request.url)
-    request
+val monitor = Monitor.create()
+val subscription = monitor.subscribe(CoreEvents.CALL_FINISHED) { event, _ ->
+    logger.info("call={} status={}", event.callId, event.status)
 }
 
-val authStep = RequestPipelineStep { request, context ->
-    request.newBuilder()
-        .header("Authorization", "Bearer $token")
-        .build()
-}
-
-val pipeline = RequestRecoveryChain(steps = listOf(loggingStep, authStep))
-
-val finalRequest = pipeline.recover(request, DispatchContext.default())
-```
-
-### Configuring a retry step
-
-```kotlin
-val settings = RetrySettings.builder()
-    .maxAttempts(4)
-    .initialDelay(Duration.ofMillis(250))
+val pipeline = HttpPipeline.builder(transport)
+    .executor(executor)
+    .trustOrigin("https://api.example.com")
+    .install(Idempotency.builder().build())
+    .install(UserAgent.builder().addToken("my-app/1.0").build())
+    .install(SetDate.create())
+    .install(
+        Logging.builder()
+            .level(HttpLogLevel.HEADERS)
+            .tracer(tracer)
+            .build(),
+    )
+    .install(monitor)
+    .install(ThrowOnHttpError.create())
+    .defaults(
+        RequestOptions.builder()
+            .timeout(Duration.ofSeconds(30))
+            .build(),
+    )
     .build()
 
-val retryStep = RetryRecovery(httpClient = transport, settings = settings, request = request)
+println(pipeline.describe())
 
-// Wired into a ResponseRecoveryChain's recovery chain, or invoked directly:
-val response = retryStep.attempt()
-```
-
-### End-to-end execution with recovery
-
-```kotlin
-val mapToTypedException = ResponseRecoveryStep { outcome ->
-    when (outcome) {
-        is ResponseOutcome.Success -> outcome
-        is ResponseOutcome.Failure ->
-            ResponseOutcome.Failure(NetworkException("transport failed", outcome.error))
-    }
+pipeline.send(request).use { response ->
+    val body = response.body?.source()?.readUtf8()
+    // ...
 }
 
-val pipeline = RecoveryChain(
-    httpClient = transport,
-    requestChain = RequestRecoveryChain(listOf(authStep, userAgentStep)),
-    responseChain = ResponseRecoveryChain(
-        responseSteps = listOf(decodingStep),
-        recoverySteps = listOf(retryStep, mapToTypedException),
-    ),
-)
-
-val response = pipeline.recover(request, DispatchContext.default())
+subscription.close()
 ```
 
-If any phase of the pipeline raises an exception, the recovery chain observes it through a
-`ResponseOutcome.Failure` and may rescue, replace, or pass through. The terminal outcome is
-unwrapped: `Success` returns the `Response`; `Failure` rethrows.
+### Custom plugin with `requires`, `Order`, and hooks
+
+```kotlin
+class TenantHeaderPlugin(private val tenantId: String) : HttpPlugin {
+    override val id: String = "com.acme.tenant"
+    override val version: String = "1.0.0"
+    override val requires: Set<String> = setOf(UserAgent.ID)
+
+    override fun install(builder: HttpPipeline.Builder) {
+        builder.onRequest(Position.CALL, Order.after(UserAgent.ID)) { request, _ ->
+            request.newBuilder()
+                .setHeader("X-Tenant-Id", tenantId)
+                .build()
+        }
+        builder.onFailure(Position.CALL) { error, call ->
+            logger.warn("call={} failed: {}", call.id, error.javaClass.simpleName)
+            error
+        }
+    }
+}
+```
+
+### Interceptor re-calling `Chain.proceed`
+
+```kotlin
+val pipeline = HttpPipeline.builder(transport)
+    .intercept(Position.ATTEMPT) { request, chain ->
+        val first = chain.proceed(request)
+        if (first.status.code == 418) {
+            // Re-proceeding automatically closes `first` before sending again.
+            val retryReq = request.newBuilder().setHeader("X-Brew", "coffee").build()
+            chain.proceed(retryReq)
+        } else {
+            first
+        }
+    }
+    .build()
+```
+
+### Async call with `ResponseHandler`
+
+```kotlin
+val textFuture: CompletableFuture<String> = pipeline.sendAsync(
+    request,
+    ResponseHandler { response -> response.body?.source()?.readUtf8().orEmpty() },
+)
+// External completion (cancel(false), cancel(true), complete, completeExceptionally)
+// aborts the in-flight call and closes any late response.
+```
 
 ---
 
 ## File Index
 
-| File                            | Visibility | Description                                                                |
-|---------------------------------|------------|----------------------------------------------------------------------------|
-| `RequestRecoveryChain.kt`            | public     | Sequential request transformation                                          |
-| `ResponseRecoveryChain.kt`           | public     | Recovery-aware response fold (response + recovery steps)                   |
-| `RecoveryChain.kt`          | public     | Top-level orchestrator: request → transport → recovery → response          |
-| `ResponseOutcome.kt`            | public     | Sealed `Success(Response)` / `Failure(Throwable)` sum type                 |
-| `step/PipelineStep.kt`          | public     | Generic `PipelineStep<T, V>` functional interface                          |
-| `step/RequestPipelineStep.kt`   | public     | `Request → Request` specialization                                         |
-| `step/ResponsePipelineStep.kt`  | public     | `Response → Response` success-path specialization                          |
-| `step/ResponseRecoveryStep.kt`  | public     | `ResponseOutcome → ResponseOutcome` recovery hook                          |
-| `step/IdempotencyKeyStep.kt`    | public     | `RequestPipelineStep` that injects an idempotency key                      |
-| `step/ClientIdentityStep.kt`    | public     | `RequestPipelineStep` that injects client identity headers                 |
-| `step/retry/RetryRecovery.kt`       | public     | `ResponseRecoveryStep`: backoff retry on retryable failures                |
-| `step/retry/RetrySettings.kt`   | public     | Immutable retry configuration for `RetryRecovery`                              |
+Key files under `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/`:
+
+| File | Visibility | Description |
+|---|---|---|
+| `HttpPipeline.kt` | public | Immutable `Sender` pipeline, `Builder`, `asTransport()`, `newBuilder()`, `describe()` |
+| `HttpPlugin.kt` | public | `HttpPlugin` interface, reserved `"dexpace."` prefix and built-in class set |
+| `Position.kt` | public | `Position` enum (`CALL`, `ATTEMPT`) |
+| `Order.kt` | public | Declarative `Order.before` / `Order.after` constraints |
+| `Hooks.kt` | public | `RequestHook`, `ResponseHook`, `FailureHook`, `Interceptor` |
+| `Chain.kt` | public | Re-callable `Chain`, `ChainAttributes`, `ChainInvocation` guards |
+| `OrderResolver.kt` | internal | Kahn topological sort with `(entryIndex, regSeq)` tie-breaker |
+| `PipelineCompiler.kt` | internal | Validates plugins, runs `install()` scopes, compiles `CallPlan`, formats `describe()` |
+| `CallPlan.kt` | internal | Immutable compiled execution plan |
+| `Engine.kt` / `SyncDriver.kt` / `AsyncDriver.kt` | internal | Unified execution engine and sync/async drivers |
+| `Suspensions.kt` | internal | Deadline-aware suspension primitives for the single engine |
+| `Origin.kt` | internal | RFC 6454 origin normalization and trust matching |
+| `SecretCheck.kt` | internal | Strips registered secrets on untrusted origins; rejects untrusted side calls at hop 0 |
+| `SidePipeline.kt` | internal | Lazily built side pipeline backing `Call.send` and `Call.sideSender` |
+| `EventLoopCheck.kt` | internal | Rejects Netty event-loop executors and Reactor `NonBlocking` threads |
+| `events/CoreEvents.kt` | public | The 11 well-known `EventDefinition` constants |
+| `events/CoreEventPayloads.kt` | public | Immutable payload classes for `CoreEvents` |
+| `events/EventDefinition.kt` | public | `EventDefinition<T>` and `EventSink` |
+| `events/EventRedactor.kt` | internal | Redacts headers and URLs in emitted events |
+| `plugins/Redirect.kt` / `RedirectStage.kt` | public / internal | Built-in `Redirect` plugin and slot stage |
+| `plugins/Retry.kt` / `RetryStage.kt` | public / internal | Built-in `Retry` plugin, eligibility rules, and slot stage |
+| `plugins/RetryBackoff.kt` / `RetryAfter.kt` | internal | Exponential backoff with jitter and server pacing header parser |
+| `plugins/ServerOverrideRetryPredicate.kt` | public | Retry predicate honoring `X-Should-Retry` |
+| `plugins/Auth.kt` | public | Built-in `Auth` plugin and `AUTH` slot |
+| `plugins/Logging.kt` / `LoggingStage.kt` | public / internal | Built-in `Logging` plugin, `LOGGING` slot, and call span lifecycle |
+| `plugins/ObservedResponseBody.kt` | internal | Records response body bytes as read without read-ahead |
+| `plugins/RequestBodyPreview.kt` / `BodyPreviewFormat.kt` | internal | Request preview capture and preview formatting |
+| `plugins/HttpLogLevel.kt` | public | `HttpLogLevel` enum |
+| `plugins/Monitor.kt` | public | Dynamic event subscription plugin (`EventHandler`, `Subscription`) |
+| `plugins/ThrowOnHttpError.kt` | public | Maps final `4xx`/`5xx` responses to typed `HttpException`s |
+| `plugins/Idempotency.kt` / `IdempotencyKeyGenerator.kt` | public | Stamps idempotency key header once per call |
+| `plugins/UserAgent.kt` | public | Appends/replaces `User-Agent` identity tokens |
+| `plugins/SetDate.kt` | public | Stamps fresh RFC 1123 `Date` header on every attempt |
