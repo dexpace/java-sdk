@@ -29,8 +29,6 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
-import org.dexpace.sdk.core.instrumentation.InstrumentationContext
-import org.dexpace.sdk.core.instrumentation.NoopInstrumentationContext
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.TracingScope
@@ -1601,7 +1599,8 @@ class LoggingTest {
         private val currentSpan: ThreadLocal<RecordingSpan?>,
     ) : Span {
         override val isRecording: Boolean = true
-        override val context: InstrumentationContext = NoopInstrumentationContext
+        override val traceId: String = "00000000000000000000000000000000"
+        override val spanId: String = "0000000000000000"
         val attributes: MutableMap<String, Any> = LinkedHashMap(initialAttributes)
         var errorType: String? = null
         var ended: Boolean = false

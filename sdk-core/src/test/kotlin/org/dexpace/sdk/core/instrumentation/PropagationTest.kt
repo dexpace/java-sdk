@@ -573,21 +573,11 @@ class PropagationTest {
         traceId: String,
         spanId: String,
         orderLog: MutableList<String>,
-    ): Span {
-        val ctx =
-            object : InstrumentationContext {
-                override val traceIdType: TraceIdType = TraceIdType.NOOP
-                override val traceId: TraceId = TraceId(traceId)
-                override val spanId: SpanId = SpanId(spanId)
-                override val traceFlags: TraceFlags = TraceFlags.NOOP
-                override val traceState: TraceState = TraceState.NOOP
-                override val isValid: Boolean = true
-                override val isRemote: Boolean = false
-                override val span: Span = Span.NOOP
-            }
-        return object : Span {
+    ): Span =
+        object : Span {
             override val isRecording: Boolean = true
-            override val context: InstrumentationContext = ctx
+            override val traceId: String = traceId
+            override val spanId: String = spanId
 
             override fun setAttribute(
                 key: String,
@@ -614,7 +604,6 @@ class PropagationTest {
 
             override fun end(throwable: Throwable) = Unit
         }
-    }
 
     private fun fixedSpanLifecycle(span: Span): CallSpanLifecycle =
         object : CallSpanLifecycle {

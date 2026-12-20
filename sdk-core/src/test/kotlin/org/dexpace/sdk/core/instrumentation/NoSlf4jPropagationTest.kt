@@ -68,7 +68,8 @@ class NoSlf4jPropagationTest {
             val span =
                 object : Span {
                     override val isRecording: Boolean = true
-                    override val context: InstrumentationContext = NoopInstrumentationContext
+                    override val traceId: String = INVALID_TRACE_ID
+                    override val spanId: String = INVALID_SPAN_ID
 
                     override fun setAttribute(
                         key: String,

@@ -18,8 +18,11 @@ public object NoopSpan : Span {
     /** Reused across every [makeCurrent] call so the no-op path allocates no SAM adapter. */
     private val NOOP_SCOPE: TracingScope = TracingScope { }
 
-    override val context: InstrumentationContext
-        get() = NoopInstrumentationContext
+    /** Reserved invalid W3C trace id (32 hex zeros). */
+    override val traceId: String = INVALID_TRACE_ID
+
+    /** Reserved invalid W3C span id (16 hex zeros). */
+    override val spanId: String = INVALID_SPAN_ID
 
     /** Always `false` — no data is captured. */
     override val isRecording: Boolean = false

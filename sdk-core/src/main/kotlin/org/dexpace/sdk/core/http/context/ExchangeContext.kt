@@ -28,8 +28,8 @@ import org.dexpace.sdk.core.instrumentation.InstrumentationContext
  *
  * @property operationName Optional schema-defined operation id (e.g. `"GetUser"`) for this call,
  *   or `null` for a raw request with no associated operation. Carried forward from the
- *   [RequestContext] for the tracing seam ([InstrumentationContext.httpTracerFactory]) so
- *   post-exchange span finalizers can label the operation.
+ *   [RequestContext] for the tracing seam so post-exchange span finalizers can label the
+ *   operation.
  */
 public data class ExchangeContext(
     override val instrumentationContext: InstrumentationContext,

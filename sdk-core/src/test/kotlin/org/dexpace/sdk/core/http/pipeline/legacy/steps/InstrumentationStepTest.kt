@@ -943,8 +943,8 @@ class InstrumentationStepTest {
         var endThrowable: Throwable? = null
 
         override val isRecording: Boolean = true
-        override val context: org.dexpace.sdk.core.instrumentation.InstrumentationContext =
-            org.dexpace.sdk.core.instrumentation.NoopInstrumentationContext
+        override val traceId: String = "00000000000000000000000000000000"
+        override val spanId: String = "0000000000000000"
 
         override fun setAttribute(
             key: String,

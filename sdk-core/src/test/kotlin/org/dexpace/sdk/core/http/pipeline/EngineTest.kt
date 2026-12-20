@@ -46,8 +46,6 @@ import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
-import org.dexpace.sdk.core.instrumentation.InstrumentationContext
-import org.dexpace.sdk.core.instrumentation.NoopInstrumentationContext
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.TracingScope
@@ -2041,7 +2039,8 @@ class EngineTest {
         private val currentSpan: ThreadLocal<RecordedSpan?>,
     ) : Span {
         override val isRecording: Boolean = true
-        override val context: InstrumentationContext = NoopInstrumentationContext
+        override val traceId: String = "00000000000000000000000000000000"
+        override val spanId: String = "0000000000000000"
         val attributes: MutableMap<String, Any> =
             java.util.Collections.synchronizedMap(LinkedHashMap(initialAttributes))
         val endedLatch: CountDownLatch = CountDownLatch(1)

@@ -2854,7 +2854,8 @@ public final class org/dexpace/sdk/core/instrumentation/NoopSpan : org/dexpace/s
 	public static final field INSTANCE Lorg/dexpace/sdk/core/instrumentation/NoopSpan;
 	public fun end ()V
 	public fun end (Ljava/lang/Throwable;)V
-	public fun getContext ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
+	public fun getSpanId ()Ljava/lang/String;
+	public fun getTraceId ()Ljava/lang/String;
 	public fun isRecording ()Z
 	public fun makeCurrent ()Lorg/dexpace/sdk/core/instrumentation/TracingScope;
 	public fun setAttribute (Ljava/lang/String;Ljava/lang/Object;)Lorg/dexpace/sdk/core/instrumentation/Span;
@@ -2875,7 +2876,8 @@ public abstract interface class org/dexpace/sdk/core/instrumentation/Span {
 	public static final field NOOP Lorg/dexpace/sdk/core/instrumentation/Span;
 	public abstract fun end ()V
 	public abstract fun end (Ljava/lang/Throwable;)V
-	public abstract fun getContext ()Lorg/dexpace/sdk/core/instrumentation/InstrumentationContext;
+	public abstract fun getSpanId ()Ljava/lang/String;
+	public abstract fun getTraceId ()Ljava/lang/String;
 	public abstract fun isRecording ()Z
 	public abstract fun makeCurrent ()Lorg/dexpace/sdk/core/instrumentation/TracingScope;
 	public abstract fun setAttribute (Ljava/lang/String;Ljava/lang/Object;)Lorg/dexpace/sdk/core/instrumentation/Span;
@@ -2980,14 +2982,8 @@ public final class org/dexpace/sdk/core/instrumentation/TraceState$Companion {
 }
 
 public abstract interface class org/dexpace/sdk/core/instrumentation/Tracer {
-	public static final field Companion Lorg/dexpace/sdk/core/instrumentation/Tracer$Companion;
+	public fun startSpan (Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/Span;
 	public abstract fun startSpan (Ljava/lang/String;Ljava/util/Map;)Lorg/dexpace/sdk/core/instrumentation/Span;
-	public static fun startSpan (Lorg/dexpace/sdk/core/instrumentation/Tracer;Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/Span;
-	public static synthetic fun startSpan$default (Lorg/dexpace/sdk/core/instrumentation/Tracer;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lorg/dexpace/sdk/core/instrumentation/Span;
-}
-
-public final class org/dexpace/sdk/core/instrumentation/Tracer$Companion {
-	public final fun startSpan (Lorg/dexpace/sdk/core/instrumentation/Tracer;Ljava/lang/String;)Lorg/dexpace/sdk/core/instrumentation/Span;
 }
 
 public abstract interface class org/dexpace/sdk/core/instrumentation/TracingScope : java/lang/AutoCloseable {

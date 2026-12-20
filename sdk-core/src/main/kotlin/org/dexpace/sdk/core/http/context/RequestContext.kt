@@ -25,9 +25,8 @@ import org.dexpace.sdk.core.instrumentation.InstrumentationContext
  * [callKey] if you need equality.
  *
  * @property operationName Optional schema-defined operation id (e.g. `"GetUser"`) for this call,
- *   or `null` for a raw request with no associated operation. Carried for the tracing seam
- *   ([InstrumentationContext.httpTracerFactory]) and forwarded to the [ExchangeContext]; it does
- *   not affect the request or dispatch decision.
+ *   or `null` for a raw request with no associated operation. Carried for the tracing seam and
+ *   forwarded to the [ExchangeContext]; it does not affect the request or dispatch decision.
  */
 public data class RequestContext(
     override val instrumentationContext: InstrumentationContext,

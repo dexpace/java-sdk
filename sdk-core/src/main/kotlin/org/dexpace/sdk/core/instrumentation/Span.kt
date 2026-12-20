@@ -24,8 +24,17 @@ public interface Span {
      */
     public val isRecording: Boolean
 
-    /** Trace-related metadata (trace id, span id, flags, state) for propagation and lookup. */
-    public val context: InstrumentationContext
+    /**
+     * W3C Trace Context trace identifier (32 lowercase hex characters), or the all-zero invalid
+     * sentinel (`00000000000000000000000000000000`) when this span carries no trace identity.
+     */
+    public val traceId: String
+
+    /**
+     * W3C Trace Context span identifier (16 lowercase hex characters), or the all-zero invalid
+     * sentinel (`0000000000000000`) when this span carries no span identity.
+     */
+    public val spanId: String
 
     /**
      * Attaches a key/value attribute to the span.

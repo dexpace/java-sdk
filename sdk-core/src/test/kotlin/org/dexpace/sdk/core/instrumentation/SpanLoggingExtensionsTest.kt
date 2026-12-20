@@ -40,26 +40,27 @@ class SpanLoggingExtensionsTest {
     }
 
     @Test
-    fun `non-recording span skips MDC push`() {
+    fun `non-recording span with valid ids still pushes trace and span ids onto MDC`() {
         val span = recordingTestSpan(traceId = "abc", spanId = "xyz", recording = false)
         span.makeCurrentWithLoggingContext().use {
-            assertNull(MDC.get("trace.id"))
-            assertNull(MDC.get("span.id"))
+            assertEquals("abc", MDC.get("trace.id"))
+            assertEquals("xyz", MDC.get("span.id"))
         }
+        assertNull(MDC.get("trace.id"))
+        assertNull(MDC.get("span.id"))
     }
 
     @Test
-    fun `non-recording span returns the exact scope object returned by makeCurrent`() {
-        // A non-recording span whose makeCurrent() returns a distinct (non-no-op) scope object.
-        // makeCurrentWithLoggingContext must return that SAME scope instance, not a wrapper.
+    fun `all-zero trace or span id skips MDC push and returns exact scope`() {
         val stubScope =
             object : TracingScope {
                 override fun close() {}
             }
-        val span =
+        val zeroTrace =
             object : Span {
-                override val isRecording: Boolean = false
-                override val context: InstrumentationContext = NoopInstrumentationContext
+                override val isRecording: Boolean = true
+                override val traceId: String = INVALID_TRACE_ID
+                override val spanId: String = "00f067aa0ba902b7"
 
                 override fun setAttribute(
                     key: String,
@@ -74,9 +75,52 @@ class SpanLoggingExtensionsTest {
 
                 override fun end(throwable: Throwable) = Unit
             }
-        val returned = span.makeCurrentWithLoggingContext()
-        // Must be the exact object from makeCurrent(), not wrapped.
-        assertEquals(stubScope, returned, "expected the stub scope to be returned unwrapped")
+        val returnedTrace = zeroTrace.makeCurrentWithLoggingContext()
+        assertEquals(stubScope, returnedTrace, "expected the stub scope to be returned unwrapped")
+        assertNull(MDC.get("trace.id"))
+        assertNull(MDC.get("span.id"))
+
+        val zeroSpan =
+            object : Span {
+                override val isRecording: Boolean = true
+                override val traceId: String = "0af7651916cd43dd8448eb211c80319c"
+                override val spanId: String = INVALID_SPAN_ID
+
+                override fun setAttribute(
+                    key: String,
+                    value: Any,
+                ): Span = this
+
+                override fun setError(errorType: String): Span = this
+
+                override fun makeCurrent(): TracingScope = stubScope
+
+                override fun end() = Unit
+
+                override fun end(throwable: Throwable) = Unit
+            }
+        val returnedSpan = zeroSpan.makeCurrentWithLoggingContext()
+        assertEquals(stubScope, returnedSpan, "expected the stub scope to be returned unwrapped")
+        assertNull(MDC.get("trace.id"))
+        assertNull(MDC.get("span.id"))
+    }
+
+    @Test
+    fun `empty trace or span id and Span_NOOP skip MDC push`() {
+        val emptyTrace = recordingTestSpan(traceId = "", spanId = "00f067aa0ba902b7")
+        emptyTrace.makeCurrentWithLoggingContext().use {
+            assertNull(MDC.get("trace.id"))
+            assertNull(MDC.get("span.id"))
+        }
+        val emptySpan = recordingTestSpan(traceId = "0af7651916cd43dd8448eb211c80319c", spanId = "")
+        emptySpan.makeCurrentWithLoggingContext().use {
+            assertNull(MDC.get("trace.id"))
+            assertNull(MDC.get("span.id"))
+        }
+        val noopScope = Span.NOOP.makeCurrentWithLoggingContext()
+        assertEquals(Span.NOOP.makeCurrent(), noopScope)
+        assertNull(MDC.get("trace.id"))
+        assertNull(MDC.get("span.id"))
     }
 
     @Test
@@ -97,25 +141,11 @@ class SpanLoggingExtensionsTest {
         traceId: String,
         spanId: String,
         recording: Boolean = true,
-    ): Span {
-        // Build the context first with a placeholder span reference, then close over the
-        // outer span in a separate variable to avoid a circular initializer.
-        val ctx =
-            object : InstrumentationContext {
-                override val traceIdType: TraceIdType = TraceIdType.NOOP
-                override val traceId: TraceId = TraceId(traceId)
-                override val spanId: SpanId = SpanId(spanId)
-                override val traceFlags: TraceFlags = TraceFlags.NOOP
-                override val traceState: TraceState = TraceState.NOOP
-                override val isValid: Boolean = true
-                override val isRemote: Boolean = false
-
-                // The span back-reference is unused by makeCurrentWithLoggingContext; use NOOP.
-                override val span: Span = Span.NOOP
-            }
-        return object : Span {
+    ): Span =
+        object : Span {
             override val isRecording: Boolean = recording
-            override val context: InstrumentationContext = ctx
+            override val traceId: String = traceId
+            override val spanId: String = spanId
 
             override fun setAttribute(
                 key: String,
@@ -130,7 +160,6 @@ class SpanLoggingExtensionsTest {
 
             override fun end(throwable: Throwable) = Unit
         }
-    }
 }
 
 /**
