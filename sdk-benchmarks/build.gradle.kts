@@ -32,10 +32,6 @@ jmh {
     profilers.add("gc")
     resultFormat.set("JSON")
     fork.set(1)
-    warmupIterations.set(1)
-    warmup.set("200ms")
-    iterations.set(2)
-    timeOnIteration.set("200ms")
     jvmArgsAppend.addAll(requiredGateJvmFlags)
 }
 

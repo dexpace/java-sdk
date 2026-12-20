@@ -1018,7 +1018,7 @@ class ProxyOptionsTest {
     }
 
     @Test
-    fun `fromEnvironment returns null when no proxy is configured`() {
+    fun `fromEnvironment matches fromConfiguration with no overrides`() {
         withSystemProperties(
             "https.proxyHost" to null,
             "https.proxyPort" to null,
@@ -1037,12 +1037,12 @@ class ProxyOptionsTest {
     }
 
     @Test
-    fun `fromEnvironment NO_PROXY=star bypasses everything and returns null`() {
+    fun `fromEnvironment bypass-all star returns null`() {
         withSystemProperties(
             "https.proxyHost" to "proxy",
             "https.proxyPort" to "8080",
-            "http.nonProxyHosts" to null,
-            "no.proxy" to "*",
+            "http.nonProxyHosts" to "*",
+            "no.proxy" to null,
         ) {
             assertNull(ProxyOptions.fromEnvironment())
         }

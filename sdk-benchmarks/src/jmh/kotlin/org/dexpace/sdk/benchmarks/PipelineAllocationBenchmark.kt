@@ -28,11 +28,13 @@ import org.dexpace.sdk.core.http.response.Status
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.BenchmarkMode
 import org.openjdk.jmh.annotations.Level
+import org.openjdk.jmh.annotations.Measurement
 import org.openjdk.jmh.annotations.Mode
 import org.openjdk.jmh.annotations.OutputTimeUnit
 import org.openjdk.jmh.annotations.Scope
 import org.openjdk.jmh.annotations.Setup
 import org.openjdk.jmh.annotations.State
+import org.openjdk.jmh.annotations.Warmup
 import java.time.Duration
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -45,6 +47,8 @@ import java.util.concurrent.TimeUnit
 @State(Scope.Thread)
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
+@Warmup(iterations = 1, time = 200, timeUnit = TimeUnit.MILLISECONDS)
+@Measurement(iterations = 2, time = 200, timeUnit = TimeUnit.MILLISECONDS)
 public open class PipelineAllocationBenchmark {
     private lateinit var request: Request
     private lateinit var eventPathRequest: Request
@@ -187,10 +191,14 @@ public open class PipelineAllocationBenchmark {
 
     /** Executes a cross-origin 302 -> 503 (`Retry-After: 0`) -> 200 path with no event sink. */
     @Benchmark
+    @Warmup(iterations = 2, time = 500, timeUnit = TimeUnit.MILLISECONDS)
+    @Measurement(iterations = 3, time = 500, timeUnit = TimeUnit.MILLISECONDS)
     public open fun eventPath(): Response = eventPathPipeline.send(eventPathRequest)
 
     /** Executes the eventPath scenario with an idle Monitor installed. */
     @Benchmark
+    @Warmup(iterations = 2, time = 500, timeUnit = TimeUnit.MILLISECONDS)
+    @Measurement(iterations = 3, time = 500, timeUnit = TimeUnit.MILLISECONDS)
     public open fun eventPathMonitorIdle(): Response = eventPathMonitorIdlePipeline.send(eventPathRequest)
 
     private fun buildResponse(

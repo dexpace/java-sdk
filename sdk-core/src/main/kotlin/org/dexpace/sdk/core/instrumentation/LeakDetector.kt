@@ -32,8 +32,8 @@ import kotlin.concurrent.withLock
  * ## Enablement
  *
  * Detection is off by default. It is resolved **once**, when this class initialises (on the first
- * response body or SSE stream the process creates), from the global [Configuration]:
- * [Configuration.DEXPACE_LEAK_DETECTION] turns it on, and
+ * response body or SSE stream the process creates), from the environment and system properties
+ * (a [Configuration] with no overrides): [Configuration.DEXPACE_LEAK_DETECTION] turns it on, and
  * [Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK] additionally records each resource's creation
  * stack (an allocation per tracked resource, so it is a separate flag). Changing the configuration
  * afterwards has no effect. When detection is off, [track] is a single static read that returns
