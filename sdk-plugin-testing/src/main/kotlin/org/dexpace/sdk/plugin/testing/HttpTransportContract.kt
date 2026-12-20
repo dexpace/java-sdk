@@ -44,6 +44,7 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.InetAddress
@@ -76,7 +77,8 @@ import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
  * ([byoTransport]), and transport-specific expectations such as [deliveriesOnDroppedConnection].
  * Each test runs against a fresh [MockWebServer] (started before and closed after every case) and
  * exercises every transport member the implementation provides (`execute` and, when non-null,
- * `executeAsync`).
+ * `executeAsync`). Each case's timeout runs it on a separate thread, so a transport that ignores
+ * interrupts fails that case instead of hanging the suite.
  */
 @Suppress("TooManyFunctions", "LargeClass", "MagicNumber")
 public abstract class HttpTransportContract {
@@ -139,7 +141,7 @@ public abstract class HttpTransportContract {
      * 10 s (TRANSPORT-31, §10.3).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun headersHeldPastTheCallTimeoutEndInDeadlineExceeded() {
         val release = CountDownLatch(1)
         try {
@@ -172,7 +174,7 @@ public abstract class HttpTransportContract {
      * transport's read timeout (TRANSPORT-31, SD-30, §10.3).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun callTimeoutEndsAtHeadersAndDoesNotCutBodyRead() {
         managedTransport().use { transport ->
             for (view in transportViews(transport)) {
@@ -199,7 +201,7 @@ public abstract class HttpTransportContract {
      * not [DeadlineExceededException], leaving the interrupt flag clear (TRANSPORT-4, §10.3).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun attemptTimeoutWithCallTimeLeftSurfacesAsRetryableNetworkException() {
         val release = CountDownLatch(1)
         try {
@@ -237,7 +239,7 @@ public abstract class HttpTransportContract {
      * (CALL-5, TRANSPORT-32, §10.3).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun expiredDeadlineBeforeSendFailsWithoutHittingServer() {
         server.enqueue(MockResponse.Builder().code(200).body("must-not-send").build())
         server.enqueue(MockResponse.Builder().code(200).body("must-not-send").build())
@@ -361,7 +363,7 @@ public abstract class HttpTransportContract {
      * [DeadlineExceededException] well before the 10 s hold (SD-30, TRANSPORT-6, §10.3).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun remainingZeroAtWatchdogArmingStillBoundsHeaders() {
         val release = CountDownLatch(1)
         try {
@@ -428,7 +430,7 @@ public abstract class HttpTransportContract {
      * thread and via thread interruption (TRANSPORT-3, TRANSPORT-7, TRANSPORT-33, SD-33, §10.3).
      */
     @Test
-    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun cancelWhileAwaitingHeadersAbortsAndReleasesWire() {
         managedTransport().use { transport ->
             // 1. Cancel execute(request, call) by onAbort from another thread.
@@ -452,7 +454,7 @@ public abstract class HttpTransportContract {
      * interrupt flag preserved, never as retryable [NetworkException] (#297, TRANSPORT-32, §10.3).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun interruptDuringFileRequestBodyUploadSurfacesAsInterruptedIOException() {
         val tempFile = Files.createTempFile("dexpace-upload-", ".bin")
         try {
@@ -506,7 +508,7 @@ public abstract class HttpTransportContract {
      * [InterruptedIOException] with the interrupt flag set (#564, SD-30, §10.3).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun interruptedThreadBeforeExecuteSurfacesAsInterruptedIOException() {
         server.enqueue(MockResponse.Builder().code(200).body("ok").build())
         managedTransport().use { transport ->
@@ -532,7 +534,7 @@ public abstract class HttpTransportContract {
      * the transport's own stream.
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun bodyReadOnInterruptedThreadSurfacesAsInterruptedIOException() {
         for (readTimeout in listOf(null, Duration.ZERO)) {
             server.enqueue(MockResponse.Builder().code(200).body("x".repeat(INTERRUPTED_READ_BODY_BYTES)).build())
@@ -560,7 +562,7 @@ public abstract class HttpTransportContract {
      * [IllegalArgumentException] before sending anything (TRANSPORT-38, §10.3).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun canSendMatchesWhatExecuteRefuses() {
         val port = server.port
         val label64 = "a".repeat(64)
@@ -604,7 +606,7 @@ public abstract class HttpTransportContract {
      * matches the URL's authority (TRANSPORT-11, §10.3).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun hostHeaderIsDroppedInFavourOfUrlAuthority() {
         managedTransport().use { transport ->
             for (view in transportViews(transport)) {
@@ -635,7 +637,7 @@ public abstract class HttpTransportContract {
      * thread rather than the calling thread (TRANSPORT-34, SEAM-16, §10.3).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun executeAsyncContractMatchesTransportCapability() {
         managedTransport().use { transport ->
             if (!supportsNonBlockingAsync) {
@@ -674,7 +676,7 @@ public abstract class HttpTransportContract {
      * complete without deadlocking on a per-host cap (#276, SD-30, §10.3).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun sixConcurrentCallsToOneHostAllComplete() {
         val allSixArrived = CountDownLatch(6)
         server.dispatcher =
@@ -713,7 +715,7 @@ public abstract class HttpTransportContract {
      * synchronously (TRANSPORT-21, §10.3).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun synchronousAdaptationFailureFollowsSyncAndAsyncContracts() {
         val badReq = Request.builder().method(Method.GET).url(URL("ftp://example.invalid/")).build()
         managedTransport().use { transport ->
@@ -749,7 +751,7 @@ public abstract class HttpTransportContract {
      * Pins SD-29's classification priority table across ambiguous exception pairs (TRANSPORT-32).
      */
     @Test
-    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun classificationTableHonoursFlagsBeforeExceptionTypes() {
         // 1. SocketTimeoutException on an interrupted thread -> InterruptedIOException, flag kept.
         try {
@@ -868,7 +870,7 @@ public abstract class HttpTransportContract {
      * (TRANSPORT-26, SD-105, §10.3).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun bodylessPostPutPatchSendEmptyBodyWithZeroContentLength() {
         managedTransport().use { transport ->
             for (method in listOf(Method.POST, Method.PUT, Method.PATCH)) {
@@ -892,7 +894,7 @@ public abstract class HttpTransportContract {
      * SD-105, §10.3).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun explicitContentTypeWinsOverBodyMediaType() {
         managedTransport().use { transport ->
             server.enqueue(MockResponse.Builder().code(200).body("ok").build())
@@ -918,7 +920,7 @@ public abstract class HttpTransportContract {
      * without following redirects natively (TRANSPORT-1, TRANSPORT-35, §10.3).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun managedTransportDoesNotFollowRedirects() {
         for (factory in listOf({ managedTransport() }, { byoTransport() })) {
             val before = server.requestCount
@@ -945,7 +947,7 @@ public abstract class HttpTransportContract {
      * including `..` above the root are normalized on the wire (REDIR-14, SD-59, §10.3).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun defaultPipelineResolvesRelativeRedirectLocationsPerRfc3986() {
         managedTransport().use { transport ->
             for (view in transportViews(transport)) {
@@ -976,7 +978,7 @@ public abstract class HttpTransportContract {
      * and BYO transports alike (TRANSPORT-2, TRANSPORT-35, SD-31, §10.3).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun pooledConnectionDroppedBeforeResponseByteMatchesDeliveries() {
         for (factory in listOf({ managedTransport() }, { byoTransport() })) {
             for (method in listOf(Method.GET, Method.POST)) {
@@ -1035,7 +1037,7 @@ public abstract class HttpTransportContract {
      * `obtrudeException` must not abort the response or fail subsequent body reads (ASYNC-20, §10.6).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun obtrudeExceptionAfterDeliveryDoesNotAbortBodyRead() {
         val releaseBody = CountDownLatch(1)
         server.enqueue(
@@ -1075,7 +1077,7 @@ public abstract class HttpTransportContract {
      * the proxy server (SD-105, #392, §10.3).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun proxyOptionsNonProxyHostBypassReachesTransport() {
         MockWebServer().use { proxyServer ->
             proxyServer.start()
@@ -1116,7 +1118,7 @@ public abstract class HttpTransportContract {
      * sending anything (SD-29, #560, M16, §10.3).
      */
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun urlFailureMessagesNeverQuoteUnredactedSecrets() {
         val port = server.port
         val host = server.hostName
@@ -1164,7 +1166,7 @@ public abstract class HttpTransportContract {
      * bodies (replayable and one-shot) whole and leaves the caller's interrupt flag set (§10.3).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun executeAsyncOnInterruptedThreadSendsBodiesWholeAndKeepsInterruptFlag() {
         if (!supportsNonBlockingAsync) {
             return
@@ -1212,7 +1214,7 @@ public abstract class HttpTransportContract {
      * SD-83, SSE-31, §10.3).
      */
     @Test
-    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun sseCloseMidReadOnFullStreamDoesNotCorruptEvents() {
         val padding = "x".repeat(120)
         val payload =
@@ -1312,7 +1314,7 @@ public abstract class HttpTransportContract {
      * (SD-83, SD-32, SD-105, SSE-31, §10.3).
      */
     @Test
-    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun sseCloseWhileStalledAfterFirstEventUnblocksReaderPromptly() {
         managedTransport(readTimeout = Duration.ZERO).use { transport ->
             val pipeline = HttpPipeline.builder(transport).onRequest(Position.ATTEMPT) { req, _ -> req }.build()
@@ -1395,7 +1397,7 @@ public abstract class HttpTransportContract {
      * with the interrupt flag clear (TRANSPORT-37, SD-104, §10.3).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun bodyReadStalledPastReadTimeoutFailsPromptly() {
         val release = CountDownLatch(1)
         try {
@@ -1429,7 +1431,7 @@ public abstract class HttpTransportContract {
      * that pauses for 2 s still reads to completion (TRANSPORT-37, SD-104, §10.3).
      */
     @Test
-    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun readTimeoutZeroAllowsQuietStream() {
         val release = CountDownLatch(1)
         try {
@@ -1457,7 +1459,7 @@ public abstract class HttpTransportContract {
      * [SocketTimeoutException] cause (TRANSPORT-37, SD-104, §10.3).
      */
     @Test
-    @Timeout(value = 25, unit = TimeUnit.SECONDS)
+    @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun readTimeoutResetsAcrossBurstsAndCutsOnlyFinalStall() {
         val release = CountDownLatch(1)
         val bursts = listOf("0123456789", "abcdefghij", "ABCDEFGHIJ")
