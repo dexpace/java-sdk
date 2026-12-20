@@ -32,6 +32,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.function.BiConsumer
+import kotlin.concurrent.thread
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -453,20 +455,7 @@ class SenderTest {
         // PIPE-57: the future completes with the call's failure; a failed send runs no handler, so
         // the executor is not asked and its rejection cannot take the failure's place.
         val sendFailure = IOException("connection reset")
-        val sender =
-            object : Sender {
-                override fun send(
-                    request: Request,
-                    options: RequestOptions,
-                ): Response = error("not called: sendAsync is overridden")
-
-                override fun sendAsync(
-                    request: Request,
-                    options: RequestOptions,
-                    executor: Executor,
-                ): CompletableFuture<Response> =
-                    CompletableFuture<Response>().apply { completeExceptionally(sendFailure) }
-            }
+        val sender = senderReturning(CompletableFuture<Response>().apply { completeExceptionally(sendFailure) })
         val future =
             sender.sendAsync(
                 sampleReq,
@@ -479,8 +468,68 @@ class SenderTest {
         assertSame(sendFailure, failure.cause)
     }
 
+    @Test
+    fun `a send completed after sendAsync returned runs the handler on the completing thread`() {
+        // The hand-off covers only a send already complete when sendAsync attaches the handler. Once
+        // sendAsync has returned, the thread completing the send runs the handler, the calling thread
+        // included, so an executor that has since shut down is never asked.
+        val pending = CompletableFuture<Response>()
+        val handlerThread = AtomicReference<Thread>()
+        val future =
+            senderReturning(pending).sendAsync(
+                sampleReq,
+                ResponseHandler {
+                    handlerThread.set(Thread.currentThread())
+                    it.status.code
+                },
+                RequestOptions.EMPTY,
+                Executor { throw RejectedExecutionException("shut down") },
+            )
+
+        pending.complete(okResponse(sampleReq))
+
+        assertEquals(200, future.get(5, TimeUnit.SECONDS))
+        assertSame(Thread.currentThread(), handlerThread.get())
+    }
+
+    @Test
+    fun `a send another thread completes while the handler is attached runs the handler there`() {
+        // The hand-off keeps the handler off the calling thread only: a send another thread completes
+        // while sendAsync attaches the handler runs it on that thread, so the executor is not asked.
+        val completer = AtomicReference<Thread>()
+        val completesDuringAttach =
+            object : CompletableFuture<Response>() {
+                override fun whenComplete(action: BiConsumer<in Response, in Throwable>): CompletableFuture<Response> {
+                    val dependent = super.whenComplete(action)
+                    thread {
+                        completer.set(Thread.currentThread())
+                        complete(okResponse(sampleReq))
+                    }.join()
+                    return dependent
+                }
+            }
+        val handlerThread = AtomicReference<Thread>()
+        val future =
+            senderReturning(completesDuringAttach).sendAsync(
+                sampleReq,
+                ResponseHandler {
+                    handlerThread.set(Thread.currentThread())
+                    it.status.code
+                },
+                RequestOptions.EMPTY,
+                Executor { throw RejectedExecutionException("full") },
+            )
+
+        assertEquals(200, future.get(5, TimeUnit.SECONDS))
+        assertSame(completer.get(), handlerThread.get())
+    }
+
     /** A Sender whose sendAsync returns an already-completed future holding [response]. */
     private fun completedSender(response: Response): Sender =
+        senderReturning(CompletableFuture.completedFuture(response))
+
+    /** A Sender whose sendAsync returns [future]. */
+    private fun senderReturning(future: CompletableFuture<Response>): Sender =
         object : Sender {
             override fun send(
                 request: Request,
@@ -491,7 +540,7 @@ class SenderTest {
                 request: Request,
                 options: RequestOptions,
                 executor: Executor,
-            ): CompletableFuture<Response> = CompletableFuture.completedFuture(response)
+            ): CompletableFuture<Response> = future
         }
 
     @Test
