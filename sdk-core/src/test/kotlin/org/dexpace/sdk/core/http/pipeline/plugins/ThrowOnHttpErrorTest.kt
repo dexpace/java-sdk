@@ -318,7 +318,7 @@ class ThrowOnHttpErrorTest {
                         Retry.builder()
                             .maxRetries(1)
                             .fixedDelay(java.time.Duration.ZERO)
-                            .retryIf { ctx -> ctx.response?.status?.code == 404 }
+                            .shouldRetry { ctx -> ctx.response?.status?.code == 404 }
                             .build(),
                     )
                     .install(ThrowOnHttpError.create())

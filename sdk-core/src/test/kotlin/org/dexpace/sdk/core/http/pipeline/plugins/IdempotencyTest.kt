@@ -185,7 +185,7 @@ class IdempotencyTest {
         val customHeader = HttpHeaderName.fromString("X-Request-Id")
         val plugin =
             Idempotency.builder()
-                .header(customHeader)
+                .headerName(customHeader)
                 .keyGenerator { "req-id-42" }
                 .build()
         forEachDriver { send, label ->
@@ -267,7 +267,7 @@ class IdempotencyTest {
         val customHeader = HttpHeaderName.fromString("X-Idempotency-Token")
         val original =
             Idempotency.builder()
-                .header(customHeader)
+                .headerName(customHeader)
                 .methods(setOf(Method.POST, Method.DELETE))
                 .keyGenerator { "orig-key" }
                 .respectExisting(false)
@@ -276,7 +276,7 @@ class IdempotencyTest {
         val derived = original.newBuilder().respectExisting(true).build()
         val existing = request(Method.DELETE, customHeader.caseSensitiveName, "existing-key")
 
-        assertEquals(customHeader, copy.header)
+        assertEquals(customHeader, copy.headerName)
         forEachDriver { send, label ->
             val copyVal = sendWith(copy, existing, send).headers.get(customHeader)
             val origVal = sendWith(original, existing, send).headers.get(customHeader)

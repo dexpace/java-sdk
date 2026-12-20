@@ -1704,7 +1704,7 @@ class EngineTest {
             "redirectPredicate" ->
                 builder.install(Redirect.builder().shouldRedirect { throwExpected(expected) }.build())
             "retryPredicate" ->
-                builder.install(Retry.builder().retryIf { throwExpected(expected) }.build())
+                builder.install(Retry.builder().shouldRetry { throwExpected(expected) }.build())
             "retryDelay" ->
                 builder.install(Retry.builder().delay { throwExpected(expected) }.build())
         }

@@ -31,7 +31,7 @@ final class SmallPluginsJavaTest {
         IdempotencyKeyGenerator generator = () -> "java-key-1";
         Idempotency idempotency =
                 Idempotency.builder()
-                        .header(Idempotency.DEFAULT_HEADER)
+                        .headerName(Idempotency.DEFAULT_HEADER_NAME)
                         .methods(EnumSet.of(Method.POST))
                         .keyGenerator(generator)
                         .respectExisting(true)

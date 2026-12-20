@@ -33,7 +33,7 @@ import java.time.Duration
 internal class RetryStage(
     private val config: Retry,
 ) : SlotStage {
-    private val isDefaultPredicate: Boolean = config.retryIf === Retry.defaultRetryIf()
+    private val isDefaultPredicate: Boolean = config.shouldRetry === Retry.defaultShouldRetry()
     private val hasCustomDelay: Boolean = config.delay != null
 
     override val description: String =
@@ -168,7 +168,7 @@ internal class RetryStage(
         val context = RetryContext(request, call, response, null, parsedHint)
         val shouldRetry =
             try {
-                config.retryIf.shouldRetry(context)
+                config.shouldRetry.shouldRetry(context)
             } catch (e: Error) {
                 throw e
             } catch (t: Throwable) {
@@ -231,7 +231,7 @@ internal class RetryStage(
             val ctx = RetryContext(request, call, null, error, null)
             val shouldRetry =
                 try {
-                    config.retryIf.shouldRetry(ctx)
+                    config.shouldRetry.shouldRetry(ctx)
                 } catch (e: Error) {
                     throw e
                 } catch (t: Throwable) {

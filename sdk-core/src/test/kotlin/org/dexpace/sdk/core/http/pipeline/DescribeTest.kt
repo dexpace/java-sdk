@@ -210,21 +210,21 @@ class DescribeTest {
     fun `idempotency header mismatch warning is absent when headers match case-insensitively or Retry is removed`() {
         val matchingCase =
             HttpPipeline.builder(BlockingFakeTransport())
-                .install(Idempotency.builder().header(HttpHeaderName.fromString("idempotency-key")).build())
+                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("idempotency-key")).build())
                 .build()
         assertFalse(matchingCase.describe().contains("warnings:"), "case-only difference must not warn")
 
         val matchingCustom =
             HttpPipeline.builder(BlockingFakeTransport())
                 .install(Retry.builder().idempotencyHeader(HttpHeaderName.fromString("X-Idem")).build())
-                .install(Idempotency.builder().header(HttpHeaderName.fromString("x-idem")).build())
+                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("x-idem")).build())
                 .build()
         assertFalse(matchingCustom.describe().contains("warnings:"), "matching custom headers must not warn")
 
         val noRetry =
             HttpPipeline.builder(BlockingFakeTransport())
                 .remove(Retry.ID)
-                .install(Idempotency.builder().header(HttpHeaderName.fromString("X-Custom-Key")).build())
+                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("X-Custom-Key")).build())
                 .build()
         assertFalse(noRetry.describe().contains("warnings:"), "absent Retry must not emit mismatch warning")
     }
@@ -282,7 +282,7 @@ class DescribeTest {
         return HttpPipeline.builder(BlockingFakeTransport())
             .executor(Executor { it.run() })
             .scheduler(ManualScheduler())
-            .install(Idempotency.builder().header(HttpHeaderName.X_REQUEST_ID).build())
+            .install(Idempotency.builder().headerName(HttpHeaderName.X_REQUEST_ID).build())
             .install(apiKeyAuth)
             .install(metricsPlugin)
             .install(tracePlugin)

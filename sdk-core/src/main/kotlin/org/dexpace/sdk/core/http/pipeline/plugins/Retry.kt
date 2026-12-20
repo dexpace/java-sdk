@@ -27,7 +27,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  *
  * Retries failed exchanges iteratively on both blocking (`send`) and asynchronous (`sendAsync`)
  * paths when BOTH axes hold:
- * 1. **Retryable condition** — judged by [retryIf] (by default [defaultRetryIf]: statuses `408`,
+ * 1. **Retryable condition** — judged by [shouldRetry] (by default [defaultShouldRetry]: statuses `408`,
  *    `429`, and `500..599` except `501` and `505`; `IOException`s honoring [Retryable] on the
  *    error or its cause chain, falling back to `IOException`/`TimeoutException`). Cancelled calls,
  *    expired call deadlines, and interrupted threads are always terminal and never retried.
@@ -41,7 +41,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * tracked in #566:
  * - A non-idempotent request (such as `POST` or `PATCH`) with a **replayable** body is considered
  *   re-sendable even without [idempotencyHeader]. Callers that require strict RFC 9110 §9.2.2
- *   idempotency should install an idempotency-key plugin or supply a custom [retryIf] predicate
+ *   idempotency should install an idempotency-key plugin or supply a custom [shouldRetry] predicate
  *   that rejects non-idempotent methods without a key.
  * - The default retry budget (`maxRetries = 2`, three total sends) may retry a failed automatic
  *   retry; callers wanting at most one retry can configure `maxRetries(1)`.
@@ -72,7 +72,7 @@ public class Retry private constructor(
     public val fixedDelay: Duration?,
     retryAfterHeaders: List<HttpHeaderName>,
     /** Predicate deciding whether a response or `IOException` is retryable. */
-    public val retryIf: RetryPredicate,
+    public val shouldRetry: RetryPredicate,
     /** Optional caller delay override consulted before pacing headers and backoff. */
     public val delay: RetryDelay?,
     /** Request header whose presence makes a body-less non-idempotent request re-sendable. */
@@ -117,7 +117,7 @@ public class Retry private constructor(
         private var maxWait: Duration = defaultMaxWait
         private var fixedDelay: Duration? = null
         private var retryAfterHeaders: List<HttpHeaderName> = defaultRetryAfterHeaders
-        private var retryIf: RetryPredicate = DefaultRetryPredicate
+        private var shouldRetry: RetryPredicate = DefaultRetryPredicate
         private var delay: RetryDelay? = null
         private var idempotencyHeader: HttpHeaderName = HttpHeaderName.IDEMPOTENCY_KEY
         private var attemptHeader: HttpHeaderName? = null
@@ -129,7 +129,7 @@ public class Retry private constructor(
             this.maxWait = source.maxWait
             this.fixedDelay = source.fixedDelay
             this.retryAfterHeaders = ArrayList(source.retryAfterHeaders)
-            this.retryIf = source.retryIf
+            this.shouldRetry = source.shouldRetry
             this.delay = source.delay
             this.idempotencyHeader = source.idempotencyHeader
             this.attemptHeader = source.attemptHeader
@@ -195,15 +195,15 @@ public class Retry private constructor(
 
         /**
          * Sets the [RetryPredicate] deciding whether a response or `IOException` is retryable
-         * (default [defaultRetryIf]).
+         * (default [defaultShouldRetry]).
          *
          * Cancellation, call-deadline expiry, and thread interruption always prevent retries even
          * when a custom predicate returns `true`. See [Retry] class KDoc and #566 regarding RFC
          * 9110 §9.2.2 idempotency and multi-retry defaults when customizing retry policy.
          */
-        public fun retryIf(value: RetryPredicate): Builder =
+        public fun shouldRetry(value: RetryPredicate): Builder =
             apply {
-                this.retryIf = value
+                this.shouldRetry = value
             }
 
         /**
@@ -253,7 +253,7 @@ public class Retry private constructor(
                 maxWait = maxWait,
                 fixedDelay = fixed,
                 retryAfterHeaders = retryAfterHeaders,
-                retryIf = retryIf,
+                shouldRetry = shouldRetry,
                 delay = delay,
                 idempotencyHeader = idempotencyHeader,
                 attemptHeader = attemptHeader,
@@ -296,7 +296,7 @@ public class Retry private constructor(
          *    or `TimeoutException` anywhere in the cause chain.
          */
         @JvmStatic
-        public fun defaultRetryIf(): RetryPredicate = DefaultRetryPredicate
+        public fun defaultShouldRetry(): RetryPredicate = DefaultRetryPredicate
     }
 }
 

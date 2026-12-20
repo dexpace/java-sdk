@@ -41,14 +41,14 @@ class RetryJavaTest {
                         .maxWait(Duration.ofSeconds(5))
                         .fixedDelay(Duration.ZERO)
                         .retryAfterHeaders(Collections.singletonList(HttpHeaderName.RETRY_AFTER))
-                        .retryIf(ctx -> ctx.getResponse() != null && ctx.getResponse().getStatus().getCode() == 503)
+                        .shouldRetry(ctx -> ctx.getResponse() != null && ctx.getResponse().getStatus().getCode() == 503)
                         .delay(ctx -> Duration.ZERO)
                         .idempotencyHeader(HttpHeaderName.IDEMPOTENCY_KEY)
                         .attemptHeader(HttpHeaderName.fromString("X-Attempt"))
                         .build();
 
         assertEquals(Retry.ID, retry.getId());
-        assertNotNull(Retry.defaultRetryIf());
+        assertNotNull(Retry.defaultShouldRetry());
         assertEquals(HttpHeaderName.X_SHOULD_RETRY, ServerOverrideRetryPredicate.DEFAULT_HEADER_NAME);
 
         ServerOverrideRetryPredicate defaultOverride = new ServerOverrideRetryPredicate();

@@ -319,7 +319,7 @@ All built-in plugins live in `org.dexpace.sdk.core.http.pipeline.plugins`:
 | `maxWait` | `60 s` | Longest single wait including server pacing hints; longer waits give up. |
 | `fixedDelay` | `null` | Optional flat delay replacing exponential backoff when no override or pacing hint applies. |
 | `retryAfterHeaders` | `[Retry-After, Retry-After-Ms, x-ms-retry-after-ms]` | Consulted in order for server pacing hints. |
-| `retryIf` | `Retry.defaultRetryIf()` | False if cancelled/deadline-exceeded/interrupted; responses `408`, `429`, `500..599` except `501` and `505`; errors checking first `Retryable`, else `IOException`/`TimeoutException` in cause chain. |
+| `shouldRetry` | `Retry.defaultShouldRetry()` | False if cancelled/deadline-exceeded/interrupted; responses `408`, `429`, `500..599` except `501` and `505`; errors checking first `Retryable`, else `IOException`/`TimeoutException` in cause chain. |
 | `delay` | `null` | Optional `RetryDelay` override consulted before pacing headers and backoff. |
 | `idempotencyHeader` | `Idempotency-Key` | Presence makes a body-less non-idempotent request eligible for retry. |
 | `attemptHeader` | `null` | Optional header stamped with the 1-based attempt number (`1`, `2`, ...). |

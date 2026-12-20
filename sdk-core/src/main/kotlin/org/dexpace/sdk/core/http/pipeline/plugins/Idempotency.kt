@@ -33,7 +33,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * a custom [IdempotencyKeyGenerator] is the caller's responsibility.
  */
 public class Idempotency private constructor(
-    internal val header: HttpHeaderName,
+    internal val headerName: HttpHeaderName,
     private val methods: Set<Method>,
     private val keyGenerator: IdempotencyKeyGenerator,
     private val respectExisting: Boolean,
@@ -46,11 +46,11 @@ public class Idempotency private constructor(
             if (request.method !in methods) {
                 return@onRequest request
             }
-            if (respectExisting && request.headers.contains(header)) {
+            if (respectExisting && request.headers.contains(headerName)) {
                 return@onRequest request
             }
             request.newBuilder()
-                .setHeader(header, requireNonNullResult(keyGenerator.newKey(), "IdempotencyKeyGenerator.newKey"))
+                .setHeader(headerName, requireNonNullResult(keyGenerator.newKey(), "IdempotencyKeyGenerator.newKey"))
                 .build()
         }
     }
@@ -59,26 +59,26 @@ public class Idempotency private constructor(
     public fun newBuilder(): Builder = Builder(this)
 
     override fun toString(): String =
-        "Idempotency(header=${header.caseSensitiveName}, methods=$methods, respectExisting=$respectExisting)"
+        "Idempotency(headerName=${headerName.caseSensitiveName}, methods=$methods, respectExisting=$respectExisting)"
 
     /** Mutable builder for [Idempotency]. */
     public class Builder internal constructor() : SdkBuilder<Idempotency> {
-        private var header: HttpHeaderName = DEFAULT_HEADER
+        private var headerName: HttpHeaderName = DEFAULT_HEADER_NAME
         private var methods: Set<Method> = DEFAULT_METHODS
         private var keyGenerator: IdempotencyKeyGenerator = defaultKeyGenerator
         private var respectExisting: Boolean = DEFAULT_RESPECT_EXISTING
 
         internal constructor(plugin: Idempotency) : this() {
-            this.header = plugin.header
+            this.headerName = plugin.headerName
             this.methods = plugin.methods
             this.keyGenerator = plugin.keyGenerator
             this.respectExisting = plugin.respectExisting
         }
 
         /** Sets the header name to write. Defaults to [HttpHeaderName.IDEMPOTENCY_KEY]. */
-        public fun header(value: HttpHeaderName): Builder =
+        public fun headerName(value: HttpHeaderName): Builder =
             apply {
-                this.header = value
+                this.headerName = value
             }
 
         /**
@@ -97,7 +97,7 @@ public class Idempotency private constructor(
             }
 
         /**
-         * Sets whether an existing [header] on the request is preserved without invoking
+         * Sets whether an existing [headerName] on the request is preserved without invoking
          * [keyGenerator]. Defaults to `true`.
          */
         public fun respectExisting(value: Boolean): Builder =
@@ -108,7 +108,7 @@ public class Idempotency private constructor(
         /** Builds an immutable [Idempotency] plugin. */
         override fun build(): Idempotency =
             Idempotency(
-                header = header,
+                headerName = headerName,
                 methods = methods,
                 keyGenerator = keyGenerator,
                 respectExisting = respectExisting,
@@ -121,7 +121,7 @@ public class Idempotency private constructor(
 
         /** Default idempotency header name (`Idempotency-Key`). */
         @JvmField
-        public val DEFAULT_HEADER: HttpHeaderName = HttpHeaderName.IDEMPOTENCY_KEY
+        public val DEFAULT_HEADER_NAME: HttpHeaderName = HttpHeaderName.IDEMPOTENCY_KEY
 
         /** Default method set: `POST`, `PUT`, and `PATCH`. */
         @JvmField

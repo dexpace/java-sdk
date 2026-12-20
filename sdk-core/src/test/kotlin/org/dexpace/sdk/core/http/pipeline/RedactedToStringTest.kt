@@ -291,7 +291,7 @@ class RedactedToStringTest {
     ): List<Pair<String, String>> {
         val retryPlugin =
             org.dexpace.sdk.core.http.pipeline.plugins.Retry.builder()
-                .retryIf { true }
+                .shouldRetry { true }
                 .delay { java.time.Duration.ofMillis(10) }
                 .attemptHeader(HttpHeaderName.fromString("X-Attempt"))
                 .build()

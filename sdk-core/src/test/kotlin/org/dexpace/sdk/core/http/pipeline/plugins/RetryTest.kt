@@ -91,7 +91,7 @@ import kotlin.test.assertTrue
  *   SD-54 — `Retry.builder().maxRetries(-1).build()` throws `IllegalArgumentException`.
  * - `RetryStepTest` / `DefaultAsyncRetryStepTest` "throwing predicate wrapped in
  *   IllegalStateException" and "throwing delayFromCondition falls back to default delay": *changed*
- *   by SD-23 — exceptions from `retryIf` and `delay` propagate unchanged after closing any held
+ *   by SD-23 — exceptions from `shouldRetry` and `delay` propagate unchanged after closing any held
  *   response and attaching the suppressed trail.
  * - `RetryRecoveryTest` "totalTimeout clamping hint and waiting": *changed* by SD-55 / RETRY-46 —
  *   Retry gives up without waiting when the chosen delay exceeds `maxWait` or is not shorter than
@@ -144,7 +144,7 @@ class RetryTest {
                     .enqueueSync { r, _ -> response(r, Status.OK) }
             val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO)
             if (custom) {
-                retry.retryIf { true }
+                retry.shouldRetry { true }
             }
             val pipeline = HttpPipeline.builder(transport).clock(throwingNow).install(retry.build()).build()
 
@@ -262,7 +262,7 @@ class RetryTest {
             listOf(HttpHeaderName.RETRY_AFTER, HttpHeaderName.RETRY_AFTER_MS, HttpHeaderName.X_MS_RETRY_AFTER_MS),
             defaults.retryAfterHeaders,
         )
-        assertSame(Retry.defaultRetryIf(), defaults.retryIf)
+        assertSame(Retry.defaultShouldRetry(), defaults.shouldRetry)
         assertNull(defaults.delay)
         assertEquals(HttpHeaderName.IDEMPOTENCY_KEY, defaults.idempotencyHeader)
         assertNull(defaults.attemptHeader)
@@ -311,7 +311,7 @@ class RetryTest {
     // ---- Status axis ----
 
     @Test
-    fun `default status classifier, HttpException flag, and defaultRetryIf agree across all statuses 100 to 599`() {
+    fun `default status classifier, HttpException flag, and defaultShouldRetry agree across all statuses 100 to 599`() {
         val req = request()
         val retryableCodes = setOf(408, 429) + (500..599).filter { it != 501 && it != 505 }.toSet()
         for (code in 100..599) {
@@ -319,7 +319,7 @@ class RetryTest {
             assertEquals(expected, RetryUtils.isRetryable(code), "RetryUtils mismatch for $code")
             val resp = response(req, Status.fromCode(code))
             val ctx = RetryContext(req, Call.NONE, resp, null, null)
-            assertEquals(expected, Retry.defaultRetryIf().shouldRetry(ctx), "defaultRetryIf mismatch for $code")
+            assertEquals(expected, Retry.defaultShouldRetry().shouldRetry(ctx), "defaultShouldRetry mismatch for $code")
             if (code >= 400) {
                 val ex = HttpExceptionFactory.fromResponse(resp)
                 assertEquals(expected, ex.isRetryable, "HttpException.isRetryable mismatch for $code")
@@ -422,8 +422,8 @@ class RetryTest {
             for (factory in nonRetryableIos) {
                 val err = factory()
                 assertFalse(
-                    Retry.defaultRetryIf().shouldRetry(RetryContext(request(), Call.NONE, null, err, null)),
-                    "defaultRetryIf must return false for ${err.javaClass.simpleName}",
+                    Retry.defaultShouldRetry().shouldRetry(RetryContext(request(), Call.NONE, null, err, null)),
+                    "defaultShouldRetry must return false for ${err.javaClass.simpleName}",
                 )
                 val hookCalls = AtomicInteger(0)
                 val transport = FakeHttpTransport().enqueueSync { r, _ -> response(r, Status.OK) }
@@ -470,7 +470,7 @@ class RetryTest {
     }
 
     @Test
-    fun `cyclic cause chain terminates cleanly in defaultRetryIf`() {
+    fun `cyclic cause chain terminates cleanly in defaultShouldRetry`() {
         val e1 = IOException("e1")
         val e2 = IOException("e2", e1)
         val nonRetryable = CustomRetryableIo(false, "root", e2)
@@ -498,17 +498,17 @@ class RetryTest {
                 IOException("plain io"),
                 CustomRetryableIo(true),
             )
-        // Direct defaultRetryIf check so a mutation swapping Rule 2 and Rule 4 is always killed
+        // Direct defaultShouldRetry check so a mutation swapping Rule 2 and Rule 4 is always killed
         for (err in retryableErrors) {
             val ctx = RetryContext(req, Call.NONE, null, err, null)
             assertTrue(
-                Retry.defaultRetryIf().shouldRetry(ctx),
+                Retry.defaultShouldRetry().shouldRetry(ctx),
                 "uninterrupted ${err.javaClass.simpleName} should retry",
             )
             Thread.currentThread().interrupt()
             try {
                 assertFalse(
-                    Retry.defaultRetryIf().shouldRetry(ctx),
+                    Retry.defaultShouldRetry().shouldRetry(ctx),
                     "interrupted thread must return false for ${err.javaClass.simpleName}",
                 )
             } finally {
@@ -1209,18 +1209,18 @@ class RetryTest {
         }
     }
 
-    // ---- Throwing retryIf and RetryDelay (SD-23, RETRY-40, #284) ----
+    // ---- Throwing shouldRetry and RetryDelay (SD-23, RETRY-40, #284) ----
 
     @Test
-    fun `throwing retryIf or RetryDelay on response path closes response and propagates unchanged`() {
+    fun `throwing shouldRetry or RetryDelay on response path closes response and propagates unchanged`() {
         for (mode in drivers) {
             val body1 = CloseCountingResponseBody.ofText("503")
             val boom1 = IllegalStateException("predicate boom")
             val t1 = FakeHttpTransport().enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE, body = body1) }
-            val r1 = Retry.builder().maxRetries(2).retryIf { throw boom1 }.build()
+            val r1 = Retry.builder().maxRetries(2).shouldRetry { throw boom1 }.build()
             val thrown1 = assertFailsWith<IllegalStateException> { runCall(mode, t1, r1) }
             assertSame(boom1, thrown1)
-            assertEquals(1, body1.closeCount, "[$mode] Throwing retryIf must close response")
+            assertEquals(1, body1.closeCount, "[$mode] Throwing shouldRetry must close response")
 
             val body2 = CloseCountingResponseBody.ofText("503")
             val boom2 = IllegalArgumentException("delay boom")
@@ -1233,7 +1233,7 @@ class RetryTest {
     }
 
     @Test
-    fun `throwing retryIf or RetryDelay on exception path propagates unchanged with suppressed trail`() {
+    fun `throwing shouldRetry or RetryDelay on exception path propagates unchanged with suppressed trail`() {
         for (mode in drivers) {
             val io1 = NetworkException("io1")
             val io2 = NetworkException("io2")
@@ -1243,7 +1243,7 @@ class RetryTest {
                 Retry.builder()
                     .maxRetries(2)
                     .fixedDelay(Duration.ZERO)
-                    .retryIf { ctx ->
+                    .shouldRetry { ctx ->
                         if (ctx.call.attempt == 2) {
                             throw boom3
                         }
@@ -1270,7 +1270,7 @@ class RetryTest {
     fun `ServerOverrideRetryPredicate handles truthy, falsy, unrecognized, and exception paths`() {
         for (mode in drivers) {
             val predicate = ServerOverrideRetryPredicate()
-            val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).retryIf(predicate).build()
+            val retry = Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).shouldRetry(predicate).build()
 
             for (token in listOf("true", "TRUE", " 1 ", "yes", "RETRY")) {
                 val t =
@@ -1318,7 +1318,7 @@ class RetryTest {
                 Retry.builder()
                     .maxRetries(1)
                     .fixedDelay(Duration.ZERO)
-                    .retryIf(ServerOverrideRetryPredicate(customHeader))
+                    .shouldRetry(ServerOverrideRetryPredicate(customHeader))
                     .build()
             val tCustom =
                 FakeHttpTransport()
@@ -1327,7 +1327,11 @@ class RetryTest {
             runCall(mode, tCustom, customRetry).use { assertEquals(200, it.status.code) }
 
             val defaultRetry =
-                Retry.builder().maxRetries(1).fixedDelay(Duration.ZERO).retryIf(ServerOverrideRetryPredicate()).build()
+                Retry.builder()
+                    .maxRetries(1)
+                    .fixedDelay(Duration.ZERO)
+                    .shouldRetry(ServerOverrideRetryPredicate())
+                    .build()
             val tUnsafe =
                 FakeHttpTransport()
                     .enqueueSync { r, _ ->

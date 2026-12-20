@@ -701,10 +701,10 @@ internal object PipelineCompiler {
     ) {
         val idempotency = indexedPlugins.firstOrNull { it.plugin is Idempotency }?.plugin as? Idempotency ?: return
         val retry = indexedPlugins.firstOrNull { it.plugin is Retry }?.plugin as? Retry ?: return
-        if (idempotency.header != retry.idempotencyHeader) {
+        if (idempotency.headerName != retry.idempotencyHeader) {
             sb.append("  warnings:\n")
             sb.append("    - Idempotency header '")
-                .append(idempotency.header.caseSensitiveName)
+                .append(idempotency.headerName.caseSensitiveName)
                 .append("' differs from Retry idempotencyHeader '")
                 .append(retry.idempotencyHeader.caseSensitiveName)
                 .append("'\n")

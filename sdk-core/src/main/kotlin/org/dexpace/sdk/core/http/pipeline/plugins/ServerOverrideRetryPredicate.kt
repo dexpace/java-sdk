@@ -34,7 +34,7 @@ public class ServerOverrideRetryPredicate
     @JvmOverloads
     constructor(
         public val headerName: HttpHeaderName = DEFAULT_HEADER_NAME,
-        public val delegate: RetryPredicate = Retry.defaultRetryIf(),
+        public val delegate: RetryPredicate = Retry.defaultShouldRetry(),
     ) : RetryPredicate {
         override fun shouldRetry(context: RetryContext): Boolean {
             val response = context.response ?: return delegate.shouldRetry(context)
