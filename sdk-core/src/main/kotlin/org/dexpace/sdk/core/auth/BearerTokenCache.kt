@@ -635,6 +635,10 @@ internal class BearerTokenCache(
                     finishWithError(vm, runnerCall)
                     throw vm
                 } catch (t: Throwable) {
+                    // No region of this fetch covers getTokenAsync, so this reads true only inside an
+                    // outer region of the call, whose exit clears the cancel's interrupt anyway. It
+                    // keeps the restore off the flag until then, while finishWithError runs other
+                    // waiters inline, and both fetch sites on one rule.
                     val cancelDelivered = isInterruptFromCancel(t, runnerCall)
                     val cacheInterrupted = releaseRunnerThread()
                     finishWithError(asCallerInterrupt(t, cacheInterrupted, cancelDelivered), runnerCall)
