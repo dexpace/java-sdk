@@ -161,6 +161,27 @@ class SecretCheckTest {
     }
 
     @Test
+    fun `a stripped spelling that no longer parses keeps a bracketed host's port`() {
+        // `http://x@[bad]:8443/...` does not parse once stripped, so the URL is rebuilt from its
+        // parts: `[bad]` stays the host and 8443 the port, never folded into the host (TRUST-3).
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .secretQueryParameter("api_key")
+                .onRequest(Position.ATTEMPT) { req, _ ->
+                    req.newBuilder().url("http://u:pw@x@[bad]:8443/p?api_key=SECRET&k=v").build()
+                }
+                .build()
+
+        pipeline.send(Request.builder().get().url("https://a.example/v1").build()).close()
+
+        val sent = transport.requests.single().url
+        assertEquals("[bad]", sent.host)
+        assertEquals(8443, sent.port)
+        assertEquals("/p?k=v", sent.file)
+    }
+
+    @Test
     fun `strips secret query names decoded and case-insensitively while keeping remaining query byte-exact`() {
         val events = mutableListOf<SecretStripped>()
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
