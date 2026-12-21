@@ -2234,6 +2234,45 @@ class AuthTest {
         }
     }
 
+    @Test
+    fun `a token with a tab passes the fetch check and is cached`() {
+        // The fetch refuses only what the Authorization header refuses: a tab is a control
+        // character the header carries, so a token holding one is cached and sent as it is.
+        val fetches = AtomicInteger(0)
+        val bearer =
+            HttpBearerAuthenticator(
+                "oauth",
+                TokenCredential { _, _ ->
+                    fetches.incrementAndGet()
+                    BearerToken("ab\tcd", null)
+                },
+            )
+        val sent = CopyOnWriteArrayList<String?>()
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val transport =
+                FakeHttpTransport().respond { req, _ ->
+                    sent.add(req.headers.get(HttpHeaderName.AUTHORIZATION))
+                    okResponse(req)
+                }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(pool)
+                    .install(
+                        Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                    )
+                    .build()
+
+            pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS).close()
+            pipeline.send(getRequest()).close()
+
+            assertEquals(listOf<String?>("Bearer ab\tcd", "Bearer ab\tcd"), sent.toList())
+            assertEquals(1, fetches.get(), "the token must be cached")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
     private fun saturateExecutor(
         executor: java.util.concurrent.Executor,
         releaseBlocker: CountDownLatch,
