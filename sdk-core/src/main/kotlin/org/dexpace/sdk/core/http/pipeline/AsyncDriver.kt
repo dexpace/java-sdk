@@ -63,11 +63,11 @@ internal object AsyncDriver {
  *   cancelled and the future failed with what it threw, unless the call already ended, so a call it
  *   already resumed sends nothing more. A virtual-machine error is rethrown: from `sendAsync` for
  *   the first task, after closing a response its future already holds, which nobody receives
- *   (SEAM-30); to the thread dispatching a resumption, except inside a stage's completion callback,
- *   where `CompletableFuture` records it in a stage nobody reads: the future fails with it unless
- *   the call already ended, when nothing holds it (#602). A scheduler that rejects Retry's backoff fails
- *   the call the same way, so the retryable response it was waiting to re-send is closed, not
- *   returned (#317 records this for the deleted RetryRecovery).
+ *   (SEAM-30); to the thread dispatching a resumption, except inside a stage's completion callback
+ *   or a scheduler's timer task, which record what they throw where nobody reads it: the future
+ *   fails with it unless the call already ended, when nothing holds it (#602). A scheduler that
+ *   rejects Retry's backoff fails the call the same way, so the retryable response it was waiting
+ *   to re-send is closed, not returned (#317 records this for the deleted RetryRecovery).
  */
 internal class CallFuture(
     private val call: Call,

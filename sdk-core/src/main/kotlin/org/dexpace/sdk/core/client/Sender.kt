@@ -207,7 +207,7 @@ private fun <T> sendAsyncWithHandler(
                 if (Thread.currentThread() === caller) {
                     // On the caller's thread this runs inside the `whenComplete` call, which records
                     // what it throws, and the caller rethrows it once that call returns; or after
-                    // `sendAsync` returned, when nothing reads it.
+                    // `sendAsync` returned, when nothing reads it (#602).
                     callerError = vm
                     callerResponse = response
                 }

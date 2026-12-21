@@ -86,8 +86,8 @@ import java.util.function.Consumer
  * surfaces through the result future. That holds for a virtual-machine error (out of memory, stack
  * overflow) too, and for one from the strategy's parse, a page's close or the send: the walk records
  * it in the result future and does not rethrow it on the executor's thread, as PIPE-57's rethrow
- * covers only the future `sendAsync` returns (#603). One the executor throws as the walk starts is rethrown
- * to the caller of the method that started it.
+ * covers only the future `sendAsync` returns (#603). One the executor throws as the walk starts is
+ * rethrown to the caller of the method that started it.
  *
  * ## Cancellation
  *

@@ -240,9 +240,10 @@ class WaitsTest {
     @Test
     @org.junit.jupiter.api.Timeout(30)
     fun `a wait names the deadline it read though its attempt deadline stops as it reads the clock`() {
-        // CALL-5 at each wait that keeps the deadline it began with: the clock stops the attempt
-        // deadline the first time the wait reads it, just after the wait read its deadline, so the
-        // wait still ends at that attempt deadline and names it, and the call, with time left, goes on.
+        // CALL-5 at each wait that keeps the deadline it began with (#604): the clock stops the
+        // attempt deadline the first time the wait reads it, just after the wait read its deadline,
+        // so the wait still ends at that attempt deadline and names it, and the call, with time left,
+        // goes on.
         val options =
             RequestOptions.builder().timeout(
                 Duration.ofMillis(1000),
@@ -502,9 +503,10 @@ class WaitsTest {
     @Test
     @org.junit.jupiter.api.Timeout(30)
     fun `a sleep or await whose wait ends early keeps the deadline it began with`() {
-        // CALL-8 and CALL-5, as the known limitation sleep's and await's docs state: a wait that ends
-        // short of its bound is repeated toward the deadline in force when it began, so an attempt
-        // deadline stopped while it waits still ends it, named, and one coming into force does not.
+        // CALL-8 and CALL-5, as the known limitation sleep's and await's docs state (#604): a wait
+        // that ends short of its bound is repeated toward the deadline in force when it began, so an
+        // attempt deadline stopped while it waits still ends it, named, and one coming into force
+        // does not.
         val wakesEarly =
             fakeClock({ duration -> Thread.sleep(minOf(duration.toMillis(), 20L)) }) { System.nanoTime() }
         val waits =
@@ -551,8 +553,8 @@ class WaitsTest {
     fun `an engine wait on a stage that times out early keeps the deadline it began with`() {
         // As for await above, at the engine's blocking wait for a stage, which an async call with a
         // deadline and no scheduler takes: an attempt deadline stopped while it waits still ends the
-        // wait, named, and one coming into force does not. Each end is measured from the deadline
-        // the wait began with, which the engine set before the stage ran.
+        // wait, named, and one coming into force does not (#604). Each end is measured from the
+        // deadline the wait began with, which the engine set before the stage ran.
         val sched = Executors.newSingleThreadScheduledExecutor()
         val pool = Executors.newSingleThreadExecutor()
         try {

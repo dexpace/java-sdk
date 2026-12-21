@@ -319,8 +319,8 @@ public class Call internal constructor(
      * left when it begins, unbounded with no deadline in force, and reads the deadlines again when
      * that round's wait returns, so a deadline stopped, re-armed or coming into force during a round
      * is seen only then: a wait that uses all it is given can run past a new one, a known limitation
-     * against CALL-8 (#604). The deadline is the clock's alone, so a clock that lags real time, or does not
-     * move, holds the wait until it reaches it (CALL-8).
+     * against CALL-8 (#604). The deadline is the clock's alone, so a clock that lags real time, or
+     * does not move, holds the wait until it reaches it (CALL-8).
      *
      * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
      * @throws DeadlineExceededException if the call deadline passes before [wait] succeeds.
