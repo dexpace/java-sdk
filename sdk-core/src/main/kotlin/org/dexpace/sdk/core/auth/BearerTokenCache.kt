@@ -761,10 +761,10 @@ internal class BearerTokenCache(
                 finishWithError(IllegalStateException("TokenCredential returned an already-expired token"), runnerCall)
                 return
             }
-            // A token no header can carry (a line break, another control character, a non-ASCII
-            // byte) fails the fetch rather than enter the cache: stamping it would throw where an
-            // async waiter learns of it, inside this fetch's completion, and leave that waiter's
-            // future pending (PIPE-57).
+            // A token no header can carry (a line break, any other control character but a tab, a
+            // non-ASCII character) fails the fetch rather than enter the cache: stamping it would
+            // throw where an async waiter learns of it, inside this fetch's completion, and leave
+            // that waiter's future pending (PIPE-57).
             try {
                 requireValidHeaderValues(
                     HttpHeaderName.AUTHORIZATION.caseInsensitiveName,
