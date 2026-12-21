@@ -695,6 +695,17 @@ class AsyncPaginatorTest {
     }
 
     @Test
+    fun `a virtual-machine error from the walk executor fails the walk and is rethrown`() {
+        // PIPE-57: the error completes the walk's future and is rethrown on the thread that caught
+        // it, here the caller's, where the first dispatch is made.
+        val overflow = InternalError("walk executor failed")
+        val paginator =
+            AsyncPaginator(threePageSender(), initialRequest(), strategy(), executor = Executor { throw overflow })
+
+        assertSame(overflow, assertFailsWith<InternalError> { paginator.forEachAsync(Consumer<String> { }) })
+    }
+
+    @Test
     fun `forEachPageAsync delivers rich pages in order`() {
         val sender = threePageSender()
         val paginator = AsyncPaginator(sender, initialRequest(), strategy())

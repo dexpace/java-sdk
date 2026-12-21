@@ -275,11 +275,16 @@ public class AsyncPaginator<T>
 
             /**
              * Dispatches the trampoline loop onto [walkExecutor]. A rejected dispatch (executor
-             * shut down or saturated) closes any staged response and fails the walk cleanly.
+             * shut down or saturated) closes any staged response and fails the walk cleanly; a
+             * virtual-machine error is also rethrown on the thread that caught it (PIPE-57).
              */
             private fun resume() {
                 try {
                     walkExecutor.execute { drive() }
+                } catch (vm: VirtualMachineError) {
+                    closeStagedResponseQuietly()
+                    result.completeExceptionally(vm)
+                    throw vm
                 } catch (t: Throwable) {
                     closeStagedResponseQuietly()
                     result.completeExceptionally(t)
