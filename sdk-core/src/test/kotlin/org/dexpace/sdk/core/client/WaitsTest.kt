@@ -100,16 +100,17 @@ class WaitsTest {
     }
 
     @Test
-    fun `a deadline that would end at the clock's largest reading is none`() {
-        // CALL-4: that reading is kept for none in force, so a call or attempt deadline that would end
-        // there is none, while one ending a nanosecond earlier is in force.
-        for ((nanosBeforeTheEnd, inForce) in listOf(1_000L to false, 1_001L to true)) {
+    fun `a deadline that would end at or past the largest value a monotonic reading can hold is none`() {
+        // CALL-4: the largest value a monotonic reading can hold is kept for none in force, so a call
+        // or attempt deadline that would end there, or past it as one too large to add would, is none,
+        // while one ending a nanosecond earlier is in force.
+        for ((nanosBeforeTheEnd, inForce) in listOf(999L to false, 1_000L to false, 1_001L to true)) {
             val clock = fakeClock { Long.MAX_VALUE - nanosBeforeTheEnd }
             val timeout = RequestOptions.builder().timeout(Duration.ofNanos(1_000L)).build()
             assertEquals(
                 inForce,
                 Call(Call.nextId(), timeout, clock).hasAnyDeadlineInForce(),
-                "a call deadline $nanosBeforeTheEnd ns before the end of the clock",
+                "a 1000 ns call deadline from $nanosBeforeTheEnd ns before that value",
             )
             val attemptTimeout = RequestOptions.builder().attemptTimeout(Duration.ofNanos(1_000L)).build()
             val call = Call(Call.nextId(), attemptTimeout, clock)
@@ -117,7 +118,7 @@ class WaitsTest {
             assertEquals(
                 inForce,
                 call.hasAnyDeadlineInForce(),
-                "an attempt deadline $nanosBeforeTheEnd ns before the end of the clock",
+                "a 1000 ns attempt deadline from $nanosBeforeTheEnd ns before that value",
             )
         }
     }
@@ -142,14 +143,20 @@ class WaitsTest {
             val waiter =
                 Thread { result.set(runCatching { call.getBeforeDeadline(future, Call.NO_DEADLINE, Long.MAX_VALUE) }) }
             waiter.start()
-            while (waiter.isAlive && waiter.state != Thread.State.WAITING) {
-                Thread.sleep(1)
-            }
+            try {
+                while (waiter.isAlive && waiter.state != Thread.State.WAITING) {
+                    Thread.sleep(1)
+                }
 
-            assertTrue(waiter.isAlive, "the wait ended before its future completed: ${result.get()}")
-            future.complete("done")
-            waiter.join(5_000)
-            assertEquals("done", result.get()?.getOrNull(), "${result.get()}")
+                assertTrue(waiter.isAlive, "the wait ended before its future completed: ${result.get()}")
+                future.complete("done")
+                waiter.join(5_000)
+                assertEquals("done", result.get()?.getOrNull(), "${result.get()}")
+            } finally {
+                future.complete("done")
+                waiter.interrupt()
+                waiter.join(5_000)
+            }
         }
     }
 
@@ -182,9 +189,14 @@ class WaitsTest {
                         chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
                         nextStage: Int,
                     ): org.dexpace.sdk.core.http.response.Response {
+                        // The stage completes only once the wait has begun, so the wait never takes the
+                        // fast path for a stage already done, which arms no timer.
                         val stage = CompletableFuture<Unit>()
                         pool.execute {
-                            Thread.sleep(20)
+                            val giveUpAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                            while (call.activeLeaf == null && System.nanoTime() < giveUpAt) {
+                                Thread.sleep(1)
+                            }
                             stage.complete(Unit)
                         }
                         org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
