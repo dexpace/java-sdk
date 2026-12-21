@@ -55,6 +55,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -114,6 +115,18 @@ class AuthTest {
     private enum class Driver {
         SYNC,
         ASYNC,
+    }
+
+    /** The paths a token fetch takes through a [TokenCredential] (AUTH-42). */
+    private enum class FetchPath {
+        /** `getToken`. */
+        GET_TOKEN,
+
+        /** `getTokenAsync` returning a stage already complete, so the fetch's callback runs inline. */
+        GET_TOKEN_ASYNC_DONE,
+
+        /** `getTokenAsync` returning a stage another thread completes once the fetch waits on it. */
+        GET_TOKEN_ASYNC_LATER,
     }
 
     @BeforeTest
@@ -2193,17 +2206,16 @@ class AuthTest {
     @Test
     fun `a token no header can carry fails the fetch for an async waiter and is not cached`() {
         // PIPE-57: a token with a line break, any other control character but a tab, or a
-        // non-ASCII character fails its fetch where the credential returns it, through getToken
-        // or getTokenAsync, so the async waiter's future fails rather than stay pending on a stamp
-        // that throws inside the fetch's completion, and the next call fetches again rather than
-        // reuse the token.
+        // non-ASCII character fails its fetch on every path the credential returns it by, so the
+        // async waiter's future fails rather than stay pending on a stamp that throws inside the
+        // fetch's completion, and the next call fetches again rather than reuse the token.
         val unfit = listOf("cr\r", "lf\n", "nul\u0000", "del\u007f", "soh\u0001", "e-acute\u00e9")
         val pool = Executors.newFixedThreadPool(2)
         try {
-            for (route in tokenRoutes) {
+            for (path in FetchPath.entries) {
                 for (token in unfit) {
                     val fetches = AtomicInteger(0)
-                    val bearer = HttpBearerAuthenticator("oauth", tokenCredential(route, token, fetches))
+                    val bearer = HttpBearerAuthenticator("oauth", tokenCredential(path, token, fetches))
                     val pipeline =
                         HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
                             .executor(pool)
@@ -2213,7 +2225,7 @@ class AuthTest {
                                 ).defaultSecurity(SecurityRequirement.of("oauth")).build(),
                             )
                             .build()
-                    val label = "$route, ${token.substringBefore(token.last())}"
+                    val label = "$path, ${token.substringBefore(token.last())}"
 
                     val failure =
                         assertFailsWith<java.util.concurrent.ExecutionException>(label) {
@@ -2234,15 +2246,16 @@ class AuthTest {
     }
 
     @Test
-    fun `a token with a tab passes the fetch check and is cached`() {
+    fun `a token of every character the header carries passes the fetch check and is cached`() {
         // HTTP-18: of a token's characters, the fetch refuses only those the Authorization header
-        // refuses. A tab is a control character the header carries, so a token holding one is
-        // cached and sent as it is, whether getToken or getTokenAsync returns it.
+        // refuses. The header carries a tab and every printable ASCII character, so a token holding
+        // them all is cached and sent as it is, on every path the credential returns it by.
+        val token = "a\t" + (' '..'~').joinToString("")
         val pool = Executors.newFixedThreadPool(2)
         try {
-            for (route in tokenRoutes) {
+            for (path in FetchPath.entries) {
                 val fetches = AtomicInteger(0)
-                val bearer = HttpBearerAuthenticator("oauth", tokenCredential(route, "ab\tcd", fetches))
+                val bearer = HttpBearerAuthenticator("oauth", tokenCredential(path, token, fetches))
                 val sent = CopyOnWriteArrayList<String?>()
                 val transport =
                     FakeHttpTransport().respond { req, _ ->
@@ -2259,53 +2272,72 @@ class AuthTest {
                         )
                         .build()
 
-                pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS).close()
-                pipeline.send(getRequest()).close()
+                runCatching {
+                    pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS).close()
+                    pipeline.send(getRequest()).close()
+                }.onFailure { throw AssertionError("$path: the token was refused", it) }
 
-                assertEquals(listOf<String?>("Bearer ab\tcd", "Bearer ab\tcd"), sent.toList(), route)
-                assertEquals(1, fetches.get(), "$route: the token must be cached")
+                assertEquals(listOf<String?>("Bearer $token", "Bearer $token"), sent.toList(), "$path")
+                assertEquals(1, fetches.get(), "$path: the token must be cached")
             }
         } finally {
             pool.shutdownNow()
         }
     }
 
-    /** The two routes a token fetch takes: the credential's `getToken` and its `getTokenAsync`. */
-    private val tokenRoutes = listOf("getToken", "getTokenAsync")
-
-    /**
-     * A credential returning [token] through [route], one of [tokenRoutes]: `getToken`, or
-     * `getTokenAsync` with a `getToken` that fails, so the fetch takes that route alone. Each
-     * fetch counts in [fetches].
-     */
+    /** A credential returning [token] by [path], counting each fetch in [fetches]. */
     private fun tokenCredential(
-        route: String,
+        path: FetchPath,
         token: String,
         fetches: AtomicInteger,
     ): TokenCredential =
-        when (route) {
-            "getToken" ->
+        when (path) {
+            FetchPath.GET_TOKEN ->
                 TokenCredential { _, _ ->
                     fetches.incrementAndGet()
                     BearerToken(token, null)
                 }
-            "getTokenAsync" ->
-                object : TokenCredential {
-                    override fun getToken(
-                        request: TokenRequest,
-                        sender: Sender,
-                    ): BearerToken = error("getTokenAsync should run")
-
-                    override fun getTokenAsync(
-                        request: TokenRequest,
-                        sender: Sender,
-                    ): CompletionStage<BearerToken> {
-                        fetches.incrementAndGet()
-                        return CompletableFuture.completedFuture(BearerToken(token, null))
-                    }
-                }
-            else -> error("no route $route")
+            FetchPath.GET_TOKEN_ASYNC_DONE ->
+                asyncTokenCredential(fetches) { CompletableFuture.completedFuture(BearerToken(token, null)) }
+            FetchPath.GET_TOKEN_ASYNC_LATER ->
+                asyncTokenCredential(fetches) { completedOnceAwaited(BearerToken(token, null)) }
         }
+
+    /** A credential answering through `getTokenAsync` with [stage], whose `getToken` fails. */
+    private fun asyncTokenCredential(
+        fetches: AtomicInteger,
+        stage: () -> CompletionStage<BearerToken>,
+    ): TokenCredential =
+        object : TokenCredential {
+            override fun getToken(
+                request: TokenRequest,
+                sender: Sender,
+            ): BearerToken = error("getTokenAsync should run")
+
+            override fun getTokenAsync(
+                request: TokenRequest,
+                sender: Sender,
+            ): CompletionStage<BearerToken> {
+                fetches.incrementAndGet()
+                return stage()
+            }
+        }
+
+    /**
+     * A stage another thread completes with [token] once something waits on it, or after 5 s, so
+     * the waiter's callback runs on that thread rather than inline where it was attached.
+     */
+    private fun completedOnceAwaited(token: BearerToken): CompletionStage<BearerToken> {
+        val stage = CompletableFuture<BearerToken>()
+        thread(isDaemon = true, name = "token-completer") {
+            val giveUpAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (stage.numberOfDependents == 0 && System.nanoTime() - giveUpAt < 0) {
+                Thread.sleep(1)
+            }
+            stage.complete(token)
+        }
+        return stage
+    }
 
     private fun saturateExecutor(
         executor: java.util.concurrent.Executor,
