@@ -273,29 +273,30 @@ class CallTest {
         val pool = Executors.newSingleThreadExecutor()
         try {
             val sawInterruptInside = AtomicBoolean(false)
-            val future =
-                pool.submit {
-                    BlockingRegions.run(call1, checkSyncInterrupt = false) {
-                        entered.countDown()
-                        try {
-                            heldUntilInterrupted.await(5, TimeUnit.SECONDS)
-                        } catch (_: InterruptedException) {
-                            sawInterruptInside.set(true)
-                            Thread.currentThread().interrupt()
+            // The flag is read in the same task, as the region exits: the pool clears it before the
+            // next task, which could not tell a region that kept it from one that cleared it.
+            val flagAfterExit =
+                pool.submit(
+                    Callable {
+                        BlockingRegions.run(call1, checkSyncInterrupt = false) {
+                            entered.countDown()
+                            try {
+                                heldUntilInterrupted.await(5, TimeUnit.SECONDS)
+                            } catch (_: InterruptedException) {
+                                sawInterruptInside.set(true)
+                                Thread.currentThread().interrupt()
+                            }
                         }
-                    }
-                }
+                        Thread.currentThread().isInterrupted
+                    },
+                )
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             // Only the cancel's interrupt ends the region's wait: a release counted down beside it
             // could end the wait first, in the moment between await checking the interrupt and the count.
             call1.cancel()
-            future.get(10, TimeUnit.SECONDS)
+            val stillInterrupted = flagAfterExit.get(10, TimeUnit.SECONDS)
             assertTrue(sawInterruptInside.get(), "region thread should receive cancel interrupt")
-
-            // Next task on the same pooled thread must see a clean interrupt flag
-            val nextSawInterrupt =
-                pool.submit(Callable { Thread.currentThread().isInterrupted }).get(5, TimeUnit.SECONDS)
-            assertFalse(nextSawInterrupt, "pooled thread must not be poisoned after cancel")
+            assertFalse(stillInterrupted, "the region must clear the interrupt its cancel delivered")
 
             // Case 2: pre-existing interrupt flag survives cancel inside a region
             val call2 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
