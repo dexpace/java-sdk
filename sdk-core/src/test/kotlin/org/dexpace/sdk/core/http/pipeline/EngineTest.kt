@@ -1869,6 +1869,96 @@ class EngineTest {
         assertSame(thrown, assertFailsWith<ExecutionException> { future.get() }.cause)
     }
 
+    @Test
+    fun `an executor that runs a task and then throws ends the call with what it threw`() {
+        // SD-26, PIPE-57: an executor that runs the first task or a resumption in place and then
+        // throws fails the call with what it threw and stops it there: no attempt follows, every
+        // response is closed once and CallFinished is emitted once. A virtual-machine error is also
+        // rethrown, from sendAsync for the first task and to the thread dispatching a resumption.
+        for (onFirstTask in listOf(true, false)) {
+            for (kind in listOf("state", "rejection", "vm")) {
+                val row = "onFirstTask=$onFirstTask kind=$kind"
+                val thrown: Throwable =
+                    when (kind) {
+                        "state" -> IllegalStateException(row)
+                        "rejection" -> RejectedExecutionException(row)
+                        else -> InternalError(row)
+                    }
+                val bodies = CopyOnWriteArrayList<CloseCountingResponseBody>()
+                val stages = CopyOnWriteArrayList<CompletableFuture<Response>>()
+                val attempts = AtomicInteger(0)
+
+                fun response(status: Status): Response {
+                    val body = CloseCountingResponseBody.ofText("r")
+                    bodies.add(body)
+                    return Response.builder().request(
+                        sampleReq,
+                    ).status(status).protocol(Protocol.HTTP_1_1).body(body).build()
+                }
+                val transport = FakeHttpTransport(asyncMode = true)
+                transport.enqueueHandler { _, _ ->
+                    attempts.incrementAndGet()
+                    CompletableFuture.completedFuture(response(Status.SERVICE_UNAVAILABLE))
+                }
+                repeat(3) {
+                    transport.enqueueHandler { _, _ ->
+                        attempts.incrementAndGet()
+                        CompletableFuture<Response>().also { stages.add(it) }
+                    }
+                }
+                val submits = AtomicInteger(0)
+                val throwOn = if (onFirstTask) 1 else 2
+                val executor =
+                    Executor { task ->
+                        val n = submits.incrementAndGet()
+                        task.run()
+                        if (n == throwOn) {
+                            throw thrown
+                        }
+                    }
+                val clock = FixedClock()
+                val scheduler = ManualScheduler(clock)
+                val probe = RejectionProbe(ThreadLocal())
+                val pipeline =
+                    HttpPipeline.builder(transport)
+                        .remove(Retry.ID)
+                        .install(Retry.builder().maxRetries(3).fixedDelay(Duration.ofSeconds(1)).build())
+                        .executor(executor)
+                        .clock(clock)
+                        .scheduler(scheduler)
+                        .eventSink(probe.sink)
+                        .build()
+
+                val sent = runCatching { pipeline.sendAsync(sampleReq) }
+                val dispatched = runCatching { scheduler.runAll() }
+                // Answer each attempt in flight with a retryable status: a call the executor's
+                // failure did not stop would back off and send another attempt.
+                var answered = 0
+                while (answered < stages.size) {
+                    stages[answered++].complete(response(Status.SERVICE_UNAVAILABLE))
+                    scheduler.runAll()
+                }
+
+                if (onFirstTask && kind == "vm") {
+                    assertSame(thrown, sent.exceptionOrNull(), row)
+                } else {
+                    val failure =
+                        assertFailsWith<ExecutionException>(row) { sent.getOrThrow().get(5, TimeUnit.SECONDS) }
+                    assertSame(thrown, failure.cause, row)
+                }
+                if (!onFirstTask && kind == "vm") {
+                    assertSame(thrown, dispatched.exceptionOrNull(), row)
+                } else {
+                    assertNull(dispatched.exceptionOrNull(), row)
+                }
+                assertEquals(if (onFirstTask) 1 else 2, attempts.get(), "$row: no attempt may follow")
+                assertEquals(bodies.map { 1 }, bodies.map { it.closeCount }, "$row: each response closed once")
+                assertEquals(1, probe.finishedCount.get(), "$row: CallFinished once")
+                assertEquals(0, scheduler.pendingCount, row)
+            }
+        }
+    }
+
     private fun rejectSecondExecutor(): Executor {
         val submits = AtomicInteger(0)
         return Executor { task ->

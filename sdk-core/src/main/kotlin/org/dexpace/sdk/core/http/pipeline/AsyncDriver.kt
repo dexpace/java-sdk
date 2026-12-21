@@ -36,11 +36,9 @@ internal object AsyncDriver {
         try {
             executor.execute(future)
         } catch (vm: VirtualMachineError) {
-            call.tryMarkDone()
             future.completeFailureFromStart(vm)
             throw vm
         } catch (t: Throwable) {
-            call.tryMarkDone()
             future.completeFailureFromStart(t)
         }
         return future
@@ -58,7 +56,10 @@ internal object AsyncDriver {
  *   response is closed immediately (ASYNC-5).
  * - If [executor] rejects a resumption task, the carried response is closed, the call is cancelled,
  *   and the coroutine unwinds on the rejecting thread so held responses close and `FailureHook`s
- *   run; the future fails with the [RejectedExecutionException] (SD-26). A scheduler that rejects
+ *   run; the future fails with the [RejectedExecutionException] (SD-26). An executor that throws
+ *   anything else is taken the same way, and one that ran the task before throwing has the call
+ *   cancelled and the future failed with what it threw, unless the call already ended, so a call
+ *   it already resumed sends nothing more; a virtual-machine error is rethrown. A scheduler that rejects
  *   Retry's backoff fails the call the same way, so the retryable response it was waiting to re-send
  *   is closed, not returned (#317 records this for the deleted RetryRecovery).
  */
@@ -124,19 +125,11 @@ internal class CallFuture(
             }
         try {
             executor.execute(toRun)
-        } catch (re: RejectedExecutionException) {
-            unwindOnRejection(task, re)
         } catch (vm: VirtualMachineError) {
-            if (task is ResumptionTask && task.tryClaim()) {
-                unwindClaimed(task, vm)
-            }
+            unwindOnRejection(task, vm)
             throw vm
         } catch (t: Throwable) {
-            if (task is ResumptionTask && task.tryClaim()) {
-                unwindClaimed(task, t)
-            } else {
-                deliverFailure(t)
-            }
+            unwindOnRejection(task, t)
         }
     }
 
@@ -189,7 +182,16 @@ internal class CallFuture(
         executor: Executor,
     ): CompletableFuture<Response> = completeAsyncThroughOverrides(this, supplier, executor)
 
+    /**
+     * Fails the call with what its executor threw while taking the first task. The executor may
+     * have run that task before throwing, so the failure is recorded and the call cancelled first:
+     * one it already started stops there and sends nothing more, and its unwinding reports this
+     * failure, as a call whose resumption the executor failed does.
+     */
     internal fun completeFailureFromStart(error: Throwable) {
+        recordRejection(error)
+        call.cancel(byDeadline = false)
+        call.tryMarkDone()
         super.completeExceptionally(error)
     }
 
