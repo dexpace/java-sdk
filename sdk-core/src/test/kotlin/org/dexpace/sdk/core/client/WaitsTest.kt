@@ -110,7 +110,7 @@ class WaitsTest {
             assertEquals(
                 inForce,
                 Call(Call.nextId(), timeout, clock).hasAnyDeadlineInForce(),
-                "a 1000 ns call deadline from $nanosBeforeTheEnd ns before that value",
+                "a 1000 ns call deadline from $nanosBeforeTheEnd ns before Long.MAX_VALUE",
             )
             val attemptTimeout = RequestOptions.builder().attemptTimeout(Duration.ofNanos(1_000L)).build()
             val call = Call(Call.nextId(), attemptTimeout, clock)
@@ -118,7 +118,7 @@ class WaitsTest {
             assertEquals(
                 inForce,
                 call.hasAnyDeadlineInForce(),
-                "a 1000 ns attempt deadline from $nanosBeforeTheEnd ns before that value",
+                "a 1000 ns attempt deadline from $nanosBeforeTheEnd ns before Long.MAX_VALUE",
             )
         }
     }
@@ -189,8 +189,9 @@ class WaitsTest {
                         chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
                         nextStage: Int,
                     ): org.dexpace.sdk.core.http.response.Response {
-                        // The stage completes only once the wait has begun, so the wait never takes the
-                        // fast path for a stage already done, which arms no timer.
+                        // The stage completes only once the wait has begun (or after 5 s, should it never
+                        // begin), so the wait never takes the fast path for a stage already done, which
+                        // arms no timer.
                         val stage = CompletableFuture<Unit>()
                         pool.execute {
                             val giveUpAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)

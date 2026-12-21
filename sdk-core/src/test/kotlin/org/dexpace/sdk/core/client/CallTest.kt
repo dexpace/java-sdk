@@ -126,16 +126,6 @@ class CallTest {
         nanoClock.advance(Duration.ofNanos(1))
         assertEquals(Duration.ZERO, oneNano.remaining())
 
-        // Duration.ofSeconds(Long.MAX_VALUE) overflows toNanos() -> saturates to no deadline
-        val hugeClock = FixedClock()
-        val huge =
-            Call(
-                Call.nextId(),
-                RequestOptions.builder().timeout(Duration.ofSeconds(Long.MAX_VALUE)).build(),
-                hugeClock,
-            )
-        assertNull(huge.remaining())
-
         // The platform's largest duration sets no call or attempt deadline at any clock reading,
         // one below zero included, where adding it would wrap around.
         for (seconds in listOf(0L, -5L)) {
