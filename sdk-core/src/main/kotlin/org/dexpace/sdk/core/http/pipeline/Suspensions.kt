@@ -15,7 +15,7 @@ import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.TransportFailures
-import org.dexpace.sdk.core.client.isEarliestDeadlineCallDeadline
+import org.dexpace.sdk.core.client.isCallDeadlineAt
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
@@ -309,8 +309,9 @@ internal object Suspensions {
         call: Call,
         future: CompletableFuture<T>,
     ): T {
-        val remNanos = call.remainingNanosUnchecked()
-        val isCallDeadline = call.isEarliestDeadlineCallDeadline()
+        val deadlineNanos = call.earliestDeadlineNanos()
+        val remNanos = deadlineNanos - call.clock.monotonic()
+        val isCallDeadline = call.isCallDeadlineAt(deadlineNanos)
         if (remNanos <= 0L) {
             throw handleBlockingDeadlineExpiry(call, null, isCallDeadline)
         }
@@ -318,7 +319,7 @@ internal object Suspensions {
         // re-armed or coming into force while it waits is not followed, a known limitation against
         // CALL-8 and CALL-5.
         return try {
-            call.getBeforeDeadline(future, remNanos)
+            call.getBeforeDeadline(future, deadlineNanos, remNanos)
         } catch (e: Throwable) {
             throw translateBlockingAwaitError(call, e, isCallDeadline)
         }
@@ -563,8 +564,12 @@ private class StageLeaf<T>(
         if (!call.hasAnyDeadlineInForce()) {
             return
         }
-        val isCallDeadline = call.isEarliestDeadlineCallDeadline()
-        val delayNanos = call.remainingNanosUnchecked().coerceAtLeast(0L)
+        // The timer is armed for the deadline in force when the wait begins: one stopped, re-armed or
+        // coming into force before it fires is not followed, a known limitation against CALL-8 and
+        // CALL-5, as for the blocking wait.
+        val deadlineNanos = call.earliestDeadlineNanos()
+        val delayNanos = (deadlineNanos - call.clock.monotonic()).coerceAtLeast(0L)
+        val isCallDeadline = call.isCallDeadlineAt(deadlineNanos)
         scheduleTimer(scheduler, delayNanos, isDeadlineExpiry = true, isCallDeadline = isCallDeadline)
     }
 
@@ -640,11 +645,15 @@ private class DelayLeaf(
         var isDeadlineExpiry = false
         var isCallDeadline = false
         if (call.hasAnyDeadlineInForce()) {
-            val remNanos = call.remainingNanosUnchecked().coerceAtLeast(0L)
+            // As the stage's timer is, this one is armed for the deadline in force when the delay
+            // begins: one stopped, re-armed or coming into force before it fires is not followed, a
+            // known limitation against CALL-8 and CALL-5.
+            val deadlineNanos = call.earliestDeadlineNanos()
+            val remNanos = (deadlineNanos - call.clock.monotonic()).coerceAtLeast(0L)
             if (remNanos <= targetNanos) {
                 delayNanos = remNanos
                 isDeadlineExpiry = true
-                isCallDeadline = call.isEarliestDeadlineCallDeadline()
+                isCallDeadline = call.isCallDeadlineAt(deadlineNanos)
             }
         }
         scheduleTimer(scheduler, delayNanos, isDeadlineExpiry = isDeadlineExpiry, isCallDeadline = isCallDeadline)

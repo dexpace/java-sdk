@@ -63,6 +63,30 @@ class WaitsTest {
     }
 
     @Test
+    fun `a deadline read once keeps its kind however the attempt deadline changes after`() {
+        // CALL-5: a wait names the deadline it read when it began, whose kind comes from that one
+        // reading, so an attempt deadline stopped or started after it cannot rename it.
+        val clock = FixedClock()
+        val options =
+            RequestOptions.builder().timeout(
+                Duration.ofMillis(400),
+            ).attemptTimeout(Duration.ofMillis(100)).build()
+        val call = Call(Call.nextId(), options, clock)
+        call.startAttemptDeadline()
+        val attemptEnd = call.earliestDeadlineNanos()
+        call.stopAttemptDeadline()
+        assertFalse(call.isCallDeadlineAt(attemptEnd), "the attempt deadline read, then stopped")
+
+        val callEnd = call.earliestDeadlineNanos()
+        call.startAttemptDeadline()
+        assertTrue(call.isCallDeadlineAt(callEnd), "the call deadline read, then an attempt one started")
+
+        val child = Call(Call.nextId(), RequestOptions.EMPTY, clock, parent = call)
+        assertTrue(child.isCallDeadlineAt(callEnd), "a bound parent's call deadline")
+        assertFalse(child.isCallDeadlineAt(attemptEnd), "a bound parent's attempt deadline")
+    }
+
+    @Test
     fun `a sleep the call deadline ends returns with that deadline passed`() {
         // CALL-8: the wait ends when the deadline passes, so a call on a clock that follows real time
         // is never marked past a deadline its clock has not reached. The timeouts spread the

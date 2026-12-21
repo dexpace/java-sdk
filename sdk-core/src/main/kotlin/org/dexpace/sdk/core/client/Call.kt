@@ -573,8 +573,14 @@ public class Call internal constructor(
         return earliestDeadlineNanos(includeOwnAttempt) - now
     }
 
-    /** The earliest active deadline in monotonic nanos across this call and its bound parents. */
-    private fun earliestDeadlineNanos(includeOwnAttempt: Boolean = true): Long {
+    /**
+     * The earliest active deadline in monotonic nanos across this call and its bound parents,
+     * `Long.MAX_VALUE` with none in force. A wait that names the deadline it ends on reads it once
+     * when it begins and takes its time left and [isCallDeadlineAt] from that one reading, so an
+     * attempt deadline changed meanwhile cannot give it the bound of one deadline and the name of
+     * another (CALL-5).
+     */
+    internal fun earliestDeadlineNanos(includeOwnAttempt: Boolean = true): Long {
         var minDeadline = Long.MAX_VALUE
         var cur: Call? = this
         while (cur != null) {
@@ -766,8 +772,9 @@ public class Call internal constructor(
             sleepInSlices(duration)
             return
         }
-        val remNanos = remainingNanosUnchecked()
-        val isCallDeadline = isEarliestDeadlineCallDeadline()
+        val deadlineNanos = earliestDeadlineNanos()
+        val remNanos = deadlineNanos - clock.monotonic()
+        val isCallDeadline = isCallDeadlineAt(deadlineNanos)
         if (remNanos <= 0L) {
             throw deadlineException(boundWasCallDeadline = isCallDeadline)
         }
@@ -778,7 +785,6 @@ public class Call internal constructor(
         } else {
             // The repeats wait toward the deadline in force when the sleep began, the limitation
             // sleep's doc states (CALL-8, CALL-5).
-            val deadlineNanos = earliestDeadlineNanos()
             val realEndNanos = realEndAfter(remNanos)
             var clockLeft = remNanos
             var boundNanos = remNanos
@@ -819,16 +825,16 @@ public class Call internal constructor(
     }
 
     /**
-     * Waits for [future] for [boundNanos], the time left before the earliest deadline in force, and
-     * again for as long as [nanosToWaitAgain] gives toward that same deadline, then throws the last
-     * wait's [TimeoutException].
+     * Waits for [future] for [boundNanos], the time left before [deadlineNanos], the earliest
+     * deadline in force read when the wait began, and again for as long as [nanosToWaitAgain] gives
+     * toward that deadline, then throws the last wait's [TimeoutException].
      */
     @Throws(InterruptedException::class, ExecutionException::class, TimeoutException::class)
     internal fun <T> getBeforeDeadline(
         future: Future<T>,
+        deadlineNanos: Long,
         boundNanos: Long,
     ): T {
-        val deadlineNanos = earliestDeadlineNanos()
         val realEndNanos = realEndAfter(boundNanos)
         var clockLeft = boundNanos
         var bound = boundNanos
@@ -854,12 +860,13 @@ public class Call internal constructor(
             if (!hasDeadline) {
                 future.get()
             } else {
-                val remNanos = remainingNanosUnchecked()
-                isCallDeadline = isEarliestDeadlineCallDeadline()
+                val deadlineNanos = earliestDeadlineNanos()
+                val remNanos = deadlineNanos - clock.monotonic()
+                isCallDeadline = isCallDeadlineAt(deadlineNanos)
                 if (remNanos <= 0L) {
                     throw deadlineException(boundWasCallDeadline = isCallDeadline)
                 }
-                getBeforeDeadline(future, remNanos)
+                getBeforeDeadline(future, deadlineNanos, remNanos)
             }
         } catch (e: Throwable) {
             throw translateAwaitThrowable(e, bounded = true, boundWasCallDeadline = isCallDeadline)
@@ -990,24 +997,20 @@ public class Call internal constructor(
     }
 }
 
-internal fun Call.isEarliestDeadlineCallDeadline(): Boolean {
-    var hasCall = false
-    var minCall = Long.MAX_VALUE
-    var hasAttempt = false
-    var minAttempt = Long.MAX_VALUE
+/**
+ * Whether [deadlineNanos], read by [Call.earliestDeadlineNanos], is a call deadline of this call or
+ * a bound parent, the call deadline winning a tie. Call deadlines never change, so the answer agrees
+ * with that reading however an attempt deadline changed since.
+ */
+internal fun Call.isCallDeadlineAt(deadlineNanos: Long): Boolean {
     var cur: Call? = this
     while (cur != null) {
-        if (cur.hasCallDeadline && (!hasCall || cur.callDeadlineNanos < minCall)) {
-            hasCall = true
-            minCall = cur.callDeadlineNanos
-        }
-        if (cur.hasAttemptDeadline && (!hasAttempt || cur.attemptDeadlineNanos < minAttempt)) {
-            hasAttempt = true
-            minAttempt = cur.attemptDeadlineNanos
+        if (cur.hasCallDeadline && cur.callDeadlineNanos <= deadlineNanos) {
+            return true
         }
         cur = cur.parent
     }
-    return hasCall && (!hasAttempt || minCall <= minAttempt)
+    return false
 }
 
 internal fun isCancellationIo(error: Throwable?): Boolean =
