@@ -64,6 +64,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -556,11 +557,13 @@ class CoroutinesTest {
                 res.close()
             }
         assertTrue(subscribed.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-        // Nothing signals that sendAwait has begun waiting on the future, so read its dependents until it
-        // has, failing rather than spinning on if it never does.
-        val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_TIMEOUT_SECONDS)
-        while (future.numberOfDependents == 0 && !future.isDone) {
-            assertTrue(System.nanoTime() - waitDeadline < 0, "sendAwait never waited on the future")
+        // The future's dependents show sendAwait waiting on it through whichever stage method it uses, where
+        // a latch would need a hook in that one method, so read them until it waits. Nothing completes the
+        // future before the race, so a future already done was finished without being waited on.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_TIMEOUT_SECONDS)
+        while (future.numberOfDependents == 0) {
+            assertFalse(future.isDone, "sendAwait finished the future without waiting on it")
+            assertTrue(System.nanoTime() - deadline < 0, "sendAwait never waited on the future")
             Thread.yield()
         }
         val barrier = CyclicBarrier(2)
