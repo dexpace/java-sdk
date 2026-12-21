@@ -594,8 +594,8 @@ class ForkTest {
 
     @Test
     fun `a fork value nobody receives is closed when the executor runs it and then throws a VM error`() {
-        // ASYNC-5: fork rethrows the error in place of its future, so the value the task produced
-        // reaches nobody and is closed.
+        // As SEAM-30 has it for a response: fork rethrows the error in place of its future, so the
+        // value the task produced reaches nobody and is closed.
         val value = CloseCountingResponseBody.ofText("forked")
         val overflow = InternalError("ran the fork, then failed")
         val executor =

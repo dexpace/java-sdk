@@ -497,7 +497,7 @@ private abstract class TimedLeaf<T>(
 
     override fun unwindRejected(cause: Throwable) {
         resumeInSegment {
-            val err = InterruptedIOException("Executor rejected resumption").apply { initCause(cause) }
+            val err = InterruptedIOException("Executor did not run the resumption").apply { initCause(cause) }
             continuation.resumeWith(Result.failure(err))
         }
     }

@@ -1889,7 +1889,7 @@ class EngineTest {
 
     @Test
     fun `a response nobody receives is closed when the executor runs the call and then throws a VM error`() {
-        // ASYNC-5: sendAsync rethrows the error in place of its future, so the response the call
+        // SEAM-30: sendAsync rethrows the error in place of its future, so the response the call
         // already delivered reaches nobody and is closed.
         val body = CloseCountingResponseBody.ofText("unreceived")
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req, body) }

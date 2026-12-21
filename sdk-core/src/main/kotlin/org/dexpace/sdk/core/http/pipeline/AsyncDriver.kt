@@ -61,7 +61,10 @@ internal object AsyncDriver {
  *   run; the future fails with the [RejectedExecutionException] (SD-26). An executor that throws
  *   anything else is taken the same way, and one that ran the task before throwing has the call
  *   cancelled and the future failed with what it threw, unless the call already ended, so a call
- *   it already resumed sends nothing more; a virtual-machine error is rethrown. A scheduler that rejects
+ *   it already resumed sends nothing more. A virtual-machine error is rethrown: from `sendAsync` for
+ *   the first task, after closing a response its future already holds, which nobody receives
+ *   (SEAM-30); to the thread dispatching a resumption, except inside a stage's completion callback,
+ *   where `CompletableFuture` records it and only the future holds it. A scheduler that rejects
  *   Retry's backoff fails the call the same way, so the retryable response it was waiting to re-send
  *   is closed, not returned (#317 records this for the deleted RetryRecovery).
  */
@@ -215,7 +218,8 @@ internal class CallFuture(
     /**
      * Ends the call with [cause], which [executor] threw while taking [task]: unwinds through a
      * resumption task it never ran, or cancels the call and fails the future with [cause] when it
-     * ran the task or the task is no resumption.
+     * ran the task or the task is no resumption, unless the call already ended, whose future keeps
+     * its outcome.
      */
     private fun unwindOnExecutorFailure(
         task: Runnable,
@@ -233,11 +237,11 @@ internal class CallFuture(
     /** Unwinds the call through [task], whose resumption the caller has claimed. */
     private fun unwindClaimed(
         task: ResumptionTask,
-        rejection: Throwable,
+        cause: Throwable,
     ) {
         task.closeCarriedResponse()
-        recordRejection(rejection)
+        recordRejection(cause)
         call.cancel(byDeadline = false)
-        task.unwindRejected(rejection)
+        task.unwindRejected(cause)
     }
 }
