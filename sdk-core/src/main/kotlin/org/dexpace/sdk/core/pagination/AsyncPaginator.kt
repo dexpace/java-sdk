@@ -374,7 +374,8 @@ public class AsyncPaginator<T>
             /**
              * Handles the raw response staged in [pendingResponse] on [walkExecutor]: if the result
              * was settled externally, drops and closes it without parsing; otherwise parses and
-             * prepares the next request via [parseAndPrepareOrClose] and drains the page.
+             * prepares the next request via [parseAndPrepareOrClose] and drains the page, unless
+             * the result settled during the parse, which drops and closes the parsed page.
              */
             private fun drainStaged(staged: Response): Step {
                 pendingResponse = null
@@ -389,6 +390,11 @@ public class AsyncPaginator<T>
                         result.completeExceptionally(t)
                         return Step.DONE
                     }
+                if (result.isDone) {
+                    // Settled during parse: the page is still undrained (PAGE-26).
+                    closeQuietly(prepared.page)
+                    return Step.DONE
+                }
                 return if (drainPage(prepared)) Step.CONTINUE else Step.DONE
             }
 

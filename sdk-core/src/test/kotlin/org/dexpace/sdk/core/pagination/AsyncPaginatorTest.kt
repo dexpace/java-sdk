@@ -938,6 +938,47 @@ class AsyncPaginatorTest {
     }
 
     @Test
+    fun `a page whose walk settles during its parse is closed and never delivered`() {
+        val page1Closes = AtomicInteger(0)
+        val secondPageCalls = AtomicInteger(0)
+        val sender =
+            asyncSender { req ->
+                if (req.url.toString() == "https://api.example.com/items") {
+                    CompletableFuture.completedFuture(
+                        closeRecordingResponse(
+                            req,
+                            page1Closes,
+                            body = "a,b",
+                            extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                        ),
+                    )
+                } else {
+                    secondPageCalls.incrementAndGet()
+                    CompletableFuture.completedFuture(textResponse(req, "c,d"))
+                }
+            }
+        val walk = AtomicReference<CompletableFuture<Void>>()
+        val cancelDuringParse =
+            LinkHeaderPaginationStrategy(
+                ItemsExtractor { resp ->
+                    walk.get().cancel(true)
+                    itemsExtractor.extract(resp)
+                },
+            )
+        val executor = ManualExecutor()
+        val paginator = AsyncPaginator(sender, initialRequest(), cancelDuringParse, executor = executor)
+
+        val pagesDelivered = AtomicInteger(0)
+        walk.set(paginator.forEachPageAsync { pagesDelivered.incrementAndGet() })
+        executor.runAll()
+
+        assertTrue(walk.get().isCancelled)
+        assertEquals(0, pagesDelivered.get(), "a page settled during its parse must not reach the consumer")
+        assertEquals(1, page1Closes.get(), "the dropped page's response must be closed exactly once")
+        assertEquals(0, secondPageCalls.get(), "no further page is fetched after the result settles")
+    }
+
+    @Test
     fun `forEachAsync closes each page after draining its items`() {
         val counters = listOf(AtomicInteger(0), AtomicInteger(0))
         val sender = StubSender()
