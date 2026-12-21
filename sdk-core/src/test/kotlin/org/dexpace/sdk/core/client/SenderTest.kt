@@ -546,10 +546,11 @@ class SenderTest {
     }
 
     @Test
-    fun `a handler result nobody receives is closed when the send's future refuses getNow`() {
+    fun `the rethrow closes an unreceived handler result from the response it captured`() {
         // SEAM-30: sendAsync rethrows the executor's error in place of its future and closes the
-        // handler's result without reading the send's future again, which a subclass may refuse,
-        // as a CompletableFuture from minimalCompletionStage does on JDK 9 and later.
+        // handler's result, using the response captured with the error rather than reading the
+        // send's future back. This future refuses getNow, so a read-back would replace the error
+        // and leave the result open.
         val body = CloseCountingResponseBody.ofText("read")
         val result = CloseCountingResponseBody.ofText("result")
         val overflow = InternalError("ran the handler, then failed")
