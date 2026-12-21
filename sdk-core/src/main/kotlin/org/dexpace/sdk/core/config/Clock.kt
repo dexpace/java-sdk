@@ -58,6 +58,9 @@ public interface Clock {
     }
 }
 
+/** The longest single sleep, so a duration of any length is slept in parts that `toMillis` holds. */
+internal val maxSleepSlice: Duration = Duration.ofDays(365)
+
 private class SystemClock : Clock {
     override fun now(): Instant = Instant.now()
 
@@ -77,7 +80,7 @@ private class SystemClock : Clock {
         var left = duration
         try {
             do {
-                val slice = left.coerceAtMost(MAX_SLICE)
+                val slice = left.coerceAtMost(maxSleepSlice)
                 Thread.sleep(slice.toMillis(), slice.nano % NANOS_PER_MILLI)
                 left = duration.minusNanos(System.nanoTime() - start)
             } while (!left.isZero && !left.isNegative)
@@ -91,6 +94,5 @@ private class SystemClock : Clock {
 
     private companion object {
         private const val NANOS_PER_MILLI = 1_000_000
-        private val MAX_SLICE: Duration = Duration.ofDays(365)
     }
 }

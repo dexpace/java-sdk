@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.config.maxSleepSlice
 import org.dexpace.sdk.core.http.pipeline.CallPlan
 import org.dexpace.sdk.core.http.pipeline.SidePipeline
 import org.dexpace.sdk.core.http.pipeline.events.CallPhase
@@ -1135,7 +1136,6 @@ private fun <T : Any> safeAccept(
     }
 }
 
-private val maxSleepSlice: Duration = Duration.ofDays(365)
 private val unboundedWait: Duration = Duration.ofNanos(Long.MAX_VALUE)
 
 @Throws(IOException::class)
