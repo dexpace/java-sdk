@@ -9,9 +9,6 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.AbortableLeaf
 import org.dexpace.sdk.core.client.Call
-import org.dexpace.sdk.core.client.isEarliestDeadlineCallDeadline
-import org.dexpace.sdk.core.client.nanosWithin
-import org.dexpace.sdk.core.client.realEndAfter
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import java.io.IOException
@@ -44,12 +41,6 @@ internal class SyncDriver(
 
     @Volatile
     private var terminalResult: Any? = null
-
-    // The real end of the wait the caller's thread is parked in, from realEndAfter, set by the
-    // first park with a deadline and dropped once a task is taken (CALL-8). Only the caller's
-    // thread, which runs parkLoop, reads or writes them.
-    private var parkRealEndNanos: Long = 0L
-    private var hasParkRealEnd: Boolean = false
 
     override val context: CoroutineContext
         get() = this
@@ -114,7 +105,6 @@ internal class SyncDriver(
         while (terminalResult == null) {
             val task = pendingUpdater.getAndSet(this, null)
             if (task != null) {
-                hasParkRealEnd = false
                 if (task is ResumptionTask) {
                     task.run()
                 } else {
@@ -145,28 +135,15 @@ internal class SyncDriver(
                 handleDeadlineAtPark()
                 Thread.yield()
             } else {
-                if (!hasParkRealEnd) {
-                    parkRealEndNanos = realEndAfter(remNanos)
-                    hasParkRealEnd = true
-                }
-                val boundNanos = nanosWithin(remNanos, parkRealEndNanos)
-                if (boundNanos > 0L) {
-                    LockSupport.parkNanos(this, boundNanos)
-                } else {
-                    // No task arrived by the real end of this wait and the clock still shows time
-                    // left: a clock that lags real time is taken to have reached the deadline, as a
-                    // call's waits and an async call's wait for a stage take it (CALL-8).
-                    handleDeadlineAtPark(isCallDeadline = call.isEarliestDeadlineCallDeadline())
-                    Thread.yield()
-                }
+                LockSupport.parkNanos(this, remNanos)
             }
         } else {
             LockSupport.park(this)
         }
     }
 
-    private fun handleDeadlineAtPark(isCallDeadline: Boolean = call.isCallDeadlineExceededNow()) {
-        if (isCallDeadline) {
+    private fun handleDeadlineAtPark() {
+        if (call.isCallDeadlineExceededNow()) {
             call.cancel(byDeadline = true)
         } else {
             (call.activeLeaf as? AbortableLeaf)?.abortAttemptDeadline()

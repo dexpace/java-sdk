@@ -128,10 +128,10 @@ class WaitsTest {
 
     @Test
     @org.junit.jupiter.api.Timeout(30)
-    fun `waits on a clock that lags real time or does not move end soon after the time first given`() {
+    fun `a sleep or await on a clock that lags real time or does not move ends at the time first given`() {
         // CALL-8: a clock that moves a millisecond with each read, not with real time, or that does
-        // not move, keeps showing time left after a real wait; no wait goes past the real time first
-        // given, when the clock is taken to have reached the deadline.
+        // not move, keeps showing time left after a real wait; a sleep's or an await's repeats go on
+        // no longer than the real time first given, when the clock is taken to have reached the deadline.
         val ticks = java.util.concurrent.atomic.AtomicLong()
         val clocks =
             mapOf(
@@ -142,18 +142,6 @@ class WaitsTest {
             mapOf<String, (Call) -> Unit>(
                 "await" to { call -> call.await(CompletableFuture<String>()) },
                 "sleep" to { call -> call.sleep(Duration.ofSeconds(5)) },
-                "awaitUntil" to { call ->
-                    call.awaitUntil { left ->
-                        Thread.sleep(minOf(left.toMillis(), 20L))
-                        false
-                    }
-                },
-                "awaitUntil, each try waiting all it is given" to { call ->
-                    call.awaitUntil { left ->
-                        Clock.SYSTEM.sleep(left)
-                        false
-                    }
-                },
             )
         val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
         for ((clockName, clock) in clocks) {
@@ -234,181 +222,6 @@ class WaitsTest {
 
         assertEquals("done", call.await(timesOutOnce))
         assertEquals(2, gets.get())
-    }
-
-    @Test
-    @org.junit.jupiter.api.Timeout(30)
-    fun `an awaitUntil on a clock that does not move names the attempt deadline when it comes first`() {
-        // CALL-5 and CALL-8: once the real time first given has passed, the deadline taken as
-        // reached is the earliest one, here the attempt's, with call time left.
-        val options =
-            RequestOptions.builder().timeout(Duration.ofSeconds(10)).attemptTimeout(Duration.ofMillis(100)).build()
-        val call = Call(Call.nextId(), options, fakeClock { 0L })
-        call.startAttemptDeadline()
-
-        val thrown =
-            assertFailsWith<NetworkException> {
-                call.awaitUntil { left ->
-                    Clock.SYSTEM.sleep(left)
-                    false
-                }
-            }
-
-        assertTrue(thrown.isRetryable)
-        assertFalse(call.isCallDeadlineFlagSet(), "the call deadline must not be marked")
-    }
-
-    @Test
-    fun `an awaitUntil reads the clock before real time for its real end`() {
-        // CALL-8: with a clock that follows real time, a deadline is thrown only once the clock has
-        // reached it. The clock pauses on its first read inside awaitUntil's loop, where the real end
-        // is taken; reading real time first would put that end before the clock's deadline.
-        val paused = java.util.concurrent.atomic.AtomicBoolean()
-        val pausesOnce =
-            fakeClock {
-                val inLoop = Thread.currentThread().stackTrace.any { it.methodName.contains("awaitUntilInsideRegion") }
-                if (inLoop && paused.compareAndSet(false, true)) {
-                    Thread.sleep(30)
-                }
-                System.nanoTime()
-            }
-        val call = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofMillis(200)).build(), pausesOnce)
-
-        assertFailsWith<DeadlineExceededException> {
-            call.awaitUntil { left ->
-                Thread.sleep(minOf(left.toMillis(), 5L))
-                false
-            }
-        }
-
-        assertTrue(paused.get(), "the clock must have paused inside the loop")
-        val left = call.remainingNanosUnchecked()
-        assertTrue(left <= 0L, "the deadline had ${left}ns left when awaitUntil ended")
-    }
-
-    @Test
-    fun `a sync call waiting on a stage on a clock that lags real time or does not move ends`() {
-        // CALL-8: the sync driver's park for a stage takes a clock that has not kept pace with real
-        // time by the end of the time first given to have reached the deadline, as an async call's
-        // wait for a stage does; a park woken early waits on toward that same end.
-        val ticks = java.util.concurrent.atomic.AtomicLong()
-        val rows =
-            listOf(
-                Triple("lagging", fakeClock { ticks.addAndGet(1_000_000L) }, false),
-                Triple("still", fakeClock { 0L }, false),
-                Triple("still, woken every 50 ms", fakeClock { 0L }, true),
-            )
-        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
-        val waker = Executors.newSingleThreadScheduledExecutor()
-        try {
-            for ((name, clock, wakeEarly) in rows) {
-                val start = System.nanoTime()
-
-                val outcome =
-                    sendSyncOnStage(clock, options, CompletableFuture()) { stageThread ->
-                        if (wakeEarly) {
-                            waker.scheduleAtFixedRate(
-                                { java.util.concurrent.locks.LockSupport.unpark(stageThread) },
-                                50,
-                                50,
-                                TimeUnit.MILLISECONDS,
-                            )
-                        }
-                    }
-
-                val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
-                assertTrue(outcome.exceptionOrNull() is DeadlineExceededException, "$name clock: $outcome")
-                assertTrue(elapsedMillis in 180L until 500L, "$name clock: took ${elapsedMillis}ms for 200ms")
-            }
-        } finally {
-            waker.shutdownNow()
-        }
-    }
-
-    @Test
-    fun `a sync call whose stage completes before the deadline delivers on any clock`() {
-        // CALL-8: the park's real end decides only when no resumption has arrived, so a stage that
-        // completes in time delivers on a clock that follows real time and on one that does not move.
-        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
-        val completer = Executors.newSingleThreadScheduledExecutor()
-        try {
-            for ((name, clock) in listOf("system" to Clock.SYSTEM, "still" to fakeClock { 0L })) {
-                val stage = CompletableFuture<Unit>()
-                completer.schedule({ stage.complete(Unit) }, 50, TimeUnit.MILLISECONDS)
-
-                val outcome = sendSyncOnStage(clock, options, stage)
-
-                assertEquals(200, outcome.getOrNull()?.status?.code, "$name clock: $outcome")
-                outcome.getOrNull()?.close()
-            }
-        } finally {
-            completer.shutdownNow()
-        }
-    }
-
-    @Test
-    fun `a sync call parked on a stage on a clock that does not move names the attempt deadline`() {
-        // CALL-5 and CALL-8: once the real time first given has passed, the park takes the earliest
-        // deadline, here the attempt's, to have been reached, so the call fails as an attempt does.
-        val options =
-            RequestOptions.builder().timeout(Duration.ofSeconds(10)).attemptTimeout(Duration.ofMillis(100)).build()
-
-        val outcome = sendSyncOnStage(fakeClock { 0L }, options, CompletableFuture())
-
-        assertTrue(outcome.exceptionOrNull() is NetworkException, "outcome: $outcome")
-    }
-
-    /**
-     * Sends one sync call whose auth slot waits on [stage], from a thread of its own, and returns what
-     * it gave within 10 s; [onStageThread] gets the thread parked on [stage].
-     */
-    private fun sendSyncOnStage(
-        clock: Clock,
-        options: RequestOptions,
-        stage: CompletableFuture<Unit>,
-        onStageThread: (Thread) -> Unit = {},
-    ): Result<org.dexpace.sdk.core.http.response.Response> {
-        val slot =
-            object : org.dexpace.sdk.core.http.pipeline.SlotStage {
-                override val description: String = "waits-on-a-stage"
-
-                override suspend fun execute(
-                    call: Call,
-                    request: org.dexpace.sdk.core.http.request.Request,
-                    chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
-                    nextStage: Int,
-                ): org.dexpace.sdk.core.http.response.Response {
-                    onStageThread(Thread.currentThread())
-                    org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
-                        call = call,
-                        stage = stage,
-                        isTransportStage = false,
-                    )
-                    return call.descend(nextStage, request, chainAttributes)
-                }
-            }
-        val pipeline =
-            org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(
-                org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
-                    org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
-                },
-            )
-                .clock(clock)
-                .configureAuthSlot(slot)
-                .build()
-        val req =
-            org.dexpace.sdk.core.http.request.Request.builder()
-                .method(org.dexpace.sdk.core.http.request.Method.GET)
-                .url(java.net.URL("https://api.example/sync-stage"))
-                .build()
-        val runner = Executors.newSingleThreadExecutor()
-        try {
-            return runner.submit<Result<org.dexpace.sdk.core.http.response.Response>> {
-                runCatching { pipeline.send(req, options) }
-            }.get(10, TimeUnit.SECONDS)
-        } finally {
-            runner.shutdownNow()
-        }
     }
 
     @Test
