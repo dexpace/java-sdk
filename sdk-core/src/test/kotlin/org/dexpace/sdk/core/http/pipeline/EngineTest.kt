@@ -1870,97 +1870,117 @@ class EngineTest {
     }
 
     @Test
-    fun `an executor that runs a task and then throws ends the call with what it threw`() {
-        // SD-26, PIPE-57: an executor that runs the first task or a resumption in place and then
-        // throws fails the call with what it threw and stops it there: no attempt follows, every
-        // response is closed once and CallFinished is emitted once. A virtual-machine error is also
-        // rethrown, from sendAsync for the first task and to the thread dispatching a resumption.
-        for (onFirstTask in listOf(true, false)) {
-            for (kind in listOf("state", "rejection", "vm")) {
-                val row = "onFirstTask=$onFirstTask kind=$kind"
-                val thrown: Throwable =
-                    when (kind) {
-                        "state" -> IllegalStateException(row)
-                        "rejection" -> RejectedExecutionException(row)
-                        else -> InternalError(row)
-                    }
-                val bodies = CopyOnWriteArrayList<CloseCountingResponseBody>()
-                val stages = CopyOnWriteArrayList<CompletableFuture<Response>>()
-                val attempts = AtomicInteger(0)
-
-                fun response(status: Status): Response {
-                    val body = CloseCountingResponseBody.ofText("r")
-                    bodies.add(body)
-                    return Response.builder().request(
-                        sampleReq,
-                    ).status(status).protocol(Protocol.HTTP_1_1).body(body).build()
+    fun `an executor that throws on a task, before or after running it, ends the call with what it threw`() {
+        // SD-26, PIPE-57: an executor that throws on the first task or on a resumption, whether it ran
+        // the task in place first or not, fails the call with what it threw and stops it there: no
+        // attempt follows, every response is closed once and CallFinished is emitted once, unless
+        // the call never started. A virtual-machine error is also rethrown, from sendAsync for the
+        // first task and to the thread dispatching a resumption.
+        val rows =
+            listOf(true, false).flatMap { onFirstTask ->
+                listOf(true, false).flatMap { ranTask ->
+                    listOf("state", "rejection", "vm").map { kind -> Triple(onFirstTask, ranTask, kind) }
                 }
-                val transport = FakeHttpTransport(asyncMode = true)
-                transport.enqueueHandler { _, _ ->
-                    attempts.incrementAndGet()
-                    CompletableFuture.completedFuture(response(Status.SERVICE_UNAVAILABLE))
-                }
-                repeat(3) {
-                    transport.enqueueHandler { _, _ ->
-                        attempts.incrementAndGet()
-                        CompletableFuture<Response>().also { stages.add(it) }
-                    }
-                }
-                val submits = AtomicInteger(0)
-                val throwOn = if (onFirstTask) 1 else 2
-                val executor =
-                    Executor { task ->
-                        val n = submits.incrementAndGet()
-                        task.run()
-                        if (n == throwOn) {
-                            throw thrown
-                        }
-                    }
-                val clock = FixedClock()
-                val scheduler = ManualScheduler(clock)
-                val probe = RejectionProbe(ThreadLocal())
-                val pipeline =
-                    HttpPipeline.builder(transport)
-                        .remove(Retry.ID)
-                        .install(Retry.builder().maxRetries(3).fixedDelay(Duration.ofSeconds(1)).build())
-                        .executor(executor)
-                        .clock(clock)
-                        .scheduler(scheduler)
-                        .eventSink(probe.sink)
-                        .build()
-
-                val sent = runCatching { pipeline.sendAsync(sampleReq) }
-                val dispatched = runCatching { scheduler.runAll() }
-                // Answer each attempt in flight with a retryable status: a call the executor's
-                // failure did not stop would back off and send another attempt.
-                var answered = 0
-                while (answered < stages.size) {
-                    stages[answered++].complete(response(Status.SERVICE_UNAVAILABLE))
-                    scheduler.runAll()
-                }
-
-                if (onFirstTask && kind == "vm") {
-                    assertSame(thrown, sent.exceptionOrNull(), row)
-                } else {
-                    val failure =
-                        assertFailsWith<ExecutionException>(row) { sent.getOrThrow().get(5, TimeUnit.SECONDS) }
-                    assertSame(thrown, failure.cause, row)
-                }
-                if (!onFirstTask && kind == "vm") {
-                    assertSame(thrown, dispatched.exceptionOrNull(), row)
-                } else {
-                    assertNull(dispatched.exceptionOrNull(), row)
-                }
-                assertEquals(if (onFirstTask) 1 else 2, attempts.get(), "$row: no attempt may follow")
-                assertEquals(bodies.map { 1 }, bodies.map { it.closeCount }, "$row: each response closed once")
-                assertEquals(1, probe.finishedCount.get(), "$row: CallFinished once")
-                assertEquals(0, scheduler.pendingCount, row)
             }
+        for ((onFirstTask, ranTask, kind) in rows) {
+            assertExecutorFailureEndsCall(onFirstTask, ranTask, kind)
         }
     }
 
+    private fun assertExecutorFailureEndsCall(
+        onFirstTask: Boolean,
+        ranTask: Boolean,
+        kind: String,
+    ) {
+        val row = "onFirstTask=$onFirstTask ranTask=$ranTask kind=$kind"
+        val thrown: Throwable =
+            when (kind) {
+                "state" -> IllegalStateException(row)
+                "rejection" -> RejectedExecutionException(row)
+                else -> InternalError(row)
+            }
+        val bodies = CopyOnWriteArrayList<CloseCountingResponseBody>()
+        val stages = CopyOnWriteArrayList<CompletableFuture<Response>>()
+        val attempts = AtomicInteger(0)
+
+        fun response(status: Status): Response {
+            val body = CloseCountingResponseBody.ofText("r")
+            bodies.add(body)
+            return Response.builder()
+                .request(sampleReq)
+                .status(status)
+                .protocol(Protocol.HTTP_1_1)
+                .body(body)
+                .build()
+        }
+        val transport = FakeHttpTransport(asyncMode = true)
+        transport.enqueueHandler { _, _ ->
+            attempts.incrementAndGet()
+            CompletableFuture.completedFuture(response(Status.SERVICE_UNAVAILABLE))
+        }
+        repeat(3) {
+            transport.enqueueHandler { _, _ ->
+                attempts.incrementAndGet()
+                CompletableFuture<Response>().also { stages.add(it) }
+            }
+        }
+        val submits = AtomicInteger(0)
+        val throwOn = if (onFirstTask) 1 else 2
+        val executor =
+            Executor { task ->
+                val n = submits.incrementAndGet()
+                if (n != throwOn || ranTask) {
+                    task.run()
+                }
+                if (n == throwOn) {
+                    throw thrown
+                }
+            }
+        val clock = FixedClock()
+        val scheduler = ManualScheduler(clock)
+        val probe = RejectionProbe(ThreadLocal())
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .remove(Retry.ID)
+                .install(Retry.builder().maxRetries(3).fixedDelay(Duration.ofSeconds(1)).build())
+                .executor(executor)
+                .clock(clock)
+                .scheduler(scheduler)
+                .eventSink(probe.sink)
+                .build()
+
+        val sent = runCatching { pipeline.sendAsync(sampleReq) }
+        val dispatched = runCatching { scheduler.runAll() }
+        // Answer each attempt in flight with a retryable status: a call the executor's
+        // failure did not stop would back off and send another attempt.
+        var answered = 0
+        while (answered < stages.size) {
+            stages[answered++].complete(response(Status.SERVICE_UNAVAILABLE))
+            scheduler.runAll()
+        }
+
+        if (onFirstTask && kind == "vm") {
+            assertSame(thrown, sent.exceptionOrNull(), row)
+        } else {
+            val failure =
+                assertFailsWith<ExecutionException>(row) { sent.getOrThrow().get(5, TimeUnit.SECONDS) }
+            assertSame(thrown, failure.cause, row)
+        }
+        if (!onFirstTask && kind == "vm") {
+            assertSame(thrown, dispatched.exceptionOrNull(), row)
+        } else {
+            assertNull(dispatched.exceptionOrNull(), row)
+        }
+        val attemptsBefore = if (onFirstTask) 0 else 1
+        assertEquals(attemptsBefore + (if (ranTask) 1 else 0), attempts.get(), "$row: no attempt may follow")
+        assertEquals(bodies.map { 1 }, bodies.map { it.closeCount }, "$row: each response closed once")
+        val started = !onFirstTask || ranTask
+        assertEquals(if (started) 1 else 0, probe.finishedCount.get(), "$row: CallFinished once if started")
+        assertEquals(0, scheduler.pendingCount, row)
+    }
+
     @Test
-    fun `a resumption and an executor that throws after taking it settle the call once when they race`() {
+    fun `a resumption and an executor that throws after taking it settle the call once (1000 races)`() {
         // The resumption task, run on another thread, and the executor's failure race to claim the
         // resumption; whichever wins, the call resumes once and its response is closed once.
         val pool = Executors.newFixedThreadPool(2)

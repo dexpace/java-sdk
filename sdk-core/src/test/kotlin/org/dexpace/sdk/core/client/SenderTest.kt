@@ -451,13 +451,13 @@ class SenderTest {
     }
 
     @Test
-    fun `the handler task and an executor that throws after taking it settle the hand-off once when they race`() {
+    fun `the handler task and an executor that throws after taking it settle the hand-off once (1000 races)`() {
         // ASYNC-5: the task, run on another thread, and the executor's failure race to claim the
         // hand-off; whichever wins, the handler runs at most once, the response is closed once, and
         // the future holds the handler's result exactly when the handler ran.
         val pool = Executors.newFixedThreadPool(2)
         try {
-            repeat(RACES) { race ->
+            repeat(THOUSAND_RACES) { race ->
                 val body = CloseCountingResponseBody.ofText("raced")
                 val handled = AtomicInteger(0)
                 val ran = CountDownLatch(1)
@@ -699,6 +699,6 @@ class SenderTest {
     }
 
     private companion object {
-        const val RACES: Int = 1_000
+        const val THOUSAND_RACES: Int = 1_000
     }
 }

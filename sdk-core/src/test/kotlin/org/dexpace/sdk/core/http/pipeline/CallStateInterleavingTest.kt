@@ -19,10 +19,12 @@ import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.FutureSender
 import org.dexpace.sdk.core.testing.ManualScheduler
 import org.jetbrains.lincheck.Lincheck
 import org.junit.jupiter.api.BeforeEach
@@ -44,6 +46,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.function.BiConsumer
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
 import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
@@ -559,6 +562,120 @@ class CallStateInterleavingTest {
                     "bound call aborted by grandparent deadline must throw DeadlineExceededException, got $err",
                 )
             }
+        }
+    }
+
+    @Test
+    fun `lincheck 13 - resumption task and its executor's failure claim the resumption once`() {
+        // The executor keeps the resumption, throws, and the task runs on another thread: whichever
+        // claims the resumption first, the call resumes once and neither thread throws, and the
+        // response is delivered open or closed exactly once. The stage hands its completion callback
+        // to the test, which calls it directly, so a throw on that side is seen rather than recorded
+        // by a CompletableFuture.
+        var completion: BiConsumer<in Response?, in Throwable?>? = null
+        var resumes = AtomicInteger(0)
+        val kept = AtomicReference<Runnable?>()
+        val keepAndThrow =
+            Executor { task ->
+                kept.set(task)
+                error("took the resumption, then failed")
+            }
+        val pipeline =
+            barePipelineBuilder(
+                asyncTransport { _, _ ->
+                    object : CompletableFuture<Response>() {
+                        override fun whenComplete(
+                            action: BiConsumer<in Response?, in Throwable?>,
+                        ): CompletableFuture<Response> {
+                            completion = action
+                            return this
+                        }
+                    }
+                },
+            )
+                .configureRetrySlot(countingResumeSlot { resumes.incrementAndGet() })
+                .build()
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            completion = null
+            resumes = AtomicInteger(0)
+            kept.set(null)
+            val body = CloseCountingResponseBody.ofText("lc13")
+            val resp = TestExecutors.okResponse(sampleReq, body)
+            val future = CallFuture(newCall(pipeline.plan, RequestOptions.EMPTY), keepAndThrow)
+            future.run()
+            val onStage = checkNotNull(completion) { "the call must await its stage" }
+            val failures = AtomicReference<Throwable?>()
+
+            val t1 =
+                Thread {
+                    try {
+                        onStage.accept(resp, null)
+                    } catch (t: Throwable) {
+                        failures.set(t)
+                    }
+                }
+            val t2 =
+                Thread {
+                    try {
+                        kept.get()?.run()
+                    } catch (t: Throwable) {
+                        failures.set(t)
+                    }
+                }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertNull(failures.get(), "a side of the race threw")
+            assertTrue(future.isDone, "future must complete")
+            assertTrue(resumes.get() <= 1, "continuation resumed ${resumes.get()} times")
+            if (!future.isCompletedExceptionally) {
+                assertEquals(0, body.closeCount, "delivered response must stay open")
+            } else {
+                assertEquals(1, body.closeCount, "undelivered response must close exactly once")
+            }
+        }
+    }
+
+    @Test
+    fun `lincheck 14 - handler task and its executor's failure claim the hand-off once`() {
+        // sendAsync's executor keeps the handler task, throws, and the task runs on another thread:
+        // whichever claims the hand-off first, the handler runs at most once, the response is closed
+        // once, and the future holds the handler's result exactly when it ran.
+        Lincheck.runConcurrentTest(INVOCATIONS) {
+            val body = CloseCountingResponseBody.ofText("lc14")
+            val kept = AtomicReference<Runnable?>()
+            val handled = AtomicInteger(0)
+            val sender = FutureSender { CompletableFuture.completedFuture(TestExecutors.okResponse(sampleReq, body)) }
+            val future = AtomicReference<CompletableFuture<Int>>()
+
+            val t1 =
+                Thread {
+                    future.set(
+                        sender.sendAsync(
+                            sampleReq,
+                            ResponseHandler {
+                                handled.incrementAndGet()
+                                it.status.code
+                            },
+                            RequestOptions.EMPTY,
+                            Executor { task ->
+                                kept.set(task)
+                                error("took the task, then failed")
+                            },
+                        ),
+                    )
+                }
+            val t2 = Thread { kept.get()?.run() }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assertTrue(handled.get() <= 1, "the handler ran ${handled.get()} times")
+            assertEquals(1, body.closeCount, "the response must be closed once")
+            assertEquals(handled.get() == 1, !future.get().isCompletedExceptionally, "result held exactly when handled")
         }
     }
 
