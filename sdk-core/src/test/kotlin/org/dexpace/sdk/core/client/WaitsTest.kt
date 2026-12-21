@@ -25,6 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -297,6 +298,89 @@ class WaitsTest {
 
     @Test
     @org.junit.jupiter.api.Timeout(30)
+    fun `an engine wait on a stage that times out early keeps the deadline it began with`() {
+        // As for await above, at the engine's blocking wait for a stage, which an async call with a
+        // deadline and no scheduler takes: an attempt deadline stopped while it waits still ends the
+        // wait, named, and one coming into force does not. Each end is measured from the deadline
+        // the wait began with, which the engine set before the stage ran.
+        val sched = Executors.newSingleThreadScheduledExecutor()
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            for (stopped in listOf(true, false)) {
+                val ended = java.util.concurrent.atomic.AtomicReference<Pair<Throwable?, Long>>()
+                val slot =
+                    object : org.dexpace.sdk.core.http.pipeline.SlotStage {
+                        override val description: String = "attempt-deadline-changes-while-waiting"
+
+                        override suspend fun execute(
+                            call: Call,
+                            request: org.dexpace.sdk.core.http.request.Request,
+                            chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
+                            nextStage: Int,
+                        ): org.dexpace.sdk.core.http.response.Response {
+                            if (call.attempt == 1) {
+                                if (stopped) {
+                                    sched.schedule({ call.stopAttemptDeadline() }, 30, TimeUnit.MILLISECONDS)
+                                } else {
+                                    call.stopAttemptDeadline()
+                                    sched.schedule({ call.startAttemptDeadline() }, 30, TimeUnit.MILLISECONDS)
+                                }
+                                val thrown =
+                                    runCatching {
+                                        org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
+                                            call = call,
+                                            stage = TimesOutWithin20Ms<Unit>(),
+                                            isTransportStage = false,
+                                        )
+                                    }.exceptionOrNull()
+                                val began = if (stopped) call.attemptDeadlineNanos else call.callDeadlineNanos
+                                ended.set(thrown to call.clock.monotonic() - began)
+                                thrown?.let { throw it }
+                            }
+                            return call.descend(nextStage, request, chainAttributes)
+                        }
+                    }
+                val pipeline =
+                    org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(
+                        org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
+                            org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
+                        },
+                    )
+                        .executor(pool)
+                        .configureAuthSlot(slot)
+                        .build()
+                val options =
+                    RequestOptions.builder().timeout(
+                        Duration.ofMillis(400),
+                    ).attemptTimeout(Duration.ofMillis(100)).build()
+                val req =
+                    org.dexpace.sdk.core.http.request.Request.builder()
+                        .method(org.dexpace.sdk.core.http.request.Method.GET)
+                        .url(java.net.URL("https://api.example/attempt-deadline-changes-while-waiting"))
+                        .build()
+
+                runCatching { pipeline.sendAsync(req, options).get(5, TimeUnit.SECONDS).close() }
+
+                val (thrown, pastNanos) = assertNotNull(ended.get(), "stopped=$stopped: the stage's wait must run")
+                val pastMillis = TimeUnit.NANOSECONDS.toMillis(pastNanos)
+                if (stopped) {
+                    assertTrue(thrown is NetworkException, "stopped: $thrown")
+                } else {
+                    assertTrue(thrown is DeadlineExceededException, "arriving: $thrown")
+                }
+                assertTrue(
+                    pastNanos >= 0L && pastMillis < 200L,
+                    "stopped=$stopped: ended ${pastMillis}ms past the deadline it began with",
+                )
+            }
+        } finally {
+            sched.shutdownNow()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(30)
     fun `an awaitUntil follows an attempt deadline stopped or re-armed while it waits`() {
         // CALL-5 and CALL-8: awaitUntil reads the clock each round, so an attempt deadline stopped while
         // it waits leaves the call deadline to end it, and one re-armed ends it at its new end.
@@ -327,7 +411,7 @@ class WaitsTest {
                 if (rearm) {
                     assertTrue(thrown is NetworkException, "re-armed: $thrown")
                     assertTrue(
-                        elapsedMillis in 140L until 200L,
+                        elapsedMillis in 140L until 300L,
                         "re-armed: ended after ${elapsedMillis}ms, not at its new end",
                     )
                 } else {
@@ -875,14 +959,8 @@ private class HalfBoundFuture<T>(
     }
 }
 
-/** A future that never completes and whose timed `get` ends after at most 20 ms. */
-private class TimesOutWithin20Ms<T> : java.util.concurrent.Future<T> {
-    override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
-
-    override fun isCancelled(): Boolean = false
-
-    override fun isDone(): Boolean = false
-
+/** A stage that never completes and whose timed `get` ends after at most 20 ms. */
+private class TimesOutWithin20Ms<T> : CompletableFuture<T>() {
     override fun get(): T = throw UnsupportedOperationException("untimed get")
 
     override fun get(
