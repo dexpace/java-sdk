@@ -107,6 +107,95 @@ class WaitsTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Timeout(30)
+    fun `a wait names the deadline it read though its attempt deadline stops as it reads the clock`() {
+        // CALL-5 at each wait that keeps the deadline it began with: the clock stops the attempt
+        // deadline the first time the wait reads it, just after the wait read its deadline, so the
+        // wait still ends at that attempt deadline and names it, and the call, with time left, goes on.
+        val options =
+            RequestOptions.builder().timeout(
+                Duration.ofMillis(1000),
+            ).attemptTimeout(Duration.ofMillis(100)).build()
+        val direct =
+            mapOf<String, (Call) -> Unit>(
+                "Call.sleepInsideRegion" to { call -> call.sleep(Duration.ofSeconds(5)) },
+                "Call.awaitInsideRegion" to { call -> call.await(CompletableFuture<Unit>()) },
+            )
+        for ((site, wait) in direct) {
+            val holder = java.util.concurrent.atomic.AtomicReference<Call>()
+            val call = Call(Call.nextId(), options, StopsAttemptAtRead(site, holder))
+            holder.set(call)
+            call.startAttemptDeadline()
+
+            val thrown = runCatching { wait(call) }.exceptionOrNull()
+
+            assertTrue(thrown is NetworkException, "$site: $thrown")
+            assertFalse(call.isCallDeadlineFlagSet(), "$site: the call deadline was named")
+        }
+
+        val sched = Executors.newSingleThreadScheduledExecutor()
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val staged =
+                listOf<Triple<String, Boolean, suspend (Call) -> Unit>>(
+                    Triple("Suspensions.awaitFutureBoundedInRegion", false, { call -> awaitNeverDone(call) }),
+                    Triple("StageLeaf.armDeadlineTimer", true, { call -> awaitNeverDone(call) }),
+                    Triple("DelayLeaf.schedule", true, { call ->
+                        org.dexpace.sdk.core.http.pipeline.Suspensions.delay(call, Duration.ofSeconds(5))
+                    }),
+                )
+            for ((site, scheduled, wait) in staged) {
+                val holder = java.util.concurrent.atomic.AtomicReference<Call>()
+                val thrown = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+                val slot =
+                    object : org.dexpace.sdk.core.http.pipeline.SlotStage {
+                        override val description: String = "stops-attempt-at-read"
+
+                        override suspend fun execute(
+                            call: Call,
+                            request: org.dexpace.sdk.core.http.request.Request,
+                            chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
+                            nextStage: Int,
+                        ): org.dexpace.sdk.core.http.response.Response {
+                            if (call.attempt == 1) {
+                                holder.set(call)
+                                val failure = runCatching { wait(call) }.exceptionOrNull()
+                                thrown.set(failure)
+                                failure?.let { throw it }
+                            }
+                            return call.descend(nextStage, request, chainAttributes)
+                        }
+                    }
+                val builder =
+                    org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(
+                        org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
+                            org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
+                        },
+                    )
+                        .executor(pool)
+                        .clock(StopsAttemptAtRead(site, holder))
+                        .configureAuthSlot(slot)
+                if (scheduled) {
+                    builder.scheduler(sched)
+                }
+                val req =
+                    org.dexpace.sdk.core.http.request.Request.builder()
+                        .method(org.dexpace.sdk.core.http.request.Method.GET)
+                        .url(java.net.URL("https://api.example/stops-attempt-at-read"))
+                        .build()
+
+                runCatching { builder.build().sendAsync(req, options).get(5, TimeUnit.SECONDS).close() }
+
+                assertTrue(thrown.get() is NetworkException, "$site: ${thrown.get()}")
+                assertFalse(holder.get().isCallDeadlineFlagSet(), "$site: the call deadline was named")
+            }
+        } finally {
+            sched.shutdownNow()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun `a sleep the call deadline ends returns with that deadline passed`() {
         // CALL-8: the wait ends when the deadline passes, so a call on a clock that follows real time
         // is never marked past a deadline its clock has not reached. The timeouts spread the
@@ -989,4 +1078,42 @@ private class TimesOutWithin20Ms<T> : CompletableFuture<T>() {
         Thread.sleep(minOf(unit.toMillis(timeout), 20L))
         throw java.util.concurrent.TimeoutException()
     }
+}
+
+/** Waits through the engine for a stage that never completes. */
+private suspend fun awaitNeverDone(call: Call) {
+    org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
+        call = call,
+        stage = CompletableFuture<Unit>(),
+        isTransportStage = false,
+    )
+}
+
+/**
+ * A real-time clock that stops the attempt deadline of the call [call] holds the first time [site],
+ * a method named by its class's simple name, reads it.
+ */
+private class StopsAttemptAtRead(
+    private val site: String,
+    private val call: java.util.concurrent.atomic.AtomicReference<Call>,
+) : Clock {
+    private val stopped = java.util.concurrent.atomic.AtomicBoolean()
+
+    override fun now(): java.time.Instant = Clock.SYSTEM.now()
+
+    override fun monotonic(): Long {
+        val atSite =
+            Thread.currentThread().stackTrace.any {
+                "${it.className.substringAfterLast('.')}.${it.methodName}" == site
+            }
+        if (!stopped.get() && atSite) {
+            val current = call.get()
+            if (current != null && stopped.compareAndSet(false, true)) {
+                current.stopAttemptDeadline()
+            }
+        }
+        return System.nanoTime()
+    }
+
+    override fun sleep(duration: Duration) = Clock.SYSTEM.sleep(duration)
 }
