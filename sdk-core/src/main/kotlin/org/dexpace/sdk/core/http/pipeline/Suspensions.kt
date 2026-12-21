@@ -104,7 +104,7 @@ internal class LeafTimerTask(
     private val isCallDeadline: Boolean,
 ) : Runnable {
     override fun run() {
-        // The scheduler records what this task throws, so a virtual-machine error from the
+        // The scheduler catches what this task throws, so a virtual-machine error from the
         // resumption it dispatches never leaves the scheduler's thread (#602).
         val target = leaf ?: return
         leaf = null

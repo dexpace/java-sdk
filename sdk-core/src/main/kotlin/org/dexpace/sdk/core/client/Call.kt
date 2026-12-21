@@ -588,10 +588,10 @@ public class Call internal constructor(
     /**
      * The earliest active deadline in monotonic nanos across this call and its bound parents,
      * [NO_DEADLINE] with none in force, which no deadline equals. The waits that keep the deadline
-     * they began with (a `sleep`, an `await`, and the engine's blocking wait and timers) read it
-     * once when they begin and take their time left and [isCallDeadlineAt] from that one reading,
-     * so an attempt deadline changed meanwhile cannot give one of them the bound of one deadline
-     * and the name of another (CALL-5).
+     * they began with (a `sleep`, an `await`, and the engine's blocking wait and timers; #604)
+     * read it once when they begin and take their time left and [isCallDeadlineAt] from that one
+     * reading, so an attempt deadline changed meanwhile cannot give one of them the bound of one
+     * deadline and the name of another (CALL-5).
      */
     @JvmSynthetic
     internal fun earliestDeadlineNanos(includeOwnAttempt: Boolean = true): Long {
