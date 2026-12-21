@@ -556,7 +556,11 @@ class CoroutinesTest {
                 res.close()
             }
         assertTrue(subscribed.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        // Nothing signals that sendAwait has begun waiting on the future, so read its dependents until it
+        // has, failing rather than spinning on if it never does.
+        val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_TIMEOUT_SECONDS)
         while (future.numberOfDependents == 0 && !future.isDone) {
+            assertTrue(System.nanoTime() - waitDeadline < 0, "sendAwait never waited on the future")
             Thread.yield()
         }
         val barrier = CyclicBarrier(2)
