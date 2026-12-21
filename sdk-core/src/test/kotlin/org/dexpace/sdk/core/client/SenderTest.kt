@@ -451,6 +451,53 @@ class SenderTest {
     }
 
     @Test
+    fun `the handler task and an executor that throws after taking it settle the hand-off once when they race`() {
+        // ASYNC-5: the task, run on another thread, and the executor's failure race to claim the
+        // hand-off; whichever wins, the handler runs at most once, the response is closed once, and
+        // the future holds the handler's result exactly when the handler ran.
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            repeat(RACES) { race ->
+                val body = CloseCountingResponseBody.ofText("raced")
+                val handled = AtomicInteger(0)
+                val ran = CountDownLatch(1)
+                val executor =
+                    Executor { task ->
+                        val go = CountDownLatch(1)
+                        pool.execute {
+                            try {
+                                go.await()
+                                task.run()
+                            } finally {
+                                ran.countDown()
+                            }
+                        }
+                        go.countDown()
+                        error("took the task, then failed")
+                    }
+                val future =
+                    completedSender(okResponse(sampleReq, body)).sendAsync(
+                        sampleReq,
+                        ResponseHandler {
+                            handled.incrementAndGet()
+                            it.status.code
+                        },
+                        RequestOptions.EMPTY,
+                        executor,
+                    )
+
+                assertTrue(ran.await(5, TimeUnit.SECONDS), "race $race: the task must run")
+                val outcome = runCatching { future.get(5, TimeUnit.SECONDS) }
+                assertTrue(handled.get() <= 1, "race $race: the handler ran ${handled.get()} times")
+                assertEquals(handled.get() == 1, outcome.isSuccess, "race $race: $outcome")
+                assertEquals(1, body.closeCount, "race $race: the response must be closed once")
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun `a failed send completes the future with its own failure, whatever the executor does`() {
         // PIPE-57: the future completes with the call's failure; a failed send runs no handler, so
         // the executor is not asked and its rejection cannot take the failure's place.
@@ -649,5 +696,9 @@ class SenderTest {
 
         assertFalse(handled.get(), "no handler runs for a future already cancelled")
         assertEquals(1, lateBody.closeCount, "the late response must be closed once")
+    }
+
+    private companion object {
+        const val RACES: Int = 1_000
     }
 }

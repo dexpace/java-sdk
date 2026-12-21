@@ -1959,6 +1959,53 @@ class EngineTest {
         }
     }
 
+    @Test
+    fun `a resumption and an executor that throws after taking it settle the call once when they race`() {
+        // The resumption task, run on another thread, and the executor's failure race to claim the
+        // resumption; whichever wins, the call resumes once and its response is closed once.
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            repeat(THOUSAND_RACES) { race ->
+                val stage = CompletableFuture<Response>()
+                val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+                val ran = CountDownLatch(1)
+                val taskFailure = AtomicReference<Throwable>()
+                val submits = AtomicInteger(0)
+                val executor =
+                    Executor { task ->
+                        if (submits.incrementAndGet() != 2) {
+                            task.run()
+                            return@Executor
+                        }
+                        val go = CountDownLatch(1)
+                        pool.execute {
+                            try {
+                                go.await()
+                                task.run()
+                            } catch (t: Throwable) {
+                                taskFailure.set(t)
+                            } finally {
+                                ran.countDown()
+                            }
+                        }
+                        go.countDown()
+                        error("took the resumption, then failed")
+                    }
+                val future = HttpPipeline.emptyBuilder(transport).executor(executor).build().sendAsync(sampleReq)
+                val body = CloseCountingResponseBody.ofText("raced")
+
+                stage.complete(okResponse(sampleReq, body))
+
+                assertTrue(ran.await(5, TimeUnit.SECONDS), "race $race: the task must run")
+                runCatching { future.get(5, TimeUnit.SECONDS) }.getOrNull()?.close()
+                assertNull(taskFailure.get(), "race $race: the resumption task threw")
+                assertEquals(1, body.closeCount, "race $race: the response must be closed once")
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
     private fun rejectSecondExecutor(): Executor {
         val submits = AtomicInteger(0)
         return Executor { task ->
