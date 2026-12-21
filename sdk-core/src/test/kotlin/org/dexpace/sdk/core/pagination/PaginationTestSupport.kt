@@ -92,8 +92,8 @@ private fun singleUseResponseBody(content: String): ResponseBody {
 
 /**
  * Convenience: build a 200 OK response whose [body] is readable AND whose `close()` increments
- * [closeCount]. Used to assert page-level closing precisely (each [Page.close] forwards to its
- * response's `close()`).
+ * [closeCount], then runs [onClose]. Used to assert page-level closing precisely (each [Page.close]
+ * forwards to its response's `close()`), and to act at the moment a page is closed.
  */
 internal fun closeRecordingResponse(
     request: Request,
@@ -101,6 +101,7 @@ internal fun closeRecordingResponse(
     body: String = "",
     status: Status = Status.OK,
     extraHeaders: Map<String, String> = emptyMap(),
+    onClose: () -> Unit = {},
 ): Response {
     val headersBuilder = Headers.Builder()
     extraHeaders.forEach { (k, v) -> headersBuilder.add(k, v) }
@@ -109,13 +110,14 @@ internal fun closeRecordingResponse(
         .protocol(Protocol.HTTP_1_1)
         .status(status)
         .headers(headersBuilder.build())
-        .body(closeRecordingBody(body, closeCount))
+        .body(closeRecordingBody(body, closeCount, onClose))
         .build()
 }
 
 private fun closeRecordingBody(
     content: String,
     closeCount: java.util.concurrent.atomic.AtomicInteger,
+    onClose: () -> Unit,
 ): ResponseBody {
     val bytes = content.toByteArray(Charsets.UTF_8)
     return object : ResponseBody() {
@@ -131,6 +133,7 @@ private fun closeRecordingBody(
         override fun close() {
             cachedSource?.close()
             closeCount.incrementAndGet()
+            onClose()
         }
     }
 }

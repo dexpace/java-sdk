@@ -26,6 +26,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -695,14 +696,138 @@ class AsyncPaginatorTest {
     }
 
     @Test
-    fun `a virtual-machine error from the walk executor fails the walk and is rethrown`() {
-        // PIPE-57: the error completes the walk's future and is rethrown on the thread that caught
-        // it, here the caller's, where the first dispatch is made.
+    fun `a virtual-machine error from the first walk dispatch is rethrown to the caller`() {
+        // PIPE-57: the error is rethrown on the thread that caught it, here the caller's, where the
+        // first dispatch is made; the walk's future, which it also fails, is never returned.
         val overflow = InternalError("walk executor failed")
         val paginator =
             AsyncPaginator(threePageSender(), initialRequest(), strategy(), executor = Executor { throw overflow })
 
         assertSame(overflow, assertFailsWith<InternalError> { paginator.forEachAsync(Consumer<String> { }) })
+    }
+
+    @Test
+    fun `an executor that hands the re-entry off and then throws fails the walk and closes the page once`() {
+        // PAGE-30, PAGE-27: the executor hands the re-entry dispatch to another thread and throws;
+        // the dispatch claims the loop first, so it closes the staged page and fails the walk with
+        // what the executor threw. The handed-off loop is let run while that page is being closed,
+        // where it would otherwise find no staged page and end the walk as a success, missing it.
+        for (thrown in listOf(RejectedExecutionException("handed off, then rejected"), InternalError("handed off"))) {
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                val page1Transport = CompletableFuture<Response>()
+                val page1Closes = AtomicInteger(0)
+                val handedOff = CountDownLatch(1)
+                val loopRan = CountDownLatch(1)
+                val sender =
+                    asyncSender { req ->
+                        if (req.url.toString() == "https://api.example.com/items") {
+                            page1Transport
+                        } else {
+                            CompletableFuture.completedFuture(textResponse(req, "c,d"))
+                        }
+                    }
+                val dispatches = AtomicInteger(0)
+                val executor =
+                    Executor { task ->
+                        if (dispatches.incrementAndGet() == 1) {
+                            task.run()
+                        } else {
+                            pool.execute {
+                                handedOff.await(5, TimeUnit.SECONDS)
+                                task.run()
+                                loopRan.countDown()
+                            }
+                            throw thrown
+                        }
+                    }
+                val items = CopyOnWriteArrayList<String>()
+                val walk =
+                    AsyncPaginator(sender, initialRequest(), strategy(), executor = executor)
+                        .forEachAsync { items.add(it) }
+
+                page1Transport.complete(
+                    closeRecordingResponse(
+                        initialRequest(),
+                        page1Closes,
+                        body = "a,b",
+                        extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                        onClose = {
+                            handedOff.countDown()
+                            loopRan.await(5, TimeUnit.SECONDS)
+                        },
+                    ),
+                )
+                handedOff.countDown()
+                assertTrue(loopRan.await(5, TimeUnit.SECONDS), "the handed-off loop must run")
+
+                val failure = assertFailsWith<ExecutionException>("$thrown") { walk.get(5, TimeUnit.SECONDS) }
+                assertSame(thrown, failure.cause)
+                assertEquals(emptyList(), items.toList(), "no page reaches the consumer after the walk failed")
+                assertEquals(1, page1Closes.get(), "the staged page must be closed once")
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun `an executor that throws after the re-entry began fails the walk and stops it`() {
+        // PAGE-30: the handed-off loop claims the dispatch and is delivering a page when the executor
+        // throws; the walk still fails with what the executor threw, and the loop, finding it settled,
+        // closes the page and fetches no further one.
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val page1Transport = CompletableFuture<Response>()
+            val page1Closes = AtomicInteger(0)
+            val page2Fetches = AtomicInteger(0)
+            val inSink = CountDownLatch(1)
+            val released = CountDownLatch(1)
+            val sender =
+                asyncSender { req ->
+                    if (req.url.toString() == "https://api.example.com/items") {
+                        page1Transport
+                    } else {
+                        page2Fetches.incrementAndGet()
+                        CompletableFuture.completedFuture(textResponse(req, "c,d"))
+                    }
+                }
+            val thrown = RejectedExecutionException("handed off, then rejected")
+            val dispatches = AtomicInteger(0)
+            val executor =
+                Executor { task ->
+                    if (dispatches.incrementAndGet() == 1) {
+                        task.run()
+                    } else {
+                        pool.execute(task)
+                        inSink.await(5, TimeUnit.SECONDS)
+                        throw thrown
+                    }
+                }
+            val walk =
+                AsyncPaginator(sender, initialRequest(), strategy(), executor = executor).forEachAsync {
+                    inSink.countDown()
+                    released.await(5, TimeUnit.SECONDS)
+                }
+
+            page1Transport.complete(
+                closeRecordingResponse(
+                    initialRequest(),
+                    page1Closes,
+                    body = "a,b",
+                    extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                ),
+            )
+            released.countDown()
+
+            val failure = assertFailsWith<ExecutionException> { walk.get(5, TimeUnit.SECONDS) }
+            assertSame(thrown, failure.cause)
+            pool.submit {}.get(5, TimeUnit.SECONDS)
+            assertEquals(1, page1Closes.get(), "the page the loop was delivering must be closed once")
+            assertEquals(0, page2Fetches.get(), "no page may be fetched after the walk failed")
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test
