@@ -2128,7 +2128,7 @@ class AuthTest {
     }
 
     @Test
-    fun `an async waiter whose fetch again the executor refuses with a virtual-machine error fails with it`() {
+    fun `an async waiter whose new fetch the executor refuses with a virtual-machine error fails with it`() {
         // PIPE-57: the shared fetch fails on the claiming waiter's deadline, so the async waiter
         // fetches again; the executor refuses that fetch with a StackOverflowError, and the waiter's
         // future fails with it rather than stay pending with no fetch to follow.
