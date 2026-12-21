@@ -546,6 +546,40 @@ class SenderTest {
     }
 
     @Test
+    fun `a handler result nobody receives is closed when the send's future refuses getNow`() {
+        // SEAM-30: sendAsync rethrows the executor's error in place of its future and closes the
+        // handler's result without reading the send's future again, which a subclass may refuse,
+        // as a CompletableFuture from minimalCompletionStage does on JDK 9 and later.
+        val body = CloseCountingResponseBody.ofText("read")
+        val result = CloseCountingResponseBody.ofText("result")
+        val overflow = InternalError("ran the handler, then failed")
+        val refusesGetNow =
+            object : CompletableFuture<Response>() {
+                override fun getNow(valueIfAbsent: Response?): Response = throw UnsupportedOperationException("getNow")
+            }
+        refusesGetNow.complete(okResponse(sampleReq, body))
+        val executor =
+            Executor { task ->
+                task.run()
+                throw overflow
+            }
+
+        assertSame(
+            overflow,
+            assertFailsWith<InternalError> {
+                FutureSender { refusesGetNow }.sendAsync(
+                    sampleReq,
+                    ResponseHandler { result },
+                    RequestOptions.EMPTY,
+                    executor,
+                )
+            },
+        )
+        assertEquals(1, result.closeCount, "the handler's result must be closed once")
+        assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    @Test
     @Timeout(30)
     fun `a handler result nobody receives is closed when the executor hands it off and then throws a VM error`() {
         // As SEAM-30 has it for a response: the executor hands the handler to another thread and

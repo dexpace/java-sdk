@@ -192,6 +192,7 @@ private fun <T> sendAsyncWithHandler(
     val outer = HandlerFuture<T>(inner)
     val caller = Thread.currentThread()
     var callerError: VirtualMachineError? = null
+    var callerResponse: Response? = null
     inner.whenComplete { response, error ->
         if (response == null) {
             completeWithoutHandler(outer, error)
@@ -204,6 +205,7 @@ private fun <T> sendAsyncWithHandler(
                     // what it throws, and the caller rethrows it once that call returns; or after
                     // `sendAsync` returned, when nothing reads it.
                     callerError = vm
+                    callerResponse = response
                 }
                 throw vm
             }
@@ -213,7 +215,7 @@ private fun <T> sendAsyncWithHandler(
         // sendAsync throws in place of returning outer, so nobody receives it: fail it, so a handler
         // still running closes its own result, or close the result it already holds (SEAM-30).
         if (!outer.finishExceptionally(it)) {
-            closeUnreceivedValue(outer, alreadyClosed = inner.getNow(null))
+            closeUnreceivedValue(outer, alreadyClosed = callerResponse)
         }
         throw it
     }
