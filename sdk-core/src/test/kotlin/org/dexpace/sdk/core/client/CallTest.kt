@@ -7,7 +7,6 @@
 
 package org.dexpace.sdk.core.client
 
-import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
@@ -139,16 +138,10 @@ class CallTest {
 
         // The platform's largest duration sets no call or attempt deadline at any clock reading,
         // one below zero included, where adding it would wrap around.
-        for (reading in listOf(0L, -5_000_000_000L)) {
-            val clock =
-                object : Clock {
-                    override fun now(): java.time.Instant = java.time.Instant.EPOCH
-
-                    override fun monotonic(): Long = reading
-
-                    override fun sleep(duration: Duration) = Unit
-                }
-            val largest = Duration.ofSeconds(Long.MAX_VALUE)
+        for (seconds in listOf(0L, -5L)) {
+            val clock = FixedClock().apply { current = current.plusSeconds(seconds) }
+            val reading = clock.monotonic()
+            val largest = Duration.ofSeconds(Long.MAX_VALUE, 999_999_999L)
             assertNull(Call(Call.nextId(), RequestOptions.builder().timeout(largest).build(), clock).remaining())
             val attempt = Call(Call.nextId(), RequestOptions.builder().attemptTimeout(largest).build(), clock)
             attempt.startAttemptDeadline()
