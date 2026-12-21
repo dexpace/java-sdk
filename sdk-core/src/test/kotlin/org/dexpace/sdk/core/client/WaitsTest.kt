@@ -96,7 +96,7 @@ class WaitsTest {
         val call = Call(Call.nextId(), options, belowZero)
         call.startAttemptDeadline()
         call.stopAttemptDeadline()
-        assertEquals(Long.MAX_VALUE, call.remainingNanosUnchecked(), "a deadline stopped after a caller's check")
+        assertEquals(Long.MAX_VALUE, call.remainingNanos(), "a deadline stopped after a caller's check")
 
         val atTheEnd = fakeClock { Long.MAX_VALUE - 1_000L }
         val unreachable = RequestOptions.builder().timeout(Duration.ofNanos(1_000L)).build()
@@ -228,7 +228,7 @@ class WaitsTest {
 
             assertFailsWith<DeadlineExceededException> { call.sleep(Duration.ofSeconds(5)) }
 
-            val left = call.remainingNanosUnchecked()
+            val left = call.remainingNanos()
             assertTrue(left <= 0L, "timeout $timeout: the deadline had ${left}ns left when the sleep ended")
         }
     }
@@ -256,7 +256,7 @@ class WaitsTest {
 
             assertFailsWith<DeadlineExceededException> { call.sleep(Duration.ofSeconds(5)) }
 
-            val left = call.remainingNanosUnchecked()
+            val left = call.remainingNanos()
             assertTrue(left <= 0L, "timeout $timeout: the deadline had ${left}ns left when the sleep ended")
             assertTrue(sleeps.zipWithNext().all { (a, b) -> b < a }, "timeout $timeout: sleeps $sleeps")
         }
@@ -273,7 +273,7 @@ class WaitsTest {
 
             assertFailsWith<DeadlineExceededException> { call.await(timesOutEarly) }
 
-            val left = call.remainingNanosUnchecked()
+            val left = call.remainingNanos()
             val bounds = timesOutEarly.bounds
             assertTrue(left <= 0L, "timeout $timeout: the deadline had ${left}ns left when the await ended")
             assertTrue(bounds.zipWithNext().all { (a, b) -> b < a }, "timeout $timeout: timed gets $bounds")
@@ -644,7 +644,7 @@ class WaitsTest {
                             isTransportStage = false,
                         )
                     } catch (e: DeadlineExceededException) {
-                        leftAtEnd.add(call.remainingNanosUnchecked())
+                        leftAtEnd.add(call.remainingNanos())
                         throw e
                     }
                     return call.descend(nextStage, request, chainAttributes)

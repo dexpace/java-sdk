@@ -317,7 +317,7 @@ internal class RetryStage(
         if (!call.hasAnyDeadlineInForce(includeOwnAttempt = false)) {
             return false
         }
-        val remNanos = call.remainingNanosUnchecked(includeOwnAttempt = false)
+        val remNanos = call.remainingNanos(includeOwnAttempt = false)
         if (remNanos <= 0L) {
             return true
         }

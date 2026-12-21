@@ -571,7 +571,8 @@ public class Call internal constructor(
      * [includeOwnAttempt] is `false`: `Long.MAX_VALUE` with none in force, as when one is stopped
      * after a caller checked [hasAnyDeadlineInForce].
      */
-    internal fun remainingNanosUnchecked(includeOwnAttempt: Boolean = true): Long =
+    @JvmSynthetic
+    internal fun remainingNanos(includeOwnAttempt: Boolean = true): Long =
         nanosUntil(earliestDeadlineNanos(includeOwnAttempt))
 
     /**
@@ -587,9 +588,9 @@ public class Call internal constructor(
      * The earliest active deadline in monotonic nanos across this call and its bound parents,
      * [NO_DEADLINE] with none in force, which no deadline equals. The waits that keep the deadline
      * they began with (a `sleep`, an `await`, and the engine's blocking wait and timers) read it
-     * once when they begin, taking from that one reading whether one is in force, their time left
-     * and [isCallDeadlineAt], so an attempt deadline changed meanwhile cannot give one of them the
-     * bound of one deadline and the name of another (CALL-5).
+     * once when they begin and take their time left and [isCallDeadlineAt] from that one reading,
+     * so an attempt deadline changed meanwhile cannot give one of them the bound of one deadline
+     * and the name of another (CALL-5).
      */
     @JvmSynthetic
     internal fun earliestDeadlineNanos(includeOwnAttempt: Boolean = true): Long {
@@ -933,7 +934,7 @@ public class Call internal constructor(
             if (tryWaitOnce(wait, arg)) {
                 return
             }
-            if (hasAnyDeadlineInForce() && remainingNanosUnchecked() <= 0L) {
+            if (hasAnyDeadlineInForce() && remainingNanos() <= 0L) {
                 throw deadlineException()
             }
         }
@@ -944,7 +945,7 @@ public class Call internal constructor(
         if (!hasAnyDeadlineInForce()) {
             return unboundedWait
         }
-        val remNanos = remainingNanosUnchecked()
+        val remNanos = remainingNanos()
         if (remNanos <= 0L) {
             throw deadlineException()
         }

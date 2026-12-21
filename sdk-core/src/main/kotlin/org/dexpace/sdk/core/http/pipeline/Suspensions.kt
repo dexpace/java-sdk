@@ -202,7 +202,7 @@ internal object Suspensions {
             // (1) Record leaf before arming timer or registering callback (SD-25 (6)).
             call.activeLeaf = leaf
             // (2) Arm deadline timer in async mode when scheduler + deadline exist (SD-25 (7)).
-            if (driver.isAsync && call.hasAnyDeadlineInForce()) {
+            if (driver.isAsync) {
                 val scheduler = call.plan?.scheduler
                 if (scheduler != null) {
                     leaf.armDeadlineTimer(scheduler)

@@ -135,7 +135,7 @@ internal class SyncDriver(
             // returns, on its bound or a resumption, so a deadline stopped, re-armed or coming into
             // force is seen only then and a park can run past a new one, a known limitation. A clock
             // that lags real time, or does not move, holds the park until it reaches the deadline.
-            val remNanos = call.remainingNanosUnchecked()
+            val remNanos = call.remainingNanos()
             if (remNanos <= 0L) {
                 handleDeadlineAtPark()
                 Thread.yield()
