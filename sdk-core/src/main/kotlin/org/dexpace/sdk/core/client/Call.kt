@@ -256,7 +256,7 @@ public class Call internal constructor(
      * [NetworkException] for an attempt deadline with call time left). A sleep that ends while the
      * clock shows time left, and has moved, is followed by another for what is left, never past the
      * time first given in real time, when a clock that lags real time is taken to have reached the
-     * deadline (CALL-8).
+     * deadline (CALL-8); the clock's own sleep lasts as long as that clock makes it.
      *
      * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
      * @throws DeadlineExceededException if the call deadline passes before [duration] finishes.
@@ -763,7 +763,7 @@ public class Call internal constructor(
             sleepClockInterruptibly(duration)
             throwIfAborted()
         } else {
-            val realEndNanos = System.nanoTime() + remNanos
+            val realEndNanos = realEndAfter(remNanos)
             var clockLeft = remNanos
             var boundNanos = remNanos
             do {
@@ -797,8 +797,7 @@ public class Call internal constructor(
         if (leftNanos !in 1 until lastLeftNanos) {
             return 0L
         }
-        val realLeft = realEndNanos - System.nanoTime()
-        return if (realLeft > 0L) minOf(leftNanos, realLeft) else 0L
+        return nanosWithin(leftNanos, realEndNanos)
     }
 
     /**
@@ -810,7 +809,7 @@ public class Call internal constructor(
         future: Future<T>,
         boundNanos: Long,
     ): T {
-        val realEndNanos = System.nanoTime() + boundNanos
+        val realEndNanos = realEndAfter(boundNanos)
         var clockLeft = boundNanos
         var bound = boundNanos
         while (true) {
@@ -886,12 +885,13 @@ public class Call internal constructor(
 
     @Throws(IOException::class)
     private fun awaitUntilInsideRegion(wait: TimedWait) {
-        // As for a repeated sleep or await, the waits do not go past the real time first given: a
-        // clock that lags real time is taken to have reached the deadline then (CALL-8).
-        val realEndNanos = if (hasAnyDeadlineInForce()) System.nanoTime() + remainingNanosUnchecked() else 0L
+        // As a repeated sleep or await, the tries go on no longer than the real time first given,
+        // each cut to the real time left: a clock that lags real time is taken to have reached the
+        // deadline then (CALL-8).
+        val realEndNanos = if (hasAnyDeadlineInForce()) realEndAfter(remainingNanosUnchecked()) else 0L
         while (true) {
             checkFlagsAndDeadlines()
-            val arg = nextWaitArgument()
+            val arg = nextWaitArgument(realEndNanos)
             if (tryWaitOnce(wait, arg)) {
                 return
             }
@@ -899,7 +899,7 @@ public class Call internal constructor(
                 if (remainingNanosUnchecked() <= 0L) {
                     throw deadlineException()
                 }
-                if (System.nanoTime() - realEndNanos >= 0L) {
+                if (nanosWithin(Long.MAX_VALUE, realEndNanos) == 0L) {
                     throw deadlineException(boundWasCallDeadline = isEarliestDeadlineCallDeadline())
                 }
             }
@@ -907,7 +907,7 @@ public class Call internal constructor(
     }
 
     @Throws(IOException::class)
-    private fun nextWaitArgument(): Duration {
+    private fun nextWaitArgument(realEndNanos: Long): Duration {
         if (!hasAnyDeadlineInForce()) {
             return unboundedWait
         }
@@ -915,7 +915,7 @@ public class Call internal constructor(
         if (remNanos <= 0L) {
             throw deadlineException()
         }
-        return Duration.ofNanos(remNanos)
+        return Duration.ofNanos(nanosWithin(remNanos, realEndNanos))
     }
 
     override fun toString(): String = "Call(id=$id, hop=$hop, attempt=$attempt, cancelled=$isCancelled)"
@@ -1173,6 +1173,26 @@ private fun <T : Any> safeAccept(
 }
 
 private val unboundedWait: Duration = Duration.ofNanos(Long.MAX_VALUE)
+
+/**
+ * The `System.nanoTime` reading at which a wait given [clockLeftNanos], the time the call's clock
+ * showed left just before, runs out in real time. The clock is read first, so with a clock that
+ * follows real time this is at or after the clock's deadline (CALL-8).
+ */
+internal fun realEndAfter(clockLeftNanos: Long): Long = System.nanoTime() + clockLeftNanos
+
+/**
+ * The time a wait may be given: [clockLeftNanos], cut to the real time left before [realEndNanos]
+ * (a [realEndAfter] reading, compared by subtraction so it may wrap), or `0` once either has run
+ * out (CALL-8).
+ */
+internal fun nanosWithin(
+    clockLeftNanos: Long,
+    realEndNanos: Long,
+): Long {
+    val realLeft = realEndNanos - System.nanoTime()
+    return if (clockLeftNanos <= 0L || realLeft <= 0L) 0L else minOf(clockLeftNanos, realLeft)
+}
 
 @Throws(IOException::class)
 private fun Call.sleepUnbounded(duration: Duration) {
