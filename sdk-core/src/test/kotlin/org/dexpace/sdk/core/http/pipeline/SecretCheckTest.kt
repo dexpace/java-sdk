@@ -193,7 +193,7 @@ class SecretCheckTest {
     }
 
     @Test
-    fun `a stripped host this JDK's URL refuses loses its authority rather than throwing`() {
+    fun `a stripped host stays where this JDK's URL holds it and is dropped where it refuses it`() {
         // JDK 21's URL refuses a bracketed host that is no IPv6 literal, and an unclosed `[`, which
         // JDK 8's holds as written. The check never throws (TRUST-3): it keeps such a host where
         // this JDK's URL holds it and drops the authority where it refuses it.

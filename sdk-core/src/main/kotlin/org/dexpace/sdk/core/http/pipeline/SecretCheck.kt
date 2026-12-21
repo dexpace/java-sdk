@@ -355,14 +355,14 @@ internal object SecretCheck {
 
     /**
      * A URL of [protocol] and [file] whose authority is [hostAndPort], so it names the origin the
-     * check judged, except where that authority names no origin (SD-40) in a way `URL` would hide:
-     * a port that is not all digits or no `Int` holds, a host with a colon that is not one bracketed
-     * literal, which `URL` would bracket into an IPv6 literal nobody wrote, or a host this JDK's
-     * `URL` refuses, as JDK 21's does a bracketed one that is no IPv6 literal. Then the authority is
-     * dropped rather than the check throwing (TRUST-3): no transport sends a URL with no authority
-     * (TRANSPORT-38), so none reads a host from what remains. A host that is none of these stays,
-     * even one no transport reads, as JDK 8's `URL` keeps `[v1.x]`; the SDK's transports refuse it
-     * as they refuse no authority.
+     * check judged, except in two cases, where the authority is dropped rather than the check
+     * throwing (TRUST-3). One is an authority that names no origin (SD-40) in a way `URL` would
+     * hide: a port that is not all digits or no `Int` holds, or a host with a colon that is not one
+     * bracketed literal, which `URL` would bracket into an IPv6 literal nobody wrote. The other is a
+     * host this JDK's `URL` refuses, as JDK 21's does a bracketed one that is no IPv6 literal. No
+     * transport sends a URL with no authority (TRANSPORT-38), so none reads a host from what
+     * remains. A host that is neither stays, even one no transport reads, as JDK 8's `URL` keeps
+     * `[v1.x]`; the SDK's transports refuse it as they refuse no authority.
      */
     private fun rebuildFromParts(
         protocol: String,

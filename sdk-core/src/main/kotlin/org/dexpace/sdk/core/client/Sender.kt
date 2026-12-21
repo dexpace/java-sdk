@@ -171,7 +171,8 @@ private fun Sender.requireExecutor(): Executor =
  * runs its tasks in place, never inline in `sendAsync` on its caller's thread (PIPE-42), and never
  * inside the completion of [inner], where a virtual-machine error the handler threw would be
  * recorded in a stage nobody reads instead of leaving the task (PIPE-57). An executor that throws
- * fails the future with what it threw and closes the response (ASYNC-2); a virtual-machine error it,
+ * before running the task fails the future with what it threw and closes the response (ASYNC-2);
+ * one that runs it and then throws leaves the handler's outcome in place. A virtual-machine error it,
  * or a handler it runs in place, throws while `sendAsync` attaches the handler is also rethrown to
  * that caller. A send that failed or gave no response runs no handler, so it completes the future
  * in place.
@@ -224,8 +225,9 @@ private fun completeWithoutHandler(
 /**
  * Runs [handler] on [response] as a task on [executor]. An executor that throws fails [outer] with
  * what it threw and closes [response], unless the task already began; the task does nothing if that
- * happened first, so the response is closed once however the executor misbehaves (ASYNC-5). A
- * virtual-machine error is rethrown, also one the task threw when [executor] ran it in place.
+ * happened first, so the response is closed at most once however the executor misbehaves (ASYNC-5),
+ * and not at all by one that drops the task unrun. A virtual-machine error is rethrown, also one the
+ * task threw when [executor] ran it in place.
  */
 private fun <T> handOff(
     outer: HandlerFuture<T>,
