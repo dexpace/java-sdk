@@ -80,17 +80,22 @@ class WaitsTest {
 
     @Test
     fun `a sleep on a clock that wakes early ends with the call deadline passed`() {
-        // CALL-8: a clock's sleep that ends short of the time left is followed by another, so the
-        // deadline is declared only once the clock reaches it.
+        // CALL-8: a clock's sleep that ends short of the time left is followed by another, for
+        // what is left, so the deadline is declared only once the clock reaches it.
+        val sleeps = java.util.concurrent.CopyOnWriteArrayList<Long>()
         val wakesEarly =
             object : Clock {
                 override fun now(): java.time.Instant = Clock.SYSTEM.now()
 
                 override fun monotonic(): Long = System.nanoTime()
 
-                override fun sleep(duration: Duration) = Thread.sleep(duration.toMillis())
+                override fun sleep(duration: Duration) {
+                    sleeps.add(duration.toNanos())
+                    Thread.sleep(duration.toMillis())
+                }
             }
         repeat(20) { run ->
+            sleeps.clear()
             val timeout = Duration.ofMillis(2).plusNanos(run * 50_000L)
             val call = Call(Call.nextId(), RequestOptions.builder().timeout(timeout).build(), wakesEarly)
 
@@ -98,22 +103,55 @@ class WaitsTest {
 
             val left = call.remainingNanosUnchecked()
             assertTrue(left <= 0L, "timeout $timeout: the deadline had ${left}ns left when the sleep ended")
+            assertTrue(sleeps.zipWithNext().all { (a, b) -> b < a }, "timeout $timeout: sleeps $sleeps")
         }
     }
 
     @Test
     fun `an await whose future times out early ends with the call deadline passed`() {
         // CALL-8: a foreign future's timed get that ends short of the time left is followed by
-        // another, so the deadline is declared only once the clock reaches it.
-        val timesOutEarly = TimesOutEarlyFuture<String>()
+        // another, for what is left, so the deadline is declared only once the clock reaches it.
         repeat(20) { run ->
+            val timesOutEarly = TimesOutEarlyFuture<String>()
             val timeout = Duration.ofMillis(2).plusNanos(run * 50_000L)
             val call = Call(Call.nextId(), RequestOptions.builder().timeout(timeout).build(), Clock.SYSTEM)
 
             assertFailsWith<DeadlineExceededException> { call.await(timesOutEarly) }
 
             val left = call.remainingNanosUnchecked()
+            val bounds = timesOutEarly.bounds
             assertTrue(left <= 0L, "timeout $timeout: the deadline had ${left}ns left when the await ended")
+            assertTrue(bounds.zipWithNext().all { (a, b) -> b < a }, "timeout $timeout: timed gets $bounds")
+        }
+    }
+
+    @Test
+    fun `repeated waits on a clock that lags real time end within the time first given`() {
+        // CALL-8: a clock that moves a millisecond with each read, not with real time, keeps showing
+        // time left after a real wait; the waits are not repeated past the real time first given.
+        val ticks = java.util.concurrent.atomic.AtomicLong()
+        val lags =
+            object : Clock {
+                override fun now(): java.time.Instant = Clock.SYSTEM.now()
+
+                override fun monotonic(): Long = ticks.addAndGet(1_000_000L)
+
+                override fun sleep(duration: Duration) = Clock.SYSTEM.sleep(duration)
+            }
+        val options = RequestOptions.builder().timeout(Duration.ofMillis(100)).build()
+        val waits =
+            mapOf<String, (Call) -> Unit>(
+                "await" to { call -> call.await(CompletableFuture<String>()) },
+                "sleep" to { call -> call.sleep(Duration.ofSeconds(5)) },
+            )
+        for ((name, wait) in waits) {
+            val call = Call(Call.nextId(), options, lags)
+            val start = System.nanoTime()
+
+            assertFailsWith<DeadlineExceededException> { wait(call) }
+
+            val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            assertTrue(elapsedMillis < 1_000L, "$name took ${elapsedMillis}ms for a 100ms deadline")
         }
     }
 
@@ -508,6 +546,9 @@ class WaitsTest {
 
 /** A future that never completes and whose timed `get` ends early, sleeping whole milliseconds only. */
 private class TimesOutEarlyFuture<T> : java.util.concurrent.Future<T> {
+    /** The time each timed `get` was given, in nanoseconds. */
+    val bounds: MutableList<Long> = java.util.concurrent.CopyOnWriteArrayList()
+
     override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
 
     override fun isCancelled(): Boolean = false
@@ -520,6 +561,7 @@ private class TimesOutEarlyFuture<T> : java.util.concurrent.Future<T> {
         timeout: Long,
         unit: TimeUnit,
     ): T {
+        bounds.add(unit.toNanos(timeout))
         Thread.sleep(unit.toMillis(timeout))
         throw java.util.concurrent.TimeoutException()
     }

@@ -253,7 +253,9 @@ public class Call internal constructor(
      * A zero or negative [duration] returns immediately after checking cancellation and deadlines.
      * If [duration] exceeds [remaining], sleeps until the earliest active deadline and throws that
      * deadline's exception ([DeadlineExceededException] for the call deadline, or a retryable
-     * [NetworkException] for an attempt deadline with call time left).
+     * [NetworkException] for an attempt deadline with call time left), sleeping again for the time
+     * the clock shows left after a sleep that ended short, never past the time first given in real
+     * time (CALL-8).
      *
      * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
      * @throws DeadlineExceededException if the call deadline passes before [duration] finishes.
@@ -275,7 +277,10 @@ public class Call internal constructor(
     }
 
     /**
-     * Blocks interruptibly waiting for [future] up to the earliest active deadline of this call.
+     * Blocks interruptibly waiting for [future] up to the earliest active deadline of this call. A
+     * timed `get` that ends while the clock still shows time left is repeated for what is left,
+     * never past the time first given in real time, so one that returns at once spins until the
+     * deadline (CALL-8).
      *
      * Does NOT cancel a foreign [future] on timeout. Unwraps [ExecutionException] (rethrowing
      * `IOException`, `RuntimeException`, or `Error` directly and wrapping any other checked cause
@@ -755,11 +760,12 @@ public class Call internal constructor(
             sleepClockInterruptibly(duration)
             throwIfAborted()
         } else {
+            val realEndNanos = System.nanoTime() + remNanos
             var boundNanos = remNanos
             do {
                 sleepClockInterruptibly(Duration.ofNanos(boundNanos))
                 throwIfAborted()
-                boundNanos = nanosToWaitAgain(boundNanos)
+                boundNanos = nanosToWaitAgain(boundNanos, realEndNanos)
             } while (boundNanos > 0L)
             throw deadlineException(boundWasCallDeadline = isCallDeadline)
         }
@@ -767,14 +773,24 @@ public class Call internal constructor(
 
     /**
      * Returns how long to wait again after a wait given [boundNanos], the time left before the
-     * earliest deadline in force, ended at that bound; `0` when the deadline is reached. A wait can
-     * end short of its bound (a foreign future's timed `get`, a clock whose `sleep` is short), so a
-     * deadline is reached only once this call's clock says so (CALL-8). A clock that has not moved
-     * since the wait began, such as a fake one that does not follow real time, has reached it.
+     * earliest deadline in force, ended at that bound; `0` when the deadline is taken as reached.
+     * A wait can end short of its bound (a foreign future's timed `get`, a clock whose `sleep` is
+     * short), so it is repeated for the time this call's clock says is left while that clock moved
+     * during the last wait, and never past [realEndNanos], the `System.nanoTime` reading at which
+     * the first bound runs out (CALL-8). With a clock that follows real time the two agree, and the
+     * deadline is reached once the clock says so. A clock that has not moved, or that has not kept
+     * pace with real time by then, such as a fake one, is taken to have reached it.
      */
-    internal fun nanosToWaitAgain(boundNanos: Long): Long {
+    internal fun nanosToWaitAgain(
+        boundNanos: Long,
+        realEndNanos: Long,
+    ): Long {
         val left = remainingNanosUnchecked()
-        return if (left in 1 until boundNanos) left else 0L
+        if (left !in 1 until boundNanos) {
+            return 0L
+        }
+        val realLeft = realEndNanos - System.nanoTime()
+        return if (realLeft > 0L) minOf(left, realLeft) else 0L
     }
 
     /**
@@ -786,12 +802,13 @@ public class Call internal constructor(
         future: Future<T>,
         boundNanos: Long,
     ): T {
+        val realEndNanos = System.nanoTime() + boundNanos
         var bound = boundNanos
         while (true) {
             try {
                 return future.get(bound, TimeUnit.NANOSECONDS)
             } catch (e: TimeoutException) {
-                bound = nanosToWaitAgain(bound)
+                bound = nanosToWaitAgain(bound, realEndNanos)
                 if (bound == 0L) {
                     throw e
                 }
