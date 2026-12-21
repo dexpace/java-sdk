@@ -83,6 +83,26 @@ class ClockTest {
     }
 
     @Test
+    fun `sleep throws a pending interrupt for a zero duration and for the longest ones`() {
+        // CFG-17: the longest durations overflow Duration.toMillis, or, with JDK 8 rounding the
+        // remainder up, Thread.sleep's millisecond argument, unless each sleep is capped.
+        val durations =
+            listOf(
+                Duration.ZERO,
+                Duration.ofSeconds(Long.MAX_VALUE),
+                Duration.ofMillis(Long.MAX_VALUE).plusNanos(600_000),
+            )
+        for (duration in durations) {
+            Thread.currentThread().interrupt()
+            val thrown = runCatching { Clock.SYSTEM.sleep(duration) }.exceptionOrNull()
+            val flagKept = Thread.interrupted()
+
+            assertTrue(thrown is InterruptedException, "$duration: thrown $thrown")
+            assertTrue(flagKept, "$duration: the interrupt flag must be set again")
+        }
+    }
+
+    @Test
     fun `sleep is interruptible and preserves interrupt-status at catch time`() {
         val ready = CountDownLatch(1)
         val thrown = AtomicReference<InterruptedException?>(null)

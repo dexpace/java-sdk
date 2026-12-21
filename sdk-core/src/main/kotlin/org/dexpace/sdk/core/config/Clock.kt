@@ -70,14 +70,17 @@ private class SystemClock : Clock {
         // `Thread.sleep(millis, nanos)` on JDK 8 and 11 rounds them to a whole millisecond, so it
         // can return up to half a millisecond early (JDK 21 sleeps to the nanosecond): sleep again
         // for what is left on the monotonic clock, so the whole duration passes on every JDK, as a
-        // wait that ends at a deadline needs (CALL-8, CFG-17).
+        // wait that ends at a deadline needs (CALL-8, CFG-17). Each sleep is capped, as a duration
+        // near `Long.MAX_VALUE` seconds overflows `toMillis`, and the first runs even for a zero
+        // duration, so a pending interrupt still throws.
         val start = System.nanoTime()
         var left = duration
         try {
-            while (!left.isZero && !left.isNegative) {
-                Thread.sleep(left.toMillis(), left.nano % NANOS_PER_MILLI)
+            do {
+                val slice = left.coerceAtMost(MAX_SLICE)
+                Thread.sleep(slice.toMillis(), slice.nano % NANOS_PER_MILLI)
                 left = duration.minusNanos(System.nanoTime() - start)
-            }
+            } while (!left.isZero && !left.isNegative)
         } catch (e: InterruptedException) {
             // Per the SDK cancellation contract: `Thread.sleep` clears the interrupt flag
             // when it throws; re-assert it so downstream handlers see the interrupted state.
@@ -88,5 +91,6 @@ private class SystemClock : Clock {
 
     private companion object {
         private const val NANOS_PER_MILLI = 1_000_000
+        private val MAX_SLICE: Duration = Duration.ofDays(365)
     }
 }
