@@ -161,7 +161,7 @@ class WaitsTest {
     }
 
     @Test
-    fun `waits on a clock at half real speed end at the time first given, each cut to the time left`() {
+    fun `a sleep or await on a clock at half real speed ends at the time first given, each cut to the time left`() {
         // CALL-8: a wait that ends at half its bound leaves this clock showing time left; it is
         // repeated, each time given no more than the real time left of the first bound, until that
         // real time has passed, never ending before it.
@@ -222,6 +222,114 @@ class WaitsTest {
 
         assertEquals("done", call.await(timesOutOnce))
         assertEquals(2, gets.get())
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(30)
+    fun `an awaitUntil follows an attempt deadline stopped or re-armed while it waits`() {
+        // CALL-5 and CALL-8: awaitUntil reads the clock each round, so an attempt deadline stopped while
+        // it waits leaves the call deadline to end it, and one re-armed ends it at its new end.
+        val options =
+            RequestOptions.builder().timeout(
+                Duration.ofMillis(400),
+            ).attemptTimeout(Duration.ofMillis(100)).build()
+        val sched = Executors.newSingleThreadScheduledExecutor()
+        try {
+            for (rearm in listOf(false, true)) {
+                val call = Call(Call.nextId(), options, Clock.SYSTEM)
+                call.startAttemptDeadline()
+                sched.schedule({ call.stopAttemptDeadline() }, 20, TimeUnit.MILLISECONDS)
+                if (rearm) {
+                    sched.schedule({ call.startAttemptDeadline() }, 50, TimeUnit.MILLISECONDS)
+                }
+                val start = System.nanoTime()
+
+                val thrown =
+                    runCatching {
+                        call.awaitUntil { left ->
+                            Thread.sleep(minOf(left.toMillis(), 10L))
+                            false
+                        }
+                    }.exceptionOrNull()
+
+                val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+                if (rearm) {
+                    assertTrue(thrown is NetworkException, "re-armed: $thrown")
+                    assertTrue(elapsedMillis >= 140L, "re-armed: ended after ${elapsedMillis}ms, before its new end")
+                } else {
+                    assertTrue(thrown is DeadlineExceededException, "stopped: $thrown")
+                    assertTrue(
+                        elapsedMillis >= 380L,
+                        "stopped: ended after ${elapsedMillis}ms, before the call deadline",
+                    )
+                }
+            }
+        } finally {
+            sched.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a sync call parked on a stage follows its attempt deadline stopped or re-armed while it parks`() {
+        // CALL-5 and CALL-8: the sync park reads the clock each round, so a stage completing after an
+        // attempt deadline that was stopped, or re-armed to end later, still delivers.
+        val sched = Executors.newScheduledThreadPool(2)
+        val runner = Executors.newSingleThreadExecutor()
+        try {
+            for ((rearm, completeAtMs) in listOf(false to 200L, true to 120L)) {
+                val slot =
+                    object : org.dexpace.sdk.core.http.pipeline.SlotStage {
+                        override val description: String = "attempt-deadline-changes-while-parked"
+
+                        override suspend fun execute(
+                            call: Call,
+                            request: org.dexpace.sdk.core.http.request.Request,
+                            chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
+                            nextStage: Int,
+                        ): org.dexpace.sdk.core.http.response.Response {
+                            sched.schedule({ call.stopAttemptDeadline() }, 20, TimeUnit.MILLISECONDS)
+                            if (rearm) {
+                                sched.schedule({ call.startAttemptDeadline() }, 50, TimeUnit.MILLISECONDS)
+                            }
+                            val stage = CompletableFuture<Unit>()
+                            sched.schedule({ stage.complete(Unit) }, completeAtMs, TimeUnit.MILLISECONDS)
+                            org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
+                                call = call,
+                                stage = stage,
+                                isTransportStage = false,
+                            )
+                            return call.descend(nextStage, request, chainAttributes)
+                        }
+                    }
+                val pipeline =
+                    org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(
+                        org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
+                            org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
+                        },
+                    )
+                        .configureAuthSlot(slot)
+                        .build()
+                val options =
+                    RequestOptions.builder().timeout(
+                        Duration.ofMillis(1000),
+                    ).attemptTimeout(Duration.ofMillis(100)).build()
+                val req =
+                    org.dexpace.sdk.core.http.request.Request.builder()
+                        .method(org.dexpace.sdk.core.http.request.Method.GET)
+                        .url(java.net.URL("https://api.example/attempt-deadline-changes"))
+                        .build()
+
+                val outcome =
+                    runner.submit<Result<Int>> {
+                        runCatching { pipeline.send(req, options).use { it.status.code } }
+                    }.get(5, TimeUnit.SECONDS)
+
+                assertEquals(200, outcome.getOrNull(), "re-armed=$rearm: $outcome")
+            }
+        } finally {
+            sched.shutdownNow()
+            runner.shutdownNow()
+        }
     }
 
     @Test
