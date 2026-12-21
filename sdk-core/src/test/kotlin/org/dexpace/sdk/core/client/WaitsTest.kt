@@ -63,6 +63,22 @@ class WaitsTest {
     }
 
     @Test
+    fun `a sleep the call deadline ends returns with that deadline passed`() {
+        // CALL-8: the wait ends when the deadline passes, so the call is never marked past a
+        // deadline its clock has not reached. The timeouts spread the sub-millisecond part of the
+        // time left, which JDK 8's Thread.sleep rounds to the nearest millisecond.
+        repeat(20) { run ->
+            val timeout = Duration.ofMillis(2).plusNanos(run * 50_000L)
+            val call = Call(Call.nextId(), RequestOptions.builder().timeout(timeout).build(), Clock.SYSTEM)
+
+            assertFailsWith<DeadlineExceededException> { call.sleep(Duration.ofSeconds(5)) }
+
+            val left = call.remainingNanosUnchecked()
+            assertTrue(left <= 0L, "timeout $timeout: the deadline had ${left}ns left when the sleep ended")
+        }
+    }
+
+    @Test
     fun `sleep with maximal duration slices safely and stops on interrupt`() {
         val call = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM)
         val started = CountDownLatch(1)

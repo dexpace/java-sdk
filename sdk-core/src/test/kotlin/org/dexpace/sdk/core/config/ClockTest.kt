@@ -59,6 +59,22 @@ class ClockTest {
     }
 
     @Test
+    fun `sleep lasts its whole duration, a sub-millisecond remainder included`() {
+        // JDK 8's Thread.sleep(millis, nanos) rounds a remainder under half a millisecond down,
+        // which would end the sleep, and a wait bounded by a deadline, that much early (CALL-8).
+        val early =
+            (1L..10L).mapNotNull { millis ->
+                val requested = Duration.ofMillis(millis).plusNanos(400_000)
+                val start = System.nanoTime()
+                Clock.SYSTEM.sleep(requested)
+                val elapsed = System.nanoTime() - start
+                if (elapsed < requested.toNanos()) "$requested slept ${elapsed}ns" else null
+            }
+
+        assertTrue(early.isEmpty(), "sleeps that ended early: $early")
+    }
+
+    @Test
     fun `sleep with negative duration throws IllegalArgumentException`() {
         assertFailsWith<IllegalArgumentException> {
             Clock.SYSTEM.sleep(Duration.ofMillis(-1))

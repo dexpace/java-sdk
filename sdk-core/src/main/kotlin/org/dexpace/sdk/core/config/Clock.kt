@@ -34,11 +34,13 @@ public interface Clock {
     public fun monotonic(): Long
 
     /**
-     * Blocks the current thread for [duration]. A zero duration is allowed and may return
-     * immediately or yield. Honors `Thread.interrupt()` per Rank 22.
+     * Blocks the current thread for at least [duration]: a wait bounded by a deadline ends with it
+     * passed. A zero duration is allowed and may return immediately or yield. Honors
+     * `Thread.interrupt()` per Rank 22.
      *
      * Implementations honor sub-millisecond precision where the underlying platform allows
-     * it (the [SYSTEM] implementation forwards the nanosecond remainder to `Thread.sleep`).
+     * it (the [SYSTEM] implementation forwards the nanosecond remainder to `Thread.sleep`, and
+     * sleeps again for any part of [duration] that `Thread.sleep` left).
      *
      * @throws IllegalArgumentException if [duration] is negative.
      * @throws InterruptedException if the calling thread is interrupted while sleeping.
@@ -64,12 +66,17 @@ private class SystemClock : Clock {
     @Throws(InterruptedException::class)
     override fun sleep(duration: Duration) {
         require(!duration.isNegative) { "duration must be non-negative (got $duration)" }
-        // `toMillis` truncates sub-millisecond precision; forward the leftover nanos so
-        // callers asking for, e.g., 1_500_000 ns (1.5ms) don't lose half a millisecond.
-        val millis = duration.toMillis()
-        val nanos = duration.nano % NANOS_PER_MILLI
+        // `toMillis` truncates sub-millisecond precision, so the leftover nanos are forwarded too.
+        // JDK 8's `Thread.sleep(millis, nanos)` rounds them to the nearest millisecond, returning
+        // up to half a millisecond early: sleep again for what is left on the monotonic clock, so
+        // the whole duration passes on every JDK, as a wait that ends at a deadline needs (CALL-8).
+        val start = System.nanoTime()
+        var left = duration
         try {
-            Thread.sleep(millis, nanos)
+            while (!left.isZero && !left.isNegative) {
+                Thread.sleep(left.toMillis(), left.nano % NANOS_PER_MILLI)
+                left = duration.minusNanos(System.nanoTime() - start)
+            }
         } catch (e: InterruptedException) {
             // Per the SDK cancellation contract: `Thread.sleep` clears the interrupt flag
             // when it throws; re-assert it so downstream handlers see the interrupted state.
