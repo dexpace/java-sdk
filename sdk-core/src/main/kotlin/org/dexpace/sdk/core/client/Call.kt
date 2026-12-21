@@ -754,9 +754,47 @@ public class Call internal constructor(
             sleepClockInterruptibly(duration)
             throwIfAborted()
         } else {
-            sleepClockInterruptibly(Duration.ofNanos(remNanos))
-            throwIfAborted()
+            var boundNanos = remNanos
+            do {
+                sleepClockInterruptibly(Duration.ofNanos(boundNanos))
+                throwIfAborted()
+                boundNanos = nanosToWaitAgain(boundNanos)
+            } while (boundNanos > 0L)
             throw deadlineException(boundWasCallDeadline = isCallDeadline)
+        }
+    }
+
+    /**
+     * Returns how long to wait again after a wait given [boundNanos], the time left before the
+     * earliest deadline in force, ended at that bound; `0` when the deadline is reached. A wait can
+     * end short of its bound (a foreign future's timed `get`, a clock whose `sleep` is short), so a
+     * deadline is reached only once this call's clock says so (CALL-8). A clock that has not moved
+     * since the wait began, such as a fake one that does not follow real time, has reached it.
+     */
+    internal fun nanosToWaitAgain(boundNanos: Long): Long {
+        val left = remainingNanosUnchecked()
+        return if (left in 1 until boundNanos) left else 0L
+    }
+
+    /**
+     * Waits for [future] for [boundNanos], the time left before the earliest deadline in force, and
+     * again for as long as [nanosToWaitAgain] gives, then throws the last wait's [TimeoutException].
+     */
+    @Throws(InterruptedException::class, ExecutionException::class, TimeoutException::class)
+    internal fun <T> getBeforeDeadline(
+        future: Future<T>,
+        boundNanos: Long,
+    ): T {
+        var bound = boundNanos
+        while (true) {
+            try {
+                return future.get(bound, TimeUnit.NANOSECONDS)
+            } catch (e: TimeoutException) {
+                bound = nanosToWaitAgain(bound)
+                if (bound == 0L) {
+                    throw e
+                }
+            }
         }
     }
 
@@ -773,7 +811,7 @@ public class Call internal constructor(
                 if (remNanos <= 0L) {
                     throw deadlineException(boundWasCallDeadline = isCallDeadline)
                 }
-                future.get(remNanos, TimeUnit.NANOSECONDS)
+                getBeforeDeadline(future, remNanos)
             }
         } catch (e: Throwable) {
             throw translateAwaitThrowable(e, bounded = true, boundWasCallDeadline = isCallDeadline)

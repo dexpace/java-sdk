@@ -79,6 +79,106 @@ class WaitsTest {
     }
 
     @Test
+    fun `a sleep on a clock that wakes early ends with the call deadline passed`() {
+        // CALL-8: a clock's sleep that ends short of the time left is followed by another, so the
+        // deadline is declared only once the clock reaches it.
+        val wakesEarly =
+            object : Clock {
+                override fun now(): java.time.Instant = Clock.SYSTEM.now()
+
+                override fun monotonic(): Long = System.nanoTime()
+
+                override fun sleep(duration: Duration) = Thread.sleep(duration.toMillis())
+            }
+        repeat(20) { run ->
+            val timeout = Duration.ofMillis(2).plusNanos(run * 50_000L)
+            val call = Call(Call.nextId(), RequestOptions.builder().timeout(timeout).build(), wakesEarly)
+
+            assertFailsWith<DeadlineExceededException> { call.sleep(Duration.ofSeconds(5)) }
+
+            val left = call.remainingNanosUnchecked()
+            assertTrue(left <= 0L, "timeout $timeout: the deadline had ${left}ns left when the sleep ended")
+        }
+    }
+
+    @Test
+    fun `an await whose future times out early ends with the call deadline passed`() {
+        // CALL-8: a foreign future's timed get that ends short of the time left is followed by
+        // another, so the deadline is declared only once the clock reaches it.
+        val timesOutEarly = TimesOutEarlyFuture<String>()
+        repeat(20) { run ->
+            val timeout = Duration.ofMillis(2).plusNanos(run * 50_000L)
+            val call = Call(Call.nextId(), RequestOptions.builder().timeout(timeout).build(), Clock.SYSTEM)
+
+            assertFailsWith<DeadlineExceededException> { call.await(timesOutEarly) }
+
+            val left = call.remainingNanosUnchecked()
+            assertTrue(left <= 0L, "timeout $timeout: the deadline had ${left}ns left when the await ended")
+        }
+    }
+
+    @Test
+    fun `an engine wait on a stage that times out early ends with the call deadline passed`() {
+        // CALL-8 at the engine's blocking wait for a stage, which an async call with a deadline and
+        // no scheduler takes: a timed get that ends short of the time left is followed by another.
+        val leftAtEnd = java.util.concurrent.ConcurrentLinkedQueue<Long>()
+        val slot =
+            object : org.dexpace.sdk.core.http.pipeline.SlotStage {
+                override val description: String = "early-timeout-stage"
+
+                override suspend fun execute(
+                    call: Call,
+                    request: org.dexpace.sdk.core.http.request.Request,
+                    chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
+                    nextStage: Int,
+                ): org.dexpace.sdk.core.http.response.Response {
+                    try {
+                        org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
+                            call = call,
+                            stage = TimesOutEarlyStage<Unit>(),
+                            isTransportStage = false,
+                        )
+                    } catch (e: DeadlineExceededException) {
+                        leftAtEnd.add(call.remainingNanosUnchecked())
+                        throw e
+                    }
+                    return call.descend(nextStage, request, chainAttributes)
+                }
+            }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val transport =
+                org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
+                    org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
+                }
+            val pipeline =
+                org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(transport)
+                    .executor(pool)
+                    .configureAuthSlot(slot)
+                    .build()
+            val req =
+                org.dexpace.sdk.core.http.request.Request.builder()
+                    .method(org.dexpace.sdk.core.http.request.Method.GET)
+                    .url(java.net.URL("https://api.example/early-stage-deadline"))
+                    .build()
+            repeat(20) { run ->
+                val timeout = Duration.ofMillis(2).plusNanos(run * 50_000L)
+                val ex =
+                    assertFailsWith<java.util.concurrent.ExecutionException> {
+                        pipeline.sendAsync(req, RequestOptions.builder().timeout(timeout).build())
+                            .get(5, TimeUnit.SECONDS)
+                    }
+                assertTrue(ex.cause is DeadlineExceededException, "timeout $timeout: ${ex.cause}")
+            }
+
+            assertEquals(20, leftAtEnd.size, "every call must reach the stage's wait")
+            assertTrue(leftAtEnd.all { it <= 0L }, "time left when the waits ended: $leftAtEnd")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun `sleep with maximal duration slices safely and stops on interrupt`() {
         val call = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM)
         val started = CountDownLatch(1)
@@ -402,5 +502,35 @@ class WaitsTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+}
+
+/** A future that never completes and whose timed `get` ends early, sleeping whole milliseconds only. */
+private class TimesOutEarlyFuture<T> : java.util.concurrent.Future<T> {
+    override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+
+    override fun isCancelled(): Boolean = false
+
+    override fun isDone(): Boolean = false
+
+    override fun get(): T = throw UnsupportedOperationException("untimed get")
+
+    override fun get(
+        timeout: Long,
+        unit: TimeUnit,
+    ): T {
+        Thread.sleep(unit.toMillis(timeout))
+        throw java.util.concurrent.TimeoutException()
+    }
+}
+
+/** A stage that never completes and whose timed `get` ends early, sleeping whole milliseconds only. */
+private class TimesOutEarlyStage<T> : CompletableFuture<T>() {
+    override fun get(
+        timeout: Long,
+        unit: TimeUnit,
+    ): T {
+        Thread.sleep(unit.toMillis(timeout))
+        throw java.util.concurrent.TimeoutException()
     }
 }

@@ -315,7 +315,7 @@ internal object Suspensions {
             throw handleBlockingDeadlineExpiry(call, null, isCallDeadline)
         }
         return try {
-            future.get(remNanos, TimeUnit.NANOSECONDS)
+            call.getBeforeDeadline(future, remNanos)
         } catch (e: Throwable) {
             throw translateBlockingAwaitError(call, e, isCallDeadline)
         }
