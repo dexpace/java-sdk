@@ -571,7 +571,9 @@ class CallStateInterleavingTest {
         // claims the resumption first, the call resumes once and neither thread throws, and the
         // response is delivered open or closed exactly once. The stage hands its completion callback
         // to the test, which calls it directly, so a throw on that side is seen rather than recorded
-        // by a CompletableFuture.
+        // by a CompletableFuture. The model checker finds no switch inside the leaf's own atomic,
+        // so a check and a set in place of its compare-and-set pass here; EngineTest's race test
+        // catches them with a yield between the two.
         var completion: BiConsumer<in Response?, in Throwable?>? = null
         var resumes = AtomicInteger(0)
         val kept = AtomicReference<Runnable?>()
