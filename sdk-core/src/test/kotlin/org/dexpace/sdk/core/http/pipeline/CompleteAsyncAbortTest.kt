@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
+import java.lang.reflect.InvocationTargetException
 import java.net.URL
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -29,6 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Supplier
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import java.lang.reflect.Method as JavaMethod
 
@@ -112,6 +114,40 @@ class CompleteAsyncAbortTest {
 
             pool.submit {}.get(5, TimeUnit.SECONDS)
             assertEquals(1, aborts.get(), "completeAsync on the handler future must abort the call")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a virtual-machine error from completeAsync's supplier fails the future and leaves the task`() {
+        // PIPE-57: the error completes the future and is rethrown on the thread that caught it, here
+        // the direct executor's, the caller's, rather than only recorded in the future.
+        val method = completeAsyncMethod()
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val started = CountDownLatch(1)
+            val blocked =
+                Sender { _, _ ->
+                    started.countDown()
+                    Thread.sleep(TimeUnit.SECONDS.toMillis(20))
+                    ok()
+                }.sendAsync(request, RequestOptions.EMPTY, pool)
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            val overflow = InternalError("supplier failed")
+
+            val thrown =
+                runCatching {
+                    method.invoke(
+                        blocked,
+                        Supplier<Response> { throw overflow },
+                        direct,
+                    )
+                }.exceptionOrNull()
+
+            assertSame(overflow, (thrown as? InvocationTargetException)?.targetException, "thrown: $thrown")
+            assertTrue(blocked.isCompletedExceptionally)
+            assertSame(overflow, runCatching { blocked.getNow(null) }.exceptionOrNull()?.cause)
         } finally {
             pool.shutdownNow()
         }

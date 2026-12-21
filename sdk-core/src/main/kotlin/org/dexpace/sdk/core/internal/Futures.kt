@@ -79,7 +79,8 @@ internal fun closeUnreceivedValue(
 
 /**
  * Completes [future] with [supplier]'s value on [executor], through the future's public `complete`
- * and `completeExceptionally`, and returns it.
+ * and `completeExceptionally`, and returns it. A virtual-machine error the supplier throws fails
+ * [future] and then leaves the task (PIPE-57), where the JDK's `completeAsync` only records it.
  *
  * JDK 9 added `CompletableFuture.completeAsync`, which completes through a package-private path that
  * no `complete` override sees, so an SDK future that aborts its call on external completion (ASYNC-3)
@@ -97,6 +98,9 @@ internal fun <T> completeAsyncThroughOverrides(
     executor.execute {
         try {
             future.complete(supplier.get())
+        } catch (vm: VirtualMachineError) {
+            future.completeExceptionally(vm)
+            throw vm
         } catch (t: Throwable) {
             future.completeExceptionally(t)
         }
