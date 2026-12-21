@@ -2192,36 +2192,43 @@ class AuthTest {
 
     @Test
     fun `a token no header can carry fails the fetch for an async waiter and is not cached`() {
-        // PIPE-57: a token with a line break fails its fetch where the credential returns it, so the
-        // async waiter's future fails rather than stay pending on a stamp that throws inside the
-        // fetch's completion, and the next call fetches again rather than reuse the token.
-        val fetches = AtomicInteger(0)
-        val bearer =
-            HttpBearerAuthenticator(
-                "oauth",
-                TokenCredential { _, _ ->
-                    fetches.incrementAndGet()
-                    BearerToken("abc\n", null)
-                },
-            )
+        // PIPE-57: a token with a line break, any other control character but a tab, or a
+        // non-ASCII character fails its fetch where the credential returns it, so the async
+        // waiter's future fails rather than stay pending on a stamp that throws inside the fetch's
+        // completion, and the next call fetches again rather than reuse the token.
+        val unfit = listOf("cr\r", "lf\n", "nul\u0000", "del\u007f", "soh\u0001", "e-acute\u00e9")
         val pool = Executors.newFixedThreadPool(2)
         try {
-            val pipeline =
-                HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
-                    .executor(pool)
-                    .install(
-                        Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+            for (token in unfit) {
+                val fetches = AtomicInteger(0)
+                val bearer =
+                    HttpBearerAuthenticator(
+                        "oauth",
+                        TokenCredential { _, _ ->
+                            fetches.incrementAndGet()
+                            BearerToken(token, null)
+                        },
                     )
-                    .build()
+                val pipeline =
+                    HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
+                        .executor(pool)
+                        .install(
+                            Auth.builder().authenticator(
+                                bearer,
+                            ).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                        )
+                        .build()
+                val label = token.substringBefore(token.last())
 
-            val failure =
-                assertFailsWith<java.util.concurrent.ExecutionException> {
-                    pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS)
-                }
-            assertTrue(failure.cause is IllegalArgumentException, "the async waiter: ${failure.cause}")
+                val failure =
+                    assertFailsWith<java.util.concurrent.ExecutionException>(label) {
+                        pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS)
+                    }
+                assertTrue(failure.cause is IllegalArgumentException, "$label, the async waiter: ${failure.cause}")
 
-            assertFailsWith<IllegalArgumentException> { pipeline.send(getRequest()) }
-            assertEquals(2, fetches.get(), "the unfit token must not be cached")
+                assertFailsWith<IllegalArgumentException>(label) { pipeline.send(getRequest()) }
+                assertEquals(2, fetches.get(), "$label: the unfit token must not be cached")
+            }
         } finally {
             pool.shutdownNow()
         }
