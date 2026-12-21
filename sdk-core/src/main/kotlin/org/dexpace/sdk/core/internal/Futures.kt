@@ -61,8 +61,8 @@ public object Futures {
 /**
  * Closes the value [future] completed with normally, if it is [AutoCloseable], for a caller that will
  * never receive [future]: an executor that ran the task in place and then threw a virtual-machine
- * error has that error rethrown in place of [future], so nobody else would close its value (SEAM-30
- * for a response, and as it has for a response for any other closeable value). A value that is
+ * error has that error rethrown in place of [future], so nobody else would close its value. SEAM-30
+ * requires this for a response; the SDK does the same for any other closeable value. A value that is
  * [alreadyClosed], as a response handler may return the response it was handed, is not closed again.
  */
 internal fun closeUnreceivedValue(

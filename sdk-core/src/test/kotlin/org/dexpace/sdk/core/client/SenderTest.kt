@@ -591,8 +591,8 @@ class SenderTest {
     @Test
     fun `a handler that returns the response it was handed has it closed once when nobody receives it`() {
         // The hand-off closes the response once the handler returns; a result that is that response
-        // is not closed a second time, when sendAsync rethrows in place of its future or when the
-        // caller cancelled the future while the handler ran.
+        // is not closed a second time, when sendAsync rethrows in place of its future (SEAM-30) or
+        // when the caller cancelled the future while the handler ran (ASYNC-5).
         val body = CloseCountingResponseBody.ofText("returned")
         val overflow = InternalError("ran the handler, then failed")
         val inPlaceThenOverflow =
