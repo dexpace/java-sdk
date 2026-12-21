@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.AbortableLeaf
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.isEarliestDeadlineCallDeadline
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import java.io.IOException
@@ -135,15 +136,22 @@ internal class SyncDriver(
                 handleDeadlineAtPark()
                 Thread.yield()
             } else {
+                val realEndNanos = System.nanoTime() + remNanos
                 LockSupport.parkNanos(this, remNanos)
+                if (System.nanoTime() - realEndNanos >= 0L && call.remainingNanosUnchecked() > 0L) {
+                    // The park ran its whole bound and the clock still shows time left: a clock that
+                    // lags real time is taken to have reached the deadline, as a call's waits take it
+                    // (CALL-8), so a sync call ends as an async one's real-time timer ends it.
+                    handleDeadlineAtPark(isCallDeadline = call.isEarliestDeadlineCallDeadline())
+                }
             }
         } else {
             LockSupport.park(this)
         }
     }
 
-    private fun handleDeadlineAtPark() {
-        if (call.isCallDeadlineExceededNow()) {
+    private fun handleDeadlineAtPark(isCallDeadline: Boolean = call.isCallDeadlineExceededNow()) {
+        if (isCallDeadline) {
             call.cancel(byDeadline = true)
         } else {
             (call.activeLeaf as? AbortableLeaf)?.abortAttemptDeadline()

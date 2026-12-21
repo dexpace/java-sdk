@@ -64,8 +64,8 @@ class WaitsTest {
 
     @Test
     fun `a sleep the call deadline ends returns with that deadline passed`() {
-        // CALL-8: the wait ends when the deadline passes, so the call is never marked past a
-        // deadline its clock has not reached. The timeouts spread the sub-millisecond part of the
+        // CALL-8: the wait ends when the deadline passes, so a call on a clock that follows real time
+        // is never marked past a deadline its clock has not reached. The timeouts spread the sub-millisecond part of the
         // time left, which Thread.sleep on JDK 8 and 11 rounds to a whole millisecond.
         repeat(20) { run ->
             val timeout = Duration.ofMillis(2).plusNanos(run * 50_000L)
@@ -126,32 +126,167 @@ class WaitsTest {
     }
 
     @Test
-    fun `repeated waits on a clock that lags real time end within the time first given`() {
-        // CALL-8: a clock that moves a millisecond with each read, not with real time, keeps showing
-        // time left after a real wait; the waits are not repeated past the real time first given.
+    @org.junit.jupiter.api.Timeout(30)
+    fun `waits on a clock that lags real time or does not move end soon after the time first given`() {
+        // CALL-8: a clock that moves a millisecond with each read, not with real time, or that does
+        // not move, keeps showing time left after a real wait; no wait goes past the real time first
+        // given, when the clock is taken to have reached the deadline.
         val ticks = java.util.concurrent.atomic.AtomicLong()
-        val lags =
-            object : Clock {
-                override fun now(): java.time.Instant = Clock.SYSTEM.now()
-
-                override fun monotonic(): Long = ticks.addAndGet(1_000_000L)
-
-                override fun sleep(duration: Duration) = Clock.SYSTEM.sleep(duration)
-            }
-        val options = RequestOptions.builder().timeout(Duration.ofMillis(100)).build()
+        val clocks =
+            mapOf(
+                "lagging" to fakeClock { ticks.addAndGet(1_000_000L) },
+                "still" to fakeClock { 0L },
+            )
         val waits =
             mapOf<String, (Call) -> Unit>(
                 "await" to { call -> call.await(CompletableFuture<String>()) },
                 "sleep" to { call -> call.sleep(Duration.ofSeconds(5)) },
+                "awaitUntil" to { call ->
+                    call.awaitUntil { left ->
+                        Thread.sleep(minOf(left.toMillis(), 20L))
+                        false
+                    }
+                },
             )
+        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
+        for ((clockName, clock) in clocks) {
+            for ((waitName, wait) in waits) {
+                val call = Call(Call.nextId(), options, clock)
+                val start = System.nanoTime()
+
+                assertFailsWith<DeadlineExceededException> { wait(call) }
+
+                val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+                assertTrue(
+                    elapsedMillis in 150L until 500L,
+                    "$waitName on a $clockName clock took ${elapsedMillis}ms for a 200ms deadline",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `waits on a clock at half real speed end at the time first given, each cut to the time left`() {
+        // CALL-8: a wait that ends at half its bound leaves this clock showing time left; it is
+        // repeated, each time given no more than the real time left of the first bound, until that
+        // real time has passed, never ending before it.
+        val base = System.nanoTime()
+        val halfSpeed = fakeClock(::sleepHalf) { (System.nanoTime() - base) / 2 }
+        val waits =
+            mapOf<String, (Call, MutableList<Long>) -> Unit>(
+                "await" to { call, ends -> call.await(HalfBoundFuture<String>(ends)) },
+                "sleep" to { call, ends ->
+                    sleepEnds.set(ends)
+                    try {
+                        call.sleep(Duration.ofSeconds(5))
+                    } finally {
+                        sleepEnds.remove()
+                    }
+                },
+            )
+        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
         for ((name, wait) in waits) {
-            val call = Call(Call.nextId(), options, lags)
+            val ends = java.util.concurrent.CopyOnWriteArrayList<Long>()
+            val call = Call(Call.nextId(), options, halfSpeed)
             val start = System.nanoTime()
 
-            assertFailsWith<DeadlineExceededException> { wait(call) }
+            assertFailsWith<DeadlineExceededException> { wait(call, ends) }
 
             val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
-            assertTrue(elapsedMillis < 1_000L, "$name took ${elapsedMillis}ms for a 100ms deadline")
+            assertTrue(elapsedMillis in 190L until 500L, "$name took ${elapsedMillis}ms for a 200ms deadline")
+            val firstEnd = ends.first()
+            val past = ends.map { TimeUnit.NANOSECONDS.toMicros(it - firstEnd) }
+            assertTrue(past.all { it <= 5_000L }, "$name: each wait's end past the first's, in µs: $past")
+        }
+    }
+
+    @Test
+    fun `an await keeps waiting under a deadline whose real end overflows a nanoTime reading`() {
+        // CALL-8: the real end of the first bound is compared by subtraction, so a deadline near
+        // Long.MAX_VALUE nanoseconds on a clock that starts near zero still leaves time to wait.
+        val base = System.nanoTime()
+        val fromZero = fakeClock { System.nanoTime() - base }
+        val options = RequestOptions.builder().timeout(Duration.ofNanos(Long.MAX_VALUE - 1_000_000_000L)).build()
+        val call = Call(Call.nextId(), options, fromZero)
+        val gets = AtomicInteger()
+        val timesOutOnce =
+            object : java.util.concurrent.Future<String> {
+                override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+
+                override fun isCancelled(): Boolean = false
+
+                override fun isDone(): Boolean = false
+
+                override fun get(): String = throw UnsupportedOperationException("untimed get")
+
+                override fun get(
+                    timeout: Long,
+                    unit: TimeUnit,
+                ): String = if (gets.incrementAndGet() == 1) throw java.util.concurrent.TimeoutException() else "done"
+            }
+
+        assertEquals("done", call.await(timesOutOnce))
+        assertEquals(2, gets.get())
+    }
+
+    @Test
+    fun `a sync call waiting on a stage on a clock that lags real time or does not move ends`() {
+        // CALL-8: the sync driver's park for a stage takes a clock that has not kept pace with real
+        // time by the end of the time first given to have reached the deadline, as an async call's
+        // real-time timer does.
+        val ticks = java.util.concurrent.atomic.AtomicLong()
+        val clocks =
+            mapOf(
+                "lagging" to fakeClock { ticks.addAndGet(1_000_000L) },
+                "still" to fakeClock { 0L },
+            )
+        val slot =
+            object : org.dexpace.sdk.core.http.pipeline.SlotStage {
+                override val description: String = "never-completing-stage"
+
+                override suspend fun execute(
+                    call: Call,
+                    request: org.dexpace.sdk.core.http.request.Request,
+                    chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
+                    nextStage: Int,
+                ): org.dexpace.sdk.core.http.response.Response {
+                    org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
+                        call = call,
+                        stage = CompletableFuture<Unit>(),
+                        isTransportStage = false,
+                    )
+                    return call.descend(nextStage, request, chainAttributes)
+                }
+            }
+        val req =
+            org.dexpace.sdk.core.http.request.Request.builder()
+                .method(org.dexpace.sdk.core.http.request.Method.GET)
+                .url(java.net.URL("https://api.example/sync-stage-deadline"))
+                .build()
+        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
+        val runner = Executors.newCachedThreadPool()
+        try {
+            for ((name, clock) in clocks) {
+                val pipeline =
+                    org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(
+                        org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
+                            org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
+                        },
+                    )
+                        .clock(clock)
+                        .configureAuthSlot(slot)
+                        .build()
+                val start = System.nanoTime()
+                val sent = runner.submit<Throwable?> { runCatching { pipeline.send(req, options) }.exceptionOrNull() }
+
+                val thrown = sent.get(5, TimeUnit.SECONDS)
+
+                val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+                assertTrue(thrown is DeadlineExceededException, "$name clock: $thrown")
+                assertTrue(elapsedMillis < 500L, "$name clock: took ${elapsedMillis}ms for a 200ms deadline")
+            }
+        } finally {
+            runner.shutdownNow()
         }
     }
 
@@ -574,6 +709,51 @@ private class TimesOutEarlyStage<T> : CompletableFuture<T>() {
         unit: TimeUnit,
     ): T {
         Thread.sleep(unit.toMillis(timeout))
+        throw java.util.concurrent.TimeoutException()
+    }
+}
+
+/** A clock whose [monotonic] reading [reads] gives and whose sleep is [sleeps]. */
+private fun fakeClock(
+    sleeps: (Duration) -> Unit = Clock.SYSTEM::sleep,
+    reads: () -> Long,
+): Clock =
+    object : Clock {
+        override fun now(): java.time.Instant = Clock.SYSTEM.now()
+
+        override fun monotonic(): Long = reads()
+
+        override fun sleep(duration: Duration) = sleeps(duration)
+    }
+
+/** Where [sleepHalf] records the real end of each sleep's bound, for the thread that sleeps. */
+private val sleepEnds = ThreadLocal<MutableList<Long>>()
+
+/** Sleeps half of [duration] in real time, recording the real time at which [duration] would end. */
+private fun sleepHalf(duration: Duration) {
+    sleepEnds.get()?.add(System.nanoTime() + duration.toNanos())
+    Clock.SYSTEM.sleep(duration.dividedBy(2))
+}
+
+/** A future that never completes and whose timed `get` ends at half its bound, recording where it would end. */
+private class HalfBoundFuture<T>(
+    private val ends: MutableList<Long>,
+) : java.util.concurrent.Future<T> {
+    override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+
+    override fun isCancelled(): Boolean = false
+
+    override fun isDone(): Boolean = false
+
+    override fun get(): T = throw UnsupportedOperationException("untimed get")
+
+    override fun get(
+        timeout: Long,
+        unit: TimeUnit,
+    ): T {
+        val nanos = unit.toNanos(timeout)
+        ends.add(System.nanoTime() + nanos)
+        Clock.SYSTEM.sleep(Duration.ofNanos(nanos / 2))
         throw java.util.concurrent.TimeoutException()
     }
 }
