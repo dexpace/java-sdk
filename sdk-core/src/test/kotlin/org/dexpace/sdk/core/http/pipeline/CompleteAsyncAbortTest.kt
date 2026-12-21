@@ -122,35 +122,58 @@ class CompleteAsyncAbortTest {
     @Test
     fun `a virtual-machine error from completeAsync's supplier fails the future and leaves the task`() {
         // PIPE-57: the error completes the future and is rethrown on the thread that caught it, here
-        // the direct executor's, the caller's, rather than only recorded in the future.
-        val method = completeAsyncMethod()
-        val pool = Executors.newSingleThreadExecutor()
+        // the direct executor's, the caller's, rather than only recorded in the future. One row per
+        // future the SDK returns: a default Sender's task, an engine call's and a handler's.
+        completeAsyncMethod()
+        val senderPool = Executors.newSingleThreadExecutor()
+        val pipelinePool = Executors.newSingleThreadExecutor()
         try {
             val started = CountDownLatch(1)
-            val blocked =
+            val task =
                 Sender { _, _ ->
                     started.countDown()
                     Thread.sleep(TimeUnit.SECONDS.toMillis(20))
                     ok()
-                }.sendAsync(request, RequestOptions.EMPTY, pool)
+                }.sendAsync(request, RequestOptions.EMPTY, senderPool)
             assertTrue(started.await(5, TimeUnit.SECONDS))
-            val overflow = InternalError("supplier failed")
+            assertSupplierErrorFailsAndLeaves(task, "a default Sender's task")
 
-            val thrown =
-                runCatching {
-                    method.invoke(
-                        blocked,
-                        Supplier<Response> { throw overflow },
-                        direct,
-                    )
-                }.exceptionOrNull()
-
-            assertSame(overflow, (thrown as? InvocationTargetException)?.targetException, "thrown: $thrown")
-            assertTrue(blocked.isCompletedExceptionally)
-            assertSame(overflow, runCatching { blocked.getNow(null) }.exceptionOrNull()?.cause)
+            val registered = CountDownLatch(2)
+            val transport =
+                FakeHttpTransport(asyncMode = true).apply {
+                    repeat(2) {
+                        enqueueHandler { _, _ ->
+                            registered.countDown()
+                            CompletableFuture<Response>()
+                        }
+                    }
+                }
+            val pipeline = HttpPipeline.builder(transport).executor(pipelinePool).build()
+            val call = pipeline.sendAsync(request)
+            val handled = pipeline.sendAsync(request, ResponseHandler { it.status.code })
+            assertTrue(registered.await(5, TimeUnit.SECONDS))
+            assertSupplierErrorFailsAndLeaves(call, "an engine call's future")
+            assertSupplierErrorFailsAndLeaves(handled, "a handler's future")
         } finally {
-            pool.shutdownNow()
+            senderPool.shutdownNow()
+            pipelinePool.shutdownNow()
         }
+    }
+
+    private fun assertSupplierErrorFailsAndLeaves(
+        future: CompletableFuture<*>,
+        row: String,
+    ) {
+        val overflow = InternalError("supplier failed")
+
+        val thrown =
+            runCatching {
+                completeAsyncMethod().invoke(future, Supplier<Any> { throw overflow }, direct)
+            }.exceptionOrNull()
+
+        assertSame(overflow, (thrown as? InvocationTargetException)?.targetException, "$row: thrown $thrown")
+        assertTrue(future.isCompletedExceptionally, "$row: the future must fail")
+        assertSame(overflow, runCatching { future.getNow(null) }.exceptionOrNull()?.cause, row)
     }
 
     @Test
