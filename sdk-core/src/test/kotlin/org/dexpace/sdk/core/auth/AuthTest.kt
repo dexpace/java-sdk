@@ -2190,6 +2190,43 @@ class AuthTest {
         }
     }
 
+    @Test
+    fun `a token no header can carry fails the fetch for an async waiter and is not cached`() {
+        // PIPE-57: a token with a line break fails its fetch where the credential returns it, so the
+        // async waiter's future fails rather than stay pending on a stamp that throws inside the
+        // fetch's completion, and the next call fetches again rather than reuse the token.
+        val fetches = AtomicInteger(0)
+        val bearer =
+            HttpBearerAuthenticator(
+                "oauth",
+                TokenCredential { _, _ ->
+                    fetches.incrementAndGet()
+                    BearerToken("abc\n", null)
+                },
+            )
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val pipeline =
+                HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
+                    .executor(pool)
+                    .install(
+                        Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                    )
+                    .build()
+
+            val failure =
+                assertFailsWith<java.util.concurrent.ExecutionException> {
+                    pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS)
+                }
+            assertTrue(failure.cause is IllegalArgumentException, "the async waiter: ${failure.cause}")
+
+            assertFailsWith<IllegalArgumentException> { pipeline.send(getRequest()) }
+            assertEquals(2, fetches.get(), "the unfit token must not be cached")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
     private fun saturateExecutor(
         executor: java.util.concurrent.Executor,
         releaseBlocker: CountDownLatch,

@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.withLockYielding
 import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.requireValidHeaderValues
 import org.dexpace.sdk.core.http.pipeline.FetchBoundSender
 import org.dexpace.sdk.core.http.pipeline.asReturnedByJava
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
@@ -758,6 +759,19 @@ internal class BearerTokenCache(
             val now = effectiveCall.clock.now()
             if (token.isExpiredAt(now)) {
                 finishWithError(IllegalStateException("TokenCredential returned an already-expired token"), runnerCall)
+                return
+            }
+            // A token no header can carry (a line break, another control character, a non-ASCII
+            // byte) fails the fetch rather than enter the cache: stamping it would throw where an
+            // async waiter learns of it, inside this fetch's completion, and leave that waiter's
+            // future pending (PIPE-57).
+            try {
+                requireValidHeaderValues(
+                    HttpHeaderName.AUTHORIZATION.caseInsensitiveName,
+                    listOf(bearerHeaderValue(token.token)),
+                )
+            } catch (e: IllegalArgumentException) {
+                finishWithError(e, runnerCall)
                 return
             }
             if (cache.onFetchSuccess(this, token, effectiveCall)) {
