@@ -274,19 +274,20 @@ public class AsyncPaginator<T>
             }
 
             /**
-             * Dispatches the trampoline loop onto [walkExecutor]. An executor that throws, whether a
-             * rejection (shut down or saturated) or anything else, fails the walk with what it threw
-             * (PAGE-30). The dispatch and its task claim the loop once between them: if the executor
-             * threw before the task began, the dispatch closes any staged response; if the task won,
-             * it finds the walk settled at its next step and closes it, so no page is closed twice
-             * or dropped. A virtual-machine error is also rethrown, which reaches a thread from the
-             * first dispatch only: a re-entry runs inside a page's completion callback, where
-             * `CompletableFuture` records what it throws.
+             * Dispatches the trampoline loop onto [walkExecutor]. An executor that throws, whether
+             * a rejection (shut down or saturated) or anything else, fails the walk with what it
+             * threw, unless the walk already ended (PAGE-30). The dispatch and its task claim the
+             * loop once between them: if the executor threw before the task began, the dispatch
+             * closes any staged response; if the task won, it finds the walk settled at its next
+             * step and closes it, so no page is closed twice or dropped. A virtual-machine error is
+             * also rethrown, which reaches a thread from the first dispatch only: a re-entry runs
+             * inside a page's completion callback, where `CompletableFuture` records what it
+             * throws.
              */
             private fun resume() {
                 val claimed = AtomicBoolean(false)
 
-                fun failUnlessClaimed(cause: Throwable) {
+                fun failWalk(cause: Throwable) {
                     if (claimed.compareAndSet(false, true)) {
                         closeStagedResponseQuietly()
                     }
@@ -299,10 +300,10 @@ public class AsyncPaginator<T>
                         }
                     }
                 } catch (vm: VirtualMachineError) {
-                    failUnlessClaimed(vm)
+                    failWalk(vm)
                     throw vm
                 } catch (t: Throwable) {
-                    failUnlessClaimed(t)
+                    failWalk(t)
                 }
             }
 

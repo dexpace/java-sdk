@@ -60,14 +60,14 @@ internal object AsyncDriver {
  *   and the coroutine unwinds on the rejecting thread so held responses close and `FailureHook`s
  *   run; the future fails with the [RejectedExecutionException] (SD-26). An executor that throws
  *   anything else is taken the same way, and one that ran the task before throwing has the call
- *   cancelled and the future failed with what it threw, unless the call already ended, so a call
- *   it already resumed sends nothing more. A virtual-machine error is rethrown: from `sendAsync` for
+ *   cancelled and the future failed with what it threw, unless the call already ended, so a call it
+ *   already resumed sends nothing more. A virtual-machine error is rethrown: from `sendAsync` for
  *   the first task, after closing a response its future already holds, which nobody receives
  *   (SEAM-30); to the thread dispatching a resumption, except inside a stage's completion callback,
- *   where `CompletableFuture` records it in a stage nobody reads: the future fails with it unless the
- *   call already ended, when nothing holds it. A scheduler that rejects
- *   Retry's backoff fails the call the same way, so the retryable response it was waiting to re-send
- *   is closed, not returned (#317 records this for the deleted RetryRecovery).
+ *   where `CompletableFuture` records it in a stage nobody reads: the future fails with it unless
+ *   the call already ended, when nothing holds it. A scheduler that rejects Retry's backoff fails
+ *   the call the same way, so the retryable response it was waiting to re-send is closed, not
+ *   returned (#317 records this for the deleted RetryRecovery).
  */
 internal class CallFuture(
     private val call: Call,
