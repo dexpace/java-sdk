@@ -34,9 +34,9 @@ public interface Clock {
     public fun monotonic(): Long
 
     /**
-     * Blocks the current thread for at least [duration]: a wait bounded by a deadline ends with it
-     * passed. A zero duration is allowed and may return immediately or yield. Honors
-     * `Thread.interrupt()` per Rank 22.
+     * Blocks the current thread for at least [duration], as [monotonic] measures it, so a wait
+     * bounded by a deadline ends with that deadline passed (CFG-17). A zero duration is allowed and
+     * may return immediately or yield. Honors `Thread.interrupt()` per Rank 22.
      *
      * Implementations honor sub-millisecond precision where the underlying platform allows
      * it (the [SYSTEM] implementation forwards the nanosecond remainder to `Thread.sleep`, and
@@ -67,9 +67,10 @@ private class SystemClock : Clock {
     override fun sleep(duration: Duration) {
         require(!duration.isNegative) { "duration must be non-negative (got $duration)" }
         // `toMillis` truncates sub-millisecond precision, so the leftover nanos are forwarded too.
-        // JDK 8's `Thread.sleep(millis, nanos)` rounds them to the nearest millisecond, returning
-        // up to half a millisecond early: sleep again for what is left on the monotonic clock, so
-        // the whole duration passes on every JDK, as a wait that ends at a deadline needs (CALL-8).
+        // `Thread.sleep(millis, nanos)` on JDK 8 and 11 rounds them to a whole millisecond, so it
+        // can return up to half a millisecond early (JDK 21 sleeps to the nanosecond): sleep again
+        // for what is left on the monotonic clock, so the whole duration passes on every JDK, as a
+        // wait that ends at a deadline needs (CALL-8, CFG-17).
         val start = System.nanoTime()
         var left = duration
         try {

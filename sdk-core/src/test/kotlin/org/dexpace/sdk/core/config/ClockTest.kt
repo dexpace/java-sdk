@@ -60,8 +60,9 @@ class ClockTest {
 
     @Test
     fun `sleep lasts its whole duration, a sub-millisecond remainder included`() {
-        // JDK 8's Thread.sleep(millis, nanos) rounds a remainder under half a millisecond down,
-        // which would end the sleep, and a wait bounded by a deadline, that much early (CALL-8).
+        // CFG-17: Thread.sleep(millis, nanos) on JDK 8 and 11 rounds a remainder under half a
+        // millisecond down, which would end the sleep, and a wait bounded by a deadline, that much
+        // early (CALL-8).
         val early =
             (1L..10L).mapNotNull { millis ->
                 val requested = Duration.ofMillis(millis).plusNanos(400_000)

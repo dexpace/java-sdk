@@ -66,7 +66,7 @@ class WaitsTest {
     fun `a sleep the call deadline ends returns with that deadline passed`() {
         // CALL-8: the wait ends when the deadline passes, so the call is never marked past a
         // deadline its clock has not reached. The timeouts spread the sub-millisecond part of the
-        // time left, which JDK 8's Thread.sleep rounds to the nearest millisecond.
+        // time left, which Thread.sleep on JDK 8 and 11 rounds to a whole millisecond.
         repeat(20) { run ->
             val timeout = Duration.ofMillis(2).plusNanos(run * 50_000L)
             val call = Call(Call.nextId(), RequestOptions.builder().timeout(timeout).build(), Clock.SYSTEM)
