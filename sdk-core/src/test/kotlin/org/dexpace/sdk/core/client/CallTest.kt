@@ -276,7 +276,7 @@ class CallTest {
         // Case 1: delivered interrupt is cleared on outermost exit (no thread poisoning)
         val call1 = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
         val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
+        val heldUntilInterrupted = CountDownLatch(1)
         val pool = Executors.newSingleThreadExecutor()
         try {
             val sawInterruptInside = AtomicBoolean(false)
@@ -285,7 +285,7 @@ class CallTest {
                     BlockingRegions.run(call1, checkSyncInterrupt = false) {
                         entered.countDown()
                         try {
-                            release.await(5, TimeUnit.SECONDS)
+                            heldUntilInterrupted.await(5, TimeUnit.SECONDS)
                         } catch (_: InterruptedException) {
                             sawInterruptInside.set(true)
                             Thread.currentThread().interrupt()
@@ -293,9 +293,10 @@ class CallTest {
                     }
                 }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
+            // Only the cancel's interrupt ends the region's wait: a release counted down beside it
+            // could end the wait first, in the moment between await checking the interrupt and the count.
             call1.cancel()
-            release.countDown()
-            future.get(5, TimeUnit.SECONDS)
+            future.get(10, TimeUnit.SECONDS)
             assertTrue(sawInterruptInside.get(), "region thread should receive cancel interrupt")
 
             // Next task on the same pooled thread must see a clean interrupt flag
