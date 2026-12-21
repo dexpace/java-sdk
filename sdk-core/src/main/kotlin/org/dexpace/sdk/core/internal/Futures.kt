@@ -61,11 +61,19 @@ public object Futures {
 /**
  * Closes the value [future] completed with normally, if it is [AutoCloseable], for a caller that will
  * never receive [future]: an executor that ran the task in place and then threw a virtual-machine
- * error has that error rethrown in place of [future], so nobody else would close its value (ASYNC-5).
+ * error has that error rethrown in place of [future], so nobody else would close its value (SEAM-30
+ * for a response, and as it has for a response for any other closeable value). A value that is
+ * [alreadyClosed], as a response handler may return the response it was handed, is not closed again.
  */
-internal fun closeUnreceivedValue(future: CompletableFuture<*>) {
+internal fun closeUnreceivedValue(
+    future: CompletableFuture<*>,
+    alreadyClosed: Any? = null,
+) {
     if (future.isDone && !future.isCompletedExceptionally) {
-        closeQuietly(future.getNow(null) as? AutoCloseable)
+        val value = future.getNow(null)
+        if (value !== alreadyClosed) {
+            closeQuietly(value as? AutoCloseable)
+        }
     }
 }
 

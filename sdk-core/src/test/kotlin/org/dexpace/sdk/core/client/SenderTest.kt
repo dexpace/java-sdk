@@ -499,7 +499,7 @@ class SenderTest {
 
     @Test
     fun `a response nobody receives is closed when a sender's executor runs it and then throws a VM error`() {
-        // ASYNC-5: the default sendAsync rethrows the error in place of its future, so the response
+        // SEAM-30: the default sendAsync rethrows the error in place of its future, so the response
         // the send already returned reaches nobody and is closed.
         val body = CloseCountingResponseBody.ofText("unreceived")
         val sender = Sender { request, _ -> okResponse(request, body) }
@@ -519,8 +519,8 @@ class SenderTest {
 
     @Test
     fun `a handler result nobody receives is closed when the executor runs it and then throws a VM error`() {
-        // ASYNC-5: sendAsync rethrows the error in place of its future, so the handler's result
-        // reaches nobody and is closed, as the response the handler read already is.
+        // As SEAM-30 has it for a response: sendAsync rethrows the error in place of its future, so
+        // the handler's result reaches nobody and is closed, as the response the handler read is.
         val body = CloseCountingResponseBody.ofText("read")
         val result = CloseCountingResponseBody.ofText("result")
         val overflow = InternalError("ran the handler, then failed")
@@ -543,6 +543,93 @@ class SenderTest {
         )
         assertEquals(1, result.closeCount, "the handler's result must be closed once")
         assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    @Test
+    @Timeout(30)
+    fun `a handler result nobody receives is closed when the executor hands it off and then throws a VM error`() {
+        // As SEAM-30 has it for a response: the executor hands the handler to another thread and
+        // throws while sendAsync attaches it, so sendAsync rethrows in place of its future; the future
+        // fails first, so the handler, finishing later, finds it settled and closes its own result.
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val body = CloseCountingResponseBody.ofText("read")
+            val result = CloseCountingResponseBody.ofText("result")
+            val handlerStarted = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val overflow = InternalError("handed the handler off, then failed")
+            val executor =
+                Executor { task ->
+                    pool.execute(task)
+                    handlerStarted.await(5, TimeUnit.SECONDS)
+                    throw overflow
+                }
+            val handler =
+                ResponseHandler {
+                    handlerStarted.countDown()
+                    release.await()
+                    result
+                }
+
+            val thrown =
+                assertFailsWith<InternalError> {
+                    completedSender(
+                        okResponse(sampleReq, body),
+                    ).sendAsync(sampleReq, handler, RequestOptions.EMPTY, executor)
+                }
+            release.countDown()
+            pool.submit {}.get(5, TimeUnit.SECONDS)
+
+            assertSame(overflow, thrown)
+            assertEquals(1, result.closeCount, "the handler's result must be closed once")
+            assertEquals(1, body.closeCount, "the response must be closed once")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a handler that returns the response it was handed has it closed once when nobody receives it`() {
+        // The hand-off closes the response once the handler returns; a result that is that response
+        // is not closed a second time, when sendAsync rethrows in place of its future or when the
+        // caller cancelled the future while the handler ran.
+        val body = CloseCountingResponseBody.ofText("returned")
+        val overflow = InternalError("ran the handler, then failed")
+        val inPlaceThenOverflow =
+            Executor { task ->
+                task.run()
+                throw overflow
+            }
+        assertSame(
+            overflow,
+            assertFailsWith<InternalError> {
+                completedSender(okResponse(sampleReq, body)).sendAsync(
+                    sampleReq,
+                    ResponseHandler { it },
+                    RequestOptions.EMPTY,
+                    inPlaceThenOverflow,
+                )
+            },
+        )
+        assertEquals(1, body.closeCount, "rethrow path: the response must be closed once")
+
+        val cancelledBody = CloseCountingResponseBody.ofText("returned after a cancel")
+        val pending = CompletableFuture<Response>()
+        val outer = AtomicReference<CompletableFuture<Response>>()
+        outer.set(
+            FutureSender { pending }.sendAsync(
+                sampleReq,
+                ResponseHandler { response ->
+                    assertTrue(outer.get().cancel(false))
+                    response
+                },
+                RequestOptions.EMPTY,
+                Executor { it.run() },
+            ),
+        )
+        pending.complete(okResponse(sampleReq, cancelledBody))
+        assertTrue(outer.get().isCancelled)
+        assertEquals(1, cancelledBody.closeCount, "cancel path: the response must be closed once")
     }
 
     @Test
