@@ -83,7 +83,11 @@ import java.util.function.Consumer
  * [IllegalStateException] before any exchange is dispatched. For a single walk the consumer is
  * never invoked concurrently, items are delivered one at a time in server order, and the consumer
  * MUST NOT assume a particular thread of that executor. A consumer that throws aborts the walk and
- * surfaces through the result future.
+ * surfaces through the result future. That holds for a virtual-machine error (out of memory, stack
+ * overflow) too, and for one from the strategy's parse, a page's close or the send: the walk records
+ * it in the result future and does not rethrow it on the executor's thread, as PIPE-57 asks only of
+ * the future `sendAsync` returns. One the executor throws as the walk starts is rethrown to the
+ * caller of the method that started it.
  *
  * ## Cancellation
  *
