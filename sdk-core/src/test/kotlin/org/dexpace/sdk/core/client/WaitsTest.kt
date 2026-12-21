@@ -88,6 +88,25 @@ class WaitsTest {
     }
 
     @Test
+    fun `the time left reads as unbounded with no deadline in force on a clock reading below zero`() {
+        // CFG-16 allows a monotonic reading below zero, where the time left before no deadline would
+        // overflow into a passed one; a deadline that would sit at that unbounded reading is none.
+        val belowZero = fakeClock { -5_000_000_000L }
+        val options = RequestOptions.builder().attemptTimeout(Duration.ofMillis(100)).build()
+        val call = Call(Call.nextId(), options, belowZero)
+        call.startAttemptDeadline()
+        call.stopAttemptDeadline()
+        assertEquals(Long.MAX_VALUE, call.remainingNanosUnchecked(), "a deadline stopped after a caller's check")
+
+        val atTheEnd = fakeClock { Long.MAX_VALUE - 1_000L }
+        val unreachable = RequestOptions.builder().timeout(Duration.ofNanos(1_000L)).build()
+        assertFalse(
+            Call(Call.nextId(), unreachable, atTheEnd).hasAnyDeadlineInForce(),
+            "a call deadline at the unbounded reading",
+        )
+    }
+
+    @Test
     fun `a sleep the call deadline ends returns with that deadline passed`() {
         // CALL-8: the wait ends when the deadline passes, so a call on a clock that follows real time
         // is never marked past a deadline its clock has not reached. The timeouts spread the

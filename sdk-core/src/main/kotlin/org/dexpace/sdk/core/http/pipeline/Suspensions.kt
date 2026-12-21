@@ -310,7 +310,7 @@ internal object Suspensions {
         future: CompletableFuture<T>,
     ): T {
         val deadlineNanos = call.earliestDeadlineNanos()
-        val remNanos = deadlineNanos - call.clock.monotonic()
+        val remNanos = call.nanosUntil(deadlineNanos)
         val isCallDeadline = call.isCallDeadlineAt(deadlineNanos)
         if (remNanos <= 0L) {
             throw handleBlockingDeadlineExpiry(call, null, isCallDeadline)
@@ -561,14 +561,14 @@ private class StageLeaf<T>(
     private var outcomeValue: T? = null
 
     fun armDeadlineTimer(scheduler: ScheduledExecutorService) {
-        if (!call.hasAnyDeadlineInForce()) {
-            return
-        }
         // The timer is armed for the deadline in force when the wait begins: one stopped, re-armed or
         // coming into force before it fires is not followed, a known limitation against CALL-8 and
         // CALL-5, as for the blocking wait.
         val deadlineNanos = call.earliestDeadlineNanos()
-        val delayNanos = (deadlineNanos - call.clock.monotonic()).coerceAtLeast(0L)
+        if (deadlineNanos == Call.NO_DEADLINE) {
+            return
+        }
+        val delayNanos = call.nanosUntil(deadlineNanos).coerceAtLeast(0L)
         val isCallDeadline = call.isCallDeadlineAt(deadlineNanos)
         scheduleTimer(scheduler, delayNanos, isDeadlineExpiry = true, isCallDeadline = isCallDeadline)
     }
@@ -644,12 +644,12 @@ private class DelayLeaf(
         var delayNanos = targetNanos
         var isDeadlineExpiry = false
         var isCallDeadline = false
-        if (call.hasAnyDeadlineInForce()) {
-            // As the stage's timer is, this one is armed for the deadline in force when the delay
-            // begins: one stopped, re-armed or coming into force before it fires is not followed, a
-            // known limitation against CALL-8 and CALL-5.
-            val deadlineNanos = call.earliestDeadlineNanos()
-            val remNanos = (deadlineNanos - call.clock.monotonic()).coerceAtLeast(0L)
+        // As the stage's timer is, this one is armed for the deadline in force when the delay begins:
+        // one stopped, re-armed or coming into force before it fires is not followed, a known
+        // limitation against CALL-8 and CALL-5.
+        val deadlineNanos = call.earliestDeadlineNanos()
+        if (deadlineNanos != Call.NO_DEADLINE) {
+            val remNanos = call.nanosUntil(deadlineNanos).coerceAtLeast(0L)
             if (remNanos <= targetNanos) {
                 delayNanos = remNanos
                 isDeadlineExpiry = true
