@@ -839,7 +839,8 @@ public class Call internal constructor(
     /**
      * Waits for [future] for [boundNanos], the time left before [deadlineNanos], the earliest
      * deadline in force read when the wait began, and again for as long as [nanosToWaitAgain] gives
-     * toward that deadline, then throws the last wait's [TimeoutException].
+     * toward that deadline, then throws the last wait's [TimeoutException]. With [NO_DEADLINE], as
+     * when the deadline a caller checked for stopped before its reading, it waits without a bound.
      */
     @Throws(InterruptedException::class, ExecutionException::class, TimeoutException::class)
     internal fun <T> getBeforeDeadline(
@@ -847,6 +848,9 @@ public class Call internal constructor(
         deadlineNanos: Long,
         boundNanos: Long,
     ): T {
+        if (deadlineNanos == NO_DEADLINE) {
+            return future.get()
+        }
         val realEndNanos = realEndAfter(boundNanos)
         var clockLeft = boundNanos
         var bound = boundNanos

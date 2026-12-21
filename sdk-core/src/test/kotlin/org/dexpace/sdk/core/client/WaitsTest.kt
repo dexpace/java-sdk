@@ -107,6 +107,27 @@ class WaitsTest {
     }
 
     @Test
+    fun `a bounded wait given no deadline waits without a bound`() {
+        // CALL-8: the engine's blocking wait for a stage checks that a deadline is in force before it
+        // reads it, so the deadline can stop in between; its wait is then unbounded, even on a clock
+        // reading below zero or one that does not move, where a timed get ending early once read as
+        // the deadline passed.
+        for (clock in listOf(fakeClock { -5_000_000_000L }, FixedClock())) {
+            val call = Call(Call.nextId(), RequestOptions.EMPTY, clock)
+            val future =
+                object : CompletableFuture<String>() {
+                    override fun get(
+                        timeout: Long,
+                        unit: TimeUnit,
+                    ): String = throw java.util.concurrent.TimeoutException()
+                }
+            future.complete("done")
+
+            assertEquals("done", call.getBeforeDeadline(future, Call.NO_DEADLINE, Long.MAX_VALUE))
+        }
+    }
+
+    @Test
     @org.junit.jupiter.api.Timeout(30)
     fun `a wait names the deadline it read though its attempt deadline stops as it reads the clock`() {
         // CALL-5 at each wait that keeps the deadline it began with: the clock stops the attempt
