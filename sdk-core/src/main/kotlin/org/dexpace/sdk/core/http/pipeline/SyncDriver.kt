@@ -130,6 +130,10 @@ internal class SyncDriver(
             // aborting thread can finish handing off its resumption even on a 1-carrier VT pool.
             Thread.yield()
         } else if (call.hasAnyDeadlineInForce()) {
+            // The park follows the clock alone (CALL-8): each round reads the deadlines in force, so
+            // one stopped or re-armed is followed, while a clock that lags real time, or does not
+            // move, holds the park until it reaches the deadline. An unbounded park, begun with no
+            // deadline in force, does not follow one that comes into force later, a known limitation.
             val remNanos = call.remainingNanosUnchecked()
             if (remNanos <= 0L) {
                 handleDeadlineAtPark()

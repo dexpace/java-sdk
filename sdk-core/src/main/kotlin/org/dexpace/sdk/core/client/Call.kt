@@ -257,8 +257,9 @@ public class Call internal constructor(
      * clock shows time left, and has moved, is followed by another for what is left, never past the
      * time first given in real time, when a clock that lags real time is taken to have reached the
      * deadline (CALL-8); the clock's own sleep lasts as long as that clock makes it. The deadline
-     * is the one in force when the sleep began: an attempt deadline stopped or re-armed while it
-     * sleeps, as across a retry, is not followed, a known limitation against CALL-5.
+     * is the one in force when the sleep began: one stopped, re-armed or coming into force while it
+     * sleeps, as an attempt deadline across a retry, is not followed, a known limitation against
+     * CALL-8 and CALL-5.
      *
      * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
      * @throws DeadlineExceededException if the call deadline passes before [duration] finishes.
@@ -284,8 +285,8 @@ public class Call internal constructor(
      * timed `get` that ends while the clock shows time left, and has moved, is repeated for what is
      * left, never past the time first given in real time: with a clock that follows real time, one
      * that returns at once spins until the deadline (CALL-8). The deadline is the one in force when
-     * the wait began: an attempt deadline stopped or re-armed while it waits, as across a retry, is
-     * not followed, a known limitation against CALL-5.
+     * the wait began: one stopped, re-armed or coming into force while it waits, as an attempt
+     * deadline across a retry, is not followed, a known limitation against CALL-8 and CALL-5.
      *
      * Does NOT cancel a foreign [future] on timeout. Unwraps [ExecutionException] (rethrowing
      * `IOException`, `RuntimeException`, or `Error` directly and wrapping any other checked cause
@@ -312,8 +313,11 @@ public class Call internal constructor(
     /**
      * Repeatedly invokes [wait] with the non-negative time remaining until the earliest active
      * deadline (or `Duration.ofNanos(Long.MAX_VALUE)` when unbounded) until [TimedWait.tryWait]
-     * returns `true` or a deadline or cancellation ends the call. The deadline is the clock's alone, so
-     * a clock that lags real time, or does not move, holds the wait until it reaches it (CALL-8).
+     * returns `true` or a deadline or cancellation ends the call. Each round reads the deadlines in
+     * force, so one stopped or re-armed is followed; but a wait begun with none in force passes
+     * [wait] an unbounded time and does not follow one that comes into force later, a known
+     * limitation against CALL-8. The deadline is the clock's alone, so a clock that lags real time,
+     * or does not move, holds the wait until it reaches it (CALL-8).
      *
      * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
      * @throws DeadlineExceededException if the call deadline passes before [wait] succeeds.
@@ -790,7 +794,8 @@ public class Call internal constructor(
      * runs out, each wait cut to the real time left (CALL-8). With a clock that follows real time
      * the two agree, and the deadline is reached once the clock says so. A clock that has not
      * moved, or that has not kept pace with real time by then, such as a fake one, is taken to
-     * have reached it.
+     * have reached it. A time left that grew, as when an attempt deadline is stopped or re-armed,
+     * also returns `0`: the limitation the waits' docs state.
      */
     private fun nanosToWaitAgain(
         leftNanos: Long,
