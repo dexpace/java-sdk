@@ -2275,7 +2275,7 @@ class AuthTest {
                 runCatching {
                     pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS).close()
                     pipeline.send(getRequest()).close()
-                }.onFailure { throw AssertionError("$path: the token was refused", it) }
+                }.onFailure { throw AssertionError("$path: a call with the token failed", it) }
 
                 assertEquals(listOf<String?>("Bearer $token", "Bearer $token"), sent.toList(), "$path")
                 assertEquals(1, fetches.get(), "$path: the token must be cached")
@@ -2303,10 +2303,13 @@ class AuthTest {
                 asyncTokenCredential(fetches) { completedOnceAwaited(BearerToken(token, null)) }
         }
 
-    /** A credential answering through `getTokenAsync` with [stage], whose `getToken` fails. */
+    /**
+     * A credential answering through `getTokenAsync` with a stage [newStage] makes for each fetch,
+     * whose `getToken` fails.
+     */
     private fun asyncTokenCredential(
         fetches: AtomicInteger,
-        stage: () -> CompletionStage<BearerToken>,
+        newStage: () -> CompletionStage<BearerToken>,
     ): TokenCredential =
         object : TokenCredential {
             override fun getToken(
@@ -2319,13 +2322,15 @@ class AuthTest {
                 sender: Sender,
             ): CompletionStage<BearerToken> {
                 fetches.incrementAndGet()
-                return stage()
+                return newStage()
             }
         }
 
     /**
-     * A stage another thread completes with [token] once something waits on it, or after 5 s, so
-     * the waiter's callback runs on that thread rather than inline where it was attached.
+     * A stage another thread completes with [token] once something waits on it, so the fetch's
+     * callback runs on that thread rather than inline where it was attached. If nothing waits on
+     * it within 5 s, it fails instead, so a fetch that never waits fails its test rather than pass
+     * as one on a stage already complete.
      */
     private fun completedOnceAwaited(token: BearerToken): CompletionStage<BearerToken> {
         val stage = CompletableFuture<BearerToken>()
@@ -2334,7 +2339,11 @@ class AuthTest {
             while (stage.numberOfDependents == 0 && System.nanoTime() - giveUpAt < 0) {
                 Thread.sleep(1)
             }
-            stage.complete(token)
+            if (stage.numberOfDependents == 0) {
+                stage.completeExceptionally(AssertionError("nothing waited on the token's stage"))
+            } else {
+                stage.complete(token)
+            }
         }
         return stage
     }
