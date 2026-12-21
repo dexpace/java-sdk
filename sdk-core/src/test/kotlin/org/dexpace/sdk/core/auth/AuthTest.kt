@@ -63,6 +63,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -2120,6 +2121,69 @@ class AuthTest {
             val request = stamped.get(10, TimeUnit.SECONDS)
             assertEquals("Bearer claim-2", request.headers.get(HttpHeaderName.AUTHORIZATION))
             assertEquals(2, fetches.get())
+        } finally {
+            releaseBlocker.countDown()
+            singleThread.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `an async waiter whose fetch again the executor refuses with a virtual-machine error fails with it`() {
+        // PIPE-57: the shared fetch fails on the claiming waiter's deadline, so the async waiter
+        // fetches again; the executor refuses that fetch with a StackOverflowError, and the waiter's
+        // future fails with it rather than stay pending with no fetch to follow.
+        val releaseBlocker = CountDownLatch(1)
+        val fetches = AtomicInteger(0)
+        val bearer = HttpBearerAuthenticator("oauth", countingTokenCredential("claim", fetches))
+        val transport =
+            FakeHttpTransport().respond { req, call ->
+                if (req.url.path == "/token/1") {
+                    call.sleep(Duration.ofSeconds(5))
+                }
+                okResponse(req)
+            }
+        val singleThread = Executors.newSingleThreadExecutor()
+        val overflow = StackOverflowError("second fetch")
+        val submissions = AtomicInteger(0)
+        val refusesTheSecond =
+            Executor { task ->
+                if (submissions.incrementAndGet() == 2) {
+                    throw overflow
+                }
+                singleThread.execute(task)
+            }
+        try {
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(refusesTheSecond)
+                    .install(
+                        Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                    )
+                    .build()
+            saturateExecutor(singleThread, releaseBlocker)
+            val waiterCall =
+                Call(
+                    id = 102L,
+                    options = RequestOptions.EMPTY,
+                    clock = pipeline.plan.clock,
+                    plan = pipeline.plan,
+                    initialRequest = getRequest(),
+                )
+            val stamped = CompletableFuture<Request>()
+            bearer.authenticateAsync(getRequest(), waiterCall, emptyList()).whenComplete { request, error ->
+                if (error != null) {
+                    stamped.completeExceptionally(error)
+                } else {
+                    stamped.complete(request)
+                }
+            }
+            assertSyncWaiterTimesOutEarly(pipeline)
+            releaseBlocker.countDown()
+
+            val failure =
+                assertFailsWith<java.util.concurrent.ExecutionException> { stamped.get(5, TimeUnit.SECONDS) }
+            assertSame(overflow, failure.cause)
+            assertEquals(2, submissions.get(), "the waiter must have fetched again")
         } finally {
             releaseBlocker.countDown()
             singleThread.shutdownNow()

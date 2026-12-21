@@ -1006,7 +1006,16 @@ internal class BearerTokenCache(
             if (stateLock.withLockYielding { mode != MODE_ASYNC }) {
                 return
             }
-            val acquired = cache.acquireOrJoinFetch(key, waiterCall, waiterCall.clock.now())
+            val acquired =
+                try {
+                    cache.acquireOrJoinFetch(key, waiterCall, waiterCall.clock.now())
+                } catch (vm: VirtualMachineError) {
+                    // An executor refusing the new fetch with a virtual-machine error leaves no fetch
+                    // for this waiter to follow, so it fails here rather than stay pending (PIPE-57).
+                    // The rethrow lands in the shared fetch's completion, which records it (#602).
+                    failAsync(vm)
+                    throw vm
+                }
             if (acquired.cachedToken != null) {
                 completeAsync(stampBearer(request, acquired.cachedToken))
                 return
@@ -1043,6 +1052,24 @@ internal class BearerTokenCache(
             leftover?.removeWaiter()
             if (won) {
                 futureRef.get()?.completeFromAsync(stamped)
+            }
+        }
+
+        private fun failAsync(error: Throwable) {
+            var won = false
+            var leftover: InFlightFetch? = null
+            stateLock.withLockYielding {
+                if (mode == MODE_ASYNC) {
+                    terminalError = error
+                    mode = MODE_STOPPED
+                    leftover = currentFetch
+                    currentFetch = null
+                    won = true
+                }
+            }
+            leftover?.removeWaiter()
+            if (won) {
+                futureRef.get()?.failFromAsync(error)
             }
         }
 
