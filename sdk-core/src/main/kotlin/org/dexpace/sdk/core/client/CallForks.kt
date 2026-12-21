@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
+import org.dexpace.sdk.core.internal.closeUnreceivedValue
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.Callable
@@ -97,6 +98,7 @@ private fun <T> submitForkToExecutor(
     } catch (vm: VirtualMachineError) {
         forkTask.completeExceptionally(vm)
         call.unregisterFork(forkTask)
+        closeUnreceivedValue(forkTask)
         throw vm
     } catch (t: Throwable) {
         forkTask.completeExceptionally(t)

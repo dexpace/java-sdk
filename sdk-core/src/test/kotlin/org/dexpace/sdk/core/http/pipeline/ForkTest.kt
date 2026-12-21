@@ -43,6 +43,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -589,6 +590,30 @@ class ForkTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `a fork value nobody receives is closed when the executor runs it and then throws a VM error`() {
+        // ASYNC-5: fork rethrows the error in place of its future, so the value the task produced
+        // reaches nobody and is closed.
+        val value = CloseCountingResponseBody.ofText("forked")
+        val overflow = InternalError("ran the fork, then failed")
+        val executor =
+            Executor { task ->
+                task.run()
+                throw overflow
+            }
+        val pipeline =
+            HttpPipeline.builder(okTransport())
+                .executor(executor)
+                .intercept(Position.CALL) { req, chain ->
+                    chain.call.fork(Callable { value })
+                    chain.proceed(req)
+                }
+                .build()
+
+        assertSame(overflow, assertFailsWith<InternalError> { pipeline.send(sampleReq).close() })
+        assertEquals(1, value.closeCount, "the fork's value must be closed once")
     }
 
     @Test

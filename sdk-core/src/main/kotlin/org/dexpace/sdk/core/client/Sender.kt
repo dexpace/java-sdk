@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeUnreceivedValue
 import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.io.IOException
 import java.util.concurrent.CancellationException
@@ -207,7 +208,10 @@ private fun <T> sendAsyncWithHandler(
             }
         }
     }
-    callerError?.let { throw it }
+    callerError?.let {
+        closeUnreceivedValue(outer)
+        throw it
+    }
     return outer
 }
 

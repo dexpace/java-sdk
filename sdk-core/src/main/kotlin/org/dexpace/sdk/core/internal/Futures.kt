@@ -59,6 +59,17 @@ public object Futures {
 }
 
 /**
+ * Closes the value [future] completed with normally, if it is [AutoCloseable], for a caller that will
+ * never receive [future]: an executor that ran the task in place and then threw a virtual-machine
+ * error has that error rethrown in place of [future], so nobody else would close its value (ASYNC-5).
+ */
+internal fun closeUnreceivedValue(future: CompletableFuture<*>) {
+    if (future.isDone && !future.isCompletedExceptionally) {
+        closeQuietly(future.getNow(null) as? AutoCloseable)
+    }
+}
+
+/**
  * Completes [future] with [supplier]'s value on [executor], through the future's public `complete`
  * and `completeExceptionally`, and returns it.
  *

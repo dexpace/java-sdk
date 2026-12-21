@@ -498,6 +498,54 @@ class SenderTest {
     }
 
     @Test
+    fun `a response nobody receives is closed when a sender's executor runs it and then throws a VM error`() {
+        // ASYNC-5: the default sendAsync rethrows the error in place of its future, so the response
+        // the send already returned reaches nobody and is closed.
+        val body = CloseCountingResponseBody.ofText("unreceived")
+        val sender = Sender { request, _ -> okResponse(request, body) }
+        val overflow = InternalError("ran the send, then failed")
+        val executor =
+            Executor { task ->
+                task.run()
+                throw overflow
+            }
+
+        assertSame(
+            overflow,
+            assertFailsWith<InternalError> { sender.sendAsync(sampleReq, RequestOptions.EMPTY, executor) },
+        )
+        assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    @Test
+    fun `a handler result nobody receives is closed when the executor runs it and then throws a VM error`() {
+        // ASYNC-5: sendAsync rethrows the error in place of its future, so the handler's result
+        // reaches nobody and is closed, as the response the handler read already is.
+        val body = CloseCountingResponseBody.ofText("read")
+        val result = CloseCountingResponseBody.ofText("result")
+        val overflow = InternalError("ran the handler, then failed")
+        val executor =
+            Executor { task ->
+                task.run()
+                throw overflow
+            }
+
+        assertSame(
+            overflow,
+            assertFailsWith<InternalError> {
+                completedSender(okResponse(sampleReq, body)).sendAsync(
+                    sampleReq,
+                    ResponseHandler { result },
+                    RequestOptions.EMPTY,
+                    executor,
+                )
+            },
+        )
+        assertEquals(1, result.closeCount, "the handler's result must be closed once")
+        assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    @Test
     fun `a failed send completes the future with its own failure, whatever the executor does`() {
         // PIPE-57: the future completes with the call's failure; a failed send runs no handler, so
         // the executor is not asked and its rejection cannot take the failure's place.

@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeUnreceivedValue
 import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.io.IOException
 import java.util.concurrent.Callable
@@ -207,6 +208,7 @@ internal open class SdkTask<T>(
             } catch (vm: VirtualMachineError) {
                 future.completeExceptionally(vm)
                 onFinish?.invoke(future)
+                closeUnreceivedValue(future)
                 throw vm
             } catch (t: Throwable) {
                 future.completeExceptionally(t)

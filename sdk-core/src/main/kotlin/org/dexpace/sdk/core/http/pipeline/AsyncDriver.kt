@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeUnreceivedValue
 import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
@@ -37,6 +38,7 @@ internal object AsyncDriver {
             executor.execute(future)
         } catch (vm: VirtualMachineError) {
             future.completeFailureFromStart(vm)
+            closeUnreceivedValue(future)
             throw vm
         } catch (t: Throwable) {
             future.completeFailureFromStart(t)
