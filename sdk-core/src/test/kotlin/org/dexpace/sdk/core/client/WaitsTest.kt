@@ -123,11 +123,12 @@ class WaitsTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Timeout(30)
     fun `a bounded wait given no deadline waits without a bound`() {
         // CALL-8: the engine's blocking wait for a stage checks that a deadline is in force before it
         // reads it, so the deadline can stop in between; its wait is then unbounded, even on a clock
         // reading below zero or one that does not move, where a timed get ending early once read as
-        // the deadline passed.
+        // the deadline passed. The wait holds until its future completes, without a timed get.
         for (clock in listOf(fakeClock { -5_000_000_000L }, FixedClock())) {
             val call = Call(Call.nextId(), RequestOptions.EMPTY, clock)
             val future =
@@ -137,9 +138,89 @@ class WaitsTest {
                         unit: TimeUnit,
                     ): String = throw java.util.concurrent.TimeoutException()
                 }
-            future.complete("done")
+            val result = java.util.concurrent.atomic.AtomicReference<Result<String>>()
+            val waiter =
+                Thread { result.set(runCatching { call.getBeforeDeadline(future, Call.NO_DEADLINE, Long.MAX_VALUE) }) }
+            waiter.start()
+            while (waiter.isAlive && waiter.state != Thread.State.WAITING) {
+                Thread.sleep(1)
+            }
 
-            assertEquals("done", call.getBeforeDeadline(future, Call.NO_DEADLINE, Long.MAX_VALUE))
+            assertTrue(waiter.isAlive, "the wait ended before its future completed: ${result.get()}")
+            future.complete("done")
+            waiter.join(5_000)
+            assertEquals("done", result.get()?.getOrNull(), "${result.get()}")
+        }
+    }
+
+    @Test
+    fun `an async stage wait arms its deadline timer only with a deadline in force`() {
+        // CALL-9: with no deadline in force a stage wait leaves the scheduler alone, so no timer of
+        // an unbounded delay stays queued in the caller's scheduler after the call.
+        val scheduled = AtomicInteger()
+        val sched =
+            object : java.util.concurrent.ScheduledThreadPoolExecutor(1) {
+                override fun schedule(
+                    command: Runnable,
+                    delay: Long,
+                    unit: TimeUnit,
+                ): java.util.concurrent.ScheduledFuture<*> {
+                    scheduled.incrementAndGet()
+                    return super.schedule(command, delay, unit)
+                }
+            }
+        val pool = Executors.newSingleThreadExecutor()
+        val engine = Executors.newSingleThreadExecutor()
+        try {
+            val slot =
+                object : org.dexpace.sdk.core.http.pipeline.SlotStage {
+                    override val description: String = "awaits-a-later-stage"
+
+                    override suspend fun execute(
+                        call: Call,
+                        request: org.dexpace.sdk.core.http.request.Request,
+                        chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
+                        nextStage: Int,
+                    ): org.dexpace.sdk.core.http.response.Response {
+                        val stage = CompletableFuture<Unit>()
+                        pool.execute {
+                            Thread.sleep(20)
+                            stage.complete(Unit)
+                        }
+                        org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
+                            call = call,
+                            stage = stage,
+                            isTransportStage = false,
+                        )
+                        return call.descend(nextStage, request, chainAttributes)
+                    }
+                }
+            val pipeline =
+                org.dexpace.sdk.core.http.pipeline.HttpPipeline.builder(
+                    org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
+                        org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
+                    },
+                )
+                    .executor(engine)
+                    .scheduler(sched)
+                    .configureAuthSlot(slot)
+                    .build()
+            val req =
+                org.dexpace.sdk.core.http.request.Request.builder()
+                    .method(org.dexpace.sdk.core.http.request.Method.GET)
+                    .url(java.net.URL("https://api.example/awaits-a-later-stage"))
+                    .build()
+            val deadline = RequestOptions.builder().timeout(Duration.ofSeconds(5)).build()
+
+            for ((options, armed) in listOf(RequestOptions.EMPTY to false, deadline to true)) {
+                scheduled.set(0)
+                pipeline.sendAsync(req, options).get(5, TimeUnit.SECONDS).use { assertEquals(200, it.status.code) }
+                assertEquals(armed, scheduled.get() > 0, "timeout=${options.timeout}: ${scheduled.get()} scheduled")
+            }
+        } finally {
+            sched.shutdownNow()
+            pool.shutdownNow()
+            engine.shutdownNow()
         }
     }
 
