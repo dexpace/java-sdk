@@ -155,7 +155,8 @@ public class Call internal constructor(
     @JvmField
     internal var activeLeaf: Any? = null
 
-    // Call deadline computed once at construction (saturating); absent when bound, no timeout, or overflow.
+    // Call deadline computed once at construction, saturating (CALL-4): absent when bound, with no timeout,
+    // or when it would end at or past NO_DEADLINE.
     internal val hasCallDeadline: Boolean
         get() = (flags and FLAG_HAS_CALL_DEADLINE) != 0
     internal val callDeadlineNanos: Long
