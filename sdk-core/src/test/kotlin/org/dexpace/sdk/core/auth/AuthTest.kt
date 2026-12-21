@@ -2193,41 +2193,40 @@ class AuthTest {
     @Test
     fun `a token no header can carry fails the fetch for an async waiter and is not cached`() {
         // PIPE-57: a token with a line break, any other control character but a tab, or a
-        // non-ASCII character fails its fetch where the credential returns it, so the async
-        // waiter's future fails rather than stay pending on a stamp that throws inside the fetch's
-        // completion, and the next call fetches again rather than reuse the token.
+        // non-ASCII character fails its fetch where the credential returns it, through getToken
+        // or getTokenAsync, so the async waiter's future fails rather than stay pending on a stamp
+        // that throws inside the fetch's completion, and the next call fetches again rather than
+        // reuse the token.
         val unfit = listOf("cr\r", "lf\n", "nul\u0000", "del\u007f", "soh\u0001", "e-acute\u00e9")
         val pool = Executors.newFixedThreadPool(2)
         try {
-            for (token in unfit) {
-                val fetches = AtomicInteger(0)
-                val bearer =
-                    HttpBearerAuthenticator(
-                        "oauth",
-                        TokenCredential { _, _ ->
-                            fetches.incrementAndGet()
-                            BearerToken(token, null)
-                        },
+            for (route in tokenRoutes) {
+                for (token in unfit) {
+                    val fetches = AtomicInteger(0)
+                    val bearer = HttpBearerAuthenticator("oauth", tokenCredential(route, token, fetches))
+                    val pipeline =
+                        HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
+                            .executor(pool)
+                            .install(
+                                Auth.builder().authenticator(
+                                    bearer,
+                                ).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                            )
+                            .build()
+                    val label = "$route, ${token.substringBefore(token.last())}"
+
+                    val failure =
+                        assertFailsWith<java.util.concurrent.ExecutionException>(label) {
+                            pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS)
+                        }
+                    assertTrue(
+                        failure.cause is IllegalArgumentException,
+                        "$label, the async waiter: ${failure.cause}",
                     )
-                val pipeline =
-                    HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
-                        .executor(pool)
-                        .install(
-                            Auth.builder().authenticator(
-                                bearer,
-                            ).defaultSecurity(SecurityRequirement.of("oauth")).build(),
-                        )
-                        .build()
-                val label = token.substringBefore(token.last())
 
-                val failure =
-                    assertFailsWith<java.util.concurrent.ExecutionException>(label) {
-                        pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS)
-                    }
-                assertTrue(failure.cause is IllegalArgumentException, "$label, the async waiter: ${failure.cause}")
-
-                assertFailsWith<IllegalArgumentException>(label) { pipeline.send(getRequest()) }
-                assertEquals(2, fetches.get(), "$label: the unfit token must not be cached")
+                    assertFailsWith<IllegalArgumentException>(label) { pipeline.send(getRequest()) }
+                    assertEquals(2, fetches.get(), "$label: the unfit token must not be cached")
+                }
             }
         } finally {
             pool.shutdownNow()
@@ -2236,42 +2235,77 @@ class AuthTest {
 
     @Test
     fun `a token with a tab passes the fetch check and is cached`() {
-        // The fetch refuses only what the Authorization header refuses: a tab is a control
-        // character the header carries, so a token holding one is cached and sent as it is.
-        val fetches = AtomicInteger(0)
-        val bearer =
-            HttpBearerAuthenticator(
-                "oauth",
-                TokenCredential { _, _ ->
-                    fetches.incrementAndGet()
-                    BearerToken("ab\tcd", null)
-                },
-            )
-        val sent = CopyOnWriteArrayList<String?>()
+        // HTTP-18: of a token's characters, the fetch refuses only those the Authorization header
+        // refuses. A tab is a control character the header carries, so a token holding one is
+        // cached and sent as it is, whether getToken or getTokenAsync returns it.
         val pool = Executors.newFixedThreadPool(2)
         try {
-            val transport =
-                FakeHttpTransport().respond { req, _ ->
-                    sent.add(req.headers.get(HttpHeaderName.AUTHORIZATION))
-                    okResponse(req)
-                }
-            val pipeline =
-                HttpPipeline.builder(transport)
-                    .executor(pool)
-                    .install(
-                        Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
-                    )
-                    .build()
+            for (route in tokenRoutes) {
+                val fetches = AtomicInteger(0)
+                val bearer = HttpBearerAuthenticator("oauth", tokenCredential(route, "ab\tcd", fetches))
+                val sent = CopyOnWriteArrayList<String?>()
+                val transport =
+                    FakeHttpTransport().respond { req, _ ->
+                        sent.add(req.headers.get(HttpHeaderName.AUTHORIZATION))
+                        okResponse(req)
+                    }
+                val pipeline =
+                    HttpPipeline.builder(transport)
+                        .executor(pool)
+                        .install(
+                            Auth.builder().authenticator(
+                                bearer,
+                            ).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                        )
+                        .build()
 
-            pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS).close()
-            pipeline.send(getRequest()).close()
+                pipeline.sendAsync(getRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS).close()
+                pipeline.send(getRequest()).close()
 
-            assertEquals(listOf<String?>("Bearer ab\tcd", "Bearer ab\tcd"), sent.toList())
-            assertEquals(1, fetches.get(), "the token must be cached")
+                assertEquals(listOf<String?>("Bearer ab\tcd", "Bearer ab\tcd"), sent.toList(), route)
+                assertEquals(1, fetches.get(), "$route: the token must be cached")
+            }
         } finally {
             pool.shutdownNow()
         }
     }
+
+    /** The two routes a token fetch takes: the credential's `getToken` and its `getTokenAsync`. */
+    private val tokenRoutes = listOf("getToken", "getTokenAsync")
+
+    /**
+     * A credential returning [token] through [route], one of [tokenRoutes]: `getToken`, or
+     * `getTokenAsync` with a `getToken` that fails, so the fetch takes that route alone. Each
+     * fetch counts in [fetches].
+     */
+    private fun tokenCredential(
+        route: String,
+        token: String,
+        fetches: AtomicInteger,
+    ): TokenCredential =
+        when (route) {
+            "getToken" ->
+                TokenCredential { _, _ ->
+                    fetches.incrementAndGet()
+                    BearerToken(token, null)
+                }
+            "getTokenAsync" ->
+                object : TokenCredential {
+                    override fun getToken(
+                        request: TokenRequest,
+                        sender: Sender,
+                    ): BearerToken = error("getTokenAsync should run")
+
+                    override fun getTokenAsync(
+                        request: TokenRequest,
+                        sender: Sender,
+                    ): CompletionStage<BearerToken> {
+                        fetches.incrementAndGet()
+                        return CompletableFuture.completedFuture(BearerToken(token, null))
+                    }
+                }
+            else -> error("no route $route")
+        }
 
     private fun saturateExecutor(
         executor: java.util.concurrent.Executor,
