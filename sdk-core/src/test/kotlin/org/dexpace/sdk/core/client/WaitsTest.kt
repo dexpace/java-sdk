@@ -90,20 +90,36 @@ class WaitsTest {
     @Test
     fun `the time left reads as unbounded with no deadline in force on a clock reading below zero`() {
         // CFG-16 allows a monotonic reading below zero, where the time left before no deadline would
-        // overflow into a passed one; a deadline that would sit at that unbounded reading is none.
+        // overflow into a passed one.
         val belowZero = fakeClock { -5_000_000_000L }
         val options = RequestOptions.builder().attemptTimeout(Duration.ofMillis(100)).build()
         val call = Call(Call.nextId(), options, belowZero)
         call.startAttemptDeadline()
         call.stopAttemptDeadline()
         assertEquals(Long.MAX_VALUE, call.remainingNanos(), "a deadline stopped after a caller's check")
+    }
 
-        val atTheEnd = fakeClock { Long.MAX_VALUE - 1_000L }
-        val unreachable = RequestOptions.builder().timeout(Duration.ofNanos(1_000L)).build()
-        assertFalse(
-            Call(Call.nextId(), unreachable, atTheEnd).hasAnyDeadlineInForce(),
-            "a call deadline at the unbounded reading",
-        )
+    @Test
+    fun `a deadline that would end at the clock's largest reading is none`() {
+        // CALL-4: that reading is kept for none in force, so a call or attempt deadline that would end
+        // there is none, while one ending a nanosecond earlier is in force.
+        for ((nanosBeforeTheEnd, inForce) in listOf(1_000L to false, 1_001L to true)) {
+            val clock = fakeClock { Long.MAX_VALUE - nanosBeforeTheEnd }
+            val timeout = RequestOptions.builder().timeout(Duration.ofNanos(1_000L)).build()
+            assertEquals(
+                inForce,
+                Call(Call.nextId(), timeout, clock).hasAnyDeadlineInForce(),
+                "a call deadline $nanosBeforeTheEnd ns before the end of the clock",
+            )
+            val attemptTimeout = RequestOptions.builder().attemptTimeout(Duration.ofNanos(1_000L)).build()
+            val call = Call(Call.nextId(), attemptTimeout, clock)
+            call.startAttemptDeadline()
+            assertEquals(
+                inForce,
+                call.hasAnyDeadlineInForce(),
+                "an attempt deadline $nanosBeforeTheEnd ns before the end of the clock",
+            )
+        }
     }
 
     @Test
@@ -144,12 +160,14 @@ class WaitsTest {
             )
         for ((site, wait) in direct) {
             val holder = java.util.concurrent.atomic.AtomicReference<Call>()
-            val call = Call(Call.nextId(), options, StopsAttemptAtRead(site, holder))
+            val clock = StopsAttemptAtRead(site, holder)
+            val call = Call(Call.nextId(), options, clock)
             holder.set(call)
             call.startAttemptDeadline()
 
             val thrown = runCatching { wait(call) }.exceptionOrNull()
 
+            assertTrue(clock.hasStopped, "$site never read the clock")
             assertTrue(thrown is NetworkException, "$site: $thrown")
             assertFalse(call.isCallDeadlineFlagSet(), "$site: the call deadline was named")
         }
@@ -167,6 +185,7 @@ class WaitsTest {
                 )
             for ((site, scheduled, wait) in staged) {
                 val holder = java.util.concurrent.atomic.AtomicReference<Call>()
+                val clock = StopsAttemptAtRead(site, holder)
                 val thrown = java.util.concurrent.atomic.AtomicReference<Throwable?>()
                 val slot =
                     object : org.dexpace.sdk.core.http.pipeline.SlotStage {
@@ -194,7 +213,7 @@ class WaitsTest {
                         },
                     )
                         .executor(pool)
-                        .clock(StopsAttemptAtRead(site, holder))
+                        .clock(clock)
                         .configureAuthSlot(slot)
                 if (scheduled) {
                     builder.scheduler(sched)
@@ -205,10 +224,18 @@ class WaitsTest {
                         .url(java.net.URL("https://api.example/stops-attempt-at-read"))
                         .build()
 
-                runCatching { builder.build().sendAsync(req, options).get(5, TimeUnit.SECONDS).close() }
+                val status =
+                    runCatching {
+                        builder.build().sendAsync(
+                            req,
+                            options,
+                        ).get(5, TimeUnit.SECONDS).use { it.status.code }
+                    }
 
+                assertTrue(clock.hasStopped, "$site never read the clock")
                 assertTrue(thrown.get() is NetworkException, "$site: ${thrown.get()}")
                 assertFalse(holder.get().isCallDeadlineFlagSet(), "$site: the call deadline was named")
+                assertEquals(200, status.getOrNull(), "$site: the retried attempt: $status")
             }
         } finally {
             sched.shutdownNow()
@@ -1119,6 +1146,9 @@ private class StopsAttemptAtRead(
     private val call: java.util.concurrent.atomic.AtomicReference<Call>,
 ) : Clock {
     private val stopped = java.util.concurrent.atomic.AtomicBoolean()
+
+    /** Whether [site] has read this clock and the attempt deadline was stopped. */
+    val hasStopped: Boolean get() = stopped.get()
 
     override fun now(): java.time.Instant = Clock.SYSTEM.now()
 
