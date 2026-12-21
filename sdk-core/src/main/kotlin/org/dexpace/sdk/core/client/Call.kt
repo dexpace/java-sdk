@@ -256,7 +256,9 @@ public class Call internal constructor(
      * [NetworkException] for an attempt deadline with call time left). A sleep that ends while the
      * clock shows time left, and has moved, is followed by another for what is left, never past the
      * time first given in real time, when a clock that lags real time is taken to have reached the
-     * deadline (CALL-8); the clock's own sleep lasts as long as that clock makes it.
+     * deadline (CALL-8); the clock's own sleep lasts as long as that clock makes it. The deadline
+     * is the one in force when the sleep began: an attempt deadline stopped or re-armed while it
+     * sleeps, as across a retry, is not followed, a known limitation against CALL-5.
      *
      * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
      * @throws DeadlineExceededException if the call deadline passes before [duration] finishes.
@@ -281,7 +283,9 @@ public class Call internal constructor(
      * Blocks interruptibly waiting for [future] up to the earliest active deadline of this call. A
      * timed `get` that ends while the clock shows time left, and has moved, is repeated for what is
      * left, never past the time first given in real time: with a clock that follows real time, one
-     * that returns at once spins until the deadline (CALL-8).
+     * that returns at once spins until the deadline (CALL-8). The deadline is the one in force when
+     * the wait began: an attempt deadline stopped or re-armed while it waits, as across a retry, is
+     * not followed, a known limitation against CALL-5.
      *
      * Does NOT cancel a foreign [future] on timeout. Unwraps [ExecutionException] (rethrowing
      * `IOException`, `RuntimeException`, or `Error` directly and wrapping any other checked cause
