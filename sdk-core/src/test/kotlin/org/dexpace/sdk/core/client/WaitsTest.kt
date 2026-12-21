@@ -226,6 +226,53 @@ class WaitsTest {
 
     @Test
     @org.junit.jupiter.api.Timeout(30)
+    fun `a sleep or await whose wait ends early keeps the deadline it began with`() {
+        // CALL-8 and CALL-5, as the known limitation sleep's and await's docs state: a wait that ends
+        // short of its bound is repeated toward the deadline in force when it began, so an attempt
+        // deadline stopped while it waits still ends it, named, and one coming into force does not.
+        val wakesEarly =
+            fakeClock({ duration -> Thread.sleep(minOf(duration.toMillis(), 20L)) }) { System.nanoTime() }
+        val waits =
+            mapOf<String, (Call) -> Unit>(
+                "await" to { call -> call.await(TimesOutWithin20Ms<String>()) },
+                "sleep" to { call -> call.sleep(Duration.ofSeconds(5)) },
+            )
+        val options =
+            RequestOptions.builder().timeout(
+                Duration.ofMillis(400),
+            ).attemptTimeout(Duration.ofMillis(100)).build()
+        val sched = Executors.newSingleThreadScheduledExecutor()
+        try {
+            for ((name, wait) in waits) {
+                for (stopped in listOf(true, false)) {
+                    val start = System.nanoTime()
+                    val call = Call(Call.nextId(), options, if (name == "sleep") wakesEarly else Clock.SYSTEM)
+                    if (stopped) {
+                        call.startAttemptDeadline()
+                        sched.schedule({ call.stopAttemptDeadline() }, 30, TimeUnit.MILLISECONDS)
+                    } else {
+                        sched.schedule({ call.startAttemptDeadline() }, 30, TimeUnit.MILLISECONDS)
+                    }
+
+                    val thrown = runCatching { wait(call) }.exceptionOrNull()
+
+                    val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+                    if (stopped) {
+                        assertTrue(thrown is NetworkException, "$name, stopped: $thrown")
+                        assertTrue(elapsedMillis in 95L until 300L, "$name, stopped: ended after ${elapsedMillis}ms")
+                    } else {
+                        assertTrue(thrown is DeadlineExceededException, "$name, arriving: $thrown")
+                        assertTrue(elapsedMillis in 380L until 600L, "$name, arriving: ended after ${elapsedMillis}ms")
+                    }
+                }
+            }
+        } finally {
+            sched.shutdownNow()
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(30)
     fun `an awaitUntil follows an attempt deadline stopped or re-armed while it waits`() {
         // CALL-5 and CALL-8: awaitUntil reads the clock each round, so an attempt deadline stopped while
         // it waits leaves the call deadline to end it, and one re-armed ends it at its new end.
@@ -236,13 +283,13 @@ class WaitsTest {
         val sched = Executors.newSingleThreadScheduledExecutor()
         try {
             for (rearm in listOf(false, true)) {
+                val start = System.nanoTime()
                 val call = Call(Call.nextId(), options, Clock.SYSTEM)
                 call.startAttemptDeadline()
                 sched.schedule({ call.stopAttemptDeadline() }, 20, TimeUnit.MILLISECONDS)
                 if (rearm) {
                     sched.schedule({ call.startAttemptDeadline() }, 50, TimeUnit.MILLISECONDS)
                 }
-                val start = System.nanoTime()
 
                 val thrown =
                     runCatching {
@@ -255,12 +302,15 @@ class WaitsTest {
                 val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
                 if (rearm) {
                     assertTrue(thrown is NetworkException, "re-armed: $thrown")
-                    assertTrue(elapsedMillis >= 140L, "re-armed: ended after ${elapsedMillis}ms, before its new end")
+                    assertTrue(
+                        elapsedMillis in 140L until 200L,
+                        "re-armed: ended after ${elapsedMillis}ms, not at its new end",
+                    )
                 } else {
                     assertTrue(thrown is DeadlineExceededException, "stopped: $thrown")
                     assertTrue(
-                        elapsedMillis >= 380L,
-                        "stopped: ended after ${elapsedMillis}ms, before the call deadline",
+                        elapsedMillis in 380L until 600L,
+                        "stopped: ended after ${elapsedMillis}ms, not at the call deadline",
                     )
                 }
             }
@@ -270,9 +320,10 @@ class WaitsTest {
     }
 
     @Test
-    fun `a sync call parked on a stage follows its attempt deadline stopped or re-armed while it parks`() {
-        // CALL-5 and CALL-8: the sync park reads the clock each round, so a stage completing after an
-        // attempt deadline that was stopped, or re-armed to end later, still delivers.
+    fun `a sync call parked on a stage is not ended by its attempt deadline stopped or re-armed while it parks`() {
+        // CALL-5 and CALL-8: the sync park reads the deadlines again when a park returns, so a stage
+        // completing after an attempt deadline that was stopped, or re-armed to end later, still
+        // delivers.
         val sched = Executors.newScheduledThreadPool(2)
         val runner = Executors.newSingleThreadExecutor()
         try {
@@ -796,6 +847,25 @@ private class HalfBoundFuture<T>(
         val nanos = unit.toNanos(timeout)
         ends.add(System.nanoTime() + nanos)
         Clock.SYSTEM.sleep(Duration.ofNanos(nanos / 2))
+        throw java.util.concurrent.TimeoutException()
+    }
+}
+
+/** A future that never completes and whose timed `get` ends after at most 20 ms. */
+private class TimesOutWithin20Ms<T> : java.util.concurrent.Future<T> {
+    override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+
+    override fun isCancelled(): Boolean = false
+
+    override fun isDone(): Boolean = false
+
+    override fun get(): T = throw UnsupportedOperationException("untimed get")
+
+    override fun get(
+        timeout: Long,
+        unit: TimeUnit,
+    ): T {
+        Thread.sleep(minOf(unit.toMillis(timeout), 20L))
         throw java.util.concurrent.TimeoutException()
     }
 }

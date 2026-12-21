@@ -315,7 +315,8 @@ internal object Suspensions {
             throw handleBlockingDeadlineExpiry(call, null, isCallDeadline)
         }
         // As a call's await does, this wait keeps the deadline in force when it began: one stopped,
-        // re-armed or coming into force while it waits is not followed, a known limitation (CALL-8).
+        // re-armed or coming into force while it waits is not followed, a known limitation against
+        // CALL-8 and CALL-5.
         return try {
             call.getBeforeDeadline(future, remNanos)
         } catch (e: Throwable) {

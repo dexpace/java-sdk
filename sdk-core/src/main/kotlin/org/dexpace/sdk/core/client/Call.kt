@@ -313,11 +313,12 @@ public class Call internal constructor(
     /**
      * Repeatedly invokes [wait] with the non-negative time remaining until the earliest active
      * deadline (or `Duration.ofNanos(Long.MAX_VALUE)` when unbounded) until [TimedWait.tryWait]
-     * returns `true` or a deadline or cancellation ends the call. Each round reads the deadlines in
-     * force, so one stopped or re-armed is followed; but a wait begun with none in force passes
-     * [wait] an unbounded time and does not follow one that comes into force later, a known
-     * limitation against CALL-8. The deadline is the clock's alone, so a clock that lags real time,
-     * or does not move, holds the wait until it reaches it (CALL-8).
+     * returns `true` or a deadline or cancellation ends the call. Each round passes [wait] the time
+     * left when it begins, unbounded with no deadline in force, and reads the deadlines again when
+     * that round's wait returns, so a deadline stopped, re-armed or coming into force during a round
+     * is seen only then: a wait that uses all it is given can run past a new one, a known limitation
+     * against CALL-8. The deadline is the clock's alone, so a clock that lags real time, or does not
+     * move, holds the wait until it reaches it (CALL-8).
      *
      * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
      * @throws DeadlineExceededException if the call deadline passes before [wait] succeeds.
@@ -569,6 +570,11 @@ public class Call internal constructor(
 
     internal fun remainingNanosUnchecked(includeOwnAttempt: Boolean = true): Long {
         val now = clock.monotonic()
+        return earliestDeadlineNanos(includeOwnAttempt) - now
+    }
+
+    /** The earliest active deadline in monotonic nanos across this call and its bound parents. */
+    private fun earliestDeadlineNanos(includeOwnAttempt: Boolean = true): Long {
         var minDeadline = Long.MAX_VALUE
         var cur: Call? = this
         while (cur != null) {
@@ -580,7 +586,7 @@ public class Call internal constructor(
             }
             cur = cur.parent
         }
-        return minDeadline - now
+        return minDeadline
     }
 
     /**
@@ -770,13 +776,16 @@ public class Call internal constructor(
             sleepClockInterruptibly(duration)
             throwIfAborted()
         } else {
+            // The repeats wait toward the deadline in force when the sleep began, the limitation
+            // sleep's doc states (CALL-8, CALL-5).
+            val deadlineNanos = earliestDeadlineNanos()
             val realEndNanos = realEndAfter(remNanos)
             var clockLeft = remNanos
             var boundNanos = remNanos
             do {
                 sleepClockInterruptibly(Duration.ofNanos(boundNanos))
                 throwIfAborted()
-                val left = remainingNanosUnchecked()
+                val left = deadlineNanos - clock.monotonic()
                 boundNanos = nanosToWaitAgain(left, clockLeft, realEndNanos)
                 clockLeft = left
             } while (boundNanos > 0L)
@@ -794,8 +803,9 @@ public class Call internal constructor(
      * runs out, each wait cut to the real time left (CALL-8). With a clock that follows real time
      * the two agree, and the deadline is reached once the clock says so. A clock that has not
      * moved, or that has not kept pace with real time by then, such as a fake one, is taken to
-     * have reached it. A time left that grew, as when an attempt deadline is stopped or re-armed,
-     * also returns `0`: the limitation the waits' docs state.
+     * have reached it. The time left is measured against the deadline the wait began with, so one
+     * stopped, re-armed or coming into force while it waits is not followed, the limitation the
+     * waits' docs state.
      */
     private fun nanosToWaitAgain(
         leftNanos: Long,
@@ -810,13 +820,15 @@ public class Call internal constructor(
 
     /**
      * Waits for [future] for [boundNanos], the time left before the earliest deadline in force, and
-     * again for as long as [nanosToWaitAgain] gives, then throws the last wait's [TimeoutException].
+     * again for as long as [nanosToWaitAgain] gives toward that same deadline, then throws the last
+     * wait's [TimeoutException].
      */
     @Throws(InterruptedException::class, ExecutionException::class, TimeoutException::class)
     internal fun <T> getBeforeDeadline(
         future: Future<T>,
         boundNanos: Long,
     ): T {
+        val deadlineNanos = earliestDeadlineNanos()
         val realEndNanos = realEndAfter(boundNanos)
         var clockLeft = boundNanos
         var bound = boundNanos
@@ -824,7 +836,7 @@ public class Call internal constructor(
             try {
                 return future.get(bound, TimeUnit.NANOSECONDS)
             } catch (e: TimeoutException) {
-                val left = remainingNanosUnchecked()
+                val left = deadlineNanos - clock.monotonic()
                 bound = nanosToWaitAgain(left, clockLeft, realEndNanos)
                 if (bound == 0L) {
                     throw e
