@@ -186,7 +186,7 @@ private fun Sender.requireExecutor(): Executor =
  * A virtual-machine error caught once `sendAsync` has returned, or on another thread, from an
  * executor or from a handler it runs in place, is thrown inside the completion, as the engine's own
  * dispatch does, and the future records it unless the handler already completed it: no code of the
- * SDK runs there to rethrow it.
+ * SDK runs there to rethrow it (#602).
  */
 private fun <T> sendAsyncWithHandler(
     inner: CompletableFuture<Response>,

@@ -317,7 +317,7 @@ internal object Suspensions {
         }
         // As a call's await does, this wait keeps the deadline in force when it began: one stopped,
         // re-armed or coming into force while it waits is not followed, a known limitation against
-        // CALL-8 and CALL-5.
+        // CALL-8 and CALL-5 (#604).
         return try {
             call.getBeforeDeadline(future, deadlineNanos, remNanos)
         } catch (e: Throwable) {
@@ -563,7 +563,7 @@ private class StageLeaf<T>(
     fun armDeadlineTimer(scheduler: ScheduledExecutorService) {
         // The timer is armed for the deadline in force when the wait begins: one stopped, re-armed or
         // coming into force before it fires is not followed, a known limitation against CALL-8 and
-        // CALL-5, as for the blocking wait.
+        // CALL-5 (#604), as for the blocking wait.
         val deadlineNanos = call.earliestDeadlineNanos()
         if (deadlineNanos == Call.NO_DEADLINE) {
             return
@@ -646,7 +646,7 @@ private class DelayLeaf(
         var isCallDeadline = false
         // As the stage's timer is, this one is armed for the deadline in force when the delay begins:
         // one stopped, re-armed or coming into force before it fires is not followed, a known
-        // limitation against CALL-8 and CALL-5.
+        // limitation against CALL-8 and CALL-5 (#604).
         val deadlineNanos = call.earliestDeadlineNanos()
         if (deadlineNanos != Call.NO_DEADLINE) {
             val remNanos = call.nanosUntil(deadlineNanos).coerceAtLeast(0L)

@@ -65,7 +65,7 @@ internal object AsyncDriver {
  *   the first task, after closing a response its future already holds, which nobody receives
  *   (SEAM-30); to the thread dispatching a resumption, except inside a stage's completion callback,
  *   where `CompletableFuture` records it in a stage nobody reads: the future fails with it unless
- *   the call already ended, when nothing holds it. A scheduler that rejects Retry's backoff fails
+ *   the call already ended, when nothing holds it (#602). A scheduler that rejects Retry's backoff fails
  *   the call the same way, so the retryable response it was waiting to re-send is closed, not
  *   returned (#317 records this for the deleted RetryRecovery).
  */

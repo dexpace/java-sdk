@@ -261,7 +261,7 @@ public class Call internal constructor(
      * deadline (CALL-8); the clock's own sleep lasts as long as that clock makes it. The deadline
      * is the one in force when the sleep began: one stopped, re-armed or coming into force while it
      * sleeps, as an attempt deadline across a retry, is not followed, a known limitation against
-     * CALL-8 and CALL-5.
+     * CALL-8 and CALL-5 (#604).
      *
      * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
      * @throws DeadlineExceededException if the call deadline passes before [duration] finishes.
@@ -288,7 +288,7 @@ public class Call internal constructor(
      * left, never past the time first given in real time: with a clock that follows real time, one
      * that returns at once spins until the deadline (CALL-8). The deadline is the one in force when
      * the wait began: one stopped, re-armed or coming into force while it waits, as an attempt
-     * deadline across a retry, is not followed, a known limitation against CALL-8 and CALL-5.
+     * deadline across a retry, is not followed, a known limitation against CALL-8 and CALL-5 (#604).
      *
      * Does NOT cancel a foreign [future] on timeout. Unwraps [ExecutionException] (rethrowing
      * `IOException`, `RuntimeException`, or `Error` directly and wrapping any other checked cause
@@ -319,7 +319,7 @@ public class Call internal constructor(
      * left when it begins, unbounded with no deadline in force, and reads the deadlines again when
      * that round's wait returns, so a deadline stopped, re-armed or coming into force during a round
      * is seen only then: a wait that uses all it is given can run past a new one, a known limitation
-     * against CALL-8. The deadline is the clock's alone, so a clock that lags real time, or does not
+     * against CALL-8 (#604). The deadline is the clock's alone, so a clock that lags real time, or does not
      * move, holds the wait until it reaches it (CALL-8).
      *
      * @throws InterruptedIOException if the thread is interrupted or the call is cancelled.
@@ -798,7 +798,7 @@ public class Call internal constructor(
             throwIfAborted()
         } else {
             // The repeats wait toward the deadline in force when the sleep began, the limitation
-            // sleep's doc states (CALL-8, CALL-5).
+            // sleep's doc states (CALL-8, CALL-5, #604).
             val realEndNanos = realEndAfter(remNanos)
             var clockLeft = remNanos
             var boundNanos = remNanos
@@ -825,7 +825,7 @@ public class Call internal constructor(
      * moved, or that has not kept pace with real time by then, such as a fake one, is taken to
      * have reached it. The time left is measured against the deadline the wait began with, so one
      * stopped, re-armed or coming into force while it waits is not followed, the limitation the
-     * waits' docs state.
+     * waits' docs state (#604).
      */
     private fun nanosToWaitAgain(
         leftNanos: Long,
