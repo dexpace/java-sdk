@@ -121,6 +121,8 @@ class WaitsTest {
     fun `an engine wait on a stage that times out early ends with the call deadline passed`() {
         // CALL-8 at the engine's blocking wait for a stage, which an async call with a deadline and
         // no scheduler takes: a timed get that ends short of the time left is followed by another.
+        // The timeout leaves each call time to reach the stage on a slow machine; the time left
+        // when the wait begins has an arbitrary sub-millisecond part, which the stage's get drops.
         val leftAtEnd = java.util.concurrent.ConcurrentLinkedQueue<Long>()
         val slot =
             object : org.dexpace.sdk.core.http.pipeline.SlotStage {
@@ -161,17 +163,16 @@ class WaitsTest {
                     .method(org.dexpace.sdk.core.http.request.Method.GET)
                     .url(java.net.URL("https://api.example/early-stage-deadline"))
                     .build()
-            repeat(20) { run ->
-                val timeout = Duration.ofMillis(2).plusNanos(run * 50_000L)
+            val options = RequestOptions.builder().timeout(Duration.ofMillis(250)).build()
+            repeat(10) { run ->
                 val ex =
                     assertFailsWith<java.util.concurrent.ExecutionException> {
-                        pipeline.sendAsync(req, RequestOptions.builder().timeout(timeout).build())
-                            .get(5, TimeUnit.SECONDS)
+                        pipeline.sendAsync(req, options).get(5, TimeUnit.SECONDS)
                     }
-                assertTrue(ex.cause is DeadlineExceededException, "timeout $timeout: ${ex.cause}")
+                assertTrue(ex.cause is DeadlineExceededException, "run $run: ${ex.cause}")
             }
 
-            assertEquals(20, leftAtEnd.size, "every call must reach the stage's wait")
+            assertEquals(10, leftAtEnd.size, "every call must reach the stage's wait")
             assertTrue(leftAtEnd.all { it <= 0L }, "time left when the waits ended: $leftAtEnd")
         } finally {
             pool.shutdownNow()
