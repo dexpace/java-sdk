@@ -84,8 +84,8 @@ class ClockTest {
 
     @Test
     fun `sleep throws a pending interrupt for a zero duration and for the longest ones`() {
-        // CFG-17: the longest durations overflow Duration.toMillis, or, with JDK 8 rounding the
-        // remainder up, Thread.sleep's millisecond argument, unless each sleep is capped.
+        // CFG-17: the longest durations overflow Duration.toMillis, or, with JDK 8 and 11 rounding
+        // the remainder up, Thread.sleep's millisecond argument, unless each sleep is capped.
         val durations =
             listOf(
                 Duration.ZERO,

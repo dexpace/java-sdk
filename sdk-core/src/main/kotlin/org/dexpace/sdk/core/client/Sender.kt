@@ -72,8 +72,8 @@ public fun interface Sender {
      * any response produced after completion.
      *
      * An implementation returns a future that supports `CompletableFuture`'s own methods, which the
-     * SDK calls on it to cancel, complete and read it; one that refuses them, such as a stage from
-     * `minimalCompletionStage()` cast to `CompletableFuture`, is not supported.
+     * SDK calls on it to cancel it and to read its state; one that refuses them, such as a stage
+     * from `minimalCompletionStage()` cast to `CompletableFuture`, is not supported.
      *
      * Event-loop executors implementing Netty's `EventExecutorGroup` are rejected synchronously
      * with [IllegalStateException] (SD-53).
