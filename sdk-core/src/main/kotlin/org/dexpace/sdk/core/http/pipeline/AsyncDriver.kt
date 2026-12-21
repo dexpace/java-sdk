@@ -128,10 +128,10 @@ internal class CallFuture(
         try {
             executor.execute(toRun)
         } catch (vm: VirtualMachineError) {
-            unwindOnRejection(task, vm)
+            unwindOnExecutorFailure(task, vm)
             throw vm
         } catch (t: Throwable) {
-            unwindOnRejection(task, t)
+            unwindOnExecutorFailure(task, t)
         }
     }
 
@@ -193,7 +193,6 @@ internal class CallFuture(
     internal fun completeFailureFromStart(error: Throwable) {
         recordRejection(error)
         call.cancel(byDeadline = false)
-        call.tryMarkDone()
         super.completeExceptionally(error)
     }
 
@@ -213,16 +212,21 @@ internal class CallFuture(
         }
     }
 
-    private fun unwindOnRejection(
+    /**
+     * Ends the call with [cause], which [executor] threw while taking [task]: unwinds through a
+     * resumption task it never ran, or cancels the call and fails the future with [cause] when it
+     * ran the task or the task is no resumption.
+     */
+    private fun unwindOnExecutorFailure(
         task: Runnable,
-        rejection: Throwable,
+        cause: Throwable,
     ) {
         if (task is ResumptionTask && task.tryClaim()) {
-            unwindClaimed(task, rejection)
+            unwindClaimed(task, cause)
         } else {
-            recordRejection(rejection)
+            recordRejection(cause)
             call.cancel(byDeadline = false)
-            deliverFailure(rejection)
+            deliverFailure(cause)
         }
     }
 

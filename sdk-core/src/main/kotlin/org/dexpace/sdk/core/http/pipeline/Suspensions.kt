@@ -60,7 +60,7 @@ internal interface EngineDriver : Continuation<Response>, CoroutineContext.Eleme
     /** Schedules [task] to execute on the driver's owning thread or executor. */
     fun dispatch(task: Runnable)
 
-    /** Records an executor or scheduler rejection so the async future fails with it (SD-26). */
+    /** Records an executor's failure or a scheduler's rejection so the async future fails with it (SD-26). */
     fun recordRejection(cause: Throwable) {}
 
     companion object Key : CoroutineContext.Key<EngineDriver>
