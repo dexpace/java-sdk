@@ -90,8 +90,7 @@ internal class RetryStage(
                     } else {
                         val io = checkNotNull(failure) { "Attempt ended with neither a response nor a failure" }
                         val delay = prepareErrorWait(call, request, io, retriesUsed, maxRetries, suppressed)
-                        val trail = suppressed ?: ArrayList<Throwable>().also { suppressed = it }
-                        trail.add(io)
+                        suppressed = appendSuppressed(suppressed, io)
                         delay
                     }
 
@@ -109,6 +108,11 @@ internal class RetryStage(
             call.clearExpiredAttempt()
         }
     }
+
+    private fun appendSuppressed(
+        existing: ArrayList<Throwable>?,
+        io: IOException,
+    ): ArrayList<Throwable> = (existing ?: ArrayList()).apply { add(io) }
 
     internal fun attemptNumberFor(retriesUsed: Int): Int =
         if (retriesUsed == Int.MAX_VALUE) Int.MAX_VALUE else retriesUsed + 1

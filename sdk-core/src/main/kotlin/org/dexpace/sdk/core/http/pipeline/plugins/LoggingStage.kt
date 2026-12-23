@@ -9,6 +9,8 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 
 import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.effectiveSecretQueryParamNames
+import org.dexpace.sdk.core.client.isSecretHeader
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
@@ -100,7 +102,7 @@ private class AttemptContext(
 
     val secretQueryParams: Set<String> =
         if (logger != null || plugin.tracer != null) {
-            effectiveSecretQueryParams(call, plan)
+            call.effectiveSecretQueryParamNames()
         } else {
             plan.secretQueryParamNames
         }
@@ -332,45 +334,6 @@ private fun effectiveMediaType(
 private fun isEventStream(mediaType: MediaType?): Boolean =
     mediaType != null && mediaType.type == "text" && mediaType.subtype == "event-stream"
 
-private fun isSecretHeader(
-    call: Call,
-    plan: CallPlan,
-    lowerName: String,
-): Boolean {
-    if (lowerName in plan.secretHeaderNames) {
-        return true
-    }
-    var ancestor = call.parent
-    while (ancestor != null) {
-        val ancestorPlan = ancestor.plan
-        if (ancestorPlan != null && lowerName in ancestorPlan.secretHeaderNames) {
-            return true
-        }
-        ancestor = ancestor.parent
-    }
-    return false
-}
-
-private fun effectiveSecretQueryParams(
-    call: Call,
-    plan: CallPlan,
-): Set<String> {
-    if (call.parent == null) {
-        return plan.secretQueryParamNames
-    }
-    var merged: HashSet<String>? = null
-    var ancestor = call.parent
-    while (ancestor != null) {
-        val ancestorSecrets = ancestor.plan?.secretQueryParamNames
-        if (!ancestorSecrets.isNullOrEmpty()) {
-            val target = merged ?: HashSet(plan.secretQueryParamNames).also { merged = it }
-            target.addAll(ancestorSecrets)
-        }
-        ancestor = ancestor.parent
-    }
-    return merged ?: plan.secretQueryParamNames
-}
-
 private fun startAttemptSpan(
     tracer: Tracer,
     request: Request,
@@ -544,8 +507,8 @@ private fun appendRedactedHeaders(
     val allowedHeaders = plugin.allowedHeaderLowerNames
     val allowedQuery = plugin.allowedQueryParamNames
     val secretQuery = ctx.secretQueryParams
-    for ((nameLower, values) in headers.entries()) {
-        val allowed = nameLower in allowedHeaders && !isSecretHeader(ctx.call, ctx.plan, nameLower)
+    headers.forEachEntry { nameLower, values ->
+        val allowed = nameLower in allowedHeaders && !ctx.call.isSecretHeader(nameLower)
         when {
             !allowed -> {
                 if (plugin.redactedHeaderNamesLogged) {
