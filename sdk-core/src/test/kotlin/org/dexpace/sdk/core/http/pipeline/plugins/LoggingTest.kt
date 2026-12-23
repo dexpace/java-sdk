@@ -18,8 +18,6 @@ import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
-import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
-import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.FileRequestBody
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
@@ -40,6 +38,8 @@ import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.RecordingTracer
+import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import org.slf4j.event.Level
@@ -527,7 +527,7 @@ class LoggingTest {
                 )
                     .secretQueryParameter("api_key")
                     .install(logging)
-                    .eventSink(attemptFinishedSink(capturedEvents))
+                    .eventSink(recordingEventSink(CoreEvents.ATTEMPT_FINISHED, capturedEvents))
                     .build()
             val req =
                 Request.builder()
@@ -544,19 +544,6 @@ class LoggingTest {
             assertEquals(expectedUrl, respKv["url.full"], "http.response url.full on $driver")
             assertEquals(expectedLocation, respKv["http.response.header.location"], "Location header on $driver")
             assertEquals(expectedLocation, capturedEvents.single().headers.get(HttpHeaderName.LOCATION))
-        }
-
-    private fun attemptFinishedSink(captured: MutableList<AttemptFinished>): EventSink =
-        object : EventSink {
-            override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.ATTEMPT_FINISHED
-
-            override fun <T : Any> accept(
-                definition: EventDefinition<T>,
-                payload: T,
-                callId: Long,
-            ) {
-                captured.add(payload as AttemptFinished)
-            }
         }
 
     @Test
@@ -2435,64 +2422,5 @@ class LoggingTest {
             "https://api.example/a?Page=1&tok=***, https://api.example/b?Page=3&tok=***",
             respFields["http.response.header.content-location"],
         )
-    }
-
-    // ---- Test fake Tracer / Span ---------------------------------------------------------------
-
-    private class RecordingTracer : Tracer {
-        val spans: MutableList<RecordingSpan> = CopyOnWriteArrayList()
-        private val currentSpan: ThreadLocal<RecordingSpan?> = ThreadLocal()
-
-        override fun startSpan(
-            name: String,
-            attributes: Map<String, Any>,
-        ): Span {
-            val span = RecordingSpan(name, LinkedHashMap(attributes), currentSpan.get(), currentSpan)
-            spans.add(span)
-            return span
-        }
-    }
-
-    private class RecordingSpan(
-        val name: String,
-        val initialAttributes: Map<String, Any>,
-        val parentAtStart: RecordingSpan?,
-        private val currentSpan: ThreadLocal<RecordingSpan?>,
-    ) : Span {
-        override val isRecording: Boolean = true
-        override val traceId: String = "00000000000000000000000000000000"
-        override val spanId: String = "0000000000000000"
-        val attributes: MutableMap<String, Any> = LinkedHashMap(initialAttributes)
-        var errorType: String? = null
-        var ended: Boolean = false
-        var endedThrowable: Throwable? = null
-
-        override fun setAttribute(
-            key: String,
-            value: Any,
-        ): Span {
-            attributes[key] = value
-            return this
-        }
-
-        override fun setError(errorType: String): Span {
-            this.errorType = errorType
-            return this
-        }
-
-        override fun makeCurrent(): TracingScope {
-            val previous = currentSpan.get()
-            currentSpan.set(this)
-            return TracingScope { currentSpan.set(previous) }
-        }
-
-        override fun end() {
-            ended = true
-        }
-
-        override fun end(throwable: Throwable) {
-            ended = true
-            endedThrowable = throwable
-        }
     }
 }

@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
+import org.dexpace.sdk.core.testing.ZeroReturningBufferedSource
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
@@ -618,50 +619,5 @@ class ObservedResponseBodyTest {
         assertEquals("mid", observed.source().readUtf8(3L))
         observed.close()
         return WeakReference(raw)
-    }
-
-    private class ZeroReturningBufferedSource : BufferedSource {
-        override val buffer: Buffer = Io.provider.buffer()
-
-        override fun read(
-            sink: Buffer,
-            byteCount: Long,
-        ): Long {
-            if (Thread.interrupted()) {
-                throw AssertionError("Read loop spun on 0-byte reads until interrupted by timeout")
-            }
-            return 0L
-        }
-
-        override fun exhausted(): Boolean = false
-
-        override fun readByte(): Byte = throw IOException("zero read")
-
-        override fun readByteArray(): ByteArray = throw IOException("zero read")
-
-        override fun readByteArray(byteCount: Long): ByteArray = throw IOException("zero read")
-
-        override fun readUtf8(): String = throw IOException("zero read")
-
-        override fun readUtf8(byteCount: Long): String = throw IOException("zero read")
-
-        override fun readString(charset: java.nio.charset.Charset): String = throw IOException("zero read")
-
-        override fun readUtf8Line(): String? = throw IOException("zero read")
-
-        override fun skip(byteCount: Long) {
-            throw IOException("zero read")
-        }
-
-        override fun peek(): BufferedSource = this
-
-        override fun slice(
-            offset: Long,
-            byteCount: Long,
-        ): BufferedSource = this
-
-        override fun inputStream(): java.io.InputStream = throw IOException("zero read")
-
-        override fun close() {}
     }
 }

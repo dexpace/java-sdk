@@ -31,6 +31,7 @@ import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
@@ -269,7 +270,7 @@ class AuthChallengeAndHardeningTest {
                 .build()
         val pipeline =
             HttpPipeline.builder(transport)
-                .eventSink(recordingSink(events))
+                .eventSink(recordingEventSink(events))
                 .install(
                     Auth.builder()
                         .authenticator(firstDeclinesAsync)
@@ -325,7 +326,7 @@ class AuthChallengeAndHardeningTest {
                 HttpPipeline.builder(transport)
                     .remove(Retry.ID)
                     .executor(pool)
-                    .eventSink(recordingSink(events))
+                    .eventSink(recordingEventSink(events))
                     .install(
                         Auth.builder()
                             .authenticator(failingAsync)
@@ -1177,19 +1178,6 @@ class AuthChallengeAndHardeningTest {
 
             override fun sleep(duration: Duration) {
                 Clock.SYSTEM.sleep(duration)
-            }
-        }
-
-    private fun recordingSink(events: MutableList<Any>): EventSink =
-        object : EventSink {
-            override fun observes(definition: EventDefinition<*>): Boolean = true
-
-            override fun <T : Any> accept(
-                definition: EventDefinition<T>,
-                payload: T,
-                callId: Long,
-            ) {
-                events.add(payload)
             }
         }
 
