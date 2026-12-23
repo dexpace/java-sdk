@@ -13,6 +13,8 @@ plugins {
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
     id("dexpace.published-module")
+    // Registers `testOnJdk21` and runs it in `check` (build-logic/src/main/kotlin/dexpace.jdk21-tests.gradle.kts).
+    id("dexpace.jdk21-tests")
 }
 
 tasks.withType<KotlinCompile>().configureEach {
@@ -37,5 +39,15 @@ dependencies {
 }
 
 tasks.test {
+    useJUnitPlatform()
+}
+
+tasks.named<Test>("testOnJdk21") {
+    description = "Runs the Reactor adapter and plugin contract suites on JDK 21 with pinned-thread tracing."
+    jvmArgs(
+        "-Djdk.tracePinnedThreads=full",
+        "-Djdk.virtualThreadScheduler.parallelism=1",
+        "-Djdk.virtualThreadScheduler.maxPoolSize=1",
+    )
     useJUnitPlatform()
 }

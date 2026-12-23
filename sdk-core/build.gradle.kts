@@ -42,8 +42,8 @@ dependencies {
     testImplementation(project(":sdk-io-okio3"))
 
     // Test-only oracle for `UrlCorpusTest` comparing SDK URL parsing/redaction against OkHttp's
-    // `HttpUrl`, plus wire-level security tests against MockWebServer A and B through
-    // `OkHttpTransport` (design §10.5, plan S6 J3). Never enters main or published dependencies.
+    // `HttpUrl`, plus wire-level security tests against MockWebServer through `OkHttpTransport`
+    // (§10.5). Never enters main or published dependencies.
     testImplementation(libs.okhttp)
     testImplementation(project(":sdk-transport-okhttp"))
     testImplementation(libs.okhttp.mockwebserver.junit5)
@@ -69,16 +69,25 @@ tasks.named<Test>("testOnJdk21") {
     )
     useJUnitPlatform()
     filter {
-        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.EngineTest")
+        includeTestsMatching("org.dexpace.sdk.core.auth.BearerSharedFetchTest")
+        includeTestsMatching("org.dexpace.sdk.core.client.WaitsTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.AbortHandleTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.AttemptBoundTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.CompleteAsyncAbortTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.DispatchTest")
-        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.PoisoningTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.EngineTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.ForkTest")
-        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SidePipelineTest")
-        includeTestsMatching("org.dexpace.sdk.core.client.WaitsTest")
-        includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.MinimalStageTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.OriginAuthorityTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.OriginTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.PoisoningTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.QueuedDeadlineTest")
         includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SecretCheckTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SegmentFailureTest")
+        includeTestsMatching("org.dexpace.sdk.core.http.pipeline.SidePipelineTest")
         includeTestsMatching("org.dexpace.sdk.core.instrumentation.PropagationTest")
+        includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlCorpusTest")
+        includeTestsMatching("org.dexpace.sdk.core.instrumentation.UrlRedactorTest")
     }
 }
 
