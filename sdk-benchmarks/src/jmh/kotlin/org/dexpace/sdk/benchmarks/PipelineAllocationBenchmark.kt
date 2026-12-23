@@ -34,6 +34,7 @@ import org.openjdk.jmh.annotations.OutputTimeUnit
 import org.openjdk.jmh.annotations.Scope
 import org.openjdk.jmh.annotations.Setup
 import org.openjdk.jmh.annotations.State
+import org.openjdk.jmh.annotations.TearDown
 import org.openjdk.jmh.annotations.Warmup
 import java.time.Duration
 import java.util.concurrent.Executor
@@ -50,7 +51,24 @@ import java.util.concurrent.TimeUnit
 @Warmup(iterations = 1, time = 200, timeUnit = TimeUnit.MILLISECONDS)
 @Measurement(iterations = 2, time = 200, timeUnit = TimeUnit.MILLISECONDS)
 public open class PipelineAllocationBenchmark {
+    /** Trial state that enables [BenchmarkSlf4jProvider] for the `logHeaders` scenario only. */
+    @State(Scope.Thread)
+    public open class EnabledLoggingState {
+        /** Enables silent INFO/WARN logging for the duration of the trial. */
+        @Setup(Level.Trial)
+        public open fun enable() {
+            BenchmarkSlf4jProvider.enabled = true
+        }
+
+        /** Restores disabled logging when the trial ends. */
+        @TearDown(Level.Trial)
+        public open fun disable() {
+            BenchmarkSlf4jProvider.enabled = false
+        }
+    }
+
     private lateinit var request: Request
+    private lateinit var logHeadersRequest: Request
     private lateinit var eventPathRequest: Request
     private lateinit var timeoutOptions: RequestOptions
     private lateinit var transport: ZeroAllocHttpTransport
@@ -61,7 +79,9 @@ public open class PipelineAllocationBenchmark {
     private lateinit var standardPipeline: HttpPipeline
     private lateinit var apiKeyPipeline: HttpPipeline
     private lateinit var logHeadersPipeline: HttpPipeline
+    private lateinit var logHeadersDisabledPipeline: HttpPipeline
     private lateinit var transportDonePipeline: HttpPipeline
+    private lateinit var transportDoneMonitorIdlePipeline: HttpPipeline
     private lateinit var monitorIdlePipeline: HttpPipeline
     private lateinit var eventPathPipeline: HttpPipeline
     private lateinit var eventPathMonitorIdlePipeline: HttpPipeline
@@ -76,6 +96,13 @@ public open class PipelineAllocationBenchmark {
                 .method(Method.GET)
                 .url(PRIMARY_URL)
                 .build()
+        logHeadersRequest =
+            Request.builder()
+                .method(Method.GET)
+                .url(LOG_HEADERS_URL)
+                .setHeader(HttpHeaderName.AUTHORIZATION, "Bearer bench-token")
+                .setHeader(HttpHeaderName.CONTENT_TYPE, "application/json")
+                .build()
         eventPathRequest =
             Request.builder()
                 .method(Method.GET)
@@ -87,6 +114,8 @@ public open class PipelineAllocationBenchmark {
                 .timeout(Duration.ofSeconds(TIMEOUT_SECONDS))
                 .build()
         val okResponse = buildResponse(request, Status.OK)
+        val logHeadersResponse =
+            buildResponse(logHeadersRequest, Status.OK, HttpHeaderName.CONTENT_TYPE, "application/json")
         val redirectResponse =
             buildResponse(request, Status.FOUND, HttpHeaderName.LOCATION, CROSS_ORIGIN_URL)
         val retryResponse =
@@ -102,11 +131,12 @@ public open class PipelineAllocationBenchmark {
                 .build()
         directExecutor = Executor { runnable -> runnable.run() }
 
-        initSlotAndEventPipelines(okResponse, redirectResponse, retryResponse)
+        initSlotAndEventPipelines(okResponse, logHeadersResponse, redirectResponse, retryResponse)
     }
 
     private fun initSlotAndEventPipelines(
         okResponse: Response,
+        logHeadersResponse: Response,
         redirectResponse: Response,
         retryResponse: Response,
     ) {
@@ -127,11 +157,19 @@ public open class PipelineAllocationBenchmark {
                 )
                 .build()
         logHeadersPipeline =
+            HttpPipeline.builder(ZeroAllocHttpTransport(logHeadersResponse))
+                .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
+                .build()
+        logHeadersDisabledPipeline =
             HttpPipeline.builder(transport)
                 .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
                 .build()
         transportDonePipeline =
             HttpPipeline.builder(ZeroAllocCompletedAsyncTransport(okResponse)).build()
+        transportDoneMonitorIdlePipeline =
+            HttpPipeline.builder(ZeroAllocCompletedAsyncTransport(okResponse))
+                .install(Monitor.create())
+                .build()
         monitorIdlePipeline =
             HttpPipeline.builder(transport)
                 .install(Monitor.create())
@@ -165,9 +203,15 @@ public open class PipelineAllocationBenchmark {
     @Benchmark
     public open fun apiKey(): Response = apiKeyPipeline.send(request)
 
-    /** Executes through the default pipeline with Logging installed at HEADERS. */
+    /** Executes through the default pipeline with Logging at HEADERS and an enabled silent logger. */
     @Benchmark
-    public open fun logHeaders(): Response = logHeadersPipeline.send(request)
+    public open fun logHeaders(
+        @Suppress("UNUSED_PARAMETER") loggingState: EnabledLoggingState,
+    ): Response = logHeadersPipeline.send(logHeadersRequest)
+
+    /** Executes through the default pipeline with Logging at HEADERS and a disabled backend logger. */
+    @Benchmark
+    public open fun logHeadersDisabled(): Response = logHeadersDisabledPipeline.send(request)
 
     /** Executes through a pipeline with a single ATTEMPT pass-through request hook. */
     @Benchmark
@@ -184,6 +228,10 @@ public open class PipelineAllocationBenchmark {
     /** Executes through the default pipeline over a transport returning an already-done stage. */
     @Benchmark
     public open fun transportDone(): Response = transportDonePipeline.send(request)
+
+    /** Executes transportDone with an idle Monitor installed (must allocate no extra frame). */
+    @Benchmark
+    public open fun transportDoneMonitorIdle(): Response = transportDoneMonitorIdlePipeline.send(request)
 
     /** Executes through the default pipeline with an idle Monitor installed. */
     @Benchmark
@@ -221,6 +269,8 @@ public open class PipelineAllocationBenchmark {
 
     private companion object {
         private const val PRIMARY_URL: String = "https://api.example.com/v1/items"
+        private const val LOG_HEADERS_URL: String =
+            "https://api.example.com/v1/items?api-version=2026-01&token=bench-secret"
         private const val CROSS_ORIGIN_URL: String = "https://other.example.com/v1/items"
         private const val API_KEY_SCHEME: String = "apiKey"
         private const val TIMEOUT_SECONDS: Long = 30L

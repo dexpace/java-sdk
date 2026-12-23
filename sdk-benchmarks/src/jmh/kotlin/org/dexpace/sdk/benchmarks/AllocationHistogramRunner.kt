@@ -104,11 +104,19 @@ public object AllocationHistogramRunner {
             "redirectRetry" -> benchmark::redirectRetry
             "standard" -> benchmark::standard
             "apiKey" -> benchmark::apiKey
-            "logHeaders" -> benchmark::logHeaders
+            "logHeaders" -> {
+                val state = PipelineAllocationBenchmark.EnabledLoggingState().apply { enable() }
+                return { benchmark.logHeaders(state) }
+            }
+            "logHeadersDisabled" -> {
+                BenchmarkSlf4jProvider.enabled = false
+                benchmark::logHeadersDisabled
+            }
             "oneHook" -> benchmark::oneHook
             "timeout" -> benchmark::timeout
             "async" -> benchmark::async
             "transportDone" -> benchmark::transportDone
+            "transportDoneMonitorIdle" -> benchmark::transportDoneMonitorIdle
             "monitorIdle" -> benchmark::monitorIdle
             "eventPath" -> benchmark::eventPath
             "eventPathMonitorIdle" -> benchmark::eventPathMonitorIdle

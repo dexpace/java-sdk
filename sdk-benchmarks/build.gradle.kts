@@ -20,7 +20,7 @@ plugins {
 // `src/{main,test}` so `:sdk-benchmarks:detekt` reports NO-SOURCE by design.
 dependencies {
     jmhImplementation(project(":sdk-core"))
-    jmhRuntimeOnly(libs.slf4j.nop)
+    jmhImplementation(libs.slf4j.api)
 }
 
 val gateJdkMajor = 21

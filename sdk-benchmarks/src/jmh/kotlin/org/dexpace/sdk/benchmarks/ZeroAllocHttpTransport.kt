@@ -83,7 +83,7 @@ internal class ZeroAllocCompletedAsyncTransport(
         request: Request,
         call: Call,
     ): CompletionStage<Response> {
-        TransportFailures.checkBeforeSend(call)
+        TransportFailures.checkBeforeSendAsync(call)
         call.remaining()
         call.onAbort(abortHook)
         return completed
