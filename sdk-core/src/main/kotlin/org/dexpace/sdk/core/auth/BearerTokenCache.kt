@@ -1311,8 +1311,8 @@ private val failureConstructors: Map<Class<out Throwable>, (String?) -> Throwabl
 
 /**
  * Returns an exception of [failure]'s own type and message with [failure] as its cause, or [failure]
- * itself when its type is none of [failureConstructors] nor the SDK's own: rebuilding a type unknown here
- * could lose what it carries, so several calls then share it.
+ * itself when its type is not listed here, such as an `HttpException`: rebuilding one could lose what it
+ * carries, so the calls then share it and the earlier failures each attaches to it.
  */
 private fun rebuildFailure(failure: Throwable): Throwable {
     val rebuilt =

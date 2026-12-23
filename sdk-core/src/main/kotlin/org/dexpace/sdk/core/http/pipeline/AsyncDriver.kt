@@ -35,7 +35,8 @@ import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
  *
  * Allocates only the [CallFuture] itself, which simultaneously serves as the returned
  * [CompletableFuture], the coroutine's terminal continuation, its [EngineDriver], and the first
- * executor [Runnable] task.
+ * executor [Runnable] task. A call with a `timeout` and a scheduler adds a [QueuedCall], which is then
+ * that first task, and its timer.
  */
 internal object AsyncDriver {
     /**
