@@ -8,7 +8,7 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
-import org.dexpace.sdk.core.client.hasEventSinks
+import org.dexpace.sdk.core.client.hasActiveEventSinks
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.recordAbortPhaseIfUnset
 import org.dexpace.sdk.core.client.resolveAbortPhase
@@ -34,7 +34,7 @@ internal fun onCallStart(
     call: Call,
     request: Request,
 ) {
-    if (!call.hasEventSinks()) {
+    if (!call.hasActiveEventSinks()) {
         return
     }
     if (!call.hasStartNanos && isAnyCallTimingEventObserved(call)) {
@@ -61,7 +61,7 @@ internal fun onCallFinish(
     delivered: Response?,
     failure: Throwable?,
 ) {
-    if (!call.hasEventSinks()) {
+    if (!call.hasActiveEventSinks()) {
         return
     }
     val outcome = resolveCallOutcome(call, delivered, failure)

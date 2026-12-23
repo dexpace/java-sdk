@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.response.exception.HttpException
 import org.dexpace.sdk.core.http.response.exception.HttpExceptionFactory
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
@@ -115,12 +116,7 @@ public fun Response.peek(maxBytes: Long): PeekedResponse {
             prefix = buffer.readByteArray()
         }
     } catch (t: Throwable) {
-        try {
-            this.close()
-        } catch (closeErr: Throwable) {
-            t.addSuppressed(closeErr)
-        }
-        throw t
+        throw closeSuppressing(this, t)
     }
     val peekedBody = PeekedResponseBody(original, src, prefix)
     val peekedResponse = newBuilder().body(peekedBody).build()
@@ -350,12 +346,15 @@ private inline fun <T> Response.decodeAndClose(
     target: Any,
     decode: (InputStream) -> T,
 ): T {
-    val b = body ?: throw SerdeException("Response body is null — cannot deserialize into $target")
-    return try {
-        decode(b.source().inputStream())
-    } finally {
-        close()
-    }
+    val result =
+        try {
+            val b = body ?: throw SerdeException("Response body is null — cannot deserialize into $target")
+            decode(b.source().inputStream())
+        } catch (t: Throwable) {
+            throw closeSuppressing(this, t)
+        }
+    close()
+    return result
 }
 
 /**

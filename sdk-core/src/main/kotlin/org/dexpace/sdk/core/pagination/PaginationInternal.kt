@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.net.MalformedURLException
 import java.util.Objects
 import java.util.Spliterator
@@ -85,13 +86,8 @@ internal fun <T> PaginationStrategy<T>.parseAndPrepareOrClose(
         PreparedPage(Page(response, info.items), nextRequest)
     } catch (t: Throwable) {
         // Parse or next-page preparation failed -> this response never becomes a Page; release it
-        // now, attaching any close failure as suppressed so it never masks the primary cause.
-        try {
-            response.close()
-        } catch (closeFailure: Throwable) {
-            t.addSuppressed(closeFailure)
-        }
-        throw t
+        // now, attaching any close failure as suppressed (or promoting a VirtualMachineError).
+        throw closeSuppressing(response, t)
     }
 
 /**

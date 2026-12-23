@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.fireAbortHandle
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.LeakDetector
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.BufferedSource
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
@@ -170,17 +171,22 @@ public class SseStream private constructor(
 
     private fun closeResourceQuietly(primary: Throwable?) {
         leakTracker?.closed()
+        if (primary != null) {
+            val result = closeSuppressing(resource, primary)
+            if (result !== primary) {
+                throw result
+            }
+            return
+        }
         try {
             resource.close()
+        } catch (vm: VirtualMachineError) {
+            throw vm
         } catch (closeError: Throwable) {
-            if (primary != null) {
-                primary.addSuppressed(closeError)
-            } else {
-                logger.atWarning()
-                    .event("sse.close.failed")
-                    .cause(closeError)
-                    .log("Failed to release the SSE response during end-of-stream cleanup")
-            }
+            logger.atWarning()
+                .event("sse.close.failed")
+                .cause(closeError)
+                .log("Failed to release the SSE response during end-of-stream cleanup")
         }
     }
 

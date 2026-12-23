@@ -148,6 +148,9 @@ public class UserAgent private constructor(
                 mode = mode,
             )
 
+        override fun toString(): String =
+            "UserAgent.Builder(headerName=${headerName.caseSensitiveName}, mode=$mode, tokenCount=${tokens.size})"
+
         internal companion object {
             @JvmSynthetic
             internal operator fun invoke(): Builder = Builder()

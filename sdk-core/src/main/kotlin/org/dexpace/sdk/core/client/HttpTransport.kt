@@ -20,7 +20,8 @@ import java.util.concurrent.CompletionStage
  * Implementations execute a single HTTP exchange on the wire without following redirects,
  * performing retries, or answering origin authentication challenges. A delegating transport MUST
  * pass [Call] unchanged to its delegate (never substituting [Call.NONE]) and delegate [canSend]
- * so nested trust roots and abort cascades remain intact.
+ * and [isNonBlocking] so nested trust roots, abort cascades, and execution-mode classification
+ * remain intact.
  *
  * ## Timeouts and cancellation
  * Transports call [TransportFailures.checkBeforeSend] before sending, bound time-to-headers by
@@ -66,6 +67,24 @@ public fun interface HttpTransport : AutoCloseable {
         request: Request,
         call: Call,
     ): CompletionStage<Response>? = null
+
+    /**
+     * Returns `true` when this transport offers a non-blocking [executeAsync] path, or `false`
+     * when it falls back to blocking [execute].
+     *
+     * By default, inspects whether this concrete class overrides [executeAsync] (whose default on
+     * [HttpTransport] returns `null`). A delegating transport that forwards both [execute] and
+     * [executeAsync] to a wrapped transport should override this method to delegate as well
+     * (`override fun isNonBlocking(): Boolean = delegate.isNonBlocking()`) so pipeline description,
+     * fast-path selection, and nested `asTransport()` classify it accurately.
+     */
+    public fun isNonBlocking(): Boolean =
+        try {
+            javaClass.getMethod("executeAsync", Request::class.java, Call::class.java).declaringClass !=
+                HttpTransport::class.java
+        } catch (_: NoSuchMethodException) {
+            false
+        }
 
     /**
      * Returns `true` when this transport would attempt to send a request to [url] rather than

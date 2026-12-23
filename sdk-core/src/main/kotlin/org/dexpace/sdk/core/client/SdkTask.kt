@@ -8,9 +8,9 @@
 package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.pipeline.asForeignCancellation
+import org.dexpace.sdk.core.internal.ExternalCompletionFuture
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeUnreceivedValue
-import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
@@ -18,7 +18,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
-import java.util.function.Supplier
 
 /**
  * Shared interruptible-task [CompletableFuture] backing [Sender]'s default `sendAsync`,
@@ -38,7 +37,7 @@ internal open class SdkTask<T>(
     private val task: Callable<T>,
     private val onFinish: ((SdkTask<T>) -> Unit)? = null,
     private val claimable: Boolean = false,
-) : CompletableFuture<T>(), Runnable {
+) : ExternalCompletionFuture<T>(), Runnable {
     private val lock = ReentrantLock()
     private var state: Int = STATE_NEW
     private var runner: Thread? = null
@@ -123,58 +122,20 @@ internal open class SdkTask<T>(
                 } else {
                     failure
                 }
-            super.completeExceptionally(mapped)
+            completeExceptionallyInternal(mapped)
             if (failure is VirtualMachineError) {
                 throw failure
             }
         } else {
             @Suppress("UNCHECKED_CAST")
             val value = result as T
-            if (!super.complete(value) && value is AutoCloseable) {
+            if (!completeInternal(value) && value is AutoCloseable) {
                 closeQuietly(value)
             }
         }
     }
 
-    override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
-        val changed = super.cancel(mayInterruptIfRunning)
-        if (changed) {
-            abortRunner()
-        }
-        return changed
-    }
-
-    override fun complete(value: T): Boolean {
-        val changed = super.complete(value)
-        if (changed) {
-            abortRunner()
-        }
-        return changed
-    }
-
-    override fun completeExceptionally(ex: Throwable): Boolean {
-        val changed = super.completeExceptionally(ex)
-        if (changed) {
-            abortRunner()
-        }
-        return changed
-    }
-
-    override fun obtrudeValue(value: T) {
-        super.obtrudeValue(value)
-        abortRunner()
-    }
-
-    override fun obtrudeException(ex: Throwable) {
-        super.obtrudeException(ex)
-        abortRunner()
-    }
-
-    /** Overrides JDK 9+'s `completeAsync`, which bypasses the overrides above. */
-    public fun completeAsync(
-        supplier: Supplier<out T>,
-        executor: Executor,
-    ): CompletableFuture<T> = completeAsyncThroughOverrides(this, supplier, executor)
+    override fun onExternalCompletion() = abortRunner()
 
     private fun abortRunner() {
         val current = Thread.currentThread()

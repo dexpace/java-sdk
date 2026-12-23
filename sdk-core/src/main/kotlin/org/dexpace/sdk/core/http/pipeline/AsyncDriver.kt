@@ -14,10 +14,10 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.closeAfter
+import org.dexpace.sdk.core.internal.ExternalCompletionFuture
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeUnreceivedValue
-import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
@@ -25,7 +25,6 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.function.Supplier
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
 import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
@@ -199,7 +198,7 @@ private class QueuedCall(
 internal class CallFuture(
     private val call: Call,
     private val executor: Executor,
-) : CompletableFuture<Response>(), EngineDriver, Runnable {
+) : ExternalCompletionFuture<Response>(), EngineDriver, Runnable {
     @Volatile
     private var rejectionError: Throwable? = null
 
@@ -241,7 +240,7 @@ internal class CallFuture(
 
     /** Fails the future of a call whose deadline passed before [executor] ran it. */
     internal fun completeExpired() {
-        super.completeExceptionally(DeadlineExceededException(CALL_DEADLINE_EXCEEDED))
+        completeExceptionallyInternal(DeadlineExceededException(CALL_DEADLINE_EXCEEDED))
     }
 
     private fun runFirstSegment() {
@@ -316,45 +315,9 @@ internal class CallFuture(
         }
     }
 
-    override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
-        val changed = super.cancel(mayInterruptIfRunning)
-        if (changed) {
-            call.cancel(byDeadline = false)
-        }
-        return changed
-    }
-
-    override fun complete(value: Response): Boolean {
-        val changed = super.complete(value)
-        if (changed) {
-            call.cancel(byDeadline = false)
-        }
-        return changed
-    }
-
-    override fun completeExceptionally(ex: Throwable): Boolean {
-        val changed = super.completeExceptionally(ex)
-        if (changed) {
-            call.cancel(byDeadline = false)
-        }
-        return changed
-    }
-
-    override fun obtrudeValue(value: Response) {
-        super.obtrudeValue(value)
+    override fun onExternalCompletion() {
         call.cancel(byDeadline = false)
     }
-
-    override fun obtrudeException(ex: Throwable) {
-        super.obtrudeException(ex)
-        call.cancel(byDeadline = false)
-    }
-
-    /** Overrides JDK 9+'s `completeAsync`, which bypasses the overrides above. */
-    public fun completeAsync(
-        supplier: Supplier<out Response>,
-        executor: Executor,
-    ): CompletableFuture<Response> = completeAsyncThroughOverrides(this, supplier, executor)
 
     /**
      * Fails the call with what its executor threw while taking the first task. The executor may
@@ -365,11 +328,11 @@ internal class CallFuture(
     internal fun completeFailureFromStart(error: Throwable) {
         recordRejection(error)
         call.cancel(byDeadline = false)
-        super.completeExceptionally(asForeignCancellation(error))
+        completeExceptionallyInternal(asForeignCancellation(error))
     }
 
     private fun deliverResponse(response: Response) {
-        if (!super.complete(response)) {
+        if (!completeInternal(response)) {
             closeQuietly(response)
         }
     }
@@ -378,7 +341,7 @@ internal class CallFuture(
         val mapped = normalizeCallFailure(call, error)
         call.tryMarkDone()
         val reported = if (mapped is VirtualMachineError) mapped else (rejectionError ?: mapped)
-        super.completeExceptionally(reported)
+        completeExceptionallyInternal(reported)
         if (mapped is VirtualMachineError) {
             throw mapped
         }

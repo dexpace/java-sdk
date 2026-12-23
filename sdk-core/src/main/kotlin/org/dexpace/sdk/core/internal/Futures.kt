@@ -80,17 +80,73 @@ internal fun closeUnreceivedValue(
 }
 
 /**
+ * Zero-field [CompletableFuture] base class that intercepts every external completion entry point
+ * (`cancel`, `complete`, `completeExceptionally`, `obtrudeValue`, `obtrudeException`, and JDK 9+'s
+ * `completeAsync`) and forwards to [onExternalCompletion], while letting subclasses settle the
+ * future internally through [completeInternal] and [completeExceptionallyInternal] without firing
+ * the external-completion hook (ASYNC-3).
+ */
+internal abstract class ExternalCompletionFuture<T> : CompletableFuture<T>() {
+    protected abstract fun onExternalCompletion()
+
+    protected fun completeInternal(value: T): Boolean = super.complete(value)
+
+    protected fun completeExceptionallyInternal(ex: Throwable): Boolean = super.completeExceptionally(ex)
+
+    override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
+        val changed = super.cancel(mayInterruptIfRunning)
+        if (changed) {
+            onExternalCompletion()
+        }
+        return changed
+    }
+
+    override fun complete(value: T): Boolean {
+        val changed = super.complete(value)
+        if (changed) {
+            onExternalCompletion()
+        }
+        return changed
+    }
+
+    override fun completeExceptionally(ex: Throwable): Boolean {
+        val changed = super.completeExceptionally(ex)
+        if (changed) {
+            onExternalCompletion()
+        }
+        return changed
+    }
+
+    override fun obtrudeValue(value: T) {
+        super.obtrudeValue(value)
+        onExternalCompletion()
+    }
+
+    override fun obtrudeException(ex: Throwable) {
+        super.obtrudeException(ex)
+        onExternalCompletion()
+    }
+
+    /** Overrides JDK 9+'s `completeAsync`, which bypasses the overrides above. */
+    public fun completeAsync(
+        supplier: Supplier<out T>,
+        executor: Executor,
+    ): CompletableFuture<T> = completeAsyncThroughOverrides(this, supplier, executor)
+}
+
+/**
  * Completes [future] with [supplier]'s value on [executor], through the future's public `complete`
  * and `completeExceptionally`, and returns it. A virtual-machine error the supplier throws fails
  * [future] and then leaves the task (PIPE-57), where the JDK's `completeAsync` only records it.
  *
  * JDK 9 added `CompletableFuture.completeAsync`, which completes through a package-private path that
  * no `complete` override sees, so an SDK future that aborts its call on external completion (ASYNC-3)
- * missed that one. Each such future declares `completeAsync(Supplier, Executor)` calling this: JDK 8,
- * which the SDK compiles against, has no such method, so the declaration is no override at compile
- * time, and on JDK 9+ it overrides the JDK's (whose one-argument form calls this two-argument one).
+ * missed that one. [ExternalCompletionFuture] declares `completeAsync(Supplier, Executor)` calling
+ * this: JDK 8, which the SDK compiles against, has no such method, so the declaration is no override
+ * at compile time, and on JDK 9+ it overrides the JDK's (whose one-argument form calls this
+ * two-argument one).
  */
-internal fun <T> completeAsyncThroughOverrides(
+private fun <T> completeAsyncThroughOverrides(
     future: CompletableFuture<T>,
     supplier: Supplier<out T>,
     executor: Executor,

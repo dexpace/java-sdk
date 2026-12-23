@@ -73,7 +73,7 @@ public object TransportFailures {
      * Classifies a transport [IOException] against [call]'s state in strict priority order:
      * 1. [call] cancelled → [InterruptedIOException] (preserving [error] as cause).
      * 2. Call deadline passed → [DeadlineExceededException].
-     * 3. Current thread interrupted → [InterruptedIOException] (flag kept).
+     * 3. Current thread interrupted (blocking calls only) → [InterruptedIOException] (flag kept).
      * 4. Timeout ([SocketTimeoutException], `HttpTimeoutException`, or attempt deadline passed) →
      *    retryable [NetworkException].
      * 5. An [IOException] already implementing [Retryable] or carrying a non-retryable [Retryable]
@@ -83,7 +83,7 @@ public object TransportFailures {
     public fun classify(
         error: IOException,
         call: Call,
-    ): IOException = classify(error, call, isInterrupted = Thread.currentThread().isInterrupted)
+    ): IOException = classify(error, call, isInterrupted = !call.isAsync && Thread.currentThread().isInterrupted)
 
     private fun classify(
         error: IOException,

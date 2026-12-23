@@ -25,8 +25,7 @@ internal enum class SlotKind(
 
 /**
  * Runtime stage contract implemented by the four built-in plugin slots (Redirect, Retry, Auth,
- * Logging). Configured exclusively via `@JvmSynthetic internal` builder methods (SD-36, S4
- * Provisions).
+ * Logging). Configured exclusively via `@JvmSynthetic internal` builder methods (SD-36).
  */
 internal interface SlotStage {
     /** Human-readable slot description included in [HttpPipeline.describe]. */
@@ -55,8 +54,7 @@ internal interface SlotStage {
 }
 
 /**
- * Call-span lifecycle registered by the Logging plugin when a tracer is configured (SD-62, S4
- * Provisions).
+ * Call-span lifecycle registered by the Logging plugin when a tracer is configured (SD-62).
  */
 internal interface CallSpanLifecycle {
     /** Starts the call-level span for [call] and [request], returning `null` if tracing fails. */

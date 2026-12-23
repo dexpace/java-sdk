@@ -33,6 +33,7 @@ import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.internal.UrlResolver
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.net.URL
 import java.util.Locale
@@ -103,8 +104,7 @@ internal class RedirectStage(
                 hopRequest = decision.nextRequest
             }
         } catch (t: Throwable) {
-            heldResponse?.let { closeOnError(it, t) }
-            throw t
+            throw closeSuppressing(heldResponse, t)
         }
     }
 
@@ -360,19 +360,6 @@ internal class RedirectStage(
         LinkedHashSet<String>().apply {
             add(initialRequest.url.toString())
         }
-
-    private fun closeOnError(
-        response: Response,
-        primary: Throwable,
-    ) {
-        try {
-            response.close()
-        } catch (closeErr: Throwable) {
-            if (closeErr !== primary) {
-                primary.addSuppressed(closeErr)
-            }
-        }
-    }
 
     private fun isHttpsToHttp(
         from: URL,

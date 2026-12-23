@@ -26,6 +26,7 @@ import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.SdkInfo
+import org.dexpace.sdk.core.internal.UrlParts
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.CompletableFuture
@@ -468,7 +469,7 @@ public class HttpPipeline private constructor(
                 }
             }
 
-        // ---- Internal slot configuration methods (SD-36, S4 Provisions) -----------------------
+        // ---- Internal slot configuration methods (SD-36) --------------------------------------
 
         @JvmSynthetic
         internal fun configureRedirectSlot(stage: SlotStage?): Builder =
@@ -527,7 +528,13 @@ public class HttpPipeline private constructor(
         ): Builder =
             apply {
                 val headers = allowedHeaders.mapTo(HashSet(allowedHeaders.size)) { it.caseInsensitiveName }
-                val queryParams = LinkedHashSet(allowedQueryParams)
+                val queryParams =
+                    if (allowedQueryParams === UrlRedactor.DEFAULT_ALLOWED) {
+                        UrlRedactor.DEFAULT_ALLOWED
+                    } else {
+                        val normalized = UrlParts.normalizeLiteralQueryParamNames(allowedQueryParams)
+                        if (normalized == UrlRedactor.DEFAULT_ALLOWED) UrlRedactor.DEFAULT_ALLOWED else normalized
+                    }
                 if (installScope != null) {
                     installScope.configureSlot("configureEventRedaction") {
                         it.allowedHeaderNames = headers
@@ -661,9 +668,8 @@ public class HttpPipeline private constructor(
 
 private open class BlockingPipelineTransport(
     protected val pipeline: HttpPipeline,
-) : HttpTransport, NonBlockingAwareTransport {
-    override val isNonBlocking: Boolean
-        get() = false
+) : HttpTransport {
+    override fun isNonBlocking(): Boolean = false
 
     @Throws(IOException::class)
     override fun execute(
@@ -699,8 +705,7 @@ private open class BlockingPipelineTransport(
 private class AsyncPipelineTransport(
     pipeline: HttpPipeline,
 ) : BlockingPipelineTransport(pipeline) {
-    override val isNonBlocking: Boolean
-        get() = true
+    override fun isNonBlocking(): Boolean = true
 
     override fun executeAsync(
         request: Request,
@@ -708,25 +713,7 @@ private class AsyncPipelineTransport(
     ): CompletionStage<Response> {
         val plan = pipeline.plan
         if (call === Call.NONE) {
-            val exec = plan.executor ?: directExecutor
-            EventLoopCheck.checkExecutor(exec)
-            val merged = plan.mergedDefaults
-            return AsyncDriver.capturing(plan) { captured ->
-                val nestedCall =
-                    Call(
-                        id = Call.nextId(),
-                        options = merged,
-                        clock = plan.clock,
-                        trustRoot = merged.trustAnchor ?: request.url,
-                        parent = null,
-                        plan = plan,
-                        initialRequest = request,
-                        context = captured,
-                        callExecutor = exec,
-                        hasCapturedContext = true,
-                    )
-                AsyncDriver.start(nestedCall, exec)
-            }
+            return pipeline.sendAsync(request, RequestOptions.EMPTY, plan.executor ?: directExecutor)
         }
         if (call.isSelfOrAncestorAborted()) {
             return Futures.failed(call.selfOrAncestorAbortException())

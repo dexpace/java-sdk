@@ -70,5 +70,5 @@ internal object SdkInfo {
             "jvm/$javaVersion",
         )
 
-    private const val UNKNOWN: String = "unknown"
+    internal const val UNKNOWN: String = "unknown"
 }

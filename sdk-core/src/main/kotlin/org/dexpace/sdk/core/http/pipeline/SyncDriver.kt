@@ -13,7 +13,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.instrumentation.foldFailure
-import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
@@ -29,9 +29,9 @@ import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
  * on a non-blocking stage, in which case the owning thread parks on a single-slot [LockSupport]
  * mailbox (timed when a deadline is in force) and runs each handed-off resumption itself.
  *
- * Never clears the owning thread's interrupt flag: on interrupt, cancels [call] only if neither
- * [call] nor any ancestor bound call is already aborted, then yields in a loop awaiting the
- * cancellation resumption so a virtual-thread carrier is never starved (SD-26).
+ * Never clears the owning thread's interrupt flag: on interrupt for a synchronous call, cancels
+ * [call] only if neither [call] nor any ancestor bound call is already aborted, then yields in a
+ * loop awaiting the cancellation resumption so a virtual-thread carrier is never starved (SD-26).
  */
 internal class SyncDriver(
     private val call: Call,
@@ -81,8 +81,8 @@ internal class SyncDriver(
         failure = scope.closeAfter(ownFailure)
         if (failure != null) {
             if (outcome !== COROUTINE_SUSPENDED) {
-                closeQuietly(outcome as Response?)
-                throw if (failure === ownFailure) asCallerSees(failure) else asForeignCancellation(failure)
+                val primary = if (failure === ownFailure) asCallerSees(failure) else asForeignCancellation(failure)
+                throw closeSuppressing(outcome as Response?, primary)
             }
             failSegmentExit(failure)
         }
@@ -142,8 +142,7 @@ internal class SyncDriver(
         parkLoop()
         val res = terminalResult
         segmentExitFailure?.let {
-            closeQuietly(res as? Response)
-            throw asForeignCancellation(it)
+            throw closeSuppressing(res as? Response, asForeignCancellation(it))
         }
         if (res is Throwable) {
             throw res
@@ -173,7 +172,7 @@ internal class SyncDriver(
 
     private fun parkOrYieldOnce() {
         if (Thread.currentThread().isInterrupted) {
-            if (!call.isSelfOrAncestorAborted()) {
+            if (!call.isAsync && !call.isSelfOrAncestorAborted()) {
                 call.cancel(byDeadline = false)
             }
             // Yield rather than parking (park returns immediately when interrupted) so the

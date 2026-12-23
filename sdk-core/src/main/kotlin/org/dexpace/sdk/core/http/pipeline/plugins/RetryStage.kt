@@ -20,6 +20,7 @@ import org.dexpace.sdk.core.http.request.IDEMPOTENT_METHODS
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.RetryUtils
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.time.Duration
 
@@ -134,8 +135,7 @@ internal class RetryStage(
             } catch (t: Throwable) {
                 // One guard for the region: a throwing predicate, delay or clock abandons the response
                 // this attempt holds, closed here once (SEAM-30).
-                closeDiscardedResponse(response)
-                throw t
+                throw closeSuppressing(response, t)
             } ?: return null
         val statusCode = response.status.code
         closeDiscardedResponse(response)

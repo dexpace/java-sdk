@@ -13,6 +13,8 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.contracts.ExperimentalContracts
 import kotlin.contracts.InvocationKind
 import kotlin.contracts.contract
+import org.dexpace.sdk.core.internal.lockYielding as internalLockYielding
+import org.dexpace.sdk.core.internal.withLockYielding as internalWithLockYielding
 
 /**
  * Internal handle for a suspended engine leaf (`awaitStage` or `delay`) so [Call.cancel] can
@@ -175,27 +177,16 @@ internal class RegionTable(
     }
 }
 
-/**
- * Acquires [this] lock via non-blocking `tryLock()` + `Thread.yield()`, never blocking inside
- * `AbstractQueuedSynchronizer.acquire` where a thread's interrupt state interacts with cancel
- * inspection.
- */
+/** Delegates to [org.dexpace.sdk.core.internal.lockYielding]. */
 internal fun ReentrantLock.lockYielding() {
-    while (!tryLock()) {
-        Thread.yield()
-    }
+    internalLockYielding()
 }
 
-/** Runs [action] holding [this] lock, taken by [lockYielding] and released on every exit. */
+/** Delegates to [org.dexpace.sdk.core.internal.withLockYielding]. */
 @OptIn(ExperimentalContracts::class)
 internal inline fun <T> ReentrantLock.withLockYielding(action: () -> T): T {
     contract { callsInPlace(action, InvocationKind.EXACTLY_ONCE) }
-    lockYielding()
-    try {
-        return action()
-    } finally {
-        unlock()
-    }
+    return internalWithLockYielding(action)
 }
 
 /**
@@ -253,11 +244,13 @@ internal object BlockingRegions {
     /**
      * Leaves the blocking region identified by [token] on [call].
      *
-     * When [checkSyncInterrupt] is `true`, the region returned normally or threw an
-     * [InterruptedIOException] (excluding [java.net.SocketTimeoutException]), the current thread's
-     * interrupt flag remains set after clearing any interrupt delivered by [call]'s own cancel, and
-     * neither [call] nor any ancestor bound call is already aborted, cancels [call] so downstream
-     * code and failure hooks observe cancellation rather than a normal response or mapped error.
+     * For synchronous calls (`!call.isAsync`) when [checkSyncInterrupt] is `true`, the region
+     * returned normally or threw an [InterruptedIOException] (excluding
+     * [java.net.SocketTimeoutException]), the current thread's interrupt flag remains set after
+     * clearing any interrupt delivered by [call]'s own cancel, and neither [call] nor any ancestor
+     * bound call is already aborted, cancels [call] so downstream code and failure hooks observe
+     * cancellation rather than a normal response or mapped error. Asynchronous calls ignore the
+     * executing thread's ambient interrupt flag because that thread is not the caller's.
      */
     internal fun exit(
         call: Call,
@@ -268,7 +261,7 @@ internal object BlockingRegions {
         if (token == TOKEN_OUTERMOST) {
             leaveOutermost(call, Thread.currentThread())
         }
-        if (checkSyncInterrupt && call !== Call.NONE) {
+        if (checkSyncInterrupt && !call.isAsync && call !== Call.NONE) {
             val interruptRelevant =
                 thrown == null || isCancellationIo(thrown)
             if (interruptRelevant && Thread.currentThread().isInterrupted && !call.isSelfOrAncestorAborted()) {

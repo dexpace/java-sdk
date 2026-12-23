@@ -17,16 +17,15 @@ import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.instrumentation.closeAfter
+import org.dexpace.sdk.core.internal.ExternalCompletionFuture
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeUnreceivedValue
-import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.function.Supplier
 
 /**
  * Caller-facing HTTP send seam implemented by [HttpPipeline], paginators, adapters, and caller
@@ -386,7 +385,7 @@ private fun normalizeHandlerError(error: Throwable): Throwable =
 
 private class HandlerFuture<T>(
     private val inner: CompletableFuture<Response>,
-) : CompletableFuture<T>() {
+) : ExternalCompletionFuture<T>() {
     /** The response the handler is reading, whose call has ended, so cancelling [inner] cannot reach it. */
     @Volatile
     private var handling: Response? = null
@@ -409,49 +408,11 @@ private class HandlerFuture<T>(
         handling = null
     }
 
-    fun finishNormally(value: T): Boolean = super.complete(value)
+    fun finishNormally(value: T): Boolean = completeInternal(value)
 
-    fun finishExceptionally(ex: Throwable): Boolean = super.completeExceptionally(ex)
+    fun finishExceptionally(ex: Throwable): Boolean = completeExceptionallyInternal(ex)
 
-    override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
-        val changed = super.cancel(mayInterruptIfRunning)
-        if (changed) {
-            abortSend()
-        }
-        return changed
-    }
-
-    override fun complete(value: T): Boolean {
-        val changed = super.complete(value)
-        if (changed) {
-            abortSend()
-        }
-        return changed
-    }
-
-    override fun completeExceptionally(ex: Throwable): Boolean {
-        val changed = super.completeExceptionally(ex)
-        if (changed) {
-            abortSend()
-        }
-        return changed
-    }
-
-    override fun obtrudeValue(value: T) {
-        super.obtrudeValue(value)
-        abortSend()
-    }
-
-    override fun obtrudeException(ex: Throwable) {
-        super.obtrudeException(ex)
-        abortSend()
-    }
-
-    /** Overrides JDK 9+'s `completeAsync`, which bypasses the overrides above. */
-    fun completeAsync(
-        supplier: Supplier<out T>,
-        executor: Executor,
-    ): CompletableFuture<T> = completeAsyncThroughOverrides(this, supplier, executor)
+    override fun onExternalCompletion() = abortSend()
 
     private fun abortSend() {
         inner.cancel(true)

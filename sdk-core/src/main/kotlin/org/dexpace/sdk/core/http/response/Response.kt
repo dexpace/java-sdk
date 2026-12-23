@@ -109,7 +109,7 @@ public data class Response private constructor(
      * (used by cross-thread SSE close, SD-83, and nested-pipeline abort tests, SD-45).
      */
     @JvmSynthetic
-    internal fun fireAbortHandle(): Unit = fireAbortHandle(abortHandle)
+    internal fun fireAbortHandle() = fireAbortHandle(abortHandle)
 
     /**
      * Mutable builder for [Response]. Implements the generic [SdkBuilder] contract so it can be

@@ -7,16 +7,15 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
-import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
-import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
+import org.dexpace.sdk.core.internal.SdkInfo
 import org.dexpace.sdk.core.internal.UrlParts
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -127,8 +126,6 @@ internal class RegisteredHandler(
  * (SD-35, SD-36, SD-38, SD-39).
  */
 internal object PipelineCompiler {
-    private const val UNKNOWN_SDK_VERSION: String = "unknown"
-
     private class IndexedPlugin(
         val entryIndex: Int,
         val plugin: HttpPlugin,
@@ -420,7 +417,7 @@ internal object PipelineCompiler {
             disqualified.add(plugin.id)
             return
         }
-        val running = if (runningSdkVersion == UNKNOWN_SDK_VERSION) null else SemVer.parseOrNull(runningSdkVersion)
+        val running = if (runningSdkVersion == SdkInfo.UNKNOWN) null else SemVer.parseOrNull(runningSdkVersion)
         if (running == null) {
             logger?.atWarning()
                 ?.event("http.pipeline.requires_sdk_skipped")
@@ -674,37 +671,10 @@ internal object PipelineCompiler {
     }
 
     /**
-     * Determines whether [transport] supports non-blocking [HttpTransport.executeAsync] dispatch.
-     *
-     * Internal pipeline transports declare their capability directly via [NonBlockingAwareTransport]
-     * without reflection; arbitrary third-party [HttpTransport] implementations fall back to
-     * checking whether they override [HttpTransport.executeAsync] (since [HttpTransport] is a
-     * single-abstract-method SPI with a default `executeAsync` returning `null`).
+     * Determines whether [transport] supports non-blocking [HttpTransport.executeAsync] dispatch
+     * by delegating to [HttpTransport.isNonBlocking].
      */
-    internal fun isTransportNonBlocking(transport: HttpTransport): Boolean {
-        if (transport is NonBlockingAwareTransport) {
-            return transport.isNonBlocking
-        }
-        return try {
-            val method =
-                transport.javaClass.getMethod(
-                    "executeAsync",
-                    Request::class.java,
-                    Call::class.java,
-                )
-            method.declaringClass != HttpTransport::class.java
-        } catch (_: NoSuchMethodException) {
-            false
-        }
-    }
-}
-
-/**
- * Capability marker implemented by internal [HttpTransport] wrappers (such as
- * `HttpPipeline.asTransport()`) to declare non-blocking dispatch without reflection.
- */
-internal interface NonBlockingAwareTransport {
-    val isNonBlocking: Boolean
+    internal fun isTransportNonBlocking(transport: HttpTransport): Boolean = transport.isNonBlocking()
 }
 
 /**

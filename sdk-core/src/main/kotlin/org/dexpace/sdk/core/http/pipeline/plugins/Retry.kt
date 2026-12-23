@@ -276,8 +276,8 @@ public class Retry private constructor(
 
         override fun toString(): String =
             "Retry.Builder(maxRetries=$maxRetries, baseDelay=$baseDelay, maxDelay=$maxDelay, " +
-                "maxWait=$maxWait, fixedDelay=$fixedDelay, idempotencyHeader=$idempotencyHeader, " +
-                "attemptHeader=$attemptHeader)"
+                "maxWait=$maxWait, fixedDelay=$fixedDelay, retryAfterHeaders=$retryAfterHeaders, " +
+                "idempotencyHeader=$idempotencyHeader, attemptHeader=$attemptHeader)"
 
         internal companion object {
             @JvmSynthetic

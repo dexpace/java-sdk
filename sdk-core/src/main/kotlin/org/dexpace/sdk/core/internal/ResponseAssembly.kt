@@ -92,18 +92,8 @@ public object ResponseAssembly {
         return try {
             assemble { created -> sdkBody = created }
         } catch (t: Throwable) {
-            try {
-                sdkBody?.close()
-            } catch (closeError: Throwable) {
-                t.addSuppressed(closeError)
-            } finally {
-                try {
-                    nativeResource?.close()
-                } catch (closeError: Throwable) {
-                    t.addSuppressed(closeError)
-                }
-            }
-            throw t
+            val afterBody = closeSuppressing(sdkBody, t)
+            throw closeSuppressing(nativeResource, afterBody)
         }
     }
 

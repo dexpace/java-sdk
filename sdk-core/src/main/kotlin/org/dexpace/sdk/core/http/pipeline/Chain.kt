@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.http.request.AttributeKey
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 
 /**
@@ -150,9 +151,11 @@ internal class ChainInvocation(
         }
     }
 
-    fun finishAbnormally() {
+    fun finishAbnormally(primary: Throwable): Throwable {
         active = false
-        closePreviousResponse()
+        val prev = lastResponse
+        lastResponse = null
+        return closeSuppressing(prev, primary)
     }
 
     fun finishNormally() {

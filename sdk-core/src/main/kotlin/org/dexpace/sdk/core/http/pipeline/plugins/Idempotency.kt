@@ -112,6 +112,10 @@ public class Idempotency private constructor(
                 respectExisting = respectExisting,
             )
 
+        override fun toString(): String =
+            "Idempotency.Builder(headerName=${headerName.caseSensitiveName}, methods=$methods, " +
+                "respectExisting=$respectExisting)"
+
         internal companion object {
             @JvmSynthetic
             internal operator fun invoke(): Builder = Builder()

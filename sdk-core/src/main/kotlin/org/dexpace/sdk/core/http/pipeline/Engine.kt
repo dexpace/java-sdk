@@ -27,6 +27,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.abortHandleOnDelivery
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.CancellationException
@@ -78,8 +79,7 @@ private fun finishRunCallSuccess(
     try {
         completeRunCallFinally(call, delivered = delivered, failure = null)
     } catch (t: Throwable) {
-        closeQuietly(delivered)
-        throw t
+        throw closeSuppressing(delivered, t)
     }
 }
 
@@ -204,11 +204,11 @@ internal suspend fun Call.runPositionWithAfter(
         }
         return current
     } catch (io: IOException) {
-        closeQuietly(response)
-        throw foldFailureHooks(this, stage.onFailure, io)
+        val closed = closeSuppressing(response, io)
+        throw if (closed is IOException) foldFailureHooks(this, stage.onFailure, closed) else closed
     } catch (t: Throwable) {
-        closeQuietly(response)
-        throw mapPositionFailure(this, stage.onFailure, t)
+        val closed = closeSuppressing(response, t)
+        throw if (closed === t) mapPositionFailure(this, stage.onFailure, t) else closed
     }
 }
 
@@ -294,8 +294,7 @@ private fun invokeInterceptorAt(
             }
         invocation.finishNormally()
     } catch (t: Throwable) {
-        invocation.finishAbnormally()
-        throw t
+        throw invocation.finishAbnormally(t)
     } finally {
         call.currentForkOwner = prevOwner
         if (call.regionState is RegionTable) {
@@ -439,11 +438,11 @@ private fun failAttempt(
     measureAttempt: Boolean,
     attemptStartNanos: Long,
 ): Throwable {
-    closeQuietly(held)
     val mapped = if (error is IOException) mapCancelledIo(call, error) else error
-    recordTransportAbortPhaseIfNeeded(call, mapped)
-    emitAttemptFinished(call, null, mapped, measureAttempt, attemptStartNanos)
-    return mapped
+    val failure = closeSuppressing(held, mapped)
+    recordTransportAbortPhaseIfNeeded(call, failure)
+    emitAttemptFinished(call, null, failure, measureAttempt, attemptStartNanos)
+    return failure
 }
 
 @Throws(IOException::class)
@@ -538,25 +537,27 @@ internal fun sendFastPath2(
             plan = plan,
             initialRequest = request,
         )
-    var delivered: Response? = null
-    var failure: Throwable? = null
-    try {
-        onCallStart(call, request)
-        call.startAttemptDeadline()
-        val raw = executeBlockingTransport(plan.transport, call, request)
-        delivered = commitCallResponse(call, raw)
-        return delivered
-    } catch (t: Throwable) {
-        val mapped = normalizeCallFailure(call, t)
-        failure = mapped
-        throw mapped
-    } finally {
-        call.stopAttemptDeadline()
-        if (delivered == null) {
+    val delivered =
+        try {
+            onCallStart(call, request)
+            call.startAttemptDeadline()
+            val raw = executeBlockingTransport(plan.transport, call, request)
+            call.stopAttemptDeadline()
+            commitCallResponse(call, raw)
+        } catch (t: Throwable) {
+            call.stopAttemptDeadline()
+            val mapped = normalizeCallFailure(call, t)
             call.tryMarkDone()
+            call.refuseLateAbortHooks()
+            onCallFinish(call, request, delivered = null, failure = mapped)
+            throw mapped
         }
-        onCallFinish(call, request, delivered, failure)
+    try {
+        onCallFinish(call, request, delivered = delivered, failure = null)
+    } catch (t: Throwable) {
+        throw closeSuppressing(delivered, t)
     }
+    return delivered
 }
 
 /**
