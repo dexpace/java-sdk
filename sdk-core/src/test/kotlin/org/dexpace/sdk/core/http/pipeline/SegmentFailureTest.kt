@@ -22,6 +22,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
+import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
 import org.dexpace.sdk.core.instrumentation.NoopSpan
@@ -471,6 +472,71 @@ class SegmentFailureTest {
             assertSame<Throwable>(boom, scopeFailure)
         }
     }
+
+    @Test
+    fun `a scope close that throws as an interceptor's proceed ends does not cancel the call`() {
+        for (isAsyncDriver in listOf(false, true)) {
+            val refused = IOException("refused")
+            val boom = IllegalStateException("scope")
+            val stage = CompletableFuture<Response>()
+            val calls = AtomicReference<Call>()
+            val pipeline = proceedingPipeline(stage, boom) { it.also { calls.set(it.call) }.proceed(sampleReq) }
+            val sent = sending(pipeline, isAsyncDriver)
+            awaitDependent(stage)
+            stage.completeExceptionally(refused)
+            val surfaced = failureOf(sent)
+            assertIs<NetworkException>(surfaced, "async=$isAsyncDriver")
+            assertSame<Throwable?>(refused, surfaced.cause)
+            assertSame<Throwable>(boom, surfaced.suppressed.single())
+            assertFalse(calls.get().isCancelled, "nothing cancelled the call")
+        }
+    }
+
+    @Test
+    fun `an interceptor can recover from a scope close that throws as its proceed ends`() {
+        for (isAsyncDriver in listOf(false, true)) {
+            val original = CloseCountingResponseBody.ofText("original")
+            val stage = CompletableFuture<Response>()
+            val pipeline =
+                proceedingPipeline(stage, IllegalStateException("scope")) { chain ->
+                    try {
+                        chain.proceed(sampleReq)
+                    } catch (_: IllegalStateException) {
+                        TestExecutors.okResponse(sampleReq, body)
+                    }
+                }
+            val closedBefore = body.closeCount
+            val sent = sending(pipeline, isAsyncDriver)
+            awaitDependent(stage)
+            stage.complete(TestExecutors.okResponse(sampleReq, original))
+            val response = sent.get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+            assertSame<Any?>(body, response.body, "async=$isAsyncDriver")
+            assertEquals(1, original.closeCount, "the response the failure replaced must be closed")
+            assertEquals(closedBefore, body.closeCount, "the fallback must arrive open")
+            response.close()
+        }
+    }
+
+    /** Runs [interceptor] around a transport answering with [stage]; the first scope to close throws [boom]. */
+    private fun proceedingPipeline(
+        stage: CompletableFuture<Response>,
+        boom: RuntimeException,
+        interceptor: (Chain) -> Response,
+    ): HttpPipeline {
+        val closes = AtomicInteger()
+        return HttpPipeline.builder(FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage })
+            .defaults(RequestOptions.builder().maxRetries(0).build())
+            .configureCallSpan(spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == 1) throw boom }))
+            .intercept(Position.CALL) { _, chain -> interceptor(chain) }
+            .executor(pool)
+            .build()
+    }
+
+    private fun sending(
+        pipeline: HttpPipeline,
+        isAsyncDriver: Boolean,
+    ): Future<Response> =
+        if (isAsyncDriver) pipeline.sendAsync(sampleReq) else pool.submit<Response> { pipeline.send(sampleReq) }
 
     @Test
     fun `a virtual-machine error from a later scope close outranks an earlier close's failure`() {

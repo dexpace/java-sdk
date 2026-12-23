@@ -102,8 +102,11 @@ internal class SyncDriver(
         if (call.isCancelled) error else asForeignCancellation(error)
 
     /**
-     * Cancels the call, which [finishOrPark] then ends with [cause] once it has unwound. A failure the
-     * segment ended the call with, or an earlier exit's, comes first, as [foldFailure] orders the two.
+     * Cancels the call, and [finishOrPark] fails what this driver runs with [cause] once that has
+     * unwound. This driver may run only an interceptor's proceed: the interceptor then sees [cause], and
+     * the call ends as cancelled. A segment that ended what this driver runs leaves nothing to unwind, so
+     * the call is left alone and the interceptor may recover. A failure the segment ended with, or an
+     * earlier exit's, comes first, as [foldFailure] orders the two.
      */
     override fun failSegmentExit(cause: Throwable) {
         val ownFailure = terminalResult as? Throwable
@@ -111,7 +114,9 @@ internal class SyncDriver(
         if (reported !== ownFailure) {
             segmentExitFailure = reported
         }
-        call.cancel(byDeadline = false)
+        if (terminalResult == null) {
+            call.cancel(byDeadline = false)
+        }
     }
 
     /** Drives downstream stages synchronously for a nested [Chain.proceed] call (SD-24). */
