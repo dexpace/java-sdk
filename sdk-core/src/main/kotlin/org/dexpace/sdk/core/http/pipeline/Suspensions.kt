@@ -138,9 +138,12 @@ internal object Suspensions {
         isTransportStage: Boolean = true,
         restorePhase: Int = call.phase,
     ): T {
-        if (stage is CompletableFuture<T> && stage.isDone) {
+        // JDK 9's minimal stages are CompletableFutures that refuse isDone and getNow; for any other,
+        // toCompletableFuture() is the stage itself.
+        val awaited = if (stage is CompletableFuture<T>) stage.toCompletableFuture() else stage
+        if (awaited is CompletableFuture<T> && awaited.isDone) {
             try {
-                return unwrapDoneFuture(call, stage, isTransportStage)
+                return unwrapDoneFuture(call, awaited, isTransportStage)
             } finally {
                 call.phase = restorePhase
             }
@@ -150,11 +153,11 @@ internal object Suspensions {
         val shouldBlock =
             !isTransportStage && driver.isAsync && call.plan?.scheduler == null && call.hasAnyDeadlineInForce()
         if (!driver.isAsync || shouldBlock) {
-            if (stage is SdkTask<*>) {
-                stage.claimAndRunInline()
-                if (stage.isDone) {
+            if (awaited is SdkTask<*>) {
+                awaited.claimAndRunInline()
+                if (awaited.isDone) {
                     try {
-                        return unwrapDoneFuture(call, stage as CompletableFuture<T>, isTransportStage)
+                        return unwrapDoneFuture(call, awaited as CompletableFuture<T>, isTransportStage)
                     } finally {
                         call.phase = restorePhase
                     }
@@ -163,9 +166,9 @@ internal object Suspensions {
         }
 
         if (shouldBlock) {
-            return awaitStageBlocking(call, stage, restorePhase)
+            return awaitStageBlocking(call, awaited, restorePhase)
         }
-        return awaitStageSuspended(call, stage, driver, isTransportStage, restorePhase)
+        return awaitStageSuspended(call, awaited, driver, isTransportStage, restorePhase)
     }
 
     /**
