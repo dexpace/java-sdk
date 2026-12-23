@@ -143,7 +143,7 @@ internal object SecretCheck {
         while (cursor < length) {
             val end = nextQuerySeparator(rawQuery, cursor)
             if (end > cursor) {
-                val eq = indexOfChar(rawQuery, '=', cursor, end)
+                val eq = UrlParts.indexOfChar(rawQuery, '=', cursor, end)
                 val nameEnd = if (eq < 0) end else eq
                 val normalized = UrlParts.normalizeQueryParamName(rawQuery.substring(cursor, nameEnd))
                 if (isSecret(normalized)) {
@@ -202,13 +202,15 @@ internal object SecretCheck {
         val authority = url.authority
         val atIndex = UrlParts.userinfoEndIndex(authority)
         val hasUserinfo = atIndex >= 0
+        val hasFusedPath = UrlParts.hasFusedAuthorityPath(url)
+        val hasStrippedSecrets = removedHeaders != null || hasUserinfo || queryStrip != null
 
-        if (removedHeaders == null && !hasUserinfo && queryStrip == null) {
+        if (!hasStrippedSecrets && !hasFusedPath) {
             return request
         }
 
         val cleanedUrl =
-            if (hasUserinfo || queryStrip != null) {
+            if (hasUserinfo || queryStrip != null || hasFusedPath) {
                 rebuildUrl(url, authority, atIndex, queryStrip)
             } else {
                 url
@@ -226,15 +228,17 @@ internal object SecretCheck {
                     }
                 }.build()
 
-        call.emitIfObserved(CoreEvents.SECRET_STRIPPED) {
-            SecretStripped(
-                callId = call.id,
-                headerNames =
-                    removedHeaders?.mapTo(LinkedHashSet(removedHeaders.size)) { it.caseSensitiveName }
-                        ?: emptySet(),
-                queryParameterNames = queryStrip?.removedNames ?: emptySet(),
-                targetOrigin = Origin.redactedTargetOrigin(url),
-            )
+        if (hasStrippedSecrets) {
+            call.emitIfObserved(CoreEvents.SECRET_STRIPPED) {
+                SecretStripped(
+                    callId = call.id,
+                    headerNames =
+                        removedHeaders?.mapTo(LinkedHashSet(removedHeaders.size)) { it.caseSensitiveName }
+                            ?: emptySet(),
+                    queryParameterNames = queryStrip?.removedNames ?: emptySet(),
+                    targetOrigin = Origin.redactedTargetOrigin(url),
+                )
+            }
         }
         return cleanedRequest
     }
@@ -307,7 +311,7 @@ internal object SecretCheck {
         while (cursor < length) {
             val end = nextQuerySeparator(rawQuery, cursor)
             if (end > cursor) {
-                val eq = indexOfChar(rawQuery, '=', cursor, end)
+                val eq = UrlParts.indexOfChar(rawQuery, '=', cursor, end)
                 val nameEnd = if (eq < 0) end else eq
                 val normalized = UrlParts.normalizeQueryParamName(rawQuery.substring(cursor, nameEnd))
                 if (isSecret(normalized)) {
@@ -340,7 +344,7 @@ internal object SecretCheck {
         while (cursor < length) {
             val end = nextQuerySeparator(rawQuery, cursor)
             if (end > cursor) {
-                val eq = indexOfChar(rawQuery, '=', cursor, end)
+                val eq = UrlParts.indexOfChar(rawQuery, '=', cursor, end)
                 val nameEnd = if (eq < 0) end else eq
                 val normalized = UrlParts.normalizeQueryParamName(rawQuery.substring(cursor, nameEnd))
                 if (isSecret(normalized)) {
@@ -350,20 +354,6 @@ internal object SecretCheck {
             cursor = end + 1
         }
         return false
-    }
-
-    private fun indexOfChar(
-        text: String,
-        ch: Char,
-        start: Int,
-        end: Int,
-    ): Int {
-        for (i in start until end) {
-            if (text[i] == ch) {
-                return i
-            }
-        }
-        return -1
     }
 
     private fun nextQuerySeparator(

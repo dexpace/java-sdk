@@ -11,25 +11,30 @@ import com.sun.management.ThreadMXBean
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.pagination.PageInfo
 import org.dexpace.sdk.core.pagination.PaginationStrategy
 import org.dexpace.sdk.core.pagination.Paginator
+import org.dexpace.sdk.core.pagination.RequestRebuilder
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.lang.management.ManagementFactory
+import java.net.MalformedURLException
 import java.net.URL
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -95,11 +100,162 @@ class UrlBoundaryGuardSweepTest {
         assertFalse(UrlParts.hasNoAuthority(strippedTwoAt))
 
         tryUrl("http", "x@good.example", -1, "@evil.example/steal?k=1#frag")?.let { nonSlashWithAuth ->
-            val stripped = UrlParts.stripUserinfo(nonSlashWithAuth)
-            assertEquals("good.example", stripped.host)
-            assertEquals("@evil.example/steal", stripped.path)
-            assertEquals("k=1", stripped.query)
-            assertEquals("frag", stripped.ref)
+            assertFailsWith<MalformedURLException>("fused authority+path must throw on stripUserinfo") {
+                UrlParts.stripUserinfo(nonSlashWithAuth)
+            }
+        }
+    }
+
+    private fun fusedAuthorityPathCandidates(): List<Pair<String, URL>> =
+        buildList {
+            add("auth + @evil path" to URL("http", "good.example", -1, "@evil.example/steal?api_key=K1&keep=1#frag"))
+            add("auth + .evil path" to URL("http", "good.example", -1, ".evil.example/steal?api_key=K1&keep=1#frag"))
+            add(
+                "auth + :SECRET_PW@evil path" to
+                    URL("http", "good.example", -1, ":SECRET_PW@evil.example/steal?api_key=K1&keep=1#frag"),
+            )
+            add("auth + relative path" to URL("http", "good.example", -1, "relative/steal?api_key=K1&keep=1#frag"))
+            tryUrl("http", "x@good.example", -1, "@evil.example/steal?api_key=K1&keep=1#frag")?.let {
+                add("userinfo@auth + @evil path" to it)
+            }
+            tryUrl("http", "user:pass@[bad", -1, "relative?api_key=K1&keep=1#frag")?.let {
+                add("userinfo@[bad + relative path" to it)
+            }
+        }
+
+    @Test
+    fun `fused authority and non-slash path is rejected across UrlParts, Origin, RequestRebuilder, and UrlRedactor`() {
+        val goodRoot = URL("http://good.example/v1")
+        val trustedPipeline =
+            HttpPipeline.builder(HttpTransport { req, _ -> okResponse(req) })
+                .trustOrigin("http://good.example")
+                .build()
+        val call =
+            Call(
+                id = 1L,
+                options = RequestOptions.EMPTY,
+                clock = Clock.SYSTEM,
+                trustRoot = goodRoot,
+                plan = trustedPipeline.plan,
+            )
+
+        for ((label, fusedUrl) in fusedAuthorityPathCandidates()) {
+            assertFailsWith<MalformedURLException>("$label: stripUserinfo must reject fused authority+path") {
+                UrlParts.stripUserinfo(fusedUrl)
+            }
+            assertFalse(Origin.hasValidOrigin(fusedUrl), "$label: hasValidOrigin must be false")
+            assertNull(Origin.of(fusedUrl), "$label: Origin.of must be null")
+            assertFalse(Origin.isSameOriginOrIdentity(fusedUrl, goodRoot), "$label: must not match trustRoot")
+            assertFalse(Origin.isSameOriginOrIdentity(goodRoot, fusedUrl), "$label: trustRoot must not match fused")
+            assertFalse(Origin.isSameOriginOrIdentity(fusedUrl, fusedUrl), "$label: must not trust itself")
+            assertFalse(Origin.isTrusted(call, fusedUrl), "$label: call must not trust fused URL")
+            assertEquals(UrlRedactor.MALFORMED, Origin.redactedTargetOrigin(fusedUrl), "$label: targetOrigin")
+
+            assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(fusedUrl), "$label: UrlRedactor.redact")
+            assertFailsWith<MalformedURLException>("$label: RequestRebuilder.setQueryParam must reject fused URL") {
+                RequestRebuilder.setQueryParam(fusedUrl, "page", "2")
+            }
+        }
+
+        // Malformed authority throws consistently whether path has a leading slash or not.
+        tryUrl("http", "user:pass@[bad", -1, "/relative")?.let { slashMalformed ->
+            assertFailsWith<MalformedURLException>("malformed authority with leading slash must throw") {
+                UrlParts.stripUserinfo(slashMalformed)
+            }
+        }
+    }
+
+    @Test
+    fun `fused authority and non-slash path is stripped by SecretCheck and ends Paginator`() {
+        val goodRoot = URL("http://good.example/v1")
+        val initial =
+            Request.builder()
+                .get()
+                .url(goodRoot)
+                .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer SEED_TOKEN")
+                .build()
+
+        for ((label, fusedUrl) in fusedAuthorityPathCandidates()) {
+            val events = mutableListOf<SecretStripped>()
+            val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .trustOrigin("http://good.example")
+                    .secretQueryParameter("api_key")
+                    .onRequest(Position.ATTEMPT) { req, _ ->
+                        req.newBuilder()
+                            .url(fusedUrl)
+                            .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
+                            .build()
+                    }
+                    .eventSink(secretStrippedSink(events))
+                    .build()
+            pipeline.send(Request.builder().get().url(goodRoot).build()).close()
+
+            val sent = transport.requests.single()
+            assertNull(sent.headers.get(HttpHeaderName.AUTHORIZATION), "$label: Authorization must strip")
+            assertEquals("", sent.url.authority, "$label: authority must be dropped, was ${sent.url}")
+            assertEquals("", sent.url.host, "$label: host must be dropped, was ${sent.url}")
+            assertTrue(UrlParts.hasNoAuthority(sent.url), "$label: hasNoAuthority must be true")
+            assertFalse(defaultCanSendTransport.canSend(sent.url), "$label: canSend must reject")
+            assertEquals("keep=1", sent.url.query, "$label: secret query must strip")
+            assertEquals("frag", sent.url.ref, "$label: fragment must stay intact")
+            assertEquals(UrlRedactor.MALFORMED, events.single().targetOrigin, "$label: event targetOrigin")
+
+            assertPaginatorStopsAtPageOne(label, initial, fusedUrl)
+        }
+    }
+
+    private fun assertPaginatorStopsAtPageOne(
+        label: String,
+        initial: Request,
+        nextUrl: URL,
+    ) {
+        val pipelineSeen = mutableListOf<Request>()
+        val paginatorPipeline =
+            HttpPipeline.builder(
+                HttpTransport { req, _ ->
+                    pipelineSeen.add(req)
+                    okResponse(req)
+                },
+            ).build()
+        val items = Paginator(paginatorPipeline, initial, singleNextTargetStrategy(nextUrl)).iterateAll().toList()
+        assertEquals(listOf("page-1"), items, "$label: pipeline paginator must stop at page 1")
+        assertEquals(1, pipelineSeen.size, "$label: transport must not receive page 2")
+
+        val senderSeen = mutableListOf<Request>()
+        val bareSender =
+            Sender { req, _ ->
+                senderSeen.add(req)
+                okResponse(req)
+            }
+        val senderItems = Paginator(bareSender, initial, singleNextTargetStrategy(nextUrl)).iterateAll().toList()
+        assertEquals(listOf("page-1"), senderItems, "$label: bare Sender paginator must stop at page 1")
+        assertEquals(1, senderSeen.size, "$label: bare Sender must not receive page 2")
+    }
+
+    @Test
+    fun `RequestRebuilder setQueryParam never promotes empty or userinfo-only authority paths into hosts`() {
+        val emptyAuth = URL("http", "", -1, "evil.example/steal?page=1#frag")
+        val rebuiltEmpty = RequestRebuilder.setQueryParam(emptyAuth, "page", "2")
+        assertEquals("", rebuiltEmpty.authority)
+        assertEquals("", rebuiltEmpty.host)
+        assertTrue(UrlParts.hasNoAuthority(rebuiltEmpty))
+        assertEquals("evil.example/steal", rebuiltEmpty.path)
+        assertEquals("page=2", rebuiltEmpty.query)
+        assertEquals("frag", rebuiltEmpty.ref)
+
+        val userinfoOnlySlash = URL("http://x@/p?page=1")
+        val rebuiltUserinfoSlash = RequestRebuilder.setQueryParam(userinfoOnlySlash, "page", "2")
+        assertEquals("x@", rebuiltUserinfoSlash.authority)
+        assertEquals("", rebuiltUserinfoSlash.host)
+        assertEquals("/p", rebuiltUserinfoSlash.path)
+        assertEquals("page=2", rebuiltUserinfoSlash.query)
+
+        tryUrl("http", "x@", -1, "evil.example/steal?page=1")?.let { userinfoNonSlash ->
+            assertFailsWith<MalformedURLException>("x@ with non-slash path must not promote path into host") {
+                RequestRebuilder.setQueryParam(userinfoNonSlash, "page", "2")
+            }
         }
     }
 
@@ -146,20 +302,18 @@ class UrlBoundaryGuardSweepTest {
         twoAtPipeline.send(Request.builder().get().url("https://seed.example/").build()).close()
         assertEquals("http://evil.example/p?keep=1#frag", twoAtTransport.requests.single().url.toExternalForm())
 
-        // Non-empty authority with non-slash '@evil.example/steal' path must never fuse into userinfo@evil.example.
-        val nonSlashUrl = URL("http", "good.example", -1, "@evil.example/steal?api_key=K1&keep=1#frag")
-        val nonSlashTransport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
-        val nonSlashPipeline =
-            HttpPipeline.builder(nonSlashTransport)
-                .secretQueryParameter("api_key")
-                .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().url(nonSlashUrl).build() }
+        // Fused authority+path without headers/query still drops its authority to an unaddressable URL.
+        val fusedOnlyUrl = URL("http", "good.example", -1, ":SECRET_PW@evil.example/steal")
+        val fusedOnlyTransport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val fusedOnlyPipeline =
+            HttpPipeline.builder(fusedOnlyTransport)
+                .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().url(fusedOnlyUrl).build() }
                 .build()
-        nonSlashPipeline.send(Request.builder().get().url("https://seed.example/").build()).close()
-        val sentNonSlash = nonSlashTransport.requests.single().url
-        assertEquals("good.example", sentNonSlash.host)
-        assertEquals("@evil.example/steal", sentNonSlash.path)
-        assertEquals("keep=1", sentNonSlash.query)
-        assertEquals("frag", sentNonSlash.ref)
+        fusedOnlyPipeline.send(Request.builder().get().url("http://good.example/").build()).close()
+        val sentFusedOnly = fusedOnlyTransport.requests.single().url
+        assertEquals("", sentFusedOnly.authority)
+        assertEquals("", sentFusedOnly.host)
+        assertTrue(UrlParts.hasNoAuthority(sentFusedOnly))
     }
 
     @Test
@@ -265,6 +419,9 @@ class UrlBoundaryGuardSweepTest {
         }
 
         assertEquals("ftp:/path", UrlRedactor.redactUrlValue("ftp:/path"))
+        assertEquals("ftp:/path", UrlRedactor.redact(URL("ftp:/path")))
+        assertEquals("file:/tmp/a", UrlRedactor.redactUrlValue("file:/tmp/a"))
+        assertEquals("file:/tmp/a", UrlRedactor.redact(URL("file:/tmp/a")))
         assertEquals("custom:/path", UrlRedactor.redactUrlValue("custom:/path"))
         assertEquals("custom:/path?***", UrlRedactor.redactUrlValue("custom:/path?token=SECRET"))
         assertEquals("wss://h.example/users/@me", UrlRedactor.redactUrlValue("wss://h.example/users/@me"))
@@ -277,6 +434,74 @@ class UrlBoundaryGuardSweepTest {
             Origin.redactedTargetOrigin(URL("http", "", -1, "user:SECRET_PW@evil.example/steal")),
         )
         assertEquals(UrlRedactor.MALFORMED, Origin.redactedTargetOrigin(URL("http://x@/p")))
+    }
+
+    @Test
+    fun `UrlRedactor rejects authority-less non-http URLs with at-sign in path and single leading backslash`() {
+        val authorityLessCredUrls =
+            listOf(
+                "ftp:user:SECRET@host/p",
+                "ftp:/user:SECRET@host/p",
+                "file:/user:SECRET@host/p",
+                "jar:http://user:SECRET@host/a.jar!/b",
+            )
+        for (raw in authorityLessCredUrls) {
+            val redactedUrl = UrlRedactor.redact(URL(raw))
+            assertEquals(UrlRedactor.MALFORMED, redactedUrl, "redact(URL) must reject $raw")
+            assertFalse(redactedUrl.contains("SECRET"), "redact(URL) leaked secret for $raw: $redactedUrl")
+
+            val redactedValue = UrlRedactor.redactUrlValue(raw)
+            assertEquals(UrlRedactor.MALFORMED, redactedValue, "redactUrlValue must reject $raw")
+            assertFalse(redactedValue.contains("SECRET"), "redactUrlValue leaked secret for $raw: $redactedValue")
+        }
+
+        val singleBackslashValues =
+            listOf(
+                "\\user:SECRET@host/p",
+                "\\user:SECRET@host/p?token=SECRET_Q",
+                " \\user:SECRET@host/p",
+                "\\user:SECRET",
+            )
+        for (raw in singleBackslashValues) {
+            val redacted = UrlRedactor.redactUrlValue(raw)
+            assertEquals(UrlRedactor.MALFORMED, redacted, "redactUrlValue must reject single leading backslash: $raw")
+            assertFalse(redacted.contains("SECRET"), "leaked secret for $raw: $redacted")
+        }
+
+        // Benign authority-less non-HTTP paths remain intact.
+        assertEquals("ftp:/path", UrlRedactor.redact(URL("ftp:/path")))
+        assertEquals("ftp:/path", UrlRedactor.redactUrlValue("ftp:/path"))
+        assertEquals("file:/tmp/a", UrlRedactor.redact(URL("file:/tmp/a")))
+        assertEquals("file:/tmp/a", UrlRedactor.redactUrlValue("file:/tmp/a"))
+    }
+
+    @Test
+    fun `UrlParts boundary predicates and UrlRedactor normalizeAllowedSet enforce shared invariants`() {
+        val fused = URL("http", "good.example", -1, "@evil.example/steal")
+        val noAuth = URL("http", "", -1, "relative/path")
+        val validSlash = URL("http", "good.example", -1, "/ok")
+        val validEmpty = URL("http", "good.example", -1, "")
+
+        assertTrue(UrlParts.hasFusedAuthorityPath(fused))
+        assertTrue(UrlParts.hasMalformedAuthorityOrPath(fused))
+        assertFalse(UrlParts.hasFusedAuthorityPath(noAuth))
+        assertTrue(UrlParts.hasMalformedAuthorityOrPath(noAuth))
+        assertFalse(UrlParts.hasFusedAuthorityPath(validSlash))
+        assertFalse(UrlParts.hasMalformedAuthorityOrPath(validSlash))
+        assertFalse(UrlParts.hasFusedAuthorityPath(validEmpty))
+        assertFalse(UrlParts.hasMalformedAuthorityOrPath(validEmpty))
+
+        assertEquals(1, UrlParts.indexOfChar("a=b=c", '=', 1, 4))
+        assertEquals(3, UrlParts.indexOfChar("a=b=c", '=', 2, 4))
+        assertEquals(-1, UrlParts.indexOfChar("a=b=c", '=', 2, 3))
+        assertTrue(UrlParts.allAsciiDigits("12345"))
+        assertTrue(UrlParts.allAsciiDigits("ab12cd", 2, 4))
+        assertTrue(UrlParts.allAsciiDigits("abc", 3, 3))
+        assertFalse(UrlParts.allAsciiDigits("12a4"))
+
+        assertSame(UrlRedactor.DEFAULT_ALLOWED, UrlRedactor.normalizeAllowedSet(UrlRedactor.DEFAULT_ALLOWED))
+        assertSame(UrlRedactor.DEFAULT_ALLOWED, UrlRedactor.normalizeAllowedSet(setOf("API-VERSION")))
+        assertEquals(setOf("foo", "bar"), UrlRedactor.normalizeAllowedSet(setOf("Foo", "BAR")))
     }
 
     @Test

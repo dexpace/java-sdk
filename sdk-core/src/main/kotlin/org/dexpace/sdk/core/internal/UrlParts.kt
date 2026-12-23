@@ -21,7 +21,8 @@ import java.util.Locale
  * guarantees that what logs and events redact matches what the secret check strips.
  *
  * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
- * for both Kotlin and Java callers. Only [isHttpScheme] and [hasNoAuthority] are public, for the transports.
+ * for both Kotlin and Java callers. Only [isHttpScheme], [hasNoAuthority],
+ * [hasFusedAuthorityPath], and [hasMalformedAuthorityOrPath] are public, for the transports.
  */
 @InternalDexpaceApi
 public object UrlParts {
@@ -43,13 +44,17 @@ public object UrlParts {
      * When stripping leaves an empty authority (e.g. `http://x@…`), builds an authority-less URL
      * (`authority == ""`, [hasNoAuthority] `true`) rather than concatenating `"://"` onto the path,
      * so path text can never be promoted into a host or userinfo (TRUST-3, TRUST-9, PAGE-37,
-     * TRANSPORT-38).
+     * TRANSPORT-38). Throws [MalformedURLException] when a non-empty remaining authority is paired
+     * with a non-empty path that does not begin with `'/'` (RFC 3986 §3.3 `path-abempty`).
      */
     @JvmSynthetic
     internal fun stripUserinfo(url: URL): URL {
         val authority = url.authority
         val at = userinfoEndIndex(authority)
         if (at < 0) {
+            if (hasFusedAuthorityPath(url)) {
+                throw MalformedURLException("Authority-bearing URL path must start with '/'")
+            }
             return url
         }
         return rebuildUrl(
@@ -70,8 +75,9 @@ public object UrlParts {
      * instead of concatenating `"://"` onto the path, keeping `authority == ""` and
      * [hasNoAuthority] `true` so transports reject it (TRANSPORT-38) and path text is never
      * promoted into a host or userinfo (TRUST-3, TRUST-9, PAGE-37). When the remaining authority
-     * is non-empty and the path is non-empty without a leading `'/'`, builds from components so
-     * path text cannot fuse into the authority either.
+     * is non-empty and the path is non-empty without a leading `'/'`, never returns a fused
+     * authority+path `URL`: throws [MalformedURLException] when [fallbackOnMalformed] is `false`,
+     * or returns an authority-less `URL` when [fallbackOnMalformed] is `true`.
      */
     @JvmSynthetic
     internal fun rebuildUrl(
@@ -88,8 +94,10 @@ public object UrlParts {
             return withoutAuthority(url.protocol, path, query, ref)
         }
         if (!path.isNullOrEmpty() && !path.startsWith("/")) {
-            val hostPort = if (remainingStart > 0) authority.substring(remainingStart) else authority
-            return rebuildFromParts(url.protocol, hostPort, buildFile(path, query, ref))
+            if (!fallbackOnMalformed) {
+                throw MalformedURLException("Authority-bearing URL path must start with '/'")
+            }
+            return withoutAuthority(url.protocol, path, query, ref)
         }
         val rebuilt =
             buildString(url.toExternalForm().length) {
@@ -178,7 +186,7 @@ public object UrlParts {
         val portSeparator = portSeparatorIndex(hostAndPort)
         val host = if (portSeparator < 0) hostAndPort else hostAndPort.substring(0, portSeparator)
         val portText = if (portSeparator < 0) "" else hostAndPort.substring(portSeparator + 1)
-        val port = if (portText.isEmpty()) -1 else portText.takeIf { it.all { c -> c in '0'..'9' } }?.toIntOrNull()
+        val port = if (portText.isEmpty()) -1 else portText.takeIf { allAsciiDigits(it) }?.toIntOrNull()
         val kept =
             if (port == null || (':' in host && !isOneBracketedLiteral(host))) {
                 null
@@ -275,6 +283,64 @@ public object UrlParts {
      * re-parse reads with host `h`. Public in the internal tier for the transports.
      */
     public fun hasNoAuthority(url: URL): Boolean = isHttpScheme(url.protocol) && url.authority.isNullOrEmpty()
+
+    /**
+     * Returns `true` when [url] has a non-empty authority paired with a non-empty path that does
+     * not begin with `'/'` (violating RFC 3986 §3.3 `path-abempty`). `java.net.URL.toExternalForm()`
+     * and `toURI()` concatenate authority and path verbatim in that state, fusing path text such as
+     * `@evil.example/steal` or `.evil.example/steal` into the authority (TRUST-1, TRUST-3,
+     * TRANSPORT-38, OBS-16). Public in the internal tier for the transports.
+     */
+    @InternalDexpaceApi
+    public fun hasFusedAuthorityPath(url: URL): Boolean {
+        val path = url.path
+        return !url.authority.isNullOrEmpty() && !path.isNullOrEmpty() && !path.startsWith("/")
+    }
+
+    /**
+     * Returns `true` when [url] either is an `http` or `https` URL with no authority
+     * ([hasNoAuthority]) or pairs a non-empty authority with a non-slash path
+     * ([hasFusedAuthorityPath]). Public in the internal tier for the transports.
+     */
+    @InternalDexpaceApi
+    public fun hasMalformedAuthorityOrPath(url: URL): Boolean = hasNoAuthority(url) || hasFusedAuthorityPath(url)
+
+    /**
+     * Returns the index of the first occurrence of [ch] in `text[start until end]`, or `-1` if
+     * absent.
+     */
+    @JvmSynthetic
+    internal fun indexOfChar(
+        text: String,
+        ch: Char,
+        start: Int,
+        end: Int,
+    ): Int {
+        for (i in start until end) {
+            if (text[i] == ch) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    /**
+     * Returns `true` iff every character in `text[start until end]` is an ASCII digit (`'0'..'9'`).
+     * Returns `true` for an empty slice (`start >= end`).
+     */
+    @JvmSynthetic
+    internal fun allAsciiDigits(
+        text: String,
+        start: Int = 0,
+        end: Int = text.length,
+    ): Boolean {
+        for (i in start until end) {
+            if (text[i] !in '0'..'9') {
+                return false
+            }
+        }
+        return true
+    }
 
     /**
      * Compares [a] and [b] for equality folding ASCII `'A'`..`'Z'` to `'a'`..`'z'` and nothing

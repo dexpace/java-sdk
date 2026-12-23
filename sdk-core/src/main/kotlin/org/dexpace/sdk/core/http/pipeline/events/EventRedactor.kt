@@ -82,7 +82,6 @@ internal object EventRedactor {
         return builder.build()
     }
 
-    @Suppress("LongParameterList")
     private fun appendRedactedHeader(
         builder: Headers.Builder,
         name: String,

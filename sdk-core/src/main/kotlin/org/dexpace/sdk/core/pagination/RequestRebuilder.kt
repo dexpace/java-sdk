@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.common.PercentEncoding
 import org.dexpace.sdk.core.http.common.QueryParams
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.internal.UrlParts
 import java.net.URL
 
 /**
@@ -128,28 +129,12 @@ internal object RequestRebuilder {
     private fun rebuildUrl(
         source: URL,
         query: String,
-    ): URL {
-        val spec =
-            buildString {
-                append(source.protocol).append("://")
-                val userInfo = source.userInfo
-                if (!userInfo.isNullOrEmpty()) {
-                    append(userInfo).append('@')
-                }
-                append(source.host)
-                val port = source.port
-                if (port >= 0) {
-                    append(':').append(port)
-                }
-                append(source.path.orEmpty())
-                if (query.isNotEmpty()) {
-                    append('?').append(query)
-                }
-                val ref = source.ref
-                if (!ref.isNullOrEmpty()) {
-                    append('#').append(ref)
-                }
-            }
-        return URL(spec)
-    }
+    ): URL =
+        UrlParts.rebuildUrl(
+            url = source,
+            authority = source.authority,
+            atIndex = -1,
+            query = query.ifEmpty { null },
+            fallbackOnMalformed = false,
+        )
 }
