@@ -165,6 +165,47 @@ class SecurityEngineRegressionTest {
     }
 
     @Test
+    fun `query param combining literal plus and percent-escape matches decoded plus name`() {
+        val sent = CopyOnWriteArrayList<Request>()
+        val targetUrl = "https://other.example/x?a+b%5Fc=SECRET&a%20b_c=SPACEUNDER"
+        val transport =
+            FakeHttpTransport()
+                .enqueueSync { req, _ ->
+                    sent.add(req)
+                    Response.builder()
+                        .request(req)
+                        .status(Status.FOUND)
+                        .protocol(Protocol.HTTP_1_1)
+                        .addHeader(HttpHeaderName.LOCATION.caseSensitiveName, targetUrl)
+                        .body(CloseCountingResponseBody.ofText("302"))
+                        .build()
+                }
+                .enqueueSync { req, _ ->
+                    sent.add(req)
+                    okResponse(req)
+                }
+
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .secretQueryParameter("a+b_c")
+                .build()
+
+        pipeline.send(getRequest("https://api.example/start")).close()
+
+        assertEquals(2, sent.size)
+        assertEquals("a%20b_c=SPACEUNDER", sent[1].url.query)
+
+        val redacted =
+            UrlRedactor.redact(
+                url = URL("https://api.example/x?a+b%5Fc=SECRET&a%20b_c=PUBLICUNDER"),
+                allowedQueryParams = setOf("a+b_c", "a b_c"),
+                secretQueryParams = setOf("a+b_c"),
+            )
+        assertFalse(redacted.contains("SECRET"), redacted)
+        assertTrue(redacted.contains("a%20b_c=PUBLICUNDER"), redacted)
+    }
+
+    @Test
     fun `Turkish locale does not break query parameter secret matching or UrlRedactor`() {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.forLanguageTag("tr-TR"))
