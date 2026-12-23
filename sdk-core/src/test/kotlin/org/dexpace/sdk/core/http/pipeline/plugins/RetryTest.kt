@@ -78,30 +78,11 @@ import kotlin.test.assertTrue
  * [ServerOverrideRetryPredicate] on both blocking (`send`) and asynchronous (`sendAsync`) drivers
  * (SD-54, SD-55, RETRY-1..50, CALL-4, CALL-6, XCUT-1, 3, 5..7, 10, BODY-5, HTTP-9).
  *
- * Legacy test dispositions (replaces `RetryStepTest`, `DefaultAsyncRetryStepTest`,
- * `RetryRecoveryTest`, `BackoffCalculatorTest`, `RetrySettingsTest`,
- * `RetryDefaultsReconciliationTest`, `HttpRetryOptionsBuilderTest`, `RetryPolicySupportTest`):
- * - Status, exception, `Retryable` capability, body replayability, method idempotency,
- *   `idempotencyHeader`, per-call `maxRetries`, sequential reuse, `attemptHeader`, `fixedDelay`,
- *   exponential backoff + jitter, `Retry-After` precedence, `ServerOverrideRetryPredicate`,
- *   close-before-backoff, close-throws resilience, suppressed trail with skip-self, scheduler
- *   rejection, cancel-during-backoff, real multi-threaded scheduler, and stack-safe zero-delay
- *   iteration cases: ported below across both drivers.
- * - `RetryStepTest` "negative maxRetries is clamped to the default retry count": *changed* by
- *   SD-54 — `Retry.builder().maxRetries(-1).build()` throws `IllegalArgumentException`.
- * - `RetryStepTest` / `DefaultAsyncRetryStepTest` "throwing predicate wrapped in
- *   IllegalStateException" and "throwing delayFromCondition falls back to default delay": *changed*
- *   by SD-23 — exceptions from `shouldRetry` and `delay` propagate unchanged after closing any held
- *   response and attaching the suppressed trail.
- * - `RetryRecoveryTest` "totalTimeout clamping hint and waiting": *changed* by SD-55 / RETRY-46 —
- *   Retry gives up without waiting when the chosen delay exceeds `maxWait` or is not shorter than
- *   the call deadline's remaining time.
- * - `RetryStepTest` "RuntimeException wrapping IOException is retried" / `RetryRecoveryTest`
- *   "Retryable RuntimeException is retried": *changed* by SD-23 / XCUT-6 — non-`IOException`
- *   exceptions propagate unchanged after one attempt.
- * - `RetryStepTest` "InterruptedIOException from transport is never retried regardless of flag":
- *   *changed* by SD-55 / RETRY-24 — `InterruptedIOException` on an uninterrrupted, uncancelled
- *   thread (e.g. OkHttp timeout) is retried; any I/O failure on an interrupted thread is not.
+ * Covers status and exception classification, [Retryable] capability, body replayability and
+ * method idempotency, `idempotencyHeader`, per-call `maxRetries`, `attemptHeader`, delay
+ * precedence (override, pacing headers, `fixedDelay`, exponential backoff with jitter),
+ * `maxWait` and deadline give-up, response closing and suppressed-exception trails, scheduler
+ * rejection, cancellation during backoff, and stack-safe iteration.
  */
 class RetryTest {
     private enum class DriverMode {
@@ -315,6 +296,9 @@ class RetryTest {
         assertSame(delayFunction, derived.delay)
         assertEquals(HttpHeaderName.fromString("X-Idempotency-Key"), derived.idempotencyHeader)
         assertEquals(HttpHeaderName.fromString("X-Attempt"), derived.attemptHeader)
+
+        val clearedDelay = original.newBuilder().delay(null).build()
+        assertNull(clearedDelay.delay, "delay(null) must clear any custom RetryDelay override")
     }
 
     @Test
@@ -1944,7 +1928,7 @@ class RetryTest {
             }
         }
 
-    // ---- J3 cross-slot rows: #238 (Auth + Idempotency across retry) & SD-21 replay input ------
+    // ---- Cross-slot integration: #238 (Auth + Idempotency across retry) & SD-21 replay input ----
 
     @Test
     fun `issue 238 retried POST carries Auth header and the first attempt Idempotency-Key across both drivers`() {

@@ -58,81 +58,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Exhaustive dual-driver (`send` and `sendAsync`) test suite for [Redirect], [RedirectContext],
- * [RedirectPredicate], and [UrlResolver].
+ * Dual-driver (`send` and `sendAsync`) test suite for [Redirect], [RedirectContext],
+ * [RedirectPredicate], and [UrlResolver] (REDIR-1..31, TRUST-1..8, CALL-4..7).
  *
- * ## Dispositions of `RedirectStepTest` and `HttpRedirectOptionsBuilderTest`
- * - `stage is REDIRECT and final` -> dropped (legacy `Stage` enum retired; slot registration and
- *   class finality verified here and in `RedactedToStringTest`).
- * - `follows 301 with Location header on a GET request`, `follows 302 on GET`,
- *   `follows 307 on POST with replayable body`, `follows 308 on PUT with replayable body`,
- *   `does NOT follow 301 on POST by default`, `303 with follow303 false does not follow`,
- *   `307 with non-replayable body throws IllegalStateException`,
- *   `301 POST with non-replayable body throws IllegalStateException when POST is allowed`,
- *   `302 PUT with replayable body is followed when PUT is allowed`,
- *   `exception from recreateRedirectRequest closes current response before propagating`
- *   -> ported to `status x method x body matrix across both drivers`.
- * - `strips Authorization header on redirect`,
- *   `strips Cookie and Proxy-Authorization on a cross-origin redirect`,
- *   `retains Cookie on a same-origin redirect`,
- *   `strips Authorization even on same-origin redirect`
- *   -> ported to `credential hygiene across same-origin, trusted-origin, foreign, and origin-less hops`
- *   (cross-origin `Cookie` and `Proxy-Authorization` stripping now enforced by `SecretCheck`).
- * - `303 with follow303 true re-issues as GET and drops body`,
- *   `strips Cookie and Proxy-Authorization on a 303 cross-origin redirect`,
- *   `303 with follow303 preserves non-content non-auth headers verbatim`,
- *   `303 with follow303 strips mixed-case Content-Type and Content-Length`
- *   -> ported to `303 followed by follow303 or custom predicate re-issues as body-less GET`.
- * - `loop detection returns last response without infinite loop`,
- *   `loop detection returns response with body still open`
- *   -> ported to `loop detection returns current redirect response with body open`.
- * - `max hops returns the last redirect response without throwing`,
- *   `maxHops zero disables redirect following entirely`
- *   -> ported to `maxHops zero, N - 1, N, and N + 1 boundary behavior`.
- * - `missing Location header returns the redirect response unchanged`,
- *   `empty Location header returns the current response`
- *   -> ported to `missing and empty Location return unfollowed without consulting predicate`.
- * - `relative Location URL is resolved against current request URI`
- *   -> ported to `RFC 3986 relative Location resolution and absolute Location preservation`.
- * - `malformed Location URL returns current response without redirecting`,
- *   `Location header with invalid characters triggers IllegalArgumentException path`,
- *   `unresolvable relative Location is logged at WARN with its query dropped`,
- *   `unresolvable absolute Location is logged with its fragment token redacted`,
- *   `unresolvable Location the redactor parses is logged with its userinfo redacted`,
- *   `unresolvable scheme-relative Location is logged with its userinfo and query redacted`,
- *   `unresolvable Location the redactor parses keeps allow-listed query values in the log`,
- *   `Location with an unknown scheme is logged with its query dropped`,
- *   `Location is logged redacted when the request URL itself fails URI parsing`
- *   -> ported to `unresolvable and malformed Locations return unfollowed with redacted WARN logs`.
- * - `Location header with unsupported scheme triggers MalformedURLException path`
- *   -> ported to `target schemes follow only http and https`.
- * - `custom shouldRedirect predicate overrides the default`,
- *   `custom shouldRedirect predicate receives accurate condition`
- *   -> ported to `custom shouldRedirect predicate overrides default, inspects context, and closes on throw`.
- * - `200 response returns immediately without consulting predicate`,
- *   `404 status does not trigger redirect`,
- *   `300 multiple-choices is not auto-followed`,
- *   `304 not-modified is not auto-followed`
- *   -> ported to `non-redirect status codes return unfollowed without consulting predicate`.
- * - `userinfo in Location is stripped before reissue`,
- *   `stripping userinfo preserves percent-encoding in path and query`,
- *   `stripping userinfo preserves an IPv6 literal host with brackets, port, path, and query`,
- *   `IPv6 literal host without userinfo passes through with brackets preserved`
- *   -> ported to `host forms, userinfo stripping, IPv6 brackets, explicit ports, and percent-encoding`.
- * - `HTTPS to HTTP downgrade throws IllegalStateException by default`,
- *   `HTTPS to HTTP downgrade is followed when allowSchemeDowngrade is true`,
- *   `HTTP to HTTP redirect is unaffected by scheme downgrade policy`
- *   -> ported to `scheme downgrade rejects HTTPS to HTTP by default and logs WARN when opted in`.
- * - `prior response is closed before reissuing`
- *   -> ported to `prior 3xx response is closed before issuing follow-up hop`.
- * - `redirect hop computes from and target URLs correctly for redirect_from_url and redirect_target_url fields`
- *   -> ported to `followed hops emit RedirectFollowed event and structured log with redacted URLs`.
- * - `allowedMethods is a defensive copy decoupled from the caller's EnumSet`,
- *   `builder sets maxHops and leaves other fields at defaults`,
- *   `newBuilder round-trips scalar fields`
- *   -> ported to `builder defaults, validation, newBuilder round-trip, and unmodifiable allowedMethods`.
- * - `full pipeline integration with append and build follows redirect end-to-end`
- *   -> covered across every dual-driver pipeline test below.
+ * Covers status/method/body following, 303 GET rewriting and `Content-*` stripping, same-origin
+ * vs cross-origin credential hygiene, RFC 3986 relative resolution and userinfo stripping, HTTPS
+ * downgrade enforcement, loop detection, `maxHops` bounds, custom predicates, response closing,
+ * structured logs and `RedirectFollowed` events, and deadline/cancellation handling between hops.
  */
 class RedirectTest {
     private enum class DriverMode {
@@ -1494,8 +1426,12 @@ class RedirectTest {
                 .onFailure(Position.CALL) { _, _ -> IOException("mapped-by-call-hook") }
                 .install(
                     Redirect.builder()
-                        .shouldRedirect {
-                            Thread.currentThread().interrupt()
+                        .shouldRedirect { ctx ->
+                            if (mode == DriverMode.SYNC) {
+                                Thread.currentThread().interrupt()
+                            } else {
+                                ctx.call.cancel(byDeadline = false)
+                            }
                             true
                         }
                         .build(),
@@ -1516,10 +1452,10 @@ class RedirectTest {
         } finally {
             Thread.interrupted()
         }
-        assertEquals(1, transport.callCount, "hop 1 must not dispatch when interrupted")
+        assertEquals(1, transport.callCount, "hop 1 must not dispatch when aborted")
         assertEquals(1, attemptHooks.get(), "hop 1 ATTEMPT hooks must not run")
-        assertEquals(1, firstBody.closeCount, "3xx must be closed on interruption")
-        assertTrue(followedEvents.isEmpty(), "RedirectFollowed must not emit when interrupted")
+        assertEquals(1, firstBody.closeCount, "3xx must be closed on abort")
+        assertTrue(followedEvents.isEmpty(), "RedirectFollowed must not emit when aborted")
         assertEquals(CallFinished.Outcome.CANCELLED, finishedEvents.single().outcome)
         assertEquals(0, finishedEvents.single().hops, "CallFinished.hops must not count aborted hop")
     }

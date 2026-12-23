@@ -25,18 +25,10 @@ import kotlin.test.assertTrue
 /**
  * Unit tests for internal [RetryAfter] and [maxPacingDelay] (SD-55, RETRY-13, RETRY-15..22).
  *
- * Legacy test dispositions (replaces `RetryAfterParserTest`):
- * - All numeric `Retry-After` integer, fractional, zero, negative, whitespace, float-suffix,
- *   hex-float, leading-plus, exponent, NaN, Infinity, and 365-day ceiling cases: ported below.
- * - All IMF-fixdate HTTP-date future, past, malformed, single-digit day, inconsistent weekday,
- *   zone alias, and far-future ceiling cases: ported below, extended with RFC 850 (including
- *   RFC 9110 §5.6.7's 50-year two-digit-year rule) and ANSI C `asctime()` forms.
- * - All `retry-after-ms` and `x-ms-retry-after-ms` cases: ported below, extended with the
- *   365-day single-exit ceiling for oversized millisecond hints (`9223372036855`, `Long.MAX_VALUE`).
- * - All `X-RateLimit-Reset` cases: ported below, extended with `Long.MAX_VALUE / 2` and strict
- *   single-exit ceiling enforcement after positive `[100%, 120%]` jitter; `X-RateLimit-Reset` is
- *   consulted only when explicitly listed in the caller's header list.
- * - Header precedence and fall-through cases: ported onto `RetryAfter.parse(headers, headerNames, clock)`, the walk production runs.
+ * Covers numeric delay-seconds (integer and fractional), RFC 9110 §5.6.7 HTTP-dates (IMF-fixdate,
+ * RFC 850 with the 50-year two-digit-year rule, and ANSI C `asctime()`), millisecond pacing
+ * headers, `X-RateLimit-Reset` with positive jitter, ordered header precedence, lazy clock reads,
+ * and the single-exit 365-day ceiling.
  */
 class RetryAfterTest {
     private val now: Instant = Instant.parse("2024-06-01T12:00:00Z")
@@ -49,6 +41,12 @@ class RetryAfterTest {
         return builder.build()
     }
 
+    private fun parseValue(
+        name: HttpHeaderName,
+        value: String,
+        instant: Instant = now,
+    ): Duration? = RetryAfter.parse(Headers.Builder().set(name, value).build(), listOf(name), FixedClock(instant))
+
     private fun formatImfDate(instant: Instant): String =
         DateTimeFormatter.RFC_1123_DATE_TIME.format(ZonedDateTime.ofInstant(instant, ZoneOffset.UTC))
 
@@ -56,12 +54,12 @@ class RetryAfterTest {
 
     @Test
     fun `numeric Retry-After integer, zero, fractional, and whitespace parse accurately`() {
-        assertEquals(Duration.ofSeconds(5), RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "5", now))
-        assertEquals(Duration.ZERO, RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "0", now))
-        assertEquals(Duration.ofSeconds(7), RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "  7  ", now))
-        assertEquals(Duration.ofMillis(1500), RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "1.5", now))
-        assertEquals(Duration.ofMillis(250), RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "0.25", now))
-        assertEquals(Duration.ofMillis(2500), RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "2.5", now))
+        assertEquals(Duration.ofSeconds(5), parseValue(HttpHeaderName.RETRY_AFTER, "5", now))
+        assertEquals(Duration.ZERO, parseValue(HttpHeaderName.RETRY_AFTER, "0", now))
+        assertEquals(Duration.ofSeconds(7), parseValue(HttpHeaderName.RETRY_AFTER, "  7  ", now))
+        assertEquals(Duration.ofMillis(1500), parseValue(HttpHeaderName.RETRY_AFTER, "1.5", now))
+        assertEquals(Duration.ofMillis(250), parseValue(HttpHeaderName.RETRY_AFTER, "0.25", now))
+        assertEquals(Duration.ofMillis(2500), parseValue(HttpHeaderName.RETRY_AFTER, "2.5", now))
     }
 
     @Test
@@ -86,21 +84,21 @@ class RetryAfterTest {
                 "not-a-number",
             )
         for (raw in rejected) {
-            assertNull(RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, raw, now), "expected null for '$raw'")
+            assertNull(parseValue(HttpHeaderName.RETRY_AFTER, raw, now), "expected null for '$raw'")
         }
     }
 
     @Test
     fun `numeric Retry-After far-future and Long MAX_VALUE clamp to 365 days`() {
         val tenYearsSeconds = Duration.ofDays(3650).seconds.toString()
-        assertEquals(maxPacingDelay, RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, tenYearsSeconds, now))
+        assertEquals(maxPacingDelay, parseValue(HttpHeaderName.RETRY_AFTER, tenYearsSeconds, now))
         assertEquals(
             maxPacingDelay,
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, Long.MAX_VALUE.toString(), now),
+            parseValue(HttpHeaderName.RETRY_AFTER, Long.MAX_VALUE.toString(), now),
         )
         assertEquals(
             maxPacingDelay,
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "9".repeat(400), now),
+            parseValue(HttpHeaderName.RETRY_AFTER, "9".repeat(400), now),
         )
     }
 
@@ -110,38 +108,42 @@ class RetryAfterTest {
     fun `IMF-fixdate Retry-After parses future, past, single-digit day, informational weekday, and zone aliases`() {
         assertEquals(
             Duration.ofSeconds(60),
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, formatImfDate(now.plusSeconds(60)), now),
+            parseValue(HttpHeaderName.RETRY_AFTER, formatImfDate(now.plusSeconds(60)), now),
         )
         assertEquals(
             Duration.ZERO,
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, formatImfDate(now.minusSeconds(60)), now),
+            parseValue(HttpHeaderName.RETRY_AFTER, formatImfDate(now.minusSeconds(60)), now),
         )
         // Single-digit day with inconsistent weekday (1 Jun 2024 is Saturday, not Monday)
         assertEquals(
             Duration.ofSeconds(30),
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Mon, 1 Jun 2024 12:00:30 GMT", now),
+            parseValue(HttpHeaderName.RETRY_AFTER, "Mon, 1 Jun 2024 12:00:30 GMT", now),
         )
         // Zone aliases UTC, +0000, +00:00
         assertEquals(
             Duration.ofSeconds(15),
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Sat, 01 Jun 2024 12:00:15 UTC", now),
+            parseValue(HttpHeaderName.RETRY_AFTER, "Sat, 01 Jun 2024 12:00:15 UTC", now),
         )
         assertEquals(
             Duration.ofSeconds(15),
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Sat, 1 Jun 2024 12:00:15 +0000", now),
+            parseValue(HttpHeaderName.RETRY_AFTER, "Sat, 1 Jun 2024 12:00:15 +0000", now),
         )
         assertEquals(
             Duration.ofSeconds(15),
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Sat, 1 Jun 2024 12:00:15 +00:00", now),
+            parseValue(HttpHeaderName.RETRY_AFTER, "Sat, 1 Jun 2024 12:00:15 +00:00", now),
         )
         // Far-future clamps to 365 days
         assertEquals(
             maxPacingDelay,
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Fri, 31 Dec 9999 23:59:59 GMT", now),
+            parseValue(HttpHeaderName.RETRY_AFTER, "Fri, 31 Dec 9999 23:59:59 GMT", now),
         )
-        // Invalid calendar date returns null
-        assertNull(RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Sat, 31 Feb 2025 12:00:00 GMT", now))
-        assertNull(RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "not-a-date", now))
+        // Invalid calendar date and invalid weekday prefixes return null (RFC 9110 §5.6.7 / RETRY-15)
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER, "Sat, 31 Feb 2025 12:00:00 GMT", now))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER, "not-a-date", now))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER, "M, 01 Jun 2024 12:00:30 GMT", now))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER, "Mo, 01 Jun 2024 12:00:30 GMT", now))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER, "123, 01 Jun 2024 12:00:30 GMT", now))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER, "Xxx, 01 Jun 2024 12:00:30 GMT", now))
     }
 
     @Test
@@ -154,7 +156,7 @@ class RetryAfterTest {
         assertEquals(Instant.parse("1994-11-06T08:49:37Z"), parsed94)
         assertEquals(
             Duration.ZERO,
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Sunday, 06-Nov-94 08:49:37 GMT", ref),
+            parseValue(HttpHeaderName.RETRY_AFTER, "Sunday, 06-Nov-94 08:49:37 GMT", ref),
         )
 
         // Either side of the 50-year cutoff from 2026-12-16: -75 -> 2075 (future), -77 -> 1977 (past)
@@ -162,14 +164,14 @@ class RetryAfterTest {
         assertEquals(Instant.parse("2075-11-06T08:49:37Z"), parsed75)
         assertEquals(
             maxPacingDelay,
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Sunday, 06-Nov-75 08:49:37 GMT", ref),
+            parseValue(HttpHeaderName.RETRY_AFTER, "Sunday, 06-Nov-75 08:49:37 GMT", ref),
         )
 
         val parsed77 = RetryAfter.parseHttpDateInstant("Sunday, 06-Nov-77 08:49:37 GMT", ref)
         assertEquals(Instant.parse("1977-11-06T08:49:37Z"), parsed77)
         assertEquals(
             Duration.ZERO,
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Sunday, 06-Nov-77 08:49:37 GMT", ref),
+            parseValue(HttpHeaderName.RETRY_AFTER, "Sunday, 06-Nov-77 08:49:37 GMT", ref),
         )
 
         // Exact 50-year boundary year 2076: Dec 15 -> 2076, Dec 17 -> 1976
@@ -188,7 +190,7 @@ class RetryAfterTest {
         val ref = Instant.parse("2026-12-16T00:00:00Z")
         assertEquals(
             Duration.ofSeconds(45),
-            RetryAfter.parseHeaderValue(
+            parseValue(
                 HttpHeaderName.RETRY_AFTER,
                 "Monday, 16-Dec-26 00:00:45 GMT",
                 ref,
@@ -196,7 +198,7 @@ class RetryAfterTest {
         )
         assertEquals(
             Duration.ofSeconds(60),
-            RetryAfter.parseHeaderValue(
+            parseValue(
                 HttpHeaderName.RETRY_AFTER,
                 "Monday, 6-Nov-94 08:49:37 GMT",
                 Instant.parse("1994-11-06T08:48:37Z"),
@@ -210,8 +212,8 @@ class RetryAfterTest {
             RetryAfter.parseHttpDateInstant("Sunday, 01-Jun-10 00:00:00 GMT", ref2080),
         )
 
-        assertNull(RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Funday, 06-Nov-94 08:49:37 GMT", ref))
-        assertNull(RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Sunday, 31-Feb-26 08:49:37 GMT", ref))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER, "Funday, 06-Nov-94 08:49:37 GMT", ref))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER, "Sunday, 31-Feb-26 08:49:37 GMT", ref))
     }
 
     @Test
@@ -219,59 +221,59 @@ class RetryAfterTest {
         val beforeNov6 = Instant.parse("1994-11-06T08:48:37Z")
         assertEquals(
             Duration.ofMinutes(1),
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Sun Nov  6 08:49:37 1994", beforeNov6),
+            parseValue(HttpHeaderName.RETRY_AFTER, "Sun Nov  6 08:49:37 1994", beforeNov6),
         )
         // Single space before single-digit day and inconsistent weekday
         assertEquals(
             Duration.ofMinutes(1),
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Mon Nov 6 08:49:37 1994", beforeNov6),
+            parseValue(HttpHeaderName.RETRY_AFTER, "Mon Nov 6 08:49:37 1994", beforeNov6),
         )
         // Past asctime yields ZERO
         assertEquals(
             Duration.ZERO,
-            RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Sun Nov  6 08:49:37 1994", now),
+            parseValue(HttpHeaderName.RETRY_AFTER, "Sun Nov  6 08:49:37 1994", now),
         )
         // Two-digit day in future
         assertEquals(
             Duration.ofSeconds(20),
-            RetryAfter.parseHeaderValue(
+            parseValue(
                 HttpHeaderName.RETRY_AFTER,
                 "Sat Jun 01 12:00:20 2024",
                 now,
             ),
         )
         // Malformed asctime
-        assertNull(RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Xxx Nov  6 08:49:37 1994", now))
-        assertNull(RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER, "Sun Feb 30 08:49:37 2026", now))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER, "Xxx Nov  6 08:49:37 1994", now))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER, "Sun Feb 30 08:49:37 2026", now))
     }
 
     // ---- Millisecond variants ----
 
     @Test
     fun `retry-after-ms, x-ms-retry-after-ms, and custom headers parse milliseconds and clamp at 365 days`() {
-        assertEquals(Duration.ofMillis(1500), RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER_MS, "1500", now))
+        assertEquals(Duration.ofMillis(1500), parseValue(HttpHeaderName.RETRY_AFTER_MS, "1500", now))
         assertEquals(
             Duration.ofMillis(2500),
-            RetryAfter.parseHeaderValue(HttpHeaderName.X_MS_RETRY_AFTER_MS, "2500", now),
+            parseValue(HttpHeaderName.X_MS_RETRY_AFTER_MS, "2500", now),
         )
-        assertEquals(Duration.ZERO, RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER_MS, "0", now))
-        assertNull(RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER_MS, "-100", now))
-        assertNull(RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER_MS, "soon", now))
+        assertEquals(Duration.ZERO, parseValue(HttpHeaderName.RETRY_AFTER_MS, "0", now))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER_MS, "-100", now))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER_MS, "soon", now))
 
         // Unknown header falls back to ms
         val custom = HttpHeaderName.fromString("X-Custom-Retry-After-Ms")
-        assertEquals(Duration.ofMillis(640), RetryAfter.parseHeaderValue(custom, "640", now))
+        assertEquals(Duration.ofMillis(640), parseValue(custom, "640", now))
 
         // Oversized millisecond hints clamp cleanly to 365 days (never overflow toNanos())
-        val hugeMs = RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER_MS, "9223372036855", now)
+        val hugeMs = parseValue(HttpHeaderName.RETRY_AFTER_MS, "9223372036855", now)
         assertEquals(maxPacingDelay, hugeMs)
         assertEquals(maxPacingDelay.toNanos(), hugeMs?.toNanos())
 
-        val maxLongMs = RetryAfter.parseHeaderValue(HttpHeaderName.X_MS_RETRY_AFTER_MS, Long.MAX_VALUE.toString(), now)
+        val maxLongMs = parseValue(HttpHeaderName.X_MS_RETRY_AFTER_MS, Long.MAX_VALUE.toString(), now)
         assertEquals(maxPacingDelay, maxLongMs)
 
         // Overflow past Long returns null
-        assertNull(RetryAfter.parseHeaderValue(HttpHeaderName.RETRY_AFTER_MS, "99999999999999999999999999", now))
+        assertNull(parseValue(HttpHeaderName.RETRY_AFTER_MS, "99999999999999999999999999", now))
     }
 
     // ---- X-RateLimit-Reset & single exit clamp ----
@@ -283,17 +285,17 @@ class RetryAfterTest {
         val baseNanos = Duration.ofSeconds(10).toNanos()
         val upperNanos = (baseNanos.toDouble() * 1.2).toLong()
         repeat(50) {
-            val result = RetryAfter.parseHeaderValue(header, resetAt.toString(), now)
+            val result = parseValue(header, resetAt.toString(), now)
             assertNotNull(result)
             val nanos = result.toNanos()
             assertTrue(nanos in baseNanos..upperNanos, "jittered nanos $nanos must be in [$baseNanos, $upperNanos]")
         }
 
         val pastEpoch = now.minusSeconds(5).epochSecond.toString()
-        assertEquals(Duration.ZERO, RetryAfter.parseHeaderValue(header, pastEpoch, now))
-        assertEquals(Duration.ZERO, RetryAfter.parseHeaderValue(header, now.epochSecond.toString(), now))
-        assertNull(RetryAfter.parseHeaderValue(header, "-1", now))
-        assertNull(RetryAfter.parseHeaderValue(header, "not-an-epoch", now))
+        assertEquals(Duration.ZERO, parseValue(header, pastEpoch, now))
+        assertEquals(Duration.ZERO, parseValue(header, now.epochSecond.toString(), now))
+        assertNull(parseValue(header, "-1", now))
+        assertNull(parseValue(header, "not-an-epoch", now))
     }
 
     @Test
@@ -309,7 +311,7 @@ class RetryAfterTest {
         // Multiple draws ensure any jitter applied AFTER the clamp would exceed maxPacingDelay.
         for (input in extremeInputs) {
             repeat(50) {
-                val result = RetryAfter.parseHeaderValue(header, input, now)
+                val result = parseValue(header, input, now)
                 assertNotNull(result, "expected clamped duration for X-RateLimit-Reset=$input")
                 assertTrue(
                     result <= maxPacingDelay,

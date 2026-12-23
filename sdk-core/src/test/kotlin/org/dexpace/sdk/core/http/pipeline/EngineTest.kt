@@ -28,6 +28,7 @@ import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse
 import org.dexpace.sdk.core.http.pipeline.events.CallFinished
+import org.dexpace.sdk.core.http.pipeline.events.CallStarted
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
@@ -47,7 +48,9 @@ import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
+import org.dexpace.sdk.core.instrumentation.ContextScope
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
+import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.TracingScope
@@ -387,6 +390,137 @@ class EngineTest {
         derived.send(sampleReq).close()
         assertEquals(listOf("derived-only"), derivedTrace)
     }
+
+    @Test
+    fun `newBuilder round-trip preserves clock, defaults, sinks, executor, scheduler, propagators, and trust`() {
+        val clock = FixedClock()
+        val scheduler = ManualScheduler(clock)
+        val exec = Executor { it.run() }
+        val startedEvents = CopyOnWriteArrayList<String>()
+        val sink =
+            object : EventSink {
+                override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.CALL_STARTED
+
+                override fun <T : Any> accept(
+                    definition: EventDefinition<T>,
+                    payload: T,
+                    callId: Long,
+                ) {
+                    if (payload is CallStarted) {
+                        startedEvents.add(payload.operationName ?: "")
+                    }
+                }
+            }
+        val propagatedValues = CopyOnWriteArrayList<String>()
+        val tl = ThreadLocal<String>()
+        val propagator =
+            ContextPropagator {
+                val captured = tl.get()
+                Restorer {
+                    val prev = tl.get()
+                    tl.set(captured)
+                    ContextScope { if (prev == null) tl.remove() else tl.set(prev) }
+                }
+            }
+        val secretHeader = HttpHeaderName.fromString("X-Custom-Secret")
+        val seenRequests = CopyOnWriteArrayList<Request>()
+        val transport = buildNewBuilderRoundTripTransport(seenRequests, propagatedValues, tl)
+        val original =
+            HttpPipeline.builder(transport)
+                .clock(clock)
+                .defaults(RequestOptions.builder().operationName("roundtrip-op").build())
+                .eventSink(sink)
+                .executor(exec)
+                .scheduler(scheduler)
+                .propagate(propagator)
+                .secretHeader(secretHeader)
+                .secretQueryParameter("api_key")
+                .trustOrigin("https://trusted.example")
+                .install(Retry.builder().maxRetries(1).fixedDelay(Duration.ofSeconds(1)).build())
+                .build()
+
+        val derived = original.newBuilder().build()
+        assertSame(exec, derived.executor(), "executor must survive newBuilder()")
+        assertEquals(original.describe(), derived.describe(), "describe() must match across newBuilder()")
+
+        val req =
+            Request.builder()
+                .method(Method.GET)
+                .url(URL("https://api.example/start?api_key=K"))
+                .setHeader(secretHeader, "S3CR3T")
+                .build()
+        tl.set("ctx-42")
+        val future =
+            try {
+                derived.sendAsync(req)
+            } finally {
+                tl.remove()
+            }
+        assertFalse(future.isDone, "derived pipeline must inherit scheduler for async retry backoff")
+        clock.advance(Duration.ofSeconds(1))
+        scheduler.runDue()
+        future.get(5, TimeUnit.SECONDS).close()
+
+        assertEquals(listOf("roundtrip-op"), startedEvents, "defaults and eventSink must survive newBuilder()")
+        assertEquals(listOf("ctx-42"), propagatedValues, "propagator must survive newBuilder()")
+        assertEquals(4, seenRequests.size)
+        assertEquals("S3CR3T", seenRequests[1].headers.get(secretHeader), "trustOrigin must survive newBuilder()")
+        assertNull(seenRequests[2].headers.get(secretHeader), "secretHeader must survive newBuilder()")
+        assertNull(seenRequests[2].url.query, "secretQueryParameter must survive newBuilder()")
+    }
+
+    private fun buildNewBuilderRoundTripTransport(
+        seenRequests: MutableList<Request>,
+        propagatedValues: MutableList<String>,
+        tl: ThreadLocal<String>,
+    ): FakeHttpTransport =
+        FakeHttpTransport(asyncMode = true)
+            .enqueueHandler { req, _ ->
+                seenRequests.add(req)
+                propagatedValues.add(tl.get() ?: "missing")
+                CompletableFuture.completedFuture(
+                    Response.builder()
+                        .request(req)
+                        .status(Status.FOUND)
+                        .protocol(Protocol.HTTP_1_1)
+                        .addHeader(
+                            HttpHeaderName.LOCATION.caseSensitiveName,
+                            "https://trusted.example/next?api_key=K",
+                        )
+                        .body(CloseCountingResponseBody.ofText("r1"))
+                        .build(),
+                )
+            }
+            .enqueueHandler { req, _ ->
+                seenRequests.add(req)
+                CompletableFuture.completedFuture(
+                    Response.builder()
+                        .request(req)
+                        .status(Status.FOUND)
+                        .protocol(Protocol.HTTP_1_1)
+                        .addHeader(
+                            HttpHeaderName.LOCATION.caseSensitiveName,
+                            "https://untrusted.example/final?api_key=K",
+                        )
+                        .body(CloseCountingResponseBody.ofText("r2"))
+                        .build(),
+                )
+            }
+            .enqueueHandler { req, _ ->
+                seenRequests.add(req)
+                CompletableFuture.completedFuture(
+                    Response.builder()
+                        .request(req)
+                        .status(Status.SERVICE_UNAVAILABLE)
+                        .protocol(Protocol.HTTP_1_1)
+                        .body(CloseCountingResponseBody.ofText("503"))
+                        .build(),
+                )
+            }
+            .enqueueHandler { req, _ ->
+                seenRequests.add(req)
+                CompletableFuture.completedFuture(okResponse(req))
+            }
 
     @Test
     fun `sendAsync runs across direct, pool, and blocking or async transports and attaches abortHandle`() {
@@ -1924,7 +2058,7 @@ class EngineTest {
         kept.get().run()
 
         assertEquals(1, body.closeCount, "the carried response must close once")
-        assertSame(thrown, assertFailsWith<ExecutionException> { future.get() }.cause)
+        assertSame(thrown, assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }.cause)
     }
 
     @Test
