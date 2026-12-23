@@ -254,6 +254,8 @@ class OriginTest {
                 "https:/user:s3cret@api.example",
                 // `URL` quotes the whole input when it finds no scheme.
                 "//user:s3cret@api.example",
+                "user:s3cret@api.example",
+                "\\\\user:s3cret@api.example",
             )
         for (input in rejected) {
             val failure = assertFailsWith<IllegalArgumentException> { Origin.parseTrustedOrigin(input) }

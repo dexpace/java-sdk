@@ -293,6 +293,33 @@ class UrlRedactorTest {
     }
 
     @Test
+    fun `redactUrlValue masks userinfo in values with no scheme and in slash and backslash spellings`() {
+        val expected =
+            mapOf(
+                "user:S3CR3T@h.example" to "***:***@h.example",
+                "user:S3CR3T@h.example/x" to "***:***@h.example/x",
+                "S3CR3T@h.example/x?a=1" to "***:***@h.example/x?***",
+                "bob@corp:S3CR3T@h.example:8443/x" to "***:***@h.example:8443/x",
+                // A client that reads '\\' as '/' finds an authority behind any two of them.
+                "\\\\user:S3CR3T@h.example/x" to "\\\\***:***@h.example/x",
+                "/\\user:S3CR3T@h.example/x" to "/\\***:***@h.example/x",
+                "\\/user:S3CR3T@h.example\\x" to "\\/***:***@h.example\\x",
+                "\\\\\\user:S3CR3T@h.example" to "[malformed url]",
+                "wss:\\\\user:S3CR3T@h.example" to "[malformed url]",
+            )
+        for ((value, redacted) in expected) {
+            assertEquals(redacted, UrlRedactor.redactUrlValue(value), value)
+        }
+    }
+
+    @Test
+    fun `redactUrlValue keeps an at sign that belongs to a relative path`() {
+        for (path in listOf("/users/@me", "/a@b.example/x", "./a@b", "users/a@b.example", "/x:y@z", "../@me")) {
+            assertEquals(path, UrlRedactor.redactUrlValue(path))
+        }
+    }
+
+    @Test
     fun `allow-listed query parameter value containing semicolon is redacted whole`() {
         val out = UrlRedactor.redact(URL("https://api.example/x?api-version=1;sig=S3CR3T"))
         assertEquals("https://api.example/x?api-version=***", out)

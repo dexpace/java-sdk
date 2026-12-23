@@ -54,6 +54,7 @@ public object UrlRedactor {
     private const val USERINFO_REDACTED = "***:***"
     private const val MALFORMED = "[malformed url]"
     private const val SCHEME_SEPARATOR = "://"
+    private const val AUTHORITY_SLASHES = 2
     private const val HTTPS_SCHEME_PREFIX = "https:"
 
     // StringBuilder slack reserved for the userinfo + scheme insertion on rebuild. Tuned,
@@ -118,8 +119,9 @@ public object UrlRedactor {
      * be absolute, scheme-relative, or relative. A parseable absolute value is redacted like
      * [redact], and a scheme-relative value (`//…`) is redacted as the `https` URL it denotes and
      * written back without the scheme. Any other value with an authority (such as an unknown
-     * scheme like `wss://…`) masks the authority's userinfo up to its last `@`, and an unparseable
-     * or relative value drops any query or fragment behind `?***` while keeping its path.
+     * scheme like `wss://…`, a leading `\\`, or a missing scheme) masks the authority's userinfo up to
+     * its last `@`, and an unparseable or relative value drops any query or fragment behind `?***`
+     * while keeping its path.
      *
      * @param allowedQueryParams query parameter names whose values are kept (see [redact]).
      */
@@ -167,11 +169,16 @@ public object UrlRedactor {
         val suffix = if (base.length == value.length) "" else "?$REDACTED"
         val schemeSep = base.indexOf(SCHEME_SEPARATOR)
         val colon = base.indexOf(':')
+        // Clients read a leading backslash as a slash, so `\\` and `/\` open an authority as `//` does.
+        val leadingSlashes = base.takeWhile { it == '/' || it == '\\' }.length
         return when {
-            base.startsWith("///") -> MALFORMED
-            base.startsWith("//") -> maskAuthorityUserinfo(base, authStart = 2) + suffix
+            leadingSlashes > AUTHORITY_SLASHES -> MALFORMED
+            leadingSlashes == AUTHORITY_SLASHES -> maskAuthorityUserinfo(base, authStart = AUTHORITY_SLASHES) + suffix
             schemeSep > 0 && isValidScheme(base, schemeSep) -> redactUnparseableSchemeAuthority(base, schemeSep, suffix)
             colon > 0 && isAuthorityRequiredScheme(base.substring(0, colon)) -> MALFORMED
+            // A URL missing its scheme, `user:secret@host/x`, reads as a relative path whose first segment
+            // is the authority the caller meant.
+            leadingSlashes == 0 -> maskAuthorityUserinfo(base, authStart = 0) + suffix
             else -> base + suffix
         }
     }
