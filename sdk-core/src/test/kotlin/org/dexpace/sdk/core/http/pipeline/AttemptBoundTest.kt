@@ -1,0 +1,233 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.http.pipeline
+
+import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.testing.CloseCountingResponseBody
+import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.io.OkioIoProvider
+import java.io.IOException
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/** What `attemptTimeout` bounds, and what an attempt it aborted leaves behind (CALL-4, CALL-7). */
+class AttemptBoundTest {
+    private val sampleReq = TestExecutors.sampleRequest("/attempt-bound")
+
+    @BeforeTest
+    fun installIo() {
+        Io.installProvider(OkioIoProvider)
+    }
+
+    /** The slots a pipeline keeps: which of them owns the attempt differs in each. */
+    private enum class Slots(
+        val redirect: Boolean,
+        val retry: Boolean,
+    ) {
+        REDIRECT_AND_RETRY(redirect = true, retry = true),
+        RETRY_ONLY(redirect = false, retry = true),
+        REDIRECT_ONLY(redirect = true, retry = false),
+        NEITHER(redirect = false, retry = false),
+        ;
+
+        fun builder(transport: FakeHttpTransport): HttpPipeline.Builder =
+            HttpPipeline.builder(transport).apply {
+                if (!redirect) remove(Redirect.ID)
+                if (!retry) remove(Retry.ID)
+            }
+    }
+
+    @Test
+    fun `a second proceed after an attempt deadline is not aborted by the first one's expiry`() {
+        for (slots in Slots.values()) {
+            val clock = FixedClock()
+            val scheduler = ManualScheduler(clock)
+            val firstAborts = AtomicInteger()
+            val secondAborts = AtomicInteger()
+            val transport =
+                FakeHttpTransport(asyncMode = true)
+                    .enqueueHandler { _, call ->
+                        call.onAbort { firstAborts.incrementAndGet() }
+                        CompletableFuture<Response>()
+                    }.enqueueHandler { req, call ->
+                        call.onAbort { secondAborts.incrementAndGet() }
+                        CompletableFuture.completedFuture(TestExecutors.okResponse(req))
+                    }
+            val pipeline =
+                slots.builder(transport)
+                    .clock(clock)
+                    .scheduler(scheduler)
+                    .executor(DIRECT)
+                    .intercept(Position.CALL) { req, chain ->
+                        try {
+                            chain.proceed(req)
+                        } catch (_: NetworkException) {
+                            chain.proceed(req)
+                        }
+                    }.build()
+            val options =
+                RequestOptions.builder().attemptTimeout(Duration.ofSeconds(1)).maxRetries(0).build()
+
+            // The interceptor blocks the thread that starts the call until the deadline passes.
+            val worker = Executors.newSingleThreadExecutor()
+            try {
+                val sent = worker.submit<Response> { pipeline.sendAsync(sampleReq, options).get() }
+                awaitTrue("$slots: the first attempt never armed its deadline") {
+                    transport.callCount == 1 && transport.calls[0].activeLeaf != null
+                }
+                clock.advance(Duration.ofSeconds(1))
+                scheduler.runDue()
+                val response = sent.get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+                assertEquals(Status.OK, response.status, "$slots")
+                assertEquals(1, firstAborts.get(), "$slots: the expired attempt must be aborted")
+                assertEquals(0, secondAborts.get(), "$slots: the healthy attempt must not be aborted")
+                response.close()
+            } finally {
+                worker.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun `an abort hook registered before the first attempt stays live during it`() {
+        for (slots in Slots.values()) {
+            val aborts = AtomicInteger()
+            val inTransport = CountDownLatch(1)
+            val transport =
+                FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                    CompletableFuture<Response>().also { inTransport.countDown() }
+                }
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                val pipeline =
+                    slots.builder(transport)
+                        .executor(pool)
+                        .onRequest(Position.CALL) { req, call ->
+                            call.onAbort { aborts.incrementAndGet() }
+                            req
+                        }.build()
+                val options = RequestOptions.builder().attemptTimeout(Duration.ofMinutes(1)).build()
+                val future = pipeline.sendAsync(sampleReq, options)
+                assertTrue(inTransport.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
+                future.cancel(true)
+                assertEquals(1, aborts.get(), "$slots")
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun `an attempt deadline is not in force in a CALL handler, whichever slots are installed`() {
+        for (slots in Slots.values()) {
+            TestExecutors.forEachDriver { send, driver ->
+                val transport = FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) }
+                val pipeline =
+                    slots.builder(transport)
+                        .clock(FixedClock())
+                        .defaults(attemptTimeout(Duration.ofMillis(100)))
+                        .intercept(Position.CALL) { req, chain ->
+                            chain.call.sleep(Duration.ofMillis(300))
+                            chain.proceed(req).also { chain.call.sleep(Duration.ofMillis(300)) }
+                        }.build()
+
+                val response = send(pipeline, sampleReq)
+                assertEquals(Status.OK, response.status, "$slots, $driver")
+                assertEquals(1, transport.callCount, "$slots, $driver")
+                response.close()
+            }
+        }
+    }
+
+    @Test
+    fun `an attempt deadline bounds the ATTEMPT handlers and the transport, whichever slots are installed`() {
+        for (slots in Slots.values()) {
+            TestExecutors.forEachDriver { send, driver ->
+                val body = CloseCountingResponseBody.ofText("late")
+                val transport = FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req, body) }
+                val pipeline =
+                    slots.builder(transport)
+                        .clock(FixedClock())
+                        .defaults(attemptTimeout(Duration.ofMillis(100)))
+                        .onResponse(Position.ATTEMPT) { response, call ->
+                            call.sleep(Duration.ofMillis(300))
+                            response
+                        }.build()
+
+                val failure = assertFailsWith<IOException>("$slots, $driver") { send(pipeline, sampleReq) }
+                assertEquals(NetworkException::class, failure::class, "$slots, $driver")
+                assertEquals(1, body.closeCount, "$slots, $driver")
+            }
+        }
+    }
+
+    @Test
+    fun `each redirect hop gets an attempt deadline of its own when no Retry is installed`() {
+        TestExecutors.forEachDriver { send, driver ->
+            val remaining = ArrayList<Duration?>()
+            val clock = FixedClock()
+            val transport =
+                FakeHttpTransport()
+                    .enqueueSync { req, call ->
+                        remaining.add(call.remaining())
+                        clock.advance(Duration.ofMillis(80))
+                        TestExecutors.okResponse(req).newBuilder()
+                            .status(Status.FOUND)
+                            .addHeader("Location", "https://api.example/next")
+                            .build()
+                    }.enqueueSync { req, call ->
+                        remaining.add(call.remaining())
+                        TestExecutors.okResponse(req)
+                    }
+            val pipeline =
+                Slots.REDIRECT_ONLY.builder(transport)
+                    .clock(clock)
+                    .defaults(attemptTimeout(Duration.ofMillis(100)))
+                    .build()
+            send(pipeline, sampleReq).close()
+            assertEquals(listOf<Duration?>(Duration.ofMillis(100), Duration.ofMillis(100)), remaining, driver)
+        }
+    }
+
+    private fun attemptTimeout(duration: Duration): RequestOptions =
+        RequestOptions.builder().attemptTimeout(duration).maxRetries(0).build()
+
+    private fun awaitTrue(
+        message: String,
+        condition: () -> Boolean,
+    ) {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_SECONDS)
+        while (!condition()) {
+            assertTrue(System.nanoTime() < end, message)
+            Thread.sleep(1)
+        }
+    }
+
+    private companion object {
+        const val FAILSAFE_SECONDS = 30L
+        val DIRECT = Executor { it.run() }
+    }
+}

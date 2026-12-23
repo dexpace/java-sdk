@@ -161,7 +161,7 @@ public class Call internal constructor(
         get() = (flags and FLAG_HAS_CALL_DEADLINE) != 0
     internal val callDeadlineNanos: Long
 
-    // Attempt deadline managed by Retry (or the engine when Retry is absent).
+    // Attempt deadline managed by Retry (or SingleAttemptStage in its place).
     @Volatile
     internal var hasAttemptDeadline: Boolean = false
 
@@ -769,6 +769,16 @@ public class Call internal constructor(
                 return
             }
         }
+    }
+
+    /**
+     * Forgets that an earlier attempt expired, so the attempt about to start is not aborted for it
+     * (CALL-7): an interceptor that proceeds again re-enters Retry at attempt 1. Hooks registered
+     * since, such as a `CALL` handler's before the first attempt, stay live, which
+     * [resetAttemptAbortHooks] would drop.
+     */
+    internal fun clearExpiredAttempt() {
+        abortHooksUpdater.compareAndSet(this, attemptAborted, null)
     }
 
     // ---- Internal wait helpers (SD-50) --------------------------------------------------------

@@ -64,6 +64,8 @@ internal class RetryStage(
             call.attempt = attempt
             if (attempt > 1) {
                 call.resetAttemptAbortHooks()
+            } else {
+                call.clearExpiredAttempt()
             }
             var response: Response? = null
             var failure: IOException? = null

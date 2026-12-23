@@ -60,9 +60,6 @@ private fun prepareRunCall(call: Call) {
     if (call.isAborted()) {
         throw call.abortException()
     }
-    if (!call.requirePlan().hasRetrySlot) {
-        call.startAttemptDeadline()
-    }
 }
 
 @Throws(IOException::class)
@@ -90,17 +87,13 @@ private fun completeRunCallFinally(
     failure: Throwable?,
 ) {
     call.parent?.unregisterBoundCall(call)
-    val activePlan = call.requirePlan()
-    if (!activePlan.hasRetrySlot) {
-        call.stopAttemptDeadline()
-    }
     if (delivered == null) {
         call.tryMarkDone()
     }
     onCallFinish(call, call.requireInitialRequest(), delivered, failure)
     val span = call.callSpan
     if (span != null) {
-        activePlan.callSpanLifecycle?.finish(span, delivered, failure)
+        call.requirePlan().callSpanLifecycle?.finish(span, delivered, failure)
     }
 }
 

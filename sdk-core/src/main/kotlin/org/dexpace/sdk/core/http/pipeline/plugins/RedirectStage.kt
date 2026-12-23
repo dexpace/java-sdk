@@ -70,24 +70,13 @@ internal class RedirectStage(
         chainAttributes: ChainAttributes?,
         nextStage: Int,
     ): Response {
-        val hasRetrySlot = call.requirePlan().hasRetrySlot
         var hopRequest = request
         var seenUrls: LinkedHashSet<String>? = null
         var hops = 0
         var heldResponse: Response? = null
         try {
             while (true) {
-                if (!hasRetrySlot && !call.hasAttemptDeadline) {
-                    call.startAttemptDeadline()
-                }
-                val response =
-                    try {
-                        call.descend(nextStage, hopRequest, chainAttributes)
-                    } finally {
-                        if (!hasRetrySlot && call.hasAttemptDeadline) {
-                            call.stopAttemptDeadline()
-                        }
-                    }
+                val response = call.descend(nextStage, hopRequest, chainAttributes)
                 heldResponse = response
                 val decision = evaluateHop(call, hopRequest, response, hops)
                 if (decision == null) {

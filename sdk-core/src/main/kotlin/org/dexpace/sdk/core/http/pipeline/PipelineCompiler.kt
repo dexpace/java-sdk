@@ -226,7 +226,6 @@ internal object PipelineCompiler {
             clock = snapshot.clock,
             mergedDefaults = snapshot.defaults,
             stages = buildStageArray(callResolved.stage, attemptResolved.stage, buildSlots),
-            hasRetrySlot = buildSlots.retrySlot != null,
             callSpanLifecycle = buildSlots.callSpanLifecycle,
             propagators = buildPropagatorArray(buildSlots.propagators),
             canUseFastPath =
@@ -541,7 +540,7 @@ internal object PipelineCompiler {
                 add(callStage)
             }
             slots.redirectSlot?.let { add(Stage.SlotDescriptor(SlotKind.REDIRECT, it)) }
-            slots.retrySlot?.let { add(Stage.SlotDescriptor(SlotKind.RETRY, it)) }
+            add(Stage.SlotDescriptor(SlotKind.RETRY, slots.retrySlot ?: SingleAttemptStage))
             if (attemptStage != null) {
                 add(attemptStage)
             }
