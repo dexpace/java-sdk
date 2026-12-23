@@ -40,9 +40,10 @@ internal class RequestAdapter(
      * `HttpRequest.Builder.timeout(...)` when non-null.
      *
      * @throws IllegalArgumentException if [request.method] is [Method.CONNECT] or if
-     *         [request.url] fails URI conversion, has a non-HTTP(S) scheme, has no host, or has a
-     *         port above 65535. The message names the reason and the URL only through
-     *         [UrlRedactor.redact], with no native cause (SD-29, XCUT-19).
+     *         [request.url] fails URI conversion, has a non-HTTP(S) scheme, has no host, pairs an
+     *         authority with a non-slash path, or has a port above 65535. The message names the
+     *         reason and the URL only through [UrlRedactor.redact], with no native cause (SD-29,
+     *         XCUT-19).
      */
     fun adapt(
         request: SdkRequest,
@@ -77,8 +78,12 @@ internal class RequestAdapter(
         require(UrlParts.isHttpScheme(url.protocol)) {
             "Unsupported request URI (scheme '${url.protocol}' is not http or https): ${UrlRedactor.redact(url)}"
         }
-        // Before the re-parse: a URL with no authority whose path starts `//` re-parses with a host.
+        // Before the re-parse: a URL with no authority whose path starts `//` re-parses with a host,
+        // and an authority paired with a non-slash path fuses into a different authority on `toURI()`.
         require(!UrlParts.hasNoAuthority(url)) { "Unsupported request URI (missing host): ${UrlRedactor.redact(url)}" }
+        require(!UrlParts.hasFusedAuthorityPath(url)) {
+            "Unsupported request URI (authority-bearing path must start with '/'): ${UrlRedactor.redact(url)}"
+        }
         val uri =
             try {
                 url.toURI()
@@ -157,12 +162,12 @@ internal class RequestAdapter(
             )
 
         /**
-         * Returns `true` when [url] has an ASCII `http` or `https` scheme and an authority, converts
-         * cleanly to [URI] with a non-null host, and carries a port of at most 65535 (SD-29,
-         * TRANSPORT-38).
+         * Returns `true` when [url] has an ASCII `http` or `https` scheme, a valid authority/path
+         * boundary, converts cleanly to [URI] with a non-null host, and carries a port of at most
+         * 65535 (SD-29, TRANSPORT-38).
          */
         internal fun canSend(url: URL): Boolean {
-            if (!UrlParts.isHttpScheme(url.protocol) || UrlParts.hasNoAuthority(url)) {
+            if (!UrlParts.isHttpScheme(url.protocol) || UrlParts.hasMalformedAuthorityOrPath(url)) {
                 return false
             }
             val uri =

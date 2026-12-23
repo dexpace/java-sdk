@@ -23,9 +23,10 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * Adapts an SDK [SdkRequest] into OkHttp's [Request].
  *
  * Adaptation steps:
- *  1. URL: refused when it has no authority, so no host (RFC 9110 section 4.2.1), which OkHttp's
- *     lenient parser would take from the path; otherwise `request.url.toExternalForm()` →
- *     `Request.Builder.url(String)`.
+ *  1. URL: refused when it has no authority, so no host (RFC 9110 section 4.2.1), or when a
+ *     non-empty authority is paired with a non-empty path not starting with `'/'` (RFC 3986 §3.3
+ *     `path-abempty`), which would fuse authority and path on `toExternalForm()`; otherwise
+ *     `request.url.toExternalForm()` → `Request.Builder.url(String)`.
  *  2. Headers: copied via [OutboundHeaderPolicy], dropping [restrictedHeaders] (which OkHttp
  *     computes from the body / connection) and logging any header OkHttp's grammar rejects.
  *  3. Method + body: a [FileRequestBody] is wrapped in [FileRequestBodyAdapter]; any other SDK
@@ -47,6 +48,9 @@ internal class RequestAdapter(
     fun adapt(request: SdkRequest): Request {
         val url = request.url
         require(!UrlParts.hasNoAuthority(url)) { "Unsupported request URL (missing host): ${UrlRedactor.redact(url)}" }
+        require(!UrlParts.hasFusedAuthorityPath(url)) {
+            "Unsupported request URL (authority-bearing path must start with '/'): ${UrlRedactor.redact(url)}"
+        }
         val builder = Request.Builder().url(url.toExternalForm())
         headerPolicy.copyHeaders(
             headers = request.headers,

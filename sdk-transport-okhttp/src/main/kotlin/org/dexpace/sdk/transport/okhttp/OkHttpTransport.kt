@@ -23,7 +23,7 @@ import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.internal.ceilMillisAtLeastOne
-import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
 import org.dexpace.sdk.transport.okhttp.internal.TunnelGatedProxyAuthenticator
@@ -128,13 +128,14 @@ public class OkHttpTransport private constructor(
     override fun isNonBlocking(): Boolean = false
 
     /**
-     * Returns `true` when [url] has an authority and OkHttp can parse and address it without
-     * rejecting it before dispatch (TRANSPORT-38). A URL with no authority has no host and is
-     * refused, not parsed: OkHttp reads `http:/a.example/p` as host `a.example`, a segment of the
-     * path `java.net.URL` holds.
+     * Returns `true` when [url] has a valid authority/path boundary and OkHttp can parse and
+     * address it without rejecting it before dispatch (TRANSPORT-38). A URL with no authority has
+     * no host and a URL with an authority whose non-empty path does not start with `'/'` fuses
+     * authority and path on serialization; both are refused before parsing so OkHttp cannot read
+     * path text as a host or userinfo.
      */
     override fun canSend(url: URL): Boolean =
-        !UrlParts.hasNoAuthority(url) && url.toExternalForm().toHttpUrlOrNull() != null
+        !UrlParts.hasMalformedAuthorityOrPath(url) && url.toExternalForm().toHttpUrlOrNull() != null
 
     private fun armHeaderWatchdog(
         okCall: OkCall,
@@ -326,7 +327,7 @@ public class OkHttpTransport private constructor(
 
         /**
          * Closes [response] and fails the attempt when the header watchdog fired after
-         * `okCall.execute()` returned headers but before `watchdog.exit()` ran (SD-30).
+         * `okCall.execute()` returned headers but before `watchdog.exit()` ran (SD-30, PIPE-57).
          */
         @JvmSynthetic
         internal fun ensureNotTimedOutAfterHeaders(
@@ -335,11 +336,12 @@ public class OkHttpTransport private constructor(
             call: Call,
         ) {
             if (timedOut) {
-                closeQuietly(response)
-                throw TransportFailures.classify(
-                    SocketTimeoutException("Headers timeout elapsed after execute returned"),
-                    call,
-                )
+                val failure =
+                    TransportFailures.classify(
+                        SocketTimeoutException("Headers timeout elapsed after execute returned"),
+                        call,
+                    )
+                throw closeSuppressing(response, failure)
             }
         }
     }
