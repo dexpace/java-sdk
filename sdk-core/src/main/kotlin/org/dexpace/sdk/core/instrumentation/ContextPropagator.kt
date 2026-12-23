@@ -52,5 +52,31 @@ public fun interface ContextScope : AutoCloseable {
     override fun close()
 }
 
+/**
+ * Closes this scope after a segment that failed with [prior], or did not fail when it is `null`, and
+ * returns the failure to report, as [foldFailure] folds in what [ContextScope.close] threw.
+ */
+internal fun ContextScope.closeAfter(prior: Throwable?): Throwable? =
+    try {
+        close()
+        prior
+    } catch (t: Throwable) {
+        foldFailure(prior, t)
+    }
+
+/**
+ * Returns the failure to report when [later] follows [prior]: [prior] with [later] attached, or [later]
+ * when there was no other, or when it alone is a virtual-machine error, which then carries [prior].
+ */
+internal fun foldFailure(
+    prior: Throwable?,
+    later: Throwable,
+): Throwable =
+    when {
+        prior == null || prior === later -> later
+        later is VirtualMachineError && prior !is VirtualMachineError -> later.apply { addSuppressed(prior) }
+        else -> prior.apply { addSuppressed(later) }
+    }
+
 /** Shared zero-allocation no-op [ContextScope] used when nothing needs restoring on exit. */
 internal val noopContextScope: ContextScope = ContextScope { }

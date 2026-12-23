@@ -187,22 +187,23 @@ private class SideSender(
         EventLoopCheck.checkExecutor(executor)
         val effectivePlan = resolvePlan()
         val merged = effectivePlan.mergedDefaults.merge(options)
-        val captured = CapturedContext.capture(effectivePlan.propagators, bindCallSpan = effectivePlan.hasCallSpan)
-        val call =
-            Call(
-                id = Call.nextId(),
-                options = merged,
-                clock = effectivePlan.clock,
-                trustRoot = trustRoot,
-                parent = null,
-                isSideCall = true,
-                plan = effectivePlan,
-                initialRequest = request,
-                context = captured,
-                callExecutor = executor,
-                hasCapturedContext = true,
-            )
-        return AsyncDriver.start(call, executor)
+        return AsyncDriver.capturing(effectivePlan) { captured ->
+            val call =
+                Call(
+                    id = Call.nextId(),
+                    options = merged,
+                    clock = effectivePlan.clock,
+                    trustRoot = trustRoot,
+                    parent = null,
+                    isSideCall = true,
+                    plan = effectivePlan,
+                    initialRequest = request,
+                    context = captured,
+                    callExecutor = executor,
+                    hasCapturedContext = true,
+                )
+            AsyncDriver.start(call, executor)
+        }
     }
 
     override fun executor(): Executor? = mainPlan.executor

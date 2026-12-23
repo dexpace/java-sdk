@@ -11,6 +11,9 @@ import org.dexpace.sdk.core.client.AbortableLeaf
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.instrumentation.closeAfter
+import org.dexpace.sdk.core.instrumentation.foldFailure
+import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
 import java.util.concurrent.locks.LockSupport
@@ -42,6 +45,8 @@ internal class SyncDriver(
     @Volatile
     private var terminalResult: Any? = null
 
+    private var segmentExitFailure: Throwable? = null
+
     override val context: CoroutineContext
         get() = this
 
@@ -64,13 +69,35 @@ internal class SyncDriver(
     @Throws(IOException::class)
     internal fun runCall(): Response {
         val scope = call.context.enterSegment()
-        val outcome =
-            try {
-                (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
-            } finally {
-                scope.close()
+        var outcome: Any? = null
+        var failure: Throwable? = null
+        try {
+            outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
+        } catch (t: Throwable) {
+            failure = t
+        }
+        failure = scope.closeAfter(failure)
+        if (failure != null) {
+            if (outcome !== COROUTINE_SUSPENDED) {
+                closeQuietly(outcome as Response?)
+                throw failure
             }
+            failSegmentExit(failure)
+        }
         return finishOrPark(outcome)
+    }
+
+    /**
+     * Cancels the call, which [finishOrPark] then ends with [cause] once it has unwound. A failure the
+     * segment ended the call with, or an earlier exit's, comes first, as [foldFailure] orders the two.
+     */
+    override fun failSegmentExit(cause: Throwable) {
+        val ownFailure = terminalResult as? Throwable
+        val reported = foldFailure(segmentExitFailure ?: ownFailure, cause)
+        if (reported !== ownFailure) {
+            segmentExitFailure = reported
+        }
+        call.cancel(byDeadline = false)
     }
 
     /** Drives downstream stages synchronously for a nested [Chain.proceed] call (SD-24). */
@@ -95,6 +122,10 @@ internal class SyncDriver(
         }
         parkLoop()
         val res = terminalResult
+        segmentExitFailure?.let {
+            closeQuietly(res as? Response)
+            throw it
+        }
         if (res is Throwable) {
             throw res
         }

@@ -71,18 +71,19 @@ internal class FetchBoundSender private constructor(
         EventLoopCheck.checkExecutor(executor)
         val effectivePlan = resolveEffectivePlan()
         val merged = effectivePlan.mergedDefaults.merge(options)
-        val captured = CapturedContext.capture(effectivePlan.propagators, bindCallSpan = effectivePlan.hasCallSpan)
-        val call = createSideCall(effectivePlan, merged, request, captured = captured, callExecutor = executor)
-        if (!registerCallIfActive(call)) {
-            return Futures.failed(InterruptedIOException("Token fetch cancelled"))
+        return AsyncDriver.capturing(effectivePlan) { captured ->
+            val call = createSideCall(effectivePlan, merged, request, captured = captured, callExecutor = executor)
+            if (!registerCallIfActive(call)) {
+                return Futures.failed(InterruptedIOException("Token fetch cancelled"))
+            }
+            val future = AsyncDriver.start(call, executor)
+            registerFutureOrCancel(future)
+            future.whenComplete { _, _ ->
+                unregisterCall(call)
+                unregisterFuture(future)
+            }
+            future
         }
-        val future = AsyncDriver.start(call, executor)
-        registerFutureOrCancel(future)
-        future.whenComplete { _, _ ->
-            unregisterCall(call)
-            unregisterFuture(future)
-        }
-        return future
     }
 
     override fun executor(): Executor? = boundCall?.callExecutor ?: starterExecutor

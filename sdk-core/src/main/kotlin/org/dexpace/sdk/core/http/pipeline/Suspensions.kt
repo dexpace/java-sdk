@@ -20,6 +20,7 @@ import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
@@ -62,6 +63,14 @@ internal interface EngineDriver : Continuation<Response>, CoroutineContext.Eleme
 
     /** Records an executor's failure or a scheduler's rejection so the async future fails with it (SD-26). */
     fun recordRejection(cause: Throwable) {}
+
+    /**
+     * Ends the call with [cause], which putting back a thread's own context threw after a resumed
+     * segment. An asynchronous call that segment ended has delivered its outcome, which stands. A
+     * blocking one has not returned yet: it keeps a failure of its own, with [cause] attached, unless
+     * [cause] is a virtual-machine error, and otherwise closes its response and fails with [cause].
+     */
+    fun failSegmentExit(cause: Throwable): Unit = throw cause
 
     companion object Key : CoroutineContext.Key<EngineDriver>
 }
@@ -532,13 +541,25 @@ private abstract class TimedLeaf<T>(
         }
     }
 
+    /**
+     * Runs [block], which resumes [continuation], in the call's context. A context that cannot be
+     * restored resumes the call with that failure instead, so it unwinds and its future completes
+     * (PIPE-57); one that cannot be put back afterwards ends the call through the driver.
+     */
     private inline fun resumeInSegment(block: () -> Unit) {
         call.phase = restorePhase
-        val scope = call.context.enterSegment()
+        val scope =
+            try {
+                call.context.enterSegment()
+            } catch (t: Throwable) {
+                closeCarriedResponse()
+                continuation.resumeWith(Result.failure(t))
+                return
+            }
         try {
             block()
         } finally {
-            scope.close()
+            scope.closeAfter(prior = null)?.let { driver.failSegmentExit(it) }
         }
     }
 

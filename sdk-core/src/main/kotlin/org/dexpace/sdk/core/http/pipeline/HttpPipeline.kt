@@ -90,21 +90,22 @@ public class HttpPipeline private constructor(
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
         val merged = plan.mergedDefaults.merge(options)
-        val captured = CapturedContext.capture(plan.propagators, bindCallSpan = plan.hasCallSpan)
-        val call =
-            Call(
-                id = Call.nextId(),
-                options = merged,
-                clock = plan.clock,
-                trustRoot = merged.trustAnchor ?: request.url,
-                parent = null,
-                plan = plan,
-                initialRequest = request,
-                context = captured,
-                callExecutor = executor,
-                hasCapturedContext = true,
-            )
-        return AsyncDriver.start(call, executor)
+        return AsyncDriver.capturing(plan) { captured ->
+            val call =
+                Call(
+                    id = Call.nextId(),
+                    options = merged,
+                    clock = plan.clock,
+                    trustRoot = merged.trustAnchor ?: request.url,
+                    parent = null,
+                    plan = plan,
+                    initialRequest = request,
+                    context = captured,
+                    callExecutor = executor,
+                    hasCapturedContext = true,
+                )
+            AsyncDriver.start(call, executor)
+        }
     }
 
     /**

@@ -39,13 +39,15 @@ import java.util.concurrent.CompletionStage
 @Throws(IOException::class)
 internal suspend fun Call.runCall(): Response {
     startCallSpan(this)
-    try {
-        prepareRunCall(this)
-        val raw = descend(0, requireInitialRequest(), null)
-        return finishRunCallSuccess(this, raw)
-    } catch (t: Throwable) {
-        throw finishRunCallFailure(this, t)
-    }
+    val delivered =
+        try {
+            prepareRunCall(this)
+            commitCallResponse(this, descend(0, requireInitialRequest(), null))
+        } catch (t: Throwable) {
+            throw finishRunCallFailure(this, t)
+        }
+    finishRunCallSuccess(this, delivered)
+    return delivered
 }
 
 private fun startCallSpan(call: Call) {
@@ -62,14 +64,21 @@ private fun prepareRunCall(call: Call) {
     }
 }
 
-@Throws(IOException::class)
+/**
+ * Finishes a call committed to [delivered]. A tracer that throws as the call's span ends, against its
+ * contract (OBS-20), fails the call here, so nobody receives [delivered]: it is closed (PIPE-52), and
+ * the call, already finished, is not finished again as a failure.
+ */
 private fun finishRunCallSuccess(
     call: Call,
-    raw: Response,
-): Response {
-    val delivered = commitCallResponse(call, raw)
-    completeRunCallFinally(call, delivered = delivered, failure = null)
-    return delivered
+    delivered: Response,
+) {
+    try {
+        completeRunCallFinally(call, delivered = delivered, failure = null)
+    } catch (t: Throwable) {
+        closeQuietly(delivered)
+        throw t
+    }
 }
 
 private fun finishRunCallFailure(
@@ -540,13 +549,19 @@ internal fun commitCallResponse(
     return response
 }
 
+/**
+ * Returns [error], or an I/O error carrying it when it is a cancellation that is not this call's own, so
+ * a future failed with it does not read as cancelled by its caller (PIPE-57).
+ */
+internal fun asForeignCancellation(error: Throwable): Throwable =
+    if (error is CancellationException) IOException("Foreign cancellation during call", error) else error
+
 internal fun normalizeCallFailure(
     call: Call,
     error: Throwable,
 ): Throwable =
     when {
-        error is CancellationException && !call.isCancelled ->
-            IOException("Foreign cancellation during call", error)
+        error is CancellationException && !call.isCancelled -> asForeignCancellation(error)
         call.isCancelled && error is IOException -> mapCancelledIo(call, error)
         call.isCallDeadlineFlagSet() && !call.isCancelled && error is IOException ->
             if (error is DeadlineExceededException) {

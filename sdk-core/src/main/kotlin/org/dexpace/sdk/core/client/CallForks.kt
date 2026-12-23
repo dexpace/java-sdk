@@ -9,6 +9,8 @@ package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
+import org.dexpace.sdk.core.instrumentation.closeAfter
+import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeUnreceivedValue
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -74,18 +76,27 @@ private fun <T> executeForkBody(
     val contextScope = forkContext.restore()
     val prevFrame = activeForkFrame.get()
     activeForkFrame.set(ForkFrame(call, owner, prevFrame))
+    var result: T? = null
+    var failure: Throwable? = null
     try {
-        return BlockingRegions.run(call, checkSyncInterrupt = false) {
-            task.call()
-        }
+        result = BlockingRegions.run(call, checkSyncInterrupt = false) { task.call() }
+    } catch (t: Throwable) {
+        failure = t
     } finally {
         if (prevFrame == null) {
             activeForkFrame.remove()
         } else {
             activeForkFrame.set(prevFrame)
         }
-        contextScope.close()
     }
+    failure = contextScope.closeAfter(failure)
+    if (failure != null) {
+        // A scope that throws as it closes fails the fork, so nobody receives what it computed.
+        closeQuietly(result as? AutoCloseable)
+        throw failure
+    }
+    @Suppress("UNCHECKED_CAST")
+    return result as T
 }
 
 private fun <T> submitForkToExecutor(

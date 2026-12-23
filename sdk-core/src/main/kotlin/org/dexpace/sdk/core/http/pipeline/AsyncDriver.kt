@@ -9,6 +9,9 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.instrumentation.CapturedContext
+import org.dexpace.sdk.core.instrumentation.closeAfter
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeUnreceivedValue
 import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
@@ -28,6 +31,26 @@ import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
  * executor [Runnable] task.
  */
 internal object AsyncDriver {
+    /**
+     * Captures the calling thread's context through [plan]'s propagators and hands it to [send]. A
+     * propagator that throws fails the returned future, as any other user code of the call does,
+     * instead of the caller (ASYNC-2).
+     */
+    internal inline fun capturing(
+        plan: CallPlan,
+        send: (CapturedContext) -> CompletableFuture<Response>,
+    ): CompletableFuture<Response> {
+        val captured =
+            try {
+                CapturedContext.capture(plan.propagators, bindCallSpan = plan.hasCallSpan)
+            } catch (vm: VirtualMachineError) {
+                throw vm
+            } catch (t: Throwable) {
+                return Futures.failed(asForeignCancellation(t))
+            }
+        return send(captured)
+    }
+
     internal fun start(
         call: Call,
         executor: Executor,
@@ -98,21 +121,45 @@ internal class CallFuture(
         } else {
             call.phase = Call.PHASE_HANDLER
         }
+        runFirstSegment()
+    }
+
+    private fun runFirstSegment() {
+        val scope =
+            try {
+                call.context.enterSegment()
+            } catch (t: Throwable) {
+                deliverFailure(t)
+                return
+            }
         var outcome: Any? = null
         var failure: Throwable? = null
-        val scope = call.context.enterSegment()
         try {
             EventLoopCheck.checkCurrentThread()
             outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
         } catch (t: Throwable) {
             failure = t
-        } finally {
-            scope.close()
         }
-        if (failure != null) {
-            deliverFailure(failure)
-        } else if (outcome !== COROUTINE_SUSPENDED) {
-            deliverResponse(outcome as Response)
+        failure = scope.closeAfter(failure)
+        when {
+            outcome === COROUTINE_SUSPENDED -> failure?.let { failSegmentExit(it) }
+            failure == null -> deliverResponse(outcome as Response)
+            else -> {
+                closeQuietly(outcome as Response?)
+                deliverFailure(failure)
+            }
+        }
+    }
+
+    /**
+     * Cancels the call and fails its future with [cause]. A call that already ended has reported its
+     * outcome, so [cause] is thrown to the executor, as a virtual-machine error is in any case.
+     */
+    override fun failSegmentExit(cause: Throwable) {
+        recordRejection(cause)
+        val isEnded = !call.cancel(byDeadline = false)
+        if (isEnded || cause is VirtualMachineError) {
+            throw cause
         }
     }
 
