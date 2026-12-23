@@ -631,10 +631,16 @@ keys on `Configuration`:
   (JDK 8 compatible, no `Cleaner`). The live set is a `ConcurrentHashMap.newKeySet()`, so each
   tracker is removed at most once by whichever of `close()` and the reaper wins. One daemon
   thread (`dexpace-leak-detector`) starts lazily under a `ReentrantLock` (at most once per class
-  loader), clears inherited MDC, resets its context class loader to `sdk-core`'s own, swallows
-  interrupts/errors (backing off 10 ms on unexpected failures), and logs one `WARN`
-  (`event = "resource.leak"`) via SLF4J logger literal
-  `org.dexpace.sdk.core.instrumentation.LeakDetector`.
+  loader), clears inherited MDC, resets its context class loader to `sdk-core`'s own (other
+  creator state — thread group, priority, inheritable thread-locals, and access-control context
+  where recorded — stays), swallows interrupts/errors (backing off 10 ms on unexpected failures),
+  and logs one `WARN` (`event = "resource.leak"`) via SLF4J logger literal
+  `org.dexpace.sdk.core.instrumentation.LeakDetector`. If starting the reaper fails non-fatally
+  (including `OutOfMemoryError: unable to create native thread`), resource creation still succeeds
+  untracked, detection turns itself off for the rest of the process (returning later creations to
+  the single-read disabled path), and one `WARN` (`event = "resource.leak.reaper_failed"`) is
+  logged on the registering caller's thread. Only another `VirtualMachineError` from that start
+  propagates to the caller, marking nothing failed so the next registration retries (`OBS-43`).
 - **Caveats**: Reports depend on GC timing. Custom `ResponseBody` subclasses built outside
   `ResponseBody.create` are not tracked. `SseStream` is tracked independently of the wrapped
   response — close the stream rather than only the response. Because the reaper is never shut

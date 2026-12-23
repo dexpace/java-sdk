@@ -411,50 +411,51 @@ This opens one `INTERNAL` call span per call and one `CLIENT` child span per tra
 private const val HTTP_ERROR_STATUS: Int = 400
 private const val NANOS_PER_SECOND: Double = 1_000_000_000.0
 
-    private fun registerHttpMetrics(
-        monitor: Monitor,
-        meter: Meter,
-    ): Subscription {
-        val duration =
-            meter.histogramBuilder("http.client.request.duration")
-                .setDescription("Duration of HTTP client requests.")
-                .setUnit("s")
-                .build()
-        val requests =
-            meter.counterBuilder("http.client.request.count")
-                .setDescription("Total number of HTTP client requests.")
-                .setUnit("{request}")
-                .build()
-        return monitor.subscribe(CoreEvents.CALL_FINISHED) { event, _ ->
-            val attrs = Attributes.builder().put("http.request.method", event.method.name)
-            val parsed =
-                try {
-                    URL(event.url)
-                } catch (_: MalformedURLException) {
-                    null
-                }
-            if (parsed != null) {
-                if (parsed.host.isNotEmpty()) {
-                    attrs.put("server.address", parsed.host)
-                }
-                val port = if (parsed.port != -1) parsed.port else parsed.defaultPort
-                if (port > 0) {
-                    attrs.put("server.port", port.toLong())
-                }
+private fun registerHttpMetrics(
+    monitor: Monitor,
+    meter: Meter,
+): Subscription {
+    val duration =
+        meter.histogramBuilder("http.client.request.duration")
+            .setDescription("Duration of HTTP client requests.")
+            .setUnit("s")
+            .build()
+    val requests =
+        meter.counterBuilder("http.client.request.count")
+            .setDescription("Total number of HTTP client requests.")
+            .setUnit("{request}")
+            .build()
+    return monitor.subscribe(CoreEvents.CALL_FINISHED) { event, _ ->
+        val attrs = Attributes.builder().put("http.request.method", event.method.name)
+        val parsed =
+            try {
+                URL(event.url)
+            } catch (_: MalformedURLException) {
+                null
             }
-            val status = event.status
-            if (status != null) {
-                attrs.put("http.response.status_code", status.toLong())
+        if (parsed != null) {
+            val host = parsed.host.removeSurrounding("[", "]")
+            if (host.isNotEmpty()) {
+                attrs.put("server.address", host)
             }
-            val errorType = event.errorType ?: status?.takeIf { it >= HTTP_ERROR_STATUS }?.toString()
-            if (errorType != null) {
-                attrs.put("error.type", errorType)
+            val port = if (parsed.port != -1) parsed.port else parsed.defaultPort
+            if (port > 0) {
+                attrs.put("server.port", port.toLong())
             }
-            val built = attrs.build()
-            duration.record(event.durationNanos / NANOS_PER_SECOND, built)
-            requests.add(1L, built)
         }
+        val status = event.status
+        if (status != null) {
+            attrs.put("http.response.status_code", status.toLong())
+        }
+        val errorType = event.errorType ?: status?.takeIf { it >= HTTP_ERROR_STATUS }?.toString()
+        if (errorType != null) {
+            attrs.put("error.type", errorType)
+        }
+        val built = attrs.build()
+        duration.record(event.durationNanos / NANOS_PER_SECOND, built)
+        requests.add(1L, built)
     }
+}
 ```
 
 Install the `monitor` into `HttpPipeline.builder(transport).install(monitor)` and close the returned `Subscription` when tearing down.
@@ -597,7 +598,7 @@ See [docs/pipelines.md](docs/pipelines.md) for the plugin-author guide.
 
 ## Shrinking with R8 / ProGuard
 
-Every published jar carries its own consumer keep-rules under `META-INF/proguard/`. R8 and the Android Gradle Plugin apply rules packaged there automatically, so a downstream application that shrinks its build inherits them with no extra configuration. The rules protect the parts a shrinker cannot prove reachable on its own: the SPI seams wired at runtime (`IoProvider`, the transports, the serde), the immutable HTTP models that reflective serializers bind by walking constructors and Kotlin metadata, the `Tristate`, `JsonField`, and `RawJson` types whose adapter modules branch on their runtime variants, and the `of(String)` factory of every `OpenEnum` subtype, which the Jackson module invokes reflectively. The test-only `sdk-shrink-test` module runs R8 against a consumer of the SDK on every build to keep those rules honest.
+Five published jars — `sdk-core`, `sdk-io-okio3`, `sdk-transport-okhttp`, `sdk-transport-jdkhttp`, and `sdk-serde-jackson` — carry consumer keep-rules under `META-INF/proguard/` (the three async adapter jars, `sdk-async-coroutines`, `sdk-async-reactor`, and `sdk-async-netty`, use no reflection or `ServiceLoader` discovery and ship none). R8 and the Android Gradle Plugin apply rules packaged there automatically, so a downstream application that shrinks its build inherits them with no extra configuration. The rules protect the parts a shrinker cannot prove reachable on its own: the SPI seams wired at runtime (`IoProvider`, the transports, the serde), the immutable HTTP models that reflective serializers bind by walking constructors and Kotlin metadata, the `Tristate`, `JsonField`, and `RawJson` types whose adapter modules branch on their runtime variants, and the `of(String)` factory of every `OpenEnum` subtype, which the Jackson module invokes reflectively. The test-only `sdk-shrink-test` module runs R8 against a consumer of the SDK on every build to keep those rules honest.
 
 ## Building
 
@@ -617,7 +618,7 @@ All of these break the build:
 
 - `explicitApi = ExplicitApiMode.Strict` on every Kotlin module: every public declaration states its visibility and return type.
 - `allWarningsAsErrors = true` for every Kotlin compile task.
-- ktlint and detekt with `ignoreFailures = false`. Detekt is skipped on `sdk-transport-jdkhttp` and `sdk-shrink-test`, whose JDK 11 toolchains run analysis on a JDK 25+ system JVM that detekt 1.23.x cannot parse; both build scripts link the upstream issue and the re-enable conditions.
+- ktlint and detekt with `ignoreFailures = false`. Detekt is skipped on `sdk-transport-jdkhttp` and `sdk-shrink-test`, whose JDK 11 toolchains run analysis on a JDK 25+ system JVM that detekt 1.23.x cannot parse (both build scripts link the upstream issue and the re-enable conditions); `:sdk-benchmarks:detekt` reports `NO-SOURCE` by design because `sdk-benchmarks` has only a `src/jmh` source set (which ktlint still checks).
 - `kotlinx-binary-compatibility-validator` gates the public API surface against committed `.api` snapshots.
 - Aggregate Kover line coverage has an 80% floor.
 - `:sdk-shrink-test:r8Run` (wired into `check`) fails the build if shipped consumer keep-rules stop protecting the toolkit under shrinking. It needs a JDK 11 toolchain and fetches `com.android.tools:r8` from Google's Maven repo.

@@ -9,9 +9,10 @@
 // repository's convention plugins (precompiled `*.gradle.kts` script plugins) so that the
 // production modules can apply them by id instead of duplicating configuration.
 //
-// `build-logic` deliberately depends on nothing from the version catalog: its sole convention
-// plugin wires the core `maven-publish` and `signing` plugins, which ship with Gradle itself
-// and therefore need no version. Keeping the included build catalog-free avoids extra
+// `build-logic` deliberately depends on nothing from the version catalog: its convention plugins
+// (`dexpace.published-module` and `dexpace.jdk21-tests`) wire only core Gradle plugins
+// (`maven-publish`, `signing`, and `java`), which ship with Gradle itself and therefore need no
+// version. Keeping the included build catalog-free avoids extra
 // `dependencyResolutionManagement { versionCatalogs { ... } }` plumbing and the associated
 // classpath coupling between the main build and its own build logic.
 

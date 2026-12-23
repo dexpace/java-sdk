@@ -13,7 +13,7 @@ name, and [`AGENTS.md`](AGENTS.md) sends an agent that loads that file here.
 ./gradlew apiCheck                         # Binary-compatibility check against committed .api snapshots
 ./gradlew apiDump                          # Regenerate .api snapshots after INTENTIONAL public-API changes
 ./gradlew koverHtmlReport                  # Aggregate coverage report at build/reports/kover/html/
-./gradlew :sdk-core:testOnJdk21            # Also in :sdk-plugin-testing and :sdk-transport-jdkhttp
+./gradlew :sdk-core:testOnJdk21            # Also in :sdk-plugin-testing, :sdk-transport-jdkhttp, :sdk-async-coroutines, :sdk-async-reactor, :sdk-async-netty
 ./gradlew :sdk-core:interleavingTest       # Lincheck model-checking tests (JDK 8, no Kover agent)
 ./gradlew :sdk-core:noSlf4jTest            # Context propagation with SLF4J excluded
 ./gradlew :sdk-example:run                 # Run the end-to-end sample application
@@ -30,7 +30,9 @@ Detekt runs everywhere else, including `sdk-transport-okhttp`.
 
 `check` (so a plain `./gradlew build`) also runs:
 - The JDK 21 verification suites (`:sdk-core:testOnJdk21`, `:sdk-plugin-testing:testOnJdk21`,
-  `:sdk-transport-jdkhttp:testOnJdk21`), `:sdk-core:interleavingTest` (JDK 8), and `:sdk-core:noSlf4jTest`.
+  `:sdk-transport-jdkhttp:testOnJdk21`, `:sdk-async-coroutines:testOnJdk21`,
+  `:sdk-async-reactor:testOnJdk21`, `:sdk-async-netty:testOnJdk21`), `:sdk-core:interleavingTest`
+  (JDK 8), and `:sdk-core:noSlf4jTest`.
 - The R8 shrink-survival guard in the test-only `sdk-shrink-test` module. That step **requires a
   JDK 11 toolchain** (Gradle auto-provisions one if absent) and network access to **Google's Maven
   repo** to fetch `com.android.tools:r8`. An offline build fails on `:sdk-shrink-test:r8Run`;
@@ -135,8 +137,9 @@ Layered, from the bottom up:
    via `ServiceLoader` (so the Okio adapter registers itself). Zero or multiple providers with no explicit
    install throw `IllegalStateException` with an actionable message.
 2. **HTTP models** — immutable `Request`/`Response`/`Headers`/`MediaType` etc., private constructor +
-   `Builder` + `newBuilder()`. `RequestBody.isReplayable()`/`toReplayable()`; `FileRequestBody` lets
-   transports dispatch `FileChannel.transferTo`.
+   `Builder` + `newBuilder()`. `RequestBody.isReplayable()`/`toReplayable()`; `FileRequestBody` is
+   a distinct file-backed type so transports can stream directly from disk without buffering the
+   payload in memory.
 3. **Logging bodies** — internal `LoggableRequestBody` (TeeSink mirror on write) and `ObservedResponseBody`
    (record-as-read observer with no read-ahead, preview snapshot, and race-safe consumed-once/close-once
    guards).
