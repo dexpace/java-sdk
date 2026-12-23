@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.http.pipeline.asForeignCancellation
 import org.dexpace.sdk.core.internal.ExternalCompletionFuture
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeUnreceivedValue
+import org.dexpace.sdk.core.internal.withLockYielding
 import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException

@@ -146,7 +146,7 @@ public class ProxyOptions private constructor(
     }
 
     /** Returns a fresh [Builder] prefilled with this configuration's fields. */
-    public fun newBuilder(): Builder = Builder(this)
+    public fun newBuilder(): Builder = Builder.from(this)
 
     /**
      * Renders the proxy configuration without leaking credentials. [username] and [password]
@@ -236,10 +236,10 @@ public class ProxyOptions private constructor(
 
         internal companion object {
             @JvmSynthetic
-            internal operator fun invoke(): Builder = Builder()
+            internal fun create(): Builder = Builder()
 
             @JvmSynthetic
-            internal operator fun invoke(source: ProxyOptions): Builder = Builder(source)
+            internal fun from(source: ProxyOptions): Builder = Builder(source)
         }
     }
 
@@ -248,7 +248,7 @@ public class ProxyOptions private constructor(
 
         /** Returns a fresh [Builder] for [ProxyOptions]. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
 
         // Splitters per source: env var `NO_PROXY` uses comma; system property `http.nonProxyHosts`
         // uses pipe. Each respects a preceding backslash as an escape so `"a\,b,c"` -> ["a,b", "c"].

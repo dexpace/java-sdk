@@ -45,7 +45,7 @@ internal class CallPlan(
     val secretQueryParamNames: Set<String> = emptySet(),
     val trustedOrigins: Array<Origin> = emptyOrigins,
     val secretHeaders: Array<HttpHeaderName> = emptySecretHeaders,
-    val transportIsNonBlocking: Boolean = PipelineCompiler.isTransportNonBlocking(transport),
+    val transportIsNonBlocking: Boolean = transport.isNonBlocking(),
 ) {
     private val sidePlanRef: AtomicReference<CallPlan?> = AtomicReference(null)
 

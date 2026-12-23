@@ -79,7 +79,7 @@ public class Logging private constructor(
 
     override fun install(builder: HttpPipeline.Builder) {
         builder.configureLoggingSlot(LoggingStage(this))
-        builder.configureEventRedaction(allowedHeaderNames, allowedQueryParamNames)
+        builder.configureEventRedactionNormalized(allowedHeaderLowerNames, allowedQueryParamLowerNames)
         builder.configureCallSpan(tracer?.let { LoggingCallSpanLifecycle(it) })
     }
 
@@ -88,7 +88,7 @@ public class Logging private constructor(
      * modified variant without mutating this plugin.
      */
     public fun newBuilder(): Builder =
-        Builder().also { b ->
+        Builder.create().also { b ->
             b.level(level)
             b.allowedHeaderNames(allowedHeaderNames)
             b.allowedQueryParamNames(allowedQueryParamNames)
@@ -131,7 +131,12 @@ public class Logging private constructor(
          */
         public fun allowedHeaderNames(value: Set<HttpHeaderName>): Builder =
             apply {
-                allowedHeaderNames = Collections.unmodifiableSet(LinkedHashSet(value))
+                allowedHeaderNames =
+                    if (value === defaultAllowedHeaders) {
+                        defaultAllowedHeaders
+                    } else {
+                        Collections.unmodifiableSet(LinkedHashSet(value))
+                    }
             }
 
         /**
@@ -185,17 +190,16 @@ public class Logging private constructor(
          */
         override fun build(): Logging {
             require(bodyPreviewMaxBytes >= 0) { "bodyPreviewMaxBytes must be non-negative, was $bodyPreviewMaxBytes" }
-            val copiedHeaders = Collections.unmodifiableSet(LinkedHashSet(allowedHeaderNames))
+            val copiedHeaders = allowedHeaderNames
             val lowerHeaders =
-                Collections.unmodifiableSet(
-                    copiedHeaders.mapTo(HashSet(copiedHeaders.size)) { it.caseInsensitiveName },
-                )
-            val copiedQuery =
-                if (allowedQueryParamNames === UrlRedactor.DEFAULT_ALLOWED) {
-                    UrlRedactor.DEFAULT_ALLOWED
+                if (copiedHeaders === defaultAllowedHeaders) {
+                    defaultAllowedHeaderLowerNames
                 } else {
-                    Collections.unmodifiableSet(LinkedHashSet(allowedQueryParamNames))
+                    Collections.unmodifiableSet(
+                        copiedHeaders.mapTo(HashSet(copiedHeaders.size)) { it.caseInsensitiveName },
+                    )
                 }
+            val copiedQuery = allowedQueryParamNames
             val lowerQuery =
                 if (copiedQuery === UrlRedactor.DEFAULT_ALLOWED) {
                     UrlRedactor.DEFAULT_ALLOWED
@@ -227,7 +231,7 @@ public class Logging private constructor(
 
         internal companion object {
             @JvmSynthetic
-            internal operator fun invoke(): Builder = Builder()
+            internal fun create(): Builder = Builder()
         }
     }
 
@@ -276,6 +280,11 @@ public class Logging private constructor(
                 ),
             )
 
+        private val defaultAllowedHeaderLowerNames: Set<String> =
+            Collections.unmodifiableSet(
+                defaultAllowedHeaders.mapTo(HashSet(defaultAllowedHeaders.size)) { it.caseInsensitiveName },
+            )
+
         private val defaultLogger: ClientLogger? by lazy(LazyThreadSafetyMode.PUBLICATION) {
             try {
                 ClientLogger(Logging::class.java)
@@ -286,6 +295,6 @@ public class Logging private constructor(
 
         /** Returns a fresh [Builder] with all options at their defaults. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
     }
 }

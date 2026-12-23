@@ -64,7 +64,7 @@ public class UserAgent private constructor(
      * Copied tokens are treated as caller-owned, so a subsequent [Builder.addToken] appends to
      * them rather than discarding them.
      */
-    public fun newBuilder(): Builder = Builder(this)
+    public fun newBuilder(): Builder = Builder.from(this)
 
     override fun toString(): String =
         "UserAgent(headerName=${headerName.caseSensitiveName}, mode=$mode, tokenCount=${tokens.size})"
@@ -153,10 +153,10 @@ public class UserAgent private constructor(
 
         internal companion object {
             @JvmSynthetic
-            internal operator fun invoke(): Builder = Builder()
+            internal fun create(): Builder = Builder()
 
             @JvmSynthetic
-            internal operator fun invoke(plugin: UserAgent): Builder = Builder(plugin)
+            internal fun from(plugin: UserAgent): Builder = Builder(plugin)
         }
     }
 
@@ -170,6 +170,6 @@ public class UserAgent private constructor(
 
         /** Returns a fresh [Builder] seeded with [SdkInfo.defaultTokens], `User-Agent`, and [Mode.APPEND]. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
     }
 }

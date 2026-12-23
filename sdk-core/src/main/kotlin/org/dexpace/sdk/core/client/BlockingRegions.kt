@@ -7,14 +7,11 @@
 
 package org.dexpace.sdk.core.client
 
+import org.dexpace.sdk.core.internal.lockYielding
+import org.dexpace.sdk.core.internal.withLockYielding
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.locks.ReentrantLock
-import kotlin.contracts.ExperimentalContracts
-import kotlin.contracts.InvocationKind
-import kotlin.contracts.contract
-import org.dexpace.sdk.core.internal.lockYielding as internalLockYielding
-import org.dexpace.sdk.core.internal.withLockYielding as internalWithLockYielding
 
 /**
  * Internal handle for a suspended engine leaf (`awaitStage` or `delay`) so [Call.cancel] can
@@ -175,18 +172,6 @@ internal class RegionTable(
         }
         return drained
     }
-}
-
-/** Delegates to [org.dexpace.sdk.core.internal.lockYielding]. */
-internal fun ReentrantLock.lockYielding() {
-    internalLockYielding()
-}
-
-/** Delegates to [org.dexpace.sdk.core.internal.withLockYielding]. */
-@OptIn(ExperimentalContracts::class)
-internal inline fun <T> ReentrantLock.withLockYielding(action: () -> T): T {
-    contract { callsInPlace(action, InvocationKind.EXACTLY_ONCE) }
-    return internalWithLockYielding(action)
 }
 
 /**

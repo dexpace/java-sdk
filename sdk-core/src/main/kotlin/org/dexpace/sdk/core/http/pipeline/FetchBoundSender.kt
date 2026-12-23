@@ -9,12 +9,12 @@ package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.Sender
-import org.dexpace.sdk.core.client.withLockYielding
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.internal.Futures
+import org.dexpace.sdk.core.internal.withLockYielding
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL

@@ -14,7 +14,6 @@ import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
-import org.dexpace.sdk.core.client.withLockYielding
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.requireValidHeaderValues
 import org.dexpace.sdk.core.http.pipeline.FetchBoundSender
@@ -28,6 +27,7 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.internal.Futures
+import org.dexpace.sdk.core.internal.withLockYielding
 import java.io.EOFException
 import java.io.IOException
 import java.io.InterruptedIOException

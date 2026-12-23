@@ -206,7 +206,7 @@ internal object PipelineCompiler {
             if (snapshot.trustedOrigins.isEmpty()) CallPlan.emptyOrigins else snapshot.trustedOrigins.toTypedArray()
         val compiledSinks =
             if (buildSlots.eventSinks.isEmpty()) CallPlan.emptyEventSinks else buildSlots.eventSinks.toTypedArray()
-        val transportNonBlocking = isTransportNonBlocking(snapshot.transport)
+        val transportNonBlocking = snapshot.transport.isNonBlocking()
         val describeText =
             buildDescription(
                 snapshot,
@@ -669,12 +669,6 @@ internal object PipelineCompiler {
             )
         }
     }
-
-    /**
-     * Determines whether [transport] supports non-blocking [HttpTransport.executeAsync] dispatch
-     * by delegating to [HttpTransport.isNonBlocking].
-     */
-    internal fun isTransportNonBlocking(transport: HttpTransport): Boolean = transport.isNonBlocking()
 }
 
 /**

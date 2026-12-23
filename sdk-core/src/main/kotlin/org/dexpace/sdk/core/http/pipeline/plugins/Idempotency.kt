@@ -54,7 +54,7 @@ public class Idempotency private constructor(
     }
 
     /** Returns a [Builder] pre-filled with this plugin's current configuration. */
-    public fun newBuilder(): Builder = Builder(this)
+    public fun newBuilder(): Builder = Builder.from(this)
 
     override fun toString(): String =
         "Idempotency(headerName=${headerName.caseSensitiveName}, methods=$methods, respectExisting=$respectExisting)"
@@ -118,10 +118,10 @@ public class Idempotency private constructor(
 
         internal companion object {
             @JvmSynthetic
-            internal operator fun invoke(): Builder = Builder()
+            internal fun create(): Builder = Builder()
 
             @JvmSynthetic
-            internal operator fun invoke(plugin: Idempotency): Builder = Builder(plugin)
+            internal fun from(plugin: Idempotency): Builder = Builder(plugin)
         }
     }
 
@@ -146,7 +146,7 @@ public class Idempotency private constructor(
 
         /** Returns a fresh [Builder] seeded with the documented defaults. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
 
         private fun freezeMethods(methods: Set<Method>): Set<Method> =
             if (methods.isEmpty()) {

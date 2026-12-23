@@ -525,24 +525,32 @@ public class HttpPipeline private constructor(
         internal fun configureEventRedaction(
             allowedHeaders: Set<HttpHeaderName>,
             allowedQueryParams: Set<String>,
+        ): Builder {
+            val headers = allowedHeaders.mapTo(HashSet(allowedHeaders.size)) { it.caseInsensitiveName }
+            val queryParams =
+                if (allowedQueryParams === UrlRedactor.DEFAULT_ALLOWED) {
+                    UrlRedactor.DEFAULT_ALLOWED
+                } else {
+                    val normalized = UrlParts.normalizeLiteralQueryParamNames(allowedQueryParams)
+                    if (normalized == UrlRedactor.DEFAULT_ALLOWED) UrlRedactor.DEFAULT_ALLOWED else normalized
+                }
+            return configureEventRedactionNormalized(headers, queryParams)
+        }
+
+        @JvmSynthetic
+        internal fun configureEventRedactionNormalized(
+            allowedHeaderLowerNames: Set<String>,
+            allowedQueryParamLowerNames: Set<String>,
         ): Builder =
             apply {
-                val headers = allowedHeaders.mapTo(HashSet(allowedHeaders.size)) { it.caseInsensitiveName }
-                val queryParams =
-                    if (allowedQueryParams === UrlRedactor.DEFAULT_ALLOWED) {
-                        UrlRedactor.DEFAULT_ALLOWED
-                    } else {
-                        val normalized = UrlParts.normalizeLiteralQueryParamNames(allowedQueryParams)
-                        if (normalized == UrlRedactor.DEFAULT_ALLOWED) UrlRedactor.DEFAULT_ALLOWED else normalized
-                    }
                 if (installScope != null) {
                     installScope.configureSlot("configureEventRedaction") {
-                        it.allowedHeaderNames = headers
-                        it.allowedQueryParamNames = queryParams
+                        it.allowedHeaderNames = allowedHeaderLowerNames
+                        it.allowedQueryParamNames = allowedQueryParamLowerNames
                     }
                 } else {
-                    allowedHeaderNames = headers
-                    allowedQueryParamNames = queryParams
+                    allowedHeaderNames = allowedHeaderLowerNames
+                    allowedQueryParamNames = allowedQueryParamLowerNames
                 }
             }
 

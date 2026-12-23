@@ -75,7 +75,7 @@ public class Redirect private constructor(
     }
 
     /** Returns a new [Builder] initialized with this instance's configuration. */
-    public fun newBuilder(): Builder = Builder(this)
+    public fun newBuilder(): Builder = Builder.from(this)
 
     override fun toString(): String =
         "Redirect(maxHops=$maxHops, allowedMethods=$allowedMethods, " +
@@ -198,10 +198,10 @@ public class Redirect private constructor(
 
         internal companion object {
             @JvmSynthetic
-            internal operator fun invoke(): Builder = Builder()
+            internal fun create(): Builder = Builder()
 
             @JvmSynthetic
-            internal operator fun invoke(source: Redirect): Builder = Builder(source)
+            internal fun from(source: Redirect): Builder = Builder(source)
         }
     }
 
@@ -224,7 +224,7 @@ public class Redirect private constructor(
 
         /** Returns a fresh [Builder] initialized with default redirect settings. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
 
         private fun copyMethodEnumSet(methods: Set<Method>): EnumSet<Method> =
             EnumSet.noneOf(Method::class.java).apply { addAll(methods) }
