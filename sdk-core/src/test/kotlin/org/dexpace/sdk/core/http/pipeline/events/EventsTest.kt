@@ -633,8 +633,12 @@ class EventsTest {
         val allowAuthPipeline =
             HttpPipeline.builder(transport)
                 .configureEventRedaction(
-                    allowedHeaders = setOf(HttpHeaderName.AUTHORIZATION, HttpHeaderName.CONTENT_TYPE),
-                    allowedQueryParams = setOf("api-version"),
+                    allowedHeaderLowerNames =
+                        setOf(
+                            HttpHeaderName.AUTHORIZATION.caseInsensitiveName,
+                            HttpHeaderName.CONTENT_TYPE.caseInsensitiveName,
+                        ),
+                    allowedQueryParamLowerNames = setOf("api-version"),
                 )
                 .eventSink(sink2)
                 .build()
@@ -674,8 +678,12 @@ class EventsTest {
         val customSink = RecordingSink { it === CoreEvents.ATTEMPT_FINISHED }
         HttpPipeline.builder(transport)
             .configureEventRedaction(
-                allowedHeaders = setOf(HttpHeaderName.LOCATION, HttpHeaderName.CONTENT_LOCATION),
-                allowedQueryParams = setOf("api-version"),
+                allowedHeaderLowerNames =
+                    setOf(
+                        HttpHeaderName.LOCATION.caseInsensitiveName,
+                        HttpHeaderName.CONTENT_LOCATION.caseInsensitiveName,
+                    ),
+                allowedQueryParamLowerNames = setOf("api-version"),
             )
             .eventSink(customSink)
             .build()

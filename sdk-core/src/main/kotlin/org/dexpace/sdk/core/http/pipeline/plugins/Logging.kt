@@ -14,7 +14,6 @@ import org.dexpace.sdk.core.http.request.AttributeKey
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
-import org.dexpace.sdk.core.internal.UrlParts
 import java.util.Collections
 import org.dexpace.sdk.core.Builder as SdkBuilder
 
@@ -79,7 +78,7 @@ public class Logging private constructor(
 
     override fun install(builder: HttpPipeline.Builder) {
         builder.configureLoggingSlot(LoggingStage(this))
-        builder.configureEventRedactionNormalized(allowedHeaderLowerNames, allowedQueryParamLowerNames)
+        builder.configureEventRedaction(allowedHeaderLowerNames, allowedQueryParamLowerNames)
         builder.configureCallSpan(tracer?.let { LoggingCallSpanLifecycle(it) })
     }
 
@@ -200,16 +199,12 @@ public class Logging private constructor(
                     )
                 }
             val copiedQuery = allowedQueryParamNames
+            val normalizedQuery = UrlRedactor.normalizeAllowedSet(copiedQuery)
             val lowerQuery =
-                if (copiedQuery === UrlRedactor.DEFAULT_ALLOWED) {
+                if (normalizedQuery === UrlRedactor.DEFAULT_ALLOWED) {
                     UrlRedactor.DEFAULT_ALLOWED
                 } else {
-                    val normalized = UrlParts.normalizeLiteralQueryParamNames(copiedQuery)
-                    if (normalized == UrlRedactor.DEFAULT_ALLOWED) {
-                        UrlRedactor.DEFAULT_ALLOWED
-                    } else {
-                        Collections.unmodifiableSet(normalized)
-                    }
+                    Collections.unmodifiableSet(normalizedQuery)
                 }
             return Logging(
                 level = level,

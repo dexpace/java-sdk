@@ -26,7 +26,6 @@ import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.SdkInfo
-import org.dexpace.sdk.core.internal.UrlParts
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.CompletableFuture
@@ -523,22 +522,6 @@ public class HttpPipeline private constructor(
 
         @JvmSynthetic
         internal fun configureEventRedaction(
-            allowedHeaders: Set<HttpHeaderName>,
-            allowedQueryParams: Set<String>,
-        ): Builder {
-            val headers = allowedHeaders.mapTo(HashSet(allowedHeaders.size)) { it.caseInsensitiveName }
-            val queryParams =
-                if (allowedQueryParams === UrlRedactor.DEFAULT_ALLOWED) {
-                    UrlRedactor.DEFAULT_ALLOWED
-                } else {
-                    val normalized = UrlParts.normalizeLiteralQueryParamNames(allowedQueryParams)
-                    if (normalized == UrlRedactor.DEFAULT_ALLOWED) UrlRedactor.DEFAULT_ALLOWED else normalized
-                }
-            return configureEventRedactionNormalized(headers, queryParams)
-        }
-
-        @JvmSynthetic
-        internal fun configureEventRedactionNormalized(
             allowedHeaderLowerNames: Set<String>,
             allowedQueryParamLowerNames: Set<String>,
         ): Builder =
