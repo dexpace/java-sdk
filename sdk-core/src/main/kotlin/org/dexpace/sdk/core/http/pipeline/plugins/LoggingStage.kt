@@ -166,6 +166,7 @@ internal class LoggingStage(
         }
     }
 
+    @Throws(IOException::class)
     private fun buildAttemptContext(
         call: Call,
         request: Request,
@@ -178,7 +179,7 @@ internal class LoggingStage(
         val logger = plugin.effectiveLogger()?.takeIf { it.canLog(LogLevel.INFO) || it.canLog(LogLevel.WARNING) }
         val maxPreview = minOf(plugin.bodyPreviewMaxBytes, Buffer.MAX_BYTE_ARRAY_SIZE)
         val startNanos = if (level != HttpLogLevel.NONE) call.clock.monotonic() else 0L
-        val preparedReq = prepareRequestForLogging(request, level, maxPreview, logger)
+        val preparedReq = prepareRequestForLogging(call, request, level, maxPreview, logger)
         return AttemptContext(call, plugin, request, level, logger, startNanos, preparedReq)
     }
 

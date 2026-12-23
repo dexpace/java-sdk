@@ -44,6 +44,8 @@ import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import org.slf4j.event.Level
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -52,6 +54,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Function
 import kotlin.test.BeforeTest
@@ -73,6 +76,10 @@ import kotlin.test.assertTrue
  * Replaces `InstrumentationStepTest`, `AsyncInstrumentationStepTest`, and `BodyPreviewTest`.
  */
 class LoggingTest {
+    private companion object {
+        const val FAILSAFE_SECONDS = 20L
+    }
+
     private enum class Driver {
         SYNC,
         ASYNC_BLOCKING,
@@ -1311,6 +1318,139 @@ class LoggingTest {
                 assertEquals(len > cap, respKv["request.body.truncated"])
             }
         }
+
+    /** A replayable body of [chunks] eight-byte chunks that counts the bytes it is asked to write. */
+    private class ChunkedBody(
+        private val chunks: Int,
+        private val declaredLength: Long,
+        private val beforeChunk: () -> Unit = {},
+        private val wrap: (IOException) -> Exception = { it },
+    ) : RequestBody() {
+        val produced = AtomicInteger()
+
+        override fun mediaType(): MediaType = MediaType.parse("text/plain")
+
+        override fun contentLength(): Long = declaredLength
+
+        override fun isReplayable(): Boolean = true
+
+        override fun writeTo(sink: BufferedSink) {
+            repeat(chunks) {
+                beforeChunk()
+                produced.addAndGet(CHUNK.size)
+                try {
+                    sink.write(CHUNK)
+                    sink.flush()
+                } catch (e: IOException) {
+                    throw wrap(e)
+                }
+            }
+        }
+
+        companion object {
+            val CHUNK = "12345678".toByteArray()
+        }
+    }
+
+    private fun bodyLoggingPipeline(
+        transport: HttpTransport,
+        fake: FakeSlf4jLogger,
+        cap: Int,
+    ): HttpPipeline =
+        HttpPipeline.builder(transport)
+            .install(
+                Logging.builder()
+                    .level(HttpLogLevel.BODY_AND_HEADERS)
+                    .bodyPreviewMaxBytes(cap)
+                    .logger(ClientLogger.forTesting(fake))
+                    .build(),
+            ).build()
+
+    @Test
+    fun `a replayable body's preview stops writing once it is full, whatever the body makes of that`() =
+        runBothDrivers { driver ->
+            val wraps =
+                listOf<(IOException) -> Exception>({ it }, { UncheckedIOException(it) }, { IllegalStateException(it) })
+            for (declaredLength in listOf(8_000L, -1L)) {
+                for (wrap in wraps) {
+                    val body = ChunkedBody(chunks = 1_000, declaredLength = declaredLength, wrap = wrap)
+                    val fake = FakeSlf4jLogger()
+                    val producedBeforeSend = AtomicInteger(-1)
+                    val transport =
+                        makeTransport(driver) { req, _ ->
+                            producedBeforeSend.set(body.produced.get())
+                            simpleResponse(req)
+                        }
+                    val req = Request.builder().post(body).url("https://api.example/large").build()
+                    execute(driver, bodyLoggingPipeline(transport, fake, cap = 12), req).close()
+
+                    assertEquals(16, producedBeforeSend.get(), "$driver: the write must end just past the cap")
+                    val fields = kvMap(eventsNamed(fake, "http.response").single())
+                    assertEquals("123456781234", fields["request.body.preview"], "$driver")
+                    assertEquals(declaredLength, fields["request.body.size"], "$driver")
+                    assertEquals(true, fields["request.body.truncated"], "$driver")
+                    assertTrue(eventsNamed(fake, "http.instrumentation.request_preview_failed").isEmpty(), "$driver")
+                }
+            }
+        }
+
+    @Test
+    fun `a replayable body that fails while previewed is still sent, without a preview`() =
+        runBothDrivers { driver ->
+            val failing = AtomicBoolean(true)
+            val body =
+                ChunkedBody(
+                    chunks = 1,
+                    declaredLength = 8L,
+                    beforeChunk = { if (failing.getAndSet(false)) throw IOException("body") },
+                )
+            val fake = FakeSlf4jLogger()
+            val sent = AtomicInteger()
+            val transport =
+                makeTransport(driver) { req, _ ->
+                    sent.incrementAndGet()
+                    simpleResponse(req)
+                }
+            val req = Request.builder().post(body).url("https://api.example/failing").build()
+            execute(driver, bodyLoggingPipeline(transport, fake, cap = 12), req).close()
+            assertEquals(1, sent.get(), "$driver")
+            assertEquals(1, eventsNamed(fake, "http.instrumentation.request_preview_failed").size, "$driver")
+        }
+
+    @Test
+    fun `cancelling a call interrupts the preview of its body and sends nothing`() {
+        val inWrite = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val body =
+            ChunkedBody(
+                chunks = 1,
+                declaredLength = 8L,
+                beforeChunk = {
+                    inWrite.countDown()
+                    try {
+                        Thread.sleep(TimeUnit.SECONDS.toMillis(FAILSAFE_SECONDS))
+                    } catch (e: InterruptedException) {
+                        interrupted.countDown()
+                        throw InterruptedIOException("interrupted").apply { initCause(e) }
+                    }
+                },
+            )
+        val fake = FakeSlf4jLogger()
+        val transport = FakeHttpTransport().respond { req, _ -> simpleResponse(req) }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val req = Request.builder().post(body).url("https://api.example/blocked").build()
+            val future = bodyLoggingPipeline(transport, fake, cap = 12).sendAsync(req, RequestOptions.EMPTY, pool)
+            assertTrue(inWrite.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
+            future.cancel(true)
+            assertTrue(interrupted.await(FAILSAFE_SECONDS / 2, TimeUnit.SECONDS), "the cancel must reach the body")
+            assertFalse(pool.submit<Boolean> { Thread.currentThread().isInterrupted }.get())
+            assertEquals(0, transport.callCount)
+            assertTrue(fake.records.isEmpty(), "a cancelled preview is no instrumentation failure: ${fake.records}")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 
     @Test
     fun `one-shot request body is written once and still logged if transport calls toReplayable`() =

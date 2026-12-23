@@ -156,7 +156,8 @@ at `HttpLogLevel.HEADERS`, so side requests never log bodies.
    - `FileRequestBody` is sampled directly via `FileChannel.read` into a `ByteArray` capped at
      `bodyPreviewMaxBytes`, never touching the transport sink.
    - Other replayable bodies write through a bounded `BoundedPreviewSink` that retains up to
-     `bodyPreviewMaxBytes`, counts total bytes written, and skips the remainder.
+     `bodyPreviewMaxBytes` and then ends the write by throwing, so a large body is not produced
+     whole a second time. The write runs in a blocking region of the call, so a cancel interrupts it.
    - Because the outgoing `Request` is **unwrapped**, transports still see `FileRequestBody`
      and can stream it directly from disk.
 2. **Non-replayable body (`BODY-17`)**: `Logging` wraps the body in `internal class
@@ -184,7 +185,7 @@ single-use body before writing, the returned `LoggableRequestBody` shares the sa
 
 Request body fields (`request.body.size`, `request.body.preview`, `request.body.truncated`) are
 attached to the `http.response` event (or failure `http.response` event) once the exchange
-finishes.
+finishes. The size of a clipped replayable body is its `contentLength()`, `-1` when it declares none.
 
 ### Response Logging — Observe Reads, Opt-In Read-Ahead
 

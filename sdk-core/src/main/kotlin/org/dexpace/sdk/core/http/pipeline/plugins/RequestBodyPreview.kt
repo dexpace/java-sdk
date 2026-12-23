@@ -7,6 +7,9 @@
 
 package org.dexpace.sdk.core.http.pipeline.plugins
 
+import org.dexpace.sdk.core.client.BlockingRegions
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.request.FileRequestBody
 import org.dexpace.sdk.core.http.request.LoggableRequestBody
@@ -16,6 +19,7 @@ import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Sink
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
@@ -25,6 +29,7 @@ private const val INITIAL_PREVIEW_SINK_CAPACITY: Int = 256
 /** Bounded preview captured from a request body for structured logging (SD-63, BODY-17, BODY-41). */
 internal class CapturedRequestBody(
     val preview: ByteArray,
+    /** The body's size in bytes, or `-1` when only a clipped preview of a body of unknown length was written. */
     val totalBytes: Long,
     val truncated: Boolean,
     val mediaType: MediaType?,
@@ -38,14 +43,19 @@ internal class PreparedRequest(
 )
 
 /**
- * Prepares [request] for body logging under [effectiveLevel] (SD-63, BODY-17, BODY-41, #453, #341).
+ * Prepares [request] of [call] for body logging under [effectiveLevel] (SD-63, BODY-17, BODY-41, #453, #341).
  *
  * - Replayable bodies are previewed via a separate bounded read/write and sent **unwrapped**, so
- *   [FileRequestBody] reaches the transport directly.
+ *   [FileRequestBody] reaches the transport directly. The write ends once the preview is full, and
+ *   runs in a blocking region of [call], so cancelling the call interrupts it.
  * - Non-replayable bodies are teed through [LoggableRequestBody] constructed directly, consuming
  *   the upstream stream exactly once.
+ *
+ * @throws IOException if [call] was aborted while its body was previewed.
  */
+@Throws(IOException::class)
 internal fun prepareRequestForLogging(
+    call: Call,
     request: Request,
     effectiveLevel: HttpLogLevel,
     maxPreviewBytes: Int,
@@ -56,7 +66,7 @@ internal fun prepareRequestForLogging(
         return PreparedRequest(request, replayablePreview = null, wrappedOneShot = null)
     }
     if (body.isReplayable()) {
-        val captured = captureReplayablePreview(body, maxPreviewBytes, logger)
+        val captured = BlockingRegions.run(call) { captureReplayablePreview(call, body, maxPreviewBytes, logger) }
         return PreparedRequest(request, replayablePreview = captured, wrappedOneShot = null)
     }
     val wrapped = LoggableRequestBody(body, Io.provider, maxPreviewBytes.toLong())
@@ -81,6 +91,7 @@ internal fun resolveCapturedRequestBody(
 }
 
 private fun captureReplayablePreview(
+    call: Call,
     body: RequestBody,
     maxPreviewBytes: Int,
     logger: ClientLogger,
@@ -92,6 +103,9 @@ private fun captureReplayablePreview(
             previewGenericReplayableBody(body, maxPreviewBytes)
         }
     } catch (t: Throwable) {
+        if (call.isSelfOrAncestorAborted()) {
+            throw call.selfOrAncestorAbortException(t)
+        }
         emitInstrumentationError(logger, "http.instrumentation.request_preview_failed", "request_preview", t)
         null
     }
@@ -133,23 +147,38 @@ private fun previewGenericReplayableBody(
 ): CapturedRequestBody {
     val sink = BoundedPreviewSink(maxPreviewBytes)
     val buffered = Io.provider.bufferedSink(sink)
-    body.writeTo(buffered)
-    buffered.flush()
+    try {
+        body.writeTo(buffered)
+        buffered.flush()
+    } catch (e: Exception) {
+        // The body may have wrapped what the full sink threw to end the write, so ask the sink.
+        if (!sink.isOverflowed) {
+            throw e
+        }
+    }
     val preview = sink.previewBytes()
     return CapturedRequestBody(
         preview = preview,
-        totalBytes = sink.totalBytes,
-        truncated = sink.totalBytes > preview.size.toLong(),
+        totalBytes = if (sink.isOverflowed) body.contentLength() else preview.size.toLong(),
+        truncated = sink.isOverflowed,
         mediaType = body.mediaType(),
     )
 }
 
+/** Ends the write of a body whose preview is full; no caller sees it, so it carries no stack trace. */
+private class PreviewFullException : IOException("The body preview is full") {
+    override fun fillInStackTrace(): Throwable = this
+}
+
+/** Keeps the first [maxBytes] bytes written and refuses the rest, so a large body is not written whole. */
 private class BoundedPreviewSink(
     private val maxBytes: Int,
 ) : Sink {
     private var bytes: ByteArray = ByteArray(0)
     private var previewLength: Int = 0
-    var totalBytes: Long = 0L
+
+    /** Whether the body offered more bytes than the preview holds. */
+    var isOverflowed: Boolean = false
         private set
 
     override fun write(
@@ -167,14 +196,11 @@ private class BoundedPreviewSink(
             ensureCapacity(previewLength + chunk.size)
             System.arraycopy(chunk, 0, bytes, previewLength, chunk.size)
             previewLength += chunk.size
-            val excess = byteCount - toCopy
-            if (excess > 0L) {
-                source.skip(excess)
-            }
-        } else {
-            source.skip(byteCount)
         }
-        totalBytes += byteCount
+        if (byteCount > remaining) {
+            isOverflowed = true
+            throw PreviewFullException()
+        }
     }
 
     override fun flush() {
