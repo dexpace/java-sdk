@@ -583,6 +583,8 @@ class CoroutinesTest {
                 assertTrue(enteredRead.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 job.cancel()
                 job.join()
+                // This response has no abort handle, so the read ends only when the body lets it.
+                closeReleased.set(true)
                 assertTrue(
                     flagAfterRead.get(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS),
                     "pre-existing interrupt on worker must survive ReadCancelState exit",
