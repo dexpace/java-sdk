@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Wraps a JDK response body [InputStream] to enforce an idle read timeout (SD-104, TRANSPORT-37).
  *
- * Before each blocking read whose underlying `available()` reports `0`, this stream records a
+ * Before each blocking read whose underlying `available()` reports no more than `1`, this stream records a
  * monotonic deadline in [armedDeadline] and schedules one reused [Runnable] on [scheduler]. On
  * return, the read cancels its scheduled future and clears [armedDeadline] by compare-and-set. The
  * scheduled task closes [delegate] only if its compare-and-set claims a recorded deadline that has
@@ -65,7 +65,9 @@ internal class IdleTimeoutInputStream(
         if (armedDeadline.get() == TIMED_OUT) {
             throw readTimeoutException(null)
         }
-        if (delegate.available() > 0) {
+        // The JDK's body stream reports 1 for a queued buffer it has not looked into, which an empty
+        // HTTP/2 DATA frame queues too, and then waits for the next one: only more than that is data.
+        if (delegate.available() > 1) {
             return block()
         }
         val deadline = encodeDeadline(nanoTime() + timeoutNanos)

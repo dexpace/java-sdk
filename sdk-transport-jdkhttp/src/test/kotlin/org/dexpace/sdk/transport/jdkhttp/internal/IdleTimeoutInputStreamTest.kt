@@ -62,6 +62,38 @@ class IdleTimeoutInputStreamTest {
         assertEquals(1, scheduledCount.get(), "available() == 0 must schedule exactly one watchdog task")
     }
 
+    /**
+     * The JDK's body stream answers `1` from `available()` for a queued buffer it has not looked into,
+     * so also for an empty HTTP/2 DATA frame, whose read then waits for the next one.
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    fun `a read that blocks although one byte was reported available still times out`() {
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        try {
+            val closed = CountDownLatch(1)
+            val stub =
+                object : InputStream() {
+                    override fun available(): Int = 1
+
+                    override fun read(): Int {
+                        closed.await()
+                        throw IOException("closed")
+                    }
+
+                    override fun close() {
+                        closed.countDown()
+                    }
+                }
+            val stream = IdleTimeoutInputStream(stub, TimeUnit.MILLISECONDS.toNanos(50), scheduler)
+            val failure = runCatching { stream.read() }.exceptionOrNull()
+            assertInstanceOf(NetworkException::class.java, failure)
+            assertInstanceOf(SocketTimeoutException::class.java, failure?.cause)
+        } finally {
+            scheduler.shutdownNow()
+        }
+    }
+
     @Test
     @Timeout(value = 20, unit = TimeUnit.SECONDS)
     fun `stale task from read N running during read N plus 1 does not close the stream`() {
