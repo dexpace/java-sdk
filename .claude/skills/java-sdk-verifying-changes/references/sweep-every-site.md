@@ -54,9 +54,10 @@ it.
   prose around each hit.
 - **Why.** KDoc still named the old recovery-aware retry step that #208 renamed, beside the
   `http.pipeline` step that kept the same simple name (#408).
-- **Probe.** At `b88e042`, #208's merge, `git grep -n -F` for that simple name prints 259 lines,
-  while `-w` prints 50 (dropping occurrences inside test and default-step names), and grepping the
-  qualified recovery-package spelling prints 5.
+- **Probe.** At `da8be57`, `git grep -nF IoProvider da8be57 | wc -l` prints 528;
+  `git grep -nw IoProvider da8be57 | wc -l` prints 184 (dropping compound names like
+  `OkioIoProvider` and `OkioIoProviderLoader`); and
+  `git grep -nF io.IoProvider da8be57 | wc -l` prints 16.
 
 ## Sweep the spellings of a declaration a design document moves
 `sweep-a-design-stated-move`

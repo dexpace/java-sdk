@@ -1298,7 +1298,7 @@ the pipeline's other registered secrets. Deciding input: a lambda `Sender`, a te
 on A linking B → B's request has no `Authorization`. *Rejected:* ending the walk on every cross-origin link (a public
 API that pages across hosts would stop working; redirects follow cross-origin credential-free, and pages follow the same
 rule); the anchor alone (the lambda `Sender` above copies the template's `Authorization` to B). *Evidence:* #268; the
-rule `credentials-stay-with-the-seed-origin` (no credential copied from the template).
+rule `credentials-stay-with-trusted-origins` (no credential copied from the template).
 
 **SD-45 — Nested pipelines inherit trust.** A pipeline used through `asTransport()` runs as a nested call of the outer
 `Call`: its trusted set = the outer call's trusted set ∪ its own `trustOrigin` entries (never the origin of the request

@@ -724,6 +724,10 @@ class LintTest(unittest.TestCase):
             "| ID | Level | Subsystem | Requirement |\n"
             "|---|---|---|---|\n"
             "| CFG-29 | MUST | Configuration | active |\n\n"
+            "## Appendix Data\n\n"
+            "| ID | Level | Subsystem | Requirement |\n"
+            "|---|---|---|---|\n"
+            "| DATA-1 | MUST | Data | active |\n\n"
             "## Appendix D — Retired requirements\n\n"
             "| ID | Successor | Reason |\n"
             "|---|---|---|\n"
@@ -733,7 +737,7 @@ class LintTest(unittest.TestCase):
             "| CFG-30 | RETRY-15 | retired |\n"
             "| CFG-31 | RETRY-15, RETRY-16 | retired |\n"
         )
-        self.assertEqual(skills_lint.requirements(spec), {"RETRY-7", "CFG-29"})
+        self.assertEqual(skills_lint.requirements(spec), {"RETRY-7", "CFG-29", "DATA-1"})
         for retired in ("RECOV-20", "CTX-1", "ASYNC-12", "CFG-30", "CFG-31"):
             with self.subTest(retired=retired):
                 self.assertFalse(skills_lint.defines_requirement(spec, retired))
@@ -741,17 +745,21 @@ class LintTest(unittest.TestCase):
             skills_lint.requirements("## Appendix D — Retired\n\n| CTX-1 | CALL-1 | x |\n"),
             set(),
         )
-        # End-to-end lint rejects both a retired ID under an active prefix (RETRY-14) and one
+        # End-to-end lint keeps an active requirement under a heading sharing the Appendix D prefix
+        # (## Appendix Data) and rejects both a retired ID under an active prefix (RETRY-14) and one
         # whose entire prefix moved to Appendix D (CTX-1).
         spec_path = self.root / "docs" / "product-spec.md"
         spec_path.write_text(
             spec_path.read_text()
-            + "\n## Appendix D — Retired requirements\n\n"
+            + "\n## Appendix Data\n\n"
+            "| ID | Level | Subsystem | Requirement |\n|---|---|---|---|\n"
+            "| DATA-1 | MUST | Data | active |\n"
+            "\n## Appendix D — Retired requirements\n\n"
             "| ID | Successor | Reason |\n|---|---|---|\n"
             "| RETRY-14 | — | retired |\n| CTX-1 | CALL-1 | retired |\n"
         )
         skill = ".claude/skills/java-sdk-good/SKILL.md"
-        write(self.root, skill, GOOD_SKILL + "Per `RETRY-7`, not `RETRY-14` or `CTX-1`.\n")
+        write(self.root, skill, GOOD_SKILL + "Per `RETRY-7` and `DATA-1`, not `RETRY-14` or `CTX-1`.\n")
         n = GOOD_SKILL.count("\n") + 1
         self.assertEqual(self.lint()[1], [
             f"{skill}:{n}: requirement RETRY-14 is not defined in docs/product-spec.md",

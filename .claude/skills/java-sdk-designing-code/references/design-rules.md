@@ -303,7 +303,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   fetches.
 
 ## Send no credential with a request re-aimed off the trusted origins by a response
-`credentials-stay-with-the-seed-origin`
+`credentials-stay-with-trusted-origins`
 
 - **Rule.** A request re-aimed by a response (redirect `Location`, `Link` `rel="next"`, 401 replay)
   off the trusted origins or onto `http` carries no credential: none copied from the sent or

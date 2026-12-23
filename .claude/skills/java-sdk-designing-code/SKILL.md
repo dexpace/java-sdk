@@ -24,7 +24,7 @@ Bite You" outrank what follows.
 | a pipeline plugin or hook | its `Position` (`CALL` or `ATTEMPT`) and `Order` (`docs/pipelines.md`; `references/design-rules.md#close-what-you-abandon`, `references/deciding-once.md#redirect-safety-at-the-choke-point`) | `SetDate` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/plugins/SetDate.kt` |
 | an SPI or a `ServiceLoader` provider | how `Io.provider` discovers one (`CLAUDE.md`); `java-sdk-changing-the-public-api` | `OkioIoProviderLoader` in `sdk-io-okio3/src/main/kotlin/org/dexpace/sdk/io/OkioIoProviderLoader.kt` |
 | I/O | the `io` contracts, and no concrete I/O library in `sdk-core` (`CLAUDE.md`; `docs/io.md`; `references/design-rules.md#pump-rejects-zero-read`) | `BufferedSource` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/io/BufferedSource.kt` |
-| a credential, or a header that may carry a secret | redacted in every string form and log line (`references/design-rules.md#secrets-leave-only-through-a-redactor`, `references/design-rules.md#credentials-stay-with-the-seed-origin`) | `toString` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BearerToken.kt` |
+| a credential, or a header that may carry a secret | redacted in every string form and log line (`references/design-rules.md#secrets-leave-only-through-a-redactor`, `references/design-rules.md#credentials-stay-with-trusted-origins`) | `toString` in `sdk-core/src/main/kotlin/org/dexpace/sdk/core/auth/BearerToken.kt` |
 | a dependency, module or JVM target | `CLAUDE.md`'s conventions; versions in `gradle/libs.versions.toml` | `sdk-transport-jdkhttp/build.gradle.kts` |
 
 Before changing a layer an open decision or redesign may retire, read that issue
