@@ -8,7 +8,6 @@
 package org.dexpace.sdk.async.reactor
 
 import org.dexpace.sdk.core.client.Sender
-import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
@@ -540,18 +539,7 @@ class ReactorTest {
     fun `serverSentEvents attaches close error as suppressed when opening stream fails`() {
         val sourceBoom = IllegalStateException("source boom")
         val closeBoom = IOException("close boom")
-        val body =
-            object : ResponseBody() {
-                override fun mediaType(): MediaType = MediaType.of("text", "event-stream")
-
-                override fun contentLength(): Long = -1L
-
-                override fun source(): BufferedSource = throw sourceBoom
-
-                override fun close() {
-                    throw closeBoom
-                }
-            }
+        val body = SseTestBodies.failingOnOpen(sourceBoom, closeBoom)
         val sender = Sender { request, _ -> responseWithBody(request, body) }
         StepVerifier.create(sender.serverSentEvents(getRequest()))
             .expectErrorSatisfies { thrown ->

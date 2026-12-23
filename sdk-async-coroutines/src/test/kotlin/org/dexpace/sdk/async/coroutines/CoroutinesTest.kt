@@ -61,6 +61,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -71,6 +72,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private const val FAILSAFE_TIMEOUT_SECONDS = 30L
@@ -393,22 +395,62 @@ class CoroutinesTest {
         runBlocking {
             val sourceBoom = IllegalStateException("source boom")
             val closeBoom = IOException("close boom")
-            val body =
-                object : ResponseBody() {
-                    override fun mediaType(): MediaType = MediaType.of("text", "event-stream")
-
-                    override fun contentLength(): Long = -1L
-
-                    override fun source(): BufferedSource = throw sourceBoom
-
-                    override fun close() {
-                        throw closeBoom
-                    }
-                }
+            val body = SseTestBodies.failingOnOpen(sourceBoom, closeBoom)
             val sender = Sender { request, _ -> responseWithBody(request, body) }
             val thrown = assertFailsWith<IllegalStateException> { sender.serverSentEvents(getRequest()).toList() }
             assertEquals(sourceBoom, thrown)
             assertEquals(listOf<Throwable>(closeBoom), thrown.suppressed.toList())
+        }
+
+    @Test
+    fun `serverSentEvents failOnStatus pre-claim failure suppresses close IOException and promotes VME`() =
+        runBlocking {
+            val rejectedForIo = RejectedExecutionException("pool rejected before claim (io)")
+            val closeIo = IOException("close io boom")
+            val ioThrown =
+                assertFailsWith<RejectedExecutionException> {
+                    nonSuccessRejectingSender(rejectedForIo, closeIo).serverSentEvents(getRequest()).toList()
+                }
+            assertEquals(rejectedForIo.message, ioThrown.message)
+            assertEquals(listOf<Throwable>(closeIo), ioThrown.suppressed.toList())
+
+            val rejectedForVme = RejectedExecutionException("pool rejected before claim (vme)")
+            val closeOom = OutOfMemoryError("close oom boom")
+            val vmeThrown =
+                assertFailsWith<OutOfMemoryError> {
+                    nonSuccessRejectingSender(rejectedForVme, closeOom).serverSentEvents(getRequest()).toList()
+                }
+            assertSame(closeOom, vmeThrown)
+            val suppressedRejected = vmeThrown.suppressed.single()
+            assertTrue(suppressedRejected is RejectedExecutionException)
+            assertEquals(rejectedForVme.message, suppressedRejected.message)
+        }
+
+    private fun nonSuccessRejectingSender(
+        rejectError: Throwable,
+        closeError: Throwable,
+    ): Sender =
+        object : Sender {
+            override fun send(
+                request: Request,
+                options: RequestOptions,
+            ): Response = error("unused")
+
+            override fun sendAsync(
+                request: Request,
+                options: RequestOptions,
+                executor: Executor,
+            ): CompletableFuture<Response> =
+                CompletableFuture.completedFuture(
+                    Response.builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.INTERNAL_SERVER_ERROR)
+                        .body(SseTestBodies.failingOnOpen(IllegalStateException("unused"), closeError))
+                        .build(),
+                )
+
+            override fun executor(): Executor = Executor { throw rejectError }
         }
 
     @Test
