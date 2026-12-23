@@ -60,57 +60,59 @@ internal class RetryStage(
         var attempt = 1
         var suppressed: ArrayList<Throwable>? = null
 
-        while (true) {
-            call.attempt = attempt
-            if (attempt > 1) {
-                call.resetAttemptAbortHooks()
-            } else {
-                call.clearExpiredAttempt()
-            }
-            var response: Response? = null
-            var failure: IOException? = null
-            call.startAttemptDeadline()
-            try {
-                response = call.descend(nextStage, stampAttemptHeader(request, attempt), chainAttributes)
-            } catch (io: IOException) {
-                failure = io
-            } catch (e: Error) {
-                throw e
-            } catch (t: Throwable) {
-                attachSuppressed(t, suppressed)
-                throw t
-            } finally {
-                call.stopAttemptDeadline()
-            }
-
-            val waitDelay =
-                if (response != null) {
-                    prepareResponseWait(call, request, response, attempt, maxRetries, suppressed) ?: return response
-                } else {
-                    // descend returns a response or throws; the engine fails a null from user code at its
-                    // boundary, so an attempt with neither outcome is a runtime defect, never a re-send.
-                    val io = checkNotNull(failure) { "Attempt ended with neither a response nor a failure" }
-                    val wait = decideErrorWait(call, request, io, attempt, maxRetries, suppressed)
-                    if (wait == null) {
-                        attachSuppressed(io, suppressed)
-                        throw io
-                    }
-                    val trail = suppressed ?: ArrayList()
-                    suppressed = trail
-                    trail.add(io)
-                    emitRetryScheduled(call, io.javaClass.name, wait, attempt + 1)
-                    wait.delay
+        try {
+            while (true) {
+                call.attempt = attempt
+                if (attempt > 1) {
+                    call.resetAttemptAbortHooks()
+                }
+                var response: Response? = null
+                var failure: IOException? = null
+                call.startAttemptDeadline()
+                try {
+                    response = call.descend(nextStage, stampAttemptHeader(request, attempt), chainAttributes)
+                } catch (io: IOException) {
+                    failure = io
+                } catch (e: Error) {
+                    throw e
+                } catch (t: Throwable) {
+                    attachSuppressed(t, suppressed)
+                    throw t
+                } finally {
+                    call.stopAttemptDeadline()
                 }
 
-            try {
-                Suspensions.delay(call, waitDelay)
-            } catch (e: Error) {
-                throw e
-            } catch (t: Throwable) {
-                attachSuppressed(t, suppressed)
-                throw t
+                val waitDelay =
+                    if (response != null) {
+                        prepareResponseWait(call, request, response, attempt, maxRetries, suppressed) ?: return response
+                    } else {
+                        // descend returns a response or throws; the engine fails a null from user code at its
+                        // boundary, so an attempt with neither outcome is a runtime defect, never a re-send.
+                        val io = checkNotNull(failure) { "Attempt ended with neither a response nor a failure" }
+                        val wait = decideErrorWait(call, request, io, attempt, maxRetries, suppressed)
+                        if (wait == null) {
+                            attachSuppressed(io, suppressed)
+                            throw io
+                        }
+                        val trail = suppressed ?: ArrayList()
+                        suppressed = trail
+                        trail.add(io)
+                        emitRetryScheduled(call, io.javaClass.name, wait, attempt + 1)
+                        wait.delay
+                    }
+
+                try {
+                    Suspensions.delay(call, waitDelay)
+                } catch (e: Error) {
+                    throw e
+                } catch (t: Throwable) {
+                    attachSuppressed(t, suppressed)
+                    throw t
+                }
+                attempt += 1
             }
-            attempt += 1
+        } finally {
+            call.clearExpiredAttempt()
         }
     }
 

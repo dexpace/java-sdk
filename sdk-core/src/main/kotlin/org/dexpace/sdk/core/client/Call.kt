@@ -772,13 +772,20 @@ public class Call internal constructor(
     }
 
     /**
-     * Forgets that an earlier attempt expired, so the attempt about to start is not aborted for it
-     * (CALL-7): an interceptor that proceeds again re-enters Retry at attempt 1. Hooks registered
-     * since, such as a `CALL` handler's before the first attempt, stay live, which
-     * [resetAttemptAbortHooks] would drop.
+     * Forgets that the last attempt expired, once no attempt follows it, so what an interceptor sends
+     * in its place, by proceeding again or through another transport, is not aborted for it (CALL-7).
+     * Live hooks, such as the delivered response's, stay, which [resetAttemptAbortHooks] would drop.
      */
     internal fun clearExpiredAttempt() {
         abortHooksUpdater.compareAndSet(this, attemptAborted, null)
+    }
+
+    /**
+     * Makes a hook registered from now on run at once (CALL-7). For a call that ended with no response:
+     * an attempt that expired may register one still, which nothing would run otherwise.
+     */
+    internal fun refuseLateAbortHooks() {
+        abortHooksUpdater.compareAndSet(this, null, attemptAborted)
     }
 
     // ---- Internal wait helpers (SD-50) --------------------------------------------------------

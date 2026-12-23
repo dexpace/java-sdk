@@ -33,12 +33,12 @@ internal object SingleAttemptStage : SlotStage {
         chainAttributes: ChainAttributes?,
         nextStage: Int,
     ): Response {
-        call.clearExpiredAttempt()
         call.startAttemptDeadline()
         try {
             return call.descend(nextStage, request, chainAttributes)
         } finally {
             call.stopAttemptDeadline()
+            call.clearExpiredAttempt()
         }
     }
 }

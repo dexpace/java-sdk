@@ -100,6 +100,7 @@ private fun completeRunCallFinally(
     call.parent?.unregisterBoundCall(call)
     if (delivered == null) {
         call.tryMarkDone()
+        call.refuseLateAbortHooks()
     }
     onCallFinish(call, call.requireInitialRequest(), delivered, failure)
     val span = call.callSpan
