@@ -31,9 +31,11 @@ import java.io.IOException
 import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -240,6 +242,56 @@ class PropagationTest {
                 mapOf("stale" to "1"),
                 pool.submit<Map<String, String>?> { MDC.getCopyOfContextMap() }.get(5, TimeUnit.SECONDS),
             )
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `mdc a hook, interceptor or fork leaves behind never outlives the call on a pooled thread`() {
+        val pool = Executors.newFixedThreadPool(2)
+        // The adapter's map is inheritable, so a thread the pool started during the call would begin with
+        // a copy of what the interceptor put there, as a prior context of its own.
+        (pool as ThreadPoolExecutor).prestartAllCoreThreads()
+        try {
+            val threads = CopyOnWriteArrayList<Thread>()
+            val pipeline =
+                HttpPipeline.builder(okTransport())
+                    .onRequest(Position.CALL) { req, _ ->
+                        MDC.put("hook", "left")
+                        req
+                    }
+                    .intercept(Position.CALL) { req, chain ->
+                        threads.add(Thread.currentThread())
+                        MDC.put("interceptor", "left")
+                        val forked = CountDownLatch(1)
+                        val fork =
+                            chain.call.fork {
+                                threads.add(Thread.currentThread())
+                                MDC.put("fork", "left")
+                                forked.countDown()
+                            }
+                        // Awaited by latch, so the pool's other thread runs the fork, not this one.
+                        assertTrue(forked.await(5, TimeUnit.SECONDS))
+                        fork.get(5, TimeUnit.SECONDS)
+                        chain.proceed(req)
+                    }
+                    .build()
+            MDC.clear()
+            pipeline.sendAsync(sampleRequest(), RequestOptions.EMPTY, pool).get(5, TimeUnit.SECONDS).close()
+
+            assertEquals(2, threads.distinct().size, "the fork must have run on a thread of its own")
+            val bothBusy = CyclicBarrier(2)
+            val leftOver =
+                List(2) {
+                    pool.submit<Map<String, String>?> {
+                        bothBusy.await(5, TimeUnit.SECONDS)
+                        MDC.getCopyOfContextMap()
+                    }
+                }
+            for (left in leftOver) {
+                assertTrue(left.get(5, TimeUnit.SECONDS).isNullOrEmpty(), "left on a pooled thread: ${left.get()}")
+            }
         } finally {
             pool.shutdownNow()
         }

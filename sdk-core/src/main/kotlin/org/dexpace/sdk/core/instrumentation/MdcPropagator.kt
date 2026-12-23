@@ -71,15 +71,16 @@ private object Slf4jMdcPropagator : ContextPropagator {
     /**
      * Shared restorer for an empty caller MDC (§6.2.3 rule 3, OBS-24, ASYNC-9).
      *
-     * When the executing thread's MDC is also empty, returns [noopContextScope] with zero
-     * allocation. When the executing thread carries stale entries (e.g. from an earlier pooled
-     * task), clears MDC for the segment and restores the stale map on close.
+     * When the executing thread's MDC is also empty, returns the shared [clearMdcScope] with zero
+     * allocation, so what user code puts there during the segment does not stay on the thread. When
+     * the executing thread carries stale entries (e.g. from an earlier pooled task), clears MDC for
+     * the segment and restores the stale map on close.
      */
     val emptyRestorer: Restorer =
         Restorer {
             val previous = MDC.getCopyOfContextMap()
             if (previous.isNullOrEmpty()) {
-                noopContextScope
+                clearMdcScope
             } else {
                 MDC.clear()
                 ContextScope {
