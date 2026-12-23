@@ -13,21 +13,16 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
-import org.dexpace.sdk.core.io.Source
-import org.dexpace.sdk.core.io.readNonZero
+import org.dexpace.sdk.core.io.TeeSink
 import java.io.IOException
-import java.io.OutputStream
-import java.nio.charset.Charset
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-private const val WRITE_ALL_CHUNK_BYTES: Long = 8L * 1024L
-
 /**
  * Internal wrapper around a non-replayable [RequestBody] that mirrors the exact bytes written
- * during [writeTo] into a bounded preview buffer while forwarding the full payload to the
- * transport sink (SD-63, BODY-17, BODY-41, XCUT-11, #254, #341).
+ * during [writeTo] through a [TeeSink] into a bounded preview buffer while forwarding the full
+ * payload to the transport sink (SD-63, BODY-17, BODY-41, XCUT-11, #254, #341).
  *
  * ## Stream-consumption safety
  * The wrapped body's `writeTo` is invoked once per call to this wrapper's `writeTo`; writes are
@@ -62,7 +57,7 @@ internal class LoggableRequestBody private constructor(
     private class CaptureState(
         val provider: IoProvider,
         tapLimit: Long,
-    ) {
+    ) : TeeSink.Tap {
         init {
             require(tapLimit >= 0L) { "tapLimit must be non-negative, was $tapLimit" }
         }
@@ -71,15 +66,16 @@ internal class LoggableRequestBody private constructor(
         private val lock: ReentrantLock = ReentrantLock()
         private val preview: BoundedPreviewBuffer = BoundedPreviewBuffer(maxPreviewBytes)
         private val totalBytes: AtomicLong = AtomicLong(0L)
+        private var copyScratch: Buffer? = null
 
         @Volatile
-        var previewFull: Boolean = maxPreviewBytes == 0
-            private set
+        private var previewFull: Boolean = maxPreviewBytes == 0
 
         val totalBytesWritten: Long
             get() = totalBytes.get()
 
         fun reset() {
+            copyScratch = null
             lock.withLock {
                 preview.clear()
                 previewFull = maxPreviewBytes == 0
@@ -87,11 +83,40 @@ internal class LoggableRequestBody private constructor(
             }
         }
 
-        fun addTotalBytes(byteCount: Long) {
-            totalBytes.addAndGet(byteCount)
+        fun releaseCopyScratch() {
+            copyScratch = null
         }
 
-        fun recordByte(byte: Byte) {
+        @Throws(IOException::class)
+        override fun onBuffer(
+            source: Buffer,
+            copyCount: Long,
+            totalByteCount: Long,
+        ) {
+            if (previewFull || copyCount <= 0L) {
+                totalBytes.addAndGet(totalByteCount)
+                return
+            }
+            val scratch = copyScratch ?: provider.buffer().also { copyScratch = it }
+            scratch.clear()
+            source.copyTo(scratch, offset = 0L, byteCount = copyCount)
+            val chunk = scratch.readByteArray()
+            recordSliceAndTotal(chunk, 0, chunk.size, totalByteCount)
+            if (previewFull) {
+                copyScratch = null
+            }
+        }
+
+        override fun onBytes(
+            source: ByteArray,
+            offset: Int,
+            copyCount: Int,
+            totalByteCount: Long,
+        ) {
+            recordSliceAndTotal(source, offset, copyCount, totalByteCount)
+        }
+
+        override fun onByte(byte: Byte) {
             if (previewFull) {
                 totalBytes.incrementAndGet()
                 return
@@ -105,7 +130,11 @@ internal class LoggableRequestBody private constructor(
             }
         }
 
-        fun recordSliceAndTotal(
+        override fun onSkipped(byteCount: Long) {
+            totalBytes.addAndGet(byteCount)
+        }
+
+        private fun recordSliceAndTotal(
             source: ByteArray,
             offset: Int,
             copyLength: Int,
@@ -156,8 +185,12 @@ internal class LoggableRequestBody private constructor(
     @Throws(IOException::class)
     override fun writeTo(sink: BufferedSink) {
         capture.reset()
-        val capturingSink = CapturingBufferedSink(sink, capture)
-        delegate.writeTo(capturingSink)
+        val tee = TeeSink(sink, capture, capture.provider, capture.maxPreviewBytes.toLong())
+        try {
+            delegate.writeTo(tee)
+        } finally {
+            capture.releaseCopyScratch()
+        }
     }
 
     /**
@@ -182,205 +215,5 @@ internal class LoggableRequestBody private constructor(
     internal fun snapshotWithTotal(maxBytes: Int): Pair<ByteArray, Long> {
         require(maxBytes >= 0) { "maxBytes must be non-negative" }
         return capture.snapshotWithTotal(minOf(maxBytes, Buffer.MAX_BYTE_ARRAY_SIZE))
-    }
-
-    /**
-     * Single-writer [BufferedSink] forwarding every byte to [primary] while mirroring up to
-     * `capture.maxPreviewBytes` into [capture]. Once the preview cap is reached, subsequent chunks
-     * bypass the capture lock and only increment the atomic byte counter.
-     */
-    private class CapturingBufferedSink(
-        private val primary: BufferedSink,
-        private val capture: CaptureState,
-    ) : BufferedSink {
-        private var stageScratch: Buffer? = null
-        private var copyScratch: Buffer? = null
-        private var remainingToMirror: Int = capture.maxPreviewBytes
-
-        override val buffer: Buffer
-            get() = throw UnsupportedOperationException(
-                "LoggableRequestBody sink does not expose a backing buffer; use the typed write methods.",
-            )
-
-        @Throws(IOException::class)
-        override fun write(
-            source: Buffer,
-            byteCount: Long,
-        ) {
-            require(byteCount >= 0L) { "byteCount < 0: $byteCount" }
-            if (byteCount > 0L) {
-                mirrorFromBuffer(source, byteCount)
-            }
-            primary.write(source, byteCount)
-        }
-
-        @Throws(IOException::class)
-        override fun write(source: ByteArray): BufferedSink = write(source, 0, source.size)
-
-        @Throws(IOException::class)
-        override fun write(
-            source: ByteArray,
-            offset: Int,
-            byteCount: Int,
-        ): BufferedSink {
-            checkByteArrayRange(source.size, offset, byteCount)
-            if (byteCount > 0) {
-                mirrorSlice(source, offset, byteCount)
-            }
-            primary.write(source, offset, byteCount)
-            return this
-        }
-
-        @Throws(IOException::class)
-        override fun writeAll(source: Source): Long {
-            val stage = ensureStageScratch()
-            var total = 0L
-            while (true) {
-                val read = source.readNonZero(stage, WRITE_ALL_CHUNK_BYTES)
-                if (read == -1L) {
-                    break
-                }
-                drainStageScratch(stage)
-                total += read
-            }
-            return total
-        }
-
-        @Throws(IOException::class)
-        override fun writeUtf8(string: String): BufferedSink = staged { it.writeUtf8(string) }
-
-        @Throws(IOException::class)
-        override fun writeUtf8(
-            string: String,
-            beginIndex: Int,
-            endIndex: Int,
-        ): BufferedSink = staged { it.writeUtf8(string, beginIndex, endIndex) }
-
-        @Throws(IOException::class)
-        override fun writeString(
-            string: String,
-            charset: Charset,
-        ): BufferedSink = staged { it.writeString(string, charset) }
-
-        @Throws(IOException::class)
-        override fun outputStream(): OutputStream {
-            val primaryStream = primary.outputStream()
-            return object : OutputStream() {
-                override fun write(b: Int) {
-                    if (remainingToMirror > 0) {
-                        remainingToMirror -= 1
-                        capture.recordByte(b.toByte())
-                    } else {
-                        capture.addTotalBytes(1L)
-                    }
-                    primaryStream.write(b)
-                }
-
-                override fun write(
-                    b: ByteArray,
-                    off: Int,
-                    len: Int,
-                ) {
-                    checkByteArrayRange(b.size, off, len)
-                    if (len > 0) {
-                        mirrorSlice(b, off, len)
-                    }
-                    primaryStream.write(b, off, len)
-                }
-
-                override fun flush() {
-                    primaryStream.flush()
-                }
-
-                override fun close() {
-                    primaryStream.close()
-                }
-            }
-        }
-
-        @Throws(IOException::class)
-        override fun emit(): BufferedSink {
-            primary.emit()
-            return this
-        }
-
-        @Throws(IOException::class)
-        override fun flush() {
-            primary.flush()
-        }
-
-        @Throws(IOException::class)
-        override fun close() {
-            primary.close()
-        }
-
-        private inline fun staged(encode: (Buffer) -> Unit): BufferedSink {
-            val stage = ensureStageScratch()
-            encode(stage)
-            drainStageScratch(stage)
-            return this
-        }
-
-        private fun ensureStageScratch(): Buffer = stageScratch ?: capture.provider.buffer().also { stageScratch = it }
-
-        @Throws(IOException::class)
-        private fun drainStageScratch(stage: Buffer) {
-            val staged = stage.size
-            if (staged == 0L) {
-                return
-            }
-            try {
-                mirrorFromBuffer(stage, staged)
-                primary.write(stage, staged)
-            } finally {
-                if (stage.size > 0L) {
-                    stage.clear()
-                }
-            }
-        }
-
-        private fun mirrorSlice(
-            source: ByteArray,
-            offset: Int,
-            byteCount: Int,
-        ) {
-            if (remainingToMirror <= 0) {
-                capture.addTotalBytes(byteCount.toLong())
-                return
-            }
-            val toCopy = minOf(byteCount, remainingToMirror)
-            remainingToMirror -= toCopy
-            capture.recordSliceAndTotal(source, offset, toCopy, byteCount.toLong())
-        }
-
-        private fun mirrorFromBuffer(
-            source: Buffer,
-            byteCount: Long,
-        ) {
-            if (remainingToMirror <= 0) {
-                capture.addTotalBytes(byteCount)
-                return
-            }
-            val toCopy = minOf(byteCount, remainingToMirror.toLong())
-            val scratch = copyScratch ?: capture.provider.buffer().also { copyScratch = it }
-            scratch.clear()
-            source.copyTo(scratch, offset = 0L, byteCount = toCopy)
-            val chunk = scratch.readByteArray()
-            remainingToMirror -= chunk.size
-            if (remainingToMirror <= 0) {
-                copyScratch = null
-            }
-            capture.recordSliceAndTotal(chunk, 0, chunk.size, byteCount)
-        }
-    }
-}
-
-private fun checkByteArrayRange(
-    arraySize: Int,
-    offset: Int,
-    byteCount: Int,
-) {
-    if (offset < 0 || byteCount < 0 || offset > arraySize - byteCount) {
-        throw IndexOutOfBoundsException("offset=$offset, byteCount=$byteCount, size=$arraySize")
     }
 }

@@ -512,7 +512,8 @@ class TeeSinkTest {
         // Verifies the finally branch in TeeSink.drainScratch: if `primary.write(scratch, n)`
         // throws, the scratch must still be cleared so the next typed write doesn't prepend
         // stale bytes from the failed attempt.
-        val realPrimary = OkioIoProvider.sink(ByteArrayOutputStream())
+        val primaryOut = ByteArrayOutputStream()
+        val realPrimary = OkioIoProvider.sink(primaryOut)
         val failing = FailingPrimary(realPrimary)
         val provider = OkioIoProvider
         val tap = provider.buffer()
@@ -525,10 +526,88 @@ class TeeSinkTest {
         // leftover bytes from the failed attempt.
         failing.shouldFail = false
         tee.writeUtf8("fresh")
+        tee.flush()
 
-        // The primary received only "fresh" (the failed write never reached it).
-        // The tap, however, received the prefix copy of the doomed write before the primary
-        // threw — this is by design (copyTo happens before primary.write inside drainScratch
-        // for the byte array path goes through scratch).
+        assertContentEquals("fresh".toByteArray(), primaryOut.toByteArray())
+        assertContentEquals("doomedfresh".toByteArray(), tap.snapshot())
+    }
+
+    @Test
+    fun `custom Tap receives mirrored slices and skipped counts across all write paths`() {
+        val primaryOut = ByteArrayOutputStream()
+        val primary = OkioIoProvider.sink(primaryOut)
+        val captured = ByteArrayOutputStream()
+        var recordedTotal = 0L
+        var skippedTotal = 0L
+        val customTap =
+            object : TeeSink.Tap {
+                override fun onBuffer(
+                    source: Buffer,
+                    copyCount: Long,
+                    totalByteCount: Long,
+                ) {
+                    val tmp = OkioIoProvider.buffer()
+                    source.copyTo(tmp, 0L, copyCount)
+                    captured.write(tmp.readByteArray())
+                    recordedTotal += totalByteCount
+                }
+
+                override fun onBytes(
+                    source: ByteArray,
+                    offset: Int,
+                    copyCount: Int,
+                    totalByteCount: Long,
+                ) {
+                    captured.write(source, offset, copyCount)
+                    recordedTotal += totalByteCount
+                }
+
+                override fun onByte(byte: Byte) {
+                    captured.write(byte.toInt())
+                    recordedTotal += 1L
+                }
+
+                override fun onSkipped(byteCount: Long) {
+                    skippedTotal += byteCount
+                    recordedTotal += byteCount
+                }
+            }
+        val tee = TeeSink(primary, customTap, OkioIoProvider, tapLimit = 6L)
+
+        tee.write("ab".toByteArray())
+        tee.writeUtf8("cd")
+        tee.outputStream().use { out ->
+            out.write('e'.code)
+            out.write("fgh".toByteArray(), 0, 3)
+            out.write('i'.code)
+        }
+        assertContentEquals("abcdefghi".toByteArray(), primaryOut.toByteArray())
+        assertContentEquals("abcdef".toByteArray(), captured.toByteArray())
+        assertEquals(9L, recordedTotal)
+        assertEquals(9L, tee.totalBytesWritten)
+        assertEquals(1L, skippedTotal)
+    }
+
+    @Test
+    fun `negative tapLimit mirrors nothing and invalid buffer or array bounds reject without corrupting tap`() {
+        val primaryOut = ByteArrayOutputStream()
+        val tap = OkioIoProvider.buffer()
+        val tee = TeeSink(OkioIoProvider.sink(primaryOut), tap, OkioIoProvider, tapLimit = -5L)
+
+        tee.writeUtf8("wire-only")
+        tee.flush()
+        assertContentEquals("wire-only".toByteArray(), primaryOut.toByteArray())
+        assertEquals(0L, tap.size)
+        assertEquals(9L, tee.totalBytesWritten)
+
+        val boundedTap = OkioIoProvider.buffer()
+        val boundedTee = TeeSink(OkioIoProvider.buffer(), boundedTap, OkioIoProvider, tapLimit = 16L)
+        val src = OkioIoProvider.buffer().apply { writeUtf8("abc") }
+        assertFailsWith<IllegalArgumentException> { boundedTee.write(src, -1L) }
+        assertFailsWith<IOException> { boundedTee.write(src, 4L) }
+        assertFailsWith<IndexOutOfBoundsException> { boundedTee.write("abc".toByteArray(), 2, 2) }
+        assertFailsWith<IndexOutOfBoundsException> { boundedTee.outputStream().write("abc".toByteArray(), -1, 1) }
+        assertEquals(0L, boundedTap.size)
+        assertEquals(0L, boundedTee.totalBytesWritten)
     }
 }

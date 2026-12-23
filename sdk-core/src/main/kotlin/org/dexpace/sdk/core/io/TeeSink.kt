@@ -7,16 +7,17 @@
 
 package org.dexpace.sdk.core.io
 
+import java.io.EOFException
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.charset.Charset
 
 /**
- * A [BufferedSink] that mirrors every byte written through it into a [Buffer] (the "tap")
- * while still forwarding to a primary sink.
+ * A [BufferedSink] that mirrors written bytes into a [Tap] (or a [Buffer] via the convenience
+ * constructor) while forwarding the full payload to a primary sink (`IO-25`..`IO-29`).
  *
- * Used by `LoggableRequestBody` to capture request bytes for body logging without breaking
- * the streaming write to the transport sink.
+ * Used by `LoggableRequestBody` to capture bounded request previews for body logging without
+ * breaking the streaming write to the transport sink.
  *
  * ## Thread-safety
  *
@@ -29,87 +30,104 @@ import java.nio.charset.Charset
  *
  * ## Performance
  *
- * Typed writes (`writeUtf8`, `writeString`, `write(ByteArray)`) are encoded **once** into a
- * reused internal scratch buffer, then:
- *
- * 1. `scratch.copyTo(tap)` — non-destructive copy. On an Okio-backed [Buffer] this shares
- *    segments by reference count; near-zero byte copying.
- * 2. `primary.write(scratch, scratch.size)` — destructive drain. On Okio this moves segments
- *    by ownership transfer.
- *
- * The result is one encoding step plus two segment-level operations, regardless of payload
- * size. The previous implementation encoded each string twice and allocated a fresh
- * `ByteArray` per `writeAll` chunk.
- *
- * ## Tap cap
- *
- * [tapLimit] bounds how many bytes are mirrored into [tap]. Once that many bytes have been
- * tapped, further writes stop copying into [tap] entirely while still forwarding the **full**
- * payload to [primary] — the wire body is never truncated. The default [tapLimit] is
- * [Long.MAX_VALUE] (unbounded mirroring). `LoggableRequestBody` caps this so a multi-GB upload
- * mirrors only a bounded preview into the tap while streaming zero-copy to the transport.
+ * Byte-array and `OutputStream` writes mirror directly into [tap] and forward directly to
+ * [primary] without staging. String writes (`writeUtf8`, `writeString`) encode **once** into a
+ * lazily allocated, reused staging buffer, then mirror up to the remaining [tapLimit] budget
+ * before draining ownership into [primary]. Once [tapLimit] is reached (or when `tapLimit <= 0`),
+ * mirroring stops entirely and only [Tap.onSkipped] is notified with the byte count while the
+ * **full** payload continues to [primary].
  */
-internal class TeeSink(
+internal class TeeSink internal constructor(
     private val primary: BufferedSink,
-    private val tap: Buffer,
+    private val tap: Tap,
     private val provider: IoProvider,
-    private val tapLimit: Long = Long.MAX_VALUE,
+    tapLimit: Long = Long.MAX_VALUE,
 ) : BufferedSink {
-    /** Reusable staging area — keeps every typed write to a single encode + segment-move. */
-    private val scratch: Buffer = provider.buffer()
+    /**
+     * Convenience constructor mirroring up to [tapLimit] bytes into [tap] via [BufferTap]
+     * (`IO-25`..`IO-29`).
+     */
+    internal constructor(
+        primary: BufferedSink,
+        tap: Buffer,
+        provider: IoProvider,
+        tapLimit: Long = Long.MAX_VALUE,
+    ) : this(primary, BufferTap(tap), provider, tapLimit)
 
-    /** Bytes mirrored into [tap] so far; mirroring stops once this reaches [tapLimit]. */
+    /**
+     * Consumer receiving mirrored slices and skipped byte counts from a [TeeSink].
+     *
+     * Every callback fires **before** the corresponding write reaches the primary sink (`IO-27`)
+     * and carries the full write's `totalByteCount` alongside any mirrored prefix so concurrent
+     * snapshot readers can observe preview bytes and total byte counts atomically.
+     */
+    internal interface Tap {
+        /**
+         * Mirrors [copyCount] leading bytes (`> 0`) from [source] without consuming [source],
+         * recording [totalByteCount] (`>= copyCount`) total bytes written.
+         */
+        @Throws(IOException::class)
+        fun onBuffer(
+            source: Buffer,
+            copyCount: Long,
+            totalByteCount: Long,
+        )
+
+        /**
+         * Mirrors [copyCount] bytes (`> 0`) from `source[offset until offset + copyCount]`,
+         * recording [totalByteCount] (`>= copyCount`) total bytes written.
+         */
+        fun onBytes(
+            source: ByteArray,
+            offset: Int,
+            copyCount: Int,
+            totalByteCount: Long,
+        )
+
+        /** Mirrors a single byte written through `outputStream().write(Int)`. */
+        fun onByte(byte: Byte)
+
+        /** Records [byteCount] bytes forwarded to the primary sink after the tap cap was reached. */
+        fun onSkipped(byteCount: Long)
+    }
+
+    private val effectiveTapLimit: Long = tapLimit.coerceAtLeast(0L)
+
+    /** Lazily allocated staging area for string writes and [writeAll]. */
+    private var scratch: Buffer? = null
+
+    /** Bytes mirrored into [tap] so far; mirroring stops once this reaches [effectiveTapLimit]. */
     private var mirrored: Long = 0L
 
-    /** Total bytes written through this tee into [primary], regardless of [tapLimit]. */
+    /** Total bytes written through this tee into [primary], regardless of [effectiveTapLimit]. */
     internal var totalBytesWritten: Long = 0L
         private set
 
     /**
-     * Direct buffer access is unsupported on a `TeeSink`: writes into the buffer would only
-     * reach the tap, never the primary sink, silently corrupting the wire body. Use the
-     * typed `write*` methods instead — they tee through `drainScratch` and reach both sinks.
+     * Direct buffer access is unsupported on a `TeeSink`: writes into the buffer would bypass
+     * mirroring or the primary sink, silently corrupting the wire body (`IO-28`).
      */
     override val buffer: Buffer
-        get() = throw UnsupportedOperationException(
-            "TeeSink does not expose a backing buffer; use the typed write methods so " +
-                "bytes reach both the primary sink and the tap.",
-        )
+        get() =
+            throw UnsupportedOperationException(
+                "TeeSink does not expose a backing buffer; use the typed write methods so " +
+                    "bytes reach both the primary sink and the tap.",
+            )
 
     @Throws(IOException::class)
     override fun write(
         source: Buffer,
         byteCount: Long,
     ) {
-        // Mirror up to the remaining tap budget (non-destructive), then drain the FULL count into
-        // primary (destructive) — the wire body is never truncated.
-        mirrorPrefix(source, byteCount)
-        totalBytesWritten += byteCount
+        require(byteCount >= 0L) { "byteCount < 0: $byteCount" }
+        if (byteCount > source.size) {
+            throw EOFException("byteCount=$byteCount exceeds source.size=${source.size}")
+        }
+        if (byteCount > 0L) {
+            mirrorBuffer(source, byteCount)
+        }
         primary.write(source, byteCount)
     }
-
-    /**
-     * Copies the leading bytes of [source] into [tap] up to the remaining [tapLimit] budget,
-     * advancing [mirrored]. Once the budget is exhausted this is a no-op. [source] itself is
-     * left intact for the subsequent destructive drain into [primary].
-     */
-    @Throws(IOException::class)
-    private fun mirrorPrefix(
-        source: Buffer,
-        byteCount: Long,
-    ) {
-        val copy = tapAllowance(byteCount)
-        if (copy == 0L) return
-        source.copyTo(tap, 0, copy)
-        mirrored += copy
-    }
-
-    /**
-     * Computes how many of [requested] bytes may still be mirrored into [tap]: the smaller of
-     * [requested] and the remaining [tapLimit] budget, clamped to never go negative. The actual
-     * copy and [mirrored] advancement stay at each call site.
-     */
-    private fun tapAllowance(requested: Long): Long = minOf(requested, (tapLimit - mirrored).coerceAtLeast(0L))
 
     @Throws(IOException::class)
     override fun flush() {
@@ -121,39 +139,40 @@ internal class TeeSink(
         primary.close()
     }
 
-    /**
-     * Stages one typed write into [scratch] then tees it into the tap and drains it into the
-     * primary in a single pass, returning `this` for chaining. [encode] receives [scratch]
-     * explicitly as its `it` argument so the staged write always targets the staging [Buffer] —
-     * never one of this `TeeSink`'s own `write*` overrides, which a `Buffer.()` receiver lambda
-     * could silently rebind to (and self-recurse) if a `Buffer` overload were ever added.
-     */
-    private inline fun staged(encode: (Buffer) -> Unit): BufferedSink {
-        encode(scratch)
-        drainScratch()
-        return this
-    }
-
     @Throws(IOException::class)
-    override fun write(source: ByteArray): BufferedSink = staged { it.write(source) }
+    override fun write(source: ByteArray): BufferedSink = write(source, 0, source.size)
 
     @Throws(IOException::class)
     override fun write(
         source: ByteArray,
         offset: Int,
         byteCount: Int,
-    ): BufferedSink = staged { it.write(source, offset, byteCount) }
+    ): BufferedSink {
+        checkByteArrayRange(source.size, offset, byteCount)
+        if (byteCount > 0) {
+            mirrorBytes(source, offset, byteCount)
+        }
+        primary.write(source, offset, byteCount)
+        return this
+    }
 
     @Throws(IOException::class)
     override fun writeAll(source: Source): Long {
+        val stage = ensureScratch()
         var total = 0L
-        while (true) {
-            val read = source.readNonZero(scratch, SCRATCH_BYTES)
-            if (read == -1L) {
-                break // EOF — normal termination
+        try {
+            while (true) {
+                val read = source.readNonZero(stage, SCRATCH_BYTES)
+                if (read == -1L) {
+                    break
+                }
+                drainScratch(stage)
+                total += read
             }
-            drainScratch()
-            total += read
+        } finally {
+            if (stage.size > 0L) {
+                stage.clear()
+            }
         }
         return total
     }
@@ -177,15 +196,13 @@ internal class TeeSink(
     @Throws(IOException::class)
     override fun outputStream(): OutputStream {
         val primaryStream = primary.outputStream()
-        val tapStream = tap.outputStream()
         return object : OutputStream() {
             override fun write(b: Int) {
-                // Mirror into the tap FIRST (within the budget), then forward the byte to the
-                // primary — same ordering as the typed-write path's `drainScratch`. If the primary
-                // side throws mid-write, the attempted byte is still captured in the tap snapshot.
-                if (mirrored < tapLimit) {
-                    tapStream.write(b)
+                if (mirrored < effectiveTapLimit) {
+                    tap.onByte(b.toByte())
                     mirrored += 1L
+                } else {
+                    tap.onSkipped(1L)
                 }
                 totalBytesWritten += 1L
                 primaryStream.write(b)
@@ -196,29 +213,19 @@ internal class TeeSink(
                 off: Int,
                 len: Int,
             ) {
-                // Tap first (within the budget), primary second (see single-byte overload): a
-                // primary-side failure leaves the failing chunk captured in the tap. The FULL
-                // chunk is always forwarded to the primary so the wire body is never truncated.
-                val copy = tapAllowance(len.toLong())
-                if (copy > 0L) {
-                    tapStream.write(b, off, copy.toInt())
-                    mirrored += copy
+                checkByteArrayRange(b.size, off, len)
+                if (len > 0) {
+                    mirrorBytes(b, off, len)
                 }
-                totalBytesWritten += len.toLong()
                 primaryStream.write(b, off, len)
             }
 
             override fun flush() {
                 primaryStream.flush()
-                tapStream.flush()
             }
 
             override fun close() {
-                try {
-                    primaryStream.close()
-                } finally {
-                    tapStream.close()
-                }
+                primaryStream.close()
             }
         }
     }
@@ -229,29 +236,117 @@ internal class TeeSink(
         return this
     }
 
-    /**
-     * Empties [scratch]: copies all currently-staged bytes into [tap] (non-destructive on
-     * scratch) then drains them into [primary] (destructive on scratch). Scratch is empty
-     * on return — including on failure paths, so a primary-side exception doesn't leave
-     * stale bytes that would corrupt a subsequent typed write.
-     */
-    @Throws(IOException::class)
-    private fun drainScratch() {
-        val staged = scratch.size
-        if (staged == 0L) return
+    private fun ensureScratch(): Buffer = scratch ?: provider.buffer().also { scratch = it }
+
+    private inline fun staged(encode: (Buffer) -> Unit): BufferedSink {
+        val stage = ensureScratch()
         try {
-            mirrorPrefix(scratch, staged)
-            totalBytesWritten += staged
-            primary.write(scratch, staged)
+            encode(stage)
+            drainScratch(stage)
         } finally {
-            // Ensure scratch is empty even if the copy/write threw, otherwise the next
-            // typed write would prepend leftover bytes from the failed attempt.
-            if (scratch.size > 0L) scratch.clear()
+            if (stage.size > 0L) {
+                stage.clear()
+            }
+        }
+        return this
+    }
+
+    @Throws(IOException::class)
+    private fun drainScratch(stage: Buffer) {
+        val staged = stage.size
+        if (staged == 0L) {
+            return
+        }
+        try {
+            mirrorBuffer(stage, staged)
+            primary.write(stage, staged)
+        } finally {
+            if (stage.size > 0L) {
+                stage.clear()
+            }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun mirrorBuffer(
+        source: Buffer,
+        byteCount: Long,
+    ) {
+        val copy = tapAllowance(byteCount)
+        if (copy > 0L) {
+            tap.onBuffer(source, copy, byteCount)
+            mirrored += copy
+        } else {
+            tap.onSkipped(byteCount)
+        }
+        totalBytesWritten += byteCount
+    }
+
+    private fun mirrorBytes(
+        source: ByteArray,
+        offset: Int,
+        byteCount: Int,
+    ) {
+        val total = byteCount.toLong()
+        val copy = tapAllowance(total).toInt()
+        if (copy > 0) {
+            tap.onBytes(source, offset, copy, total)
+            mirrored += copy.toLong()
+        } else {
+            tap.onSkipped(total)
+        }
+        totalBytesWritten += total
+    }
+
+    private fun tapAllowance(requested: Long): Long = minOf(requested, (effectiveTapLimit - mirrored).coerceAtLeast(0L))
+
+    /** Default [Tap] copying mirrored prefixes into a caller-supplied [Buffer]. */
+    private class BufferTap(
+        private val target: Buffer,
+    ) : Tap {
+        private var singleByte: ByteArray? = null
+
+        @Throws(IOException::class)
+        override fun onBuffer(
+            source: Buffer,
+            copyCount: Long,
+            totalByteCount: Long,
+        ) {
+            source.copyTo(target, 0L, copyCount)
+        }
+
+        override fun onBytes(
+            source: ByteArray,
+            offset: Int,
+            copyCount: Int,
+            totalByteCount: Long,
+        ) {
+            target.write(source, offset, copyCount)
+        }
+
+        override fun onByte(byte: Byte) {
+            val single = singleByte ?: ByteArray(1).also { singleByte = it }
+            single[0] = byte
+            target.write(single, 0, 1)
+        }
+
+        override fun onSkipped(byteCount: Long) {
+            // Buffer taps track only mirrored bytes; totalBytesWritten lives on TeeSink.
         }
     }
 
     private companion object {
         /** Per-chunk pump size for [writeAll] — matches Okio's segment size to favor the fast path. */
         const val SCRATCH_BYTES: Long = 8 * 1024
+    }
+}
+
+private fun checkByteArrayRange(
+    arraySize: Int,
+    offset: Int,
+    byteCount: Int,
+) {
+    if (offset < 0 || byteCount < 0 || offset > arraySize - byteCount) {
+        throw IndexOutOfBoundsException("offset=$offset, byteCount=$byteCount, size=$arraySize")
     }
 }

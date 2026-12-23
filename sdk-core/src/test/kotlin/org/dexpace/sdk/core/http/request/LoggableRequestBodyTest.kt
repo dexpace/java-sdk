@@ -304,9 +304,11 @@ class LoggableRequestBodyTest {
                 override fun writeTo(sink: BufferedSink) {
                     val out = sink.outputStream()
                     for (i in 0 until chunkCount) {
-                        when (i % 3) {
+                        when (i % 5) {
                             0 -> sink.write(chunkBytes)
                             1 -> sink.writeUtf8(chunkText)
+                            2 -> sink.writeUtf8("XX${chunkText}YY", 2, 2 + chunkText.length)
+                            3 -> sink.writeString(chunkText, Charsets.ISO_8859_1)
                             else -> out.write(chunkBytes, 0, chunkBytes.size)
                         }
                     }
@@ -366,5 +368,133 @@ class LoggableRequestBodyTest {
             stopReaders.set(true)
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `writeString with explicit charset captures encoded bytes and forwards them to sink`() {
+        val latinText = "café-naïve"
+        val utf16Text = "π≈3.14"
+        val delegate =
+            object : RequestBody() {
+                override fun mediaType(): MediaType? = null
+
+                override fun writeTo(sink: BufferedSink) {
+                    sink.writeString(latinText, Charsets.ISO_8859_1)
+                    sink.writeString(utf16Text, Charsets.UTF_16BE)
+                }
+            }
+        val expected = latinText.toByteArray(Charsets.ISO_8859_1) + utf16Text.toByteArray(Charsets.UTF_16BE)
+        val wrapper = LoggableRequestBody(delegate)
+        val primary = Io.provider.buffer()
+
+        wrapper.writeTo(primary)
+
+        assertContentEquals(expected, primary.snapshot())
+        assertContentEquals(expected, wrapper.snapshot())
+        assertEquals(expected.size.toLong(), wrapper.totalBytesWritten)
+
+        // Bounded tap truncates preview cleanly while preserving exact wire bytes and total count.
+        val bounded = LoggableRequestBody(delegate, Io.provider, tapLimit = 5L)
+        val boundedPrimary = Io.provider.buffer()
+        bounded.writeTo(boundedPrimary)
+        assertContentEquals(expected, boundedPrimary.snapshot())
+        assertContentEquals(expected.copyOf(5), bounded.snapshot())
+        assertEquals(expected.size.toLong(), bounded.totalBytesWritten)
+    }
+
+    @Test
+    fun `writeUtf8 substring writeAll and outputStream single-byte mirror and respect tapLimit`() {
+        val streamPayload = ByteArray(20_000) { (it % 251).toByte() }
+        val delegate =
+            object : RequestBody() {
+                override fun mediaType(): MediaType? = null
+
+                override fun writeTo(sink: BufferedSink) {
+                    sink.writeUtf8("xxhello-worldyy", 2, 13)
+                    val out = sink.outputStream()
+                    out.write('!'.code)
+                    out.write('?'.code)
+                    out.flush()
+                    val written = sink.writeAll(OkioIoProvider.source(streamPayload))
+                    assertEquals(streamPayload.size.toLong(), written)
+                    assertSame(sink, sink.emit())
+                }
+            }
+        val expected = "hello-world!?".toByteArray() + streamPayload
+        val wrapper = LoggableRequestBody(delegate, Io.provider, tapLimit = 12L)
+        val primary = Io.provider.buffer()
+
+        wrapper.writeTo(primary)
+
+        assertContentEquals(expected, primary.snapshot())
+        assertContentEquals("hello-world!".toByteArray(), wrapper.snapshot())
+        assertEquals(expected.size.toLong(), wrapper.totalBytesWritten)
+    }
+
+    @Test
+    fun `zero tapLimit captures nothing while forwarding full payload and negative tapLimit rejects`() {
+        assertFailsWith<IllegalArgumentException> {
+            LoggableRequestBody(RequestBody.create("x".toByteArray()), Io.provider, tapLimit = -1L)
+        }
+        val delegate =
+            object : RequestBody() {
+                override fun mediaType(): MediaType? = null
+
+                override fun writeTo(sink: BufferedSink) {
+                    sink.write("ab".toByteArray())
+                    sink.write("01cd23".toByteArray(), 2, 2)
+                    sink.writeUtf8("ef")
+                    sink.writeUtf8("01gh23", 2, 4)
+                    sink.writeString("ij", Charsets.ISO_8859_1)
+                    val buf = Io.provider.buffer().apply { writeUtf8("kl") }
+                    sink.write(buf, 2L)
+                    sink.writeAll(OkioIoProvider.source("mn".toByteArray()))
+                    val out = sink.outputStream()
+                    out.write('o'.code)
+                    out.write("01p23".toByteArray(), 2, 1)
+                    out.flush()
+                }
+            }
+        val wrapper = LoggableRequestBody(delegate, Io.provider, tapLimit = 0L)
+        val primary = Io.provider.buffer()
+
+        wrapper.writeTo(primary)
+
+        assertContentEquals("abcdefghijklmnop".toByteArray(), primary.snapshot())
+        assertContentEquals(ByteArray(0), wrapper.snapshot())
+        assertEquals(16L, wrapper.totalBytesWritten)
+    }
+
+    @Test
+    fun `partial writes OOB ranges and direct buffer access behave safely`() {
+        val delegate =
+            object : RequestBody() {
+                override fun mediaType(): MediaType? = null
+
+                override fun writeTo(sink: BufferedSink) {
+                    assertFailsWith<UnsupportedOperationException> { sink.buffer }
+                    val buf = Io.provider.buffer().apply { writeUtf8("012345") }
+                    assertFailsWith<IllegalArgumentException> { sink.write(buf, -1L) }
+                    assertFailsWith<IOException> { sink.write(buf, 7L) }
+                    sink.write(buf, 0L)
+                    sink.write(buf, 3L)
+                    assertEquals(3L, buf.size)
+                    assertFailsWith<IndexOutOfBoundsException> { sink.write("abcd".toByteArray(), -1, 1) }
+                    assertFailsWith<IndexOutOfBoundsException> { sink.write("abcd".toByteArray(), 3, 2) }
+                    sink.write("abcd".toByteArray(), 1, 2)
+                    val out = sink.outputStream()
+                    assertFailsWith<IndexOutOfBoundsException> { out.write("xyz".toByteArray(), 2, 2) }
+                    out.write("xyz".toByteArray(), 1, 1)
+                    out.write('!'.code)
+                }
+            }
+        val wrapper = LoggableRequestBody(delegate, Io.provider, tapLimit = 5L)
+        val primary = Io.provider.buffer()
+
+        wrapper.writeTo(primary)
+
+        assertContentEquals("012bcy!".toByteArray(), primary.snapshot())
+        assertContentEquals("012bc".toByteArray(), wrapper.snapshot())
+        assertEquals(7L, wrapper.totalBytesWritten)
     }
 }
