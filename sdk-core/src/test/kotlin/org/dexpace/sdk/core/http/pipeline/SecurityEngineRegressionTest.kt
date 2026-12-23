@@ -463,10 +463,12 @@ class SecurityEngineRegressionTest {
             }
 
             // Verify outer cancel cascades to nested async transport abort hook.
+            val enteredCancelLeaf = CountDownLatch(1)
             val aborted = CountDownLatch(1)
             val cancelLeaf =
                 FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
                     call.onAbort { aborted.countDown() }
+                    enteredCancelLeaf.countDown()
                     CompletableFuture()
                 }
             val cancelOuter =
@@ -474,8 +476,10 @@ class SecurityEngineRegressionTest {
                     .executor(singleExec)
                     .build()
             val cancelFuture = cancelOuter.sendAsync(getRequest("https://api.example/cancel"))
-            // Wait until nested transport has registered onAbort.
-            singleExec.submit {}.get(5, TimeUnit.SECONDS)
+            assertTrue(
+                enteredCancelLeaf.await(5, TimeUnit.SECONDS),
+                "nested async transport must enter and register onAbort before cancel",
+            )
             assertTrue(cancelFuture.cancel(false))
             assertTrue(aborted.await(5, TimeUnit.SECONDS), "outer cancel must abort nested async exchange")
         } finally {
