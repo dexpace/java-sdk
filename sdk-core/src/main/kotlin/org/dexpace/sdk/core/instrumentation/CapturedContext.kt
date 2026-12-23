@@ -26,11 +26,13 @@ package org.dexpace.sdk.core.instrumentation
  * - Kotlin: `call.context.restore().use { … }`
  * - Java: `try (ContextScope scope = call.getContext().restore()) { … }`
  */
-public class CapturedContext internal constructor(
+public class CapturedContext private constructor(
     private val restorers: Array<Restorer>,
     private val supportsCallSpan: Boolean,
 ) {
     @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var callSpan: Span? = null
 
     // Active engine segment scope during segment 1 before `callSpan` is started.
@@ -66,6 +68,7 @@ public class CapturedContext internal constructor(
      * [SegmentScope] so [attachCallSpan] can make the newly started span current at the tail of
      * the restore stack and close it first when the segment exits.
      */
+    @JvmSynthetic
     internal fun enterSegment(): ContextScope {
         if (!supportsCallSpan || callSpan != null) {
             return restore()
@@ -80,6 +83,7 @@ public class CapturedContext internal constructor(
      * Records the newly started [span] on this context and makes it current on the active segment
      * (if any) so hooks in segment 1 see it on top of restored MDC and user propagators.
      */
+    @JvmSynthetic
     internal fun attachCallSpan(span: Span) {
         if (!supportsCallSpan) {
             return
@@ -88,6 +92,7 @@ public class CapturedContext internal constructor(
         activeSegment?.activateSpan(span)
     }
 
+    @JvmSynthetic
     internal fun clearActiveSegment(segment: SegmentScope) {
         if (activeSegment === segment) {
             activeSegment = null
@@ -101,6 +106,7 @@ public class CapturedContext internal constructor(
          * Shared empty context with zero restorers, used for blocking `send`, `Call.NONE`, and
          * async calls when SLF4J is absent and no application propagators are registered.
          */
+        @get:JvmSynthetic
         internal val empty: CapturedContext = CapturedContext(emptyRestorers, supportsCallSpan = false)
 
         /**
@@ -115,6 +121,7 @@ public class CapturedContext internal constructor(
             }
 
         /** Allocates a per-call context carrying only the call span (used by blocking `send`). */
+        @JvmSynthetic
         internal fun forCallSpanOnly(): CapturedContext = CapturedContext(emptyRestorers, supportsCallSpan = true)
 
         /**
@@ -125,6 +132,7 @@ public class CapturedContext internal constructor(
          * Shares [empty] or [emptyMdc] whenever nothing was captured and [bindCallSpan] is
          * `false` (§6.2.3 rule 3).
          */
+        @JvmSynthetic
         internal fun capture(
             propagators: Array<ContextPropagator>,
             bindCallSpan: Boolean,

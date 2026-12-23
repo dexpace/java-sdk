@@ -14,7 +14,7 @@ import java.util.concurrent.TimeoutException
  * Shared retryability classifier used by both
  * [org.dexpace.sdk.core.http.response.exception.HttpException] (to derive its
  * [org.dexpace.sdk.core.http.response.exception.Retryable.isRetryable] flag at construction
- * time) and the default retry policy (Rank 4).
+ * time) and [org.dexpace.sdk.core.http.pipeline.plugins.Retry].
  *
  * Retryable conditions:
  * - **Status codes**: 408 (Request Timeout), 429 (Too Many Requests), all 5xx except
@@ -22,7 +22,7 @@ import java.util.concurrent.TimeoutException
  * - **Throwables**: any [IOException] or [TimeoutException] anywhere in the cause chain.
  *
  * 501 and 505 are explicitly excluded because they indicate the server cannot or will not
- * fulfill the request regardless of retry; see the Azure SDK comparison report §2.3.
+ * fulfill the request regardless of retry (`RETRY-6` in `docs/product-spec.md`).
  */
 internal object RetryUtils {
     // HTTP status codes participating in the retry classification. Spelled out as named
@@ -61,7 +61,9 @@ internal object RetryUtils {
         // Throwables defaults to identity — exactly what we need to detect a cycle.
         val seen = HashSet<Throwable>()
         while (current != null && seen.add(current)) {
-            if (current is IOException || current is TimeoutException) return true
+            if (current is IOException || current is TimeoutException) {
+                return true
+            }
             current = current.cause
         }
         return false

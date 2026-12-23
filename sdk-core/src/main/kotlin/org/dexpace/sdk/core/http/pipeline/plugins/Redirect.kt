@@ -87,7 +87,7 @@ public class Redirect private constructor(
      *
      * Not thread-safe; confine to a single thread until [build] returns.
      */
-    public class Builder internal constructor() : SdkBuilder<Redirect> {
+    public class Builder private constructor() : SdkBuilder<Redirect> {
         private var maxHops: Int = DEFAULT_MAX_HOPS
         private var allowedMethods: EnumSet<Method> = copyMethodEnumSet(defaultAllowedMethods)
         private var locationHeader: HttpHeaderName = HttpHeaderName.LOCATION
@@ -96,7 +96,7 @@ public class Redirect private constructor(
         private var shouldRedirect: RedirectPredicate? = null
         private var logger: ClientLogger? = defaultLogger
 
-        internal constructor(source: Redirect) : this() {
+        private constructor(source: Redirect) : this() {
             maxHops = source.maxHops
             allowedMethods = copyMethodEnumSet(source.allowedMethods)
             locationHeader = source.locationHeader
@@ -195,6 +195,14 @@ public class Redirect private constructor(
             "Redirect.Builder(maxHops=$maxHops, allowedMethods=$allowedMethods, " +
                 "locationHeader=${locationHeader.caseSensitiveName}, follow303=$follow303, " +
                 "allowSchemeDowngrade=$allowSchemeDowngrade, hasCustomPredicate=${shouldRedirect != null})"
+
+        internal companion object {
+            @JvmSynthetic
+            internal operator fun invoke(): Builder = Builder()
+
+            @JvmSynthetic
+            internal operator fun invoke(source: Redirect): Builder = Builder(source)
+        }
     }
 
     public companion object {
@@ -239,7 +247,7 @@ public class Redirect private constructor(
  *
  * [toString] redacts [location] and never prints request or response header/query values (SD-75).
  */
-public class RedirectContext internal constructor(
+public class RedirectContext private constructor(
     /** The hop's request as [Redirect] passed it downstream (before `ATTEMPT` handlers ran). */
     public val request: Request,
     /** The `3xx` response being evaluated. */
@@ -255,6 +263,17 @@ public class RedirectContext internal constructor(
         "RedirectContext(method=${request.method}, status=${response.status.code}, " +
             "location=${EventRedactor.redactUrl(call, location)}, isCrossOrigin=$isCrossOrigin, " +
             "hop=${call.hop}, callId=${call.id})"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            request: Request,
+            response: Response,
+            location: URL,
+            isCrossOrigin: Boolean,
+            call: Call,
+        ): RedirectContext = RedirectContext(request, response, location, isCrossOrigin, call)
+    }
 }
 
 /**

@@ -26,44 +26,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Port of `ClientIdentityStepTest` for the [UserAgent] built-in CALL plugin (SD-66, RECOV-33).
+ * Unit tests for the [UserAgent] built-in CALL plugin (SD-66, RECOV-33).
+ *
  * Every behavioural assertion runs through both the blocking (`send`) and asynchronous
  * (`sendAsync`) drivers.
- *
- * Legacy `ClientIdentityStepTest` dispositions (design §10.1 / plan §2.2):
- * - `default step on a request with no User-Agent sets dexpace-sdk and jvm tokens` → *row*:
- *   `default plugin on request with no User-Agent sets dexpace-sdk and jvm tokens`.
- * - `append mode prepends caller's User-Agent to the SDK tokens` → *row*: `append mode appends
- *   SDK tokens after existing User-Agent`.
- * - `replace mode overwrites caller's User-Agent with the SDK tokens` → *row*: `replace mode
- *   overwrites all existing header values with token line`.
- * - `custom token list joins tokens with single spaces` → *row*: `custom tokens join with single
- *   spaces and discard default seed on first addToken`.
- * - `custom header name emits the token line on that header instead of User-Agent` → *row*:
- *   `custom header name writes to that header instead of User-Agent`.
- * - `empty token list is a no-op — request is returned unchanged` → *changed*: `empty token is a
- *   no-op and leaves existing header unchanged` (via `addToken("")`, as `Builder.tokens` is
- *   omitted by §6.8).
- * - `append mode preserves every pre-existing value of a multi-valued header` → *row*: `append
- *   mode preserves every pre-existing value of a multi-valued header`.
- * - `an all-blank token list is a no-op and emits no header` → *row*: `blank token list is a
- *   no-op and emits no header`.
- * - `builder addToken with name and version composes the slash-separated form` → *dropped*:
- *   two-arg `addToken(name, version)` overload is omitted by §6.8.
- * - `builder addToken discards the default seed on first explicit token` → *row*: `custom tokens
- *   join with single spaces and discard default seed on first addToken`.
- * - `step is invocable via the RequestPipelineStep execute method` → *changed*: invoked through
- *   `HttpPipeline.send` / `sendAsync` (no `RequestPipelineStep` contract).
- * - `newBuilder round-trips an instance's tokens, header, and mode` → *row*: `newBuilder
- *   round-trips configuration without mutating original`.
- * - `newBuilder preserves the original when a derived field is changed` → *row*: `newBuilder
- *   round-trips configuration without mutating original`.
- * - `newBuilder treats copied tokens as caller-owned so addToken appends` → *row*: `newBuilder
- *   round-trips configuration without mutating original`.
- * - `newBuilder round-trips the default-seeded tokens` → *row*: `newBuilder round-trips
- *   default-seeded tokens`.
- * - `case-insensitive existing User-Agent header is still detected for Append` → *row*:
- *   `case-insensitive existing User-Agent header is detected for APPEND`.
  */
 class UserAgentTest {
     @BeforeTest

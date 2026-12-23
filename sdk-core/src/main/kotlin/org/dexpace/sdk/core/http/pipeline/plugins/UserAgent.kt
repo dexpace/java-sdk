@@ -78,9 +78,18 @@ public class UserAgent private constructor(
             when {
                 existingValues.isEmpty() || mode == Mode.REPLACE -> listOf(tokenLine)
                 else -> {
-                    val head = existingValues.first()
+                    val head = existingValues[0]
                     val appendedHead = if (head.isEmpty()) tokenLine else "$head $tokenLine"
-                    listOf(appendedHead) + existingValues.drop(1)
+                    if (existingValues.size == 1) {
+                        listOf(appendedHead)
+                    } else {
+                        ArrayList<String>(existingValues.size).apply {
+                            add(appendedHead)
+                            for (i in 1 until existingValues.size) {
+                                add(existingValues[i])
+                            }
+                        }
+                    }
                 }
             }
         return request.newBuilder()
@@ -89,13 +98,13 @@ public class UserAgent private constructor(
     }
 
     /** Mutable builder for [UserAgent]. */
-    public class Builder internal constructor() : SdkBuilder<UserAgent> {
+    public class Builder private constructor() : SdkBuilder<UserAgent> {
         private val tokens: MutableList<String> = SdkInfo.defaultTokens().toMutableList()
         private var seeded: Boolean = false
         private var headerName: HttpHeaderName = DEFAULT_HEADER_NAME
         private var mode: Mode = Mode.APPEND
 
-        internal constructor(plugin: UserAgent) : this() {
+        private constructor(plugin: UserAgent) : this() {
             tokens.clear()
             tokens.addAll(plugin.tokens)
             seeded = true
@@ -138,6 +147,14 @@ public class UserAgent private constructor(
                 headerName = headerName,
                 mode = mode,
             )
+
+        internal companion object {
+            @JvmSynthetic
+            internal operator fun invoke(): Builder = Builder()
+
+            @JvmSynthetic
+            internal operator fun invoke(plugin: UserAgent): Builder = Builder(plugin)
+        }
     }
 
     public companion object {

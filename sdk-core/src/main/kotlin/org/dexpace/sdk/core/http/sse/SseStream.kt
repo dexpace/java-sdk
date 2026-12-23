@@ -140,6 +140,7 @@ public class SseStream private constructor(
      * (a clean terminal path) the failure is logged at `WARN` and swallowed, since the events were
      * already delivered.
      */
+    @JvmSynthetic
     internal fun releaseQuietly(primary: Throwable?) {
         while (true) {
             when (state.get()) {

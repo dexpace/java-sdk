@@ -70,11 +70,19 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * not as the bypass-all sentinel.
  */
 public class ProxyOptions private constructor(
+    /** Proxy protocol ([Type.HTTP], [Type.SOCKS4], or [Type.SOCKS5]). */
     public val type: Type,
+    /** Socket address (`host:port`) of the proxy server. */
     public val address: InetSocketAddress,
     nonProxyHosts: List<String>,
+    /** Optional Basic proxy-authentication username, or `null` when unauthenticated. */
     public val username: String?,
+    /** Optional Basic proxy-authentication password, or `null` when unset. */
     public val password: String?,
+    /**
+     * Optional [ChallengeHandler] reserved for a future pluggable proxy-authentication mechanism,
+     * or `null` when unset. Currently ignored by shipped transports (see class KDoc).
+     */
     public val challengeHandler: ChallengeHandler?,
     /**
      * When `true`, the proxy is bypassed for every host regardless of [nonProxyHosts].
@@ -163,7 +171,7 @@ public class ProxyOptions private constructor(
     /**
      * Mutable builder for [ProxyOptions]. Requires both [type] and [address] before [build].
      */
-    public class Builder internal constructor() : SdkBuilder<ProxyOptions> {
+    public class Builder private constructor() : SdkBuilder<ProxyOptions> {
         private var type: Type? = null
         private var address: InetSocketAddress? = null
         private var nonProxyHosts: List<String> = emptyList()
@@ -172,7 +180,7 @@ public class ProxyOptions private constructor(
         private var challengeHandler: ChallengeHandler? = null
         private var bypassAllHosts: Boolean = false
 
-        internal constructor(source: ProxyOptions) : this() {
+        private constructor(source: ProxyOptions) : this() {
             type = source.type
             address = source.address
             nonProxyHosts = source.nonProxyHosts
@@ -224,6 +232,14 @@ public class ProxyOptions private constructor(
                 challengeHandler = challengeHandler,
                 bypassAllHosts = bypassAllHosts,
             )
+        }
+
+        internal companion object {
+            @JvmSynthetic
+            internal operator fun invoke(): Builder = Builder()
+
+            @JvmSynthetic
+            internal operator fun invoke(source: ProxyOptions): Builder = Builder(source)
         }
     }
 
@@ -369,7 +385,9 @@ public class ProxyOptions private constructor(
          * than it moving the split.
          */
         private fun extractUserInfo(rawUserInfo: String?): Pair<String?, String?> {
-            if (rawUserInfo.isNullOrEmpty()) return null to null
+            if (rawUserInfo.isNullOrEmpty()) {
+                return null to null
+            }
             val colon = rawUserInfo.indexOf(':')
             return if (colon >= 0) {
                 decodeComponent(rawUserInfo.substring(0, colon)) to decodeComponent(rawUserInfo.substring(colon + 1))
@@ -469,6 +487,7 @@ public class ProxyOptions private constructor(
         }
 
         /** Converts a shell-style glob (`*.internal.example.com`, `127.*`) to a regex `Pattern`. */
+        @JvmSynthetic
         internal fun compileGlob(pattern: String): Pattern {
             val regex =
                 buildString(pattern.length + GLOB_BUILDER_SLACK) {

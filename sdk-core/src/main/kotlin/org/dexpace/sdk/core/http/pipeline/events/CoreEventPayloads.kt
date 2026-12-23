@@ -24,7 +24,7 @@ import java.util.Objects
  * @property url Redacted initial request URL.
  * @property isSideCall `true` when this call runs on the side pipeline.
  */
-public class CallStarted internal constructor(
+public class CallStarted private constructor(
     public val callId: Long,
     public val operationName: String?,
     public val method: Method,
@@ -47,6 +47,17 @@ public class CallStarted internal constructor(
     override fun toString(): String =
         "CallStarted(callId=$callId, operationName=$operationName, method=$method, url=$url, " +
             "isSideCall=$isSideCall)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            operationName: String?,
+            method: Method,
+            url: String,
+            isSideCall: Boolean,
+        ): CallStarted = CallStarted(callId, operationName, method, url, isSideCall)
+    }
 }
 
 /**
@@ -68,7 +79,7 @@ public class CallStarted internal constructor(
  * @property isSideCall `true` when this call ran on the side pipeline.
  */
 @Suppress("LongParameterList")
-public class CallFinished internal constructor(
+public class CallFinished private constructor(
     public val callId: Long,
     public val operationName: String?,
     public val method: Method,
@@ -132,6 +143,37 @@ public class CallFinished internal constructor(
         "CallFinished(callId=$callId, operationName=$operationName, method=$method, url=$url, " +
             "outcome=$outcome, status=$status, errorType=$errorType, durationNanos=$durationNanos, " +
             "attempts=$attempts, hops=$hops, isSideCall=$isSideCall)"
+
+    internal companion object {
+        @Suppress("LongParameterList")
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            operationName: String?,
+            method: Method,
+            url: String,
+            outcome: Outcome,
+            status: Int?,
+            errorType: String?,
+            durationNanos: Long,
+            attempts: Int,
+            hops: Int,
+            isSideCall: Boolean,
+        ): CallFinished =
+            CallFinished(
+                callId,
+                operationName,
+                method,
+                url,
+                outcome,
+                status,
+                errorType,
+                durationNanos,
+                attempts,
+                hops,
+                isSideCall,
+            )
+    }
 }
 
 /**
@@ -145,7 +187,7 @@ public class CallFinished internal constructor(
  * @property isReplay `true` when this attempt is an authentication-challenge replay.
  * @property url Redacted request URL for this attempt.
  */
-public class AttemptStarted internal constructor(
+public class AttemptStarted private constructor(
     public val callId: Long,
     public val attempt: Int,
     public val hop: Int,
@@ -167,6 +209,17 @@ public class AttemptStarted internal constructor(
 
     override fun toString(): String =
         "AttemptStarted(callId=$callId, attempt=$attempt, hop=$hop, isReplay=$isReplay, url=$url)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            attempt: Int,
+            hop: Int,
+            isReplay: Boolean,
+            url: String,
+        ): AttemptStarted = AttemptStarted(callId, attempt, hop, isReplay, url)
+    }
 }
 
 /**
@@ -186,7 +239,7 @@ public class AttemptStarted internal constructor(
  * @property timeToHeadersNanos Elapsed nanoseconds from attempt start until headers or failure.
  */
 @Suppress("LongParameterList")
-public class AttemptFinished internal constructor(
+public class AttemptFinished private constructor(
     public val callId: Long,
     public val attempt: Int,
     public val hop: Int,
@@ -226,6 +279,31 @@ public class AttemptFinished internal constructor(
         "AttemptFinished(callId=$callId, attempt=$attempt, hop=$hop, isReplay=$isReplay, " +
             "status=$status, headers=$headers, errorType=$errorType, " +
             "timeToHeadersNanos=$timeToHeadersNanos)"
+
+    internal companion object {
+        @Suppress("LongParameterList")
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            attempt: Int,
+            hop: Int,
+            isReplay: Boolean,
+            status: Int?,
+            headers: Headers,
+            errorType: String?,
+            timeToHeadersNanos: Long,
+        ): AttemptFinished =
+            AttemptFinished(
+                callId,
+                attempt,
+                hop,
+                isReplay,
+                status,
+                headers,
+                errorType,
+                timeToHeadersNanos,
+            )
+    }
 }
 
 /**
@@ -237,7 +315,7 @@ public class AttemptFinished internal constructor(
  * @property isRetryAfterUsed `true` when the delay came from a `Retry-After` response header.
  * @property nextAttempt One-based index of the upcoming attempt.
  */
-public class RetryScheduled internal constructor(
+public class RetryScheduled private constructor(
     public val callId: Long,
     public val reason: String,
     public val delay: Duration,
@@ -260,6 +338,17 @@ public class RetryScheduled internal constructor(
     override fun toString(): String =
         "RetryScheduled(callId=$callId, reason=$reason, delay=$delay, " +
             "isRetryAfterUsed=$isRetryAfterUsed, nextAttempt=$nextAttempt)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            reason: String,
+            delay: Duration,
+            isRetryAfterUsed: Boolean,
+            nextAttempt: Int,
+        ): RetryScheduled = RetryScheduled(callId, reason, delay, isRetryAfterUsed, nextAttempt)
+    }
 }
 
 /**
@@ -271,9 +360,9 @@ public class RetryScheduled internal constructor(
  * @property from Redacted source URL that returned the redirect response.
  * @property to Redacted destination URL resolved from the `Location` header.
  * @property status Redirect HTTP status code (e.g. `301`, `302`, `307`, `308`).
- * @property isCrossOrigin `true` when [to] has a different origin from [from].
+ * @property isCrossOrigin `true` when [to]'s origin is not in the call's trusted origin set (REDIR-8).
  */
-public class RedirectFollowed internal constructor(
+public class RedirectFollowed private constructor(
     public val callId: Long,
     public val from: String,
     public val to: String,
@@ -301,6 +390,18 @@ public class RedirectFollowed internal constructor(
     override fun toString(): String =
         "RedirectFollowed(callId=$callId, from=$from, to=$to, status=$status, " +
             "isCrossOrigin=$isCrossOrigin, removedHeaders=$removedHeaders)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            from: String,
+            to: String,
+            status: Int,
+            isCrossOrigin: Boolean,
+            removedHeaders: Set<String>,
+        ): RedirectFollowed = RedirectFollowed(callId, from, to, status, isCrossOrigin, removedHeaders)
+    }
 }
 
 /**
@@ -311,7 +412,7 @@ public class RedirectFollowed internal constructor(
  * @property isReplayed `true` when the authenticator triggered a replay attempt.
  * @property reason Short machine-readable outcome or challenge reason.
  */
-public class AuthChallenged internal constructor(
+public class AuthChallenged private constructor(
     public val callId: Long,
     public val scheme: String,
     public val isReplayed: Boolean,
@@ -331,6 +432,16 @@ public class AuthChallenged internal constructor(
 
     override fun toString(): String =
         "AuthChallenged(callId=$callId, scheme=$scheme, isReplayed=$isReplayed, reason=$reason)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            scheme: String,
+            isReplayed: Boolean,
+            reason: String,
+        ): AuthChallenged = AuthChallenged(callId, scheme, isReplayed, reason)
+    }
 }
 
 /**
@@ -340,7 +451,7 @@ public class AuthChallenged internal constructor(
  * @property scheme Authentication scheme whose credential was refreshed.
  * @property isAheadOfExpiry `true` for a proactive pre-expiry refresh, `false` for reactive.
  */
-public class CredentialRefreshed internal constructor(
+public class CredentialRefreshed private constructor(
     public val callId: Long,
     public val scheme: String,
     public val isAheadOfExpiry: Boolean,
@@ -358,6 +469,15 @@ public class CredentialRefreshed internal constructor(
 
     override fun toString(): String =
         "CredentialRefreshed(callId=$callId, scheme=$scheme, isAheadOfExpiry=$isAheadOfExpiry)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            scheme: String,
+            isAheadOfExpiry: Boolean,
+        ): CredentialRefreshed = CredentialRefreshed(callId, scheme, isAheadOfExpiry)
+    }
 }
 
 /**
@@ -369,7 +489,7 @@ public class CredentialRefreshed internal constructor(
  * @property callId Unique identifier of the call.
  * @property targetOrigin Redacted origin or authority of the untrusted target URL.
  */
-public class SecretStripped internal constructor(
+public class SecretStripped private constructor(
     public val callId: Long,
     headerNames: Set<String>,
     queryParameterNames: Set<String>,
@@ -396,6 +516,16 @@ public class SecretStripped internal constructor(
     override fun toString(): String =
         "SecretStripped(callId=$callId, headerNames=$headerNames, " +
             "queryParameterNames=$queryParameterNames, targetOrigin=$targetOrigin)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            headerNames: Set<String>,
+            queryParameterNames: Set<String>,
+            targetOrigin: String,
+        ): SecretStripped = SecretStripped(callId, headerNames, queryParameterNames, targetOrigin)
+    }
 }
 
 /**
@@ -405,7 +535,7 @@ public class SecretStripped internal constructor(
  * @property phase Lifecycle phase the call was in when its deadline expired.
  * @property elapsedNanos Elapsed call duration in nanoseconds at deadline expiry.
  */
-public class DeadlineExceeded internal constructor(
+public class DeadlineExceeded private constructor(
     public val callId: Long,
     public val phase: CallPhase,
     public val elapsedNanos: Long,
@@ -422,6 +552,15 @@ public class DeadlineExceeded internal constructor(
     override fun hashCode(): Int = Objects.hash(callId, phase, elapsedNanos)
 
     override fun toString(): String = "DeadlineExceeded(callId=$callId, phase=$phase, elapsedNanos=$elapsedNanos)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            phase: CallPhase,
+            elapsedNanos: Long,
+        ): DeadlineExceeded = DeadlineExceeded(callId, phase, elapsedNanos)
+    }
 }
 
 /**
@@ -431,7 +570,7 @@ public class DeadlineExceeded internal constructor(
  * @property phase Lifecycle phase the call was in when cancellation was observed.
  * @property elapsedNanos Elapsed call duration in nanoseconds at cancellation.
  */
-public class CallCancelled internal constructor(
+public class CallCancelled private constructor(
     public val callId: Long,
     public val phase: CallPhase,
     public val elapsedNanos: Long,
@@ -448,6 +587,15 @@ public class CallCancelled internal constructor(
     override fun hashCode(): Int = Objects.hash(callId, phase, elapsedNanos)
 
     override fun toString(): String = "CallCancelled(callId=$callId, phase=$phase, elapsedNanos=$elapsedNanos)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            callId: Long,
+            phase: CallPhase,
+            elapsedNanos: Long,
+        ): CallCancelled = CallCancelled(callId, phase, elapsedNanos)
+    }
 }
 
 private fun unmodifiableCopy(source: Set<String>): Set<String> =

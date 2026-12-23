@@ -18,7 +18,9 @@ import java.util.Objects
  * and listed as unmatched by [HttpPipeline.describe].
  */
 public class Order private constructor(
+    @get:JvmSynthetic
     internal val beforeIds: Set<String>,
+    @get:JvmSynthetic
     internal val afterIds: Set<String>,
 ) {
     /** Returns a new [Order] that also runs before every plugin id in [pluginIds]. */

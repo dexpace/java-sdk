@@ -200,11 +200,15 @@ public class MultipartBody private constructor(
                 val disposition =
                     buildString {
                         append("form-data; name=").append(quote(name))
-                        if (filename != null) append("; filename=").append(quote(filename))
+                        if (filename != null) {
+                            append("; filename=").append(quote(filename))
+                        }
                     }
                 return buildList(2) {
                     add("Content-Disposition" to disposition)
-                    if (mediaType != null) add("Content-Type" to mediaType.toString())
+                    if (mediaType != null) {
+                        add("Content-Type" to mediaType.toString())
+                    }
                 }
             }
 

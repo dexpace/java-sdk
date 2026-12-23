@@ -55,6 +55,8 @@ public data class Response private constructor(
      * body so it stays outside `equals`, `hashCode`, `toString`, and `copy` (SD-27).
      */
     @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var abortHandle: Any? = null
         set(value) {
             field = value
@@ -106,6 +108,7 @@ public data class Response private constructor(
      * Fires the delivered response's abort handle, if any, without clearing the response body
      * (used by cross-thread SSE close, SD-83, and nested-pipeline abort tests, SD-45).
      */
+    @JvmSynthetic
     internal fun fireAbortHandle(): Unit = fireAbortHandle(abortHandle)
 
     /**

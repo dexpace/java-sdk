@@ -28,10 +28,11 @@ import java.io.IOException
  *   from another thread, or calling [proceed] from inside [Call.fork] (even when claimed inline)
  *   throws [IllegalStateException].
  */
-public class Chain internal constructor(
+public class Chain private constructor(
     /** Active [Call] for this pipeline execution. */
     public val call: Call,
     private val invocation: ChainInvocation,
+    @get:JvmSynthetic
     internal val attributes: ChainAttributes?,
     private val proceedFn: (Request, ChainAttributes?) -> Response,
 ) {
@@ -78,6 +79,16 @@ public class Chain internal constructor(
     public fun <T : Any> attribute(key: AttributeKey<T>): T? {
         invocation.checkActive(call)
         return attributes?.get(key)
+    }
+
+    internal companion object {
+        @JvmSynthetic
+        internal operator fun invoke(
+            call: Call,
+            invocation: ChainInvocation,
+            attributes: ChainAttributes?,
+            proceedFn: (Request, ChainAttributes?) -> Response,
+        ): Chain = Chain(call, invocation, attributes, proceedFn)
     }
 }
 

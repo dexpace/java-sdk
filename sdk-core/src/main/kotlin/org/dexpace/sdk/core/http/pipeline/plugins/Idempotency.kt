@@ -33,6 +33,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * a custom [IdempotencyKeyGenerator] is the caller's responsibility.
  */
 public class Idempotency private constructor(
+    @get:JvmSynthetic
     internal val headerName: HttpHeaderName,
     private val methods: Set<Method>,
     private val keyGenerator: IdempotencyKeyGenerator,
@@ -59,13 +60,13 @@ public class Idempotency private constructor(
         "Idempotency(headerName=${headerName.caseSensitiveName}, methods=$methods, respectExisting=$respectExisting)"
 
     /** Mutable builder for [Idempotency]. */
-    public class Builder internal constructor() : SdkBuilder<Idempotency> {
+    public class Builder private constructor() : SdkBuilder<Idempotency> {
         private var headerName: HttpHeaderName = DEFAULT_HEADER_NAME
         private var methods: Set<Method> = DEFAULT_METHODS
         private var keyGenerator: IdempotencyKeyGenerator = defaultKeyGenerator
         private var respectExisting: Boolean = DEFAULT_RESPECT_EXISTING
 
-        internal constructor(plugin: Idempotency) : this() {
+        private constructor(plugin: Idempotency) : this() {
             headerName = plugin.headerName
             methods = plugin.methods
             keyGenerator = plugin.keyGenerator
@@ -110,6 +111,14 @@ public class Idempotency private constructor(
                 keyGenerator = keyGenerator,
                 respectExisting = respectExisting,
             )
+
+        internal companion object {
+            @JvmSynthetic
+            internal operator fun invoke(): Builder = Builder()
+
+            @JvmSynthetic
+            internal operator fun invoke(plugin: Idempotency): Builder = Builder(plugin)
+        }
     }
 
     public companion object {

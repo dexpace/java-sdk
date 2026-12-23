@@ -121,7 +121,9 @@ public class QueryParams private constructor(
             paramsMap.forEach { (name, valueList) ->
                 val encodedName = PercentEncoding.encodeComponent(name)
                 valueList.forEach { value ->
-                    if (isNotEmpty()) append('&')
+                    if (isNotEmpty()) {
+                        append('&')
+                    }
                     append(encodedName).append('=').append(PercentEncoding.encodeComponent(value))
                 }
             }

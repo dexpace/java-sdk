@@ -51,7 +51,9 @@ public object Futures {
         var seen: HashSet<Throwable>? = null
         while (current is CompletionException || current is ExecutionException) {
             val visited = seen ?: HashSet<Throwable>().also { seen = it }
-            if (!visited.add(current)) return current
+            if (!visited.add(current)) {
+                return current
+            }
             current = current.cause ?: return current
         }
         return current

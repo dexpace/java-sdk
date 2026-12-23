@@ -44,6 +44,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 public abstract class ResponseBody : Closeable {
     /** The abort handle of the [Response] delivered with this body, which sets it (SD-27). */
     @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var abortHandle: Any? = null
 
     /**
