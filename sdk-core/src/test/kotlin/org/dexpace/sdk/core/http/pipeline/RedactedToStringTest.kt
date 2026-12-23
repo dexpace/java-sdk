@@ -66,8 +66,8 @@ class RedactedToStringTest {
             )
 
         /**
-         * Pre-redesign classes in `client` and `auth` that predate the pipeline-plugins PR
-         * (retired in S9 or already outside the redesign's new-class set).
+         * Pre-existing classes in `client` and `auth` covered by their own test suites rather than
+         * the pipeline-plugin `toString()` matrix below.
          */
         private val LEGACY_EXCLUDED_CLASSES: Set<String> =
             setOf(
@@ -82,8 +82,8 @@ class RedactedToStringTest {
             )
 
         /**
-         * Public non-exception classes added by the redesign under `client`, `http.pipeline*`,
-         * and `auth` (one line per class for clean parallel-branch merges — SD-75 / plan §3).
+         * Public non-exception classes under `client`, `http.pipeline*`, and `auth` covered by
+         * this suite (SD-75).
          */
         private val COVERED_TREE_CLASSES: Set<String> =
             setOf(

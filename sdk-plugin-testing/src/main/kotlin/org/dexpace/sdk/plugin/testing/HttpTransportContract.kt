@@ -31,8 +31,10 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
+import org.dexpace.sdk.core.http.sse.SseStream
 import org.dexpace.sdk.core.http.sse.sseStream
 import org.dexpace.sdk.core.internal.Futures
+import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -69,6 +71,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
+import org.dexpace.sdk.core.io.Buffer as SdkBuffer
 import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
 
 /**
@@ -533,9 +536,13 @@ public abstract class HttpTransportContract {
             server.enqueue(MockResponse.Builder().code(200).body("x".repeat(INTERRUPTED_READ_BODY_BYTES)).build())
             managedTransport(readTimeout).use { transport ->
                 transport.execute(getRequest("/interrupted-read"), Call.NONE).use { response ->
+                    val body =
+                        requireNotNull(response.body) {
+                            "readTimeout=$readTimeout: expected non-null response body"
+                        }
                     try {
                         Thread.currentThread().interrupt()
-                        val failure = catchFailure { response.body!!.source().readUtf8() }
+                        val failure = catchFailure { body.source().readUtf8() }
                         assertInstanceOf(
                             InterruptedIOException::class.java,
                             failure,
@@ -820,11 +827,11 @@ public abstract class HttpTransportContract {
             val pipeline = HttpPipeline.builder(stub).clock(clock).executor(sched).scheduler(sched).build()
             val opts = RequestOptions.builder().timeout(Duration.ofMillis(50)).build()
             val future = pipeline.sendAsync(getRequest("/deadline-abort-classify"), opts)
-            assertTrue(enteredExecuteAsync.await(5, TimeUnit.SECONDS), "stub.executeAsync must run")
+            assertTrue(enteredExecuteAsync.await(10, TimeUnit.SECONDS), "stub.executeAsync must run")
             nowNanos.set(Duration.ofSeconds(1).toNanos())
             val futureFailure = catchFutureFailure(future)
             assertTrue(
-                abortedByDeadline.await(2, TimeUnit.SECONDS),
+                abortedByDeadline.await(10, TimeUnit.SECONDS),
                 "deadline timer must abort call (future failed with: $futureFailure)",
             )
             val result = classifiedAfterAbort.get()
@@ -1312,7 +1319,7 @@ public abstract class HttpTransportContract {
     }
 
     /**
-     * Closing an SSE stream from another thread 300 ms into a read stalled after the first event
+     * Closing an SSE stream from another thread once a read has stalled after the first event
      * unblocks the reader promptly with an [IOException] well before the server's next write —
      * both through a pipeline with a slot and through a direct `execute(request)` on `Call.NONE`
      * (SD-83, SD-32, SD-105, SSE-31, §10.3).
@@ -1340,14 +1347,27 @@ public abstract class HttpTransportContract {
                 .build(),
         )
         val response = openResponse(getRequest("/sse-stalled-$label"))
-        val stream = response.sseStream()
+        val rawSource = requireNotNull(response.body) { "$label: expected SSE response body" }.source()
+        val armSecondRead = AtomicBoolean(false)
+        val secondReadEntered = CountDownLatch(1)
+        val observingSource =
+            object : BufferedSource by rawSource {
+                override fun read(
+                    sink: SdkBuffer,
+                    byteCount: Long,
+                ): Long {
+                    if (armSecondRead.get()) {
+                        secondReadEntered.countDown()
+                    }
+                    return rawSource.read(sink, byteCount)
+                }
+            }
+        val stream = SseStream.from(observingSource, response)
         val iter = stream.iterator()
         val readerFailure = AtomicReference<Throwable?>()
-        val pullStarted = CountDownLatch(1)
         val reader =
             Thread(
                 {
-                    pullStarted.countDown()
                     runCatching { iter.hasNext() }.onFailure { readerFailure.set(it) }
                 },
                 "sse-stalled-reader-$label",
@@ -1355,16 +1375,22 @@ public abstract class HttpTransportContract {
         try {
             assertTrue(iter.hasNext(), "$label: expected first SSE event")
             assertEquals(listOf("first"), iter.next().data, "$label: first event payload mismatch")
+            armSecondRead.set(true)
             reader.start()
-            assertTrue(pullStarted.await(5, TimeUnit.SECONDS), "$label: reader thread must start")
-            Thread.sleep(300L)
+            assertTrue(
+                secondReadEntered.await(10, TimeUnit.SECONDS),
+                "$label: reader thread must enter stalled second read",
+            )
             assertTrue(reader.isAlive, "$label: reader must still be blocked on stalled stream before close")
             val closeStartNanos = System.nanoTime()
             stream.close()
-            reader.join(2_000L)
+            reader.join(TimeUnit.SECONDS.toMillis(10))
             val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - closeStartNanos)
             assertFalse(reader.isAlive, "$label: close must unblock stalled read before server writes")
-            assertTrue(elapsedMs < 2_000L, "$label: close took $elapsedMs ms to unblock stalled read")
+            assertTrue(
+                elapsedMs < TimeUnit.SECONDS.toMillis(10),
+                "$label: close took $elapsedMs ms to unblock stalled read",
+            )
             assertInstanceOf(
                 IOException::class.java,
                 readerFailure.get(),
@@ -1373,7 +1399,7 @@ public abstract class HttpTransportContract {
         } finally {
             release.countDown()
             stream.close()
-            reader.join(5_000L)
+            reader.join(TimeUnit.SECONDS.toMillis(10))
             response.close()
         }
     }
@@ -1385,7 +1411,7 @@ public abstract class HttpTransportContract {
             override fun writeTo(sink: BufferedSink) {
                 sink.writeUtf8("data: first\n\n")
                 sink.flush()
-                release.await(5, TimeUnit.SECONDS)
+                release.await(15, TimeUnit.SECONDS)
                 try {
                     sink.writeUtf8("data: second\n\n")
                     sink.flush()

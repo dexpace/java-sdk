@@ -385,12 +385,16 @@ internal object ContractScenarios {
             } else {
                 Thread.sleep(ContractDefaults.POLL_MILLIS)
             }
-            if (System.nanoTime() > deadlineNanos) {
+            if (System.nanoTime() - deadlineNanos > 0L) {
                 threads.forEach { it.interrupt() }
                 fail<Unit>("Timed out waiting for concurrent calls to finish")
             }
         }
-        threads.forEach { it.join(TimeUnit.SECONDS.toMillis(1)) }
+        val joinMillis = TimeUnit.SECONDS.toMillis(ContractDefaults.FAILSAFE_SECONDS)
+        threads.forEach { thread ->
+            thread.join(joinMillis)
+            assertFalse(thread.isAlive, "Concurrent call thread ${thread.name} did not exit within failsafe")
+        }
     }
 
     fun runCancellationAllPhases(

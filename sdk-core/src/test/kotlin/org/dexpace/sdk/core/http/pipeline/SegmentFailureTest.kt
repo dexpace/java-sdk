@@ -727,10 +727,12 @@ class SegmentFailureTest {
             assertFailsWith<ExecutionException> { future.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }.cause,
         )
 
+    // Polling numberOfDependents is required here (#606) because no test hook runs when the engine
+    // waits on the stage without coupling the test to a specific CompletionStage method.
     private fun awaitDependent(stage: CompletableFuture<*>) {
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_SECONDS)
         while (stage.numberOfDependents == 0) {
-            assertTrue(System.nanoTime() < end, "the engine never waited on the stage")
+            assertTrue(System.nanoTime() - end < 0L, "the engine never waited on the stage")
             Thread.sleep(1)
         }
     }

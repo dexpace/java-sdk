@@ -52,7 +52,12 @@ public class PluginHarness
 
         private val trackedBodies: CopyOnWriteArrayList<TrackedCloseCount> = CopyOnWriteArrayList()
 
-        private val trackingTransport: HttpTransport = TrackingHttpTransport(transport, trackedBodies)
+        private val trackingTransport: HttpTransport =
+            if (asyncTransport) {
+                AsyncTrackingHttpTransport(transport, trackedBodies)
+            } else {
+                TrackingHttpTransport(transport, trackedBodies)
+            }
 
         /**
          * Returns an [HttpPipeline.Builder] wired to [transport], [clock], and [scheduler], with the
@@ -132,8 +137,12 @@ private class DirectTrackedBody(
     override fun closeCount(): Int = body.closeCount
 }
 
-private class TrackingHttpTransport(
-    private val delegate: FakeHttpTransport,
+/**
+ * Blocking wrapper over [FakeHttpTransport] that deliberately inherits [HttpTransport.executeAsync]
+ * without overriding it, so `PipelineCompiler` classifies blocking harnesses as blocking.
+ */
+private open class TrackingHttpTransport(
+    protected val delegate: FakeHttpTransport,
     private val trackedBodies: CopyOnWriteArrayList<TrackedCloseCount>,
 ) : HttpTransport {
     @Throws(IOException::class)
@@ -142,21 +151,13 @@ private class TrackingHttpTransport(
         call: Call,
     ): Response = wrapResponse(request, delegate.execute(request, call))
 
-    override fun executeAsync(
-        request: Request,
-        call: Call,
-    ): CompletionStage<Response>? =
-        delegate.executeAsync(request, call)?.thenApply { response ->
-            wrapResponse(request, response)
-        }
-
     override fun canSend(url: URL): Boolean = delegate.canSend(url)
 
     override fun close() {
         delegate.close()
     }
 
-    private fun wrapResponse(
+    protected fun wrapResponse(
         request: Request,
         response: Response,
     ): Response {
@@ -183,4 +184,18 @@ private class TrackingHttpTransport(
         }
         return builder.build()
     }
+}
+
+/** Non-blocking [TrackingHttpTransport] variant used only when [PluginHarness] enables async mode. */
+private class AsyncTrackingHttpTransport(
+    delegate: FakeHttpTransport,
+    trackedBodies: CopyOnWriteArrayList<TrackedCloseCount>,
+) : TrackingHttpTransport(delegate, trackedBodies) {
+    override fun executeAsync(
+        request: Request,
+        call: Call,
+    ): CompletionStage<Response>? =
+        delegate.executeAsync(request, call)?.thenApply { response ->
+            wrapResponse(request, response)
+        }
 }

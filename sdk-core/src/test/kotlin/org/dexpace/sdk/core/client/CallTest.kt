@@ -209,12 +209,12 @@ class CallTest {
                 val barrier = CyclicBarrier(2)
                 val f =
                     pool.submit {
-                        barrier.await()
+                        barrier.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
                         call.cancel()
                     }
-                barrier.await()
+                barrier.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
                 call.onAbort { ran.incrementAndGet() }
-                f.get(5, TimeUnit.SECONDS)
+                f.get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
                 assertEquals(1, ran.get(), "hook ran ${ran.get()} times at race $i")
             }
         } finally {
@@ -235,13 +235,13 @@ class CallTest {
                 val cancelFuture =
                     pool.submit(
                         Callable {
-                            barrier.await()
+                            barrier.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
                             call.cancel()
                         },
                     )
-                barrier.await()
+                barrier.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
                 val delivered = call.tryMarkDone()
-                val cancelled = cancelFuture.get(5, TimeUnit.SECONDS)
+                val cancelled = cancelFuture.get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
                 assertTrue(delivered != cancelled, "exactly one of delivered/cancelled must win at race $i")
                 if (delivered) {
                     assertEquals(0, hookRan.get(), "delivered call must never fire onAbort at race $i")
@@ -298,7 +298,10 @@ class CallTest {
                         Thread.currentThread().interrupt()
                         BlockingRegions.run(call2, checkSyncInterrupt = false) {
                             entered2.countDown()
-                            while (cancelled2.count > 0) {
+                            // Cannot call cancelled2.await() here because the thread is pre-interrupted
+                            // and await() would clear the flag; bound the spin with the failsafe deadline.
+                            val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_SECONDS)
+                            while (cancelled2.count > 0L && System.nanoTime() - deadlineNanos < 0L) {
                                 Thread.yield()
                             }
                         }
@@ -306,10 +309,13 @@ class CallTest {
                         stillSet
                     },
                 )
-            assertTrue(entered2.await(5, TimeUnit.SECONDS))
+            assertTrue(entered2.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
             call2.cancel()
             cancelled2.countDown()
-            assertTrue(survived.get(5, TimeUnit.SECONDS), "pre-existing interrupt flag must survive region exit")
+            assertTrue(
+                survived.get(FAILSAFE_SECONDS, TimeUnit.SECONDS),
+                "pre-existing interrupt flag must survive region exit",
+            )
         } finally {
             pool.shutdownNow()
         }
@@ -321,5 +327,9 @@ class CallTest {
         call.cancel()
         val ex = assertFailsWith<InterruptedIOException> { BlockingRegions.enter(call) }
         assertNotNull(ex.message)
+    }
+
+    private companion object {
+        const val FAILSAFE_SECONDS = 10L
     }
 }

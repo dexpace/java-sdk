@@ -59,7 +59,12 @@ class PoisoningTest {
                         .executor(pool)
                         .intercept(Position.CALL) { req, _ ->
                             entered.countDown()
-                            while (!Thread.currentThread().isInterrupted && release.count > 0L) {
+                            val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_SECONDS)
+                            while (
+                                !Thread.currentThread().isInterrupted &&
+                                release.count > 0L &&
+                                System.nanoTime() - deadlineNanos < 0L
+                            ) {
                                 Thread.yield()
                             }
                             sawInterrupt.set(Thread.currentThread().isInterrupted)
@@ -69,7 +74,7 @@ class PoisoningTest {
                         .build()
 
                 val future = pipeline.sendAsync(sampleReq)
-                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertTrue(entered.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
                 assertTrue(future.cancel(false))
 
                 val sentinelInterrupted = AtomicBoolean(true)
@@ -80,13 +85,13 @@ class PoisoningTest {
                     sentinelDone.countDown()
                 }
                 release.countDown()
-                assertTrue(sentinelDone.await(5, TimeUnit.SECONDS))
+                assertTrue(sentinelDone.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
                 assertTrue(sawInterrupt.get(), "run $run: interceptor must observe cancel interrupt")
                 assertFalse(sentinelInterrupted.get(), "run $run: pooled thread must not be poisoned")
             }
         } finally {
             running.set(false)
-            worker.join(TimeUnit.SECONDS.toMillis(5))
+            worker.join(TimeUnit.SECONDS.toMillis(FAILSAFE_SECONDS))
         }
     }
 
@@ -102,16 +107,16 @@ class PoisoningTest {
                 val taskDone = CountDownLatch(1)
                 worker.execute {
                     BlockingRegions.run(call, checkSyncInterrupt = false) {
-                        barrier.await()
+                        barrier.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
                     }
                     // Immediately check flag after leaving outermost region (as next pooled task would).
                     poisoned.set(Thread.currentThread().isInterrupted)
                     Thread.interrupted()
                     taskDone.countDown()
                 }
-                barrier.await()
+                barrier.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
                 call.cancel(byDeadline = false)
-                assertTrue(taskDone.await(5, TimeUnit.SECONDS))
+                assertTrue(taskDone.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
                 assertFalse(poisoned.get(), "pooled thread poisoned at race $i")
             }
         } finally {
@@ -131,7 +136,10 @@ class PoisoningTest {
                 try {
                     BlockingRegions.run(call, checkSyncInterrupt = false) {
                         entered.countDown()
-                        while (!Thread.currentThread().isInterrupted) {
+                        // Cannot await() a latch here because await() clears the interrupt flag on
+                        // InterruptedException; bound the spin with the failsafe deadline instead.
+                        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_SECONDS)
+                        while (!Thread.currentThread().isInterrupted && System.nanoTime() - deadlineNanos < 0L) {
                             Thread.yield()
                         }
                     }
@@ -141,9 +149,9 @@ class PoisoningTest {
                     finished.countDown()
                 }
             }
-            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(entered.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
             pool.shutdownNow()
-            assertTrue(finished.await(5, TimeUnit.SECONDS))
+            assertTrue(finished.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
             assertTrue(flagAfterRegion.get(), "executor shutdownNow interrupt must survive region exit")
         } finally {
             pool.shutdownNow()
@@ -185,7 +193,8 @@ class PoisoningTest {
                 .executor(customExecutor)
                 .intercept(Position.CALL) { req, _ ->
                     entered.countDown()
-                    while (release.count > 0L) {
+                    val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_SECONDS)
+                    while (release.count > 0L && System.nanoTime() - deadlineNanos < 0L) {
                         Thread.yield()
                     }
                     TestExecutors.okResponse(req)
@@ -193,10 +202,10 @@ class PoisoningTest {
                 .build()
 
         val future = pipeline.sendAsync(sampleReq)
-        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        assertTrue(entered.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
         assertTrue(future.cancel(true))
         release.countDown()
-        assertTrue(taskDone.await(5, TimeUnit.SECONDS))
+        assertTrue(taskDone.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
         assertTrue(workerError.get() == null, "unexpected worker error: ${workerError.get()}")
         assertTrue(flagAfterTask.get(), "pre-existing worker interrupt flag must survive cancel")
     }
@@ -204,5 +213,6 @@ class PoisoningTest {
     companion object {
         private const val DETERMINISTIC_RUNS = 10
         private const val RACE_COUNT = 100_000
+        private const val FAILSAFE_SECONDS = 10L
     }
 }

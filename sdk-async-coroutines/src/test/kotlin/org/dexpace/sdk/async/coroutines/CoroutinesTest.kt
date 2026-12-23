@@ -614,8 +614,8 @@ class CoroutinesTest {
             }
         assertTrue(subscribed.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         // The future's dependents show sendAwait waiting on it through whichever stage method it uses, where
-        // a latch would need a hook in that one method, so read them until it waits. Nothing completes the
-        // future before the race, so a future already done was finished before it, waited on or not.
+        // a latch would need a hook in that one method, so poll them under the module failsafe (#606). Nothing
+        // completes the future before the race, so a future already done was finished before it, waited on or not.
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_TIMEOUT_SECONDS)
         while (future.numberOfDependents == 0) {
             assertFalse(future.isDone, "sendAwait finished the future before the race")

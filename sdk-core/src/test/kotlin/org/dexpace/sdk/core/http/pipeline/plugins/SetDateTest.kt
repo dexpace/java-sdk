@@ -32,29 +32,12 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Port of `SetDateStepTest` for the [SetDate] built-in ATTEMPT plugin (SD-67, #379), omitting the
- * removed fallback formatter path. Every behavioural assertion runs through both the blocking
- * (`send`) and asynchronous (`sendAsync`) drivers.
+ * Tests for the [SetDate] built-in ATTEMPT plugin (SD-67, #379).
  *
- * Legacy `SetDateStepTest` dispositions (design §10.1 / plan §2.2):
- * - `stage is POST_RETRY` → *changed*: `runs at ATTEMPT and re-stamps fresh Date on each
- *   re-proceed` (verifies `Position.ATTEMPT` placement rather than legacy `Stage.POST_RETRY`).
- * - `adds Date header on a request that has none` → *row*: `adds Date header from pipeline clock
- *   in RFC 1123 format`.
- * - `overwrites existing Date header` → *row*: `overwrites existing Date header with single
- *   value`.
- * - `uses RFC 1123 format` → *row*: `adds Date header from pipeline clock in RFC 1123 format`.
- * - `different Clock instants produce different Date values` → *row*: `different clock instants
- *   produce different Date values`.
- * - `integration with FakeHttpClient sees the Date header on the wire` → *changed*: verified
- *   against `FakeHttpTransport` across all driver rows.
- * - `default constructor uses Clock_SYSTEM` → *changed*: `default pipeline clock emits valid
- *   RFC 1123 Date near now` (reads pipeline clock rather than a constructor parameter).
- * - `fallback formatter path is entered when primary formatter rejects the Instant` → *changed*:
- *   `unrepresentable instant propagates directly without fallback formatter` (fallback removed
- *   by SD-67 / #379).
- * - `substituted request flows downstream rather than the original` → *row*: `runs at ATTEMPT
- *   and re-stamps fresh Date on each re-proceed`.
+ * Covers RFC 1123 `Date` stamping from the pipeline clock, overwriting existing header values,
+ * re-stamping per attempt, and propagating unrepresentable instants directly without a fallback
+ * formatter. Every behavioural assertion runs through both the blocking (`send`) and asynchronous
+ * (`sendAsync`) drivers.
  */
 class SetDateTest {
     @BeforeTest

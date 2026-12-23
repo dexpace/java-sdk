@@ -45,6 +45,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -530,22 +531,35 @@ class OkHttpTransportTest {
     fun callTimeoutAloneIsNotReportedAsAnAttemptDeadline() {
         // The header watchdog arms for whichever deadline comes first; with only a call timeout
         // set, nothing in the failure may name an attempt deadline.
-        server.enqueue(
-            MockResponse.Builder()
-                .code(200)
-                .body("late")
-                .headersDelay(800, TimeUnit.MILLISECONDS)
-                .build(),
-        )
-        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
-        val ex =
-            assertFailsWith<DeadlineExceededException> {
-                Sender.of(transport).send(simpleGet("/slow-call-timeout"), options).close()
+        val dispatched = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val serverDone = CountDownLatch(1)
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    dispatched.countDown()
+                    try {
+                        release.await(10, TimeUnit.SECONDS)
+                        return MockResponse.Builder().code(200).body("late").build()
+                    } finally {
+                        serverDone.countDown()
+                    }
+                }
             }
-        val messages = generateSequence<Throwable>(ex) { it.cause }.map { it.message.orEmpty() }.toList()
-        assertTrue(messages.none { "Attempt" in it }, "only a call timeout was set: $messages")
-        // Let MockWebServer's pending dispatch drain before @StartStop shuts it down.
-        Thread.sleep(900)
+        try {
+            val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
+            val ex =
+                assertFailsWith<DeadlineExceededException> {
+                    Sender.of(transport).send(simpleGet("/slow-call-timeout"), options).close()
+                }
+            val messages = generateSequence<Throwable>(ex) { it.cause }.map { it.message.orEmpty() }.toList()
+            assertTrue(messages.none { "Attempt" in it }, "only a call timeout was set: $messages")
+        } finally {
+            release.countDown()
+            if (dispatched.count == 0L) {
+                assertTrue(serverDone.await(10, TimeUnit.SECONDS), "MockWebServer dispatch must finish")
+            }
+        }
     }
 
     @Test

@@ -126,7 +126,16 @@ class DispatchTest {
                     transportPool.execute {
                         // Complete only once the engine waits on the stage: one already done when the
                         // engine looks continues inline, so the count below would depend on the schedule.
+                        // Polling numberOfDependents is required here (#606) because no test hook runs
+                        // when the engine attaches a continuation without coupling to one stage method.
+                        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_SECONDS)
                         while (stage.numberOfDependents == 0) {
+                            if (System.nanoTime() - deadlineNanos >= 0L) {
+                                stage.completeExceptionally(
+                                    AssertionError("Timed out waiting for engine to attach a dependent to stage"),
+                                )
+                                return@execute
+                            }
                             Thread.sleep(1)
                         }
                         stage.complete(TestExecutors.okResponse(req))
@@ -149,7 +158,7 @@ class DispatchTest {
                     }
                     .build()
 
-            pipeline.sendAsync(sampleReq).get(5, TimeUnit.SECONDS).close()
+            pipeline.sendAsync(sampleReq).get(OUTER_FAILSAFE_SECONDS, TimeUnit.SECONDS).close()
             assertTrue(executeCount.get() >= 3, "expected start + delay + transport resumptions via execute()")
             assertTrue(sawInsideExecute.all { it }, "every hook/resumption must run inside Executor.execute()")
         } finally {
@@ -287,4 +296,9 @@ class DispatchTest {
                 return call.descend(nextStage, request, chainAttributes)
             }
         }
+
+    private companion object {
+        const val FAILSAFE_SECONDS = 10L
+        const val OUTER_FAILSAFE_SECONDS = 15L
+    }
 }

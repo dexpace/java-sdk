@@ -16,8 +16,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 
 /**
- * Scripted [Sender] test double keyed by request URL, replacing the legacy `StubHttpClient` and
- * `StubAsyncHttpClient` fixtures (§6.10).
+ * Scripted [Sender] test double keyed by request URL (§6.10).
  *
  * Supports both synchronous completion (`completionExecutor == null`, exercising the trampoline's
  * already-done fast path) and deferred completion (`completionExecutor != null`, exercising async

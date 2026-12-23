@@ -30,35 +30,12 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Port of `IdempotencyKeyStepTest` for the [Idempotency] built-in CALL plugin (SD-65, RECOV-32,
- * SD-75). Every behavioural assertion runs through both the blocking (`send`) and asynchronous
- * (`sendAsync`) drivers.
+ * Tests for the [Idempotency] built-in CALL plugin (SD-65, RECOV-32, SD-75).
  *
- * Legacy `IdempotencyKeyStepTest` dispositions (design §10.1 / plan §2.2):
- * - "POST/PUT/PATCH without header gets a UUID-shaped Idempotency-Key" → *row*: `POST PUT PATCH
- *   without header get a UUID-shaped Idempotency-Key`.
- * - "GET pass-through" / "DELETE pass-through under default method set" → *row*: `GET and DELETE
- *   pass through unchanged under default method set`.
- * - "respectExisting=true preserves an existing Idempotency-Key" → *row*: `respectExisting true
- *   preserves caller header and does not invoke keyGenerator`.
- * - "respectExisting=false replaces an existing Idempotency-Key" → *row*: `respectExisting false
- *   replaces caller header with a single generated value`.
- * - "Custom keyStrategy supplies the exact value it returns" → *row*: `custom keyGenerator
- *   supplies exact value once per call`.
- * - "Java Supplier strategy is adapted and used identically to Kotlin lambda" → *changed*:
- *   `SmallPluginsJavaTest.idempotencyAndUserAgentAreErgonomicFromJava` uses the Java-first
- *   `IdempotencyKeyGenerator` `fun interface` instead of `Supplier` (SD-65, PLUG-14).
- * - "Custom header name is written instead of the default" → *row*: `custom header name is
- *   written instead of the default`.
- * - "Custom method set including DELETE injects on DELETE" → *row*: `custom method set including
- *   DELETE injects on DELETE`.
- * - "Default strategy produces a distinct key per invocation" → *row*: `default generator
- *   produces distinct keys across calls`.
- * - "Method comparison is case-insensitive header check" → *row*: `existing header lookup is
- *   case-insensitive`.
- *
- * Cross-slot rows that require `Retry` (a retried POST carrying one key on both attempts) live in
- * join commit J3.
+ * Covers default UUID key generation, method filtering, `respectExisting` handling, custom header
+ * names and generators, defensive copying, `newBuilder()` round-tripping, and single-key reuse
+ * across retries. Every behavioural assertion runs through both the blocking (`send`) and
+ * asynchronous (`sendAsync`) drivers.
  */
 class IdempotencyTest {
     private val uuidRegex: Regex =
