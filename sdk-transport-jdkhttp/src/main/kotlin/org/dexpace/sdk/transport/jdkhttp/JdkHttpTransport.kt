@@ -34,6 +34,7 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -186,6 +187,11 @@ public class JdkHttpTransport private constructor(
         }
 
     /**
+     * Returns `true` because this transport provides a non-blocking [executeAsync] implementation.
+     */
+    override fun isNonBlocking(): Boolean = true
+
+    /**
      * Returns `true` when [url] has an ASCII `http` or `https` scheme and an authority, converts to a
      * [java.net.URI] with a host, and has a port of at most 65535 (SD-29, TRANSPORT-38).
      */
@@ -223,7 +229,11 @@ public class JdkHttpTransport private constructor(
             val response =
                 try {
                     inFlight.getNow(null)
-                } catch (_: RuntimeException) {
+                } catch (_: CancellationException) {
+                    // Future was cancelled, so it holds no response body to close.
+                    null
+                } catch (_: CompletionException) {
+                    // Future completed exceptionally, so it holds no response body to close.
                     null
                 }
             closeQuietly(response?.body())
@@ -355,7 +365,7 @@ public class JdkHttpTransport private constructor(
 
         /** Returns a fresh [Builder] for SDK-managed [java.net.http.HttpClient] construction. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
 
         /**
          * Default per-request response timeout in seconds. Matches the SDK spec
@@ -476,11 +486,11 @@ public class JdkHttpTransport private constructor(
      * Native redirect following is always disabled (`Redirect.NEVER`) so the SDK pipeline owns
      * redirect handling (TRANSPORT-1).
      */
-    public class Builder internal constructor() : SdkBuilder<JdkHttpTransport> {
+    public class Builder private constructor() : SdkBuilder<JdkHttpTransport> {
         private val log = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport.Builder")
         private var connectTimeout: Duration? = Duration.ofSeconds(DEFAULT_CONNECT_TIMEOUT_SECONDS)
         private var responseTimeout: Duration? = Duration.ofSeconds(DEFAULT_RESPONSE_TIMEOUT_SECONDS)
-        private var readTimeoutNanos: Long = Duration.ofSeconds(DEFAULT_READ_TIMEOUT_SECONDS).toNanos()
+        private var readTimeout: Duration = Duration.ofSeconds(DEFAULT_READ_TIMEOUT_SECONDS)
         private var proxy: ProxyOptions? = null
         private var httpVersion: HttpVersion = HttpVersion.HTTP_2
         private var droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER
@@ -501,10 +511,10 @@ public class JdkHttpTransport private constructor(
         /**
          * Sets the idle read timeout (longest gap allowed between response-body bytes). Defaults
          * to 10 s (matching OkHttp). Pass [Duration.ZERO] for no idle read timeout (e.g. a quiet
-         * SSE stream). Negative durations are rejected with [IllegalArgumentException]; durations
-         * overflowing nanosecond precision saturate to unbounded (SD-104, TRANSPORT-37).
+         * SSE stream). Negative durations are rejected by [build] with [IllegalArgumentException];
+         * durations overflowing nanosecond precision saturate to unbounded (SD-104, TRANSPORT-37).
          */
-        public fun readTimeout(d: Duration): Builder = apply { readTimeoutNanos = toReadTimeoutNanos(d) }
+        public fun readTimeout(d: Duration): Builder = apply { readTimeout = d }
 
         /**
          * Configures the proxy. Pass `null` to clear a previously-set proxy.
@@ -556,6 +566,8 @@ public class JdkHttpTransport private constructor(
          * [JdkHttpTransport.close] will release it on JDK 21+ (where the JDK client gained
          * [AutoCloseable]) and is a no-op on JDK 11–20 (where the JDK client has no public
          * close hook).
+         *
+         * @throws IllegalArgumentException if [readTimeout] or [connectTimeout] is invalid.
          */
         override fun build(): JdkHttpTransport = buildWith(java.net.http.HttpClient.newBuilder())
 
@@ -566,6 +578,7 @@ public class JdkHttpTransport private constructor(
          */
         @JvmSynthetic
         internal fun buildWith(clientBuilder: java.net.http.HttpClient.Builder): JdkHttpTransport {
+            val readTimeoutNanos = toReadTimeoutNanos(readTimeout)
             connectTimeout?.let { clientBuilder.connectTimeout(it) }
             clientBuilder.followRedirects(java.net.http.HttpClient.Redirect.NEVER)
             clientBuilder.version(
@@ -655,6 +668,11 @@ public class JdkHttpTransport private constructor(
             if (user != null && pass != null) {
                 clientBuilder.authenticator(ProxyAuthenticator(options.address, user, pass))
             }
+        }
+
+        internal companion object {
+            @JvmSynthetic
+            internal fun create(): Builder = Builder()
         }
     }
 

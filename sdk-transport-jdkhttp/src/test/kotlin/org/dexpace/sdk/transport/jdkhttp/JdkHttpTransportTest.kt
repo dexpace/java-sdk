@@ -28,6 +28,7 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
@@ -36,11 +37,15 @@ import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.withProvider
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.transport.jdkhttp.internal.BodyPublishers
+import org.slf4j.Logger
+import org.slf4j.event.Level
+import org.slf4j.spi.LoggingEventBuilder
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.io.UncheckedIOException
+import java.lang.reflect.Proxy
 import java.net.Authenticator
 import java.net.CookieHandler
 import java.net.InetSocketAddress
@@ -487,32 +492,131 @@ class JdkHttpTransportTest {
     }
 
     @Test
-    fun `droppedHeaderLoggingPolicyIsWiredThroughTheBuilder`() {
-        // Wiring smoke test: a transport built with a non-default DroppedHeaderLogging still adapts
-        // the request, drops the non-token header, and dispatches. The log *level* is not asserted
-        // (tests run on slf4j-nop); the policy decision itself is unit-tested in
-        // RequestAdapterDroppedHeaderLoggingTest.
-        val space = 32.toChar() // 0x20: model-valid printable ASCII, not an RFC 7230 token char
-        server.enqueue(MockResponse.Builder().code(200).body("ok").build())
-        val request =
-            Request.builder()
-                .method(Method.GET)
-                .url(server.url("/policy-wiring").toUrl())
-                .addHeader("X-Uni" + space + "code", "plain")
-                .addHeader("X-Pass-Through", "kept")
+    fun `isNonBlockingReturnsTrue`() {
+        assertTrue(transport.isNonBlocking(), "JdkHttpTransport provides non-blocking executeAsync")
+    }
+
+    @Test
+    fun `droppedHeaderLoggingPolicyIsWiredThroughBuilderAndCreate`() {
+        // End-to-end forwarding test for DroppedHeaderLogging across Builder and create(); the
+        // per-mode dedup rules themselves are also unit-tested in OutboundHeaderPolicyTest.
+        val expectedLevels =
+            mapOf(
+                DroppedHeaderLogging.PER_OCCURRENCE to listOf(Level.WARN, Level.WARN),
+                DroppedHeaderLogging.ONCE_PER_HEADER to listOf(Level.WARN, Level.DEBUG),
+                DroppedHeaderLogging.VERBOSE_ONLY to listOf(Level.DEBUG, Level.DEBUG),
+            )
+        val byoClient =
+            HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build()
-        JdkHttpTransport.builder()
-            .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
-            .droppedHeaderLogging(DroppedHeaderLogging.VERBOSE_ONLY)
-            .build()
-            .use { policyTransport ->
-                policyTransport.execute(request).use { response ->
-                    assertEquals(200, response.status.code)
+        try {
+            for ((policy, expected) in expectedLevels) {
+                JdkHttpTransport.builder()
+                    .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
+                    .droppedHeaderLogging(policy)
+                    .build()
+                    .use { built ->
+                        assertDroppedHeaderLogLevels(built, policy, "builder", expected)
+                    }
+                JdkHttpTransport.create(byoClient, droppedHeaderLogging = policy).use { created ->
+                    assertDroppedHeaderLogLevels(created, policy, "create", expected)
                 }
             }
-        val recorded = server.takeRequest()
-        assertNull(recorded.headers["X-Uni" + space + "code"], "non-token name must be dropped under any policy")
-        assertEquals("kept", recorded.headers["X-Pass-Through"])
+        } finally {
+            (byoClient as? AutoCloseable)?.close()
+        }
+    }
+
+    private fun assertDroppedHeaderLogLevels(
+        candidate: JdkHttpTransport,
+        policy: DroppedHeaderLogging,
+        source: String,
+        expectedLevels: List<Level>,
+    ) {
+        val space = 32.toChar() // 0x20: model-valid printable ASCII, not an RFC 7230 token char
+        val recorded = mutableListOf<Pair<Level, String?>>()
+        attachRecordingLogger(candidate, recorded)
+        repeat(2) {
+            server.enqueue(MockResponse.Builder().code(200).body("ok").build())
+            val request =
+                Request.builder()
+                    .method(Method.GET)
+                    .url(server.url("/policy-$source-$policy").toUrl())
+                    .addHeader("X-Uni" + space + "code", "plain")
+                    .addHeader("X-Pass-Through", "kept")
+                    .build()
+            candidate.execute(request).use { response ->
+                assertEquals(200, response.status.code)
+            }
+            val wire = server.takeRequest()
+            assertNull(wire.headers["X-Uni" + space + "code"], "non-token name must be dropped under $policy")
+            assertEquals("kept", wire.headers["X-Pass-Through"])
+        }
+        val rejectedLevels =
+            recorded.filter { it.second == "transport.jdkhttp.header.rejected" }.map { it.first }
+        assertEquals(expectedLevels, rejectedLevels, "droppedHeaderLogging=$policy via $source")
+    }
+
+    private fun attachRecordingLogger(
+        candidate: JdkHttpTransport,
+        recorded: MutableList<Pair<Level, String?>>,
+    ) {
+        val clientLogger = ClientLogger("test.jdkhttp.dropped-header")
+        val slf4jField = ClientLogger::class.java.getDeclaredField("slf4j")
+        slf4jField.isAccessible = true
+        slf4jField.set(clientLogger, recordingSlf4jLogger(recorded))
+
+        val adapterField = JdkHttpTransport::class.java.getDeclaredField("requestAdapter")
+        adapterField.isAccessible = true
+        val adapter = adapterField.get(candidate)
+        val loggerField = adapter.javaClass.getDeclaredField("logger")
+        loggerField.isAccessible = true
+        loggerField.set(adapter, clientLogger)
+    }
+
+    private fun recordingSlf4jLogger(recorded: MutableList<Pair<Level, String?>>): Logger =
+        Proxy.newProxyInstance(
+            Logger::class.java.classLoader,
+            arrayOf(Logger::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "getName" -> "test.jdkhttp.dropped-header"
+                "isEnabledForLevel", "isErrorEnabled", "isWarnEnabled",
+                "isInfoEnabled", "isDebugEnabled", "isTraceEnabled",
+                -> true
+                "atLevel" -> recordingEventBuilder(args[0] as Level, recorded)
+                else -> if (method.returnType == Boolean::class.javaPrimitiveType) false else null
+            }
+        } as Logger
+
+    private fun recordingEventBuilder(
+        level: Level,
+        recorded: MutableList<Pair<Level, String?>>,
+    ): LoggingEventBuilder {
+        var eventName: String? = null
+        lateinit var proxy: LoggingEventBuilder
+        proxy =
+            Proxy.newProxyInstance(
+                LoggingEventBuilder::class.java.classLoader,
+                arrayOf(LoggingEventBuilder::class.java),
+            ) { _, method, args ->
+                when (method.name) {
+                    "addKeyValue" -> {
+                        if (args != null && args[0] == "event") {
+                            eventName = args[1]?.toString()
+                        }
+                        proxy
+                    }
+                    "log" -> {
+                        recorded.add(level to eventName)
+                        null
+                    }
+                    else -> proxy
+                }
+            } as LoggingEventBuilder
+        return proxy
     }
 
     @Test

@@ -542,18 +542,23 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     }
 
     /**
-     * Negative `readTimeout` (`-1 ns`) is rejected eagerly by both `Builder.readTimeout` and
-     * `JdkHttpTransport.create`, while an overflowing duration (`Duration.ofSeconds(Long.MAX_VALUE)`)
-     * saturates to unbounded and reads a body without throwing (SD-104, SD-21).
+     * Negative `readTimeout` (`-1 ns`) is rejected by `Builder.build()` (matching `connectTimeout`
+     * and `responseTimeout`) and eagerly by `JdkHttpTransport.create`, while an overflowing duration
+     * (`Duration.ofSeconds(Long.MAX_VALUE)`) saturates to unbounded and reads a body without
+     * throwing (SD-104, SD-21).
      */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
     fun readTimeoutValidationRejectsNegativeAndSaturatesOverflow() {
         val neg = Duration.ofNanos(-1L)
+        val negBuilder = JdkHttpTransport.builder().readTimeout(neg)
         assertInstanceOf(
             IllegalArgumentException::class.java,
-            catchFailure { JdkHttpTransport.builder().readTimeout(neg) },
+            catchFailure { negBuilder.build() },
         )
+        // A later valid setter overrides the deferred negative value before build().
+        negBuilder.readTimeout(Duration.ofSeconds(1)).build().close()
+
         val byo = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
         assertInstanceOf(
             IllegalArgumentException::class.java,

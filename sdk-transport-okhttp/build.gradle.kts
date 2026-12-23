@@ -41,6 +41,7 @@ dependencies {
     testImplementation(project(":sdk-io-okio3"))
     testImplementation(libs.okhttp.mockwebserver.junit5)
     testImplementation(libs.okhttp.tls)
+    testImplementation(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 }
 

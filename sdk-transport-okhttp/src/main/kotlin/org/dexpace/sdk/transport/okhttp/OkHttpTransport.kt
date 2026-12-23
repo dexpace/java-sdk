@@ -122,6 +122,12 @@ public class OkHttpTransport private constructor(
     }
 
     /**
+     * Returns `false` because this transport executes blocking calls only and does not override
+     * [executeAsync].
+     */
+    override fun isNonBlocking(): Boolean = false
+
+    /**
      * Returns `true` when [url] has an authority and OkHttp can parse and address it without
      * rejecting it before dispatch (TRANSPORT-38). A URL with no authority has no host and is
      * refused, not parsed: OkHttp reads `http:/a.example/p` as host `a.example`, a segment of the
@@ -305,7 +311,7 @@ public class OkHttpTransport private constructor(
 
         /** Returns a fresh [Builder] for SDK-managed [OkHttpClient] construction. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
 
         /**
          * Turns off OkHttp's own redirect following, connection-failure retries and origin
@@ -347,7 +353,7 @@ public class OkHttpTransport private constructor(
      * Native redirect following, connection-failure retries, and origin authentication are always
      * disabled so the SDK pipeline owns Redirect, Retry, and Auth (TRANSPORT-1, TRANSPORT-2).
      */
-    public class Builder internal constructor() : SdkBuilder<OkHttpTransport> {
+    public class Builder private constructor() : SdkBuilder<OkHttpTransport> {
         private var connectTimeout: Duration? = null
         private var readTimeout: Duration? = null
         private var writeTimeout: Duration? = null
@@ -477,6 +483,11 @@ public class OkHttpTransport private constructor(
                     ),
                 )
             }
+        }
+
+        internal companion object {
+            @JvmSynthetic
+            internal fun create(): Builder = Builder()
         }
     }
 }

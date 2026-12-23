@@ -27,7 +27,9 @@ import org.dexpace.sdk.core.http.sse.SseStream
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.abortExchange
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.requireSseSuccess
+import org.dexpace.sdk.core.internal.withLockYielding
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -127,6 +129,11 @@ private suspend fun failOnStatus(
                 requireSseSuccess(response)
             }
         }
+    } catch (t: Throwable) {
+        if (isClaimed.compareAndSet(false, true)) {
+            throw closeSuppressing(response, t)
+        }
+        throw t
     } finally {
         if (isClaimed.compareAndSet(false, true)) {
             closeQuietly(response)
@@ -143,8 +150,7 @@ private fun openSseStream(response: Response): SseStream? {
     return try {
         SseStream.from(body.source(), response)
     } catch (t: Throwable) {
-        closeQuietly(response)
-        throw t
+        throw closeSuppressing(response, t)
     }
 }
 
@@ -227,23 +233,6 @@ private fun resumeFailureOnce(
 ) {
     if (finished.compareAndSet(false, true) && cont.isActive) {
         cont.resumeWithException(error)
-    }
-}
-
-/**
- * Acquires [this] lock via non-blocking `tryLock()` + `Thread.yield()`, never parking in
- * `AbstractQueuedSynchronizer.acquire` where `parkAndCheckInterrupt` temporarily clears a
- * contended thread's interrupt flag and could cause [ReadCancelState.cancelAndInterrupt] to
- * misclassify a pre-existing interrupt as one it delivered (ASYNC-4).
- */
-private inline fun <T> ReentrantLock.withLockYielding(action: () -> T): T {
-    while (!tryLock()) {
-        Thread.yield()
-    }
-    try {
-        return action()
-    } finally {
-        unlock()
     }
 }
 

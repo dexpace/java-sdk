@@ -18,6 +18,7 @@ import org.dexpace.sdk.core.http.sse.ServerSentEventReader
 import org.dexpace.sdk.core.http.sse.SseStream
 import org.dexpace.sdk.core.internal.abortExchange
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.requireSseSuccess
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
@@ -139,8 +140,7 @@ private fun openStreamResource(response: Response): SseResource {
     return try {
         SseResource(stream = SseStream.from(body.source(), response), response = response)
     } catch (t: Throwable) {
-        closeQuietly(response)
-        throw t
+        throw closeSuppressing(response, t)
     }
 }
 
