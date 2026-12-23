@@ -858,9 +858,10 @@ class EngineTest {
                 stage.complete(okResponse(sampleReq))
                 future.get(5, TimeUnit.SECONDS).close()
             }
-            assertEquals(TEN_THOUSAND_CALLS, recordedTasks.size)
-            assertEquals(TEN_THOUSAND_CALLS, recordedFutures.size)
-            for (i in 0 until TEN_THOUSAND_CALLS) {
+            // Each call arms one timer as it is queued and one as it waits on its stage.
+            assertEquals(2 * TEN_THOUSAND_CALLS, recordedTasks.size)
+            assertEquals(2 * TEN_THOUSAND_CALLS, recordedFutures.size)
+            for (i in recordedTasks.indices) {
                 assertTrue(recordedFutures[i].isCancelled, "timer $i must be cancelled")
                 assertNull(recordedTasks[i].leaf, "timer $i must clear its leaf reference")
             }

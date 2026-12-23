@@ -7,8 +7,11 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
+import org.dexpace.sdk.core.client.AbortableLeaf
+import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.Futures
@@ -18,6 +21,10 @@ import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Supplier
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
@@ -58,7 +65,7 @@ internal object AsyncDriver {
         call.phase = Call.PHASE_QUEUED
         val future = CallFuture(call, executor)
         try {
-            executor.execute(future)
+            executor.execute(QueuedCall.timing(call, future) ?: future)
         } catch (vm: VirtualMachineError) {
             future.completeFailureFromStart(vm)
             closeUnreceivedValue(future)
@@ -67,6 +74,92 @@ internal object AsyncDriver {
             future.completeFailureFromStart(t)
         }
         return future
+    }
+}
+
+/**
+ * First executor task of a call whose `timeout` has begun and whose pipeline has a scheduler: a timer
+ * ends the call at its deadline while the executor has no thread for it (CALL-4, CALL-18).
+ *
+ * Whichever comes first, the executor or the timer, claims the call. The timer completes the future
+ * at once and leaves the call's events to the executor, which raises them if it ever runs this task
+ * (EVT-5). A cancelled call releases its timer through [abort].
+ */
+private class QueuedCall(
+    private val call: Call,
+    private val future: CallFuture,
+) : AtomicBoolean(false),
+    AbortableLeaf,
+    TimerTarget,
+    Runnable {
+    @Volatile
+    private var timerTask: LeafTimerTask? = null
+
+    @Volatile
+    private var timer: ScheduledFuture<*>? = null
+
+    override fun run() {
+        Suspensions.clearActiveLeafIfSelf(call, this)
+        releaseTimer()
+        if (compareAndSet(false, true)) {
+            future.run()
+        } else {
+            future.runExpired()
+        }
+    }
+
+    override fun onDeadlineTimer(isCallDeadline: Boolean) {
+        if (compareAndSet(false, true) && call.cancel(byDeadline = true)) {
+            future.completeExpired()
+        }
+    }
+
+    override fun onDelayTimer() {
+        // A queued call waits for its executor, not for a delay.
+    }
+
+    override fun abort(byDeadline: Boolean) = releaseTimer()
+
+    override fun abortAttemptDeadline() {
+        // No attempt has started.
+    }
+
+    private fun arm(scheduler: ScheduledExecutorService): Boolean {
+        val task = LeafTimerTask(this, isDeadlineExpiry = true, isCallDeadline = true)
+        timerTask = task
+        call.activeLeaf = this
+        val delayNanos = call.nanosUntil(call.callDeadlineNanos).coerceAtLeast(0L)
+        try {
+            timer = scheduler.schedule(task, delayNanos, TimeUnit.NANOSECONDS)
+        } catch (_: RejectedExecutionException) {
+            // The call may still get a thread in time and need no timer again: let it run, its
+            // deadline checked when it does.
+            Suspensions.clearActiveLeafIfSelf(call, this)
+            return false
+        }
+        if (call.isAborted()) {
+            releaseTimer()
+        }
+        return true
+    }
+
+    private fun releaseTimer() {
+        timerTask?.leaf = null
+        timer?.cancel(false)
+    }
+
+    companion object {
+        /** Returns the task that times [call] in the queue, or `null` when nothing can or need time it. */
+        fun timing(
+            call: Call,
+            future: CallFuture,
+        ): QueuedCall? {
+            val scheduler = call.plan?.scheduler
+            if (scheduler == null || !call.hasCallDeadline) {
+                return null
+            }
+            return QueuedCall(call, future).takeIf { it.arm(scheduler) }
+        }
     }
 }
 
@@ -122,6 +215,18 @@ internal class CallFuture(
             call.phase = Call.PHASE_HANDLER
         }
         runFirstSegment()
+    }
+
+    /** Raises the events of a call whose deadline passed in the queue, the future having failed then. */
+    internal fun runExpired() {
+        if (!call.isCancelled) {
+            runFirstSegment()
+        }
+    }
+
+    /** Fails the future of a call whose deadline passed before [executor] ran it. */
+    internal fun completeExpired() {
+        super.completeExceptionally(DeadlineExceededException(CALL_DEADLINE_EXCEEDED))
     }
 
     private fun runFirstSegment() {

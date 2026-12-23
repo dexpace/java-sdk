@@ -429,7 +429,8 @@ public class HttpPipeline private constructor(
 
         /**
          * Configures the [ScheduledExecutorService] used for non-blocking async retries and
-         * deadline timers.
+         * deadline timers, including the `timeout` of a call still queued on its executor. A call that
+         * has suspended needs a free executor thread to deliver its outcome, a timeout included.
          *
          * Callers using a `ScheduledThreadPoolExecutor` are strongly encouraged to enable
          * `setRemoveOnCancelPolicy(true)` so cancelled timers are removed immediately.
