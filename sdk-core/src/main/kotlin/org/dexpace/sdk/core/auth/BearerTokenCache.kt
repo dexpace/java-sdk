@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.isCancellationIo
+import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.client.withLockYielding
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.requireValidHeaderValues
@@ -928,8 +929,11 @@ internal class BearerTokenCache(
                 when (val outcome = awaitOutcome(active)) {
                     is FetchOutcome.Success -> return stampBearer(request, outcome.token)
                     is FetchOutcome.Failure -> {
-                        if (!claimedInline && outcome.retryableByOtherWaiters && canSyncWaiterRetry(waiterCall)) {
-                            continue
+                        if (!claimedInline && outcome.retryableByOtherWaiters) {
+                            if (canSyncWaiterRetry(waiterCall)) {
+                                continue
+                            }
+                            ownStop(waiterCall, isBlocking = true)?.let { throw it }
                         }
                         throw active.failureForWaiter(outcome.error)
                     }
@@ -1030,7 +1034,9 @@ internal class BearerTokenCache(
                         if (outcome.retryableByOtherWaiters && canAsyncWaiterRetry(waiterCall)) {
                             shouldRetry = true
                         } else {
-                            val error = fetch.failureForWaiter(outcome.error)
+                            val own =
+                                if (outcome.retryableByOtherWaiters) ownStop(waiterCall, isBlocking = false) else null
+                            val error = own ?: fetch.failureForWaiter(outcome.error)
                             terminalError = error
                             mode = MODE_STOPPED
                             errorToDeliver = error
@@ -1246,6 +1252,26 @@ internal class BearerTokenCache(
 
         internal fun canSyncWaiterRetry(call: Call): Boolean =
             !Thread.currentThread().isInterrupted && canAsyncWaiterRetry(call)
+
+        /**
+         * Returns the abort, deadline or interrupt that keeps [call] from fetching again once the call that
+         * ran its fetch was stopped, or `null` if nothing does. [call] fails with it, as the other call's end
+         * is not its own (CALL-5).
+         */
+        internal fun ownStop(
+            call: Call,
+            isBlocking: Boolean,
+        ): IOException? {
+            if (call.isSelfOrAncestorAborted()) {
+                return call.selfOrAncestorAbortException()
+            }
+            return try {
+                if (isBlocking) call.checkFlagsAndDeadlines() else call.checkFlagsAndDeadlinesAsync()
+                null
+            } catch (own: IOException) {
+                own
+            }
+        }
     }
 }
 

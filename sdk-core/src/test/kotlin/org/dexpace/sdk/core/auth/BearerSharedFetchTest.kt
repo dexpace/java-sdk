@@ -7,19 +7,23 @@
 
 package org.dexpace.sdk.core.auth
 
+import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.pipeline.TestExecutors
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.EOFException
 import java.io.IOException
@@ -38,8 +42,10 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -212,6 +218,43 @@ class BearerSharedFetchTest {
             for (earlier in failure.suppressed) {
                 assertEquals(0, earlier.suppressed.size)
             }
+        }
+    }
+
+    @Test
+    fun `a call past its deadline reports that, not the cancellation of the call that ran its fetch`() {
+        val options = RequestOptions.builder().timeout(Duration.ofSeconds(60)).build()
+        for (isAsyncDriver in listOf(false, true)) {
+            val credential = HangingCredential(isAsync = false, hangingFetch = 1)
+            val bearer = HttpBearerAuthenticator("oauth", credential)
+            val runner = pool.submit<String?> { authorizationOf(pipeline(bearer).build()) }
+            await { credential.fetches.get() == 1 }
+            // The timer never runs, as when the fetch ends just before it would.
+            val call = AtomicReference<Call>()
+            val thread = AtomicReference<Thread>()
+            val joining =
+                pipeline(bearer).executor(pool).scheduler(ManualScheduler(clock))
+                    .onRequest(Position.CALL) { req, itsCall ->
+                        call.set(itsCall)
+                        thread.set(Thread.currentThread())
+                        req
+                    }.build()
+            val joined: Future<Response> =
+                if (isAsyncDriver) {
+                    joining.sendAsync(sampleReq, options)
+                } else {
+                    pool.submit<Response> { joining.send(sampleReq, options) }
+                }
+            await { bearer.activeWaiterCount(emptyList()) == 2 }
+            // A call that found its deadline passed before it waited would not read the fetch's end.
+            await {
+                if (isAsyncDriver) call.get().activeLeaf != null else thread.get().state == Thread.State.TIMED_WAITING
+            }
+
+            clock.advance(Duration.ofSeconds(61))
+            runner.cancel(true)
+            val failure = assertFailsWith<ExecutionException> { joined.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }
+            assertIs<DeadlineExceededException>(failure.cause, "async=$isAsyncDriver")
         }
     }
 
