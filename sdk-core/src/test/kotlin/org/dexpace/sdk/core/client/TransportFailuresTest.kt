@@ -38,18 +38,8 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Unit tests for [TransportFailures] (SD-29, SD-32).
- *
- * Replaces `sdk-transport-jdkhttp/.../internal/TransportFailuresTest.kt` deleted in S5 Commit 3:
- * - `a bare transport IOException is wrapped as a retryable NetworkException` → ported in `classifyAsync` test
- * - `a CompletionException-wrapped IOException is unwrapped then mapped` → ported in `classifyAsync` test
- * - `an interrupt-derived failure is returned untouched` → updated to SD-29 flag-based rules (kept on
- *   cancelled call or interrupted thread; mapped to retryable `NetworkException` on clean call)
- * - `an UncheckedIOException is wrapped as a retryable NetworkException` → ported in `classifyAsync` test
- * - `an IOException that merely wraps an UncheckedIOException surfaces the inner message` → ported here
- * - `a non-IO failure is returned untouched` → ported in `classifyAsync` test
- * - `nested envelopes are stripped down to the root IOException` → ported in `classifyAsync` test
- * - `an envelope with no cause is returned untouched` → ported in `classifyAsync` test
+ * Unit tests for [TransportFailures] covering pre-send checks, sync and async exception
+ * classification, envelope unwrapping, and interrupt-flag handling (SD-29, SD-32).
  */
 class TransportFailuresTest {
     @BeforeTest

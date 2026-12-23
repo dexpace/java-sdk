@@ -77,7 +77,9 @@ class IdleTimeoutInputStreamTest {
                     override fun available(): Int = 1
 
                     override fun read(): Int {
-                        closed.await()
+                        if (!closed.await(5, TimeUnit.SECONDS)) {
+                            throw AssertionError("IdleTimeoutInputStream did not close blocked stream within 5 s")
+                        }
                         throw IOException("closed")
                     }
 

@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.io.OkioIoProvider
 import java.time.Duration
 import java.util.concurrent.CancellationException
@@ -192,19 +193,6 @@ class AsyncNoThreadHeldTest {
     private fun shutdownPool(pool: ExecutorService) {
         pool.shutdownNow()
         pool.awaitTermination(FAILSAFE_WAIT_MS, TimeUnit.MILLISECONDS)
-    }
-
-    private fun awaitCondition(
-        description: String,
-        predicate: () -> Boolean,
-    ) {
-        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(FAILSAFE_WAIT_MS)
-        while (!predicate()) {
-            if (System.nanoTime() >= deadlineNanos) {
-                throw AssertionError("Timed out after $FAILSAFE_WAIT_MS ms waiting for: $description")
-            }
-            Thread.sleep(POLL_INTERVAL_MS)
-        }
     }
 
     private fun assertRunningCountStaysZero(

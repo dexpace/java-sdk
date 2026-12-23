@@ -326,8 +326,26 @@ class AsyncPaginatorTest {
     }
 
     @Test
-    fun `consumer throwing aborts the walk and surfaces the exception`() {
-        val sender = threePageSender()
+    fun `consumer throwing aborts the walk, closes the page, and surfaces the exception`() {
+        val page1Closes = AtomicInteger(0)
+        val page2Closes = AtomicInteger(0)
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
+            closeRecordingResponse(
+                req,
+                page1Closes,
+                body = "a,b",
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+            )
+        }
+        sender.on("https://api.example.com/items?page=2") { req ->
+            closeRecordingResponse(
+                req,
+                page2Closes,
+                body = "c,d",
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=3>; rel=\"next\""),
+            )
+        }
         val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val ex =
@@ -342,6 +360,34 @@ class AsyncPaginatorTest {
         assertTrue(ex.cause is IllegalStateException, "cause was ${ex.cause}")
         assertEquals("stop at c", ex.cause?.message)
         assertEquals(2, sender.callCount)
+        assertEquals(1, page1Closes.get(), "page 1 response must be closed once")
+        assertEquals(1, page2Closes.get(), "page 2 response must be closed once when forEachAsync consumer throws")
+    }
+
+    @Test
+    fun `forEachPageAsync consumer throwing closes the page response once and stops the walk`() {
+        val closes = AtomicInteger(0)
+        val sender = StubSender()
+        sender.on("https://api.example.com/items") { req ->
+            closeRecordingResponse(
+                req,
+                closes,
+                body = "a,b",
+                extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+            )
+        }
+        val paginator = AsyncPaginator(sender, initialRequest(), strategy())
+
+        val ex =
+            assertFailsWith<ExecutionException> {
+                paginator
+                    .forEachPageAsync { error("stop on page 1") }
+                    .get(5, TimeUnit.SECONDS)
+            }
+        assertTrue(ex.cause is IllegalStateException, "cause was ${ex.cause}")
+        assertEquals("stop on page 1", ex.cause?.message)
+        assertEquals(1, sender.callCount, "no subsequent page may be fetched after consumer throws")
+        assertEquals(1, closes.get(), "page response must be closed once when forEachPageAsync consumer throws")
     }
 
     @Test
@@ -400,9 +446,9 @@ class AsyncPaginatorTest {
         sender.on("https://api.example.com/items") { error("kaboom") }
         val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
-        assertFailsWith<CompletionException> {
-            paginator.collectAllAsync().join()
-        }
+        val future = paginator.collectAllAsync()
+        assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+        assertFailsWith<CompletionException> { future.join() }
     }
 
     @Test
@@ -826,7 +872,7 @@ class AsyncPaginatorTest {
         val paginator = AsyncPaginator(sender, initialRequest(), strategy())
 
         val collectedPages = CopyOnWriteArrayList<Page<String>>()
-        paginator.forEachPageAsync { page -> collectedPages.add(page) }.join()
+        paginator.forEachPageAsync { page -> collectedPages.add(page) }.get(5, TimeUnit.SECONDS)
 
         assertEquals(3, collectedPages.size)
         assertEquals(listOf("a", "b"), collectedPages[0].items)

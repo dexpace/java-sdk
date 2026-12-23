@@ -23,6 +23,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.testing.threadLocalPropagator
 import org.slf4j.MDC
 import org.slf4j.event.Level
 import org.slf4j.helpers.NOPMDCAdapter
@@ -629,26 +630,6 @@ class PropagationTest {
         assertFailsWith<IllegalStateException> { scope.close() }
         assertEquals(listOf("open:1", "open:2", "close:2-boom", "close:1"), log.toList())
     }
-
-    private fun threadLocalPropagator(local: ThreadLocal<String?>): ContextPropagator =
-        ContextPropagator {
-            val captured = local.get()
-            Restorer {
-                val prev = local.get()
-                if (captured == null) {
-                    local.remove()
-                } else {
-                    local.set(captured)
-                }
-                ContextScope {
-                    if (prev == null) {
-                        local.remove()
-                    } else {
-                        local.set(prev)
-                    }
-                }
-            }
-        }
 
     private fun trackingSpan(
         traceId: String,

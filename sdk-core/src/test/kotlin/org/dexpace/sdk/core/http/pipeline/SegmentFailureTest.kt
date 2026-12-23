@@ -13,7 +13,6 @@ import org.dexpace.sdk.core.auth.SecurityRequirement
 import org.dexpace.sdk.core.auth.TokenCredential
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
-import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
@@ -33,6 +32,7 @@ import org.dexpace.sdk.core.instrumentation.TracingScope
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -710,17 +710,7 @@ class SegmentFailureTest {
         }
 
     private fun finishedSink(finished: MutableList<Any>): EventSink =
-        object : EventSink {
-            override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.CALL_FINISHED
-
-            override fun <T : Any> accept(
-                definition: EventDefinition<T>,
-                payload: T,
-                callId: Long,
-            ) {
-                finished.add(payload)
-            }
-        }
+        recordingEventSink(CoreEvents.CALL_FINISHED, finished)
 
     private fun failureOf(future: Future<*>): Throwable =
         checkNotNull(

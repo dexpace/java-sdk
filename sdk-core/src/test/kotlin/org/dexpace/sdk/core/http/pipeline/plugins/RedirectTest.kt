@@ -34,6 +34,7 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.io.OkioIoProvider
 import org.slf4j.event.Level
 import java.io.IOException
@@ -1325,19 +1326,7 @@ class RedirectTest {
     }
 
     private fun redirectFollowedSink(followedEvents: MutableList<RedirectFollowed>): EventSink =
-        object : EventSink {
-            override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.REDIRECT_FOLLOWED
-
-            override fun <T : Any> accept(
-                definition: EventDefinition<T>,
-                payload: T,
-                callId: Long,
-            ) {
-                if (definition === CoreEvents.REDIRECT_FOLLOWED) {
-                    followedEvents += payload as RedirectFollowed
-                }
-            }
-        }
+        recordingEventSink(CoreEvents.REDIRECT_FOLLOWED, followedEvents)
 
     private fun assertRedirectFollowedEventAndLog(
         followedEvents: List<RedirectFollowed>,

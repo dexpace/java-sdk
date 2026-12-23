@@ -34,10 +34,8 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.instrumentation.ContextPropagator
-import org.dexpace.sdk.core.instrumentation.ContextScope
-import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
+import org.dexpace.sdk.core.testing.threadLocalPropagator
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -58,6 +56,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import org.dexpace.sdk.core.testing.awaitCondition as awaitSharedCondition
 
 internal object ContractDefaults {
     const val FAILSAFE_SECONDS: Long = 15L
@@ -169,13 +168,12 @@ internal object ContractHelpers {
         description: String,
         predicate: () -> Boolean,
     ) {
-        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(ContractDefaults.FAILSAFE_SECONDS)
-        while (!predicate()) {
-            if (System.nanoTime() > deadlineNanos) {
-                fail<Unit>("Timed out waiting for condition: $description")
-            }
-            Thread.sleep(ContractDefaults.POLL_MILLIS)
-        }
+        awaitSharedCondition(
+            description = description,
+            timeoutMs = TimeUnit.SECONDS.toMillis(ContractDefaults.FAILSAFE_SECONDS),
+            pollMillis = ContractDefaults.POLL_MILLIS,
+            predicate = predicate,
+        )
     }
 
     fun extractOrderDescription(describe: String): String {
@@ -247,28 +245,6 @@ internal class InstallSpyPlugin : HttpPlugin {
         builder.onRequest(Position.CALL) { request, _ ->
             callCount.incrementAndGet()
             request
-        }
-    }
-}
-
-internal class ThreadLocalContextPropagator(
-    private val local: ThreadLocal<String?>,
-) : ContextPropagator {
-    override fun capture(): Restorer {
-        val captured = local.get()
-        return Restorer {
-            val previous = local.get()
-            local.setOrRemove(captured)
-            ContextScope { local.setOrRemove(previous) }
-        }
-    }
-
-    /** Sets [value], or removes the thread's value when [value] is `null`. */
-    private fun ThreadLocal<String?>.setOrRemove(value: String?) {
-        if (value != null) {
-            set(value)
-        } else {
-            remove()
         }
     }
 }
@@ -744,7 +720,7 @@ internal object ContractScenarios {
             val observed = ConcurrentHashMap<String, String>()
             val builder =
                 harness.pipeline(plugin)
-                    .propagate(ThreadLocalContextPropagator(contextLocal))
+                    .propagate(threadLocalPropagator(contextLocal))
                     .onRequest(Position.CALL) { req, _ ->
                         observed["CALL.onRequest"] = contextLocal.get() ?: "<null>"
                         req

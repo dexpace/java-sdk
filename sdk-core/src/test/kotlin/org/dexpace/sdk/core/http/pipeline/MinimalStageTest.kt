@@ -22,7 +22,9 @@ import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.function.BiConsumer
 import kotlin.concurrent.thread
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -38,10 +40,25 @@ class MinimalStageTest {
 
     /** JDK 9's `CompletableFuture.MinimalStage`, which the JDK 8 these tests run on does not have. */
     private class MinimalStage<T> : CompletableFuture<T>() {
+        private val attached = CountDownLatch(1)
+
+        fun awaitAttachment(): Boolean = attached.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+
         override fun toCompletableFuture(): CompletableFuture<T> {
-            val copy = CompletableFuture<T>()
+            val copy =
+                object : CompletableFuture<T>() {
+                    override fun whenComplete(action: BiConsumer<in T, in Throwable>): CompletableFuture<T> {
+                        val dependent = super.whenComplete(action)
+                        attached.countDown()
+                        return dependent
+                    }
+                }
             whenComplete { value, error ->
-                if (error != null) copy.completeExceptionally(error) else copy.complete(value)
+                if (error != null) {
+                    copy.completeExceptionally(error)
+                } else {
+                    copy.complete(value)
+                }
             }
             return copy
         }
@@ -77,7 +94,7 @@ class MinimalStageTest {
                     HttpPipeline.builder(
                         asyncTransport { req ->
                             MinimalStage<Response>().also { stage ->
-                                delivery.run { stage.complete(TestExecutors.okResponse(req)) }
+                                delivery.run(stage) { stage.complete(TestExecutors.okResponse(req)) }
                             }
                         },
                     ).build()
@@ -97,7 +114,7 @@ class MinimalStageTest {
                     HttpPipeline.builder(
                         asyncTransport {
                             MinimalStage<Response>().also { stage ->
-                                delivery.run { stage.completeExceptionally(refused) }
+                                delivery.run(stage) { stage.completeExceptionally(refused) }
                             }
                         },
                     ).remove("dexpace.retry").build()
@@ -128,18 +145,30 @@ class MinimalStageTest {
 
     private enum class Delivery {
         DONE {
-            override fun run(completion: () -> Unit) = completion()
+            override fun run(
+                stage: MinimalStage<*>,
+                completion: () -> Unit,
+            ) = completion()
         },
         PENDING {
-            override fun run(completion: () -> Unit) {
+            override fun run(
+                stage: MinimalStage<*>,
+                completion: () -> Unit,
+            ) {
                 thread(isDaemon = true) {
-                    Thread.sleep(PENDING_MILLIS)
-                    completion()
+                    if (stage.awaitAttachment()) {
+                        completion()
+                    } else {
+                        stage.completeExceptionally(AssertionError("Engine did not attach to MinimalStage in time"))
+                    }
                 }
             }
         }, ;
 
-        abstract fun run(completion: () -> Unit)
+        abstract fun run(
+            stage: MinimalStage<*>,
+            completion: () -> Unit,
+        )
     }
 
     private fun stampingAuthenticator(delivery: Delivery): Authenticator =
@@ -158,7 +187,7 @@ class MinimalStageTest {
                 scopes: List<String>,
             ): CompletionStage<Request> =
                 MinimalStage<Request>().also { stage ->
-                    delivery.run { stage.complete(request.newBuilder().addHeader("X-Stamp", "yes").build()) }
+                    delivery.run(stage) { stage.complete(request.newBuilder().addHeader("X-Stamp", "yes").build()) }
                 }
         }
 
@@ -176,7 +205,6 @@ class MinimalStageTest {
         }
 
     private companion object {
-        /** Long enough that the engine is waiting when the stage completes; either way it must succeed. */
-        const val PENDING_MILLIS = 20L
+        const val FAILSAFE_SECONDS: Long = 5L
     }
 }

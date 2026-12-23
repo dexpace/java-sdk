@@ -47,18 +47,15 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.instrumentation.ContextPropagator
-import org.dexpace.sdk.core.instrumentation.ContextScope
 import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
-import org.dexpace.sdk.core.instrumentation.Restorer
-import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
-import org.dexpace.sdk.core.instrumentation.TracingScope
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.core.testing.RecordingTracer
+import org.dexpace.sdk.core.testing.threadLocalPropagator
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -413,15 +410,7 @@ class EngineTest {
             }
         val propagatedValues = CopyOnWriteArrayList<String>()
         val tl = ThreadLocal<String>()
-        val propagator =
-            ContextPropagator {
-                val captured = tl.get()
-                Restorer {
-                    val prev = tl.get()
-                    tl.set(captured)
-                    ContextScope { if (prev == null) tl.remove() else tl.set(prev) }
-                }
-            }
+        val propagator = threadLocalPropagator(tl)
         val secretHeader = HttpHeaderName.fromString("X-Custom-Secret")
         val seenRequests = CopyOnWriteArrayList<Request>()
         val transport = buildNewBuilderRoundTripTransport(seenRequests, propagatedValues, tl)
@@ -617,10 +606,10 @@ class EngineTest {
                     val resp = okResponse(sampleReq, body)
                     val f =
                         racer.submit {
-                            barrier.await()
+                            barrier.await(5, TimeUnit.SECONDS)
                             stage.complete(resp)
                         }
-                    barrier.await()
+                    barrier.await(5, TimeUnit.SECONDS)
                     future.cancel(false)
                     f.get(5, TimeUnit.SECONDS)
                     val delivered = runCatching { future.get(5, TimeUnit.SECONDS) }.getOrNull()
@@ -661,10 +650,10 @@ class EngineTest {
                 val barrier = CyclicBarrier(2)
                 val completeTask =
                     racer.submit {
-                        barrier.await()
+                        barrier.await(5, TimeUnit.SECONDS)
                         stage.complete(okResponse(sampleReq, body))
                     }
-                barrier.await()
+                barrier.await(5, TimeUnit.SECONDS)
                 call.cancel(byDeadline = true)
                 completeTask.get(5, TimeUnit.SECONDS)
                 val delivered = runCatching { future.get(5, TimeUnit.SECONDS) }.getOrNull()
@@ -696,7 +685,7 @@ class EngineTest {
                     val transport =
                         FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
                             if (!useDelay) {
-                                barrier.await()
+                                barrier.await(5, TimeUnit.SECONDS)
                             }
                             never
                         }
@@ -710,7 +699,7 @@ class EngineTest {
                             sampleReq,
                             RequestOptions.builder().timeout(Duration.ofHours(1)).build(),
                         )
-                    barrier.await()
+                    barrier.await(5, TimeUnit.SECONDS)
                     future.cancel(false)
                     assertFailsWith<CancellationException> { future.get(5, TimeUnit.SECONDS) }
                     flushExecutor(pool)
@@ -1633,7 +1622,7 @@ class EngineTest {
                 chainAttributes: ChainAttributes?,
                 nextStage: Int,
             ): Response {
-                barrier?.await()
+                barrier?.await(5, TimeUnit.SECONDS)
                 Suspensions.delay(call, Duration.ofHours(1))
                 return call.descend(nextStage, request, chainAttributes)
             }
@@ -2210,7 +2199,7 @@ class EngineTest {
                         val go = CountDownLatch(1)
                         pool.execute {
                             try {
-                                go.await()
+                                assertTrue(go.await(5, TimeUnit.SECONDS), "race $race: go latch did not fire")
                                 task.run()
                             } catch (t: Throwable) {
                                 taskFailure.set(t)
@@ -2291,7 +2280,7 @@ class EngineTest {
         val server = stalledServer(serverCerts, arrived, releaseServer, seenKey)
         val okClient = cancelObservingOkHttpClient(clientCerts, okCanceled, okFailed)
         val pool = Executors.newSingleThreadExecutor()
-        val tracer = SpanRecordingTracer()
+        val tracer = RecordingTracer()
         try {
             val req = Request.builder().method(Method.GET).url(server.url("/stall").toUrl()).build()
             val pipeline = cancelPipeline(OkHttpTransport.create(okClient), pool, tracer)
@@ -2315,7 +2304,7 @@ class EngineTest {
 
     private fun verifyLateAsyncResponseClosesBodyAndEndsSpans() {
         val pool = Executors.newSingleThreadExecutor()
-        val tracer = SpanRecordingTracer()
+        val tracer = RecordingTracer()
         val entered = CountDownLatch(1)
         val stage = CompletableFuture<Response>()
         val seenKey = AtomicReference<String?>()
@@ -2423,7 +2412,7 @@ class EngineTest {
             .build()
 
     private fun assertCallAndAttemptSpansEnded(
-        tracer: SpanRecordingTracer,
+        tracer: RecordingTracer,
         method: String,
     ) {
         val callSpan = tracer.spans.single { "http.request.method" !in it.attributes }
@@ -2433,73 +2422,6 @@ class EngineTest {
         assertTrue(callSpan.endedLatch.await(5, TimeUnit.SECONDS), "call span must end after cancel")
         assertSame(callSpan, attemptSpan.parentAtStart, "attempt span must be a child of call span")
     }
-
-    private class SpanRecordingTracer : Tracer {
-        val spans: MutableList<RecordedSpan> = CopyOnWriteArrayList()
-        private val currentSpan: ThreadLocal<RecordedSpan?> = ThreadLocal()
-
-        override fun startSpan(
-            name: String,
-            attributes: Map<String, Any>,
-        ): Span {
-            val span = RecordedSpan(LinkedHashMap(attributes), currentSpan.get(), currentSpan)
-            spans.add(span)
-            return span
-        }
-    }
-
-    private class RecordedSpan(
-        initialAttributes: Map<String, Any>,
-        val parentAtStart: RecordedSpan?,
-        private val currentSpan: ThreadLocal<RecordedSpan?>,
-    ) : Span {
-        override val isRecording: Boolean = true
-        override val traceId: String = "00000000000000000000000000000000"
-        override val spanId: String = "0000000000000000"
-        val attributes: MutableMap<String, Any> =
-            java.util.Collections.synchronizedMap(LinkedHashMap(initialAttributes))
-        val endedLatch: CountDownLatch = CountDownLatch(1)
-
-        override fun setAttribute(
-            key: String,
-            value: Any,
-        ): Span {
-            attributes[key] = value
-            return this
-        }
-
-        override fun setError(errorType: String): Span = this
-
-        override fun makeCurrent(): TracingScope {
-            val previous = currentSpan.get()
-            currentSpan.set(this)
-            return TracingScope { currentSpan.set(previous) }
-        }
-
-        override fun end() {
-            endedLatch.countDown()
-        }
-
-        override fun end(throwable: Throwable) {
-            endedLatch.countDown()
-        }
-    }
-
-    private fun threadLocalPropagator(local: ThreadLocal<String?>): ContextPropagator =
-        ContextPropagator {
-            val captured = local.get()
-            org.dexpace.sdk.core.instrumentation.Restorer {
-                val previous = local.get()
-                local.set(captured)
-                org.dexpace.sdk.core.instrumentation.ContextScope {
-                    if (previous == null) {
-                        local.remove()
-                    } else {
-                        local.set(previous)
-                    }
-                }
-            }
-        }
 
     private class NonBlockingTestThread(task: Runnable) : Thread(task, "reactor-nonblocking"), NonBlocking
 

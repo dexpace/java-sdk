@@ -19,7 +19,6 @@ import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
 import org.dexpace.sdk.core.http.pipeline.events.AttemptStarted
 import org.dexpace.sdk.core.http.pipeline.events.AuthChallenged
 import org.dexpace.sdk.core.http.pipeline.events.CredentialRefreshed
-import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
@@ -36,6 +35,8 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.awaitCondition
+import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -113,7 +114,7 @@ class AuthTest {
                 val executor = Executors.newFixedThreadPool(2)
                 try {
                     try {
-                        pipeline.sendAsync(request, options, executor).join()
+                        pipeline.sendAsync(request, options, executor).get(10, TimeUnit.SECONDS)
                     } catch (e: Throwable) {
                         throw Futures.unwrap(e)
                     }
@@ -155,18 +156,7 @@ class AuthTest {
             }
         }
 
-    private fun recordingSink(events: MutableList<Any>): EventSink =
-        object : EventSink {
-            override fun observes(definition: EventDefinition<*>): Boolean = true
-
-            override fun <T : Any> accept(
-                definition: EventDefinition<T>,
-                payload: T,
-                callId: Long,
-            ) {
-                events.add(payload)
-            }
-        }
+    private fun recordingSink(events: MutableList<Any>): EventSink = recordingEventSink(events)
 
     // ---- Alternative selection (AUTH-1..7, SD-56) -------------------------------------------
 
@@ -3077,17 +3067,4 @@ class AuthTest {
                 okResponse(req)
             }
         }
-
-    private fun awaitCondition(
-        timeoutMs: Long = 5_000L,
-        condition: () -> Boolean,
-    ) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (!condition()) {
-            if (System.nanoTime() >= deadline) {
-                error("Condition not satisfied within ${timeoutMs}ms")
-            }
-            Thread.sleep(10)
-        }
-    }
 }

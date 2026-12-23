@@ -16,12 +16,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Unit tests for internal [PageWalker].
- *
- * Dispositions (S8 P1, #414):
- * - `rejects non-positive maxPages`: deleted — `PageWalker`'s redundant `requirePositiveMaxPages`
- *   `init` check was removed per #414 (`Paginator` and `PagedIterable` already validate `maxPages`
- *   in their own constructors, covered by `PaginatorCapTest` and `PagedIterableTest`).
+ * Unit tests for internal [PageWalker] covering page iteration, item flattening, and eager
+ * page-closing semantics (`maxPages` validation lives on `Paginator` and `PagedIterable`, #414).
  */
 class PageWalkerTest {
     @BeforeTest fun setup() = installIoProvider()

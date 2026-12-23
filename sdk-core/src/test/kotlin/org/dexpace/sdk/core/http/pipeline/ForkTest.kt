@@ -13,12 +13,10 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
-import org.dexpace.sdk.core.instrumentation.ContextPropagator
-import org.dexpace.sdk.core.instrumentation.ContextScope
-import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.threadLocalPropagator
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.IOException
@@ -71,22 +69,6 @@ class ForkTest {
 
     private fun okTransport(): FakeHttpTransport =
         FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) }
-
-    private fun threadLocalPropagator(): ContextPropagator =
-        ContextPropagator {
-            val captured = customLocal.get()
-            Restorer {
-                val prev = customLocal.get()
-                customLocal.set(captured)
-                ContextScope {
-                    if (prev == null) {
-                        customLocal.remove()
-                    } else {
-                        customLocal.set(prev)
-                    }
-                }
-            }
-        }
 
     @Test
     fun `inline claim on one-thread pool completes via get, timed get, join, and call await`() {
@@ -547,7 +529,7 @@ class ForkTest {
                 val pipeline =
                     HttpPipeline.builder(okTransport())
                         .executor(if (mode == "direct") Executor(Runnable::run) else pool)
-                        .propagate(threadLocalPropagator())
+                        .propagate(threadLocalPropagator(customLocal))
                         .intercept(Position.CALL) { req, chain ->
                             val f = chain.call.fork(Callable { customLocal.get() })
                             seenInFork.set(chain.call.await(f))
@@ -774,7 +756,7 @@ class ForkTest {
             val pipeline =
                 HttpPipeline.builder(okTransport())
                     .executor(vt!!)
-                    .propagate(threadLocalPropagator())
+                    .propagate(threadLocalPropagator(customLocal))
                     .intercept(Position.CALL) { req, chain ->
                         val f =
                             chain.call.fork(

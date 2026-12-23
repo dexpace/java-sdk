@@ -18,6 +18,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import java.net.URL
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -420,7 +421,7 @@ class SecurityNonPluginTest {
                 done.countDown()
             }
         rogueThread.start()
-        done.await()
+        assertTrue(done.await(5, TimeUnit.SECONDS), "rogue thread did not finish within 5 s")
 
         assertTrue(
             trustError.get() is IllegalStateException,

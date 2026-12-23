@@ -10,6 +10,7 @@ package org.dexpace.sdk.async.coroutines
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
@@ -39,6 +41,7 @@ import org.dexpace.sdk.core.testing.AbortableErrorBody
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FutureSender
+import org.dexpace.sdk.core.testing.SseTestBodies
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.StalledSseProbeServer
 import org.dexpace.sdk.plugin.testing.WireCancelProbeServer
@@ -214,7 +217,7 @@ class CoroutinesTest {
                 }
             assertTrue(started.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
             underlying.cancel(true)
-            job.join()
+            job.joinBounded()
             assertTrue(caught.get() is CancellationException, "expected CancellationException, got ${caught.get()}")
         }
 
@@ -234,7 +237,7 @@ class CoroutinesTest {
                         "request must reach probe server",
                     )
                     job.cancel()
-                    job.join()
+                    job.joinBounded()
                     assertTrue(
                         probe.awaitServerDone(3_000L),
                         "server exchange must abort promptly before headers after coroutine cancel",
@@ -335,7 +338,7 @@ class CoroutinesTest {
                             request: Request,
                             options: RequestOptions,
                         ): Response {
-                            val body = threadRecordingSseBody("data: hi\n\n", readThread)
+                            val body = SseTestBodies.threadRecording("data: hi\n\n", readThread)
                             return responseWithBody(request, body)
                         }
                     }
@@ -357,7 +360,7 @@ class CoroutinesTest {
             val chunkReads = AtomicInteger(0)
             val closed = AtomicInteger(0)
             val body =
-                countingChunkSseBody(
+                SseTestBodies.countingChunks(
                     listOf("data: one\n\n", "data: two\n\n", "data: three\n\n"),
                     chunkReads,
                     closed,
@@ -373,7 +376,7 @@ class CoroutinesTest {
     fun `serverSentEvents closes response on mid-stream error`() =
         runBlocking {
             val closed = AtomicInteger(0)
-            val body = failingAfterFirstEventSseBody("data: first\n\n", closed)
+            val body = SseTestBodies.failingAfterFirstEvent("data: first\n\n", closed)
             val sender = Sender { request, _ -> responseWithBody(request, body) }
             val seen = ArrayList<ServerSentEvent>()
             val thrown =
@@ -383,6 +386,29 @@ class CoroutinesTest {
             assertEquals("stream broken", thrown.message)
             assertEquals(1, seen.size)
             assertEquals(1, closed.get(), "response must close once on mid-stream error")
+        }
+
+    @Test
+    fun `serverSentEvents attaches close error as suppressed when opening stream fails`() =
+        runBlocking {
+            val sourceBoom = IllegalStateException("source boom")
+            val closeBoom = IOException("close boom")
+            val body =
+                object : ResponseBody() {
+                    override fun mediaType(): MediaType = MediaType.of("text", "event-stream")
+
+                    override fun contentLength(): Long = -1L
+
+                    override fun source(): BufferedSource = throw sourceBoom
+
+                    override fun close() {
+                        throw closeBoom
+                    }
+                }
+            val sender = Sender { request, _ -> responseWithBody(request, body) }
+            val thrown = assertFailsWith<IllegalStateException> { sender.serverSentEvents(getRequest()).toList() }
+            assertEquals(sourceBoom, thrown)
+            assertEquals(listOf<Throwable>(closeBoom), thrown.suppressed.toList())
         }
 
     @Test
@@ -401,7 +427,7 @@ class CoroutinesTest {
                         }
                     assertTrue(firstSeen.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
                     job.cancel()
-                    job.join()
+                    job.joinBounded()
                     assertTrue(
                         probe.awaitClientDisconnected(6_000L),
                         "cancelling stalled SSE flow must close the socket promptly",
@@ -456,7 +482,7 @@ class CoroutinesTest {
                 collectorThread.submit {}.get(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 collecting.cancel()
                 assertTrue(errorBody.isAborted, "cancelling must abort the exchange")
-                collecting.join()
+                collecting.joinBounded()
             }
             ioPool.submit {}.get(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             assertTrue(errorBody.closeCount >= 1, "the error response is closed")
@@ -480,7 +506,7 @@ class CoroutinesTest {
             checkNotNull(send).run()
             val read = withContext(Dispatchers.IO) { queued.poll(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
             collecting.cancel()
-            collecting.join()
+            collecting.joinBounded()
             assertEquals(1, errorBody.closeCount)
             // The executor gets to the read only now: it must leave the closed response alone.
             checkNotNull(read).run()
@@ -530,7 +556,7 @@ class CoroutinesTest {
                     }
                 assertTrue(enteredRead.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 job.cancel()
-                job.join()
+                job.joinBounded()
                 assertTrue(readExited.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 val nextTaskInterrupted =
                     pool.submit<Boolean> { Thread.currentThread().isInterrupted }
@@ -582,7 +608,7 @@ class CoroutinesTest {
                     }
                 assertTrue(enteredRead.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 job.cancel()
-                job.join()
+                job.joinBounded()
                 // This response has no abort handle, so the read ends only when the body lets it.
                 closeReleased.set(true)
                 assertTrue(
@@ -637,7 +663,7 @@ class CoroutinesTest {
             }
         completeTask.get(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         cancelTask.get(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        runBlocking { job.join() }
+        runBlocking { job.joinBounded() }
 
         return classifyRaceOutcome(deliveredClosedPrematurely.get(), body.closeCount)
     }
@@ -697,116 +723,8 @@ class CoroutinesTest {
             Thread(runnable, name).apply { isDaemon = true }
         }
 
-    private fun threadRecordingSseBody(
-        text: String,
-        readThread: AtomicReference<String?>,
-    ): ResponseBody {
-        val delegate = Io.provider.source(text.toByteArray(Charsets.UTF_8))
-        val recordingSource =
-            object : Source {
-                override fun read(
-                    sink: Buffer,
-                    byteCount: Long,
-                ): Long {
-                    readThread.compareAndSet(null, Thread.currentThread().name)
-                    return delegate.read(sink, byteCount)
-                }
-
-                override fun close() {
-                    delegate.close()
-                }
-            }
-        val buffered = Io.provider.bufferedSource(recordingSource)
-        return object : ResponseBody() {
-            override fun mediaType(): MediaType = MediaType.of("text", "event-stream")
-
-            override fun contentLength(): Long = -1L
-
-            override fun source(): BufferedSource = buffered
-
-            override fun close() {
-                buffered.close()
-            }
-        }
-    }
-
-    private fun countingChunkSseBody(
-        chunks: List<String>,
-        reads: AtomicInteger,
-        closes: AtomicInteger,
-    ): ResponseBody {
-        val index = AtomicInteger(0)
-        val source =
-            object : Source {
-                override fun read(
-                    sink: Buffer,
-                    byteCount: Long,
-                ): Long {
-                    val i = index.getAndIncrement()
-                    if (i >= chunks.size) {
-                        return -1L
-                    }
-                    reads.incrementAndGet()
-                    val bytes = chunks[i].toByteArray(Charsets.UTF_8)
-                    sink.write(bytes, 0, bytes.size)
-                    return bytes.size.toLong()
-                }
-
-                override fun close() {
-                    // Handled by ResponseBody.close().
-                }
-            }
-        val buffered = Io.provider.bufferedSource(source)
-        return object : ResponseBody() {
-            override fun mediaType(): MediaType = MediaType.of("text", "event-stream")
-
-            override fun contentLength(): Long = -1L
-
-            override fun source(): BufferedSource = buffered
-
-            override fun close() {
-                closes.incrementAndGet()
-                buffered.close()
-            }
-        }
-    }
-
-    private fun failingAfterFirstEventSseBody(
-        firstChunk: String,
-        closes: AtomicInteger,
-    ): ResponseBody {
-        val step = AtomicInteger(0)
-        val source =
-            object : Source {
-                override fun read(
-                    sink: Buffer,
-                    byteCount: Long,
-                ): Long {
-                    if (step.getAndIncrement() == 0) {
-                        val bytes = firstChunk.toByteArray(Charsets.UTF_8)
-                        sink.write(bytes, 0, bytes.size)
-                        return bytes.size.toLong()
-                    }
-                    throw IOException("stream broken")
-                }
-
-                override fun close() {
-                    // Handled by ResponseBody.close().
-                }
-            }
-        val buffered = Io.provider.bufferedSource(source)
-        return object : ResponseBody() {
-            override fun mediaType(): MediaType = MediaType.of("text", "event-stream")
-
-            override fun contentLength(): Long = -1L
-
-            override fun source(): BufferedSource = buffered
-
-            override fun close() {
-                closes.incrementAndGet()
-                buffered.close()
-            }
-        }
+    private suspend fun Job.joinBounded() {
+        withTimeout(TimeUnit.SECONDS.toMillis(FAILSAFE_TIMEOUT_SECONDS)) { join() }
     }
 
     private fun interruptibleBlockingSseBody(

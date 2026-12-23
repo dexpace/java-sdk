@@ -17,6 +17,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.testing.threadLocalPropagator
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -249,7 +250,7 @@ class HttpPluginContractSelfTest {
         val restorer =
             try {
                 local.set("captured")
-                ThreadLocalContextPropagator(local).capture()
+                threadLocalPropagator(local).capture()
             } finally {
                 local.set("thread-own")
             }
@@ -290,8 +291,17 @@ class HttpPluginContractSelfTest {
         assertEquals(
             setOf(expectedMethod),
             failed,
-            "${contractClass.simpleName} must fail exactly [$expectedMethod], but failed $failed",
+            "${contractClass.simpleName} must fail exactly [$expectedMethod], but failed $failed: " +
+                failedSummaries(results),
         )
+    }
+
+    private fun failedSummaries(results: EngineExecutionResults): String {
+        val parts = ArrayList<String>()
+        results.testEvents().failed().stream().forEach { event ->
+            parts.add("${methodNameOf(event.testDescriptor)}=>${event.payload.orElse(null)}")
+        }
+        return parts.joinToString("; ")
     }
 
     private fun executeContract(contractClass: Class<out HttpPluginContract>): EngineExecutionResults =

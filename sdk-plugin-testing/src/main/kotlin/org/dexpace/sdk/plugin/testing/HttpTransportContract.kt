@@ -36,6 +36,7 @@ import org.dexpace.sdk.core.http.sse.sseStream
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.testing.awaitCondition
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -334,7 +335,7 @@ public abstract class HttpTransportContract {
                 ): CompletionStage<Response>? {
                     futureReady.await(5, TimeUnit.SECONDS)
                     futureRef.get()?.cancel(false)
-                    awaitCondition(2_000L) { call.isCancelled }
+                    awaitCondition("call cancelled", timeoutMs = 2_000L) { call.isCancelled }
                     return try {
                         transport.executeAsync(request, call)
                     } finally {
@@ -1350,26 +1351,12 @@ public abstract class HttpTransportContract {
         val rawSource = requireNotNull(response.body) { "$label: expected SSE response body" }.source()
         val armSecondRead = AtomicBoolean(false)
         val secondReadEntered = CountDownLatch(1)
-        val observingSource =
-            object : BufferedSource by rawSource {
-                override fun read(
-                    sink: SdkBuffer,
-                    byteCount: Long,
-                ): Long {
-                    if (armSecondRead.get()) {
-                        secondReadEntered.countDown()
-                    }
-                    return rawSource.read(sink, byteCount)
-                }
-            }
-        val stream = SseStream.from(observingSource, response)
+        val stream = SseStream.from(observingBufferedSource(rawSource, armSecondRead, secondReadEntered), response)
         val iter = stream.iterator()
         val readerFailure = AtomicReference<Throwable?>()
         val reader =
             Thread(
-                {
-                    runCatching { iter.hasNext() }.onFailure { readerFailure.set(it) }
-                },
+                { runCatching { iter.hasNext() }.onFailure { readerFailure.set(it) } },
                 "sse-stalled-reader-$label",
             )
         try {
@@ -1403,6 +1390,23 @@ public abstract class HttpTransportContract {
             response.close()
         }
     }
+
+    private fun observingBufferedSource(
+        rawSource: BufferedSource,
+        armed: AtomicBoolean,
+        entered: CountDownLatch,
+    ): BufferedSource =
+        object : BufferedSource by rawSource {
+            override fun read(
+                sink: SdkBuffer,
+                byteCount: Long,
+            ): Long {
+                if (armed.get()) {
+                    entered.countDown()
+                }
+                return rawSource.read(sink, byteCount)
+            }
+        }
 
     private fun stalledSseBody(release: CountDownLatch): MockResponseBody =
         object : MockResponseBody {
@@ -1683,7 +1687,9 @@ public abstract class HttpTransportContract {
                     )
                 }
                 // Wait briefly for the transport thread to record its caught exception.
-                awaitCondition(3_000L) { observed.get() != null }
+                awaitCondition("transport observed cancellation failure", timeoutMs = 3_000L) {
+                    observed.get() != null
+                }
                 val failure = observed.get()
                 assertNotNull(failure, "transport must observe cancellation failure")
                 assertInstanceOf(
@@ -1888,16 +1894,6 @@ public abstract class HttpTransportContract {
                 sink.write(bytes)
                 sink.flush()
             }
-        }
-    }
-
-    private fun awaitCondition(
-        timeoutMs: Long,
-        predicate: () -> Boolean,
-    ) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (!predicate() && System.nanoTime() < deadline) {
-            Thread.sleep(10L)
         }
     }
 

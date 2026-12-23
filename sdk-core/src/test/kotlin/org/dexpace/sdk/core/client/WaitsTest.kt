@@ -144,11 +144,14 @@ class WaitsTest {
                 Thread { result.set(runCatching { call.getBeforeDeadline(future, Call.NO_DEADLINE, Long.MAX_VALUE) }) }
             waiter.start()
             try {
-                while (waiter.isAlive && waiter.state != Thread.State.WAITING) {
+                // Polling Thread.State is required here (#606) because CompletableFuture.get() exposes no hook on park.
+                val parkDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (waiter.isAlive && waiter.state != Thread.State.WAITING && System.nanoTime() < parkDeadline) {
                     Thread.sleep(1)
                 }
 
                 assertTrue(waiter.isAlive, "the wait ended before its future completed: ${result.get()}")
+                assertEquals(Thread.State.WAITING, waiter.state, "waiter thread did not park within 5 s")
                 future.complete("done")
                 waiter.join(5_000)
                 assertEquals("done", result.get()?.getOrNull(), "${result.get()}")

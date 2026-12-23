@@ -24,17 +24,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * Tests for [LinkHeaderPaginationStrategy] ported onto [Sender] (§6.10, PAGE-18, PAGE-19, PAGE-20).
- *
- * Dispositions (S8 P1, SD-44, SD-59, PAGE-19):
- * - All pre-redesign Link-header parsing and resolution tests are ported verbatim onto [StubSender].
- * - PR #573's `relative next link against a base URL whose host holds two at signs ends the stream`
- *   and the subcases of `malformed or unresolvable next links end the
- *   stream` (two-`@` userinfo, lookalike host `ıbm.example`, signed ports `:-1`/`+443`, `a|b/../p2`)
- *   are superseded by SD-40/SD-44/SD-59: `LinkHeaderPaginationStrategy` now resolves via the shared
- *   `UrlResolver.resolveFollowableLink` (dot segments removed per RFC 3986 §5.2.4, unaddressable
- *   targets refused via transport `canSend`, and origin-less links stripped of userinfo and built-in
- *   secrets in `PaginatorSecurityTest`).
+ * Tests for [LinkHeaderPaginationStrategy] covering Link-header parsing, URL resolution via
+ * `UrlResolver.resolveFollowableLink`, and transport `canSend` gating (PAGE-18, PAGE-19, PAGE-20).
  */
 class LinkHeaderPaginationTest {
     @BeforeTest

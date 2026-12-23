@@ -29,6 +29,7 @@ import org.dexpace.sdk.core.testing.AbortableErrorBody
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FutureSender
+import org.dexpace.sdk.core.testing.SseTestBodies
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.StalledSseProbeServer
 import org.dexpace.sdk.plugin.testing.WireCancelProbeServer
@@ -325,7 +326,7 @@ class ReactorTest {
     fun `toFlux honors request(1) backpressure and does not close caller-owned source`() {
         val reads = AtomicInteger(0)
         val closes = AtomicInteger(0)
-        val source = countingChunkSource(listOf("data: one\n\n", "data: two\n\n"), reads, closes)
+        val source = SseTestBodies.countingChunkSource(listOf("data: one\n\n", "data: two\n\n"), reads, closes)
         val reader = ServerSentEventReader(source)
         StepVerifier.create(reader.toFlux(), 1)
             .assertNext { event ->
@@ -479,7 +480,7 @@ class ReactorTest {
         val readThread = AtomicReference<String?>()
         val sender =
             Sender { request, _ ->
-                responseWithBody(request, threadRecordingSseBody("data: hi\n\n", readThread))
+                responseWithBody(request, SseTestBodies.threadRecording("data: hi\n\n", readThread))
             }
         val subscriberThread = AtomicReference<String?>()
         val done = CountDownLatch(1)
@@ -507,7 +508,7 @@ class ReactorTest {
         val reads = AtomicInteger(0)
         val closes = AtomicInteger(0)
         val body =
-            countingChunkSseBody(
+            SseTestBodies.countingChunks(
                 listOf("data: one\n\n", "data: two\n\n", "data: three\n\n"),
                 reads,
                 closes,
@@ -526,13 +527,38 @@ class ReactorTest {
     @Test
     fun `serverSentEvents closes response on mid-stream error`() {
         val closes = AtomicInteger(0)
-        val body = failingAfterFirstEventSseBody("data: first\n\n", closes)
+        val body = SseTestBodies.failingAfterFirstEvent("data: first\n\n", closes)
         val sender = Sender { request, _ -> responseWithBody(request, body) }
         StepVerifier.create(sender.serverSentEvents(getRequest()))
             .assertNext { assertEquals(listOf("first"), it.data) }
             .expectErrorMatches { it is IOException && it.message == "stream broken" }
             .verify(FAILSAFE_TIMEOUT)
         assertEquals(1, closes.get(), "mid-stream error must close response once")
+    }
+
+    @Test
+    fun `serverSentEvents attaches close error as suppressed when opening stream fails`() {
+        val sourceBoom = IllegalStateException("source boom")
+        val closeBoom = IOException("close boom")
+        val body =
+            object : ResponseBody() {
+                override fun mediaType(): MediaType = MediaType.of("text", "event-stream")
+
+                override fun contentLength(): Long = -1L
+
+                override fun source(): BufferedSource = throw sourceBoom
+
+                override fun close() {
+                    throw closeBoom
+                }
+            }
+        val sender = Sender { request, _ -> responseWithBody(request, body) }
+        StepVerifier.create(sender.serverSentEvents(getRequest()))
+            .expectErrorSatisfies { thrown ->
+                assertEquals(sourceBoom, thrown)
+                assertEquals(listOf<Throwable>(closeBoom), thrown.suppressed.toList())
+            }
+            .verify(FAILSAFE_TIMEOUT)
     }
 
     @Test
@@ -678,35 +704,6 @@ class ReactorTest {
             Thread(runnable, name).apply { isDaemon = true }
         }
 
-    private fun countingChunkSource(
-        chunks: List<String>,
-        reads: AtomicInteger,
-        closes: AtomicInteger,
-    ): BufferedSource {
-        val index = AtomicInteger(0)
-        val raw =
-            object : Source {
-                override fun read(
-                    sink: Buffer,
-                    byteCount: Long,
-                ): Long {
-                    val i = index.getAndIncrement()
-                    if (i >= chunks.size) {
-                        return -1L
-                    }
-                    reads.incrementAndGet()
-                    val bytes = chunks[i].toByteArray(Charsets.UTF_8)
-                    sink.write(bytes, 0, bytes.size)
-                    return bytes.size.toLong()
-                }
-
-                override fun close() {
-                    closes.incrementAndGet()
-                }
-            }
-        return Io.provider.bufferedSource(raw)
-    }
-
     private fun failingAfterFirstChunkSource(
         firstChunk: String,
         closes: AtomicInteger,
@@ -731,98 +728,6 @@ class ReactorTest {
                 }
             }
         return Io.provider.bufferedSource(raw)
-    }
-
-    private fun threadRecordingSseBody(
-        text: String,
-        readThread: AtomicReference<String?>,
-    ): ResponseBody {
-        val delegate = Io.provider.source(text.toByteArray(Charsets.UTF_8))
-        val recordingSource =
-            object : Source {
-                override fun read(
-                    sink: Buffer,
-                    byteCount: Long,
-                ): Long {
-                    readThread.compareAndSet(null, Thread.currentThread().name)
-                    return delegate.read(sink, byteCount)
-                }
-
-                override fun close() {
-                    delegate.close()
-                }
-            }
-        val buffered = Io.provider.bufferedSource(recordingSource)
-        return object : ResponseBody() {
-            override fun mediaType(): MediaType = MediaType.of("text", "event-stream")
-
-            override fun contentLength(): Long = -1L
-
-            override fun source(): BufferedSource = buffered
-
-            override fun close() {
-                buffered.close()
-            }
-        }
-    }
-
-    private fun countingChunkSseBody(
-        chunks: List<String>,
-        reads: AtomicInteger,
-        closes: AtomicInteger,
-    ): ResponseBody {
-        val dummySourceCloses = AtomicInteger(0)
-        val buffered = countingChunkSource(chunks, reads, dummySourceCloses)
-        return object : ResponseBody() {
-            override fun mediaType(): MediaType = MediaType.of("text", "event-stream")
-
-            override fun contentLength(): Long = -1L
-
-            override fun source(): BufferedSource = buffered
-
-            override fun close() {
-                closes.incrementAndGet()
-                buffered.close()
-            }
-        }
-    }
-
-    private fun failingAfterFirstEventSseBody(
-        firstChunk: String,
-        closes: AtomicInteger,
-    ): ResponseBody {
-        val step = AtomicInteger(0)
-        val raw =
-            object : Source {
-                override fun read(
-                    sink: Buffer,
-                    byteCount: Long,
-                ): Long {
-                    if (step.getAndIncrement() == 0) {
-                        val bytes = firstChunk.toByteArray(Charsets.UTF_8)
-                        sink.write(bytes, 0, bytes.size)
-                        return bytes.size.toLong()
-                    }
-                    throw IOException("stream broken")
-                }
-
-                override fun close() {
-                    // Handled by ResponseBody.close().
-                }
-            }
-        val buffered = Io.provider.bufferedSource(raw)
-        return object : ResponseBody() {
-            override fun mediaType(): MediaType = MediaType.of("text", "event-stream")
-
-            override fun contentLength(): Long = -1L
-
-            override fun source(): BufferedSource = buffered
-
-            override fun close() {
-                closes.incrementAndGet()
-                buffered.close()
-            }
-        }
     }
 }
 

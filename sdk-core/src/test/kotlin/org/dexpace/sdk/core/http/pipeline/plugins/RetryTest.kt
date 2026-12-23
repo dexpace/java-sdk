@@ -43,6 +43,7 @@ import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -1914,19 +1915,7 @@ class RetryTest {
     }
 
     private fun retryScheduledSink(out: MutableList<RetryScheduled>): EventSink =
-        object : EventSink {
-            override fun observes(definition: EventDefinition<*>): Boolean = definition === CoreEvents.RETRY_SCHEDULED
-
-            override fun <T : Any> accept(
-                definition: EventDefinition<T>,
-                payload: T,
-                callId: Long,
-            ) {
-                if (payload is RetryScheduled) {
-                    out.add(payload)
-                }
-            }
-        }
+        recordingEventSink(CoreEvents.RETRY_SCHEDULED, out)
 
     // ---- Cross-slot integration: #238 (Auth + Idempotency across retry) & SD-21 replay input ----
 

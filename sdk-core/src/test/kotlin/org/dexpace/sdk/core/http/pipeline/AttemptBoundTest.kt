@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
 import java.time.Duration
@@ -329,11 +330,12 @@ class AttemptBoundTest {
         message: String,
         condition: () -> Boolean,
     ) {
-        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_SECONDS)
-        while (!condition()) {
-            assertTrue(System.nanoTime() < end, message)
-            Thread.sleep(1)
-        }
+        awaitCondition(
+            description = message,
+            timeoutMs = TimeUnit.SECONDS.toMillis(FAILSAFE_SECONDS),
+            pollMillis = 1L,
+            predicate = condition,
+        )
     }
 
     private companion object {

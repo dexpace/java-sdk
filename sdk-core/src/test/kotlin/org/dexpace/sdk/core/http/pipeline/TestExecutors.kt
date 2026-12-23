@@ -16,13 +16,14 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import java.net.URL
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 internal object TestExecutors {
+    private const val FAILSAFE_SECONDS: Long = 10L
     private val directExecutor = Executor { command -> command.run() }
 
     fun virtualThreadExecutorOrNull(): ExecutorService? =
@@ -75,16 +76,18 @@ internal object TestExecutors {
 
     /**
      * Runs [block] once per driver: labelled `sync`, `send` calls [HttpPipeline.send]; labelled
-     * `async`, it joins [HttpPipeline.sendAsync] on a direct executor and rethrows a failure's
-     * cause rather than its [CompletionException].
+     * `async`, it awaits [HttpPipeline.sendAsync] on a direct executor with a failsafe bound and
+     * rethrows a failure's cause rather than its [ExecutionException].
      */
     fun forEachDriver(block: (send: (HttpPipeline, Request) -> Response, label: String) -> Unit) {
         block({ pipeline, req -> pipeline.send(req) }, "sync")
         block(
             { pipeline, req ->
                 try {
-                    pipeline.sendAsync(req, RequestOptions.EMPTY, directExecutor).join()
-                } catch (e: CompletionException) {
+                    pipeline
+                        .sendAsync(req, RequestOptions.EMPTY, directExecutor)
+                        .get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+                } catch (e: ExecutionException) {
                     throw e.cause ?: e
                 }
             },
