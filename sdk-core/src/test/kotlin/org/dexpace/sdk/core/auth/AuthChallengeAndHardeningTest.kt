@@ -30,6 +30,7 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
@@ -471,7 +472,9 @@ class AuthChallengeAndHardeningTest {
         val pool = Executors.newFixedThreadPool(4)
         try {
             val fetchEntered = CountDownLatch(1)
+            val segmentParked = CountDownLatch(1)
             val failMonotonic = AtomicBoolean(false)
+            val scheduler = ManualScheduler()
             val flakyClock =
                 testClock(
                     nowFn = { Instant.EPOCH },
@@ -499,10 +502,21 @@ class AuthChallengeAndHardeningTest {
                     .clock(FixedClock(Instant.EPOCH))
                     .install(auth)
                     .build()
+            val waiterExecutor =
+                Executor { task ->
+                    pool.execute {
+                        try {
+                            task.run()
+                        } finally {
+                            segmentParked.countDown()
+                        }
+                    }
+                }
             val waiterPipeline =
                 HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
                     .clock(flakyClock)
-                    .executor(pool)
+                    .executor(waiterExecutor)
+                    .scheduler(scheduler)
                     .install(auth)
                     .build()
 
@@ -514,7 +528,9 @@ class AuthChallengeAndHardeningTest {
                     getRequest(),
                     RequestOptions.builder().timeout(Duration.ofSeconds(30)).build(),
                 )
-            awaitUntil { bearer.activeWaiterCount(emptyList()) == 2 }
+            assertTrue(segmentParked.await(5, TimeUnit.SECONDS))
+            assertEquals(2, bearer.activeWaiterCount(emptyList()))
+            assertEquals(1, scheduler.pendingCount)
 
             // Break monotonic() on waiterPipeline, then cancel the inline runner so
             // handleAsyncOutcome runs canAsyncWaiterRetry -> isCallDeadlineExceededNow -> monotonic().
@@ -524,6 +540,7 @@ class AuthChallengeAndHardeningTest {
             val err = assertFailsWith<Throwable> { asyncWaiter.get(5, TimeUnit.SECONDS) }
             assertEquals("monotonic boom", Futures.unwrap(err).message)
             assertEquals(0, bearer.activeWaiterCount(emptyList()))
+            assertFalse(bearer.hasInFlight(emptyList()))
         } finally {
             pool.shutdownNow()
         }
@@ -534,6 +551,7 @@ class AuthChallengeAndHardeningTest {
         val pool = Executors.newFixedThreadPool(4)
         try {
             val fetchEntered = CountDownLatch(1)
+            val segmentParked = CountDownLatch(1)
             val failNow = AtomicBoolean(false)
             val flakyClock =
                 testClock(
@@ -561,10 +579,20 @@ class AuthChallengeAndHardeningTest {
                     .clock(FixedClock(Instant.EPOCH))
                     .install(auth)
                     .build()
+            val waiterExecutor =
+                Executor { task ->
+                    pool.execute {
+                        try {
+                            task.run()
+                        } finally {
+                            segmentParked.countDown()
+                        }
+                    }
+                }
             val waiterPipeline =
                 HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
                     .clock(flakyClock)
-                    .executor(pool)
+                    .executor(waiterExecutor)
                     .install(auth)
                     .build()
 
@@ -572,7 +600,8 @@ class AuthChallengeAndHardeningTest {
             assertTrue(fetchEntered.await(5, TimeUnit.SECONDS))
 
             val asyncWaiter = waiterPipeline.sendAsync(getRequest())
-            awaitUntil { bearer.activeWaiterCount(emptyList()) == 2 }
+            assertTrue(segmentParked.await(5, TimeUnit.SECONDS))
+            assertEquals(2, bearer.activeWaiterCount(emptyList()))
 
             failNow.set(true)
             runner.cancel(true)
@@ -580,6 +609,7 @@ class AuthChallengeAndHardeningTest {
             val err = assertFailsWith<Throwable> { asyncWaiter.get(5, TimeUnit.SECONDS) }
             assertEquals("retry clock.now boom", Futures.unwrap(err).message)
             assertEquals(0, bearer.activeWaiterCount(emptyList()))
+            assertFalse(bearer.hasInFlight(emptyList()))
         } finally {
             pool.shutdownNow()
         }
@@ -621,7 +651,10 @@ class AuthChallengeAndHardeningTest {
             pipeline.sendAsync(getRequest()).get(5, TimeUnit.SECONDS).use {
                 assertEquals("Bearer near-max-tok", it.request.headers.get(HttpHeaderName.AUTHORIZATION))
             }
-            awaitUntil { fetches.get() == 2 && !bearer.hasInFlight(emptyList()) }
+            // Drain the single-threaded executor so the queued detached refresh has finished.
+            pool.submit {}.get(5, TimeUnit.SECONDS)
+            assertEquals(2, fetches.get())
+            assertFalse(bearer.hasInFlight(emptyList()))
 
             // Third call while paused at Instant.MAX - 1s does NOT launch another refresh.
             pipeline.sendAsync(getRequest()).get(5, TimeUnit.SECONDS).use {
@@ -965,17 +998,4 @@ class AuthChallengeAndHardeningTest {
             .protocol(Protocol.HTTP_1_1)
             .headers(Headers.builder().add(HttpHeaderName.WWW_AUTHENTICATE, "Bearer realm=\"api\"").build())
             .build()
-
-    private fun awaitUntil(
-        timeoutMs: Long = 5_000L,
-        condition: () -> Boolean,
-    ) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (!condition()) {
-            if (System.nanoTime() >= deadline) {
-                error("Condition not satisfied within ${timeoutMs}ms")
-            }
-            Thread.sleep(5)
-        }
-    }
 }
