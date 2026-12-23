@@ -76,6 +76,11 @@ public class HttpPipeline private constructor(
      * When a direct executor (`Runnable::run`) is supplied, resumptions run on the thread that
      * completed the stage or ran the scheduled task while still passing through [Executor.execute].
      *
+     * What a caller chains to the returned future without an executor of its own may run on the thread that
+     * completes the future. For a call whose `timeout` passed while it was queued on [executor], that may
+     * be a thread of the [Builder.scheduler], where blocking work can delay other timers, a second call's
+     * `timeout` included: chain such work with the `*Async` methods and an executor.
+     *
      * Event-loop executors implementing Netty's `EventExecutorGroup` are rejected synchronously
      * with [IllegalStateException]; Reactor `NonBlocking` threads fail the returned future when the
      * first task executes. Note that a consumer shrinker renaming those third-party types, or a
@@ -431,6 +436,9 @@ public class HttpPipeline private constructor(
          * Configures the [ScheduledExecutorService] used for non-blocking async retries and
          * deadline timers, including the `timeout` of a call still queued on its executor. A call that
          * has suspended needs a free executor thread to deliver its outcome, a timeout included.
+         *
+         * A queued call that times out may complete its future on a thread of this scheduler, which then
+         * also runs what the caller chained to that future without an executor. Work there must not block.
          *
          * Callers using a `ScheduledThreadPoolExecutor` are strongly encouraged to enable
          * `setRemoveOnCancelPolicy(true)` so cancelled timers are removed immediately.

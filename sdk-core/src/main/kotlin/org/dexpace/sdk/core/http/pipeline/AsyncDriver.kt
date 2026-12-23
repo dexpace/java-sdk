@@ -81,9 +81,10 @@ internal object AsyncDriver {
  * First executor task of a call whose `timeout` has begun and whose pipeline has a scheduler: a timer
  * ends the call at its deadline while the executor has no thread for it (CALL-4, CALL-18).
  *
- * Whichever comes first, the executor or the timer, claims the call. The timer completes the future
- * at once and leaves the call's events to the executor, which raises them if it ever runs this task
- * (EVT-5). A cancelled call releases its timer through [abort].
+ * Whichever comes first, the executor or the timer, claims the call. The timer fails the future on the
+ * scheduler's thread, unless the executor runs this task at that moment and fails it first, and leaves
+ * the call's events to the executor, which raises them if it ever runs this task (EVT-5). A cancelled
+ * call releases its timer through [abort].
  */
 private class QueuedCall(
     private val call: Call,
@@ -217,8 +218,13 @@ internal class CallFuture(
         runFirstSegment()
     }
 
-    /** Raises the events of a call whose deadline passed in the queue, the future having failed then. */
+    /**
+     * Raises the events of a call its queue's timer claimed. The timer may not have aborted the call yet,
+     * so it is aborted here too and no handler of an expired call runs; whichever abort comes second does
+     * nothing, and the future fails on whichever of the two threads gets to it first.
+     */
     internal fun runExpired() {
+        call.cancel(byDeadline = true)
         if (!call.isCancelled) {
             runFirstSegment()
         }

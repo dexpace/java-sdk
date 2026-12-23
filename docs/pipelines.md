@@ -127,7 +127,7 @@ Application-level methods on `HttpPipeline.Builder`:
 | `intercept(position, order, interceptor)` | Registers an around-style `Interceptor`. |
 | `defaults(options)` | Merges default `RequestOptions` per field onto existing defaults. |
 | `executor(executor)` | Sets the default `Executor` used by `sendAsync` overloads that omit one. |
-| `scheduler(scheduler)` | Sets an optional `ScheduledExecutorService` for non-blocking async retries and deadline timers, including the `timeout` of a call still queued on its executor. A call that has suspended needs a free executor thread to deliver its outcome, a timeout included. |
+| `scheduler(scheduler)` | Sets an optional `ScheduledExecutorService` for non-blocking async retries and deadline timers, including the `timeout` of a call still queued on its executor. A call that has suspended needs a free executor thread to deliver its outcome, a timeout included. A queued call that times out may complete its future on a scheduler thread, so chain blocking work to that future with the `*Async` methods and an executor. |
 | `clock(clock)` | Sets the `Clock` used for deadlines, sleeps, and timestamps (default `Clock.SYSTEM`). |
 | `trustOrigin(origin)` | Adds a normalized `(scheme, host, effectivePort)` origin to the trusted set (application-only). |
 | `secretHeader(name)` | Registers a header name to strip on untrusted origins and redact in logs/events. |

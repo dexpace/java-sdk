@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
+import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -22,6 +23,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -118,6 +120,65 @@ class QueuedDeadlineTest {
         val future = pipeline(Executor { throw refusal }).sendAsync(sampleReq, options)
         assertEquals(refusal, assertFailsWith<ExecutionException> { future.get() }.cause)
         assertEquals(0, scheduler.pendingCount)
+    }
+
+    @Test
+    fun `a call the executor takes as its timer claims it runs no handler`() {
+        // The timer has claimed the call and is about to cancel it when the executor runs its task.
+        val handled = AtomicInteger()
+        val events = CopyOnWriteArrayList<String>()
+        val call =
+            queuedCall(events) {
+                it.onRequest(Position.CALL) { req, _ ->
+                    handled.incrementAndGet()
+                    req
+                }
+            }
+        val future = CallFuture(call) { it.run() }
+        clock.advance(Duration.ofSeconds(1))
+        future.runExpired()
+        assertIs<DeadlineExceededException>(assertFailsWith<ExecutionException> { future.get() }.cause)
+        assertEquals(0, handled.get())
+        assertEquals(listOf("CallStarted", "DeadlineExceeded", "CallFinished"), events.toList())
+    }
+
+    @Test
+    fun `a call cancelled before its timer claimed it raises no event when the executor takes it`() {
+        val events = CopyOnWriteArrayList<String>()
+        val call = queuedCall(events) { it }
+        val future = CallFuture(call) { it.run() }
+        future.cancel(false)
+        clock.advance(Duration.ofSeconds(1))
+        future.runExpired()
+        assertTrue(future.isCancelled)
+        assertEquals(emptyList(), events.toList())
+    }
+
+    @Test
+    fun `a call cancelled before it is queued leaves no timer`() {
+        // As a token fetch can be, between registering its call and starting it.
+        val call = queuedCall(ArrayList()) { it }
+        call.cancel()
+        AsyncDriver.start(call, BusyExecutor())
+        assertEquals(0, scheduler.pendingCount)
+    }
+
+    private fun queuedCall(
+        events: MutableList<String>,
+        configure: (HttpPipeline.Builder) -> HttpPipeline.Builder,
+    ): Call {
+        val pipeline =
+            configure(HttpPipeline.builder(transport).clock(clock).scheduler(scheduler).eventSink(namingSink(events)))
+                .build()
+        return Call(
+            id = Call.nextId(),
+            options = options,
+            clock = clock,
+            trustRoot = sampleReq.url,
+            plan = pipeline.plan,
+            initialRequest = sampleReq,
+            hasCapturedContext = true,
+        )
     }
 
     @Test
