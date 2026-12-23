@@ -72,44 +72,6 @@ import kotlin.test.assertTrue
  * [HttpBasicAuthenticator], [TokenRequest], [TokenCredential], and [HttpBearerAuthenticator]
  * across both synchronous (`send`) and asynchronous (`sendAsync`) drivers
  * (SD-43, SD-56, SD-57, SD-75, AUTH-1..11, AUTH-26, AUTH-28..45, CALL-15, XCUT-12, XCUT-14).
- *
- * ## Legacy test dispositions (Design §10.1 / Plan §2.2)
- *
- * - **`AuthStepTest`**:
- *   - `stage is AUTH and final` (Key/Bearer/custom): *dropped* (Auth plugin slot model, AUTH-27/39).
- *   - `HTTPS-only` (http rejected, case-insensitive, before fetch, unmarked http): *row*
- *     (`trusted non-HTTPS request throws...`, `HTTPS scheme comparison is case-insensitive`).
- *   - Legacy key-credential step (Authorization, custom header, without prefix): *row*
- *     (`ApiKeyAuthenticator header query and cookie placements...`).
- *   - Legacy key-credential prefix prepending: *dropped* (verbatim key placement, AUTH-26).
- *   - Legacy bearer-token step (stamps, non-expiring cache, refresh margin, FixedClock, null/expired
- *     refresh): *row* (`bearer cache reads call pipeline FixedClock...`).
- *   - Legacy bearer-token pre-formatted header value cache: *changed* (lock-free read +
- *     completed `authenticateAsync` stage, AUTH-34/45).
- *   - Legacy bearer-token concurrent refresh - 8 threads: *changed* (strengthened to 32 threads
- *     x 10 runs in `single-flight token fetch serves 32 concurrent callers...`).
- *   - Legacy bearer-token error paths (provider throws, null, Java null -> ISE, already-expired):
- *     *row* (`expired token or throwing credential...`, `AuthJavaInteropTest`).
- *   - 401 challenge/replay (default unchanged, no WWW-Authenticate, retry once, non-replayable
- *     body, close 401, hook throwing closes 401, chain copy): *row* (all 401 rows).
- *   - Cross-origin / same-origin redirect suppression and marker downgrade: *changed* (origin trust
- *     via `Origin.isTrusted` in `untrusted origin skips...`, `Auth judges trust...`,
- *     `explicitly trusted origin...`; full Redirect + Auth composition verified in J3).
- * - **`BearerTokenAuthStepTest`**:
- *   - `expired at now` / `expiry 1ns before now` / `within refreshMargin accepted`: *row*
- *     (`expired token or throwing credential...`, `token expiring within refreshAhead...`).
- *   - Valid stamp, provider throw, 401 eviction (GET + POST), cached after 401, repeated 401s,
- *     cross-origin 401, non-bearer 401, non-bearer + bearer 401: *row* (401 Bearer rows).
- * - **`AsyncBearerTokenAuthStepTest`**:
- *   - All 10 rows (fresh, cache, expiring background refresh, concurrent expired, failure,
- *     already-expired, non-HTTPS, 401 bearer, 401 non-bearer, failed background refresh logs once):
- *     *row* (covered across both sync and async drivers in `AuthTest`).
- * - **`AuthDescriptorResolverTest` / `AuthDescriptorTierTest`**:
- *   - Tier precedence, no fallthrough on unsatisfiable, first satisfiable, skip unsatisfiable,
- *     scopes, anonymous fallback, error naming required/registered, stateless: *changed* to
- *     `SecurityRequirement` + `Auth.defaultSecurity` + `RequestOptions.security` (AUTH-1..7).
- *   - `all-null descriptors throws IAE` / legacy tier-enum `valueOf`: *dropped* (absent security
- *     defaults to anonymous per AUTH-4; enum retired).
  */
 class AuthTest {
     private enum class Driver {
@@ -367,7 +329,7 @@ class AuthTest {
             assertEquals("read,write", transport.requests.single().headers.get("X-Scopes"))
         }
 
-    // ---- Registration order (AUTH-40, SD-56 — A1 Plant 1) ----------------------------------
+    // ---- Registration order (AUTH-40, SD-56) -----------------------------------------------
 
     @Test
     fun `authenticators in a multi-scheme alternative run in registration order not requirement key order`() =
@@ -702,7 +664,7 @@ class AuthTest {
         }
     }
 
-    // ---- HTTPS x Trust table (SD-43, AUTH-28, AUTH-29 — A1 Plant 3) ------------------------
+    // ---- HTTPS x Trust table (SD-43, AUTH-28, AUTH-29) -------------------------------------
 
     @Test
     fun `trusted non-HTTPS request throws IllegalStateException naming scheme before authenticator runs`() =
@@ -882,7 +844,7 @@ class AuthTest {
             assertEquals("partner-secret", transport.requests.single().headers.get("X-Key"))
         }
 
-    // ---- Secret check judges its own input's origin (SD-41 — A1 Plant 2) -------------------
+    // ---- Secret check judges its own input's origin (SD-41) --------------------------------
 
     @Test
     fun `secret check judges Auth output origin when authenticator rewrites URL to untrusted host`() =
@@ -1503,7 +1465,7 @@ class AuthTest {
         private val driver: Driver,
     ) {
         // FixedClock starts at Instant.EPOCH (far from Clock.SYSTEM) so reading Clock.SYSTEM
-        // fails immediately (A2 Plant 4).
+        // fails immediately.
         private val clock = FixedClock(Instant.EPOCH)
         private val fetches = AtomicInteger(0)
         private val failedFetches = AtomicInteger(0)
@@ -1831,7 +1793,7 @@ class AuthTest {
         }
     }
 
-    // ---- A2: Single-flight concurrency (SD-57, CALL-15, XCUT-12 — A2 Plant 1) --------------
+    // ---- Single-flight concurrency (SD-57, CALL-15, XCUT-12) -------------------------------
 
     @Test
     fun `single-flight token fetch serves 32 concurrent callers with one fetch across 10 runs`() {
@@ -1964,7 +1926,7 @@ class AuthTest {
         }
     }
 
-    // ---- A2: Detached fetch outliving starter & cancelled on last waiter (A2 Plant 3) ------
+    // ---- Detached fetch outliving starter & cancelled on last waiter -----------------------
 
     @Test
     fun `detached fetch outlives starter deadline while another waiter remains and cancels when last waiter leaves`() {
@@ -2094,7 +2056,7 @@ class AuthTest {
         }
     }
 
-    // ---- A2: Inline claim bound to claiming caller & 1-thread executor claim (A2 Plant 2) --
+    // ---- Inline claim bound to claiming caller & 1-thread executor claim -------------------
 
     @Test
     fun `inline claimed fetch on saturated executor is bound to claiming waiter deadline and starter fetches anew`() {
@@ -2379,9 +2341,10 @@ class AuthTest {
 
     /**
      * A stage another thread completes with [token] once something waits on it, so the fetch's
-     * callback runs on that thread rather than inline where it was attached. If nothing waits on
-     * it within 5 s, it fails instead, so a fetch that never waits fails its test rather than pass
-     * as one on a stage already complete.
+     * callback runs on that thread rather than inline where it was attached. Polls
+     * [CompletableFuture.getNumberOfDependents] under a 5 s failsafe deadline because no latch can
+     * observe attachment without coupling to a specific `CompletionStage` method (#606); if nothing
+     * waits within that bound, fails the stage instead so a missing wait fails its test.
      */
     private fun completedOnceAwaited(token: BearerToken): CompletionStage<BearerToken> {
         val stage = CompletableFuture<BearerToken>()

@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.auth
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.PercentEncoding
+import org.dexpace.sdk.core.http.common.requireValidHeaderValues
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.internal.UrlParts
 import java.net.URL
@@ -97,9 +98,16 @@ public class ApiKeyAuthenticator private constructor(
         val hashIndex = raw.indexOf('#')
         val withoutFragment = if (hashIndex < 0) raw else raw.substring(0, hashIndex)
         val fragment = if (hashIndex < 0) "" else raw.substring(hashIndex)
-        val others = withoutOwnParameter(withoutFragment.substringAfter('?', missingDelimiterValue = ""))
-        val separator = if (others.isEmpty() || others.endsWith('&')) "" else "&"
-        val updatedUrl = URL("${withoutFragment.substringBefore('?')}?$others$separator$pair$fragment")
+        val queryIndex = withoutFragment.indexOf('?')
+        val updatedUrl =
+            if (queryIndex < 0) {
+                URL("$withoutFragment?$pair$fragment")
+            } else {
+                val base = withoutFragment.substring(0, queryIndex)
+                val others = withoutOwnParameter(withoutFragment.substring(queryIndex + 1))
+                val separator = if (others.isEmpty() || others.endsWith('&')) "" else "&"
+                URL("$base?$others$separator$pair$fragment")
+            }
         return request.newBuilder().url(updatedUrl).build()
     }
 
@@ -108,10 +116,14 @@ public class ApiKeyAuthenticator private constructor(
      * byte. A server echoes the query it was sent in a redirect or a next-page link, so the key would
      * otherwise be sent once more on each request that follows one (AUTH-26).
      */
-    private fun withoutOwnParameter(query: String): String =
-        query.split('&')
+    private fun withoutOwnParameter(query: String): String {
+        if (query.isEmpty()) {
+            return ""
+        }
+        return query.split('&')
             .filterNot { UrlParts.decodeQueryParamName(it.substringBefore('=')) == paramName }
             .joinToString("&")
+    }
 
     private fun stampCookie(request: Request): Request {
         val pair = checkNotNull(cookiePair) { "Cookie placement requires a cookie pair" }
@@ -131,7 +143,9 @@ public class ApiKeyAuthenticator private constructor(
          * Creates an [ApiKeyAuthenticator] that writes [key] verbatim into header [name],
          * replacing any existing value of that header, and registers [name] in [secretHeaders].
          *
-         * @throws IllegalArgumentException if [scheme] or [key] is blank.
+         * @throws IllegalArgumentException if [scheme] or [key] is blank, or [key] contains
+         *   prohibited HTTP header value characters (control characters other than HTAB, or
+         *   non-ASCII bytes).
          */
         @JvmStatic
         public fun header(
@@ -141,6 +155,7 @@ public class ApiKeyAuthenticator private constructor(
         ): ApiKeyAuthenticator {
             require(scheme.isNotBlank()) { "scheme must not be blank" }
             require(key.isNotBlank()) { "key must not be blank" }
+            requireValidHeaderValues(name.caseInsensitiveName, Collections.singletonList(key))
             return ApiKeyAuthenticator(
                 scheme = scheme,
                 placement = Placement.HEADER,
@@ -179,7 +194,9 @@ public class ApiKeyAuthenticator private constructor(
          * Creates an [ApiKeyAuthenticator] that appends `name=key` to the `Cookie` header and
          * declares [HttpHeaderName.COOKIE] in [secretHeaders].
          *
-         * @throws IllegalArgumentException if [scheme], [name], or [key] is blank.
+         * @throws IllegalArgumentException if [scheme], [name], or [key] is blank, or [name] or
+         *   [key] contains prohibited HTTP header value characters (control characters other than
+         *   HTAB, or non-ASCII bytes).
          */
         @JvmStatic
         public fun cookie(
@@ -190,6 +207,10 @@ public class ApiKeyAuthenticator private constructor(
             require(scheme.isNotBlank()) { "scheme must not be blank" }
             require(name.isNotBlank()) { "name must not be blank" }
             require(key.isNotBlank()) { "key must not be blank" }
+            requireValidHeaderValues(
+                HttpHeaderName.COOKIE.caseInsensitiveName,
+                Collections.singletonList("$name=$key"),
+            )
             return ApiKeyAuthenticator(
                 scheme = scheme,
                 placement = Placement.COOKIE,
