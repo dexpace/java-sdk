@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.client
 
+import org.dexpace.sdk.core.http.pipeline.asForeignCancellation
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.closeAfter
@@ -112,7 +113,7 @@ private fun <T> submitForkToExecutor(
         closeUnreceivedValue(forkTask)
         throw vm
     } catch (t: Throwable) {
-        forkTask.completeExceptionally(t)
+        forkTask.completeExceptionally(asForeignCancellation(t))
         call.unregisterFork(forkTask)
     }
 }

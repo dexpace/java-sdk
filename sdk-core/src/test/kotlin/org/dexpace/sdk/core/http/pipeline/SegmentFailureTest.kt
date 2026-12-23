@@ -16,37 +16,46 @@ import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.ResponseHandler
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
 import org.dexpace.sdk.core.instrumentation.NoopSpan
 import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.instrumentation.Span
+import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.TracingScope
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -171,6 +180,236 @@ class SegmentFailureTest {
             assertSame(foreign, failureOf(future).cause)
             assertFalse(future.isCancelled)
         }
+    }
+
+    @Test
+    fun `a cancellation a scope close throws does not read as the caller's, whenever it is thrown`() {
+        val foreign = CancellationException("foreign")
+        // Close 1 with the stage pending or done, and close 2 after a resumption that suspended again.
+        val pending = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> CompletableFuture() }
+        val resumed =
+            FakeHttpTransport(asyncMode = true)
+                .enqueueHandler { _, _ -> CompletableFuture<Response>().also { failLater(it) } }
+                .enqueueHandler { _, _ -> CompletableFuture() }
+        val futures =
+            listOf(
+                propagating(pending, closeFailingAt(1, foreign)).sendAsync(sampleReq),
+                propagating(respondingTransport(), closeFailingAt(1, foreign)).sendAsync(sampleReq),
+                propagating(resumed, closeFailingAt(2, foreign)).sendAsync(sampleReq),
+            )
+        for ((index, future) in futures.withIndex()) {
+            val failure = failureOf(future)
+            assertIs<IOException>(failure, "case $index")
+            assertSame<Throwable?>(foreign, failure.cause, "case $index")
+            assertFalse(future.isCancelled, "case $index")
+        }
+    }
+
+    @Test
+    fun `a cancellation an executor throws on a call's first task or a resumption does not read as the caller's`() {
+        val foreign = CancellationException("foreign")
+        val onFirstTask = HttpPipeline.builder(respondingTransport()).executor { throw foreign }.build()
+        val tasks = AtomicInteger()
+        val stage = CompletableFuture<Response>()
+        val onResumption =
+            HttpPipeline.builder(FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage })
+                .executor { if (tasks.incrementAndGet() == 1) it.run() else throw foreign }
+                .build()
+        val futures = listOf(onFirstTask.sendAsync(sampleReq), onResumption.sendAsync(sampleReq))
+        stage.complete(TestExecutors.okResponse(sampleReq, body))
+        futures.forEach { assertForeignCancellation(foreign, it) }
+    }
+
+    @Test
+    fun `a cancellation an executor throws does not read as the caller's for a handler or a fork`() {
+        val foreign = CancellationException("foreign")
+        val tasks = AtomicInteger()
+        // The send is the executor's first task and the handler its second.
+        val handled =
+            HttpPipeline.builder(respondingTransport())
+                .executor { if (tasks.incrementAndGet() == 1) it.run() else throw foreign }
+                .build()
+                .sendAsync(sampleReq, ResponseHandler { it.status.code })
+        assertForeignCancellation(foreign, handled)
+        assertEquals(1, body.closeCount)
+
+        var fork: CompletableFuture<String>? = null
+        val forking =
+            HttpPipeline.builder(respondingTransport())
+                .executor { throw foreign }
+                .intercept(Position.CALL) { req, chain ->
+                    fork = chain.call.fork { "never" }
+                    chain.proceed(req)
+                }.build()
+        forking.send(sampleReq).close()
+        assertForeignCancellation(foreign, checkNotNull(fork))
+    }
+
+    private fun assertForeignCancellation(
+        foreign: CancellationException,
+        future: CompletableFuture<*>,
+    ) {
+        val failure = failureOf(future)
+        assertIs<IOException>(failure)
+        assertSame<Throwable?>(foreign, failure.cause)
+        assertFalse(future.isCancelled)
+    }
+
+    @Test
+    fun `a cancelled blocking call keeps the cancellation a plugin reports`() {
+        val stopped = CancellationException("stopped by the caller")
+        val byInterceptor: (HttpPipeline.Builder) -> HttpPipeline.Builder = {
+            it.intercept(Position.CALL) { req, chain ->
+                try {
+                    chain.proceed(req)
+                } catch (_: InterruptedIOException) {
+                    throw stopped
+                }
+            }
+        }
+        // An interceptor parks in its own proceed, so only a failure hook sees the call itself suspend.
+        val byHook: (HttpPipeline.Builder) -> HttpPipeline.Builder = {
+            it.onFailure(Position.CALL) { _, _ -> throw stopped }
+        }
+        for (isAsyncTransport in listOf(false, true)) {
+            assertSame<Throwable?>(stopped, interruptedSend(isAsyncTransport, byInterceptor), "$isAsyncTransport")
+            assertSame<Throwable?>(stopped, interruptedSend(isAsyncTransport, byHook), "$isAsyncTransport")
+        }
+    }
+
+    /** Interrupts a blocking call waiting on its transport and returns what `send` threw. */
+    private fun interruptedSend(
+        isAsyncTransport: Boolean,
+        configure: (HttpPipeline.Builder) -> HttpPipeline.Builder,
+    ): Throwable? {
+        val sending = CountDownLatch(1)
+        val transport =
+            FakeHttpTransport(asyncMode = isAsyncTransport).enqueueHandler { _, _ ->
+                CompletableFuture<Response>().also { sending.countDown() }
+            }
+        val pipeline = configure(HttpPipeline.builder(transport)).build()
+        val surfaced = LinkedBlockingQueue<Throwable>()
+        val caller =
+            thread(isDaemon = true) {
+                try {
+                    pipeline.send(sampleReq)
+                } catch (t: Throwable) {
+                    surfaced.add(t)
+                }
+            }
+        assertTrue(sending.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
+        caller.interrupt()
+        return surfaced.poll(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun `a cancellation a call span's scope close throws fails a blocking call as an I-O error`() {
+        for (isPending in listOf(false, true)) {
+            val foreign = CancellationException("foreign")
+            val stage = CompletableFuture<Response>()
+            val transport =
+                if (isPending) {
+                    FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+                } else {
+                    respondingTransport()
+                }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .configureCallSpan(spanLifecycle(onScopeClose = { throw foreign }))
+                    .build()
+            val failure = failureOf(pool.submit<Response> { pipeline.send(sampleReq) })
+            assertIs<IOException>(failure, "pending=$isPending")
+            assertSame<Throwable?>(foreign, failure.cause, "pending=$isPending")
+        }
+    }
+
+    @Test
+    fun `a cancellation a tracer throws fails a blocking and an async call alike`() {
+        for (failsAtStart in listOf(true, false)) {
+            for (isPending in listOf(false, true)) {
+                for (isAsyncDriver in listOf(false, true)) {
+                    val label = "start=$failsAtStart, pending=$isPending, async=$isAsyncDriver"
+                    val foreign = CancellationException("foreign")
+                    val transport =
+                        if (isPending) {
+                            FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
+                                CompletableFuture<Response>().also { answerLater(it) }
+                            }
+                        } else {
+                            respondingTransport()
+                        }
+                    val tracer = CancellingTracer(foreign, failsAtStart)
+                    val pipeline =
+                        HttpPipeline.builder(transport)
+                            .install(Logging.builder().level(HttpLogLevel.NONE).tracer(tracer).build())
+                            .executor(pool)
+                            .build()
+                    val future: Future<*> =
+                        if (isAsyncDriver) {
+                            pipeline.sendAsync(sampleReq)
+                        } else {
+                            pool.submit<Response> { pipeline.send(sampleReq) }
+                        }
+                    val failure = failureOf(future)
+                    assertIs<IOException>(failure, label)
+                    assertSame<Throwable?>(foreign, failure.cause, label)
+                }
+            }
+        }
+    }
+
+    /** Throws [failure] when a call's span starts, else when it ends. */
+    private class CancellingTracer(
+        private val failure: CancellationException,
+        private val failsAtStart: Boolean,
+    ) : Tracer {
+        override fun startSpan(
+            name: String,
+            attributes: Map<String, Any>,
+        ): Span {
+            if (failsAtStart) throw failure
+            return object : Span by NoopSpan {
+                override val isRecording: Boolean = true
+
+                override fun end() = throw failure
+
+                override fun end(throwable: Throwable) = throw failure
+            }
+        }
+    }
+
+    @Test
+    fun `a scope close that throws once the call ended leaves its outcome and reaches the executor`() {
+        val boom = IllegalStateException("close")
+        val stage = CompletableFuture<Response>()
+        val reachedExecutor = LinkedBlockingQueue<Throwable>()
+        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .executor(reportingExecutor(reachedExecutor))
+                .propagate(closeFailingAt(2, boom))
+                .build()
+        val future = pipeline.sendAsync(sampleReq)
+        awaitDependent(stage)
+        stage.complete(TestExecutors.okResponse(sampleReq, body))
+        future.get(FAILSAFE_SECONDS, TimeUnit.SECONDS).close()
+        assertSame<Throwable?>(boom, reachedExecutor.poll(FAILSAFE_SECONDS, TimeUnit.SECONDS))
+        assertEquals(1, body.closeCount)
+    }
+
+    @Test
+    fun `a virtual-machine error from a scope close fails the call and leaves the executor's task`() {
+        val fatal = OutOfMemoryError("close")
+        val reachedExecutor = LinkedBlockingQueue<Throwable>()
+        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> CompletableFuture() }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .executor(reportingExecutor(reachedExecutor))
+                .propagate { Restorer { closingOnce(fatal) } }
+                .build()
+        val future = pipeline.sendAsync(sampleReq)
+        assertSame<Throwable?>(fatal, reachedExecutor.poll(FAILSAFE_SECONDS, TimeUnit.SECONDS))
+        assertSame(fatal, failureOf(future))
     }
 
     @Test
@@ -326,6 +565,39 @@ class SegmentFailureTest {
         transport: FakeHttpTransport,
         propagator: ContextPropagator,
     ): HttpPipeline = HttpPipeline.builder(transport).executor(pool).propagate(propagator).build()
+
+    /** Runs tasks on [pool], reporting what one throws, which the pool would only print. */
+    private fun reportingExecutor(thrown: LinkedBlockingQueue<Throwable>): Executor =
+        Executor { task ->
+            pool.execute {
+                try {
+                    task.run()
+                } catch (t: Throwable) {
+                    thrown.add(t)
+                }
+            }
+        }
+
+    private val fatalCloses = AtomicInteger()
+
+    private fun closingOnce(failure: Error): ContextScope =
+        ContextScope { if (fatalCloses.incrementAndGet() == 1) throw failure }
+
+    /** Fails [stage] with a retryable error once the engine waits on it. */
+    private fun failLater(stage: CompletableFuture<Response>) {
+        thread(isDaemon = true) {
+            awaitDependent(stage)
+            stage.completeExceptionally(IOException("retried"))
+        }
+    }
+
+    /** Answers [stage] once the engine waits on it. */
+    private fun answerLater(stage: CompletableFuture<Response>) {
+        thread(isDaemon = true) {
+            awaitDependent(stage)
+            stage.complete(TestExecutors.okResponse(sampleReq, body))
+        }
+    }
 
     private fun restoreFailingAt(
         segment: Int,

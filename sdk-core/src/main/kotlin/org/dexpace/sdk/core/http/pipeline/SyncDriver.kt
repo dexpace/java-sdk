@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.instrumentation.foldFailure
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
 import java.util.concurrent.locks.LockSupport
 import kotlin.coroutines.CoroutineContext
@@ -76,16 +77,29 @@ internal class SyncDriver(
         } catch (t: Throwable) {
             failure = t
         }
-        failure = scope.closeAfter(failure)
+        val ownFailure = failure
+        failure = scope.closeAfter(ownFailure)
         if (failure != null) {
             if (outcome !== COROUTINE_SUSPENDED) {
                 closeQuietly(outcome as Response?)
-                throw failure
+                throw if (failure === ownFailure) asCallerSees(failure) else asForeignCancellation(failure)
             }
             failSegmentExit(failure)
         }
-        return finishOrPark(outcome)
+        try {
+            return finishOrPark(outcome)
+        } catch (e: CancellationException) {
+            throw asCallerSees(e)
+        }
     }
+
+    /**
+     * Returns what the call ended with as `send` throws it: a cancellation is the call's own once the call
+     * was cancelled, and foreign otherwise, as an asynchronous call reports it. What closing the segment's
+     * scope threw is foreign either way.
+     */
+    private fun asCallerSees(error: Throwable): Throwable =
+        if (call.isCancelled) error else asForeignCancellation(error)
 
     /**
      * Cancels the call, which [finishOrPark] then ends with [cause] once it has unwound. A failure the
@@ -124,7 +138,7 @@ internal class SyncDriver(
         val res = terminalResult
         segmentExitFailure?.let {
             closeQuietly(res as? Response)
-            throw it
+            throw asForeignCancellation(it)
         }
         if (res is Throwable) {
             throw res

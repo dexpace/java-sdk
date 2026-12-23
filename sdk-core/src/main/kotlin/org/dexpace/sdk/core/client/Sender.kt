@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.client
 
 import org.dexpace.sdk.core.http.pipeline.EventLoopCheck
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.asForeignCancellation
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -240,10 +241,11 @@ private fun completeWithoutHandler(
 
 /**
  * Runs [handler] on [response] as a task on [executor]. An executor that throws fails [outer] with
- * what it threw and closes [response], unless the task already began; the task does nothing if that
- * happened first, so the response is closed at most once however the executor misbehaves (ASYNC-5),
- * and not at all by one that drops the task unrun. A virtual-machine error is rethrown, also one the
- * task threw when [executor] ran it in place.
+ * what it threw, a cancellation as an I/O error since no caller cancelled, and closes [response],
+ * unless the task already began; the task does nothing if that happened first, so the response is
+ * closed at most once however the executor misbehaves (ASYNC-5), and not at all by one that drops the
+ * task unrun. A virtual-machine error is rethrown, also one the task threw when [executor] ran it in
+ * place.
  */
 private fun <T> handOff(
     outer: HandlerFuture<T>,
@@ -256,7 +258,7 @@ private fun <T> handOff(
     fun failUnlessClaimed(cause: Throwable) {
         if (claimed.compareAndSet(false, true)) {
             closeQuietly(response)
-            outer.finishExceptionally(cause)
+            outer.finishExceptionally(asForeignCancellation(cause))
         }
     }
     try {

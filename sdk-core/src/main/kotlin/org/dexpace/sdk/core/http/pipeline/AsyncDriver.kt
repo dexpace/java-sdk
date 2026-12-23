@@ -201,7 +201,7 @@ internal class CallFuture(
 
     override fun recordRejection(cause: Throwable) {
         if (rejectionError == null) {
-            rejectionError = cause
+            rejectionError = asForeignCancellation(cause)
         }
     }
 
@@ -350,7 +350,7 @@ internal class CallFuture(
     internal fun completeFailureFromStart(error: Throwable) {
         recordRejection(error)
         call.cancel(byDeadline = false)
-        super.completeExceptionally(error)
+        super.completeExceptionally(asForeignCancellation(error))
     }
 
     private fun deliverResponse(response: Response) {

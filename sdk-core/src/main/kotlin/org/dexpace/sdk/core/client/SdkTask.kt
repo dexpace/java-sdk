@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.client
 
+import org.dexpace.sdk.core.http.pipeline.asForeignCancellation
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeUnreceivedValue
 import org.dexpace.sdk.core.internal.completeAsyncThroughOverrides
@@ -211,7 +212,7 @@ internal open class SdkTask<T>(
                 closeUnreceivedValue(future)
                 throw vm
             } catch (t: Throwable) {
-                future.completeExceptionally(t)
+                future.completeExceptionally(asForeignCancellation(t))
                 onFinish?.invoke(future)
             }
             return future

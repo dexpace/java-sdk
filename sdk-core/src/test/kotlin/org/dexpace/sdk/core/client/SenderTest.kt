@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -273,7 +274,7 @@ class SenderTest {
         val direct = Executor { it.run() }
 
         // 1. ResponseHandler throws CancellationException
-        val handlerCancel = java.util.concurrent.CancellationException("foreign-handler-cancel")
+        val handlerCancel = CancellationException("foreign-handler-cancel")
         val handlerBody = CloseCountingResponseBody.ofText("handler-cancel")
         val handlerFuture =
             Sender { req, _ -> okResponse(req, handlerBody) }
@@ -293,7 +294,7 @@ class SenderTest {
         assertEquals(1, handlerBody.closeCount, "response must be closed when handler throws CancellationException")
 
         // 2. Underlying sendAsync completes with a foreign CancellationException
-        val innerCancel = java.util.concurrent.CancellationException("foreign-inner-cancel")
+        val innerCancel = CancellationException("foreign-inner-cancel")
         val customSender = FutureSender { CompletableFuture<Response>().apply { completeExceptionally(innerCancel) } }
         val innerFuture =
             customSender.sendAsync(
@@ -419,6 +420,16 @@ class SenderTest {
         val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
         assertSame(thrown, failure.cause)
         assertEquals(1, body.closeCount, "the response must be closed once")
+    }
+
+    @Test
+    fun `a cancellation an executor throws from the default sendAsync does not read as the caller's`() {
+        val foreign = CancellationException("foreign")
+        val future = Sender { req, _ -> okResponse(req) }.sendAsync(sampleReq, RequestOptions.EMPTY) { throw foreign }
+        val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }.cause
+        assertIs<IOException>(failure)
+        assertSame<Throwable?>(foreign, failure.cause)
+        assertFalse(future.isCancelled)
     }
 
     @Test
