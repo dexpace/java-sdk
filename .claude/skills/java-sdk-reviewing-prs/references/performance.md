@@ -10,7 +10,7 @@ per-call allocation of the scenarios it names, so any other cost read off the co
 2. Count its work at n, 2n and 4n on that shape, on both trees, with a probe counting what it does
    (calls, bytes copied, objects allocated), never wall-clock time alone; grow each dimension a
    nested loop iterates on its own.
-3. Price the path every request takes, a step every pipeline runs or a header every request
+3. Price the path every request takes, a plugin or hook every pipeline runs or a header every request
    carries, against the path a body or a page adds.
 4. Read each body the change reads whole where streaming suffices, each copy of a buffer per chunk,
    and each collection that keeps its peak after it is cleared.

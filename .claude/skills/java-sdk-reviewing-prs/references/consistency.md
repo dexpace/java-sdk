@@ -6,9 +6,9 @@ meanings, so a reader who knows one part reads the next without relearning. It l
 and `java-sdk-designing-code`. Consistency is the last tiebreaker of `CLAUDE.md`'s style order:
 matching the code around it never defends what is unclear or wrong there.
 
-1. For each construct the change writes (a builder, an exception, a step, an option, a limit, a
-   test, a KDoc comment), find how the nearest code writes the same thing, in its package first,
-   and hold the change to that idiom (`references/consistency.md#match-the-codebase`).
+1. For each construct the change writes (a builder, an exception, a plugin, a hook, an option, a
+   limit, a test, a KDoc comment), find how the nearest code writes the same thing, in its package
+   first, and hold the change to that idiom (`references/consistency.md#match-the-codebase`).
 2. Hold each name to the one its package and `docs/product-spec.md` give the same concept, a
    second name being a finding, and each rule a change writes into `docs/` to every statement of
    the same rule elsewhere there, found by the construct's vocabulary

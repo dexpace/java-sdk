@@ -71,9 +71,9 @@ case's result on both trees.
   (`docs/product-spec.md` OBS-32 for the metric, as #338 records; OBS-44 for HTTP client spans).
 - **Why.** The old duration histogram recorded `ms` where the convention says seconds (#263); old
   spans never recorded `http.response.status_code` or marked a 4xx or 5xx as an error (#262).
-- **Probe.** At `941cb74`, `git grep -n -A2 'http.client.request.duration' -- 'sdk-core/src/main/*.kt'`
+- **Probe.** At `941cb74`, `git grep -n -A2 'http.client.request.duration' 941cb74 -- 'sdk-core/src/main/*.kt'`
   prints `unit = "ms"` in both instrumentation steps, and
-  `git grep -n -e 'setError(' -e 'setAttribute(' -- '*/src/main/*.kt' | grep -v 'fun set'`
+  `git grep -n -e 'setError(' -e 'setAttribute(' 941cb74 -- '*/src/main/*.kt' | grep -v 'fun set'`
   prints nothing.
 
 ## Check each crossing of an auth scheme's optional inputs, its header set on a Request

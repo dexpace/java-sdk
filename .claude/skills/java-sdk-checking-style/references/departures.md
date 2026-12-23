@@ -51,23 +51,24 @@ during initial adoption" and saying to "Tighten incrementally".
 - **Why.** `ccc72c7` moved the old instrumentation step's metric handles to `PUBLICATION`;
   `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/BodyPublishers.kt`
   still builds its writer executor under a default-mode `by lazy` (#478).
-- **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt'` lists
-  each default-mode `by lazy` in main sources: at #601's `f383b9f`, `BodyPublishers.kt`'s alone.
+- **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt' 'sdk-*/src/jmh/**.kt'` lists
+  each default-mode `by lazy` in production and benchmark sources; only `BodyPublishers.kt`'s
+  remains until #478 lands.
 
 ## Keep a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks
 `java-8-modules-on-jdk-8`
 
-- **Rule.** Rule kotlin-jvm 8.10 tests on JDK 21+, a library on each JDK it supports. Here
-  every published module but `sdk-transport-jdkhttp` (11) builds and tests Java 8 bytecode on a
-  JDK 8 toolchain (`CLAUDE.md`); only `sdk-core` also runs suites on 21. A finding asking such a
-  module to compile on 21 or call newer APIs is wrong; one asking to test more of it on a newer JDK
-  stands (#523).
+- **Rule.** Rule kotlin-jvm 8.10 tests on JDK 21+. Here every published module but
+  `sdk-transport-jdkhttp` (11) builds and tests Java 8 bytecode on JDK 8 (`CLAUDE.md`); `sdk-core`
+  and the three async adapters also run `testOnJdk21`, while `sdk-io-okio3`,
+  `sdk-transport-okhttp` and `sdk-serde-jackson` test only on JDK 8. Asking a Java 8 module to
+  compile on 21 or call newer APIs is wrong; asking to test the rest on 21 stands (#523).
 - **Why.** #6 kept modules on `jvmToolchain(8)` so the compiler refuses Java 9+ APIs and JDK 8
   consumers load the bytecode.
 - **Probe.** `./gradlew :sdk-io-okio3:test --rerun --info | grep "Starting process 'Gradle Test Executor"`
   names a JDK 8 `java`, `grep -c matrix .github/workflows/ci.yml` prints 0, and
-  `git grep -l 'id("dexpace.jdk21-tests")' -- '*.kts'` names `sdk-core` and no other published
-  Java 8 module.
+  `git grep -l 'id("dexpace.jdk21-tests")' -- '*.kts'` omits `sdk-io-okio3`,
+  `sdk-transport-okhttp` and `sdk-serde-jackson`.
 
 ## Compile interfaces with `JvmDefaultMode.NO_COMPATIBILITY`, not rule kotlin-jvm 1.10's compatibility mode
 `jvm-default-no-compatibility`
@@ -87,17 +88,17 @@ during initial adoption" and saying to "Tighten incrementally".
 ## Review the modules detekt skips against the rules it holds elsewhere
 `detekt-skipped-modules-reviewed`
 
-- **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp`
-  and `sdk-shrink-test` disable its task, so a line a change adds there is
-  held in review to detekt's defaults as amended by `config/detekt.yml`, or checked by running detekt
-  in a throwaway worktree with the module's disable block removed, on a JDK below 25, reading
-  findings on the change's lines only.
-- **Why.** `978b208`, `5085d74` and #106 disabled it for a crash detekt 1.23.x has on a JDK 25+ system
-  toolchain, and #8 wrote the skip into `CLAUDE.md`; it holds on CI's JDK 21 too (#326). At
-  `941cb74`, with the blocks removed, detekt crashes on JDK 27; on JDK 21 it runs and fails
-  `sdk-transport-jdkhttp` on findings already there, `sdk-shrink-test` too from `d9b4a86`.
-- **Probe.** Each task prints `SKIPPED` in
-  `./gradlew :sdk-transport-jdkhttp:detekt :sdk-shrink-test:detekt --console=plain`.
+- **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp` and
+  `sdk-shrink-test` disable its task, and `:sdk-benchmarks:detekt` reports `NO-SOURCE` because
+  `sdk-benchmarks` holds only `src/jmh`, so lines added in those three modules are held in review
+  to `config/detekt.yml` (or, for the two disabled modules, checked in a throwaway worktree with
+  the disable block removed on a JDK below 25).
+- **Why.** `978b208`, `5085d74` and #106 disabled detekt on JDK 11 modules for a detekt 1.23.x
+  crash on JDK 25+ toolchains (#8, #326); `sdk-benchmarks` has only `src/jmh`, which detekt's
+  default task does not scan. At `941cb74`, removing the blocks crashes on JDK 27 and reports
+  findings on JDK 21 (`d9b4a86` for `sdk-shrink-test`).
+- **Probe.** `./gradlew :sdk-transport-jdkhttp:detekt :sdk-shrink-test:detekt :sdk-benchmarks:detekt --console=plain`
+  prints `SKIPPED` for the first two and `NO-SOURCE` for `sdk-benchmarks`.
 
 ## Hold a function to rule 1.5's 60 lines, though detekt allows 80
 `function-length-sixty-in-review`

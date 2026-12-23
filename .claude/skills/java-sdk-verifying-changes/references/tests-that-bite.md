@@ -55,8 +55,8 @@ must hold so that the plant has something to redden.
 - **Rule.** A transport test runs against both transports' `builder()` clients, not only a client
   passed to `create`, pushes the setting under test past the native default, and asserts what
   `MockWebServer` records (framing headers, request count) or the native call's state, not only
-  body bytes or the future's state. Until #455's conformance suite runs one suite against both
-  transports, write each case in both test classes.
+  body bytes or the future's state. Add new shared transport cases to `HttpTransportContract` in
+  `sdk-plugin-testing` (which both transports run) rather than duplicating them per transport.
 - **Why.** `JdkHttpTransportTest.requestBodyStreamingPiped` compared MD5s while a 100 KiB upload
   went chunked (#241, fixed by #141); `perCallTimeoutHonouredWhenGenerousAndAbsent` delays 150 ms,
   inside OkHttp's default read timeout (#275); `nonReplayableBodyIsSentOnce` uses

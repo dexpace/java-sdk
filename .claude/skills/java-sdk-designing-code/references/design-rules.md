@@ -74,10 +74,10 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   documented never to throw (`docs/product-spec.md` CFG-5) returns its default on overflow.
 - **Why.** The Digest nonce count rendered negative after 2^31 requests (`c1fe733`); an
   out-of-range retry delay overflowed `toNanos()` mid-retry until #8;
-  `Configuration.parseDuration("200000000000000d")` throws `ArithmeticException` at `941cb74`
+  `Configuration.parseDuration("200000000000000d")` threw `ArithmeticException` at `941cb74`
   (#291).
 - **Probe.** At `941cb74`,
-  `git grep -nE 'Duration\.of(Minutes|Hours|Days)\(n\)' -- 'sdk-*/src/main/**.kt'` prints
+  `git grep -nE 'Duration\.of(Minutes|Hours|Days)\(n\)' 941cb74 -- 'sdk-*/src/main/**.kt'` prints
   `sdk-core/src/main/kotlin/org/dexpace/sdk/core/config/Configuration.kt` lines 229-231, outside
   any `try`.
 
@@ -104,8 +104,8 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Rule.** Where a transport pumps `RequestBody.writeTo` into a pipe or a native sink, a throw from
   `writeTo` reaches the native client as an error, never an end of stream: no `use {}` or
   `finally` closes that pipe or sink normally on the failure path, and the send fails rather than
-  ship a truncated body (`docs/product-spec.md` TRANSPORT-18). Until #455's conformance suite
-  lands, a test fails a body write midway on both transports.
+  ship a truncated body (`docs/product-spec.md` TRANSPORT-18). Cover mid-write body failure on both
+  transports (through `HttpTransportContract` in `sdk-plugin-testing` or each transport's suite).
 - **Why.** The JDK transport closed its pipe normally after `writeTo` threw, so a 128 KiB body
   failing after 8 KiB reached the server chunked as 8 KiB and `execute` returned 200 (#229, fixed by
   #141).
@@ -123,9 +123,9 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Why.** The old redirect step leaked the 3xx when `recreateRedirectRequest` threw, then closed
   the one it returned on a cycle (`b86a98c`, `796d9b6`); a throwing retry predicate leaked until #13;
   `shouldRedirect` throwing leaked until `RedirectStage` wrapped the hop loop (#282).
-- **Probe.** At #601's `f383b9f`,
-  `HttpPipeline.builder(transport).install(Redirect.builder().shouldRedirect { error("boom") }.build()).build().send(request)`
-  over a 302 with a close-counting body throws `boom` with one close.
+- **Probe.** `HttpPipeline.builder(transport).install(Redirect.builder().shouldRedirect { error("boom") }.build()).build().send(request)`
+  over a 302 with a close-counting body throws `boom` with one close (at `941cb74`, the old
+  redirect step threw with zero closes).
 
 ## Release a resource-holding view on every exit, a short-circuited Stream included
 `views-release-on-every-exit`
@@ -168,9 +168,9 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Why.** `writeAllInto` took `0` as end of stream until #13; the old logging response body's
   drain spun until #80 (#14); `bufferErrorBody`'s and `ResponseHandler`'s loops spun until
   `readNonZero` replaced them (#476).
-- **Probe.** At #601's `f383b9f`, `git grep -n 'readNonZero' -- 'sdk-core/src/main/**.kt'` lists
-  the converted loops, and `git grep -n -E '[.]read\(' -- 'sdk-core/src/main/**.kt'` lists the
-  other one-line reads: two conforming loops, a KDoc line and `tail.read`.
+- **Probe.** `git grep -n 'readNonZero' -- 'sdk-core/src/main/**.kt'` lists the converted loops,
+  and `git grep -n -E '[.]read\(' -- 'sdk-core/src/main/**.kt'` lists any remaining raw `read(`
+  call to inspect for zero-read handling.
 
 ## Read no byte past what the consumer asked for on a live source
 `no-read-ahead-on-a-live-source`
@@ -302,7 +302,7 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
   repeated `nextLink`. At `941cb74` the array grows to 4,194,304 bytes and paging runs past 1,000
   fetches.
 
-## Send no credential with a request re-aimed off the seed origin by a response
+## Send no credential with a request re-aimed off the trusted origins by a response
 `credentials-stay-with-the-seed-origin`
 
 - **Rule.** A request re-aimed by a response (redirect `Location`, `Link` `rel="next"`, 401 replay)
@@ -341,9 +341,10 @@ declaration may be added. `references/deciding-once.md` holds the facts decided 
 - **Why.** A second `@` made `URL.userInfo` null, so the fast path logged the password (#230);
   `;sig=` rode an allow-listed value (#313); fragment `key=value` tokens were logged verbatim until
   `6458a94`.
-- **Probe.** `grep -n -E '^\s+raw$|value else' sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/UrlRedactor.kt`
-  prints verbatim returns; at `941cb74`, `UrlRedactor.redact(URL("https://bob@corp.com:TOKEN@api.example.com/v1"))`
-  returned the input with `TOKEN`.
+- **Probe.** At `941cb74`,
+  `git grep -n -E '^\s+raw$|value else' 941cb74 -- 'sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/UrlRedactor.kt'`
+  prints both verbatim returns, and
+  `UrlRedactor.redact(URL("https://bob@corp.com:TOKEN@api.example.com/v1"))` returned `TOKEN`.
 
 ## Add a declaration or branch only with the production code that uses it
 `no-declaration-without-a-production-caller`

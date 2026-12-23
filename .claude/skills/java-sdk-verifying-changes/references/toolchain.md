@@ -22,17 +22,16 @@ A scoped Gradle run answers for the tasks it ran. What it skipped, it says nothi
 ## Run a branch the runtime JDK gates in a test on a JDK that takes it
 `jdk-gated-branch-runs-in-a-test`
 
-- **Rule.** A branch taken only on some JDKs (`client as? AutoCloseable` on 21 and later) runs in
-  a test task on a JDK that takes it. Until #503 (for `sdk-transport-jdkhttp`) or #523 (for the
-  Java 8 modules) lands, run that test on a second launcher by hand and say so in the PR.
-- **Why.** `JdkHttpTransport.close()` calls `java.net.http.HttpClient.close()` on JDK 21 and later, which waits
-  for open response bodies; the module's tests run only on JDK 11, so the hang ran in no test
-  (#242, `docs/product-spec.md` TRANSPORT-16).
-- **Probe.** `git grep -n -E 'as\? AutoCloseable|Runtime\.version\(\)' -- 'sdk-*/src/main/*.kt'`
-  lists gated branches. At `941cb74`, with a `MockWebServer` body still streaming, `close()`
-  returns at once on JDK 11 and is still blocked after 3 s once `tasks.test` in
-  `sdk-transport-jdkhttp/build.gradle.kts` adds
-  `javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })`.
+- **Rule.** A branch gated on the runtime JDK (`client is AutoCloseable` on 21+) runs in a test task
+  on a JDK that takes it. Modules applying `dexpace.jdk21-tests` (`sdk-core`, `sdk-plugin-testing`,
+  `sdk-transport-jdkhttp`, and the three async adapters) run `testOnJdk21` in `check`; elsewhere,
+  apply `dexpace.jdk21-tests` or run on a second launcher by hand and say so in the PR (#523).
+- **Why.** `JdkHttpTransport.close()` calls `HttpClient.close()` on JDK 21+, which waits for open
+  response bodies; the module's tests originally ran only on JDK 11, so the hang ran in no test
+  until `testOnJdk21` joined `check` (#242, `docs/product-spec.md` TRANSPORT-16).
+- **Probe.** `git grep -n -E '(is|as\?) AutoCloseable|Runtime\.version\(\)' -- 'sdk-*/src/main/*.kt'`
+  lists gated branches. At `941cb74`, with a `MockWebServer` body streaming, `close()` returned at
+  once on JDK 11 and blocked past 3 s on JDK 21.
 
 ## Disable a gate only under the condition that breaks it, then run it
 `gate-off-only-where-it-breaks`

@@ -19,8 +19,8 @@ design rules.
   size is declared across several modules (#348).
 - **Probe.** At `941cb74`,
   `git show 941cb74:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/response/exception/HttpExceptionFactory.kt | grep -c 'private const val SC_'`
-  prints 20; at #601's `f383b9f`, `git grep -nE '= *(8 \* 1024|8192L?)$' -- 'sdk-*/src/main/**.kt'`
-  lists, among other 8 KiB limits, a pump or chunk size in eight files across three modules.
+  prints 20, and `git grep -nE '= *(8 \* 1024|8192L?)$' 941cb74 -- 'sdk-*/src/main/**.kt'` lists
+  seven pump-size declarations beside two 8 KiB limits across three modules.
 
 ## Decide once the precedence of the keys a log event merges from several sources
 `one-precedence-for-merged-keys`

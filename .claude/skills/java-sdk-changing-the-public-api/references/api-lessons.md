@@ -206,9 +206,9 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
 
 - **Rule.** Expose a `List`, `Set` or `Map` as a `Collections.unmodifiable*` view of a copy or a
   copy per call (`HTTP-5`, `XCUT-15` in `docs/product-spec.md`); Kotlin's read-only type stops no
-  Java cast, and `toList()`/`toMap()`/`ArrayList`/`asList()` may return mutable collections. Until
-  #506, downcast and mutate each new accessor in a test, expecting `UnsupportedOperationException`
-  or an unchanged owner.
+  Java caller or cast, and `toList()`/`toMap()`/`ArrayList`/`asList()` may return mutable
+  collections. Until #506, downcast and mutate each new accessor in a test, expecting
+  `UnsupportedOperationException` or an unchanged owner.
 - **Why.** #201 dropped wrappers: `Headers.values` (#253), `ServerSentEvent.data` (#304) and the
   old pipeline's `steps` (#281) exposed mutable lists.
 - **Probe.** `git grep -n -E 'public val [a-zA-Z]+: (List|Set|Map)<[^=]*> = .*(toList\(\)|toMap\(\)|ArrayList\(|asList\(\)|toCollection\()' -- '*/src/main/*'`
@@ -243,9 +243,9 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
 - **Why.** `Span.NOOP` and `NoopSpan` are one singleton (#373); the old pipeline's `execute` only
   called `send`, and each async adapter exported both spellings, as `sendMono` and its `execute`
   alias (#447).
-- **Probe.** At #601's `f383b9f`,
-  `grep -n 'NOOP: Span = NoopSpan' sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/Span.kt`
-  prints the alias line; `git show a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipeline.kt | grep -n 'fun execute('`
+- **Probe.** `grep -n 'NOOP: Span = NoopSpan' sdk-core/src/main/kotlin/org/dexpace/sdk/core/instrumentation/Span.kt`
+  prints the alias line, and
+  `git show a204323:sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/HttpPipeline.kt | grep -n 'fun execute('`
   shows the removed `execute` alias.
 
 ## Give Java a short call by the declaration's kind, not a companion helper or an overload pair
@@ -253,8 +253,9 @@ which only a changed exception type breaks, and how Java reaches a Kotlin member
 
 - **Rule.** For a shorter Java form, an interface gets a delegating default overload; a class
   member or top-level function gets one function with a default argument and `@JvmOverloads`. Never
-  add a companion `@JvmStatic` helper taking the receiver, or two hand-written functions differing
-  by one argument (bar `references/api-lessons.md#added-parameter-moves-default-stub`).
+  add a companion `@JvmStatic` helper taking the receiver, nor, outside an interface, two
+  hand-written functions differing by one argument (bar
+  `references/api-lessons.md#added-parameter-moves-default-stub`).
 - **Why.** `Tracer` and the removed core counter/histogram instruments had companion helpers like
   `Tracer.startSpan(tracer, name)` (#366); Reactor and Netty duplicated `send` and `execute` with
   and without `options` (#434).
