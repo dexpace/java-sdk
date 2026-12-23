@@ -215,6 +215,7 @@ public abstract interface class org/dexpace/sdk/core/client/HttpTransport : java
 	public fun execute (Lorg/dexpace/sdk/core/http/request/Request;)Lorg/dexpace/sdk/core/http/response/Response;
 	public abstract fun execute (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;)Lorg/dexpace/sdk/core/http/response/Response;
 	public fun executeAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;)Ljava/util/concurrent/CompletionStage;
+	public fun isNonBlocking ()Z
 }
 
 public final class org/dexpace/sdk/core/client/ProxyOptions {
@@ -973,6 +974,7 @@ public final class org/dexpace/sdk/core/http/pipeline/plugins/Auth$Builder : org
 	public synthetic fun build ()Ljava/lang/Object;
 	public fun build ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Auth;
 	public final fun defaultSecurity (Lorg/dexpace/sdk/core/auth/SecurityRequirement;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Auth$Builder;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/plugins/Auth$Companion {
@@ -1023,6 +1025,7 @@ public final class org/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builde
 	public final fun keyGenerator (Lorg/dexpace/sdk/core/http/pipeline/plugins/IdempotencyKeyGenerator;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
 	public final fun methods (Ljava/util/Set;)Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
 	public final fun respectExisting (Z)Lorg/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Builder;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/plugins/Idempotency$Companion {
@@ -1037,7 +1040,7 @@ public final class org/dexpace/sdk/core/http/pipeline/plugins/Logging : org/dexp
 	public static final field Companion Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Companion;
 	public static final field ID Ljava/lang/String;
 	public static final field LEVEL Lorg/dexpace/sdk/core/http/request/AttributeKey;
-	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZLorg/dexpace/sdk/core/instrumentation/Tracer;IZLorg/dexpace/sdk/core/instrumentation/ClientLogger;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lorg/dexpace/sdk/core/http/pipeline/plugins/HttpLogLevel;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZLorg/dexpace/sdk/core/instrumentation/Tracer;IZLorg/dexpace/sdk/core/instrumentation/ClientLogger;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lorg/dexpace/sdk/core/http/pipeline/plugins/Logging$Builder;
 	public fun getId ()Ljava/lang/String;
 	public fun install (Lorg/dexpace/sdk/core/http/pipeline/HttpPipeline$Builder;)V
@@ -1236,6 +1239,7 @@ public final class org/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Builder 
 	public fun build ()Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent;
 	public final fun headerName (Lorg/dexpace/sdk/core/http/common/HttpHeaderName;)Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Builder;
 	public final fun mode (Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Mode;)Lorg/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Builder;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class org/dexpace/sdk/core/http/pipeline/plugins/UserAgent$Companion {

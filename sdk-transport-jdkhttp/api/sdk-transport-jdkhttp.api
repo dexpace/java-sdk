@@ -10,6 +10,7 @@ public final class org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport : org/dexp
 	public static final fun create (Ljava/net/http/HttpClient;Ljava/time/Duration;Lorg/dexpace/sdk/core/instrumentation/DroppedHeaderLogging;Ljava/time/Duration;)Lorg/dexpace/sdk/transport/jdkhttp/JdkHttpTransport;
 	public fun execute (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;)Lorg/dexpace/sdk/core/http/response/Response;
 	public fun executeAsync (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;)Ljava/util/concurrent/CompletionStage;
+	public fun isNonBlocking ()Z
 }
 
 public final class org/dexpace/sdk/transport/jdkhttp/JdkHttpTransport$Builder : org/dexpace/sdk/core/Builder {

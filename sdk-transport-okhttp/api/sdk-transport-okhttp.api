@@ -7,6 +7,7 @@ public final class org/dexpace/sdk/transport/okhttp/OkHttpTransport : org/dexpac
 	public static final fun create (Lokhttp3/OkHttpClient;)Lorg/dexpace/sdk/transport/okhttp/OkHttpTransport;
 	public static final fun create (Lokhttp3/OkHttpClient;Lorg/dexpace/sdk/core/instrumentation/DroppedHeaderLogging;)Lorg/dexpace/sdk/transport/okhttp/OkHttpTransport;
 	public fun execute (Lorg/dexpace/sdk/core/http/request/Request;Lorg/dexpace/sdk/core/client/Call;)Lorg/dexpace/sdk/core/http/response/Response;
+	public fun isNonBlocking ()Z
 }
 
 public final class org/dexpace/sdk/transport/okhttp/OkHttpTransport$Builder : org/dexpace/sdk/core/Builder {
