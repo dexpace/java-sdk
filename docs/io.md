@@ -222,8 +222,11 @@ typed values from the source.
 Under `HttpLogLevel.BODY_AND_HEADERS`, the `Logging` plugin uses two `internal` wrappers:
 
 - **`LoggableRequestBody`** (in `http/request/`, `internal`) wraps only **non-replayable**
-  request bodies with a `TeeSink` capped at `bodyPreviewMaxBytes` (`BODY-17`). Replayable bodies
-  (including `FileRequestBody`) are previewed separately and sent unwrapped (`BODY-41`).
+  request bodies with a `TeeSink` (via `TeeSink.Tap`) into a `ReentrantLock`-guarded
+  `BoundedPreviewBuffer` capped at `bodyPreviewMaxBytes`, switching to lock-free `AtomicLong`
+  byte counting once full so concurrent snapshot reads stay thread-safe (`BODY-17`, `XCUT-11`).
+  Replayable bodies (including `FileRequestBody`) are previewed separately and sent unwrapped
+  (`BODY-41`).
 
 - **`ObservedResponseBody`** (in `http/pipeline/plugins/`, `internal`) wraps response bodies
   and records up to `bodyPreviewMaxBytes` **as the caller reads**, emitting `http.response.body`
@@ -269,10 +272,13 @@ The HTTP integration code is built to use these fast paths:
 - `ObservedResponseBody` copies only up to the remaining preview cap from the caller's read
   buffer using `sink.copyTo(scratch, offset, toCapture)` and allocates no scratch buffer once
   the cap is reached.
-- `LoggableRequestBody` (for non-replayable bodies) uses [`TeeSink`][TeeSink], which encodes
-  each typed write **once** into a reused scratch buffer, then `copyTo(tap)` (segment-share)
-  plus `primary.write(scratch, n)` (segment-move). One encoding step plus two segment-level
-  operations, regardless of payload size.
+- `LoggableRequestBody` (for non-replayable bodies) uses [`TeeSink`][TeeSink] with a
+  `TeeSink.Tap` backed by a `ReentrantLock`-guarded `BoundedPreviewBuffer`. Each typed write
+  encodes **once** into a reused scratch buffer, copies at most the remaining bytes up to
+  `tapLimit` into the `BoundedPreviewBuffer`'s `ByteArray`, and drains the full staged chunk to
+  `primary.write(scratch, n)` (segment-move); once full, writes bypass the lock and update only
+  an `AtomicLong` byte counter. (`TeeSink`'s `Buffer`-tap constructor still uses segment-share
+  `copyTo(tap)` for `Buffer` taps per `IO-27`..`IO-29`.)
 - `RequestBody.create(formData, …)` percent-encodes the payload into a byte array at
   construction, so the send path is a plain `write(bytes)` with no provider lookup at all.
 
@@ -280,8 +286,8 @@ The HTTP integration code is built to use these fast paths:
 
 Logging multi-MB bodies as a single `ByteArray` is wasteful when you only want a small preview.
 `Logging` caps both request and response previews at `bodyPreviewMaxBytes` (default 8 KiB), and
-`LoggableRequestBody.snapshot(maxBytes: Int)` enforces the cap via `peek().readByteArray(maxBytes)`
-before bytes are copied out.
+`LoggableRequestBody.snapshot(maxBytes: Int)` (and `snapshotWithTotal(maxBytes: Int)`) copies
+at most `maxBytes` from the `ReentrantLock`-guarded `BoundedPreviewBuffer` without mutating it.
 
 ### Adapter implementation guidance
 

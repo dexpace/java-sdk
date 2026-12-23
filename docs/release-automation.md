@@ -34,8 +34,9 @@ pull requests merged since the previous release.
 - **`maven-publish` to the OSSRH Staging API compatibility service:** uploads reach the Portal only
   after a separate `POST /manual/upload/defaultRepository/<namespace>` from the same IP address;
   without it the Gradle task succeeds and nothing is published.
-- **One upload per module:** one independent deployment per published module (currently eight), so
-  a failure partway through leaves a partial release that can never be removed.
+- **One upload per module:** one independent deployment per published module (each module applying
+  `dexpace.published-module`), so a failure partway through leaves a partial release that can never
+  be removed.
 - **`USER_MANAGED` plus a manual publish in the Portal:** the environment approval is already the
   human gate; an out-of-band second step adds no check and can strand a validated release.
 - **Publishing from a workstation:** long-lived credentials on personal machines, and no
@@ -45,10 +46,10 @@ pull requests merged since the previous release.
 
 - `build-logic/src/main/kotlin/dexpace.published-module.gradle.kts` already configures the
   `library` publication, the shared POM, the `local` repository, and signing. Every published module
-  (currently eight: `sdk-core`, `sdk-io-okio3`, `sdk-async-coroutines`, `sdk-async-reactor`,
-  `sdk-async-netty`, `sdk-transport-okhttp`, `sdk-transport-jdkhttp`, and `sdk-serde-jackson`)
-  applies it; the unpublished modules (`sdk-plugin-testing`, `sdk-instrumentation-otel`,
-  `sdk-shrink-test`, `sdk-example`, and `sdk-benchmarks`) do not. No module build script changes.
+  (`sdk-core`, `sdk-io-okio3`, `sdk-async-coroutines`, `sdk-async-reactor`, `sdk-async-netty`,
+  `sdk-transport-okhttp`, `sdk-transport-jdkhttp`, and `sdk-serde-jackson`) applies it; the
+  unpublished modules (`sdk-plugin-testing`, `sdk-instrumentation-otel`, `sdk-shrink-test`,
+  `sdk-example`, and `sdk-benchmarks`) do not. No module build script changes.
   The follow-up should reword the plugin's comment on `local` ("CI must override this to publish to
   a real remote") to say that CI uploads this directory as a bundle.
 - The root `build.gradle.kts` adds `withSourcesJar()` / `withJavadocJar()`, makes archives

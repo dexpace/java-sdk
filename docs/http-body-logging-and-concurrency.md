@@ -52,7 +52,8 @@ underlying stream or blocking callers on eager drains.
 | `ObservedResponseBody.kt`   | `http.pipeline.plugins`| internal   | Record-as-read wrapper emitting `http.response.body` once (`BODY-38`)   |
 | `RequestBodyPreview.kt`     | `http.pipeline.plugins`| internal   | Bounded preview capture for replayable bodies vs. teeing single-use ones |
 | `LoggingStage.kt`           | `http.pipeline.plugins`| internal   | `Logging` plugin slot stage (`http.request`, `http.response`, `http.response.body`) |
-| `TeeSink.kt`                | `io`                   | internal   | `BufferedSink` that mirrors each write into a bounded tap `Buffer`      |
+| `BoundedPreviewBuffer.kt`   | `internal`             | internal   | Growable, cap-bounded `ByteArray` preview accumulator (`BODY-17`, `BODY-38`) |
+| `TeeSink.kt`                | `io`                   | internal   | `BufferedSink` that mirrors writes up to `tapLimit` into a `Buffer` or `TeeSink.Tap` |
 | `io/*.kt`                   | `io`                   | public     | Buffer-centric memory stream interfaces (see [I/O Module](io.md))       |
 
 ---
@@ -161,8 +162,9 @@ at `HttpLogLevel.HEADERS`, so side requests never log bodies.
    - Because the outgoing `Request` is **unwrapped**, transports still see `FileRequestBody`
      and can stream it directly from disk.
 2. **Non-replayable body (`BODY-17`)**: `Logging` wraps the body in `internal class
-   LoggableRequestBody`, which mirrors writes through a `TeeSink` capped at
-   `bodyPreviewMaxBytes`:
+   LoggableRequestBody`, which mirrors writes through a `TeeSink` (via `TeeSink.Tap`) into a
+   `ReentrantLock`-guarded `BoundedPreviewBuffer` capped at `bodyPreviewMaxBytes`, switching to
+   lock-free `AtomicLong` byte counting once full (`XCUT-11`):
 
 ```
 delegate.writeTo(...)
@@ -170,11 +172,12 @@ delegate.writeTo(...)
       ▼
    TeeSink
       │                    │
-      ▼ primary            ▼ tap (capped at tapLimit)
-  Transport BufferedSink   Buffer (segment-based)
-  (full wire payload)           │
+      ▼ primary            ▼ TeeSink.Tap (capped at tapLimit)
+  Transport BufferedSink   BoundedPreviewBuffer (ReentrantLock + ByteArray;
+  (full wire payload)      lock-free AtomicLong total once full)
+                                │
                                 ▼
-                         snapshot(maxBytes) → ByteArray (bounded prefix)
+                         snapshot(maxBytes) / snapshotWithTotal(maxBytes) → ByteArray
 ```
 
 Each `writeTo` clears the tap and resets `totalBytesWritten`, so retries do not accumulate bytes
@@ -281,18 +284,25 @@ incrementally with arriving bytes rather than pre-allocating to the declared `Co
 
 ### TeeSink
 
-`TeeSink` (package `org.dexpace.sdk.core.io`, `internal`) is a `BufferedSink` that mirrors every
-write into a tap `Buffer` while forwarding to a primary sink. Typed writes (`writeUtf8`,
-`writeString`, `write(ByteArray)`) are encoded **once** into a reused scratch buffer, then
-copied non-destructively into the tap and drained destructively into the primary. On an
-Okio-backed `Buffer`, both moves are segment-level operations.
+`TeeSink` (package `org.dexpace.sdk.core.io`, `internal`) is a `BufferedSink` that mirrors writes
+into a tap while forwarding the full payload to a primary sink (`IO-25`..`IO-29`). It supports a
+`Buffer` tap and a `TeeSink.Tap` callback:
 
-`TeeSink.close()` closes the primary sink; the tap belongs to `LoggableRequestBody` and is not a
-network resource. Direct buffer access (`tee.buffer`) is unsupported and throws — writing into
-the backing buffer would reach only the tap and silently corrupt the wire body.
+- **`Buffer` tap constructor (`IO-27`..`IO-29`)**: mirrors into a caller-supplied `Buffer`. Typed
+  writes (`writeUtf8`, `writeString`, `write(ByteArray)`) are encoded **once** into a reused
+  scratch buffer, copied non-destructively into the tap (`copyTo(tap)` — segment-share on Okio),
+  and drained destructively into the primary (segment-move on Okio).
+- **`TeeSink.Tap` constructor**: delivers mirrored slices to a callback, used by
+  `LoggableRequestBody` to copy up to `tapLimit` bytes into a `ReentrantLock`-guarded
+  `BoundedPreviewBuffer` and then count remaining bytes lock-free with `AtomicLong`.
+
+`TeeSink.close()`, `flush()`, and `emit()` forward to the primary sink only (`IO-29`), leaving
+the tap intact for later snapshotting. Direct buffer access (`tee.buffer`) is unsupported and
+throws (`IO-28`) — writing into the backing buffer would bypass mirroring or the primary sink
+and silently corrupt the wire body.
 
 `TeeSink` accepts a `tapLimit` (default `Long.MAX_VALUE`). Once reached, mirroring stops while
-the **full** payload continues to the primary sink — the wire body is never truncated.
+the **full** payload continues to the primary sink — the wire body is never truncated (`IO-26`).
 
 ---
 
@@ -300,8 +310,8 @@ the **full** payload continues to the primary sink — the wire body is never tr
 
 ### Why ReentrantLock Over synchronized
 
-`ObservedResponseBody` uses `ReentrantLock` rather than `synchronized` for virtual-thread
-compatibility:
+`ObservedResponseBody` and `LoggableRequestBody` use `ReentrantLock` rather than `synchronized`
+for virtual-thread compatibility:
 
 | Aspect                  | `synchronized`                                    | `ReentrantLock`                                  |
 |-------------------------|---------------------------------------------------|--------------------------------------------------|
@@ -324,8 +334,12 @@ atomic `emitted` once-guard:
 - `closed.compareAndSet(false, true)` guarantees the delegate `ResponseBody` is closed at most
   once on every exit path.
 
-`LoggableRequestBody` is single-writer (not thread-safe) and allocates its tap `Buffer` lazily
-using `LazyThreadSafetyMode.NONE`, taking no monitor lock at all.
+`LoggableRequestBody` assumes a single concurrent writer (`writeTo`), while readers on other
+threads (for example, the pipeline thread logging an early response while an async transport's
+writer is still streaming) may call `snapshot`, `snapshotWithTotal`, and `totalBytesWritten`
+concurrently (`XCUT-11`). Its `CaptureState` guards `BoundedPreviewBuffer` appends, resets, and
+snapshots with a narrow `ReentrantLock` (never held across transport writes) and switches to a
+lock-free `AtomicLong` byte counter once the preview cap is reached.
 
 ### Per-Concurrency-Model Guidance
 
@@ -353,8 +367,9 @@ try (ExecutorService vt = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-Because `ObservedResponseBody` uses `ReentrantLock` and never holds a lock across blocking I/O,
-virtual threads unmount cleanly from their carrier threads during reads and contention.
+Because `ObservedResponseBody` and `LoggableRequestBody` use `ReentrantLock` and never hold a lock
+across blocking I/O, virtual threads unmount cleanly from their carrier threads during reads,
+writes, and contention.
 
 #### Kotlin coroutines (`sdk-async-coroutines`)
 

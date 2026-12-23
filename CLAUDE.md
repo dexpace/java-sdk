@@ -140,9 +140,10 @@ Layered, from the bottom up:
    `Builder` + `newBuilder()`. `RequestBody.isReplayable()`/`toReplayable()`; `FileRequestBody` is
    a distinct file-backed type so transports can stream directly from disk without buffering the
    payload in memory.
-3. **Logging bodies** — internal `LoggableRequestBody` (TeeSink mirror on write) and `ObservedResponseBody`
-   (record-as-read observer with no read-ahead, preview snapshot, and race-safe consumed-once/close-once
-   guards).
+3. **Logging bodies** — internal `LoggableRequestBody` (`TeeSink` mirror via `TeeSink.Tap` into a
+   `ReentrantLock`-guarded `BoundedPreviewBuffer` with lock-free `AtomicLong` byte counting once full) and
+   `ObservedResponseBody` (record-as-read observer with no read-ahead, preview snapshot, and race-safe
+   consumed-once/close-once guards).
 4. **`Call` & `client/`** — one `Call` object per execution holds the call's state (id, merged
    `RequestOptions`, `Clock`, trust root, deadlines, cancellation flags, attempt/hop counters, abort hooks)
    across both sync and async drivers and side/forked calls.

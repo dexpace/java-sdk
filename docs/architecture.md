@@ -160,7 +160,7 @@ provider via `ServiceLoader`. Zero or multiple providers with no explicit instal
 | `IoProvider` | public | Single factory the adapter implements |
 | `Io` | public | `provider` getter + `installProvider(...)` |
 | `Sources` | internal | `Source.readNonZero` zero-byte-read guard (`IO-1`, `BODY-25`) |
-| `TeeSink` | internal | `BufferedSink` that mirrors writes into a `Buffer` for logging |
+| `TeeSink` | internal | `BufferedSink` that mirrors writes up to `tapLimit` into a `Buffer` or `TeeSink.Tap` |
 
 See [I/O Module](io.md) for full design documentation.
 
@@ -189,7 +189,7 @@ Request and response body logging have different designs:
 
 | Type | Package | Visibility | Role |
 |---|---|---|---|
-| `LoggableRequestBody` | `http.request` | internal | Wraps a `RequestBody` and mirrors bytes through a `TeeSink` into a `Buffer` during write (replayable bodies are left unwrapped for transport fast paths) |
+| `LoggableRequestBody` | `http.request` | internal | Wraps a non-replayable `RequestBody` and mirrors bytes through `TeeSink` (via `TeeSink.Tap`) into a `ReentrantLock`-guarded `BoundedPreviewBuffer` up to `tapLimit`, counting remaining bytes via lock-free `AtomicLong` for concurrent snapshot reads (`XCUT-11`; replayable bodies are left unwrapped for transport fast paths) |
 | `ObservedResponseBody` | `http.pipeline.plugins` | internal | Observes response-body bytes as the caller reads them without reading ahead (`BODY-38`), emitting a bounded preview copy once at EOF, read error, or `close()` |
 
 Optional read-ahead preview capture is opt-in via `Logging.Builder.readAheadPreview(true)`.
@@ -370,7 +370,7 @@ There is **no core metrics SPI** in `sdk-core`: metrics are implemented by subsc
 | `org.dexpace.sdk.core` | `Builder<out T>`, `@InternalDexpaceApi` |
 | `org.dexpace.sdk.core.operation` | `OperationParams`, `OperationRequestAssembler` |
 | `org.dexpace.sdk.core.config` | `Configuration` (`Configuration.Builder`, env/sysprop lookup — no global mutable slot), `Clock` |
-| `org.dexpace.sdk.core.internal` | `BuilderChecks`, `Closeables`, `DateTimeRfc1123`, `Futures`, `OutboundHeaderPolicy`, `ResponseAssembly`, `RetryUtils`, `SdkInfo`, `UrlParts`, `UrlResolver`, `Uuids`, `ValueEquality` |
+| `org.dexpace.sdk.core.internal` | Shared internal helpers — see [File Inventory](#file-inventory) |
 
 ---
 
@@ -669,7 +669,7 @@ keys on `Configuration`:
 | `http.response.exception` | `HttpException`, `HttpExceptionFactory`, `HttpExceptions`, `DeadlineExceededException`, `NetworkException`, `Retryable` |
 | `http.sse` | `ServerSentEvent`, `ServerSentEventParser` (internal), `ServerSentEventReader`, `ServerSentEventListener`, `SseEventMapper`, `SseStream`, `TypedSseStream`, `ServerSentEventExtensions` |
 | `instrumentation` | `Tracer`, `NoopTracer`, `Span`, `NoopSpan`, `TracingScope`, `ContextPropagator`, `Restorer`, `ContextScope`, `CapturedContext`, `MdcPropagator` (internal), `ClientLogger`, `LoggingEvent`, `LogLevel`, `UrlRedactor`, `HeaderValueRedactor` (internal), `DroppedHeaderLogging`, `SpanLoggingExtensions`, `LeakDetector` (internal) |
-| `internal` | `BuilderChecks`, `Closeables`, `DateTimeRfc1123`, `Futures`, `OutboundHeaderPolicy`, `ResponseAssembly`, `RetryUtils`, `SdkInfo`, `SseResponses`, `Timeouts`, `UrlParts`, `UrlResolver`, `Uuids`, `ValueEquality` |
+| `internal` | `BoundedPreviewBuffer`, `BuilderChecks`, `Closeables`, `DateTimeRfc1123`, `Futures`, `OutboundHeaderPolicy`, `ResponseAssembly`, `RetryUtils`, `SdkInfo`, `SseResponses`, `Timeouts`, `UrlParts`, `UrlResolver`, `Uuids`, `ValueEquality` |
 | `io` | `Source`, `Sink`, `BufferedSource`, `BufferedSink`, `Buffer`, `IoProvider`, `Io`, `Sources` (internal), `TeeSink` (internal) |
 | `operation` | `OperationParams`, `OperationRequestAssembler` (internal) |
 | `pagination` | `Page`, `PageInfo`, `CloseablePages`, `Paginator`, `AsyncPaginator`, `PaginationStrategy`, `CursorPaginationStrategy`, `CursorResult`, `PageNumberPaginationStrategy`, `LinkHeaderPaginationStrategy`, `ItemsExtractor`, `PagingOptions`, `RequestRebuilder` (internal), `PagedIterable`, `PageWalker` (internal), `PaginationInternal` (internal) |
