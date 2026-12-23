@@ -59,11 +59,19 @@ public object UrlParts {
         return URL(stripped)
     }
 
+    /** Percent-decodes a query-parameter name as UTF-8, or returns it as it is when an escape is malformed. */
+    internal fun decodeQueryParamName(encodedName: String): String =
+        try {
+            URLDecoder.decode(encodedName, "UTF-8")
+        } catch (_: Exception) {
+            encodedName
+        }
+
     /**
      * Normalizes an encoded query-parameter name by UTF-8 percent-decoding (falling back to the
      * raw name on malformed escapes) and lower-casing.
      */
-    internal fun normalizeQueryParamName(encodedName: String): String = safeDecode(encodedName).lowercase()
+    internal fun normalizeQueryParamName(encodedName: String): String = decodeQueryParamName(encodedName).lowercase()
 
     /**
      * Normalizes every entry of [names] through [normalizeQueryParamName].
@@ -106,11 +114,4 @@ public object UrlParts {
     }
 
     private fun asciiLower(c: Char): Char = if (c in 'A'..'Z') c + ('a' - 'A') else c
-
-    private fun safeDecode(encoded: String): String =
-        try {
-            URLDecoder.decode(encoded, "UTF-8")
-        } catch (_: Exception) {
-            encoded
-        }
 }

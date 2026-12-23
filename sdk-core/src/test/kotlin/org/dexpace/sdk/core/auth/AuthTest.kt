@@ -547,6 +547,57 @@ class AuthTest {
     }
 
     @Test
+    fun `a query API key replaces the parameters of its name a URL already carries`() =
+        runBothDrivers { driver ->
+            val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(
+                        Auth.builder()
+                            .authenticator(ApiKeyAuthenticator.query("qKey", "api_key", "new"))
+                            .defaultSecurity(SecurityRequirement.of("qKey"))
+                            .build(),
+                    ).build()
+            val stamped =
+                mapOf(
+                    "?api_key=new" to "?api_key=new",
+                    "?api_key=old&page=2" to "?page=2&api_key=new",
+                    "?page=2&api%5Fkey=old&api_key#top" to "?page=2&api_key=new#top",
+                    "?api_key=a&api_key=b" to "?api_key=new",
+                    // Other names and every other byte stay as they were.
+                    "?API_KEY=1&my_api_key=2&x=%zz&&y=a+b" to "?API_KEY=1&my_api_key=2&x=%zz&&y=a+b&api_key=new",
+                    "?q=api_key" to "?q=api_key&api_key=new",
+                )
+            for ((before, after) in stamped) {
+                execute(driver, pipeline, getRequest("https://api.example/items$before"), RequestOptions.EMPTY).close()
+                assertEquals("https://api.example/items$after", transport.requests.last().url.toExternalForm())
+            }
+        }
+
+    @Test
+    fun `a query API key a server echoes in a redirect is sent once`() =
+        runBothDrivers { driver ->
+            val transport =
+                FakeHttpTransport()
+                    .enqueueSync { req, _ ->
+                        okResponse(req).newBuilder()
+                            .status(Status.FOUND)
+                            .addHeader("Location", "https://api.example/moved?${req.url.query}")
+                            .build()
+                    }.respond { req, _ -> okResponse(req) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(
+                        Auth.builder()
+                            .authenticator(ApiKeyAuthenticator.query("qKey", "api_key", "new"))
+                            .defaultSecurity(SecurityRequirement.of("qKey"))
+                            .build(),
+                    ).build()
+            execute(driver, pipeline, getRequest("https://api.example/items?a=1"), RequestOptions.EMPTY).close()
+            assertEquals("https://api.example/moved?a=1&api_key=new", transport.requests.last().url.toExternalForm())
+        }
+
+    @Test
     fun `HttpBasicAuthenticator encodes UTF-8 credentials up front and allows whitespace-only per RFC 7617`() =
         runBothDrivers { driver ->
             val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }

@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.PercentEncoding
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.internal.UrlParts
 import java.net.URL
 import java.util.Collections
 
@@ -96,16 +97,21 @@ public class ApiKeyAuthenticator private constructor(
         val hashIndex = raw.indexOf('#')
         val withoutFragment = if (hashIndex < 0) raw else raw.substring(0, hashIndex)
         val fragment = if (hashIndex < 0) "" else raw.substring(hashIndex)
-        val queryIndex = withoutFragment.indexOf('?')
-        val separator =
-            when {
-                queryIndex < 0 -> "?"
-                queryIndex == withoutFragment.length - 1 || withoutFragment.endsWith('&') -> ""
-                else -> "&"
-            }
-        val updatedUrl = URL("$withoutFragment$separator$pair$fragment")
+        val others = withoutOwnParameter(withoutFragment.substringAfter('?', missingDelimiterValue = ""))
+        val separator = if (others.isEmpty() || others.endsWith('&')) "" else "&"
+        val updatedUrl = URL("${withoutFragment.substringBefore('?')}?$others$separator$pair$fragment")
         return request.newBuilder().url(updatedUrl).build()
     }
+
+    /**
+     * Returns [query] without the parameters this authenticator writes, every other one kept byte for
+     * byte. A server echoes the query it was sent in a redirect or a next-page link, so the key would
+     * otherwise be sent once more on each request that follows one (AUTH-26).
+     */
+    private fun withoutOwnParameter(query: String): String =
+        query.split('&')
+            .filterNot { UrlParts.decodeQueryParamName(it.substringBefore('=')) == paramName }
+            .joinToString("&")
 
     private fun stampCookie(request: Request): Request {
         val pair = checkNotNull(cookiePair) { "Cookie placement requires a cookie pair" }
@@ -145,8 +151,9 @@ public class ApiKeyAuthenticator private constructor(
         }
 
         /**
-         * Creates an [ApiKeyAuthenticator] that appends [name] with value [key] as a URL query
-         * parameter and registers [name] in [secretQueryParameters].
+         * Creates an [ApiKeyAuthenticator] that writes [name] with value [key] as a URL query
+         * parameter, replacing any the URL already has by that name, and registers [name] in
+         * [secretQueryParameters].
          *
          * @throws IllegalArgumentException if [scheme], [name], or [key] is blank.
          */
