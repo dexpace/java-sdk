@@ -40,6 +40,7 @@ import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.RecordingTracer
 import org.dexpace.sdk.core.testing.recordingEventSink
+import org.dexpace.sdk.core.testing.threadLocalPropagator
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import org.slf4j.event.Level
@@ -2095,7 +2096,7 @@ class LoggingTest {
     }
 
     @Test
-    fun `OBS-20 throwing logger VME during failure logging still closes response and ends attempt span`() {
+    fun `OBS-20 throwing logger VME during failure logging still ends attempt span`() {
         val oom = OutOfMemoryError("logger failure OOM")
         val delegate = FakeSlf4jLogger()
         val throwingOnWarn =
@@ -2126,6 +2127,59 @@ class LoggingTest {
             }
         assertSame(oom, thrown)
         assertTrue(tracer.spans[1].ended, "attempt span must still end in finally when failure logger throws VME")
+    }
+
+    @Test
+    fun `SEAM-30 LoggingStage closes response once when body mediaType or contentLength throws`() {
+        val mediaTypeBoom = IllegalStateException("mediaType boom")
+        val contentLengthBoom = IllegalStateException("contentLength boom")
+        assertPrepareResponseMetadataFailureClosesOnce(throwOnMediaType = mediaTypeBoom, throwOnContentLength = null)
+        assertPrepareResponseMetadataFailureClosesOnce(
+            throwOnMediaType = null,
+            throwOnContentLength = contentLengthBoom,
+        )
+    }
+
+    private fun assertPrepareResponseMetadataFailureClosesOnce(
+        throwOnMediaType: Throwable?,
+        throwOnContentLength: Throwable?,
+    ) {
+        val expected = checkNotNull(throwOnMediaType ?: throwOnContentLength)
+        val closeCount = AtomicInteger(0)
+        val body =
+            object : ResponseBody() {
+                override fun mediaType(): MediaType? = throwOnMediaType?.let { throw it }
+
+                override fun contentLength(): Long = throwOnContentLength?.let { throw it } ?: 4L
+
+                override fun source(): BufferedSource = OkioIoProvider.source("body".toByteArray())
+
+                override fun close() {
+                    closeCount.incrementAndGet()
+                }
+            }
+        val pipeline =
+            HttpPipeline.builder(
+                FakeHttpTransport().respond { req, _ ->
+                    Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).body(body).build()
+                },
+            )
+                .remove(Retry.ID)
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.BODY_AND_HEADERS)
+                        .readAheadPreview(true)
+                        .logger(ClientLogger.forTesting(FakeSlf4jLogger()))
+                        .build(),
+                )
+                .build()
+
+        val thrown =
+            assertFailsWith<Throwable> {
+                pipeline.send(Request.builder().get().url("https://api.example/meta-boom").build())
+            }
+        assertSame(expected, thrown)
+        assertEquals(1, closeCount.get(), "response must be closed exactly once when metadata inspection throws")
     }
 
     @Test
@@ -2210,18 +2264,6 @@ class LoggingTest {
             }
         }
     }
-
-    private fun threadLocalPropagator(
-        customCtx: ThreadLocal<String?>,
-    ): org.dexpace.sdk.core.instrumentation.ContextPropagator =
-        org.dexpace.sdk.core.instrumentation.ContextPropagator {
-            val captured = customCtx.get()
-            org.dexpace.sdk.core.instrumentation.Restorer {
-                val prev = customCtx.get()
-                customCtx.set(captured)
-                org.dexpace.sdk.core.instrumentation.ContextScope { customCtx.set(prev) }
-            }
-        }
 
     private fun readBodyWithPriorContext(
         readerExec: java.util.concurrent.ExecutorService,

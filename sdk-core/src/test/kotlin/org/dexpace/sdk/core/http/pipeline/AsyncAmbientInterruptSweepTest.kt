@@ -18,7 +18,7 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.client.TransportFailures
-import org.dexpace.sdk.core.client.isCallDeadlineAt
+import org.dexpace.sdk.core.client.remainingOnClock
 import org.dexpace.sdk.core.client.withEarliestDeadline
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
@@ -284,6 +284,19 @@ class AsyncAmbientInterruptSweepTest {
                 assertEquals(200, it.status.code)
             }
             // Ambient interrupt must not mask call-deadline checks while SyncDriver parks.
+            // Dispatch on background `bg` (not inline on the JUnit thread) so awaitResponse's 5 s
+            // bound deterministically catches a regression where SyncDriver stops checking deadlines.
+            val bgAmbientExec =
+                Executor { task ->
+                    bg.execute {
+                        Thread.currentThread().interrupt()
+                        try {
+                            task.run()
+                        } finally {
+                            Thread.interrupted()
+                        }
+                    }
+                }
             val stallingTransport =
                 object : HttpTransport {
                     override fun execute(
@@ -301,8 +314,13 @@ class AsyncAmbientInterruptSweepTest {
                     .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
                     .build()
             val deadlineOpts = RequestOptions.builder().timeout(Duration.ofMillis(40)).build()
-            assertFailsWith<DeadlineExceededException> {
-                awaitResponse(deadlinePipeline.sendAsync(request("/intercept-deadline"), deadlineOpts, exec))
+            val future = deadlinePipeline.sendAsync(request("/intercept-deadline"), deadlineOpts, bgAmbientExec)
+            try {
+                assertFailsWith<DeadlineExceededException> {
+                    awaitResponse(future)
+                }
+            } finally {
+                future.cancel(true)
             }
         } finally {
             bg.shutdownNow()
@@ -680,7 +698,7 @@ class AsyncAmbientInterruptSweepTest {
     }
 
     @Test
-    fun `cross-clock withEarliestDeadline and isCallDeadlineAt distinguish call vs attempt deadlines accurately`() {
+    fun `cross-clock withEarliestDeadline distinguishes call vs attempt deadlines accurately`() {
         val outerClock = FixedClock()
         val innerClock = FixedClock()
         // Offset innerClock far ahead of outerClock (mimicking Clock.SYSTEM vs FixedClock(0)).
@@ -695,28 +713,30 @@ class AsyncAmbientInterruptSweepTest {
         val inner = Call(Call.nextId(), RequestOptions.EMPTY, innerClock, parent = outer)
 
         // Only call deadline active (60s)
-        inner.withEarliestDeadline { deadline, isCall ->
+        inner.withEarliestDeadline { ownerClock, deadline, isCall ->
+            assertSame(outerClock, ownerClock, "ownerClock must be outerClock")
             assertTrue(isCall, "call deadline alone must report isCallDeadline=true")
-            assertTrue(inner.isCallDeadlineAt(deadline), "isCallDeadlineAt must agree across clocks")
-            assertEquals(Duration.ofSeconds(60).toNanos(), inner.nanosUntil(deadline))
+            assertEquals(Duration.ofSeconds(60).toNanos(), remainingOnClock(deadline, ownerClock.monotonic()))
         }
 
         // Start shorter attempt deadline (2s < 60s): attempt deadline wins
         outer.startAttemptDeadline()
-        inner.withEarliestDeadline { deadline, isCall ->
+        inner.withEarliestDeadline { ownerClock, deadline, isCall ->
+            assertSame(outerClock, ownerClock, "ownerClock must be outerClock")
             assertFalse(isCall, "shorter attempt deadline must report isCallDeadline=false")
-            assertFalse(inner.isCallDeadlineAt(deadline), "isCallDeadlineAt must not misclassify attempt deadline")
-            assertEquals(Duration.ofSeconds(2).toNanos(), inner.nanosUntil(deadline))
+            assertEquals(Duration.ofSeconds(2).toNanos(), remainingOnClock(deadline, ownerClock.monotonic()))
         }
 
         // Live Clock.SYSTEM inner vs FixedClock(0) outer: zero drift via withEarliestDeadline
         val liveInner = Call(Call.nextId(), RequestOptions.EMPTY, Clock.SYSTEM, parent = outer)
         outer.stopAttemptDeadline()
-        liveInner.withEarliestDeadline { _, isCall ->
+        liveInner.withEarliestDeadline { ownerClock, _, isCall ->
+            assertSame(outerClock, ownerClock)
             assertTrue(isCall, "withEarliestDeadline must classify outer FixedClock call deadline with live inner")
         }
         outer.startAttemptDeadline()
-        liveInner.withEarliestDeadline { _, isCall ->
+        liveInner.withEarliestDeadline { ownerClock, _, isCall ->
+            assertSame(outerClock, ownerClock)
             assertFalse(isCall, "withEarliestDeadline must classify outer FixedClock attempt deadline with live inner")
         }
     }

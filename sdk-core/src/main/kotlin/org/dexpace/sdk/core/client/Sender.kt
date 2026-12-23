@@ -20,6 +20,7 @@ import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.ExternalCompletionFuture
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.closeUnreceivedValue
 import java.io.IOException
 import java.util.concurrent.CancellationException
@@ -198,8 +199,7 @@ private inline fun <R> withRestoredMdc(
     }
     failure = scope.closeAfter(failure)
     if (failure != null) {
-        closeQuietly(result as? AutoCloseable)
-        throw failure
+        throw closeSuppressing(result as? AutoCloseable, failure)
     }
     @Suppress("UNCHECKED_CAST")
     return result as R
@@ -292,8 +292,11 @@ private fun <T> handOff(
 
     fun failUnlessClaimed(cause: Throwable) {
         if (claimed.compareAndSet(false, true)) {
-            closeQuietly(response)
-            outer.finishExceptionally(asForeignCancellation(cause))
+            val reported = closeSuppressing(response, asForeignCancellation(cause))
+            outer.finishExceptionally(reported)
+            if (reported is VirtualMachineError) {
+                throw reported
+            }
         }
     }
     try {
@@ -324,12 +327,10 @@ private fun <T> runHandlerWithMdc(
         try {
             mdcRestorer.restore()
         } catch (vm: VirtualMachineError) {
-            closeQuietly(response)
-            outer.finishExceptionally(vm)
-            throw vm
+            failHandlerMdcRestore(outer, response, vm)
+            return
         } catch (t: Throwable) {
-            closeQuietly(response)
-            outer.finishExceptionally(normalizeHandlerError(t))
+            failHandlerMdcRestore(outer, response, normalizeHandlerError(t))
             return
         }
     var thrown: Throwable? = null
@@ -344,6 +345,18 @@ private fun <T> runHandlerWithMdc(
     }
 }
 
+private fun failHandlerMdcRestore(
+    outer: HandlerFuture<*>,
+    response: Response,
+    primary: Throwable,
+) {
+    val reported = closeSuppressing(response, primary)
+    outer.finishExceptionally(reported)
+    if (reported is VirtualMachineError) {
+        throw reported
+    }
+}
+
 private fun <T> runHandler(
     outer: HandlerFuture<T>,
     handler: ResponseHandler<T>,
@@ -354,14 +367,7 @@ private fun <T> runHandler(
         return
     }
     try {
-        val value =
-            response.use {
-                try {
-                    handler.handle(it)
-                } finally {
-                    outer.stopHandling()
-                }
-            }
+        val value = invokeHandlerAndClose(outer, handler, response)
         if (!outer.finishNormally(value) && value is AutoCloseable && value !== response) {
             // The future was settled while the handler ran, by its caller or by sendAsync failing
             // it before rethrowing, so nobody receives this result: close it, as SdkTask closes
@@ -374,6 +380,30 @@ private fun <T> runHandler(
     } catch (t: Throwable) {
         outer.finishExceptionally(normalizeHandlerError(t))
     }
+}
+
+private fun <T> invokeHandlerAndClose(
+    outer: HandlerFuture<T>,
+    handler: ResponseHandler<T>,
+    response: Response,
+): T {
+    val value =
+        try {
+            try {
+                handler.handle(response)
+            } finally {
+                outer.stopHandling()
+            }
+        } catch (t: Throwable) {
+            throw closeSuppressing(response, normalizeHandlerError(t))
+        }
+    try {
+        response.close()
+    } catch (t: Throwable) {
+        val orphan = if (value is AutoCloseable && value !== response) value else null
+        throw closeSuppressing(orphan, t)
+    }
+    return value
 }
 
 private fun normalizeHandlerError(error: Throwable): Throwable =

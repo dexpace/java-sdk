@@ -15,6 +15,8 @@ import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.client.nanosUntilOnClock
+import org.dexpace.sdk.core.client.remainingOnClock
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.client.withEarliestDeadline
 import org.dexpace.sdk.core.http.response.Response
@@ -23,6 +25,7 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.time.Duration
@@ -85,7 +88,7 @@ internal interface ResumptionTask : Runnable {
      */
     fun tryClaim(): Boolean
 
-    fun closeCarriedResponse()
+    fun closeCarriedResponseSuppressing(primary: Throwable): Throwable
 
     /** Resumes the call with [cause]; only after [tryClaim] returned `true` to the caller. */
     fun unwindRejected(cause: Throwable)
@@ -321,8 +324,7 @@ internal object Suspensions {
         isTransportStage: Boolean,
     ): T {
         if (call.isSelfOrAncestorAborted()) {
-            closeCompletedResponse(cf)
-            throw call.selfOrAncestorAbortException()
+            throw closeCompletedResponseSuppressing(cf, call.selfOrAncestorAbortException())
         }
         val value = readDoneFutureValue(call, cf, isTransportStage)
         if (isTransportStage) {
@@ -345,7 +347,10 @@ internal object Suspensions {
             throw mapStageThrowable(call, e, isTransportStage)
         }
 
-    private fun <T> closeCompletedResponse(cf: CompletableFuture<T>) {
+    private fun <T> closeCompletedResponseSuppressing(
+        cf: CompletableFuture<T>,
+        primary: Throwable,
+    ): Throwable {
         val value =
             try {
                 cf.getNow(null)
@@ -356,9 +361,7 @@ internal object Suspensions {
                 // Stage completed exceptionally, so it holds no Response to close.
                 null
             }
-        if (value is Response) {
-            closeQuietly(value)
-        }
+        return closeSuppressing(value as? Response, primary)
     }
 
     @Throws(IOException::class)
@@ -383,8 +386,8 @@ internal object Suspensions {
         call: Call,
         future: CompletableFuture<T>,
     ): T =
-        call.withEarliestDeadline { deadlineNanos, isCallDeadline ->
-            val remNanos = call.nanosUntil(deadlineNanos)
+        call.withEarliestDeadline { ownerClock, ownerDeadlineNanos, isCallDeadline ->
+            val remNanos = nanosUntilOnClock(ownerClock, ownerDeadlineNanos)
             if (remNanos <= 0L) {
                 throw handleBlockingDeadlineExpiry(call, null, isCallDeadline)
             }
@@ -392,7 +395,7 @@ internal object Suspensions {
             // re-armed or coming into force while it waits is not followed, a known limitation against
             // CALL-8 and CALL-5 (#604).
             try {
-                call.getBeforeDeadline(future, deadlineNanos, remNanos)
+                call.getBeforeDeadline(future, ownerClock, ownerDeadlineNanos, remNanos)
             } catch (e: Throwable) {
                 throw translateBlockingAwaitError(call, e, isCallDeadline)
             }
@@ -623,8 +626,8 @@ private abstract class TimedLeaf<T>(
             try {
                 call.context.enterSegment()
             } catch (t: Throwable) {
-                closeCarriedResponse()
-                continuation.resumeWith(Result.failure(t))
+                val reported = closeCarriedResponseSuppressing(t)
+                continuation.resumeWith(Result.failure(reported))
                 return
             }
         var thrown: Throwable? = null
@@ -685,11 +688,11 @@ private class StageLeaf<T>(
         // The timer is armed for the deadline in force when the wait begins: one stopped, re-armed or
         // coming into force before it fires is not followed, a known limitation against CALL-8 and
         // CALL-5 (#604), as for the blocking wait.
-        call.withEarliestDeadline { deadlineNanos, isCallDeadline ->
-            if (deadlineNanos == Call.NO_DEADLINE) {
+        call.withEarliestDeadline { ownerClock, ownerDeadlineNanos, isCallDeadline ->
+            if (ownerDeadlineNanos == Call.NO_DEADLINE) {
                 return
             }
-            val delayNanos = call.nanosUntil(deadlineNanos).coerceAtLeast(0L)
+            val delayNanos = remainingOnClock(ownerDeadlineNanos, ownerClock.monotonic()).coerceAtLeast(0L)
             scheduleTimer(scheduler, delayNanos, isDeadlineExpiry = true, isCallDeadline = isCallDeadline)
         }
     }
@@ -714,12 +717,10 @@ private class StageLeaf<T>(
         // Not used by StageLeaf.
     }
 
-    override fun closeCarriedResponse() {
+    override fun closeCarriedResponseSuppressing(primary: Throwable): Throwable {
         val value = outcomeValue
         outcomeValue = null
-        if (value is Response) {
-            closeQuietly(value)
-        }
+        return closeSuppressing(value as? Response, primary)
     }
 
     override fun deliverOutcome() {
@@ -732,10 +733,8 @@ private class StageLeaf<T>(
         val value = outcomeValue
         outcomeValue = null
         if (call.isSelfOrAncestorAborted()) {
-            if (value is Response) {
-                closeQuietly(value)
-            }
-            continuation.resumeWith(Result.failure(call.selfOrAncestorAbortException()))
+            val reported = closeSuppressing(value as? Response, call.selfOrAncestorAbortException())
+            continuation.resumeWith(Result.failure(reported))
             return
         }
         if (isTransportStage) {
@@ -771,9 +770,9 @@ private class DelayLeaf(
         // As the stage's timer is, this one is armed for the deadline in force when the delay begins:
         // one stopped, re-armed or coming into force before it fires is not followed, a known
         // limitation against CALL-8 and CALL-5 (#604).
-        call.withEarliestDeadline { deadlineNanos, winnerIsCall ->
-            if (deadlineNanos != Call.NO_DEADLINE) {
-                val remNanos = call.nanosUntil(deadlineNanos).coerceAtLeast(0L)
+        call.withEarliestDeadline { ownerClock, ownerDeadlineNanos, winnerIsCall ->
+            if (ownerDeadlineNanos != Call.NO_DEADLINE) {
+                val remNanos = remainingOnClock(ownerDeadlineNanos, ownerClock.monotonic()).coerceAtLeast(0L)
                 // Parity with Call.sleep (CALL-8): only a duration strictly longer than remaining time
                 // (or an already-expired deadline) fails with the deadline error; duration == remaining
                 // completes normally.
@@ -793,9 +792,7 @@ private class DelayLeaf(
         }
     }
 
-    override fun closeCarriedResponse() {
-        // DelayLeaf carries no Response.
-    }
+    override fun closeCarriedResponseSuppressing(primary: Throwable): Throwable = primary
 
     override fun deliverOutcome() {
         val err = outcomeError

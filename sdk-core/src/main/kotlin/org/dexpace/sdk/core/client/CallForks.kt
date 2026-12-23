@@ -11,8 +11,10 @@ import org.dexpace.sdk.core.http.pipeline.asForeignCancellation
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.closeAfter
-import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.closeUnreceivedValue
+import org.dexpace.sdk.core.internal.lockYielding
+import org.dexpace.sdk.core.internal.withLockYielding
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.Callable
@@ -93,8 +95,7 @@ private fun <T> executeForkBody(
     failure = contextScope.closeAfter(failure)
     if (failure != null) {
         // A scope that throws as it closes fails the fork, so nobody receives what it computed.
-        closeQuietly(result as? AutoCloseable)
-        throw failure
+        throw closeSuppressing(result as? AutoCloseable, failure)
     }
     @Suppress("UNCHECKED_CAST")
     return result as T

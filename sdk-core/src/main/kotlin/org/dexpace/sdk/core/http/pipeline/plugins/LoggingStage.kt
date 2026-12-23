@@ -267,24 +267,52 @@ internal class LoggingStage(
         if (ctx.level != HttpLogLevel.BODY_AND_HEADERS || body == null || logger == null) {
             return PreparedResponse(raw, readAheadObservation = null, mediaType = null)
         }
-        val mediaType = effectiveMediaType(body, raw)
-        val declaredLength = body.contentLength()
-        val canReadAhead =
-            ctx.infoEnabled &&
+        val mediaType: MediaType?
+        val canReadAhead: Boolean
+        try {
+            mediaType = effectiveMediaType(body, raw)
+            val declaredLength = body.contentLength()
+            canReadAhead =
+                ctx.infoEnabled &&
                 plugin.readAheadPreview &&
                 declaredLength in 0L..ctx.maxPreview.toLong() &&
                 !isEventStream(mediaType)
+        } catch (t: Throwable) {
+            throw closeSuppressing(raw, t)
+        }
         if (canReadAhead) {
-            // Response.peek already closes `raw` on throw (BODY-26, BODY-40).
-            // Peek one byte past maxPreview so an under-reported contentLength() still marks truncated (OBS-36).
-            val peekLimit = minOf(ctx.maxPreview.toLong() + 1L, Buffer.MAX_BYTE_ARRAY_SIZE.toLong())
-            val peeked = raw.peek(peekLimit)
+            return prepareReadAheadResponse(raw, ctx, mediaType)
+        }
+        return wrapObservedResponse(raw, body, logger, ctx, mediaType)
+    }
+
+    private fun prepareReadAheadResponse(
+        raw: Response,
+        ctx: AttemptContext,
+        mediaType: MediaType?,
+    ): PreparedResponse {
+        // Response.peek already closes `raw` on throw (BODY-26, BODY-40).
+        // Peek one byte past maxPreview so an under-reported contentLength() still marks truncated (OBS-36).
+        val peekLimit = minOf(ctx.maxPreview.toLong() + 1L, Buffer.MAX_BYTE_ARRAY_SIZE.toLong())
+        val peeked = raw.peek(peekLimit)
+        return try {
             val peekedBytes = peeked.preview()
             val truncated = peekedBytes.size > ctx.maxPreview
             val previewBytes = if (truncated) peekedBytes.copyOf(ctx.maxPreview) else peekedBytes
             val obs = BodyObservation(previewBytes, peekedBytes.size.toLong(), truncated = truncated, error = null)
-            return PreparedResponse(peeked.response, readAheadObservation = obs, mediaType = mediaType)
+            PreparedResponse(peeked.response, readAheadObservation = obs, mediaType = mediaType)
+        } catch (t: Throwable) {
+            throw closeSuppressing(peeked.response, t)
         }
+    }
+
+    private fun wrapObservedResponse(
+        raw: Response,
+        body: ResponseBody,
+        logger: ClientLogger,
+        ctx: AttemptContext,
+        mediaType: MediaType?,
+    ): PreparedResponse {
         val request = ctx.preparedReq.outgoing
         val redactedUrl = ctx.redactedUrl
         val callContext = ctx.call.context

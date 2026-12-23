@@ -54,26 +54,30 @@ private const val MAX_BUFFERED_ERROR_BODY_BYTES: Long = 1L * 1024 * 1024
 public fun Response.buffered(maxBytes: Long): Response {
     requireValidMaxBytes(maxBytes)
     val original = body ?: return this
-    val mediaType = original.mediaType()
-    val bytes =
-        this.use {
-            val buffer = Io.provider.buffer()
-            val src = original.source()
-            var total = 0L
-            val limit = maxBytes + 1L
-            while (total < limit) {
-                val toRead = minOf(READ_CHUNK_BYTES, limit - total)
-                val n = src.readNonZero(buffer, toRead)
-                if (n < 0L) {
-                    break
-                }
-                total += n
-                if (total > maxBytes) {
-                    throw IOException("Response body exceeded maxBytes limit of $maxBytes")
-                }
+    val mediaType: MediaType?
+    val bytes: ByteArray
+    try {
+        mediaType = original.mediaType()
+        val buffer = Io.provider.buffer()
+        val src = original.source()
+        var total = 0L
+        val limit = maxBytes + 1L
+        while (total < limit) {
+            val toRead = minOf(READ_CHUNK_BYTES, limit - total)
+            val n = src.readNonZero(buffer, toRead)
+            if (n < 0L) {
+                break
             }
-            buffer.readByteArray()
+            total += n
+            if (total > maxBytes) {
+                throw IOException("Response body exceeded maxBytes limit of $maxBytes")
+            }
         }
+        bytes = buffer.readByteArray()
+    } catch (t: Throwable) {
+        throw closeSuppressing(this, t)
+    }
+    close()
     val replayable = ReplayableBytesResponseBody(mediaType, bytes)
     return newBuilder().body(replayable).build()
 }
@@ -263,21 +267,25 @@ private fun bufferErrorBody(response: Response): Response {
         response.close()
         return response
     }
-    val mediaType = original.mediaType()
-    val bytes =
-        response.use {
-            val buffer = Io.provider.buffer()
-            val src = original.source()
-            var remaining = MAX_BUFFERED_ERROR_BODY_BYTES
-            while (remaining > 0L) {
-                val n = src.readNonZero(buffer, remaining)
-                if (n < 0L) {
-                    break
-                }
-                remaining -= n
+    val mediaType: MediaType?
+    val bytes: ByteArray
+    try {
+        mediaType = original.mediaType()
+        val buffer = Io.provider.buffer()
+        val src = original.source()
+        var remaining = MAX_BUFFERED_ERROR_BODY_BYTES
+        while (remaining > 0L) {
+            val n = src.readNonZero(buffer, remaining)
+            if (n < 0L) {
+                break
             }
-            buffer.readByteArray()
+            remaining -= n
         }
+        bytes = buffer.readByteArray()
+    } catch (t: Throwable) {
+        throw closeSuppressing(response, t)
+    }
+    response.close()
     val replayable = ReplayableBytesResponseBody(mediaType, bytes)
     return response.newBuilder().body(replayable).build()
 }

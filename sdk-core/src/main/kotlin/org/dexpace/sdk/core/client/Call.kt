@@ -281,14 +281,15 @@ public class Call private constructor(
      * attempt deadline, including any parent call's active deadlines when bound), `null` when no
      * deadline is in force, or [Duration.ZERO] once a deadline has passed. Never negative.
      */
-    public fun remaining(): Duration? {
-        val deadlineNanos = earliestDeadlineNanos()
-        if (deadlineNanos == NO_DEADLINE) {
-            return null
+    public fun remaining(): Duration? =
+        withEarliestDeadline { ownerClock, ownerDeadlineNanos, _ ->
+            if (ownerDeadlineNanos == NO_DEADLINE) {
+                null
+            } else {
+                val rem = remainingOnClock(ownerDeadlineNanos, ownerClock.monotonic())
+                if (rem <= 0L) Duration.ZERO else Duration.ofNanos(rem)
+            }
         }
-        val rem = nanosUntil(deadlineNanos)
-        return if (rem <= 0L) Duration.ZERO else Duration.ofNanos(rem)
-    }
 
     /**
      * Sleeps interruptibly for [duration] using the pipeline [Clock], bounded by the active
@@ -588,32 +589,23 @@ public class Call private constructor(
 
     /**
      * Returns the time left before the earliest active deadline across this call and all bound
-     * parents, as [nanosUntil] gives it, leaving out this call's own attempt deadline when
-     * [includeOwnAttempt] is `false`: `Long.MAX_VALUE` with none in force, as when one is stopped
-     * after a caller checked [hasAnyDeadlineInForce].
+     * parents, evaluated on the winning deadline's own clock, leaving out this call's own attempt
+     * deadline when [includeOwnAttempt] is `false`: `Long.MAX_VALUE` with none in force, as when
+     * one is stopped after a caller checked [hasAnyDeadlineInForce].
      */
     @JvmSynthetic
     internal fun remainingNanos(includeOwnAttempt: Boolean = true): Long =
-        nanosUntil(earliestDeadlineNanos(includeOwnAttempt))
+        withEarliestDeadline(includeOwnAttempt) { ownerClock, ownerDeadlineNanos, _ ->
+            nanosUntilOnClock(ownerClock, ownerDeadlineNanos)
+        }
 
     /**
-     * The time left on this call's clock before [deadlineNanos], a reading of
-     * [earliestDeadlineNanos]: `Long.MAX_VALUE` for [NO_DEADLINE], which the subtraction would
-     * overflow on a clock reading below zero, a reading CFG-16 allows.
+     * The time left on this call's clock before [deadlineNanos] (a deadline recorded on
+     * `this.clock`): `Long.MAX_VALUE` for [NO_DEADLINE], which the subtraction would overflow on a
+     * clock reading below zero, a reading CFG-16 allows.
      */
     @JvmSynthetic
-    internal fun nanosUntil(deadlineNanos: Long): Long =
-        if (deadlineNanos == NO_DEADLINE) NO_DEADLINE else remainingOnClock(deadlineNanos, clock.monotonic())
-
-    /**
-     * The earliest active deadline in monotonic nanos on this call's clock across this call and
-     * its bound parents, [NO_DEADLINE] with none in force, which no deadline equals. When a bound
-     * ancestor uses a different [Clock], each deadline is evaluated in its owner's monotonic frame
-     * and the earliest remaining duration is projected onto `this.clock` (CALL-4, TRUST-8, CFG-15).
-     */
-    @JvmSynthetic
-    internal fun earliestDeadlineNanos(includeOwnAttempt: Boolean = true): Long =
-        withEarliestDeadline(includeOwnAttempt) { deadlineNanos, _ -> deadlineNanos }
+    internal fun nanosUntil(deadlineNanos: Long): Long = nanosUntilOnClock(clock, deadlineNanos)
 
     /**
      * Checks flags and active deadlines without allocating a [Duration], throwing the exact
@@ -820,12 +812,12 @@ public class Call private constructor(
 
     @Throws(IOException::class)
     private fun sleepInsideRegion(duration: Duration) {
-        withEarliestDeadline { deadlineNanos, isCallDeadline ->
-            if (deadlineNanos == NO_DEADLINE) {
+        withEarliestDeadline { ownerClock, ownerDeadlineNanos, isCallDeadline ->
+            if (ownerDeadlineNanos == NO_DEADLINE) {
                 sleepInSlices(duration)
                 return
             }
-            val remNanos = nanosUntil(deadlineNanos)
+            val remNanos = remainingOnClock(ownerDeadlineNanos, ownerClock.monotonic())
             if (remNanos <= 0L) {
                 throw deadlineException(boundWasCallDeadline = isCallDeadline)
             }
@@ -842,7 +834,7 @@ public class Call private constructor(
                 do {
                     sleepClockInterruptibly(Duration.ofNanos(boundNanos))
                     throwIfAborted()
-                    val left = remainingOnClock(deadlineNanos, clock.monotonic())
+                    val left = remainingOnClock(ownerDeadlineNanos, ownerClock.monotonic())
                     boundNanos = nanosToWaitAgain(left, clockLeft, realEndNanos)
                     clockLeft = left
                 } while (boundNanos > 0L)
@@ -852,15 +844,17 @@ public class Call private constructor(
     }
 
     /**
-     * Waits for [future] for [boundNanos], the time left before [deadlineNanos], the earliest
-     * deadline in force read when the wait began, and again for as long as [nanosToWaitAgain] gives
-     * toward that deadline, then throws the last wait's [TimeoutException]. With [NO_DEADLINE], as
-     * when the deadline a caller checked for stopped before its reading, it waits without a bound.
+     * Waits for [future] for [boundNanos], the time left on [ownerClock] before [deadlineNanos]
+     * (the earliest deadline in force read when the wait began), and again for as long as
+     * [nanosToWaitAgain] gives toward that deadline, then throws the last wait's
+     * [TimeoutException]. With [NO_DEADLINE], as when the deadline a caller checked for stopped
+     * before its reading, it waits without a bound.
      */
     @JvmSynthetic
     @Throws(InterruptedException::class, ExecutionException::class, TimeoutException::class)
     internal fun <T> getBeforeDeadline(
         future: Future<T>,
+        ownerClock: Clock,
         deadlineNanos: Long,
         boundNanos: Long,
     ): T {
@@ -874,7 +868,7 @@ public class Call private constructor(
             try {
                 return future.get(bound, TimeUnit.NANOSECONDS)
             } catch (e: TimeoutException) {
-                val left = remainingOnClock(deadlineNanos, clock.monotonic())
+                val left = remainingOnClock(deadlineNanos, ownerClock.monotonic())
                 bound = nanosToWaitAgain(left, clockLeft, realEndNanos)
                 if (bound == 0L) {
                     throw e
@@ -888,16 +882,16 @@ public class Call private constructor(
     private fun <T> awaitInsideRegion(future: Future<T>): T {
         var isCallDeadline = false
         return try {
-            withEarliestDeadline { deadlineNanos, winnerIsCall ->
-                if (deadlineNanos == NO_DEADLINE) {
+            withEarliestDeadline { ownerClock, ownerDeadlineNanos, winnerIsCall ->
+                if (ownerDeadlineNanos == NO_DEADLINE) {
                     future.get()
                 } else {
-                    val remNanos = nanosUntil(deadlineNanos)
+                    val remNanos = remainingOnClock(ownerDeadlineNanos, ownerClock.monotonic())
                     isCallDeadline = winnerIsCall
                     if (remNanos <= 0L) {
                         throw deadlineException(boundWasCallDeadline = isCallDeadline)
                     }
-                    getBeforeDeadline(future, deadlineNanos, remNanos)
+                    getBeforeDeadline(future, ownerClock, ownerDeadlineNanos, remNanos)
                 }
             }
         } catch (e: Throwable) {
@@ -917,7 +911,7 @@ public class Call private constructor(
         internal const val FLAG_ASYNC: Int = 64
         internal const val ABORT_MASK: Int = FLAG_CANCELLED or FLAG_CALL_DEADLINE
 
-        /** What [earliestDeadlineNanos] reads with no deadline in force; a deadline is always earlier. */
+        /** What [withEarliestDeadline] passes with no deadline in force; a deadline is always earlier. */
         internal const val NO_DEADLINE: Long = Long.MAX_VALUE
 
         internal const val PHASE_QUEUED: Int = 0
@@ -1061,18 +1055,19 @@ private fun Call.hasExpiredDeadline(checkCallDeadline: Boolean): Boolean {
 
 /**
  * Evaluates the earliest active deadline across this call and all bound parents, invoking [action]
- * with `(deadlineNanos, isCallDeadline)` where `deadlineNanos` is in this call's monotonic clock
- * frame (or [Call.NO_DEADLINE] when none is in force) and `isCallDeadline` records whether the
- * winning deadline is a call deadline (call deadline winning ties).
+ * with `(ownerClock, ownerDeadlineNanos, isCallDeadline)` where `ownerDeadlineNanos` is in
+ * `ownerClock`'s monotonic frame (or [Call.NO_DEADLINE] when none is in force) and `isCallDeadline`
+ * records whether the winning deadline is a call deadline (call deadline winning ties).
  *
  * When every active deadline shares `this.clock`, reads no clock and allocates nothing; when a
  * bound ancestor uses a different [Clock], evaluates each deadline in its owner's monotonic frame
- * and projects the earliest remaining duration onto `this.clock` (CALL-4, TRUST-8, CFG-15).
+ * and passes the winning owner's clock and deadline directly without projecting onto `this.clock`
+ * (CALL-4, CALL-5, TRUST-8, CFG-15, CFG-16).
  */
 @JvmSynthetic
 internal inline fun <R> Call.withEarliestDeadline(
     includeOwnAttempt: Boolean = true,
-    action: (deadlineNanos: Long, isCallDeadline: Boolean) -> R,
+    action: (ownerClock: Clock, ownerDeadlineNanos: Long, isCallDeadline: Boolean) -> R,
 ): R {
     var minDeadline = Call.NO_DEADLINE
     var winnerIsCall = false
@@ -1095,30 +1090,44 @@ internal inline fun <R> Call.withEarliestDeadline(
         }
         cur = cur.parent
     }
-    return action(minDeadline, winnerIsCall)
+    return action(clock, minDeadline, winnerIsCall)
 }
 
 @JvmSynthetic
 internal inline fun <R> Call.withCrossClockEarliestDeadline(
     includeOwnAttempt: Boolean,
-    action: (deadlineNanos: Long, isCallDeadline: Boolean) -> R,
+    action: (ownerClock: Clock, ownerDeadlineNanos: Long, isCallDeadline: Boolean) -> R,
 ): R {
-    val thisNow = clock.monotonic()
+    var thisNow = 0L
+    var hasThisNow = false
     var found = false
     var minRem = Long.MAX_VALUE
+    var bestClock: Clock = clock
+    var bestDeadline = Call.NO_DEADLINE
     var winnerIsCall = false
     var cur: Call? = this
     while (cur != null) {
         val hasCall = cur.hasCallDeadline
         val hasAttempt = attemptDeadlineCounts(cur, includeOwnAttempt)
         if (hasCall || hasAttempt) {
-            val curNow = if (cur.clock === clock) thisNow else cur.clock.monotonic()
+            val curNow =
+                if (cur.clock === clock) {
+                    if (!hasThisNow) {
+                        thisNow = clock.monotonic()
+                        hasThisNow = true
+                    }
+                    thisNow
+                } else {
+                    cur.clock.monotonic()
+                }
             if (hasCall) {
                 val rem = remainingOnClock(cur.callDeadlineNanos, curNow)
                 val isEarlier = !found || rem < minRem
                 val winsTie = !winnerIsCall && rem == minRem
                 if (isEarlier || winsTie) {
                     minRem = rem
+                    bestClock = cur.clock
+                    bestDeadline = cur.callDeadlineNanos
                     winnerIsCall = true
                     found = true
                 }
@@ -1127,6 +1136,8 @@ internal inline fun <R> Call.withCrossClockEarliestDeadline(
                 val rem = remainingOnClock(cur.attemptDeadlineNanos, curNow)
                 if (!found || rem < minRem) {
                     minRem = rem
+                    bestClock = cur.clock
+                    bestDeadline = cur.attemptDeadlineNanos
                     winnerIsCall = false
                     found = true
                 }
@@ -1134,9 +1145,19 @@ internal inline fun <R> Call.withCrossClockEarliestDeadline(
         }
         cur = cur.parent
     }
-    val projected = if (found) projectOntoClock(thisNow, minRem) else Call.NO_DEADLINE
-    return action(projected, winnerIsCall)
+    return action(bestClock, bestDeadline, winnerIsCall)
 }
+
+@JvmSynthetic
+internal fun nanosUntilOnClock(
+    ownerClock: Clock,
+    deadlineNanos: Long,
+): Long =
+    if (deadlineNanos == Call.NO_DEADLINE) {
+        Call.NO_DEADLINE
+    } else {
+        remainingOnClock(deadlineNanos, ownerClock.monotonic())
+    }
 
 @JvmSynthetic
 internal fun remainingOnClock(
@@ -1154,57 +1175,6 @@ internal fun remainingOnClock(
     } else {
         deadlineNanos - nowNanos
     }
-
-@JvmSynthetic
-internal fun projectOntoClock(
-    thisNow: Long,
-    remNanos: Long,
-): Long {
-    val projected =
-        when {
-            remNanos >= 0L ->
-                if (thisNow >= Call.NO_DEADLINE - remNanos) Call.NO_DEADLINE - 1L else thisNow + remNanos
-            thisNow < 0L && remNanos < Long.MIN_VALUE - thisNow -> Long.MIN_VALUE
-            else -> thisNow + remNanos
-        }
-    return if (projected == Call.NO_DEADLINE) Call.NO_DEADLINE - 1L else projected
-}
-
-/**
- * Whether [deadlineNanos], read by [Call.earliestDeadlineNanos], is a call deadline of this call or
- * a bound parent, the call deadline winning a tie. Call deadlines never change, so the answer agrees
- * with that reading however an attempt deadline changed since. Evaluates cross-clock ancestors in
- * their own monotonic frame (CALL-4, TRUST-8, CFG-15).
- */
-@JvmSynthetic
-internal fun Call.isCallDeadlineAt(deadlineNanos: Long): Boolean {
-    if (deadlineNanos == Call.NO_DEADLINE) {
-        return false
-    }
-    var thisNow = 0L
-    var hasThisNow = false
-    var cur: Call? = this
-    while (cur != null) {
-        if (cur.hasCallDeadline) {
-            val isCallAtOrBefore =
-                if (cur.clock === clock) {
-                    cur.callDeadlineNanos <= deadlineNanos
-                } else {
-                    if (!hasThisNow) {
-                        thisNow = clock.monotonic()
-                        hasThisNow = true
-                    }
-                    remainingOnClock(cur.callDeadlineNanos, cur.clock.monotonic()) <=
-                        remainingOnClock(deadlineNanos, thisNow)
-                }
-            if (isCallAtOrBefore) {
-                return true
-            }
-        }
-        cur = cur.parent
-    }
-    return false
-}
 
 @JvmSynthetic
 internal fun isCancellationIo(error: Throwable?): Boolean =
@@ -1654,20 +1624,26 @@ private fun Call.awaitUntilInsideRegion(wait: TimedWait) {
         if (tryWaitOnce(wait, arg)) {
             return
         }
-        if (hasAnyDeadlineInForce() && remainingNanos() <= 0L) {
-            throw deadlineException()
+        withEarliestDeadline { ownerClock, ownerDeadlineNanos, isCallDeadline ->
+            if (ownerDeadlineNanos != Call.NO_DEADLINE &&
+                remainingOnClock(ownerDeadlineNanos, ownerClock.monotonic()) <= 0L
+            ) {
+                throw deadlineException(boundWasCallDeadline = isCallDeadline)
+            }
         }
     }
 }
 
 @Throws(IOException::class)
-private fun Call.nextWaitArgument(): Duration {
-    if (!hasAnyDeadlineInForce()) {
-        return unboundedWait
+private fun Call.nextWaitArgument(): Duration =
+    withEarliestDeadline { ownerClock, ownerDeadlineNanos, isCallDeadline ->
+        if (ownerDeadlineNanos == Call.NO_DEADLINE) {
+            unboundedWait
+        } else {
+            val remNanos = remainingOnClock(ownerDeadlineNanos, ownerClock.monotonic())
+            if (remNanos <= 0L) {
+                throw deadlineException(boundWasCallDeadline = isCallDeadline)
+            }
+            Duration.ofNanos(remNanos)
+        }
     }
-    val remNanos = remainingNanos()
-    if (remNanos <= 0L) {
-        throw deadlineException()
-    }
-    return Duration.ofNanos(remNanos)
-}

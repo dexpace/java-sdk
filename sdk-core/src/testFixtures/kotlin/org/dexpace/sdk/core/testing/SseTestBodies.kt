@@ -124,6 +124,30 @@ object SseTestBodies {
         return sseBody(Io.provider.bufferedSource(raw), closes)
     }
 
+    /**
+     * Returns an SSE [ResponseBody] whose [ResponseBody.source] throws [openError] and whose
+     * [ResponseBody.close] throws [closeError] when non-null.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun failingOnOpen(
+        openError: Throwable,
+        closeError: Throwable? = null,
+    ): ResponseBody =
+        object : ResponseBody() {
+            override fun mediaType(): MediaType = EVENT_STREAM
+
+            override fun contentLength(): Long = -1L
+
+            override fun source(): BufferedSource = throw openError
+
+            override fun close() {
+                if (closeError != null) {
+                    throw closeError
+                }
+            }
+        }
+
     private fun sseBody(
         buffered: BufferedSource,
         closes: AtomicInteger? = null,

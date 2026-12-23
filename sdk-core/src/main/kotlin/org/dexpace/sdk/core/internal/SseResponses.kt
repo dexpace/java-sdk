@@ -31,12 +31,13 @@ public fun requireSseSuccess(response: Response) {
     if (status.isSuccess) {
         return
     }
-    try {
+    if (status.isError) {
         response.throwOnError()
-    } finally {
-        closeQuietly(response)
     }
-    throw IOException("A server-sent event stream needs a 2xx response, got HTTP ${status.code}")
+    throw closeSuppressing(
+        response,
+        IOException("A server-sent event stream needs a 2xx response, got HTTP ${status.code}"),
+    )
 }
 
 /**

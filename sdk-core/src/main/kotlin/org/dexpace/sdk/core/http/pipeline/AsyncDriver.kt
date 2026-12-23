@@ -17,6 +17,7 @@ import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.ExternalCompletionFuture
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.internal.closeUnreceivedValue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
@@ -264,8 +265,8 @@ internal class CallFuture(
             outcome === COROUTINE_SUSPENDED -> failure?.let { failSegmentExit(it) }
             failure == null -> deliverResponse(outcome as Response)
             else -> {
-                closeQuietly(outcome as Response?)
-                deliverFailure(failure)
+                val reported = closeSuppressing(outcome as Response?, failure)
+                deliverFailure(reported)
             }
         }
     }
@@ -371,9 +372,12 @@ internal class CallFuture(
         task: ResumptionTask,
         cause: Throwable,
     ) {
-        task.closeCarriedResponse()
-        recordRejection(cause)
+        val reported = task.closeCarriedResponseSuppressing(cause)
+        recordRejection(reported)
         call.cancel(byDeadline = false)
-        task.unwindRejected(cause)
+        task.unwindRejected(reported)
+        if (reported is VirtualMachineError) {
+            throw reported
+        }
     }
 }

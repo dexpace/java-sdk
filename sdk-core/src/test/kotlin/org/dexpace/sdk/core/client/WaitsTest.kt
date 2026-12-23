@@ -65,8 +65,8 @@ class WaitsTest {
 
     @Test
     fun `a deadline read once keeps its kind however the attempt deadline changes after`() {
-        // CALL-5: a wait names the deadline it read when it began, whose kind comes from that one
-        // reading, so an attempt deadline stopped or started after it cannot rename it.
+        // CALL-5: withEarliestDeadline returns (ownerClock, ownerDeadlineNanos, isCallDeadline) from
+        // one reading, so stopping or starting an attempt deadline after cannot rename it.
         val clock = FixedClock()
         val options =
             RequestOptions.builder().timeout(
@@ -74,17 +74,83 @@ class WaitsTest {
             ).attemptTimeout(Duration.ofMillis(100)).build()
         val call = Call(Call.nextId(), options, clock)
         call.startAttemptDeadline()
-        val attemptEnd = call.earliestDeadlineNanos()
+        call.withEarliestDeadline { ownerClock, deadlineNanos, isCall ->
+            assertSame(clock, ownerClock)
+            assertEquals(Duration.ofMillis(100).toNanos(), deadlineNanos)
+            assertFalse(isCall, "the attempt deadline read before stopping")
+        }
         call.stopAttemptDeadline()
-        assertFalse(call.isCallDeadlineAt(attemptEnd), "the attempt deadline read, then stopped")
 
-        val callEnd = call.earliestDeadlineNanos()
+        call.withEarliestDeadline { ownerClock, deadlineNanos, isCall ->
+            assertSame(clock, ownerClock)
+            assertEquals(Duration.ofMillis(400).toNanos(), deadlineNanos)
+            assertTrue(isCall, "the call deadline read after attempt stopped")
+        }
         call.startAttemptDeadline()
-        assertTrue(call.isCallDeadlineAt(callEnd), "the call deadline read, then an attempt one started")
 
         val child = Call(Call.nextId(), RequestOptions.EMPTY, clock, parent = call)
-        assertTrue(child.isCallDeadlineAt(callEnd), "a bound parent's call deadline")
-        assertFalse(child.isCallDeadlineAt(attemptEnd), "a bound parent's attempt deadline")
+        child.withEarliestDeadline { ownerClock, deadlineNanos, isCall ->
+            assertSame(clock, ownerClock)
+            assertEquals(Duration.ofMillis(100).toNanos(), deadlineNanos)
+            assertFalse(isCall, "a bound parent's attempt deadline")
+        }
+        child.withEarliestDeadline(includeOwnAttempt = false) { _, _, isCall ->
+            assertFalse(isCall, "RETRY-46: parent's attempt deadline still counts between child's attempts")
+        }
+        call.withEarliestDeadline(includeOwnAttempt = false) { _, _, isCall ->
+            assertTrue(isCall, "RETRY-46: own attempt deadline excluded between own attempts")
+        }
+    }
+
+    @Test
+    fun `cross-clock child near Long MAX_VALUE preserves parent deadline in remaining, sleep, and awaitUntil`() {
+        // CALL-4, CALL-5, CFG-16: evaluating each deadline on its owner clock avoids lossy projection
+        // onto a child clock whose monotonic counter is near Long.MAX_VALUE.
+        for (childReading in listOf(Long.MAX_VALUE, Long.MAX_VALUE - 1L, Long.MAX_VALUE - 1_000_000L)) {
+            val parentClock = FixedClock()
+            val parentOpts = RequestOptions.builder().timeout(Duration.ofSeconds(10)).build()
+            val parent = Call(Call.nextId(), parentOpts, parentClock)
+            val slept = ArrayList<Duration>()
+            val childClock =
+                fakeClock(
+                    sleeps = { d ->
+                        slept.add(d)
+                        parentClock.advance(d)
+                    },
+                ) { childReading }
+            val child = Call(Call.nextId(), RequestOptions.EMPTY, childClock, parent = parent)
+
+            assertEquals(Duration.ofSeconds(10), child.remaining(), "childClock=$childReading: full 10s remaining")
+            child.withEarliestDeadline { ownerClock, ownerDeadline, isCall ->
+                assertSame(parentClock, ownerClock)
+                assertEquals(Duration.ofSeconds(10).toNanos(), ownerDeadline)
+                assertTrue(isCall, "childClock=$childReading: parent call deadline must stay classified as call")
+            }
+
+            // awaitUntil must receive the full 10s remaining and succeed without false deadline failure.
+            val seenWaitArgs = ArrayList<Duration>()
+            child.awaitUntil { rem ->
+                seenWaitArgs.add(rem)
+                true
+            }
+            assertEquals(listOf(Duration.ofSeconds(10)), seenWaitArgs, "childClock=$childReading: awaitUntil budget")
+
+            // Sleep within parent budget succeeds and advances parent clock by 3s.
+            child.sleep(Duration.ofSeconds(3))
+            assertEquals(listOf(Duration.ofSeconds(3)), slept, "childClock=$childReading: sleep 3s")
+            assertEquals(Duration.ofSeconds(7), child.remaining(), "childClock=$childReading: 7s left after 3s sleep")
+
+            // Exceeding parent budget during awaitUntil throws DeadlineExceededException, never attempt timeout.
+            val expiredInAwait =
+                assertFailsWith<DeadlineExceededException> {
+                    child.awaitUntil { rem ->
+                        assertEquals(Duration.ofSeconds(7), rem)
+                        parentClock.advance(Duration.ofSeconds(7))
+                        false
+                    }
+                }
+            assertEquals(CALL_DEADLINE_EXCEEDED, expiredInAwait.message)
+        }
     }
 
     @Test
@@ -141,7 +207,9 @@ class WaitsTest {
                 }
             val result = java.util.concurrent.atomic.AtomicReference<Result<String>>()
             val waiter =
-                Thread { result.set(runCatching { call.getBeforeDeadline(future, Call.NO_DEADLINE, Long.MAX_VALUE) }) }
+                Thread {
+                    result.set(runCatching { call.getBeforeDeadline(future, clock, Call.NO_DEADLINE, Long.MAX_VALUE) })
+                }
             waiter.start()
             try {
                 // Polling Thread.State is required here (#606) because CompletableFuture.get() exposes no hook on park.

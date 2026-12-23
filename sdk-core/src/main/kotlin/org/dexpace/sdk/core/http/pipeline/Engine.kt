@@ -26,7 +26,6 @@ import org.dexpace.sdk.core.http.response.ForeignExchange
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.abortHandleOnDelivery
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
-import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -302,8 +301,7 @@ private fun invokeInterceptorAt(
         }
     }
     if (call.isAborted()) {
-        closeQuietly(returned)
-        throw call.abortException()
+        throw closeSuppressing(returned, call.abortException())
     }
     return returned
 }
@@ -508,8 +506,7 @@ internal fun sendFastPath1(
     TransportFailures.checkBeforeSend(Call.NONE)
     val response = runTransportExecute(transport, request, Call.NONE)
     if (Thread.currentThread().isInterrupted) {
-        closeQuietly(response)
-        throw InterruptedIOException(CALL_INTERRUPTED)
+        throw closeSuppressing(response, InterruptedIOException(CALL_INTERRUPTED))
     }
     return response
 }
@@ -572,8 +569,7 @@ internal fun commitCallResponse(
     response: Response,
 ): Response {
     if (!call.tryMarkDone()) {
-        closeQuietly(response)
-        throw call.abortException()
+        throw closeSuppressing(response, call.abortException())
     }
     response.abortHandle = abortHandleOnDelivery(call, response.abortHandle)
     return response
