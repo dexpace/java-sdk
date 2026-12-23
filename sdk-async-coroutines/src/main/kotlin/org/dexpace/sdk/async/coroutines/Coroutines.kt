@@ -32,7 +32,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -232,6 +231,23 @@ private fun resumeFailureOnce(
 }
 
 /**
+ * Acquires [this] lock via non-blocking `tryLock()` + `Thread.yield()`, never parking in
+ * `AbstractQueuedSynchronizer.acquire` where `parkAndCheckInterrupt` temporarily clears a
+ * contended thread's interrupt flag and could cause [ReadCancelState.cancelAndInterrupt] to
+ * misclassify a pre-existing interrupt as one it delivered (ASYNC-4).
+ */
+private inline fun <T> ReentrantLock.withLockYielding(action: () -> T): T {
+    while (!tryLock()) {
+        Thread.yield()
+    }
+    try {
+        return action()
+    } finally {
+        unlock()
+    }
+}
+
+/**
  * Coordinates worker-thread registration and cancellation interrupt delivery without holding a
  * monitor or poisoning a pooled thread after the read task exits.
  */
@@ -242,7 +258,7 @@ private class ReadCancelState {
     private var deliveredInterrupt = false
 
     fun enterWorker(): Boolean =
-        lock.withLock {
+        lock.withLockYielding {
             if (cancelled) {
                 false
             } else {
@@ -252,7 +268,7 @@ private class ReadCancelState {
         }
 
     fun exitWorker() {
-        lock.withLock {
+        lock.withLockYielding {
             worker = null
             if (deliveredInterrupt) {
                 Thread.interrupted()
@@ -261,7 +277,7 @@ private class ReadCancelState {
     }
 
     fun cancelAndInterrupt() {
-        lock.withLock {
+        lock.withLockYielding {
             cancelled = true
             val t = worker
             if (t != null && t !== Thread.currentThread() && !t.isInterrupted) {
