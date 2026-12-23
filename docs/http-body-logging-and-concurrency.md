@@ -237,10 +237,13 @@ in to bounded read-ahead. `Logging` enables it **only** when all three condition
 2. `body.contentLength()` is known and `in 0L..bodyPreviewMaxBytes.toLong()`.
 3. The response `MediaType` is not `text/event-stream`.
 
-When eligible, `LoggingStage` calls `raw.peek(bodyPreviewMaxBytes.toLong())`, emits the
-`http.response.body` event immediately after `http.response`, and returns the `PeekedResponse`'s
-response whose body replays the peeked prefix and then continues from the live delegate tail.
-`Response.peek` closes the original response if reading the prefix fails.
+When eligible, `LoggingStage` peeks up to
+`minOf(bodyPreviewMaxBytes.toLong() + 1L, Buffer.MAX_BYTE_ARRAY_SIZE.toLong())` bytes via
+`raw.peek(...)` and clips the logged preview to `bodyPreviewMaxBytes` so an under-reported
+`contentLength()` still sets `truncated = true` (`OBS-36`). It emits the `http.response.body`
+event immediately after `http.response`, and returns the `PeekedResponse`'s response whose body
+replays the peeked prefix and then continues from the live delegate tail. `Response.peek` closes
+the original response if reading the prefix fails.
 
 ### Logged body size vs. the body the consumer receives
 
@@ -288,11 +291,14 @@ incrementally with arriving bytes rather than pre-allocating to the declared `Co
 into a tap while forwarding the full payload to a primary sink (`IO-25`..`IO-29`). It supports a
 `Buffer` tap and a `TeeSink.Tap` callback:
 
-- **`Buffer` tap constructor (`IO-27`..`IO-29`)**: mirrors into a caller-supplied `Buffer`. Typed
-  writes (`writeUtf8`, `writeString`, `write(ByteArray)`) are encoded **once** into a reused
-  scratch buffer, copied non-destructively into the tap (`copyTo(tap)` — segment-share on Okio),
-  and drained destructively into the primary (segment-move on Okio).
-- **`TeeSink.Tap` constructor**: delivers mirrored slices to a callback, used by
+- **`Buffer` tap constructor (`IO-27`..`IO-29`)**: mirrors into a caller-supplied `Buffer`.
+  String writes (`writeUtf8`, `writeString`) encode **once** into a lazily allocated, reused
+  scratch buffer, copy non-destructively into the tap (`copyTo(tap)` — segment-share on Okio),
+  and drain destructively into the primary (`primary.write(scratch, n)` — segment-move on Okio);
+  whereas `write(ByteArray)` and `OutputStream` writes mirror directly into the tap and forward
+  directly to `primary` without staging.
+- **`TeeSink.Tap` constructor**: delivers mirrored slices to a callback using the same split
+  (staged string writes, direct `write(ByteArray)` and `OutputStream` writes), used by
   `LoggableRequestBody` to copy up to `tapLimit` bytes into a `ReentrantLock`-guarded
   `BoundedPreviewBuffer` and then count remaining bytes lock-free with `AtomicLong`.
 

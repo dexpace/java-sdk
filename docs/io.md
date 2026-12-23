@@ -273,12 +273,14 @@ The HTTP integration code is built to use these fast paths:
   buffer using `sink.copyTo(scratch, offset, toCapture)` and allocates no scratch buffer once
   the cap is reached.
 - `LoggableRequestBody` (for non-replayable bodies) uses [`TeeSink`][TeeSink] with a
-  `TeeSink.Tap` backed by a `ReentrantLock`-guarded `BoundedPreviewBuffer`. Each typed write
-  encodes **once** into a reused scratch buffer, copies at most the remaining bytes up to
-  `tapLimit` into the `BoundedPreviewBuffer`'s `ByteArray`, and drains the full staged chunk to
-  `primary.write(scratch, n)` (segment-move); once full, writes bypass the lock and update only
-  an `AtomicLong` byte counter. (`TeeSink`'s `Buffer`-tap constructor still uses segment-share
-  `copyTo(tap)` for `Buffer` taps per `IO-27`..`IO-29`.)
+  `TeeSink.Tap` backed by a `ReentrantLock`-guarded `BoundedPreviewBuffer`. String writes
+  (`writeUtf8`, `writeString`) encode **once** into a lazily allocated, reused scratch buffer,
+  mirror up to the remaining `tapLimit` budget (segment-share `copyTo(tap)` for `Buffer` taps
+  per `IO-27`..`IO-29`, or prefix copy into `BoundedPreviewBuffer`'s `ByteArray` for
+  `TeeSink.Tap`), and drain the full staged chunk to `primary.write(scratch, n)` (segment-move);
+  whereas `write(ByteArray)` and `OutputStream` writes mirror directly into the tap and forward
+  directly to `primary` without staging. Once `tapLimit` is reached, mirroring stops and
+  `LoggableRequestBody`'s tap bypasses the lock to update only an `AtomicLong` byte counter.
 - `RequestBody.create(formData, …)` percent-encodes the payload into a byte array at
   construction, so the send path is a plain `write(bytes)` with no provider lookup at all.
 

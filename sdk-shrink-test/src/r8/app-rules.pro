@@ -15,11 +15,11 @@
 # enough debug info that a stack trace from the shrunk run is legible.
 #
 # Obfuscation (member/class renaming) is ON, as in a real consumer's release build. The SDK reads
-# some of its own members by name: `Call`'s and `SyncDriver`'s atomic field updaters, and
-# `describe()`'s `getMethod("executeAsync", ...)` on a transport. R8 rewrites the updaters' name
-# strings along with the fields, and the shipped rules keep `HttpTransport`'s members, so this run
-# shows both survive renaming. The bundled libraries (OkHttp, Okio, Jackson) are renamed too, under
-# whatever consumer keep-rules their jars ship.
+# some of its own members by name: `Call`'s and `SyncDriver`'s atomic field updaters, and the
+# default `HttpTransport.isNonBlocking()`'s `getMethod("executeAsync", ...)` on a transport. R8
+# rewrites the updaters' name strings along with the fields, and the shipped rules keep
+# `HttpTransport`'s members, so this run shows both survive renaming. The bundled libraries
+# (OkHttp, Okio, Jackson) are renamed too, under whatever consumer keep-rules their jars ship.
 -keepattributes SourceFile,LineNumberTable
 
 # The consumer's entry point. Everything the program needs is reachable from here, so this is
