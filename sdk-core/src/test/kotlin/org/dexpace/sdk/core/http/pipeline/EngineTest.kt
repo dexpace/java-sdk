@@ -1163,6 +1163,41 @@ class EngineTest {
     }
 
     @Test
+    fun `a transport stage failing on an interrupted thread fails an asynchronous call as itself`() {
+        val refused = IOException("refused")
+        // Failed as the transport starts the exchange, or later, on the thread that completes the stage.
+        for (isFailedAtOnce in listOf(true, false)) {
+            val stage = CompletableFuture<Response>()
+
+            fun failOnInterruptedThread() {
+                Thread.currentThread().interrupt()
+                stage.completeExceptionally(refused)
+            }
+            val transport =
+                object : HttpTransport {
+                    override fun execute(
+                        request: Request,
+                        call: Call,
+                    ): Response = error("executeAsync answers")
+
+                    override fun executeAsync(
+                        request: Request,
+                        call: Call,
+                    ): CompletionStage<Response> = stage.also { if (isFailedAtOnce) failOnInterruptedThread() }
+                }
+            val pipeline = HttpPipeline.builder(transport).executor { it.run() }.build()
+            val future = pipeline.sendAsync(sampleReq, RequestOptions.builder().maxRetries(0).build())
+            if (!isFailedAtOnce) {
+                failOnInterruptedThread()
+            }
+            assertTrue(Thread.interrupted(), "the flag is this thread's own")
+            val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }.cause
+            assertIs<NetworkException>(failure, "failed at once=$isFailedAtOnce")
+            assertSame<Throwable?>(refused, failure.cause)
+        }
+    }
+
+    @Test
     fun `fixed shape runs CALL, Redirect, Retry, ATTEMPT, Auth, SecretCheck, Logging, transport on both drivers`() {
         val direct = Executor { it.run() }
         for (async in listOf(false, true)) {

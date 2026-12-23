@@ -9,12 +9,15 @@ package org.dexpace.sdk.transport.jdkhttp.internal
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
 import java.io.InputStream
+import java.io.UncheckedIOException
 import java.net.http.HttpResponse
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import org.dexpace.sdk.core.http.response.Response as SdkResponse
 
 /**
@@ -44,7 +47,7 @@ internal fun bridgeAsyncResponse(
                 result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
             call.isCancelled || result.isDone -> {
                 closeQuietly(jdkResponse.body())
-                result.completeExceptionally(TransportFailures.classify(IOException("Call cancelled"), call))
+                result.completeExceptionally(TransportFailures.classifyAsync(IOException("Call cancelled"), call))
             }
             else -> {
                 val adapted =
@@ -66,6 +69,24 @@ internal fun bridgeAsyncResponse(
         }
     }
     return result
+}
+
+/**
+ * Classifies [error], what a JDK `sendAsync` future failed with, on the thread that called `execute` and
+ * awaited it. The JDK delivers it as it does to an async caller, but an interrupt of this thread is the
+ * caller's own and ends the call whatever the failure's type (TRANSPORT-32).
+ */
+internal fun classifyAwaited(
+    error: ExecutionException,
+    call: Call,
+): Throwable {
+    val cause = Futures.unwrap(error)
+    val io = cause as? IOException ?: (cause as? UncheckedIOException)?.let { IOException(it.message, it) }
+    return if (io != null && Thread.currentThread().isInterrupted) {
+        TransportFailures.classify(io, call)
+    } else {
+        Futures.unwrap(TransportFailures.classifyAsync(error, call))
+    }
 }
 
 internal const val NATIVE_CANCEL_MIN_JDK: Int = 16

@@ -386,7 +386,7 @@ private fun startAsyncStageOrNull(
         transport.executeAsync(request, call)
     } catch (io: IOException) {
         call.phase = prevPhase
-        throw failAttempt(call, TransportFailures.classify(io, call), null, measureAttempt, attemptStartNanos)
+        throw failAttempt(call, Suspensions.classifyStageIo(call, io), null, measureAttempt, attemptStartNanos)
     } catch (t: Throwable) {
         call.phase = prevPhase
         throw failAttempt(call, t, null, measureAttempt, attemptStartNanos)

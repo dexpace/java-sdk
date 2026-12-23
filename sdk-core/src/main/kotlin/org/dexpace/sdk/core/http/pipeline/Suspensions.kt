@@ -388,8 +388,23 @@ internal object Suspensions {
             call.isCancelled -> mapCancelledIo(call, io)
             call.isCallDeadlineFlagSet() ->
                 if (io is DeadlineExceededException) io else call.abortException(io)
-            isTransportStage -> TransportFailures.classify(io, call)
+            isTransportStage -> classifyStageIo(call, io)
             else -> io
+        }
+
+    /**
+     * Classifies what a transport's stage failed with (TRANSPORT-32). The thread an asynchronous call
+     * learns of it on is whichever completed the stage or runs the executor's task, so its interrupt
+     * flag says nothing about the call; a blocking call learns of it on its caller's thread, whose does.
+     */
+    internal fun classifyStageIo(
+        call: Call,
+        io: IOException,
+    ): IOException =
+        if (call.hasCapturedContext) {
+            TransportFailures.classifyAsync(io, call) as IOException
+        } else {
+            TransportFailures.classify(io, call)
         }
 
     internal fun clearActiveLeafIfSelf(

@@ -17,6 +17,9 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.BufferedSource
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
+import java.io.UncheckedIOException
+import java.net.ConnectException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpHeaders
@@ -45,6 +48,19 @@ import org.dexpace.sdk.core.http.response.Response as SdkResponse
  * through `TransportFailures.classifyAsync`.
  */
 class AsyncResponseBridgeTest {
+    @Test
+    fun `a failure awaited on an interrupted caller's thread is the caller's interrupt`() {
+        for (failure in listOf(ConnectException("refused"), UncheckedIOException("body", IOException("body")))) {
+            Thread.currentThread().interrupt()
+            val interrupted = classifyAwaited(ExecutionException(failure), Call.NONE)
+            assertTrue(Thread.interrupted(), "the flag is the caller's and must stay set")
+            assertIs<InterruptedIOException>(interrupted, "$failure")
+            assertEquals(failure.message, interrupted.message)
+
+            assertIs<NetworkException>(classifyAwaited(ExecutionException(failure), Call.NONE), "$failure")
+        }
+    }
+
     @Test
     fun `normal completion yields the adapted response without closing it`() {
         val inFlight = CompletableFuture<HttpResponse<InputStream>>()

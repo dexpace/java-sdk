@@ -16,7 +16,6 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
-import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.internal.ceilMillisAtLeastOne
 import org.dexpace.sdk.core.internal.closeQuietly
@@ -24,6 +23,7 @@ import org.dexpace.sdk.transport.jdkhttp.internal.NATIVE_CANCEL_MIN_JDK
 import org.dexpace.sdk.transport.jdkhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.jdkhttp.internal.ResponseAdapter
 import org.dexpace.sdk.transport.jdkhttp.internal.bridgeAsyncResponse
+import org.dexpace.sdk.transport.jdkhttp.internal.classifyAwaited
 import java.io.IOException
 import java.io.InputStream
 import java.net.Authenticator
@@ -141,7 +141,7 @@ public class JdkHttpTransport private constructor(
                 }
             call.onAbort {
                 abortHook.run()
-                bridged.completeExceptionally(TransportFailures.classify(IOException("Call cancelled"), call))
+                bridged.completeExceptionally(TransportFailures.classifyAsync(IOException("Call cancelled"), call))
             }
             bridged
         } catch (e: Exception) {
@@ -186,7 +186,7 @@ public class JdkHttpTransport private constructor(
             abandonInFlight(inFlight)
             throw TransportFailures.classify(IOException("Request cancelled", e), call)
         } catch (e: ExecutionException) {
-            throw when (val classified = Futures.unwrap(TransportFailures.classifyAsync(e, call))) {
+            throw when (val classified = classifyAwaited(e, call)) {
                 is IOException, is RuntimeException, is Error -> classified
                 else -> NetworkException(classified.message, classified)
             }

@@ -83,6 +83,12 @@ public object TransportFailures {
     public fun classify(
         error: IOException,
         call: Call,
+    ): IOException = classify(error, call, isInterrupted = Thread.currentThread().isInterrupted)
+
+    private fun classify(
+        error: IOException,
+        call: Call,
+        isInterrupted: Boolean,
     ): IOException =
         when {
             call.isCancelled -> asCancellationException(error, CALL_CANCELLED)
@@ -92,8 +98,7 @@ public object TransportFailures {
                 } else {
                     DeadlineExceededException(CALL_DEADLINE_EXCEEDED, error)
                 }
-            Thread.currentThread().isInterrupted ->
-                asCancellationException(error, error.message ?: CALL_INTERRUPTED)
+            isInterrupted -> asCancellationException(error, error.message ?: CALL_INTERRUPTED)
             isTimeoutFailure(error) || call.isAttemptDeadlineExceededNow() ->
                 if (error is NetworkException) {
                     error
@@ -109,6 +114,10 @@ public object TransportFailures {
      * `CompletionException` / `ExecutionException`, or arriving as [UncheckedIOException] or
      * [CancellationException]) against [call]'s flags, returning non-I/O failures untouched. Use it
      * for the failure an [HttpTransport.executeAsync] stage completes with.
+     *
+     * Unlike [classify], it leaves out the current thread's interrupt flag: the failure arrives on
+     * whichever thread completed the stage or submitted the call, and that thread's interrupt says
+     * nothing about the call.
      */
     @JvmStatic
     public fun classifyAsync(
@@ -116,7 +125,7 @@ public object TransportFailures {
         call: Call,
     ): Throwable =
         when (val cause = Futures.unwrap(error)) {
-            is IOException -> classify(cause, call)
+            is IOException -> classify(cause, call, isInterrupted = false)
             is UncheckedIOException -> classifyUncheckedIo(cause, call)
             is CancellationException ->
                 when {
@@ -165,8 +174,6 @@ public object TransportFailures {
         when {
             call.isCancelled -> InterruptedIOException(CALL_CANCELLED).apply { initCause(cause) }
             call.isCallDeadlineExceededNow() -> DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
-            Thread.currentThread().isInterrupted ->
-                InterruptedIOException(cause.message ?: CALL_INTERRUPTED).apply { initCause(cause) }
             else -> NetworkException(cause.message, cause)
         }
 

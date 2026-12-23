@@ -257,6 +257,27 @@ class TransportFailuresTest {
     }
 
     @Test
+    fun `classifyAsync ignores the interrupt flag of the thread it runs on`() {
+        val live = Call(Call.nextId(), RequestOptions.EMPTY, FixedClock())
+        val failures =
+            listOf(
+                ConnectException("refused"),
+                SocketTimeoutException("timed out"),
+                IOException("reset"),
+                UncheckedIOException(IOException("body")),
+            )
+        for (call in listOf(Call.NONE, live)) {
+            for (failure in failures) {
+                Thread.currentThread().interrupt()
+                val classified = TransportFailures.classifyAsync(CompletionException(failure), call)
+                assertTrue(Thread.interrupted(), "the flag is the thread's own and must stay set")
+                assertIs<NetworkException>(classified, "$failure")
+                assertSame<Throwable?>(failure, classified.cause)
+            }
+        }
+    }
+
+    @Test
     fun `classifyAsync maps a CancellationException by the call's flags, keeping it as the cause`() {
         // TRANSPORT-32: a cancelled call gives an interrupted-I/O error with the cause kept, a call
         // past its deadline the deadline error, and any other call the cancellation unchanged.
