@@ -27,7 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * shape SLF4J uses in production — so `ClientLogger`'s no-allocation path is exercised
  * exactly as users will see it.
  */
-open class FakeSlf4jLogger(
+class FakeSlf4jLogger(
     private val loggerName: String = "fake",
     threshold: Level = Level.TRACE,
 ) : Logger {

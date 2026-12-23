@@ -8,7 +8,7 @@
 package org.dexpace.sdk.core.io
 
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
+import org.dexpace.sdk.core.testing.FakeSlf4jLogger
 import org.dexpace.sdk.core.testing.withProvider
 import org.dexpace.sdk.io.OkioIoProvider
 import org.slf4j.event.Level

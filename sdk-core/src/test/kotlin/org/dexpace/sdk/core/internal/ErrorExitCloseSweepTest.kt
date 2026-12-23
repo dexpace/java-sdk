@@ -31,12 +31,12 @@ import org.dexpace.sdk.core.http.sse.SseStream
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.ContextScope
-import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
 import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
+import org.dexpace.sdk.core.testing.FakeSlf4jLogger
 import org.dexpace.sdk.core.testing.SseTestBodies
 import org.dexpace.sdk.io.OkioIoProvider
 import org.slf4j.MDC

@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.instrumentation
 
+import org.dexpace.sdk.core.testing.FakeSlf4jLogger
 import org.slf4j.MDC
 import org.slf4j.event.Level
 import org.slf4j.spi.MDCAdapter

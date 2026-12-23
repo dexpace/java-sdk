@@ -8,8 +8,8 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.FakeSlf4jLogger
 import org.slf4j.event.Level
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.instrumentation
 
 import org.dexpace.sdk.core.config.Configuration
+import org.dexpace.sdk.core.testing.FakeSlf4jLogger
 import org.slf4j.event.Level
 import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
