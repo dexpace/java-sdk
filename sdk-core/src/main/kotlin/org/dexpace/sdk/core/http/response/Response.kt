@@ -49,12 +49,17 @@ public data class Response private constructor(
     val body: ResponseBody?,
 ) : Closeable {
     /**
-     * Internal abort handle attached before delivery (the owning [Call] on a pipeline call, or a
-     * transport [Runnable] on `Call.NONE`). Declared in the class body so it stays outside
-     * `equals`, `hashCode`, `toString`, and `copy` (SD-27).
+     * Internal abort handle attached before delivery: the owning [Call] on a pipeline call, a
+     * [ForeignExchange] when that call got the response elsewhere, or a transport's [Runnable] on
+     * `Call.NONE`. Shared with [body], which a stream may be opened over alone. Declared in the class
+     * body so it stays outside `equals`, `hashCode`, `toString`, and `copy` (SD-27).
      */
     @Volatile
     internal var abortHandle: Any? = null
+        set(value) {
+            field = value
+            body?.abortHandle = value
+        }
 
     /** True when [status] is in the 1xx informational range. */
     public val isInformational: Boolean get() = status.isInformational
@@ -92,9 +97,7 @@ public data class Response private constructor(
             val handle = abortHandle
             if (handle != null) {
                 abortHandle = null
-                if (handle is Call) {
-                    handle.resetAttemptAbortHooks()
-                }
+                releaseAbortHandle(handle)
             }
         }
     }
@@ -103,12 +106,7 @@ public data class Response private constructor(
      * Fires the delivered response's abort handle, if any, without clearing the response body
      * (used by cross-thread SSE close, SD-83, and nested-pipeline abort tests, SD-45).
      */
-    internal fun fireAbortHandle() {
-        when (val handle = abortHandle) {
-            is Call -> handle.fireAbortHooks(finalAbort = true)
-            is Runnable -> handle.run()
-        }
-    }
+    internal fun fireAbortHandle(): Unit = fireAbortHandle(abortHandle)
 
     /**
      * Mutable builder for [Response]. Implements the generic [SdkBuilder] contract so it can be
@@ -121,6 +119,7 @@ public data class Response private constructor(
         private var message: String? = null
         private var headersBuilder: Headers.Builder = Headers.Builder()
         private var body: ResponseBody? = null
+        private var source: Response? = null
 
         /**
          * Creates an empty builder.
@@ -139,6 +138,7 @@ public data class Response private constructor(
             message = response.message
             headersBuilder = response.headers.newBuilder()
             body = response.body
+            source = response
         }
 
         /** Sets the request that initiated this response. */
@@ -238,7 +238,14 @@ public data class Response private constructor(
                 message = message,
                 headers = headersBuilder.build(),
                 body = body,
-            )
+            ).also { copy ->
+                // A copy with the same body reads the same exchange. One given another body, or none, may
+                // outlive that exchange or be kept beyond it, so it holds nothing of the call behind it.
+                val original = source
+                if (original != null && original.body === body && original.abortHandle != null) {
+                    copy.abortHandle = original.abortHandle
+                }
+            }
     }
 
     public companion object {

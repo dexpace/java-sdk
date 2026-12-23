@@ -278,12 +278,19 @@ private fun <T> runHandler(
     handler: ResponseHandler<T>,
     response: Response,
 ) {
-    if (outer.isDone) {
+    if (!outer.startHandling(response)) {
         closeQuietly(response)
         return
     }
     try {
-        val value = response.use { handler.handle(it) }
+        val value =
+            response.use {
+                try {
+                    handler.handle(it)
+                } finally {
+                    outer.stopHandling()
+                }
+            }
         if (!outer.finishNormally(value) && value is AutoCloseable && value !== response) {
             // The future was settled while the handler ran, by its caller or by sendAsync failing
             // it before rethrowing, so nobody receives this result: close it, as SdkTask closes
@@ -308,6 +315,28 @@ private fun normalizeHandlerError(error: Throwable): Throwable =
 private class HandlerFuture<T>(
     private val inner: CompletableFuture<Response>,
 ) : CompletableFuture<T>() {
+    /** The response the handler is reading, whose call has ended, so cancelling [inner] cannot reach it. */
+    @Volatile
+    private var handling: Response? = null
+
+    /**
+     * Begins the handling of [response], which settling this future from outside aborts until
+     * [stopHandling] (PIPE-43). Returns `false` when it is settled already.
+     */
+    fun startHandling(response: Response): Boolean {
+        // Set before the check, so a caller settling the future meanwhile sees it, or is seen here.
+        handling = response
+        if (isDone) {
+            handling = null
+            return false
+        }
+        return true
+    }
+
+    fun stopHandling() {
+        handling = null
+    }
+
     fun finishNormally(value: T): Boolean = super.complete(value)
 
     fun finishExceptionally(ex: Throwable): Boolean = super.completeExceptionally(ex)
@@ -315,7 +344,7 @@ private class HandlerFuture<T>(
     override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
         val changed = super.cancel(mayInterruptIfRunning)
         if (changed) {
-            inner.cancel(true)
+            abortSend()
         }
         return changed
     }
@@ -323,7 +352,7 @@ private class HandlerFuture<T>(
     override fun complete(value: T): Boolean {
         val changed = super.complete(value)
         if (changed) {
-            inner.cancel(true)
+            abortSend()
         }
         return changed
     }
@@ -331,19 +360,19 @@ private class HandlerFuture<T>(
     override fun completeExceptionally(ex: Throwable): Boolean {
         val changed = super.completeExceptionally(ex)
         if (changed) {
-            inner.cancel(true)
+            abortSend()
         }
         return changed
     }
 
     override fun obtrudeValue(value: T) {
         super.obtrudeValue(value)
-        inner.cancel(true)
+        abortSend()
     }
 
     override fun obtrudeException(ex: Throwable) {
         super.obtrudeException(ex)
-        inner.cancel(true)
+        abortSend()
     }
 
     /** Overrides JDK 9+'s `completeAsync`, which bypasses the overrides above. */
@@ -351,4 +380,9 @@ private class HandlerFuture<T>(
         supplier: Supplier<out T>,
         executor: Executor,
     ): CompletableFuture<T> = completeAsyncThroughOverrides(this, supplier, executor)
+
+    private fun abortSend() {
+        inner.cancel(true)
+        handling?.fireAbortHandle()
+    }
 }

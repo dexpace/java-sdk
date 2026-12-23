@@ -269,8 +269,8 @@ internal object Suspensions {
             throw call.selfOrAncestorAbortException()
         }
         val value = readDoneFutureValue(call, cf, isTransportStage)
-        if (isTransportStage && value == null) {
-            throw IOException(NULL_STAGE_RESPONSE)
+        if (isTransportStage) {
+            takeFromTransport(value as Response? ?: throw IOException(NULL_STAGE_RESPONSE))
         }
         @Suppress("UNCHECKED_CAST")
         return value as T
@@ -658,9 +658,12 @@ private class StageLeaf<T>(
             continuation.resumeWith(Result.failure(call.abortException()))
             return
         }
-        if (isTransportStage && value == null) {
-            continuation.resumeWith(Result.failure(IOException(NULL_STAGE_RESPONSE)))
-            return
+        if (isTransportStage) {
+            if (value == null) {
+                continuation.resumeWith(Result.failure(IOException(NULL_STAGE_RESPONSE)))
+                return
+            }
+            takeFromTransport(value as Response)
         }
         @Suppress("UNCHECKED_CAST")
         continuation.resumeWith(Result.success(value as T))

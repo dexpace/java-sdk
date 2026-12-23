@@ -284,6 +284,75 @@ class SseStreamTest {
     }
 
     @Test
+    fun `close during a blocked read aborts the exchange of a body or a rebuilt response`() {
+        val openers =
+            mapOf<String, (Response) -> SseStream>(
+                "body" to { SseStream.from(checkNotNull(it.body).source(), checkNotNull(it.body)) },
+                "rebuilt response" to { it.newBuilder().addHeader("X-Copy", "1").build().sseStream() },
+                "rebuilt response's body" to { response ->
+                    val copy = response.newBuilder().build()
+                    SseStream.from(checkNotNull(copy.body).source(), checkNotNull(copy.body))
+                },
+            )
+        for ((name, open) in openers) {
+            val readStarted = CountDownLatch(1)
+            val aborted = CountDownLatch(1)
+            val closeCount = AtomicInteger(0)
+            val response = blockedResponse(readStarted, aborted, closeCount)
+            response.abortHandle = Runnable { aborted.countDown() }
+            val stream = open(response)
+            val iter = stream.iterator()
+            val failure = AtomicReference<Throwable?>()
+            val readerThread = Thread { runCatching { iter.hasNext() }.onFailure { failure.set(it) } }
+            readerThread.start()
+
+            assertTrue(readStarted.await(5, TimeUnit.SECONDS), name)
+            stream.close()
+            assertEquals(0L, aborted.count, "$name: close must abort the exchange the reader waits on")
+            readerThread.join(TimeUnit.SECONDS.toMillis(5))
+            assertTrue(failure.get() is IOException, "$name: expected IOException, got ${failure.get()}")
+            assertEquals(1, closeCount.get(), name)
+        }
+    }
+
+    /** A response whose body's one read blocks until [aborted]. */
+    private fun blockedResponse(
+        readStarted: CountDownLatch,
+        aborted: CountDownLatch,
+        closeCount: AtomicInteger,
+    ): Response {
+        val source =
+            object : BufferedSource by Io.provider.buffer() {
+                override fun read(
+                    sink: org.dexpace.sdk.core.io.Buffer,
+                    byteCount: Long,
+                ): Long {
+                    readStarted.countDown()
+                    aborted.await(10, TimeUnit.SECONDS)
+                    throw IOException("aborted during read")
+                }
+            }
+        val body =
+            object : ResponseBody() {
+                override fun mediaType() = null
+
+                override fun contentLength(): Long = -1L
+
+                override fun source(): BufferedSource = source
+
+                override fun close() {
+                    closeCount.incrementAndGet()
+                }
+            }
+        return Response.builder()
+            .request(Request.builder().method(Method.GET).url("https://example.test/stream").build())
+            .protocol(Protocol.HTTP_1_1)
+            .status(Status.OK)
+            .body(body)
+            .build()
+    }
+
+    @Test
     fun `close on a resource with no abort handle waits for read return before releasing`() {
         val readStarted = CountDownLatch(1)
         val unblockRead = CountDownLatch(1)

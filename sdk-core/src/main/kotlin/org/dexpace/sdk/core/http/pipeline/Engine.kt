@@ -22,7 +22,9 @@ import org.dexpace.sdk.core.client.unregisterBoundCall
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.ForeignExchange
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.abortHandleOnDelivery
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
@@ -443,6 +445,21 @@ private fun checkUnabortedAfterTransport(call: Call) {
     }
 }
 
+/**
+ * Takes [response] over from the transport for the call that sent it, whether the transport blocked or
+ * answered through a stage. The call reaches the exchange through the hooks the transport registered on
+ * it (TRANSPORT-33), so a call that delivered the response before, a nested pipeline's or one the
+ * transport answered with the same response, has no more part in it. An exchange that call had got the
+ * response from is reached by no such hook, so it stays.
+ */
+internal fun takeFromTransport(response: Response): Response {
+    when (val handle = response.abortHandle) {
+        is Call -> response.abortHandle = null
+        is ForeignExchange -> response.abortHandle = handle.exchange
+    }
+    return response
+}
+
 @Throws(IOException::class)
 private fun runTransportExecute(
     transport: HttpTransport,
@@ -450,7 +467,9 @@ private fun runTransportExecute(
     call: Call,
 ): Response =
     try {
-        asReturnedByJava(transport.execute(request, call)) ?: throw IOException(NULL_TRANSPORT_RESPONSE)
+        takeFromTransport(
+            asReturnedByJava(transport.execute(request, call)) ?: throw IOException(NULL_TRANSPORT_RESPONSE),
+        )
     } catch (io: IOException) {
         throw TransportFailures.classify(io, call)
     }
@@ -531,7 +550,7 @@ internal fun sendFastPath2(
 }
 
 /**
- * Atomically marks [call] done and attaches [call] as [response]'s internal abort handle before
+ * Atomically marks [call] done and attaches [call] to [response]'s internal abort handle before
  * delivering [response] to the caller (SD-27). If cancellation or the call deadline beat delivery,
  * closes [response] (leaving [call]'s abort hooks intact for the cancelling thread) and throws the
  * abort error.
@@ -545,7 +564,7 @@ internal fun commitCallResponse(
         closeQuietly(response)
         throw call.abortException()
     }
-    response.abortHandle = call
+    response.abortHandle = abortHandleOnDelivery(call, response.abortHandle)
     return response
 }
 

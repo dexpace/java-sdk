@@ -8,6 +8,8 @@
 package org.dexpace.sdk.core.http.sse
 
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.ResponseBody
+import org.dexpace.sdk.core.http.response.fireAbortHandle
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.LeakDetector
 import org.dexpace.sdk.core.io.BufferedSource
@@ -60,9 +62,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * - A [close] observed **between** pulls closes [resource] at once on the calling thread and
  *   ends iteration cleanly on the next pull.
  * - A [close] arriving **during** an in-flight read leaves [resource]'s single-threaded buffer
- *   (IO-37) to the reading thread and fires the response's abort handle, if any, to unblock the
- *   read; the reading thread releases [resource] once when its read returns. A response with no
- *   abort handle ends its blocked read only when that read returns.
+ *   (IO-37) to the reading thread and fires the abort handle of the response, or of the response
+ *   whose body [resource] is, to unblock the read; the reading thread releases [resource] once when
+ *   its read returns. A response whose handle does not reach the exchange being read, such as a copy
+ *   given a body that wraps another response's, or a [resource] of any other type, ends its blocked
+ *   read only when that read returns.
  *
  * @property reader The WHATWG parser driving the byte stream. Owned by this stream.
  * @property resource The response (or body) whose lifecycle this stream governs; closed once
@@ -180,7 +184,10 @@ public class SseStream private constructor(
     }
 
     private fun fireAbortHandle() {
-        (resource as? Response)?.fireAbortHandle()
+        when (resource) {
+            is Response -> resource.fireAbortHandle()
+            is ResponseBody -> fireAbortHandle(resource.abortHandle)
+        }
     }
 
     private inner class SseIterator : AbstractIterator<ServerSentEvent>() {
@@ -235,7 +242,8 @@ public class SseStream private constructor(
          * transport handle.
          *
          * @param source The byte stream to parse as Server-Sent Events.
-         * @param resource The handle to close when the stream closes (response, body, etc.).
+         * @param resource The handle to close when the stream closes: the response, or its body. With
+         *   any other handle, a [close] from another thread does not end a read already blocked.
          */
         @JvmStatic
         public fun from(

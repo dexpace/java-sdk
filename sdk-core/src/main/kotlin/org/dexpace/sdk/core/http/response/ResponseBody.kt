@@ -42,6 +42,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * repeatable access, or [Response.peek] for a bounded lookahead preview.
  */
 public abstract class ResponseBody : Closeable {
+    /** The abort handle of the [Response] delivered with this body, which sets it (SD-27). */
+    @Volatile
+    internal var abortHandle: Any? = null
+
     /**
      * Returns the media type of the response body, or null if unknown.
      */
