@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.effectiveSecretQueryParamNames
 import org.dexpace.sdk.core.client.isSecretHeader
 import org.dexpace.sdk.core.http.common.Headers
+import org.dexpace.sdk.core.http.common.forEachEntry
 import org.dexpace.sdk.core.http.pipeline.SecretCheck
 import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.instrumentation.HeaderValueRedactor

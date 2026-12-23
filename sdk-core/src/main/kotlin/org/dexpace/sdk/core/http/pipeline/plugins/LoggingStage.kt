@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
+import org.dexpace.sdk.core.http.common.forEachEntry
 import org.dexpace.sdk.core.http.pipeline.CallPlan
 import org.dexpace.sdk.core.http.pipeline.CallSpanLifecycle
 import org.dexpace.sdk.core.http.pipeline.ChainAttributes
