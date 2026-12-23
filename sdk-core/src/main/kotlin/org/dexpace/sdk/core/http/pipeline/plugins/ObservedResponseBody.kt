@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.internal.BoundedPreviewBuffer
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
@@ -101,25 +102,23 @@ internal class ObservedResponseBody(
         if (opened != null) {
             return opened
         }
-        val failure = checkNotNull(openFailure)
-        recordReadError(failure)
-        try {
-            emitOnce(failure)
-        } finally {
-            closeOriginalWithSuppressed(failure)
-        }
-        throw failure
+        failAndClose(checkNotNull(openFailure))
     }
 
     override fun close() {
         // Emit BEFORE closing original so superseded responses (Retry/Redirect) log their body
         // line before the underlying transport body is closed (BODY-38).
+        var emitFailure: Throwable? = null
         try {
             emitOnce(error = null)
-        } finally {
-            if (closed.compareAndSet(false, true)) {
-                original.close()
-            }
+        } catch (t: Throwable) {
+            emitFailure = t
+        }
+        if (emitFailure != null) {
+            throw closeOriginalSuppressing(emitFailure)
+        }
+        if (closed.compareAndSet(false, true)) {
+            original.close()
         }
     }
 
@@ -151,13 +150,9 @@ internal class ObservedResponseBody(
     }
 
     private fun appendBytes(
-        chunk: ByteArray?,
+        chunk: ByteArray,
         bytesRead: Long,
     ) {
-        if (previewFull || chunk == null || chunk.isEmpty()) {
-            totalBytesRead.addAndGet(bytesRead)
-            return
-        }
         previewLock.withLock {
             previewBuffer.append(chunk, 0, chunk.size)
             if (previewBuffer.isFull) {
@@ -173,16 +168,31 @@ internal class ObservedResponseBody(
         }
     }
 
-    private fun closeOriginalWithSuppressed(primary: Throwable) {
+    private fun closeOriginalSuppressing(primary: Throwable): Throwable =
         if (closed.compareAndSet(false, true)) {
-            try {
-                original.close()
-            } catch (closeErr: Throwable) {
-                if (closeErr !== primary) {
-                    primary.addSuppressed(closeErr)
-                }
-            }
+            closeSuppressing(original, primary)
+        } else {
+            primary
         }
+
+    private fun failAndClose(primary: Throwable): Nothing {
+        recordReadError(primary)
+        var toThrow = primary
+        try {
+            emitOnce(primary)
+        } catch (vm: VirtualMachineError) {
+            if (primary !is VirtualMachineError) {
+                vm.addSuppressed(primary)
+                toThrow = vm
+            }
+        } catch (emitErr: Throwable) {
+            if (emitErr !== primary && primary !is VirtualMachineError) {
+                primary.addSuppressed(emitErr)
+            }
+        } finally {
+            toThrow = closeOriginalSuppressing(toThrow)
+        }
+        throw toThrow
     }
 
     private inner class ObservedSource(
@@ -208,20 +218,19 @@ internal class ObservedResponseBody(
                 try {
                     delegateSource.readNonZero(sink, byteCount)
                 } catch (t: Throwable) {
-                    recordReadError(t)
-                    try {
-                        emitOnce(t)
-                    } finally {
-                        closeOriginalWithSuppressed(t)
-                    }
-                    throw t
+                    failAndClose(t)
                 }
             if (n < 0L) {
+                var emitFailure: Throwable? = null
                 try {
                     emitOnce(error = null)
-                } finally {
-                    closeOriginalQuietly()
+                } catch (t: Throwable) {
+                    emitFailure = t
                 }
+                if (emitFailure != null) {
+                    throw closeOriginalSuppressing(emitFailure)
+                }
+                closeOriginalQuietly()
                 return -1L
             }
             captureReadSlice(sink, offsetBefore, n)

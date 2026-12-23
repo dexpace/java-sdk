@@ -30,4 +30,21 @@ internal object HeaderValueRedactor {
 
     internal val urlValuedLowerNames: Set<String> =
         URL_VALUED_HEADERS.mapTo(HashSet()) { it.caseInsensitiveName }
+
+    /**
+     * Redacts one or more values of a URL-valued header using pre-normalized [allowedQueryLower]
+     * and [secretQueryLower] sets, avoiding per-header set copying on hot logging paths.
+     */
+    internal fun redactUrlValuesPreNormalized(
+        values: List<String>,
+        allowedQueryLower: Set<String>,
+        secretQueryLower: Set<String>,
+    ): String =
+        if (values.size == 1) {
+            UrlRedactor.redactUrlValuePreNormalized(values[0], allowedQueryLower, secretQueryLower)
+        } else {
+            values.joinToString(", ") {
+                UrlRedactor.redactUrlValuePreNormalized(it, allowedQueryLower, secretQueryLower)
+            }
+        }
 }

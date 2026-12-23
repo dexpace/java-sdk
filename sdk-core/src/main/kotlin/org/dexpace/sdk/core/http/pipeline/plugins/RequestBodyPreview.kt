@@ -109,19 +109,22 @@ private fun captureReplayablePreview(
         if (call.isSelfOrAncestorAborted()) {
             throw call.selfOrAncestorAbortException(t)
         }
-        rethrowIfInterrupted(t)
+        rethrowIfInterrupted(call, t)
         emitInstrumentationError(logger, "http.instrumentation.request_preview_failed", "request_preview", t)
         null
     }
 
-private fun rethrowIfInterrupted(t: Throwable) {
+private fun rethrowIfInterrupted(
+    call: Call,
+    t: Throwable,
+) {
     val interrupted =
         when {
             t is InterruptedException || t is ClosedByInterruptException -> {
                 Thread.currentThread().interrupt()
                 InterruptedIOException("Request body preview interrupted").apply { initCause(t) }
             }
-            Thread.currentThread().isInterrupted -> {
+            !call.isAsync && Thread.currentThread().isInterrupted -> {
                 if (t is InterruptedIOException && t !is SocketTimeoutException) {
                     t
                 } else {

@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.http.request.AttributeKey
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
+import org.dexpace.sdk.core.internal.UrlParts
 import java.util.Collections
 import org.dexpace.sdk.core.Builder as SdkBuilder
 
@@ -58,6 +59,8 @@ public class Logging private constructor(
     internal val allowedHeaderLowerNames: Set<String>,
     @get:JvmSynthetic
     internal val allowedQueryParamNames: Set<String>,
+    @get:JvmSynthetic
+    internal val allowedQueryParamLowerNames: Set<String>,
     @get:JvmSynthetic
     internal val redactedHeaderNamesLogged: Boolean,
     @get:JvmSynthetic
@@ -139,7 +142,12 @@ public class Logging private constructor(
          */
         public fun allowedQueryParamNames(value: Set<String>): Builder =
             apply {
-                allowedQueryParamNames = Collections.unmodifiableSet(LinkedHashSet(value))
+                allowedQueryParamNames =
+                    if (value === UrlRedactor.DEFAULT_ALLOWED) {
+                        UrlRedactor.DEFAULT_ALLOWED
+                    } else {
+                        Collections.unmodifiableSet(LinkedHashSet(value))
+                    }
             }
 
         /**
@@ -182,12 +190,29 @@ public class Logging private constructor(
                 Collections.unmodifiableSet(
                     copiedHeaders.mapTo(HashSet(copiedHeaders.size)) { it.caseInsensitiveName },
                 )
-            val copiedQuery = Collections.unmodifiableSet(LinkedHashSet(allowedQueryParamNames))
+            val copiedQuery =
+                if (allowedQueryParamNames === UrlRedactor.DEFAULT_ALLOWED) {
+                    UrlRedactor.DEFAULT_ALLOWED
+                } else {
+                    Collections.unmodifiableSet(LinkedHashSet(allowedQueryParamNames))
+                }
+            val lowerQuery =
+                if (copiedQuery === UrlRedactor.DEFAULT_ALLOWED) {
+                    UrlRedactor.DEFAULT_ALLOWED
+                } else {
+                    val normalized = UrlParts.normalizeLiteralQueryParamNames(copiedQuery)
+                    if (normalized == UrlRedactor.DEFAULT_ALLOWED) {
+                        UrlRedactor.DEFAULT_ALLOWED
+                    } else {
+                        Collections.unmodifiableSet(normalized)
+                    }
+                }
             return Logging(
                 level = level,
                 allowedHeaderNames = copiedHeaders,
                 allowedHeaderLowerNames = lowerHeaders,
                 allowedQueryParamNames = copiedQuery,
+                allowedQueryParamLowerNames = lowerQuery,
                 redactedHeaderNamesLogged = redactedHeaderNamesLogged,
                 tracer = tracer,
                 bodyPreviewMaxBytes = bodyPreviewMaxBytes,

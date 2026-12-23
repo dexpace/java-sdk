@@ -93,8 +93,9 @@ class MonitorRecipeTest {
                     null
                 }
             if (parsed != null) {
-                if (parsed.host.isNotEmpty()) {
-                    attrs.put("server.address", parsed.host)
+                val host = parsed.host.removeSurrounding("[", "]")
+                if (host.isNotEmpty()) {
+                    attrs.put("server.address", host)
                 }
                 val port = if (parsed.port != -1) parsed.port else parsed.defaultPort
                 if (port > 0) {
@@ -251,6 +252,42 @@ class MonitorRecipeTest {
             assertEquals(443L, point.attributes.get(SERVER_PORT_KEY))
             assertEquals(200L, point.attributes.get(STATUS_CODE_KEY))
             assertNull(point.attributes.get(ERROR_TYPE_KEY))
+        } finally {
+            subscription.close()
+        }
+    }
+
+    @Test
+    fun `recipe strips brackets from IPv6 literal host in server address`() {
+        val activeReader = checkNotNull(reader)
+        val meter = checkNotNull(meterProvider).get("dexpace-sdk")
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                Response.builder()
+                    .request(req)
+                    .status(Status.OK)
+                    .protocol(Protocol.HTTP_1_1)
+                    .body(CloseCountingResponseBody.ofText("ok"))
+                    .build()
+            }
+        val monitor = Monitor.create()
+        val subscription = registerHttpMetrics(monitor, meter)
+        try {
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(monitor)
+                    .build()
+            val req = Request.builder().method(Method.GET).url(URL("https://[::1]:8443/orders")).build()
+            pipeline.send(req).use { assertEquals(Status.OK, it.status) }
+
+            val metrics = activeReader.collectAllMetrics().associateBy { it.name }
+            val durationPoint = checkNotNull(metrics["http.client.request.duration"]).histogramData.points.single()
+            assertEquals("::1", durationPoint.attributes.get(SERVER_ADDRESS_KEY))
+            assertEquals(8443L, durationPoint.attributes.get(SERVER_PORT_KEY))
+
+            val countPoint = checkNotNull(metrics["http.client.request.count"]).longSumData.points.single()
+            assertEquals("::1", countPoint.attributes.get(SERVER_ADDRESS_KEY))
+            assertEquals(8443L, countPoint.attributes.get(SERVER_PORT_KEY))
         } finally {
             subscription.close()
         }

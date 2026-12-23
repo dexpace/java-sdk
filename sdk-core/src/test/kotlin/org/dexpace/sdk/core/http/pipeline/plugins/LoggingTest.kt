@@ -70,10 +70,8 @@ import kotlin.test.assertTrue
 
 /**
  * Conformance tests for [Logging] and [HttpLogLevel] (SD-62, SD-63, SD-64, OBS-17, OBS-18,
- * OBS-20, OBS-30, OBS-34..39, OBS-45, OBS-46, BODY-17, BODY-24, BODY-26, BODY-34, BODY-38,
- * BODY-41, TRUST-5).
- *
- * Replaces `InstrumentationStepTest`, `AsyncInstrumentationStepTest`, and `BodyPreviewTest`.
+ * OBS-20, OBS-24, OBS-30, OBS-34..39, OBS-44..46, BODY-17, BODY-24, BODY-26, BODY-34, BODY-38,
+ * BODY-41, CALL-11, TRUST-5).
  */
 class LoggingTest {
     private companion object {
@@ -1953,6 +1951,490 @@ class LoggingTest {
                 )
             }
         assertSame(oom, diagThrown)
+    }
+
+    @Test
+    fun `OBS-44 records http response status code on attempt span before preview capture can fail`() =
+        runBothDrivers { driver ->
+            val fake = FakeSlf4jLogger()
+            val tracer = RecordingTracer()
+            val boom = IOException("peek stream failure")
+            val failingBody =
+                object : ResponseBody() {
+                    private val src = OkioIoProvider.bufferedSource(failingAfterChunkSource("ab", boom))
+
+                    override fun mediaType(): MediaType = MediaType.parse("text/plain")
+
+                    override fun contentLength(): Long = 6L
+
+                    override fun source(): BufferedSource = src
+
+                    override fun close() {
+                        src.close()
+                    }
+                }
+            val pipeline =
+                HttpPipeline.builder(
+                    makeTransport(driver) { req, _ ->
+                        Response.builder()
+                            .request(req)
+                            .status(Status.SERVICE_UNAVAILABLE)
+                            .protocol(Protocol.HTTP_1_1)
+                            .body(failingBody)
+                            .build()
+                    },
+                )
+                    .remove(Retry.ID)
+                    .install(
+                        Logging.builder()
+                            .level(HttpLogLevel.BODY_AND_HEADERS)
+                            .bodyPreviewMaxBytes(8)
+                            .readAheadPreview(true)
+                            .tracer(tracer)
+                            .logger(ClientLogger.forTesting(fake))
+                            .build(),
+                    )
+                    .build()
+
+            val thrown =
+                assertFailsWith<IOException> {
+                    execute(driver, pipeline, Request.builder().get().url("https://api.example/obs44").build())
+                }
+            assertSame(boom, thrown)
+            val attemptSpan = tracer.spans[1]
+            assertEquals(503, attemptSpan.attributes["http.response.status_code"])
+            assertEquals(IOException::class.java.name, attemptSpan.errorType)
+            assertTrue(attemptSpan.ended, "attempt span must end when preview capture throws")
+        }
+
+    @Test
+    fun `OBS-36 readAheadPreview marks truncated when stream exceeds under-reported contentLength`() =
+        runBothDrivers { driver ->
+            for ((cap, declared, payload) in listOf(Triple(8, 4L, "0123456789ab"), Triple(0, 0L, "hello"))) {
+                val fake = FakeSlf4jLogger()
+                val pipeline =
+                    HttpPipeline.builder(
+                        makeTransport(driver) { req, _ ->
+                            Response.builder()
+                                .request(req)
+                                .status(Status.OK)
+                                .protocol(Protocol.HTTP_1_1)
+                                .body(
+                                    ResponseBody.create(
+                                        OkioIoProvider.source(payload.toByteArray()),
+                                        MediaType.parse("text/plain"),
+                                        declared,
+                                    ),
+                                )
+                                .build()
+                        },
+                    )
+                        .install(
+                            Logging.builder()
+                                .level(HttpLogLevel.BODY_AND_HEADERS)
+                                .bodyPreviewMaxBytes(cap)
+                                .readAheadPreview(true)
+                                .logger(ClientLogger.forTesting(fake))
+                                .build(),
+                        )
+                        .build()
+
+                val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/obs36").build())
+                val bodyEv = kvMap(eventsNamed(fake, "http.response.body").single())
+                assertEquals(payload.substring(0, cap), bodyEv["response.body.preview"])
+                assertEquals((cap + 1).toLong(), bodyEv["response.body.size"])
+                assertEquals(true, bodyEv["response.body.truncated"], "under-reported body must set truncated=true")
+                assertEquals(payload, assertNotNull(resp.body).string(), "caller must still receive every byte")
+            }
+        }
+
+    @Test
+    fun `OBS-20 throwing Clock monotonic during success and failure logging never fails call or leaks span`() {
+        val fake = FakeSlf4jLogger()
+        val tracer = RecordingTracer()
+        val failMonotonic = AtomicBoolean(false)
+        val flakyClock =
+            object : org.dexpace.sdk.core.config.Clock {
+                override fun now(): java.time.Instant = java.time.Instant.EPOCH
+
+                override fun monotonic(): Long {
+                    if (failMonotonic.get()) {
+                        error("clock boom")
+                    }
+                    return 0L
+                }
+
+                override fun sleep(duration: Duration) = Unit
+            }
+        val failTransport = AtomicBoolean(false)
+        val transportBoom = IOException("downstream boom")
+        val pipeline =
+            HttpPipeline.builder(
+                FakeHttpTransport().respond { req, _ ->
+                    failMonotonic.set(true)
+                    if (failTransport.get()) {
+                        throw transportBoom
+                    }
+                    simpleResponse(req)
+                },
+            )
+                .remove(Retry.ID)
+                .clock(flakyClock)
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .tracer(tracer)
+                        .logger(ClientLogger.forTesting(fake))
+                        .build(),
+                )
+                .build()
+
+        // 1. Success path: throwing clock in emitResponseEvent logs diagnostic, returns 200, and ends span.
+        pipeline.send(Request.builder().get().url("https://api.example/ok").build()).use {
+            assertEquals(Status.OK, it.status)
+        }
+        assertTrue(tracer.spans[1].ended, "attempt span must end cleanly when response clock throws")
+        assertTrue(eventsNamed(fake, "http.instrumentation.emit_response_failed").isNotEmpty())
+
+        // 2. Failure path: throwing clock in emitFailureEvent logs diagnostic, preserves transport error, ends span.
+        failTransport.set(true)
+        val thrown =
+            assertFailsWith<IOException> {
+                pipeline.send(Request.builder().get().url("https://api.example/fail").build())
+            }
+        assertSame(transportBoom, thrown.cause)
+        assertTrue(tracer.spans[3].ended, "attempt span must end cleanly when failure clock throws")
+        assertTrue(eventsNamed(fake, "http.instrumentation.emit_failure_failed").isNotEmpty())
+    }
+
+    @Test
+    fun `OBS-20 throwing logger VME during failure logging still closes response and ends attempt span`() {
+        val oom = OutOfMemoryError("logger failure OOM")
+        val delegate = FakeSlf4jLogger()
+        val throwingOnWarn =
+            object : org.slf4j.Logger by delegate {
+                override fun atLevel(level: Level): org.slf4j.spi.LoggingEventBuilder {
+                    if (level == Level.WARN) {
+                        throw oom
+                    }
+                    return delegate.atLevel(level)
+                }
+            }
+        val tracer = RecordingTracer()
+        val pipeline =
+            HttpPipeline.builder(FakeHttpTransport().respond { _, _ -> throw IOException("net down") })
+                .remove(Retry.ID)
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .tracer(tracer)
+                        .logger(ClientLogger.forTesting(throwingOnWarn))
+                        .build(),
+                )
+                .build()
+
+        val thrown =
+            assertFailsWith<OutOfMemoryError> {
+                pipeline.send(Request.builder().get().url("https://api.example/vme-fail").build())
+            }
+        assertSame(oom, thrown)
+        assertTrue(tracer.spans[1].ended, "attempt span must still end in finally when failure logger throws VME")
+    }
+
+    @Test
+    fun `CALL-11 and OBS-24 deferred ObservedResponseBody completion restores captured context on reader thread`() {
+        val originalMdcAdapter = org.slf4j.MDC.getMDCAdapter()
+        org.dexpace.sdk.core.instrumentation.installBasicMdcAdapter()
+        val customCtx = ThreadLocal<String?>()
+        val observedCustom = CopyOnWriteArrayList<String?>()
+        val observedMdc = CopyOnWriteArrayList<String?>()
+        val capturingLogger = contextCapturingLogger(customCtx, observedCustom, observedMdc)
+        val propagator = threadLocalPropagator(customCtx)
+        val exec = Executors.newSingleThreadExecutor()
+        val readerExec = Executors.newSingleThreadExecutor()
+        try {
+            val pipeline =
+                HttpPipeline.builder(
+                    FakeHttpTransport().respond { req, _ ->
+                        Response.builder()
+                            .request(req)
+                            .status(Status.OK)
+                            .protocol(Protocol.HTTP_1_1)
+                            .body(CloseCountingResponseBody.ofText("deferred-body"))
+                            .build()
+                    },
+                )
+                    .executor(exec)
+                    .propagate(propagator)
+                    .install(
+                        Logging.builder()
+                            .level(HttpLogLevel.BODY_AND_HEADERS)
+                            .logger(ClientLogger.forTesting(capturingLogger))
+                            .build(),
+                    )
+                    .build()
+
+            customCtx.set("tenant-42")
+            org.slf4j.MDC.put("req_id", "mdc-99")
+            val response =
+                try {
+                    pipeline.sendAsync(Request.builder().get().url("https://api.example/ctx").build())
+                        .get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+                } finally {
+                    customCtx.remove()
+                    org.slf4j.MDC.remove("req_id")
+                }
+
+            observedCustom.clear()
+            observedMdc.clear()
+            val after = readBodyWithPriorContext(readerExec, customCtx, response)
+            assertEquals(
+                listOf<String?>("tenant-42"),
+                observedCustom,
+                "deferred body log must restore ContextPropagator value",
+            )
+            assertEquals(listOf<String?>("mdc-99"), observedMdc, "deferred body log must restore captured SLF4J MDC")
+            assertEquals("reader-prior" to "reader-mdc", after, "reader thread context must be restored after log")
+        } finally {
+            readerExec.shutdownNow()
+            exec.shutdownNow()
+            org.slf4j.MDC.clear()
+            restoreMdcAdapter(originalMdcAdapter)
+        }
+    }
+
+    private fun restoreMdcAdapter(adapter: org.slf4j.spi.MDCAdapter?) {
+        val field = org.slf4j.MDC::class.java.getDeclaredField("MDC_ADAPTER")
+        field.isAccessible = true
+        field.set(null, adapter)
+    }
+
+    private fun contextCapturingLogger(
+        customCtx: ThreadLocal<String?>,
+        observedCustom: MutableList<String?>,
+        observedMdc: MutableList<String?>,
+    ): org.slf4j.Logger {
+        val base = FakeSlf4jLogger()
+        return object : org.slf4j.Logger by base {
+            override fun atLevel(level: Level): org.slf4j.spi.LoggingEventBuilder {
+                observedCustom.add(customCtx.get())
+                observedMdc.add(org.slf4j.MDC.get("req_id"))
+                return base.atLevel(level)
+            }
+        }
+    }
+
+    private fun threadLocalPropagator(
+        customCtx: ThreadLocal<String?>,
+    ): org.dexpace.sdk.core.instrumentation.ContextPropagator =
+        org.dexpace.sdk.core.instrumentation.ContextPropagator {
+            val captured = customCtx.get()
+            org.dexpace.sdk.core.instrumentation.Restorer {
+                val prev = customCtx.get()
+                customCtx.set(captured)
+                org.dexpace.sdk.core.instrumentation.ContextScope { customCtx.set(prev) }
+            }
+        }
+
+    private fun readBodyWithPriorContext(
+        readerExec: java.util.concurrent.ExecutorService,
+        customCtx: ThreadLocal<String?>,
+        response: Response,
+    ): Pair<String?, String?> =
+        readerExec.submit<Pair<String?, String?>> {
+            customCtx.set("reader-prior")
+            org.slf4j.MDC.put("req_id", "reader-mdc")
+            try {
+                assertEquals("deferred-body", assertNotNull(response.body).string())
+                customCtx.get() to org.slf4j.MDC.get("req_id")
+            } finally {
+                customCtx.remove()
+                org.slf4j.MDC.remove("req_id")
+            }
+        }.get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+
+    @Test
+    fun `LoggingStage error-exit close routes through closeSuppressing and promotes VirtualMachineError`() {
+        val spanBoom = IllegalStateException("span finish boom")
+        val closeIo = IOException("response close boom")
+        val closeOom = OutOfMemoryError("response close OOM")
+
+        val ioThrown = runLoggingCloseSuppressing(spanBoom, closeIo)
+        assertSame(spanBoom, ioThrown)
+        assertTrue(ioThrown.suppressed.any { it === closeIo }, "close IOException must be attached as suppressed")
+
+        val vmeThrown = runLoggingCloseSuppressing(spanBoom, closeOom)
+        assertSame(closeOom, vmeThrown)
+        assertTrue(vmeThrown.suppressed.any { it === spanBoom }, "primary failure must be suppressed on promoted VME")
+    }
+
+    private fun runLoggingCloseSuppressing(
+        spanBoom: Throwable,
+        closeErr: Throwable,
+    ): Throwable {
+        val failingTracer =
+            object : Tracer {
+                override fun startSpan(
+                    name: String,
+                    attributes: Map<String, Any>,
+                ): Span =
+                    object : Span {
+                        override val isRecording: Boolean = true
+                        override val traceId: String = "00000000000000000000000000000000"
+                        override val spanId: String = "0000000000000000"
+
+                        override fun setAttribute(
+                            key: String,
+                            value: Any,
+                        ): Span = this
+
+                        override fun setError(errorType: String): Span = this
+
+                        override fun makeCurrent(): TracingScope = TracingScope {}
+
+                        override fun end() = throw spanBoom
+
+                        override fun end(throwable: Throwable) = Unit
+                    }
+            }
+        val body =
+            object : ResponseBody() {
+                override fun mediaType(): MediaType? = null
+
+                override fun contentLength(): Long = 0L
+
+                override fun source(): BufferedSource = OkioIoProvider.source(ByteArray(0))
+
+                override fun close() = throw closeErr
+            }
+        val pipeline =
+            HttpPipeline.builder(
+                FakeHttpTransport().respond { req, _ ->
+                    Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).body(body).build()
+                },
+            )
+                .remove(Retry.ID)
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .tracer(failingTracer)
+                        .logger(ClientLogger.forTesting(FakeSlf4jLogger()))
+                        .build(),
+                )
+                .build()
+        return assertFailsWith<Throwable> {
+            pipeline.send(Request.builder().get().url("https://api.example/close-suppress").build())
+        }
+    }
+
+    @Test
+    fun `RequestBodyPreview under async ambient thread interrupt logs diagnostic instead of failing call`() {
+        val fake = FakeSlf4jLogger()
+        val failFirstWrite = AtomicBoolean(true)
+        val body =
+            object : RequestBody() {
+                override fun mediaType(): MediaType = MediaType.parse("text/plain")
+
+                override fun isReplayable(): Boolean = true
+
+                override fun writeTo(sink: BufferedSink) {
+                    if (failFirstWrite.getAndSet(false)) {
+                        throw IOException("preview write failed")
+                    }
+                    sink.writeUtf8("sent-body")
+                }
+            }
+        val pool = Executors.newSingleThreadExecutor()
+        val ambientInterruptExecutor =
+            java.util.concurrent.Executor { task ->
+                pool.execute {
+                    Thread.currentThread().interrupt()
+                    try {
+                        task.run()
+                    } finally {
+                        Thread.interrupted()
+                    }
+                }
+            }
+        try {
+            val pipeline =
+                HttpPipeline.builder(
+                    makeTransport(Driver.ASYNC_NON_BLOCKING) { req, _ ->
+                        val wire = Io.provider.buffer()
+                        assertNotNull(req.body).writeTo(wire)
+                        assertEquals("sent-body", wire.readUtf8())
+                        simpleResponse(req)
+                    },
+                )
+                    .remove(Retry.ID)
+                    .executor(ambientInterruptExecutor)
+                    .install(
+                        Logging.builder()
+                            .level(HttpLogLevel.BODY_AND_HEADERS)
+                            .logger(ClientLogger.forTesting(fake))
+                            .build(),
+                    )
+                    .build()
+
+            val req = Request.builder().post(body).url("https://api.example/preview-async").build()
+            pipeline.sendAsync(req).get(FAILSAFE_SECONDS, TimeUnit.SECONDS).use {
+                assertEquals(Status.OK, it.status)
+            }
+            assertEquals(1, eventsNamed(fake, "http.instrumentation.request_preview_failed").size)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `pre-normalized allowedQueryParamLowerNames preserves default identity and redacts URL headers`() {
+        val defaultAllowed = org.dexpace.sdk.core.instrumentation.UrlRedactor.DEFAULT_ALLOWED
+        assertSame(defaultAllowed, Logging.builder().level(HttpLogLevel.HEADERS).build().allowedQueryParamLowerNames)
+        assertSame(
+            defaultAllowed,
+            Logging.builder().level(HttpLogLevel.HEADERS).allowedQueryParamNames(setOf("API-VERSION")).build()
+                .allowedQueryParamLowerNames,
+        )
+
+        val fake = FakeSlf4jLogger()
+        val pipeline =
+            HttpPipeline.builder(
+                FakeHttpTransport().respond { req, _ ->
+                    Response.builder()
+                        .request(req)
+                        .status(Status.OK)
+                        .protocol(Protocol.HTTP_1_1)
+                        .addHeader("Location", "https://api.example/next?Page=2&Secret_Key=SHH&other=HIDE")
+                        .addHeader("Content-Location", "https://api.example/a?Page=1&tok=NO")
+                        .addHeader("Content-Location", "https://api.example/b?Page=3&tok=NO2")
+                        .build()
+                },
+            )
+                .secretQueryParameter("secret_key")
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .allowedHeaderNames(setOf(HttpHeaderName.LOCATION, HttpHeaderName.CONTENT_LOCATION))
+                        .allowedQueryParamNames(setOf("Page", "Secret_Key"))
+                        .logger(ClientLogger.forTesting(fake))
+                        .build(),
+                )
+                .build()
+
+        pipeline.send(Request.builder().get().url("https://api.example/items?Page=1&Secret_Key=SHH&x=NO").build())
+            .close()
+
+        val reqFields = kvMap(eventsNamed(fake, "http.request").single())
+        assertEquals("https://api.example/items?Page=1&Secret_Key=***&x=***", reqFields["url.full"])
+        val respFields = kvMap(eventsNamed(fake, "http.response").single())
+        assertEquals(
+            "https://api.example/next?Page=2&Secret_Key=***&other=***",
+            respFields["http.response.header.location"],
+        )
+        assertEquals(
+            "https://api.example/a?Page=1&tok=***, https://api.example/b?Page=3&tok=***",
+            respFields["http.response.header.content-location"],
+        )
     }
 
     // ---- Test fake Tracer / Span ---------------------------------------------------------------

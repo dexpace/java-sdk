@@ -228,6 +228,82 @@ class ObservedResponseBodyTest {
     }
 
     @Test
+    fun `read and source-open errors route close through closeSuppressing and promote VirtualMachineError`() {
+        val readBoom = IOException("read failed")
+        val closeBoom = IOException("close failed")
+        val oom = OutOfMemoryError("close OOM")
+
+        val readThrown =
+            assertFailsWith<IOException> {
+                ObservedResponseBody(failingReadBody(readBoom, closeBoom), 16) {}.bytes()
+            }
+        assertSame(readBoom, readThrown)
+        assertTrue(readThrown.suppressed.any { it === closeBoom }, "close IOException must be attached as suppressed")
+
+        val readVme =
+            assertFailsWith<OutOfMemoryError> {
+                ObservedResponseBody(failingReadBody(readBoom, oom), 16) {}.bytes()
+            }
+        assertSame(oom, readVme)
+        assertTrue(readVme.suppressed.any { it === readBoom }, "primary read error must be suppressed on promoted VME")
+
+        val openThrown =
+            assertFailsWith<IOException> {
+                ObservedResponseBody(failingOpenBody(readBoom, closeBoom), 16) {}.source()
+            }
+        assertSame(readBoom, openThrown)
+        assertTrue(openThrown.suppressed.any { it === closeBoom }, "close IOException must be suppressed on open error")
+
+        val openOom = OutOfMemoryError("open close OOM")
+        val openVme =
+            assertFailsWith<OutOfMemoryError> {
+                ObservedResponseBody(failingOpenBody(readBoom, openOom), 16) {}.source()
+            }
+        assertSame(openOom, openVme)
+        assertTrue(openVme.suppressed.any { it === readBoom }, "primary open error must be suppressed on promoted VME")
+    }
+
+    private fun failingReadBody(
+        readErr: Throwable,
+        closeErr: Throwable,
+    ): ResponseBody =
+        object : ResponseBody() {
+            private val src =
+                OkioIoProvider.bufferedSource(
+                    object : Source {
+                        override fun read(
+                            sink: Buffer,
+                            byteCount: Long,
+                        ): Long = throw readErr
+
+                        override fun close() {}
+                    },
+                )
+
+            override fun mediaType(): MediaType? = null
+
+            override fun contentLength(): Long = -1L
+
+            override fun source(): BufferedSource = src
+
+            override fun close() = throw closeErr
+        }
+
+    private fun failingOpenBody(
+        openErr: Throwable,
+        closeErr: Throwable,
+    ): ResponseBody =
+        object : ResponseBody() {
+            override fun mediaType(): MediaType? = null
+
+            override fun contentLength(): Long = -1L
+
+            override fun source(): BufferedSource = throw openErr
+
+            override fun close() = throw closeErr
+        }
+
+    @Test
     @Timeout(value = 10, unit = TimeUnit.SECONDS)
     fun `close returns promptly while reader is blocked in delegate read with no lock held across read`() {
         val readEntered = CountDownLatch(1)
