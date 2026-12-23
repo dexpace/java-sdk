@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.pagination
 
+import java.io.InterruptedIOException
 import java.util.stream.Stream
 
 /**
@@ -31,12 +32,17 @@ internal class PageWalker<T>(
 ) {
     /**
      * Lazy iterator over **live** pages: at most [maxPages], stopping early when [source] returns
-     * `null`. Does NOT close pages — the caller (a [CloseablePages] view) owns page-level closing.
+     * `null`. Checks `Thread.currentThread().isInterrupted` before each page pull (throwing
+     * [InterruptedIOException] with the interrupt flag preserved). Does NOT close pages — the
+     * caller (a [CloseablePages] view) owns page-level closing.
      */
     fun pages(): Iterator<Page<T>> =
         iterator {
             var count = 0L
             while (count < maxPages) {
+                if (Thread.currentThread().isInterrupted) {
+                    throw InterruptedIOException("Page walk interrupted")
+                }
                 val page = source() ?: break
                 yield(page)
                 count++

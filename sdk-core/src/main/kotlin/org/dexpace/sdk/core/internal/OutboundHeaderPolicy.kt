@@ -17,6 +17,7 @@ import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.instrumentation.LogLevel
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Shared outbound header and body-framing rules for reference [org.dexpace.sdk.core.client.HttpTransport]
@@ -44,8 +45,11 @@ public class OutboundHeaderPolicy(
 
     // Header names already WARN-logged under ONCE_PER_HEADER, keyed by lower-cased name so a re-set
     // of the same header (any casing) warns at most once per transport. Thread-safe: an async
-    // transport adapts requests on many threads.
+    // transport adapts requests on many threads. Capacity is reserved atomically via
+    // `warnedDroppedHeaderCount` so concurrent bursts never overshoot MAX_WARNED_DROPPED_HEADERS
+    // (XCUT-14).
     private val warnedDroppedHeaders: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val warnedDroppedHeaderCount: AtomicInteger = AtomicInteger(0)
 
     /** Returns `true` when [name] (ASCII case-insensitively) is in this transport's restricted set. */
     public fun isRestricted(name: String): Boolean = restrictedNamesLower.contains(name.lowercase(Locale.US))
@@ -58,14 +62,33 @@ public class OutboundHeaderPolicy(
      * is disabled would consume the one-shot without emitting anything. The dedup set is bounded at
      * [MAX_WARNED_DROPPED_HEADERS] entries so unbounded distinct names cannot leak memory.
      */
+    @JvmSynthetic
     internal fun shouldWarnForDroppedHeader(rawName: String): Boolean =
         when (droppedHeaderLogging) {
             DroppedHeaderLogging.PER_OCCURRENCE -> true
-            DroppedHeaderLogging.ONCE_PER_HEADER ->
-                warnedDroppedHeaders.size < MAX_WARNED_DROPPED_HEADERS &&
-                    warnedDroppedHeaders.add(rawName.lowercase(Locale.US))
+            DroppedHeaderLogging.ONCE_PER_HEADER -> recordWarnedHeader(rawName)
             DroppedHeaderLogging.VERBOSE_ONLY -> false
         }
+
+    private fun recordWarnedHeader(rawName: String): Boolean {
+        val lower = rawName.lowercase(Locale.US)
+        if (lower in warnedDroppedHeaders) {
+            return false
+        }
+        while (true) {
+            val current = warnedDroppedHeaderCount.get()
+            if (current >= MAX_WARNED_DROPPED_HEADERS) {
+                return false
+            }
+            if (warnedDroppedHeaderCount.compareAndSet(current, current + 1)) {
+                if (warnedDroppedHeaders.add(lower)) {
+                    return true
+                }
+                warnedDroppedHeaderCount.decrementAndGet()
+                return false
+            }
+        }
+    }
 
     /**
      * Copies outbound headers from [headers] to a native request builder via [addHeader].

@@ -245,7 +245,7 @@ class SseStreamTest {
                             inRead.set(true)
                             readStarted.countDown()
                             try {
-                                assertTrue(aborted.await(2, TimeUnit.SECONDS))
+                                assertTrue(aborted.await(10, TimeUnit.SECONDS), "abort handle must fire promptly")
                                 throw IOException("aborted during read")
                             } finally {
                                 inRead.set(false)
@@ -273,14 +273,20 @@ class SseStreamTest {
         val failure = AtomicReference<Throwable?>()
         val readerThread = Thread { runCatching { iter.hasNext() }.onFailure { failure.set(it) } }
         readerThread.start()
+        try {
+            assertTrue(readStarted.await(10, TimeUnit.SECONDS), "reader must enter blocked read")
+            stream.close()
+            readerThread.join(TimeUnit.SECONDS.toMillis(10))
+            assertFalse(readerThread.isAlive, "reader thread must exit promptly after abort")
 
-        assertTrue(readStarted.await(2, TimeUnit.SECONDS))
-        stream.close()
-        readerThread.join(TimeUnit.SECONDS.toMillis(2))
-
-        assertFalse(closedDuringRead.get(), "closing thread must not close body while reader is in read()")
-        assertTrue(failure.get() is IOException, "expected IOException, got ${failure.get()}")
-        assertEquals(1, closeCount.get())
+            assertFalse(closedDuringRead.get(), "closing thread must not close body while reader is in read()")
+            assertTrue(failure.get() is IOException, "expected IOException, got ${failure.get()}")
+            assertEquals(1, closeCount.get())
+        } finally {
+            aborted.countDown()
+            readerThread.interrupt()
+            readerThread.join(TimeUnit.SECONDS.toMillis(5))
+        }
     }
 
     @Test
@@ -305,13 +311,19 @@ class SseStreamTest {
             val failure = AtomicReference<Throwable?>()
             val readerThread = Thread { runCatching { iter.hasNext() }.onFailure { failure.set(it) } }
             readerThread.start()
-
-            assertTrue(readStarted.await(5, TimeUnit.SECONDS), name)
-            stream.close()
-            assertEquals(0L, aborted.count, "$name: close must abort the exchange the reader waits on")
-            readerThread.join(TimeUnit.SECONDS.toMillis(5))
-            assertTrue(failure.get() is IOException, "$name: expected IOException, got ${failure.get()}")
-            assertEquals(1, closeCount.get(), name)
+            try {
+                assertTrue(readStarted.await(10, TimeUnit.SECONDS), name)
+                stream.close()
+                assertEquals(0L, aborted.count, "$name: close must abort the exchange the reader waits on")
+                readerThread.join(TimeUnit.SECONDS.toMillis(10))
+                assertFalse(readerThread.isAlive, "$name: reader thread must exit promptly")
+                assertTrue(failure.get() is IOException, "$name: expected IOException, got ${failure.get()}")
+                assertEquals(1, closeCount.get(), name)
+            } finally {
+                aborted.countDown()
+                readerThread.interrupt()
+                readerThread.join(TimeUnit.SECONDS.toMillis(5))
+            }
         }
     }
 
@@ -375,7 +387,7 @@ class SseStreamTest {
                     inRead.set(true)
                     readStarted.countDown()
                     try {
-                        unblockRead.await(2, TimeUnit.SECONDS)
+                        assertTrue(unblockRead.await(10, TimeUnit.SECONDS), "test must unblock reader")
                         throw IOException("source ended")
                     } finally {
                         inRead.set(false)
@@ -387,16 +399,22 @@ class SseStreamTest {
         val failure = AtomicReference<Throwable?>()
         val readerThread = Thread { runCatching { iter.hasNext() }.onFailure { failure.set(it) } }
         readerThread.start()
+        try {
+            assertTrue(readStarted.await(10, TimeUnit.SECONDS), "reader must enter blocked read")
+            stream.close()
+            assertEquals(0, closeCount.get(), "close must leave resource to reader while read is in flight")
+            unblockRead.countDown()
+            readerThread.join(TimeUnit.SECONDS.toMillis(10))
+            assertFalse(readerThread.isAlive, "reader thread must exit promptly after unblock")
 
-        assertTrue(readStarted.await(2, TimeUnit.SECONDS))
-        stream.close()
-        assertEquals(0, closeCount.get(), "close must leave resource to reader while read is in flight")
-        unblockRead.countDown()
-        readerThread.join(TimeUnit.SECONDS.toMillis(2))
-
-        assertFalse(closedDuringRead.get())
-        assertTrue(failure.get() is IOException, "expected IOException, got ${failure.get()}")
-        assertEquals(1, closeCount.get())
+            assertFalse(closedDuringRead.get())
+            assertTrue(failure.get() is IOException, "expected IOException, got ${failure.get()}")
+            assertEquals(1, closeCount.get())
+        } finally {
+            unblockRead.countDown()
+            readerThread.interrupt()
+            readerThread.join(TimeUnit.SECONDS.toMillis(5))
+        }
     }
 
     @Test
@@ -452,5 +470,48 @@ class SseStreamTest {
         val events = stream.toList()
         assertEquals(listOf("x"), events.single().data)
         assertEquals(1, resource.closeCount.get())
+    }
+
+    @Test
+    fun `ServerSentEventReader checks interrupts inside read loop on comment-only streams`() {
+        val reads = AtomicInteger(0)
+        val commentOnlySource =
+            object : BufferedSource by Io.provider.buffer() {
+                override fun read(
+                    sink: org.dexpace.sdk.core.io.Buffer,
+                    byteCount: Long,
+                ): Long {
+                    if (reads.incrementAndGet() == 2) {
+                        Thread.currentThread().interrupt()
+                    }
+                    val comment = ": keepalive\n"
+                    sink.writeUtf8(comment)
+                    return comment.length.toLong()
+                }
+            }
+        val reader = ServerSentEventReader(commentOnlySource)
+        try {
+            assertFailsWith<java.io.InterruptedIOException> { reader.next() }
+            assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must remain preserved")
+            assertEquals(2, reads.get(), "reader must stop immediately after interrupt without reading another chunk")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `ServerSentEventReader parses multi-chunk streams larger than scratch buffer cleanly`() {
+        val largeData = "a".repeat(20_000)
+        val payload = "event: big\ndata: $largeData\n\ndata: tail\n\n"
+        val reader = ServerSentEventReader(source(payload))
+
+        val first = reader.next()
+        val second = reader.next()
+        val end = reader.next()
+
+        assertEquals("big", first?.event)
+        assertEquals(listOf(largeData), first?.data)
+        assertEquals(listOf("tail"), second?.data)
+        assertEquals(null, end)
     }
 }

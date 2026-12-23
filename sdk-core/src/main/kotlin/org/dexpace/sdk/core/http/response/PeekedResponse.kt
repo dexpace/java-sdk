@@ -16,10 +16,20 @@ package org.dexpace.sdk.core.http.response
  *
  * @property response response carrying the prefix-replaying single-use body.
  */
-public class PeekedResponse internal constructor(
+public class PeekedResponse private constructor(
     public val response: Response,
     private val prefix: ByteArray,
 ) {
     /** Returns a defensive copy of the bytes read ahead during [Response.peek]. */
     public fun preview(): ByteArray = prefix.copyOf()
+
+    internal companion object {
+        private val EMPTY_PREFIX: ByteArray = ByteArray(0)
+
+        @JvmSynthetic
+        internal operator fun invoke(
+            response: Response,
+            prefix: ByteArray,
+        ): PeekedResponse = PeekedResponse(response, if (prefix.isEmpty()) EMPTY_PREFIX else prefix.copyOf())
+    }
 }

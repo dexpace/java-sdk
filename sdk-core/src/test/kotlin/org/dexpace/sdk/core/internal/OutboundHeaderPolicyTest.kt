@@ -24,19 +24,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Unit tests for [OutboundHeaderPolicy] (SD-105).
- *
- * Replaces the two byte-identical transport tests deleted in S5 Commit 1:
- * - `sdk-transport-okhttp/.../RequestAdapterDroppedHeaderLoggingTest.kt`
- *   - `PER_OCCURRENCE warns on every drop` → ported here under the same name
- *   - `ONCE_PER_HEADER warns on the first drop per name then goes verbose, case-insensitively` → ported here
- *   - `VERBOSE_ONLY never warns` → ported here
- *   - `the default policy is ONCE_PER_HEADER` → ported here
- * - `sdk-transport-jdkhttp/.../RequestAdapterDroppedHeaderLoggingTest.kt`
- *   - `PER_OCCURRENCE warns on every drop` → ported here under the same name
- *   - `ONCE_PER_HEADER warns on the first drop per name then goes verbose, case-insensitively` → ported here
- *   - `VERBOSE_ONLY never warns` → ported here
- *   - `the default policy is ONCE_PER_HEADER` → ported here
+ * Unit tests for [OutboundHeaderPolicy] (SD-105, TRANSPORT-10..13, TRANSPORT-26, XCUT-14).
  */
 class OutboundHeaderPolicyTest {
     private fun policy(
@@ -86,6 +74,38 @@ class OutboundHeaderPolicyTest {
             p.shouldWarnForDroppedHeader("X-Header-Overflow"),
             "past the cap, new distinct header names must not grow the dedup set",
         )
+    }
+
+    @Test
+    fun `ONCE_PER_HEADER concurrent burst never overshoots MAX_WARNED_DROPPED_HEADERS`() {
+        val p = policy(DroppedHeaderLogging.ONCE_PER_HEADER)
+        val threads = 16
+        val perThread = 256
+        val barrier = java.util.concurrent.CyclicBarrier(threads)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(threads)
+        val warnedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        try {
+            val futures =
+                (0 until threads).map { t ->
+                    pool.submit {
+                        barrier.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                        for (i in 0 until perThread) {
+                            if (p.shouldWarnForDroppedHeader("X-Burst-$t-$i")) {
+                                warnedCount.incrementAndGet()
+                            }
+                        }
+                    }
+                }
+            futures.forEach { it.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+            assertEquals(
+                OutboundHeaderPolicy.MAX_WARNED_DROPPED_HEADERS,
+                warnedCount.get(),
+                "concurrent burst of distinct names must warn for exactly MAX_WARNED_DROPPED_HEADERS names",
+            )
+            assertFalse(p.shouldWarnForDroppedHeader("X-Burst-After"))
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test

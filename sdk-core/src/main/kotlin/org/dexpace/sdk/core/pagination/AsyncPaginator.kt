@@ -12,6 +12,8 @@ import org.dexpace.sdk.core.http.pipeline.EventLoopCheck
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.instrumentation.MdcPropagator
+import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import java.util.concurrent.CompletableFuture
@@ -241,8 +243,9 @@ public class AsyncPaginator<T>
             completeResult: (CompletableFuture<R>) -> Unit,
         ): CompletableFuture<R> {
             val walkExecutor = resolveExecutor()
+            val capturedMdc = MdcPropagator.instance?.capture()
             val result = CompletableFuture<R>()
-            Walk(pageSink, walkExecutor, result, completeResult).start()
+            Walk(pageSink, walkExecutor, capturedMdc, result, completeResult).start()
             return result
         }
 
@@ -252,6 +255,7 @@ public class AsyncPaginator<T>
         private inner class Walk<R>(
             private val pageSink: (Page<T>) -> Unit,
             private val walkExecutor: Executor,
+            private val capturedMdc: Restorer?,
             private val result: CompletableFuture<R>,
             private val completeResult: (CompletableFuture<R>) -> Unit,
         ) {
@@ -300,7 +304,12 @@ public class AsyncPaginator<T>
                 try {
                     walkExecutor.execute {
                         if (claimed.compareAndSet(false, true)) {
-                            drive()
+                            val scope = capturedMdc?.restore()
+                            try {
+                                drive()
+                            } finally {
+                                scope?.close()
+                            }
                         }
                     }
                 } catch (vm: VirtualMachineError) {

@@ -156,10 +156,13 @@ private class ReplayableBytesResponseBody(
 private class PeekedResponseBody(
     private val original: ResponseBody,
     private val tail: BufferedSource,
-    private val prefix: ByteArray,
+    prefix: ByteArray,
 ) : ResponseBody() {
     private val sourceClaimed = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
+
+    @Volatile
+    private var prefix: ByteArray? = prefix
 
     override fun mediaType(): MediaType? = original.mediaType()
 
@@ -169,22 +172,26 @@ private class PeekedResponseBody(
         check(sourceClaimed.compareAndSet(false, true)) {
             "Peeked response body can only be consumed once"
         }
-        return Io.provider.bufferedSource(PrefixThenTailSource(prefix, tail, closed, ::close))
+        val bytes = prefix ?: ByteArray(0)
+        prefix = null
+        return Io.provider.bufferedSource(PrefixThenTailSource(bytes, tail, closed, ::close))
     }
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {
+            prefix = null
             original.close()
         }
     }
 }
 
 private class PrefixThenTailSource(
-    private val prefix: ByteArray,
+    prefix: ByteArray,
     private val tail: BufferedSource,
     private val closed: AtomicBoolean,
     private val onClose: () -> Unit,
 ) : Source {
+    private var prefix: ByteArray? = if (prefix.isEmpty()) null else prefix
     private var offset: Int = 0
 
     override fun read(
@@ -198,17 +205,22 @@ private class PrefixThenTailSource(
         if (byteCount == 0L) {
             return 0L
         }
-        if (offset < prefix.size) {
-            val avail = prefix.size - offset
+        val bytes = prefix
+        if (bytes != null) {
+            val avail = bytes.size - offset
             val toWrite = minOf(byteCount, avail.toLong()).toInt()
-            sink.write(prefix, offset, toWrite)
+            sink.write(bytes, offset, toWrite)
             offset += toWrite
+            if (offset == bytes.size) {
+                prefix = null
+            }
             return toWrite.toLong()
         }
         return tail.read(sink, byteCount)
     }
 
     override fun close() {
+        prefix = null
         onClose()
     }
 }
@@ -242,18 +254,24 @@ public fun Response.throwOnError(): Response {
  * further bytes are dropped) into memory and made **replayable** — every [ResponseBody.source] call
  * reads the full buffered bytes again — so the body survives the original transport connection
  * being released and can be read more than once (e.g. decode via [HttpException.bodyAs], then log a
- * snapshot). Returns [response] unchanged when it has no body.
+ * snapshot). Returns [response] unchanged (after closing it to release any attached abort handle)
+ * when it has no body.
  *
- * The in-memory buffer is acquired inside the original body's `use` block, so a failure to resolve
- * an [Io] provider still closes the original body rather than leaking the connection.
+ * The in-memory buffer is acquired inside [response]'s `use` block, so a failure to resolve an
+ * [Io] provider still closes the original body and releases any abort handle rather than leaking
+ * the connection (CALL-7, BODY-30).
  */
 private fun bufferErrorBody(response: Response): Response {
-    val original = response.body ?: return response
+    val original = response.body
+    if (original == null) {
+        response.close()
+        return response
+    }
     val mediaType = original.mediaType()
     val bytes =
-        original.use { b ->
+        response.use {
             val buffer = Io.provider.buffer()
-            val src = b.source()
+            val src = original.source()
             var remaining = MAX_BUFFERED_ERROR_BODY_BYTES
             while (remaining > 0L) {
                 val n = src.readNonZero(buffer, remaining)
@@ -321,7 +339,7 @@ public fun <T> Response.deserialize(
  *
  * @param serde The [Serde] bundle whose [Serde.deserializer] is used for decoding.
  * @param ref The captured generic target type.
- * @throws IllegalStateException if the response body is `null`.
+ * @throws SerdeException if the response body is `null`.
  */
 public fun <T> Response.deserialize(
     serde: Serde,

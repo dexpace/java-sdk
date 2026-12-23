@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.READ_CHUNK_BYTES
 import org.dexpace.sdk.core.io.readNonZero
 import java.io.IOException
+import java.io.InputStream
 import java.io.InterruptedIOException
 
 /**
@@ -35,6 +36,8 @@ import java.io.InterruptedIOException
 public class ServerSentEventReader(private val source: BufferedSource) {
     private val parser = ServerSentEventParser()
     private var readBuffer: Buffer? = null
+    private var readStream: InputStream? = null
+    private var scratch: ByteArray? = null
     private var eof: Boolean = false
 
     /**
@@ -49,16 +52,16 @@ public class ServerSentEventReader(private val source: BufferedSource) {
      *
      * @throws IOException if reading from [source] fails or returns `0` for a positive read
      *   (IO-1, SD-107).
-     * @throws InterruptedIOException if the calling thread is interrupted, its flag kept: each call
-     *   checks it first, so a loop over buffered events stops as the repository's cancellation
-     *   rule asks (`docs/architecture.md`, "Cancellation").
+     * @throws InterruptedIOException if the calling thread is interrupted, its flag kept: checked
+     *   on every iteration of the read loop so buffered events and comment-only streams both stop
+     *   promptly (`docs/architecture.md`, "Cancellation").
      */
     @Throws(IOException::class)
     public fun next(): ServerSentEvent? {
-        if (Thread.currentThread().isInterrupted) {
-            throw InterruptedIOException("Server-sent event read interrupted")
-        }
         while (true) {
+            if (Thread.currentThread().isInterrupted) {
+                throw InterruptedIOException("Server-sent event read interrupted")
+            }
             parser.poll()?.let { return it }
             if (eof) {
                 return null
@@ -69,9 +72,26 @@ public class ServerSentEventReader(private val source: BufferedSource) {
                 eof = true
                 parser.endOfInput()
             } else {
-                val chunk = buffer.readByteArray(bytesRead)
-                parser.feed(chunk, 0, chunk.size)
+                feedChunk(buffer, bytesRead)
             }
+        }
+    }
+
+    private fun feedChunk(
+        buffer: Buffer,
+        bytesRead: Long,
+    ) {
+        val stream = readStream ?: buffer.inputStream().also { readStream = it }
+        val chunk = scratch ?: ByteArray(READ_CHUNK_BYTES.toInt()).also { scratch = it }
+        var remaining = bytesRead
+        while (remaining > 0L) {
+            val toRead = minOf(remaining, chunk.size.toLong()).toInt()
+            val n = stream.read(chunk, 0, toRead)
+            if (n <= 0) {
+                break
+            }
+            parser.feed(chunk, 0, n)
+            remaining -= n.toLong()
         }
     }
 }
