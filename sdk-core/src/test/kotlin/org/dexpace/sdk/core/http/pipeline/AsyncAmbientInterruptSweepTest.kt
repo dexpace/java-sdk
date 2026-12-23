@@ -283,6 +283,27 @@ class AsyncAmbientInterruptSweepTest {
             awaitResponse(pipeline.sendAsync(request("/intercept"), RequestOptions.EMPTY, exec)).use {
                 assertEquals(200, it.status.code)
             }
+            // Ambient interrupt must not mask call-deadline checks while SyncDriver parks.
+            val stallingTransport =
+                object : HttpTransport {
+                    override fun execute(
+                        request: Request,
+                        call: Call,
+                    ): Response = TestExecutors.okResponse(request)
+
+                    override fun executeAsync(
+                        request: Request,
+                        call: Call,
+                    ): CompletionStage<Response> = CompletableFuture()
+                }
+            val deadlinePipeline =
+                HttpPipeline.builder(stallingTransport)
+                    .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
+                    .build()
+            val deadlineOpts = RequestOptions.builder().timeout(Duration.ofMillis(40)).build()
+            assertFailsWith<DeadlineExceededException> {
+                awaitResponse(deadlinePipeline.sendAsync(request("/intercept-deadline"), deadlineOpts, exec))
+            }
         } finally {
             bg.shutdownNow()
         }

@@ -29,9 +29,12 @@ import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
  * on a non-blocking stage, in which case the owning thread parks on a single-slot [LockSupport]
  * mailbox (timed when a deadline is in force) and runs each handed-off resumption itself.
  *
- * Never clears the owning thread's interrupt flag: on interrupt for a synchronous call, cancels
- * [call] only if neither [call] nor any ancestor bound call is already aborted, then yields in a
- * loop awaiting the cancellation resumption so a virtual-thread carrier is never starved (SD-26).
+ * Never clears the owning thread's interrupt flag: on interrupt for a synchronous call (or an
+ * asynchronous nested proceed whose thread was interrupted after entering the driver, such as a
+ * direct-executor call cancelled before `sendAsync` returns), cancels [call] only if neither [call]
+ * nor any ancestor bound call is already aborted, still checks active deadlines when an ambient
+ * interrupt was already present at entry, and yields in a loop awaiting the cancellation resumption
+ * so a virtual-thread carrier is never starved (SD-26).
  */
 internal class SyncDriver(
     private val call: Call,
@@ -87,7 +90,7 @@ internal class SyncDriver(
             failSegmentExit(failure)
         }
         try {
-            return finishOrPark(outcome)
+            return finishOrPark(outcome, ignoreAmbientInterrupt = false)
         } catch (e: CancellationException) {
             throw asCallerSees(e)
         }
@@ -127,19 +130,23 @@ internal class SyncDriver(
         request: Request,
         chainAttributes: ChainAttributes?,
     ): Response {
+        val ignoreAmbientInterrupt = call.isAsync && ownerThread.isInterrupted
         val outcome =
             suspend {
                 call.runPositionAfterInterceptors(stage, nextStage, request, chainAttributes)
             }.startCoroutineUninterceptedOrReturn(this)
-        return finishOrPark(outcome)
+        return finishOrPark(outcome, ignoreAmbientInterrupt)
     }
 
     @Throws(IOException::class)
-    private fun finishOrPark(outcome: Any?): Response {
+    private fun finishOrPark(
+        outcome: Any?,
+        ignoreAmbientInterrupt: Boolean,
+    ): Response {
         if (outcome !== COROUTINE_SUSPENDED) {
             return outcome as Response
         }
-        parkLoop()
+        parkLoop(ignoreAmbientInterrupt)
         val res = terminalResult
         segmentExitFailure?.let {
             throw closeSuppressing(res as? Response, asForeignCancellation(it))
@@ -150,7 +157,7 @@ internal class SyncDriver(
         return res as Response
     }
 
-    private fun parkLoop() {
+    private fun parkLoop(ignoreAmbientInterrupt: Boolean) {
         while (terminalResult == null) {
             val task = pendingUpdater.getAndSet(this, null)
             if (task != null) {
@@ -165,15 +172,17 @@ internal class SyncDriver(
                     }
                 }
             } else if (terminalResult == null) {
-                parkOrYieldOnce()
+                parkOrYieldOnce(ignoreAmbientInterrupt)
             }
         }
     }
 
-    private fun parkOrYieldOnce() {
+    private fun parkOrYieldOnce(ignoreAmbientInterrupt: Boolean) {
         if (Thread.currentThread().isInterrupted) {
-            if (!call.isAsync && !call.isSelfOrAncestorAborted()) {
+            if (!ignoreAmbientInterrupt && !call.isSelfOrAncestorAborted()) {
                 call.cancel(byDeadline = false)
+            } else if (call.hasAnyDeadlineInForce() && call.remainingNanos() <= 0L) {
+                handleDeadlineAtPark()
             }
             // Yield rather than parking (park returns immediately when interrupted) so the
             // aborting thread can finish handing off its resumption even on a 1-carrier VT pool.
