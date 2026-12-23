@@ -16,10 +16,19 @@ import okio.BufferedSink
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
+import org.dexpace.sdk.core.http.common.CommonMediaTypes
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestBody
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -33,6 +42,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.Authenticator
 import java.net.CookieHandler
@@ -47,25 +57,25 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
+import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
 
 /**
  * Runs [HttpTransportContract] against [JdkHttpTransport] on JDK 11 (`test`) and JDK 21
  * (`testOnJdk21`), plus JDK-specific TRANSPORT-21, SD-31 (#563), SD-104, and M18 pins (§10.3).
  *
- * Disposition of retired test removed in S5 Commit 4:
- * - `JdkHttpTransportTest.jdkFollowedRedirectReplaysOrRefusesTheBody` → deleted because
- *   `JdkHttpTransport.Builder.followRedirects(Boolean)` was removed and BYO redirecting clients
- *   are now rejected by [JdkHttpTransport.create] under SD-31 (`byoClientWithRedirectsIsRejected`
- *   below); `BodyPublishers` replay/one-shot refusal remains covered by the 407 proxy-auth tests
- *   in `JdkHttpTransportTest`.
+ * Native redirect following is rejected by [JdkHttpTransport.create] under SD-31
+ * (`byoClientWithRedirectsIsRejected`); `BodyPublishers` replay and one-shot refusal are covered
+ * by the 407 proxy-auth tests in `JdkHttpTransportTest`.
  */
 class JdkHttpTransportContractTest : HttpTransportContract() {
     @BeforeEach
@@ -119,37 +129,67 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     fun interruptDuringBlockedBodyReadSurfacesAsInterruptedIOException() {
         assumeTrue(Runtime.version().feature() >= 16, "JDK 11's body stream swallows the interrupt")
         for (readTimeout in listOf(null, Duration.ZERO)) {
+            val releaseServer = CountDownLatch(1)
             server.enqueue(
                 MockResponse.Builder()
                     .code(200)
-                    .body("x".repeat(64 * 1024))
-                    .throttleBody(1024, 1, TimeUnit.SECONDS)
+                    .body(heldChunkBody(releaseServer))
                     .build(),
             )
-            managedTransport(readTimeout).use { transport ->
-                transport.execute(getRequest("/blocked-read"), Call.NONE).use { response ->
-                    val failure = AtomicReference<Throwable?>()
-                    val flagAfter = AtomicBoolean()
-                    val reader =
-                        Thread {
-                            try {
-                                response.body!!.source().readUtf8()
-                            } catch (t: Throwable) {
-                                failure.set(t)
+            try {
+                managedTransport(readTimeout).use { transport ->
+                    transport.execute(getRequest("/blocked-read"), Call.NONE).use { response ->
+                        val body =
+                            requireNotNull(response.body) {
+                                "readTimeout=$readTimeout: expected non-null response body"
                             }
-                            flagAfter.set(Thread.currentThread().isInterrupted)
+                        val enteredSecondRead = CountDownLatch(1)
+                        val failure = AtomicReference<Throwable?>()
+                        val flagAfter = AtomicBoolean()
+                        val reader =
+                            Thread(
+                                {
+                                    try {
+                                        val source = body.source()
+                                        val first = Io.provider.buffer()
+                                        source.read(first, 16L)
+                                        enteredSecondRead.countDown()
+                                        source.readUtf8()
+                                    } catch (t: Throwable) {
+                                        failure.set(t)
+                                    }
+                                    flagAfter.set(Thread.currentThread().isInterrupted)
+                                },
+                                "jdkhttp-blocked-read-$readTimeout",
+                            )
+                        reader.start()
+                        assertTrue(
+                            enteredSecondRead.await(10, TimeUnit.SECONDS),
+                            "readTimeout=$readTimeout: reader must finish initial chunk and enter blocked read",
+                        )
+                        // Polling reader.state is required here (#606) because no test hook runs inside
+                        // JDK's HttpResponseInputStream.read() once it parks on its blocking queue.
+                        val parkDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                        while (reader.state != Thread.State.WAITING && reader.state != Thread.State.TIMED_WAITING) {
+                            assertTrue(
+                                System.nanoTime() - parkDeadline < 0L,
+                                "readTimeout=$readTimeout: reader never parked in blocked read (state=${reader.state})",
+                            )
+                            Thread.sleep(1)
                         }
-                    reader.start()
-                    Thread.sleep(300)
-                    reader.interrupt()
-                    reader.join(TimeUnit.SECONDS.toMillis(10))
-                    assertInstanceOf(
-                        InterruptedIOException::class.java,
-                        failure.get(),
-                        "readTimeout=$readTimeout: got ${failure.get()}",
-                    )
-                    assertTrue(flagAfter.get(), "readTimeout=$readTimeout: interrupt flag must remain set")
+                        reader.interrupt()
+                        reader.join(TimeUnit.SECONDS.toMillis(10))
+                        assertFalse(reader.isAlive, "readTimeout=$readTimeout: reader did not exit after interrupt")
+                        assertInstanceOf(
+                            InterruptedIOException::class.java,
+                            failure.get(),
+                            "readTimeout=$readTimeout: got ${failure.get()}",
+                        )
+                        assertTrue(flagAfter.get(), "readTimeout=$readTimeout: interrupt flag must remain set")
+                    }
                 }
+            } finally {
+                releaseServer.countDown()
             }
         }
     }
@@ -890,6 +930,245 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             }
         }
     }
+
+    /**
+     * When an eager-adapted (<= 64 KiB) request body throws an [IOException] during
+     * [JdkHttpTransport.executeAsync], the returned stage classifies it against the call's
+     * cancellation and deadline state without inspecting the submitting thread's interrupt flag
+     * (TRANSPORT-18, TRANSPORT-32, CALL-5).
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    fun executeAsyncEagerBodyAdaptationClassifiesCancelAndDeadlinesWithoutThreadInterrupt() {
+        managedTransport().use { transport ->
+            verifyAsyncEagerBodyCallDeadline(transport)
+            verifyAsyncEagerBodyAttemptDeadlineIgnoresSubmittingInterrupt(transport)
+            verifyAsyncEagerBodyCancelledCall(transport)
+            verifyAsyncEagerBodyActiveCallIgnoresSubmittingInterrupt(transport)
+        }
+        assertEquals(0, server.requestCount, "failed eager body adaptation must never dispatch to wire")
+    }
+
+    private fun verifyAsyncEagerBodyCallDeadline(transport: HttpTransport) {
+        val clock = FixedClock()
+        val rawCause = IOException("eager body failed after call deadline")
+        val stageFailure = CompletableFuture<Throwable?>()
+        val observingTransport =
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response = transport.execute(request, call)
+
+                override fun executeAsync(
+                    request: Request,
+                    call: Call,
+                ): CompletionStage<Response> =
+                    requireNotNull(transport.executeAsync(request, call)).whenComplete { _, err ->
+                        stageFailure.complete(err)
+                    }
+            }
+        val pipeline =
+            HttpPipeline.builder(observingTransport)
+                .remove(Retry.ID)
+                .clock(clock)
+                .executor(Executor(Runnable::run))
+                .build()
+        val request =
+            eagerFailingPost("/eager-async-call-deadline") {
+                clock.advance(Duration.ofSeconds(2))
+                throw rawCause
+            }
+        val options = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
+        awaitAsyncFailure(pipeline.sendAsync(request, options))
+        val directFailure = Futures.unwrap(requireNotNull(stageFailure.get(10, TimeUnit.SECONDS)))
+        assertInstanceOf(
+            DeadlineExceededException::class.java,
+            directFailure,
+            "expired call deadline during eager adapt must classify as DeadlineExceededException, got $directFailure",
+        )
+        assertSame(
+            rawCause,
+            directFailure.cause,
+            "classified DeadlineExceededException must preserve original IOException",
+        )
+    }
+
+    private fun verifyAsyncEagerBodyAttemptDeadlineIgnoresSubmittingInterrupt(transport: HttpTransport) {
+        val clock = FixedClock()
+        val rawCause = IOException("eager body failed after attempt deadline")
+        val interruptedAfter = AtomicBoolean(false)
+        val stageFailure = CompletableFuture<Throwable?>()
+        val interruptingWrapper =
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response = transport.execute(request, call)
+
+                override fun executeAsync(
+                    request: Request,
+                    call: Call,
+                ): CompletionStage<Response> {
+                    Thread.currentThread().interrupt()
+                    return try {
+                        requireNotNull(transport.executeAsync(request, call)).whenComplete { _, err ->
+                            stageFailure.complete(err)
+                        }
+                    } finally {
+                        interruptedAfter.set(Thread.interrupted())
+                    }
+                }
+            }
+        val pipeline =
+            HttpPipeline.builder(interruptingWrapper)
+                .remove(Retry.ID)
+                .clock(clock)
+                .executor(Executor(Runnable::run))
+                .build()
+        val request =
+            eagerFailingPost("/eager-async-attempt-deadline") {
+                clock.advance(Duration.ofSeconds(2))
+                throw rawCause
+            }
+        val options =
+            RequestOptions.builder()
+                .timeout(Duration.ofSeconds(10))
+                .attemptTimeout(Duration.ofSeconds(1))
+                .build()
+        awaitAsyncFailure(pipeline.sendAsync(request, options))
+        assertTrue(interruptedAfter.get(), "submitting thread interrupt flag must remain untouched")
+        val directFailure = Futures.unwrap(requireNotNull(stageFailure.get(10, TimeUnit.SECONDS)))
+        val network =
+            assertInstanceOf(
+                NetworkException::class.java,
+                directFailure,
+                "expired attempt deadline during eager adapt must classify as retryable NetworkException, " +
+                    "got $directFailure",
+            )
+        assertTrue(network.isRetryable, "attempt-deadline NetworkException must be retryable")
+        assertSame(rawCause, network.cause, "classified NetworkException must preserve original IOException")
+    }
+
+    private fun verifyAsyncEagerBodyCancelledCall(transport: HttpTransport) {
+        val exec = Executors.newSingleThreadExecutor()
+        try {
+            val enteredWrite = CountDownLatch(1)
+            val callCancelled = CountDownLatch(1)
+            val rawCause = IOException("eager body failed after cancel")
+            val stageFailure = CompletableFuture<Throwable?>()
+            val observingTransport =
+                object : HttpTransport {
+                    override fun execute(
+                        request: Request,
+                        call: Call,
+                    ): Response = transport.execute(request, call)
+
+                    override fun executeAsync(
+                        request: Request,
+                        call: Call,
+                    ): CompletionStage<Response> =
+                        requireNotNull(transport.executeAsync(request, call)).whenComplete { _, err ->
+                            stageFailure.complete(err)
+                        }
+                }
+            val pipeline = HttpPipeline.builder(observingTransport).remove(Retry.ID).executor(exec).build()
+            val request =
+                eagerFailingPost("/eager-async-cancelled") {
+                    enteredWrite.countDown()
+                    try {
+                        assertTrue(
+                            callCancelled.await(10, TimeUnit.SECONDS),
+                            "test must cancel call before write exits",
+                        )
+                    } catch (_: InterruptedException) {
+                        // Call.cancel() sets FLAG_CANCELLED before interrupting the worker thread.
+                    }
+                    throw rawCause
+                }
+            val pipelineFuture = pipeline.sendAsync(request)
+            assertTrue(enteredWrite.await(10, TimeUnit.SECONDS), "eager body write must start")
+            pipelineFuture.cancel(true)
+            callCancelled.countDown()
+            val observed = Futures.unwrap(requireNotNull(stageFailure.get(10, TimeUnit.SECONDS)))
+            assertInstanceOf(
+                InterruptedIOException::class.java,
+                observed,
+                "cancelled call during eager adapt must classify as InterruptedIOException, got $observed",
+            )
+            assertSame(rawCause, observed.cause, "classified InterruptedIOException must preserve original IOException")
+        } finally {
+            exec.shutdownNow()
+        }
+    }
+
+    private fun verifyAsyncEagerBodyActiveCallIgnoresSubmittingInterrupt(transport: HttpTransport) {
+        val rawCause = IOException("plain eager body error")
+        val request = eagerFailingPost("/eager-async-active-interrupted") { throw rawCause }
+        var interruptedAfter = false
+        val stage =
+            try {
+                Thread.currentThread().interrupt()
+                requireNotNull(transport.executeAsync(request, Call.NONE))
+            } finally {
+                interruptedAfter = Thread.interrupted()
+            }
+        assertTrue(interruptedAfter, "submitting thread interrupt flag must remain untouched")
+        val thrown = awaitAsyncFailure(stage.toCompletableFuture())
+        assertSame(
+            rawCause,
+            thrown,
+            "active executeAsync call with ambient interrupt must surface raw body IOException unchanged, got $thrown",
+        )
+    }
+
+    private fun eagerFailingPost(
+        path: String,
+        onWrite: () -> Unit,
+    ): Request =
+        Request.builder()
+            .method(Method.POST)
+            .url(server.url(path).toUrl())
+            .body(
+                object : RequestBody() {
+                    override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                    override fun contentLength(): Long = 16L
+
+                    override fun writeTo(sink: SdkBufferedSink) {
+                        onWrite()
+                    }
+                },
+            )
+            .build()
+
+    private fun awaitAsyncFailure(future: CompletableFuture<Response>): Throwable {
+        val ex =
+            try {
+                future.get(10, TimeUnit.SECONDS).close()
+                throw AssertionError("expected async stage to fail")
+            } catch (e: ExecutionException) {
+                e.cause ?: e
+            }
+        return Futures.unwrap(ex)
+    }
+
+    private fun heldChunkBody(release: CountDownLatch): MockResponseBody =
+        object : MockResponseBody {
+            override val contentLength: Long = -1L
+
+            override fun writeTo(sink: BufferedSink) {
+                sink.writeUtf8("x".repeat(16))
+                sink.flush()
+                release.await(15, TimeUnit.SECONDS)
+                try {
+                    sink.writeUtf8("y".repeat(16))
+                    sink.flush()
+                } catch (_: IOException) {
+                    // Expected once the reader aborts or closes the stream.
+                }
+            }
+        }
 
     private fun localhostCerts(): Pair<HandshakeCertificates, HandshakeCertificates> {
         val held =

@@ -111,7 +111,7 @@ public class JdkHttpTransport private constructor(
         call: Call,
     ): Response {
         TransportFailures.checkBeforeSend(call)
-        val jdkRequest = adaptRequestForCall(request, call)
+        val jdkRequest = adaptRequestForCall(request, call, async = false)
         val inFlight = client.sendAsync(jdkRequest, HttpResponse.BodyHandlers.ofInputStream())
         val abortHook = createAbortHook(inFlight)
         call.onAbort(abortHook)
@@ -132,7 +132,7 @@ public class JdkHttpTransport private constructor(
         var inFlight: CompletableFuture<HttpResponse<InputStream>>? = null
         return try {
             TransportFailures.checkBeforeSendAsync(call)
-            val jdkRequest = requestAdapter.adapt(request, toJdkRequestTimeout(call.remaining(), responseTimeout))
+            val jdkRequest = adaptRequestForCall(request, call, async = true)
             inFlight = client.sendAsync(jdkRequest, HttpResponse.BodyHandlers.ofInputStream())
             val abortHook = createAbortHook(inFlight)
             val bridged =
@@ -155,16 +155,34 @@ public class JdkHttpTransport private constructor(
     private fun adaptRequestForCall(
         request: Request,
         call: Call,
+        async: Boolean,
     ): java.net.http.HttpRequest =
         try {
             requestAdapter.adapt(request, toJdkRequestTimeout(call.remaining(), responseTimeout))
         } catch (e: IOException) {
-            val remaining = call.remaining()
-            val deadlinePassed = remaining != null && (remaining.isZero || remaining.isNegative)
-            if (call.isCancelled || deadlinePassed || Thread.currentThread().isInterrupted) {
-                throw TransportFailures.classify(e, call)
+            if (!isCallAbortedOrExpired(call, async)) {
+                throw e
             }
-            throw e
+            throw if (async) {
+                TransportFailures.classifyAsync(e, call)
+            } else {
+                TransportFailures.classify(e, call)
+            }
+        }
+
+    private fun isCallAbortedOrExpired(
+        call: Call,
+        async: Boolean,
+    ): Boolean =
+        try {
+            if (async) {
+                TransportFailures.checkBeforeSendAsync(call)
+            } else {
+                TransportFailures.checkBeforeSend(call)
+            }
+            false
+        } catch (_: IOException) {
+            true
         }
 
     /**
