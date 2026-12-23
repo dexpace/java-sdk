@@ -54,7 +54,7 @@ internal object EventRedactor {
     ): String {
         val plan = call.plan
         val allowedQuery = plan?.allowedQueryParamNames ?: UrlRedactor.DEFAULT_ALLOWED
-        return UrlRedactor.redact(url, allowedQuery, call.effectiveSecretQueryParamNames())
+        return UrlRedactor.redactPreNormalized(url, allowedQuery, call.effectiveSecretQueryParamNames())
     }
 
     internal fun redactHeaders(
@@ -82,30 +82,6 @@ internal object EventRedactor {
         return builder.build()
     }
 
-    internal fun redactHeaders(
-        headers: Headers,
-        allowedHeaderNames: Set<String>,
-        secretHeaderNames: Set<String>,
-        allowedQueryParamNames: Set<String>,
-        secretQueryParamNames: Set<String>,
-    ): Headers {
-        if (headers.isEmpty()) {
-            return emptyHeaders
-        }
-        val builder = Headers.builder()
-        headers.forEachEntry { name, values ->
-            appendRedactedHeader(
-                builder = builder,
-                name = name,
-                values = values,
-                allowed = name in allowedHeaderNames && name !in secretHeaderNames,
-                allowedQueryParamNames = allowedQueryParamNames,
-                secretQueryParamNames = secretQueryParamNames,
-            )
-        }
-        return builder.build()
-    }
-
     @Suppress("LongParameterList")
     private fun appendRedactedHeader(
         builder: Headers.Builder,
@@ -123,7 +99,7 @@ internal object EventRedactor {
             for (i in values.indices) {
                 builder.addUnsafeNonAscii(
                     name,
-                    UrlRedactor.redactUrlValue(values[i], allowedQueryParamNames, secretQueryParamNames),
+                    UrlRedactor.redactUrlValuePreNormalized(values[i], allowedQueryParamNames, secretQueryParamNames),
                 )
             }
         } else {

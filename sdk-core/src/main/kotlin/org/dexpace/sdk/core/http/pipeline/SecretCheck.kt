@@ -16,7 +16,6 @@ import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
 import org.dexpace.sdk.core.http.pipeline.events.emitIfObserved
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.internal.UrlParts
-import java.net.MalformedURLException
 import java.net.URL
 import java.util.Collections
 
@@ -35,7 +34,7 @@ import java.util.Collections
 internal object SecretCheck {
     /**
      * Built-in secret header names stripped from untrusted requests and shared with `Paginator`
-     * (SD-41, SD-44, S4 Provisions).
+     * (SD-41, SD-44).
      */
     internal val builtInHeaders: Set<HttpHeaderName> =
         Collections.unmodifiableSet(
@@ -52,7 +51,11 @@ internal object SecretCheck {
      * Inspects [request] against [call]'s trusted set and strips registered secrets when the
      * target origin is untrusted.
      *
-     * Allocates nothing when the target is trusted or when an untrusted request carries no secrets.
+     * Allocates nothing when the target is trusted, or when an untrusted request carries no
+     * secrets and either no secret query parameters are registered or the URL has no query string.
+     * When an untrusted request carries a non-empty query string and secret query parameters are
+     * registered, a lightweight name scan runs first and defers rebuild allocations until a secret
+     * parameter actually matches.
      */
     internal fun check(
         request: Request,
@@ -140,10 +143,9 @@ internal object SecretCheck {
         while (cursor < length) {
             val end = nextQuerySeparator(rawQuery, cursor)
             if (end > cursor) {
-                val segment = rawQuery.substring(cursor, end)
-                val eq = segment.indexOf('=')
-                val encodedName = if (eq < 0) segment else segment.substring(0, eq)
-                val normalized = UrlParts.normalizeQueryParamName(encodedName)
+                val eq = indexOfChar(rawQuery, '=', cursor, end)
+                val nameEnd = if (eq < 0) end else eq
+                val normalized = UrlParts.normalizeQueryParamName(rawQuery.substring(cursor, nameEnd))
                 if (isSecret(normalized)) {
                     val set = found ?: LinkedHashSet<String>().also { found = it }
                     set.add(normalized)
@@ -283,37 +285,39 @@ internal object SecretCheck {
         val removedNames: Set<String>,
     )
 
-    private class KeptSegment(
-        val precedingSeparator: Char,
-        val rawSegment: String,
-    )
-
     /**
      * Strips every `&`- or `;`-separated query segment whose normalized name (RFC 3986 UTF-8
      * decoded and lower-cased via [UrlParts.normalizeQueryParamName]) satisfies [isSecret]. Keeps
-     * all other segments byte-exact. Returns `null` when nothing matched.
+     * all other segments byte-exact. Returns `null` when nothing matched without allocating a
+     * rebuild buffer or segment list.
      */
     private inline fun stripQueryParameters(
         rawQuery: String,
         isSecret: (String) -> Boolean,
     ): QueryStripResult? {
-        var removed: LinkedHashSet<String>? = null
-        val kept = ArrayList<KeptSegment>()
+        if (!hasMatchingSecretQueryParam(rawQuery, isSecret)) {
+            return null
+        }
+        val removed = LinkedHashSet<String>()
+        val rebuilt = StringBuilder(rawQuery.length)
+        var hasKept = false
         var cursor = 0
         var precedingSep = '\u0000'
         val length = rawQuery.length
         while (cursor < length) {
             val end = nextQuerySeparator(rawQuery, cursor)
-            val segment = rawQuery.substring(cursor, end)
-            if (segment.isNotEmpty()) {
-                val eq = segment.indexOf('=')
-                val encodedName = if (eq < 0) segment else segment.substring(0, eq)
-                val normalized = UrlParts.normalizeQueryParamName(encodedName)
+            if (end > cursor) {
+                val eq = indexOfChar(rawQuery, '=', cursor, end)
+                val nameEnd = if (eq < 0) end else eq
+                val normalized = UrlParts.normalizeQueryParamName(rawQuery.substring(cursor, nameEnd))
                 if (isSecret(normalized)) {
-                    val set = removed ?: LinkedHashSet<String>().also { removed = it }
-                    set.add(normalized)
+                    removed.add(normalized)
                 } else {
-                    kept.add(KeptSegment(precedingSep, segment))
+                    if (hasKept) {
+                        rebuilt.append(if (precedingSep == '\u0000') '&' else precedingSep)
+                    }
+                    rebuilt.append(rawQuery, cursor, end)
+                    hasKept = true
                 }
             }
             if (end < length) {
@@ -321,19 +325,45 @@ internal object SecretCheck {
             }
             cursor = end + 1
         }
-        val removedSet = removed ?: return null
-        if (kept.isEmpty()) {
-            return QueryStripResult(strippedQuery = null, removedNames = removedSet)
-        }
-        val rebuilt = StringBuilder(rawQuery.length)
-        for (i in kept.indices) {
-            val item = kept[i]
-            if (i > 0) {
-                rebuilt.append(if (item.precedingSeparator == '\u0000') '&' else item.precedingSeparator)
+        return QueryStripResult(
+            strippedQuery = if (hasKept) rebuilt.toString() else null,
+            removedNames = removed,
+        )
+    }
+
+    private inline fun hasMatchingSecretQueryParam(
+        rawQuery: String,
+        isSecret: (String) -> Boolean,
+    ): Boolean {
+        var cursor = 0
+        val length = rawQuery.length
+        while (cursor < length) {
+            val end = nextQuerySeparator(rawQuery, cursor)
+            if (end > cursor) {
+                val eq = indexOfChar(rawQuery, '=', cursor, end)
+                val nameEnd = if (eq < 0) end else eq
+                val normalized = UrlParts.normalizeQueryParamName(rawQuery.substring(cursor, nameEnd))
+                if (isSecret(normalized)) {
+                    return true
+                }
             }
-            rebuilt.append(item.rawSegment)
+            cursor = end + 1
         }
-        return QueryStripResult(strippedQuery = rebuilt.toString(), removedNames = removedSet)
+        return false
+    }
+
+    private fun indexOfChar(
+        text: String,
+        ch: Char,
+        start: Int,
+        end: Int,
+    ): Int {
+        for (i in start until end) {
+            if (text[i] == ch) {
+                return i
+            }
+        }
+        return -1
     }
 
     private fun nextQuerySeparator(
@@ -354,98 +384,12 @@ internal object SecretCheck {
         authority: String?,
         atIndex: Int,
         queryStrip: QueryStripResult?,
-    ): URL {
-        val raw = url.toExternalForm()
-        val out = StringBuilder(raw.length)
-        out.append(url.protocol)
-        if (authority != null) {
-            out.append("://")
-            if (atIndex >= 0) {
-                out.append(authority, atIndex + 1, authority.length)
-            } else {
-                out.append(authority)
-            }
-        } else {
-            out.append(':')
-        }
-        val path = url.path
-        if (!path.isNullOrEmpty()) {
-            out.append(path)
-        }
-        val finalQuery = if (queryStrip != null) queryStrip.strippedQuery else url.query
-        if (finalQuery != null) {
-            out.append('?').append(finalQuery)
-        }
-        val ref = url.ref
-        if (ref != null) {
-            out.append('#').append(ref)
-        }
-        return try {
-            URL(out.toString())
-        } catch (_: MalformedURLException) {
-            // The rebuilt spelling did not parse, as when the original's authority holds characters
-            // `URL` only tolerated there. Build it from components instead, never fall back to the
-            // original, which still carries what was stripped (TRUST-3).
-            val file = StringBuilder()
-            if (!path.isNullOrEmpty()) {
-                file.append(path)
-            }
-            if (finalQuery != null) {
-                file.append('?').append(finalQuery)
-            }
-            if (ref != null) {
-                file.append('#').append(ref)
-            }
-            // `URL.host` reads no host from an authority such as `x@[bad`, where TRUST-3 reads
-            // `[bad`, everything after the last `@`. Keep that host, so the rebuilt URL names the
-            // origin the check judged and its path cannot take the host's place.
-            rebuildFromParts(url.protocol, authority?.substring(atIndex + 1) ?: url.host, file.toString())
-        }
-    }
-
-    /**
-     * A URL of [protocol] and [file] whose authority is [hostAndPort], so it names the origin the
-     * check judged, except in two cases, where the authority is dropped rather than the check
-     * throwing (TRUST-3). One is an authority that names no origin (SD-40) in a way `URL` would
-     * hide: a port that is not all digits or no `Int` holds, or a host with a colon that is not one
-     * bracketed literal, which `URL` would bracket into an IPv6 literal nobody wrote. The other is a
-     * host this JDK's `URL` refuses, as JDK 21's does a bracketed one that is no IPv6 literal. No
-     * transport sends a URL with no authority (TRANSPORT-38), so none reads a host from what
-     * remains. A host that is neither stays, even one no transport reads, as JDK 8's `URL` keeps
-     * `[v1.x]`; the SDK's transports refuse it as they refuse no authority.
-     */
-    private fun rebuildFromParts(
-        protocol: String,
-        hostAndPort: String,
-        file: String,
-    ): URL {
-        val portSeparator = portSeparatorIndex(hostAndPort)
-        val host = if (portSeparator < 0) hostAndPort else hostAndPort.substring(0, portSeparator)
-        val portText = if (portSeparator < 0) "" else hostAndPort.substring(portSeparator + 1)
-        val port = if (portText.isEmpty()) -1 else portText.takeIf { it.all { c -> c in '0'..'9' } }?.toIntOrNull()
-        val kept =
-            if (port == null || (':' in host && !isOneBracketedLiteral(host))) {
-                null
-            } else {
-                try {
-                    URL(protocol, host, port, file)
-                } catch (_: MalformedURLException) {
-                    null
-                }
-            }
-        return kept ?: URL(protocol, "", -1, file)
-    }
-
-    /** Whether [host] is one bracketed literal: `[`, then text holding no bracket, then `]`. */
-    private fun isOneBracketedLiteral(host: String): Boolean =
-        host.startsWith("[") && host.indexOf(']') == host.length - 1 && host.lastIndexOf('[') == 0
-
-    /** The index of the `:` before a port in [hostAndPort], or `-1`; an IPv6 literal's own colons are not it. */
-    private fun portSeparatorIndex(hostAndPort: String): Int =
-        if (hostAndPort.startsWith("[")) {
-            val close = hostAndPort.indexOf(']')
-            if (close >= 0 && hostAndPort.startsWith(":", close + 1)) close + 1 else -1
-        } else {
-            hostAndPort.lastIndexOf(':')
-        }
+    ): URL =
+        UrlParts.rebuildUrl(
+            url = url,
+            authority = authority,
+            atIndex = atIndex,
+            query = if (queryStrip != null) queryStrip.strippedQuery else url.query,
+            fallbackOnMalformed = true,
+        )
 }

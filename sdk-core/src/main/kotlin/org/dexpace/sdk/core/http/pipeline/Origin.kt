@@ -69,7 +69,6 @@ internal class Origin private constructor(
         private const val MAX_PORT: Int = 65535
         private const val HASH_MULTIPLIER: Int = 31
         private const val ASCII_CASE_DELTA: Int = 'a'.code - 'A'.code
-        private const val MALFORMED_SENTINEL: String = "[malformed url]"
 
         /**
          * Returns `true` iff [url] has a valid RFC 3986 authority and non-empty host that yields
@@ -233,12 +232,12 @@ internal class Origin private constructor(
             }
             val authority = url.authority
             if (authority.isNullOrEmpty()) {
-                return MALFORMED_SENTINEL
+                return UrlRedactor.MALFORMED
             }
             val at = UrlParts.userinfoEndIndex(authority)
             val hostPort = if (at >= 0) authority.substring(at + 1) else authority
             return if (hostPort.isEmpty()) {
-                MALFORMED_SENTINEL
+                UrlRedactor.MALFORMED
             } else {
                 "${asciiLowercase(url.protocol)}://$hostPort"
             }

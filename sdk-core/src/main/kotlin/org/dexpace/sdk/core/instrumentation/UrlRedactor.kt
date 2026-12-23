@@ -52,7 +52,7 @@ public object UrlRedactor {
      */
     private const val REDACTED_ENCODED = REDACTED
     private const val USERINFO_REDACTED = "***:***"
-    private const val MALFORMED = "[malformed url]"
+    internal const val MALFORMED: String = "[malformed url]"
     private const val SCHEME_SEPARATOR = "://"
     private const val AUTHORITY_SLASHES = 2
     private const val HTTPS_SCHEME_PREFIX = "https:"
@@ -82,6 +82,35 @@ public object UrlRedactor {
         secretQueryParams: Set<String>,
     ): String =
         try {
+            if (UrlParts.hasNoAuthority(url)) {
+                MALFORMED
+            } else {
+                val needsParams = !url.query.isNullOrEmpty() || !url.ref.isNullOrEmpty()
+                val allowedLower = if (!needsParams) emptySet() else normalizeAllowedSet(allowedQueryParams)
+                val secretLower =
+                    if (!needsParams) {
+                        emptySet()
+                    } else {
+                        UrlParts.normalizeLiteralQueryParamNames(secretQueryParams)
+                    }
+                redactPreNormalized(url, allowedLower, secretLower)
+            }
+        } catch (_: Throwable) {
+            MALFORMED
+        }
+
+    /**
+     * Variant of [redact] for callers whose [allowedLower] and [secretLower] sets are already
+     * normalized via [UrlParts.normalizeLiteralQueryParamNames], avoiding per-URL set copying and
+     * lower-casing on hot paths.
+     */
+    @JvmSynthetic
+    internal fun redactPreNormalized(
+        url: URL,
+        allowedLower: Set<String>,
+        secretLower: Set<String>,
+    ): String =
+        try {
             val authority = url.authority
             // Reject http/https URLs with no authority (e.g. `https:/u:secret@h/x`), where
             // `java.net.URL` places userinfo in the path with `userInfo == null` while OkHttp
@@ -105,13 +134,8 @@ public object UrlRedactor {
                         url = url,
                         authority = authority,
                         atIndex = atIndex,
-                        allowedNormalized =
-                            if (allowedQueryParams === DEFAULT_ALLOWED) {
-                                DEFAULT_ALLOWED
-                            } else {
-                                UrlParts.normalizeLiteralQueryParamNames(allowedQueryParams)
-                            },
-                        secretNormalized = UrlParts.normalizeLiteralQueryParamNames(secretQueryParams),
+                        allowedNormalized = allowedLower,
+                        secretNormalized = secretLower,
                     )
                 }
             }
@@ -143,22 +167,51 @@ public object UrlRedactor {
         allowedQueryParams: Set<String>,
         secretQueryParams: Set<String>,
     ): String {
+        val needsParams = '?' in rawValue || '#' in rawValue
+        val allowedLower = if (!needsParams) emptySet() else normalizeAllowedSet(allowedQueryParams)
+        val secretLower =
+            if (!needsParams) {
+                emptySet()
+            } else {
+                UrlParts.normalizeLiteralQueryParamNames(secretQueryParams)
+            }
+        return redactUrlValuePreNormalized(rawValue, allowedLower, secretLower)
+    }
+
+    /**
+     * Variant of [redactUrlValue] for callers whose [allowedLower] and [secretLower] sets are
+     * already normalized via [UrlParts.normalizeLiteralQueryParamNames], avoiding per-value set
+     * copying and lower-casing on hot paths.
+     */
+    @JvmSynthetic
+    internal fun redactUrlValuePreNormalized(
+        rawValue: String,
+        allowedLower: Set<String>,
+        secretLower: Set<String>,
+    ): String {
         // `URL` ignores leading blanks and control characters, so they must not hide an authority here.
         val value = rawValue.trimStart { it <= ' ' }
-        val redacted = redactTrimmedValue(value, allowedQueryParams, secretQueryParams)
+        val redacted = redactTrimmedValue(value, allowedLower, secretLower)
         return if (redacted == value) rawValue else redacted
     }
 
+    private fun normalizeAllowedSet(allowedQueryParams: Set<String>): Set<String> =
+        if (allowedQueryParams === DEFAULT_ALLOWED) {
+            DEFAULT_ALLOWED
+        } else {
+            UrlParts.normalizeLiteralQueryParamNames(allowedQueryParams)
+        }
+
     private fun redactTrimmedValue(
         value: String,
-        allowedQueryParams: Set<String>,
-        secretQueryParams: Set<String>,
+        allowedLower: Set<String>,
+        secretLower: Set<String>,
     ): String {
         if (value.startsWith("//")) {
-            return redactSchemeRelative(value, allowedQueryParams, secretQueryParams)
+            return redactSchemeRelative(value, allowedLower, secretLower)
         }
         return try {
-            redact(URL(value), allowedQueryParams, secretQueryParams)
+            redactPreNormalized(URL(value), allowedLower, secretLower)
         } catch (_: Throwable) {
             redactUnparseableValue(value)
         }
@@ -166,14 +219,14 @@ public object UrlRedactor {
 
     private fun redactSchemeRelative(
         value: String,
-        allowedQueryParams: Set<String>,
-        secretQueryParams: Set<String>,
+        allowedLower: Set<String>,
+        secretLower: Set<String>,
     ): String {
         if (value.startsWith("///")) {
             return MALFORMED
         }
         return try {
-            redact(URL("$HTTPS_SCHEME_PREFIX$value"), allowedQueryParams, secretQueryParams)
+            redactPreNormalized(URL("$HTTPS_SCHEME_PREFIX$value"), allowedLower, secretLower)
                 .removePrefix(HTTPS_SCHEME_PREFIX)
         } catch (_: Throwable) {
             redactUnparseableValue(value)
@@ -189,13 +242,33 @@ public object UrlRedactor {
         val leadingSlashes = base.takeWhile { it == '/' || it == '\\' }.length
         return when {
             leadingSlashes > AUTHORITY_SLASHES -> MALFORMED
-            leadingSlashes == AUTHORITY_SLASHES -> maskAuthorityUserinfo(base, authStart = AUTHORITY_SLASHES) + suffix
+            leadingSlashes == AUTHORITY_SLASHES ->
+                redactUnparseableAuthority(
+                    base = base,
+                    authStart = AUTHORITY_SLASHES,
+                    suffix = suffix,
+                    rejectUnmaskedAt = value.startsWith("//"),
+                )
             schemeSep > 0 && UrlParts.isValidScheme(base, schemeSep) ->
                 redactUnparseableSchemeAuthority(base, schemeSep, suffix)
             colon > 0 && isAuthorityRequiredScheme(base.substring(0, colon)) -> MALFORMED
-            leadingSlashes == 0 -> maskAuthorityUserinfo(base, authStart = likelyAuthorityStart(base)) + suffix
+            leadingSlashes == 0 -> redactNoLeadingSlashUnparseable(base, colon, suffix)
             else -> base + suffix
         }
+    }
+
+    private fun redactNoLeadingSlashUnparseable(
+        base: String,
+        colon: Int,
+        suffix: String,
+    ): String {
+        val masked = maskAuthorityUserinfo(base, authStart = likelyAuthorityStart(base))
+        val hasUnmaskedCustomSchemeAt =
+            masked == base &&
+                colon > 0 &&
+                UrlParts.isValidScheme(base, colon) &&
+                base.indexOf('@', colon + 1) >= 0
+        return if (hasUnmaskedCustomSchemeAt) MALFORMED else masked + suffix
     }
 
     /**
@@ -222,11 +295,125 @@ public object UrlRedactor {
         suffix: String,
     ): String {
         val authStart = schemeSep + SCHEME_SEPARATOR.length
-        return if (authStart == base.length || base[authStart] == '/') {
-            MALFORMED
-        } else {
-            maskAuthorityUserinfo(base, authStart) + suffix
+        if (authStart == base.length || base[authStart] == '/' || base[authStart] == '\\') {
+            return MALFORMED
         }
+        val scheme = base.substring(0, schemeSep)
+        return redactUnparseableAuthority(
+            base = base,
+            authStart = authStart,
+            suffix = suffix,
+            rejectUnmaskedAt = UrlParts.isHttpScheme(scheme),
+        )
+    }
+
+    private fun redactUnparseableAuthority(
+        base: String,
+        authStart: Int,
+        suffix: String,
+        rejectUnmaskedAt: Boolean,
+    ): String {
+        val slashIndex = base.indexOf('/', authStart)
+        val authEnd = if (slashIndex < 0) base.length else slashIndex
+        if (authEnd <= authStart) {
+            return MALFORMED
+        }
+        val atIndex = base.lastIndexOf('@', authEnd - 1)
+        val hasMaskedUserinfo = atIndex >= authStart
+        val hostStart = if (hasMaskedUserinfo) atIndex + 1 else authStart
+        val hasLeakedCreds =
+            (rejectUnmaskedAt && !hasMaskedUserinfo && base.indexOf('@', authStart) >= 0) ||
+                hasInvalidAuthorityColon(base, hostStart, authEnd)
+        return if (hasLeakedCreds) MALFORMED else maskAuthorityUserinfo(base, authStart) + suffix
+    }
+
+    /**
+     * Returns `true` when `base[hostStart until authEnd]` holds a `':'` that is neither a valid
+     * numeric port nor a valid bracketed IPv6 literal (with optional numeric port), catching
+     * unparseable credential-shaped authorities such as `https://user:SECRET_PASS`.
+     */
+    private fun hasInvalidAuthorityColon(
+        base: String,
+        hostStart: Int,
+        authEnd: Int,
+    ): Boolean {
+        if (hostStart >= authEnd) {
+            return false
+        }
+        if (base[hostStart] == '[') {
+            return !isValidBracketedIpv6HostPort(base, hostStart, authEnd)
+        }
+        val colon = indexOfChar(base, ':', hostStart, authEnd)
+        return colon >= 0 && (colon + 1 >= authEnd || !allAsciiDigits(base, colon + 1, authEnd))
+    }
+
+    private fun isValidBracketedIpv6HostPort(
+        base: String,
+        hostStart: Int,
+        authEnd: Int,
+    ): Boolean {
+        val close = indexOfChar(base, ']', hostStart + 1, authEnd)
+        if (close <= hostStart + 1 || !isIpv6LiteralContent(base, hostStart + 1, close)) {
+            return false
+        }
+        return when {
+            close + 1 == authEnd -> true
+            base[close + 1] != ':' -> false
+            else -> close + 2 < authEnd && allAsciiDigits(base, close + 2, authEnd)
+        }
+    }
+
+    private fun isIpv6LiteralContent(
+        text: String,
+        start: Int,
+        end: Int,
+    ): Boolean {
+        var sawColon = false
+        var inZone = false
+        for (i in start until end) {
+            val c = text[i]
+            if (inZone) {
+                if (c == ':' || c == '[' || c == ']') {
+                    return false
+                }
+            } else if (c == '%') {
+                inZone = true
+            } else if (c == ':') {
+                sawColon = true
+            } else if (!isIpv6AddressChar(c)) {
+                return false
+            }
+        }
+        return sawColon
+    }
+
+    private fun isIpv6AddressChar(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' || c == '.'
+
+    private fun allAsciiDigits(
+        text: String,
+        start: Int,
+        end: Int,
+    ): Boolean {
+        for (i in start until end) {
+            if (text[i] !in '0'..'9') {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun indexOfChar(
+        text: String,
+        ch: Char,
+        start: Int,
+        end: Int,
+    ): Int {
+        for (i in start until end) {
+            if (text[i] == ch) {
+                return i
+            }
+        }
+        return -1
     }
 
     private fun isAuthorityRequiredScheme(scheme: String): Boolean =
