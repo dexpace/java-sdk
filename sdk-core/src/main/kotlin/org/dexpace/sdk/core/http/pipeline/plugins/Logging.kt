@@ -50,19 +50,28 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  */
 @Suppress("LongParameterList")
 public class Logging private constructor(
+    @get:JvmSynthetic
     internal val level: HttpLogLevel,
+    @get:JvmSynthetic
     internal val allowedHeaderNames: Set<HttpHeaderName>,
+    @get:JvmSynthetic
     internal val allowedHeaderLowerNames: Set<String>,
+    @get:JvmSynthetic
     internal val allowedQueryParamNames: Set<String>,
+    @get:JvmSynthetic
     internal val redactedHeaderNamesLogged: Boolean,
+    @get:JvmSynthetic
     internal val tracer: Tracer?,
+    @get:JvmSynthetic
     internal val bodyPreviewMaxBytes: Int,
+    @get:JvmSynthetic
     internal val readAheadPreview: Boolean,
     private val configuredLogger: ClientLogger?,
 ) : HttpPlugin {
     override val id: String
         get() = ID
 
+    @JvmSynthetic
     internal fun effectiveLogger(): ClientLogger? = configuredLogger ?: defaultLogger
 
     override fun install(builder: HttpPipeline.Builder) {
@@ -81,7 +90,7 @@ public class Logging private constructor(
             b.allowedHeaderNames(allowedHeaderNames)
             b.allowedQueryParamNames(allowedQueryParamNames)
             b.redactedHeaderNamesLogged(redactedHeaderNamesLogged)
-            tracer?.let { b.tracer(it) }
+            b.tracer(tracer)
             b.bodyPreviewMaxBytes(bodyPreviewMaxBytes)
             b.readAheadPreview(readAheadPreview)
             configuredLogger?.let { b.logger(it) }
@@ -96,7 +105,7 @@ public class Logging private constructor(
      *
      * Not thread-safe; confine to one thread until [build] returns an immutable [Logging] plugin.
      */
-    public class Builder internal constructor() : SdkBuilder<Logging> {
+    public class Builder private constructor() : SdkBuilder<Logging> {
         private var level: HttpLogLevel = HttpLogLevel.NONE
         private var allowedHeaderNames: Set<HttpHeaderName> = defaultAllowedHeaders
         private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
@@ -141,9 +150,10 @@ public class Logging private constructor(
 
         /**
          * Configures the [Tracer] used to open one call span per call and one child span per
-         * transport attempt.
+         * transport attempt, or `null` to disable tracing (for example when deriving from
+         * [newBuilder]).
          */
-        public fun tracer(value: Tracer): Builder = apply { tracer = value }
+        public fun tracer(value: Tracer?): Builder = apply { tracer = value }
 
         /**
          * Sets the maximum number of body bytes retained for logging previews under
@@ -189,6 +199,11 @@ public class Logging private constructor(
         override fun toString(): String =
             "Logging.Builder(level=$level, bodyPreviewMaxBytes=$bodyPreviewMaxBytes, " +
                 "readAheadPreview=$readAheadPreview, tracer=${if (tracer != null) "configured" else "none"})"
+
+        internal companion object {
+            @JvmSynthetic
+            internal operator fun invoke(): Builder = Builder()
+        }
     }
 
     public companion object {
@@ -204,8 +219,9 @@ public class Logging private constructor(
         public val LEVEL: AttributeKey<HttpLogLevel> =
             AttributeKey.of("dexpace.logging.level", HttpLogLevel::class.java)
 
-        internal const val DEFAULT_BODY_PREVIEW_MAX_BYTES: Int = 8 * 1024
+        private const val DEFAULT_BODY_PREVIEW_MAX_BYTES: Int = 8 * 1024
 
+        @get:JvmSynthetic
         internal val defaultAllowedHeaders: Set<HttpHeaderName> =
             Collections.unmodifiableSet(
                 linkedSetOf(

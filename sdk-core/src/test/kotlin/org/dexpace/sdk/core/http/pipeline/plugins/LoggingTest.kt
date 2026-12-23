@@ -226,7 +226,11 @@ class LoggingTest {
 
     @Test
     fun `LoggingStage isActiveFor returns false at NONE without tracer or per-call override`() {
-        val logging = Logging.builder().level(HttpLogLevel.NONE).build()
+        val logging =
+            Logging.builder()
+                .level(HttpLogLevel.NONE)
+                .logger(ClientLogger.forTesting(FakeSlf4jLogger()))
+                .build()
         val stage = LoggingStage(logging)
         val req = Request.builder().get().url("https://api.example/v1/items").build()
         val noneCall =
@@ -246,6 +250,18 @@ class LoggingTest {
                 initialRequest = req,
             )
         assertTrue(stage.isActiveFor(raisedCall, null), "per-call HEADERS override must activate stage")
+
+        val disabledBackendStage =
+            LoggingStage(
+                Logging.builder()
+                    .level(HttpLogLevel.HEADERS)
+                    .logger(ClientLogger.forTesting(FakeSlf4jLogger(threshold = Level.ERROR)))
+                    .build(),
+            )
+        assertFalse(
+            disabledBackendStage.isActiveFor(raisedCall, null),
+            "backend with INFO and WARNING off and no tracer must leave stage inactive",
+        )
 
         val tracedStage = LoggingStage(Logging.builder().level(HttpLogLevel.NONE).tracer(RecordingTracer()).build())
         assertTrue(tracedStage.isActiveFor(noneCall, null), "configured tracer must activate stage at NONE")
@@ -646,7 +662,7 @@ class LoggingTest {
             assertNull(callSpan.endedThrowable)
 
             assertSame(callSpan, attemptSpan.parentAtStart, "attempt span must be child of call span on $driver")
-            assertEquals("http GET", attemptSpan.name)
+            assertEquals("GET", attemptSpan.name)
             assertEquals("GET", attemptSpan.initialAttributes["http.request.method"])
             assertEquals(
                 "https://api.example:8443/v1/items?api-version=2&token=***",
@@ -685,7 +701,7 @@ class LoggingTest {
                 assertEquals(errorStatus.code.toString(), callSpan.errorType)
                 assertTrue(callSpan.ended)
 
-                assertEquals("http POST", attemptSpan.name)
+                assertEquals("POST", attemptSpan.name)
                 assertEquals(443, attemptSpan.initialAttributes["server.port"])
                 assertEquals(errorStatus.code, attemptSpan.attributes["http.response.status_code"])
                 assertEquals(errorStatus.code.toString(), attemptSpan.errorType)
@@ -720,8 +736,8 @@ class LoggingTest {
 
             val req = Request.builder().get().url("https://api.example/v1/items?secret=TOP").build()
             val thrown = assertFailsWith<IOException> { execute(driver, pipeline, req) }
-            val expectedType = thrown.javaClass.simpleName
-            assertEquals("NetworkException", expectedType)
+            val expectedType = thrown.javaClass.name
+            assertEquals("org.dexpace.sdk.core.http.response.exception.NetworkException", expectedType)
 
             val respRecord = eventsNamed(fake, "http.response").single()
             assertEquals(Level.WARN, respRecord.level)
@@ -759,7 +775,7 @@ class LoggingTest {
             assertEquals(2, tracer.spans.size)
             assertTrue(tracer.spans[0].ended)
             assertTrue(tracer.spans[1].ended)
-            assertEquals("IllegalStateException", tracer.spans[1].errorType)
+            assertEquals(IllegalStateException::class.java.name, tracer.spans[1].errorType)
             assertSame(boom, tracer.spans[1].endedThrowable)
         }
 
@@ -1189,7 +1205,7 @@ class LoggingTest {
             assertEquals(1, closeCalls.get(), "original response body must be closed exactly once on peek throw")
             val failureRecord = eventsNamed(fake, "http.response").single()
             assertEquals(Level.WARN, failureRecord.level)
-            assertEquals("IOException", kvMap(failureRecord)["error.type"])
+            assertEquals(IOException::class.java.name, kvMap(failureRecord)["error.type"])
             assertTrue(tracer.spans[1].ended, "attempt span must end on peek failure")
         }
 
@@ -1635,7 +1651,7 @@ class LoggingTest {
         assertEquals(Level.WARN, record.level)
         assertEquals("ok-", kvMap(record)["response.body.preview"])
         assertEquals(3L, kvMap(record)["response.body.size"])
-        assertEquals("IOException", kvMap(record)["error.type"])
+        assertEquals(IOException::class.java.name, kvMap(record)["error.type"])
         assertSame(boom, record.cause)
     }
 
@@ -1729,7 +1745,7 @@ class LoggingTest {
             override fun close() {}
         }
 
-    // ---- J3 cross-slot row: Logging + Retry + Auth (OBS-44, BODY-38, XCUT-19) -----------------
+    // ---- Cross-slot composition: Logging + Retry + Auth (OBS-44, BODY-38, XCUT-19) -------------
 
     @Test
     fun `Logging over retried 503 then 200 opens one call span and two attempt spans and leaks no secrets`() =
@@ -1806,6 +1822,137 @@ class LoggingTest {
         val spanText = tracer.spans.joinToString("\n") { it.attributes.toString() }
         assertFalse(logText.contains("SECRET_LOG_"), "logs must not leak secrets (XCUT-19)")
         assertFalse(spanText.contains("SECRET_LOG_"), "spans must not leak secrets (XCUT-19)")
+    }
+
+    @Test
+    fun `IPv6 literal host strips enclosing brackets in attempt span server_address`() =
+        runBothDrivers { driver ->
+            val tracer = RecordingTracer()
+            val pipeline =
+                HttpPipeline.builder(makeTransport(driver) { req, _ -> simpleResponse(req) })
+                    .install(Logging.builder().level(HttpLogLevel.NONE).tracer(tracer).build())
+                    .build()
+
+            val req = Request.builder().get().url("https://[::1]:8443/v1/items").build()
+            execute(driver, pipeline, req).close()
+
+            val attemptSpan = tracer.spans[1]
+            assertEquals("GET", attemptSpan.name)
+            assertEquals("::1", attemptSpan.initialAttributes["server.address"])
+            assertEquals(8443, attemptSpan.initialAttributes["server.port"])
+        }
+
+    @Test
+    fun `Logging Builder tracer accepts null to disable tracing when deriving via newBuilder`() {
+        val tracer = RecordingTracer()
+        val withTracer = Logging.builder().level(HttpLogLevel.NONE).tracer(tracer).build()
+        val withoutTracer = withTracer.newBuilder().tracer(null).build()
+        val pipeline =
+            HttpPipeline.builder(makeTransport(Driver.SYNC) { req, _ -> simpleResponse(req) })
+                .install(withoutTracer)
+                .build()
+
+        pipeline.send(Request.builder().get().url("https://api.example/items").build()).close()
+
+        assertTrue(tracer.spans.isEmpty(), "clearing tracer with null must disable call and attempt spans")
+    }
+
+    @Test
+    fun `nested asTransport pipeline redacts outer custom secret headers and query params in inner logs and spans`() {
+        val fake = FakeSlf4jLogger()
+        val tracer = RecordingTracer()
+        val outerSecretHeader = HttpHeaderName.fromString("X-Outer-Secret")
+        val innerTransport =
+            makeTransport(Driver.SYNC) { req, _ ->
+                Response.builder()
+                    .request(req)
+                    .status(Status.OK)
+                    .protocol(Protocol.HTTP_1_1)
+                    .addHeader(outerSecretHeader.caseSensitiveName, "OUTER_RESP_HDR_SECRET")
+                    .addHeader(
+                        HttpHeaderName.LOCATION.caseSensitiveName,
+                        "https://api.example/next?outer_tok=OUTER_LOC_SECRET&ok=1",
+                    )
+                    .build()
+            }
+        val innerPipeline =
+            HttpPipeline.builder(innerTransport)
+                .remove(Retry.ID)
+                .remove(Redirect.ID)
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .allowedHeaderNames(setOf(outerSecretHeader, HttpHeaderName.LOCATION))
+                        .allowedQueryParamNames(setOf("outer_tok", "ok"))
+                        .tracer(tracer)
+                        .logger(ClientLogger.forTesting(fake))
+                        .build(),
+                )
+                .build()
+        val outerPipeline =
+            HttpPipeline.builder(innerPipeline.asTransport())
+                .secretHeader(outerSecretHeader)
+                .secretQueryParameter("outer_tok")
+                .build()
+
+        val req =
+            Request.builder()
+                .get()
+                .url("https://api.example/items?outer_tok=OUTER_Q_SECRET&ok=visible")
+                .addHeader(outerSecretHeader, "OUTER_REQ_HDR_SECRET")
+                .build()
+        outerPipeline.send(req).close()
+
+        val reqFields = kvMap(eventsNamed(fake, "http.request").single())
+        assertEquals("REDACTED", reqFields["http.request.header.x-outer-secret"])
+        assertEquals("https://api.example/items?outer_tok=***&ok=visible", reqFields["url.full"])
+
+        val respFields = kvMap(eventsNamed(fake, "http.response").single())
+        assertEquals("REDACTED", respFields["http.response.header.x-outer-secret"])
+        assertEquals("https://api.example/next?outer_tok=***&ok=1", respFields["http.response.header.location"])
+
+        val attemptSpan = tracer.spans.last()
+        assertEquals("https://api.example/items?outer_tok=***&ok=visible", attemptSpan.initialAttributes["url.full"])
+        val allLogText = fake.records.joinToString("\n") { "${it.message} ${it.keyValues}" }
+        assertFalse(allLogText.contains("OUTER_"), "outer custom secrets must never leak into inner pipeline logs")
+    }
+
+    @Test
+    fun `VirtualMachineError thrown by logger propagates out of request and diagnostic emission`() {
+        val oom = OutOfMemoryError("simulated logger OOM")
+        val delegate = FakeSlf4jLogger()
+        val throwingSlf4j =
+            object : org.slf4j.Logger by delegate {
+                override fun atLevel(level: Level): org.slf4j.spi.LoggingEventBuilder = throw oom
+            }
+        val pipeline =
+            HttpPipeline.builder(makeTransport(Driver.SYNC) { req, _ -> simpleResponse(req) })
+                .remove(Retry.ID)
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .logger(ClientLogger.forTesting(throwingSlf4j))
+                        .build(),
+                )
+                .build()
+
+        val thrown =
+            assertFailsWith<OutOfMemoryError> {
+                pipeline.send(Request.builder().get().url("https://api.example/vme").build())
+            }
+        assertSame(oom, thrown)
+
+        // Direct emitInstrumentationError must also rethrow VME rather than swallow it (PIPE-57).
+        val diagThrown =
+            assertFailsWith<OutOfMemoryError> {
+                emitInstrumentationError(
+                    ClientLogger.forTesting(throwingSlf4j),
+                    "http.instrumentation.test",
+                    "test",
+                    IOException("cause"),
+                )
+            }
+        assertSame(oom, diagThrown)
     }
 
     // ---- Test fake Tracer / Span ---------------------------------------------------------------

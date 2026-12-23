@@ -142,7 +142,7 @@ class OpenTelemetryTracingTest {
         val spans = activeExporter().finishedSpanItems
         assertEquals(3, spans.size)
         val callSpan = spans.single { it.name == "listItems" }
-        val attempts = spans.filter { it.name == "http GET" }.sortedBy { it.attributes.get(ATTEMPT_KEY) }
+        val attempts = spans.filter { it.name == "GET" }.sortedBy { it.attributes.get(ATTEMPT_KEY) }
         assertCallSpanAndAttempts(callSpan, attempts, observedMdc)
     }
 
@@ -208,10 +208,11 @@ class OpenTelemetryTracingTest {
         val callSpan = spans.single { it.kind == SpanKind.INTERNAL }
         val attemptSpan = spans.single { it.kind == SpanKind.CLIENT }
         assertEquals("HTTP GET", callSpan.name)
+        assertEquals("GET", attemptSpan.name)
         assertEquals(callSpan.spanId, attemptSpan.parentSpanId)
         for (span in listOf(callSpan, attemptSpan)) {
             assertEquals(StatusCode.ERROR, span.status.statusCode)
-            assertEquals(NetworkException::class.java.simpleName, span.attributes.get(ERROR_TYPE_KEY))
+            assertEquals(NetworkException::class.java.name, span.attributes.get(ERROR_TYPE_KEY))
             assertNull(span.attributes.get(STATUS_CODE_KEY))
             assertTrue(span.events.any { it.name == "exception" })
         }
@@ -462,6 +463,23 @@ class OpenTelemetryTracingTest {
             .setAttribute("later", 1L)
 
         assertEquals(listOf("start", "later"), keys)
+
+        // Direct OpenTelemetrySpan.setAttribute("") must also ignore empty keys without touching the delegate.
+        val directCalls = mutableListOf<String>()
+        lateinit var directSpan: io.opentelemetry.api.trace.Span
+        directSpan =
+            recordingProxy(directCalls) { method ->
+                when (method.name) {
+                    "isRecording" -> {
+                        directCalls += "isRecording"
+                        true
+                    }
+                    "getSpanContext" -> SpanContext.getInvalid()
+                    else -> chainedOrDefault(method, directSpan)
+                }
+            }
+        OpenTelemetrySpan(directSpan).setAttribute("", "ignored")
+        assertEquals(emptyList(), directCalls, "empty key must be skipped before checking isRecording or setAttribute")
     }
 
     /**

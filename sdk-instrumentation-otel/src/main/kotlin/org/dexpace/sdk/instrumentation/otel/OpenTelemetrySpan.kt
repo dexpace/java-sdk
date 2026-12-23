@@ -51,7 +51,14 @@ internal class OpenTelemetrySpan internal constructor(
         value: Any,
     ): Span {
         if (key.isNotEmpty() && isRecording) {
-            applySpanAttribute(delegate, key, value)
+            applyAttribute(
+                key = key,
+                value = value,
+                putString = { k, v -> delegate.setAttribute(k, v) },
+                putLong = { k, v -> delegate.setAttribute(k, v) },
+                putDouble = { k, v -> delegate.setAttribute(k, v) },
+                putBoolean = { k, v -> delegate.setAttribute(k, v) },
+            )
         }
         return this
     }
@@ -133,22 +140,28 @@ private fun extractSpanId(span: OtelSpan): String =
         SpanId.getInvalid()
     }
 
-private fun applySpanAttribute(
-    span: OtelSpan,
+internal inline fun applyAttribute(
     key: String,
     value: Any,
+    putString: (String, String) -> Unit,
+    putLong: (String, Long) -> Unit,
+    putDouble: (String, Double) -> Unit,
+    putBoolean: (String, Boolean) -> Unit,
 ) {
+    if (key.isEmpty()) {
+        return
+    }
     try {
         when (value) {
-            is String -> span.setAttribute(key, value)
-            is Long -> span.setAttribute(key, value)
-            is Int -> span.setAttribute(key, value.toLong())
-            is Short -> span.setAttribute(key, value.toLong())
-            is Byte -> span.setAttribute(key, value.toLong())
-            is Double -> span.setAttribute(key, value)
-            is Float -> span.setAttribute(key, value.toDouble())
-            is Boolean -> span.setAttribute(key, value)
-            else -> span.setAttribute(key, value.toString())
+            is String -> putString(key, value)
+            is Long -> putLong(key, value)
+            is Int -> putLong(key, value.toLong())
+            is Short -> putLong(key, value.toLong())
+            is Byte -> putLong(key, value.toLong())
+            is Double -> putDouble(key, value)
+            is Float -> putDouble(key, value.toDouble())
+            is Boolean -> putBoolean(key, value)
+            else -> putString(key, value.toString())
         }
     } catch (_: Exception) {
         // OBS-30: attribute conversion failures must never propagate into the request path.

@@ -16,15 +16,17 @@ import org.dexpace.sdk.core.http.request.LoggableRequestBody
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.internal.BoundedPreviewBuffer
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Sink
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
+import java.nio.channels.ClosedByInterruptException
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
-
-private const val INITIAL_PREVIEW_SINK_CAPACITY: Int = 256
 
 /** Bounded preview captured from a request body for structured logging (SD-63, BODY-17, BODY-41). */
 internal class CapturedRequestBody(
@@ -51,7 +53,7 @@ internal class PreparedRequest(
  * - Non-replayable bodies are teed through [LoggableRequestBody] constructed directly, consuming
  *   the upstream stream exactly once.
  *
- * @throws IOException if [call] was aborted while its body was previewed.
+ * @throws IOException if [call] was aborted or the calling thread was interrupted while previewing.
  */
 @Throws(IOException::class)
 internal fun prepareRequestForLogging(
@@ -80,8 +82,7 @@ internal fun resolveCapturedRequestBody(
 ): CapturedRequestBody? {
     prepared.replayablePreview?.let { return it }
     val wrapped = prepared.wrappedOneShot ?: return null
-    val preview = wrapped.snapshot(maxPreviewBytes)
-    val total = wrapped.totalBytesWritten
+    val (preview, total) = wrapped.snapshotWithTotal(maxPreviewBytes)
     return CapturedRequestBody(
         preview = preview,
         totalBytes = total,
@@ -102,13 +103,37 @@ private fun captureReplayablePreview(
         } else {
             previewGenericReplayableBody(body, maxPreviewBytes)
         }
+    } catch (vm: VirtualMachineError) {
+        throw vm
     } catch (t: Throwable) {
         if (call.isSelfOrAncestorAborted()) {
             throw call.selfOrAncestorAbortException(t)
         }
+        rethrowIfInterrupted(t)
         emitInstrumentationError(logger, "http.instrumentation.request_preview_failed", "request_preview", t)
         null
     }
+
+private fun rethrowIfInterrupted(t: Throwable) {
+    val interrupted =
+        when {
+            t is InterruptedException || t is ClosedByInterruptException -> {
+                Thread.currentThread().interrupt()
+                InterruptedIOException("Request body preview interrupted").apply { initCause(t) }
+            }
+            Thread.currentThread().isInterrupted -> {
+                if (t is InterruptedIOException && t !is SocketTimeoutException) {
+                    t
+                } else {
+                    InterruptedIOException("Request body preview interrupted").apply { initCause(t) }
+                }
+            }
+            else -> null
+        }
+    if (interrupted != null) {
+        throw interrupted
+    }
+}
 
 private fun previewFileBody(
     body: FileRequestBody,
@@ -172,10 +197,9 @@ private class PreviewFullException : IOException("The body preview is full") {
 
 /** Keeps the first [maxBytes] bytes written and refuses the rest, so a large body is not written whole. */
 private class BoundedPreviewSink(
-    private val maxBytes: Int,
+    maxBytes: Int,
 ) : Sink {
-    private var bytes: ByteArray = ByteArray(0)
-    private var previewLength: Int = 0
+    private val preview: BoundedPreviewBuffer = BoundedPreviewBuffer(maxBytes)
 
     /** Whether the body offered more bytes than the preview holds. */
     var isOverflowed: Boolean = false
@@ -189,13 +213,11 @@ private class BoundedPreviewSink(
         if (byteCount == 0L) {
             return
         }
-        val remaining = maxBytes - previewLength
+        val remaining = preview.remaining
         if (remaining > 0) {
             val toCopy = minOf(byteCount, remaining.toLong()).toInt()
             val chunk = source.readByteArray(toCopy.toLong())
-            ensureCapacity(previewLength + chunk.size)
-            System.arraycopy(chunk, 0, bytes, previewLength, chunk.size)
-            previewLength += chunk.size
+            preview.append(chunk, 0, chunk.size)
         }
         if (byteCount > remaining) {
             isOverflowed = true
@@ -211,13 +233,5 @@ private class BoundedPreviewSink(
         // In-memory preview sink; no resource to close.
     }
 
-    fun previewBytes(): ByteArray = bytes.copyOf(previewLength)
-
-    private fun ensureCapacity(needed: Int) {
-        if (needed <= bytes.size) {
-            return
-        }
-        val grown = maxOf(INITIAL_PREVIEW_SINK_CAPACITY, bytes.size * 2)
-        bytes = bytes.copyOf(minOf(maxBytes, maxOf(needed, grown)))
-    }
+    fun previewBytes(): ByteArray = preview.snapshotBytes()
 }

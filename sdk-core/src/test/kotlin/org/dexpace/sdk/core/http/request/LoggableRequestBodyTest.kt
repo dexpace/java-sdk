@@ -25,28 +25,8 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Tests for the internal [LoggableRequestBody] (SD-63, BODY-17, BODY-18..21, #254, #341).
- *
- * Dispositions of the 8 `LoggableRequestBody` tests moved out of
- * `sdk-io-okio3`'s `OkioIoProviderTest` when `LoggableRequestBody` became `internal` (SD-63):
- * - `LoggableRequestBody captures bytes without disturbing primary write` -> moved here
- *   (`captures bytes without disturbing primary OutputStream write`)
- * - `LoggableRequestBody snapshot is empty before writeTo` -> covered by
- *   `snapshot before writeTo returns empty array`
- * - `LoggableRequestBody tee encodes once and primary receives identical bytes` -> moved here
- *   (`tee encodes once across multiple Okio segments and primary receives identical bytes`)
- * - `LoggableRequestBody bounded snapshot returns at most maxBytes` -> covered by
- *   `snapshot with maxBytes truncates to the requested prefix` and
- *   `bounded snapshot preserves full tap for later reads`
- * - `LoggableRequestBody snapshot reflects bytes written up to a writeTo failure` -> covered by
- *   `snapshot captures bytes written before a delegate failure`
- * - `LoggableRequestBody wraps single-use sources without double-consuming` -> moved here
- *   (`wraps single-use source without double-consuming`)
- * - `LoggableRequestBody wrapping a single-use body becomes replayable after toReplayable` ->
- *   moved here and strengthened for #254
- *   (`toReplayable shares capture state so writing replayable copy populates original snapshot`)
- * - `LoggableRequestBody snapshot maxBytes clamps to MAX_BYTE_ARRAY_SIZE` -> moved here
- *   (`snapshot maxBytes clamps to MAX_BYTE_ARRAY_SIZE`)
+ * Unit and concurrency tests for [LoggableRequestBody] (SD-63, BODY-17, BODY-18..21, XCUT-11,
+ * #254, #341).
  */
 class LoggableRequestBodyTest {
     @BeforeTest
@@ -305,5 +285,86 @@ class LoggableRequestBodyTest {
         val sink = Io.provider.buffer()
         assertFailsWith<IOException> { wrapper.writeTo(sink) }
         assertContentEquals("partial".toByteArray(), wrapper.snapshot())
+    }
+
+    @Test
+    fun `concurrent writeTo and snapshot reads across threads are race-free`() {
+        val chunkCount = 400
+        val chunkText = "0123456789abcdef"
+        val chunkBytes = chunkText.toByteArray()
+        val fullExpected = ByteArray(chunkCount * chunkBytes.size)
+        for (i in 0 until chunkCount) {
+            System.arraycopy(chunkBytes, 0, fullExpected, i * chunkBytes.size, chunkBytes.size)
+        }
+        val tapLimit = 512L
+        val delegate =
+            object : RequestBody() {
+                override fun mediaType(): MediaType? = null
+
+                override fun writeTo(sink: BufferedSink) {
+                    val out = sink.outputStream()
+                    for (i in 0 until chunkCount) {
+                        when (i % 3) {
+                            0 -> sink.write(chunkBytes)
+                            1 -> sink.writeUtf8(chunkText)
+                            else -> out.write(chunkBytes, 0, chunkBytes.size)
+                        }
+                    }
+                    out.flush()
+                }
+            }
+        val wrapper = LoggableRequestBody(delegate, Io.provider, tapLimit = tapLimit)
+        val stopReaders = java.util.concurrent.atomic.AtomicBoolean(false)
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val readerCount = 4
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(readerCount)
+        try {
+            val readers =
+                (0 until readerCount).map {
+                    pool.submit {
+                        try {
+                            while (!stopReaders.get()) {
+                                val (preview, total) = wrapper.snapshotWithTotal(tapLimit.toInt())
+                                assertTrue(
+                                    preview.size <= tapLimit.toInt(),
+                                    "preview size ${preview.size} exceeded cap $tapLimit",
+                                )
+                                assertTrue(
+                                    total >= preview.size.toLong(),
+                                    "totalBytesWritten ($total) must never be less than preview size (${preview.size})",
+                                )
+                                for (idx in preview.indices) {
+                                    assertEquals(
+                                        fullExpected[idx],
+                                        preview[idx],
+                                        "byte mismatch at index $idx during concurrent write",
+                                    )
+                                }
+                                val direct = wrapper.snapshot()
+                                assertTrue(direct.size <= tapLimit.toInt())
+                                val totalDirect = wrapper.totalBytesWritten
+                                assertTrue(totalDirect >= 0L)
+                            }
+                        } catch (t: Throwable) {
+                            failure.compareAndSet(null, t)
+                        }
+                    }
+                }
+
+            repeat(5) {
+                val primary = Io.provider.buffer()
+                wrapper.writeTo(primary)
+                assertContentEquals(fullExpected, primary.snapshot())
+                assertEquals(fullExpected.size.toLong(), wrapper.totalBytesWritten)
+                assertContentEquals(fullExpected.copyOf(tapLimit.toInt()), wrapper.snapshot())
+            }
+
+            stopReaders.set(true)
+            readers.forEach { it.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+            assertNull(failure.get(), "concurrent readers observed an error: ${failure.get()}")
+        } finally {
+            stopReaders.set(true)
+            pool.shutdownNow()
+        }
     }
 }

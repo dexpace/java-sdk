@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.response.ResponseBody
+import org.dexpace.sdk.core.internal.BoundedPreviewBuffer
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
@@ -18,10 +19,9 @@ import org.dexpace.sdk.core.io.Source
 import org.dexpace.sdk.core.io.readNonZero
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
-
-private const val INITIAL_PREVIEW_CAPACITY: Int = 256
 
 /**
  * Immutable snapshot of bytes observed from a response body up to EOF, read error, or close
@@ -39,13 +39,15 @@ internal class BodyObservation(
  * ahead (SD-63, SD-107, BODY-26, BODY-27, BODY-29, BODY-38, OBS-36, OBS-42, #257, #448, #476).
  *
  * ## Concurrency and locking (#257)
- * No lock is held across a delegate read. [sourceLock] is held while [source] opens the delegate's
- * source once, and, when that open fails, across [onComplete] and the delegate's close; the only
- * lock taken under it is [previewLock], briefly, to copy the preview, and nothing takes
- * [sourceLock] while holding [previewLock]. [previewLock] (a non-pinning
- * [ReentrantLock]) is held only while appending captured preview bytes on the reading thread or
- * copying the preview snapshot when [onComplete] fires. An atomic [emitted] once-guard ensures
- * [onComplete] runs exactly once across EOF, read errors, and concurrent [close] calls.
+ * No lock is held across a delegate read, across [onComplete], or across [original]'s `close()`.
+ * [sourceLock] serializes first-time opening of [original]'s source only and is always released
+ * before recording a source-open error, invoking [onComplete], or closing [original], so
+ * [sourceLock] and [previewLock] are never nested. [previewLock] (a non-pinning [ReentrantLock])
+ * guards [previewBuffer] while bytes are still being retained and when taking the final snapshot
+ * in [emitOnce]; once [previewBuffer] reaches [maxPreviewBytes] (or when [maxPreviewBytes] is `0`),
+ * subsequent chunks update [totalBytesRead] atomically without acquiring [previewLock]. An atomic
+ * [emitted] once-guard ensures [onComplete] runs exactly once across EOF, read errors, and
+ * concurrent [close] calls.
  *
  * ## Resource lifecycle (BODY-27, OBS-42)
  * [closed] guarantees [original] is closed at most once across all paths (explicit [close],
@@ -63,13 +65,17 @@ internal class ObservedResponseBody(
     }
 
     private val sourceLock: ReentrantLock = ReentrantLock()
+
+    @Volatile
     private var cachedSource: BufferedSource? = null
 
     private val previewLock: ReentrantLock = ReentrantLock()
-    private var previewBytes: ByteArray = ByteArray(0)
-    private var previewLength: Int = 0
-    private var totalBytesRead: Long = 0L
+    private val previewBuffer: BoundedPreviewBuffer = BoundedPreviewBuffer(maxPreviewBytes)
+    private val totalBytesRead: AtomicLong = AtomicLong(0L)
     private var readError: Throwable? = null
+
+    @Volatile
+    private var previewFull: Boolean = maxPreviewBytes == 0
 
     private val emitted: AtomicBoolean = AtomicBoolean(false)
     private val closed: AtomicBoolean = AtomicBoolean(false)
@@ -78,28 +84,32 @@ internal class ObservedResponseBody(
 
     override fun contentLength(): Long = original.contentLength()
 
-    override fun source(): BufferedSource =
-        sourceLock.withLock {
-            val existing = cachedSource
-            if (existing != null) {
-                return existing
-            }
-            val delegateSource =
+    override fun source(): BufferedSource {
+        cachedSource?.let { return it }
+        var openFailure: Throwable? = null
+        val opened =
+            sourceLock.withLock {
+                cachedSource?.let { return it }
                 try {
-                    original.source()
+                    val delegateSource = original.source()
+                    provider.bufferedSource(ObservedSource(delegateSource)).also { cachedSource = it }
                 } catch (t: Throwable) {
-                    recordReadError(t)
-                    try {
-                        emitOnce(t)
-                    } finally {
-                        closeOriginalWithSuppressed(t)
-                    }
-                    throw t
+                    openFailure = t
+                    null
                 }
-            val wrapped = provider.bufferedSource(ObservedSource(delegateSource))
-            cachedSource = wrapped
-            wrapped
+            }
+        if (opened != null) {
+            return opened
         }
+        val failure = checkNotNull(openFailure)
+        recordReadError(failure)
+        try {
+            emitOnce(failure)
+        } finally {
+            closeOriginalWithSuppressed(failure)
+        }
+        throw failure
+    }
 
     override fun close() {
         // Emit BEFORE closing original so superseded responses (Retry/Redirect) log their body
@@ -120,10 +130,12 @@ internal class ObservedResponseBody(
         val observation =
             previewLock.withLock {
                 val recordedError = error ?: readError
+                val snapshot = previewBuffer.snapshotBytes()
+                val total = totalBytesRead.get()
                 BodyObservation(
-                    preview = previewBytes.copyOf(previewLength),
-                    totalBytes = totalBytesRead,
-                    truncated = totalBytesRead > previewLength.toLong(),
+                    preview = snapshot,
+                    totalBytes = total,
+                    truncated = total > snapshot.size.toLong(),
                     error = recordedError,
                 )
             }
@@ -142,24 +154,17 @@ internal class ObservedResponseBody(
         chunk: ByteArray?,
         bytesRead: Long,
     ) {
-        previewLock.withLock {
-            if (chunk != null && chunk.isNotEmpty() && previewLength < maxPreviewBytes) {
-                val toAppend = minOf(chunk.size, maxPreviewBytes - previewLength)
-                ensurePreviewCapacity(previewLength + toAppend)
-                System.arraycopy(chunk, 0, previewBytes, previewLength, toAppend)
-                previewLength += toAppend
-            }
-            totalBytesRead += bytesRead
-        }
-    }
-
-    private fun ensurePreviewCapacity(needed: Int) {
-        if (needed <= previewBytes.size) {
+        if (previewFull || chunk == null || chunk.isEmpty()) {
+            totalBytesRead.addAndGet(bytesRead)
             return
         }
-        val grown = maxOf(INITIAL_PREVIEW_CAPACITY, previewBytes.size * 2)
-        val nextSize = minOf(maxPreviewBytes, maxOf(needed, grown))
-        previewBytes = previewBytes.copyOf(nextSize)
+        previewLock.withLock {
+            previewBuffer.append(chunk, 0, chunk.size)
+            if (previewBuffer.isFull) {
+                previewFull = true
+            }
+            totalBytesRead.addAndGet(bytesRead)
+        }
     }
 
     private fun closeOriginalQuietly() {
@@ -228,9 +233,15 @@ internal class ObservedResponseBody(
             offsetBefore: Long,
             bytesRead: Long,
         ) {
+            if (previewFull) {
+                totalBytesRead.addAndGet(bytesRead)
+                return
+            }
             val remaining = maxPreviewBytes - readerCaptured
             if (remaining <= 0) {
-                appendBytes(chunk = null, bytesRead = bytesRead)
+                previewFull = true
+                scratch = null
+                totalBytesRead.addAndGet(bytesRead)
                 return
             }
             val toCapture = minOf(bytesRead, remaining.toLong())
@@ -239,6 +250,9 @@ internal class ObservedResponseBody(
             sink.copyTo(buf, offset = offsetBefore, byteCount = toCapture)
             val chunk = buf.readByteArray()
             readerCaptured += chunk.size
+            if (readerCaptured >= maxPreviewBytes) {
+                scratch = null
+            }
             appendBytes(chunk = chunk, bytesRead = bytesRead)
         }
 

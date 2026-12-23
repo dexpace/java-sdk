@@ -7,7 +7,6 @@
 
 package org.dexpace.sdk.instrumentation.otel
 
-import io.opentelemetry.api.trace.SpanBuilder
 import io.opentelemetry.api.trace.SpanKind
 import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
@@ -38,7 +37,14 @@ internal class OpenTelemetryTracer internal constructor(
                 }
             val builder = delegate.spanBuilder(name).setSpanKind(kind)
             for ((key, value) in attributes) {
-                applyAttribute(builder, key, value)
+                applyAttribute(
+                    key = key,
+                    value = value,
+                    putString = { k, v -> builder.setAttribute(k, v) },
+                    putLong = { k, v -> builder.setAttribute(k, v) },
+                    putDouble = { k, v -> builder.setAttribute(k, v) },
+                    putBoolean = { k, v -> builder.setAttribute(k, v) },
+                )
             }
             OpenTelemetrySpan(builder.startSpan())
         } catch (_: Exception) {
@@ -46,29 +52,4 @@ internal class OpenTelemetryTracer internal constructor(
         }
 
     override fun toString(): String = "OpenTelemetryTracer"
-}
-
-private fun applyAttribute(
-    builder: SpanBuilder,
-    key: String,
-    value: Any,
-) {
-    if (key.isEmpty()) {
-        return
-    }
-    try {
-        when (value) {
-            is String -> builder.setAttribute(key, value)
-            is Long -> builder.setAttribute(key, value)
-            is Int -> builder.setAttribute(key, value.toLong())
-            is Short -> builder.setAttribute(key, value.toLong())
-            is Byte -> builder.setAttribute(key, value.toLong())
-            is Double -> builder.setAttribute(key, value)
-            is Float -> builder.setAttribute(key, value.toDouble())
-            is Boolean -> builder.setAttribute(key, value)
-            else -> builder.setAttribute(key, value.toString())
-        }
-    } catch (_: Exception) {
-        // OBS-30: attribute conversion failures must never propagate into the request path.
-    }
 }

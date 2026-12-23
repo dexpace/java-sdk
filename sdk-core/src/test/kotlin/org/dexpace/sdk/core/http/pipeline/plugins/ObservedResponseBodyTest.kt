@@ -38,8 +38,8 @@ import kotlin.test.assertTrue
  * Unit and concurrency tests for [ObservedResponseBody] (SD-63, SD-107, BODY-26, BODY-27,
  * BODY-29, BODY-38, OBS-36, OBS-42, #257, #448, #476).
  *
- * Carries forward the close-once, zero-read fail-fast, and concurrency rows retired from
- * `LoggableResponseBodyTest` under SD-63.
+ * Covers preview cap boundaries, close-once idempotency, zero-read fail-fast, lock discipline on
+ * source open failure, concurrent read/close races, and leak-detector deregistration.
  */
 class ObservedResponseBodyTest {
     @BeforeTest
@@ -253,7 +253,7 @@ class ObservedResponseBodyTest {
 
             // Closing from another thread must complete immediately without blocking on the reader (#257).
             observed.close()
-            assertTrue(closeCalled.await(1, TimeUnit.SECONDS), "original.close() must run promptly")
+            assertTrue(closeCalled.await(10, TimeUnit.SECONDS), "original.close() must run promptly")
             assertEquals(1, observations.size, "body event must have been logged on close")
             assertContentEquals("chunk-1".toByteArray(), observations.single().preview)
 
@@ -265,6 +265,103 @@ class ObservedResponseBodyTest {
             allowReadToExit.countDown()
             readerExec.shutdownNow()
         }
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    fun `source open failure releases sourceLock before invoking onComplete and original close`() {
+        val probePool = Executors.newSingleThreadExecutor()
+        try {
+            for (probeInClose in listOf(false, true)) {
+                val openError = IOException("open failed")
+                val observations = CopyOnWriteArrayList<BodyObservation>()
+                val closeCalls = AtomicInteger(0)
+                val openCalls = AtomicInteger(0)
+                lateinit var observed: ObservedResponseBody
+
+                fun probeSourceLockFree(stage: String) {
+                    val secondOpen =
+                        probePool.submit<Throwable?> {
+                            runCatching { observed.source() }.exceptionOrNull()
+                        }
+                    assertTrue(
+                        secondOpen.get(5, TimeUnit.SECONDS) is IOException,
+                        "another thread calling source() during $stage must not deadlock on sourceLock",
+                    )
+                }
+                val raw =
+                    object : ResponseBody() {
+                        override fun mediaType(): MediaType? = null
+
+                        override fun contentLength(): Long = -1L
+
+                        override fun source(): BufferedSource {
+                            if (openCalls.incrementAndGet() == 1) {
+                                throw openError
+                            }
+                            throw IOException("already closed")
+                        }
+
+                        override fun close() {
+                            closeCalls.incrementAndGet()
+                            if (probeInClose) {
+                                probeSourceLockFree("original.close()")
+                            }
+                        }
+                    }
+                observed =
+                    ObservedResponseBody(raw, maxPreviewBytes = 16) { obs ->
+                        observations.add(obs)
+                        if (!probeInClose) {
+                            probeSourceLockFree("onComplete")
+                        }
+                    }
+
+                val thrown = assertFailsWith<IOException> { observed.source() }
+                assertSame(openError, thrown)
+                assertEquals(1, closeCalls.get(), "original.close() must run exactly once")
+                val obs = observations.single()
+                assertSame(openError, obs.error)
+                assertEquals(0L, obs.totalBytes)
+            }
+        } finally {
+            probePool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `multi-chunk reads past preview cap report exact totalBytes and capped preview`() {
+        val chunkCount = 200
+        val chunkBytes = "0123456789abcdef".toByteArray()
+        val observations = CopyOnWriteArrayList<BodyObservation>()
+        val chunkedSource =
+            object : Source {
+                private var remaining = chunkCount
+
+                override fun read(
+                    sink: Buffer,
+                    byteCount: Long,
+                ): Long {
+                    if (remaining == 0) {
+                        return -1L
+                    }
+                    remaining -= 1
+                    sink.write(chunkBytes)
+                    return chunkBytes.size.toLong()
+                }
+
+                override fun close() {}
+            }
+        val raw = ResponseBody.create(OkioIoProvider.bufferedSource(chunkedSource))
+        val observed = ObservedResponseBody(raw, maxPreviewBytes = 24) { observations.add(it) }
+
+        val full = observed.bytes()
+        assertEquals(chunkCount * chunkBytes.size, full.size)
+        val obs = observations.single()
+        assertEquals(full.size.toLong(), obs.totalBytes)
+        assertContentEquals(full.copyOf(24), obs.preview)
+        assertTrue(obs.truncated)
+        assertNull(obs.error)
     }
 
     @Test

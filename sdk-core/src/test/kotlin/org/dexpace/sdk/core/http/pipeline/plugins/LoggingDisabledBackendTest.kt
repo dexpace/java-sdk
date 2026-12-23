@@ -131,7 +131,7 @@ class LoggingDisabledBackendTest {
         val fields = record.keyValues.associate { it.key to it.value }
         assertEquals("http.response", fields["event"])
         assertEquals(items, fields["url.full"])
-        assertEquals(thrown.javaClass.simpleName, fields["error.type"])
+        assertEquals(thrown.javaClass.name, fields["error.type"])
         assertEquals("payload", fields["request.body.preview"])
     }
 
@@ -153,8 +153,92 @@ class LoggingDisabledBackendTest {
         assertEquals(Level.WARN, record.level)
         val fields = record.keyValues.associate { it.key to it.value }
         assertEquals("http.response.body", fields["event"])
-        assertEquals("IOException", fields["error.type"])
+        assertEquals(IOException::class.java.name, fields["error.type"])
         assertSame(boom, record.cause)
+    }
+
+    @Test
+    fun `a backend with INFO and WARN off and no tracer skips LoggingStage and never reads the clock`() {
+        val fake = FakeSlf4jLogger(threshold = Level.ERROR)
+        val clockReads = AtomicInteger(0)
+        val countingClock =
+            object : org.dexpace.sdk.core.config.Clock {
+                override fun monotonic(): Long {
+                    clockReads.incrementAndGet()
+                    return 0L
+                }
+
+                override fun now(): java.time.Instant = java.time.Instant.EPOCH
+
+                override fun sleep(duration: java.time.Duration) {}
+            }
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                respondWith(req, CloseCountingResponseBody.ofText("ok"))
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(countingClock)
+                .install(bodyLogging(fake))
+                .build()
+
+        pipeline.send(Request.builder().method(Method.GET).url(items).build()).use { response ->
+            assertEquals(Status.OK, response.status)
+        }
+
+        assertEquals(0, clockReads.get(), "PIPE-56: disabled logging backend without tracer must not read the clock")
+        assertEquals(emptyList(), fake.records)
+    }
+
+    @Test
+    fun `a backend with INFO and WARN off still opens spans when a tracer is configured without reading the clock`() {
+        val fake = FakeSlf4jLogger(threshold = Level.ERROR)
+        val clockReads = AtomicInteger(0)
+        val spansStarted = AtomicInteger(0)
+        val countingClock =
+            object : org.dexpace.sdk.core.config.Clock {
+                override fun monotonic(): Long {
+                    clockReads.incrementAndGet()
+                    return 0L
+                }
+
+                override fun now(): java.time.Instant = java.time.Instant.EPOCH
+
+                override fun sleep(duration: java.time.Duration) {}
+            }
+        val tracer =
+            object : org.dexpace.sdk.core.instrumentation.Tracer {
+                override fun startSpan(
+                    name: String,
+                    attributes: Map<String, Any>,
+                ): org.dexpace.sdk.core.instrumentation.Span {
+                    spansStarted.incrementAndGet()
+                    return org.dexpace.sdk.core.instrumentation.Span.NOOP
+                }
+            }
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                respondWith(req, CloseCountingResponseBody.ofText("ok"))
+            }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .clock(countingClock)
+                .install(
+                    Logging.builder()
+                        .level(HttpLogLevel.HEADERS)
+                        .tracer(tracer)
+                        .logger(ClientLogger.forTesting(fake))
+                        .build(),
+                )
+                .build()
+
+        pipeline.send(Request.builder().method(Method.GET).url(items).build()).use { response ->
+            assertEquals(Status.OK, response.status)
+        }
+
+        assertEquals(2, spansStarted.get(), "call span and attempt span must open when tracer is configured")
+        assertEquals(0, clockReads.get(), "PIPE-56: clock must not be read when no log event with duration can emit")
+        assertEquals(emptyList(), fake.records)
     }
 
     private fun oneShotBody(text: String): RequestBody =
