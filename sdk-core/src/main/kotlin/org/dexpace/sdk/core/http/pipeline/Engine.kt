@@ -13,7 +13,7 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.RegionTable
 import org.dexpace.sdk.core.client.TransportFailures
-import org.dexpace.sdk.core.client.hasEventSinks
+import org.dexpace.sdk.core.client.hasActiveEventSinks
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.onForkOwnerReturn
 import org.dexpace.sdk.core.client.registerBoundCall
@@ -288,7 +288,7 @@ private fun invokeInterceptorAt(
     var returned: Response? = null
     try {
         returned =
-            BlockingRegions.run(call) {
+            BlockingRegions.run(call, checkSyncInterrupt = !call.isAsync) {
                 // A null fails here, and finishAbnormally closes the response it proceeded to.
                 requireNonNullResult(interceptor.intercept(request, chain), "Interceptor.intercept")
             }
@@ -312,11 +312,11 @@ private fun invokeInterceptorAt(
 /**
  * Shared transport execution invoked by [Call.descend] (SD-29, SD-33, §6.2.3).
  *
- * Checks `transport.executeAsync(request, call)` first in both sync and async mode. With no event
- * sink it tail-calls [Suspensions.awaitStage] when non-null, so this function allocates zero
- * coroutine frames. Falls back to [executeBlockingBody] inside a blocking region when
- * `executeAsync` returns null. The attempt events cost one observation check when no sink takes
- * them.
+ * Checks `transport.executeAsync(request, call)` first in both sync and async mode. With no active
+ * event sink (including an idle `Monitor` with zero subscribers, NFR-18 / EVT-2) it tail-calls
+ * [Suspensions.awaitStage] when non-null, so this function allocates zero coroutine frames. Falls
+ * back to [executeBlockingBody] inside a blocking region when `executeAsync` returns null. The
+ * attempt events cost one observation check when no sink takes them.
  */
 @Throws(IOException::class)
 internal suspend fun executeTransportStage(
@@ -324,7 +324,11 @@ internal suspend fun executeTransportStage(
     request: Request,
 ): Response {
     val transport = call.requirePlan().transport
-    TransportFailures.checkBeforeSend(call)
+    if (call.isAsync) {
+        TransportFailures.checkBeforeSendAsync(call)
+    } else {
+        TransportFailures.checkBeforeSend(call)
+    }
     call.totalAttempts += 1
     emitAttemptStarted(call, request)
     val measureAttempt = call.isObserved(CoreEvents.ATTEMPT_FINISHED)
@@ -334,7 +338,7 @@ internal suspend fun executeTransportStage(
     val stage =
         startAsyncStageOrNull(transport, request, call, measureAttempt, attemptStartNanos, prevPhase)
             ?: return executeBlockingBody(transport, call, request, measureAttempt, attemptStartNanos, prevPhase)
-    if (!call.hasEventSinks()) {
+    if (!call.hasActiveEventSinks()) {
         return Suspensions.awaitStage(call, stage, isTransportStage = true, restorePhase = prevPhase)
     }
     return awaitTransportStageWithEvents(call, stage, measureAttempt, attemptStartNanos, prevPhase)
@@ -408,7 +412,10 @@ private fun executeBlockingBody(
 ): Response {
     var response: Response? = null
     try {
-        val raw = BlockingRegions.run(call) { runTransportExecute(transport, request, call) }
+        val raw =
+            BlockingRegions.run(call, checkSyncInterrupt = !call.isAsync) {
+                runTransportExecute(transport, request, call)
+            }
         response = raw
         checkUnabortedAfterTransport(call)
         emitAttemptFinished(call, raw, null, measureAttempt, attemptStartNanos)
@@ -491,14 +498,16 @@ internal fun mapCancelledIo(
 
 /**
  * Fast path 1: empty pipeline with no timeout, no handlers, no slots, no call span, and no event
- * sink (SD-18, SD-33). Zero allocations beyond the transport itself.
+ * sink (SD-18, SD-33, PIPE-55). Zero allocations beyond the transport itself on the happy path
+ * while matching the engine's pre-send interrupt check and `IOException` classification.
  */
 @Throws(IOException::class)
 internal fun sendFastPath1(
     transport: HttpTransport,
     request: Request,
 ): Response {
-    val response = asReturnedByJava(transport.execute(request, Call.NONE)) ?: throw IOException(NULL_TRANSPORT_RESPONSE)
+    TransportFailures.checkBeforeSend(Call.NONE)
+    val response = runTransportExecute(transport, request, Call.NONE)
     if (Thread.currentThread().isInterrupted) {
         closeQuietly(response)
         throw InterruptedIOException(CALL_INTERRUPTED)

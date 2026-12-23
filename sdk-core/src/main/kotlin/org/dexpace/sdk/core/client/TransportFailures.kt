@@ -154,6 +154,7 @@ public object TransportFailures {
      * Shared re-sendability predicate (SD-55): `true` when [request] has no body or a replayable
      * body. Shared by Retry, Redirect (REDIR-6), and Auth challenge replay.
      */
+    @JvmSynthetic
     internal fun isBodyResendable(request: Request): Boolean {
         val body = request.body
         return body == null || body.isReplayable()
@@ -161,11 +162,14 @@ public object TransportFailures {
 
     /**
      * Shared rules 1 and 2 of the default retry predicate and transport failure classification:
-     * `true` when [call] is cancelled or the current thread is interrupted, meaning no retry may
-     * proceed regardless of exception type or status code.
+     * `true` when [call] is cancelled or, for a synchronous call, the current thread is
+     * interrupted, meaning no retry may proceed regardless of exception type or status code.
+     * Asynchronous calls ignore the executing thread's interrupt flag because that thread is not
+     * the caller's (TRANSPORT-32, RETRY-47).
      */
+    @JvmSynthetic
     internal fun isCancelledOrInterrupted(call: Call): Boolean =
-        call.isCancelled || Thread.currentThread().isInterrupted
+        call.isCancelled || (!call.isAsync && Thread.currentThread().isInterrupted)
 
     private fun classifyUncheckedIo(
         cause: UncheckedIOException,

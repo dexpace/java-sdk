@@ -31,7 +31,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -192,7 +191,11 @@ internal object Suspensions {
         duration: Duration,
     ) {
         if (duration.isZero || duration.isNegative) {
-            call.checkFlagsAndDeadlines()
+            if (call.isAsync) {
+                call.checkFlagsAndDeadlinesAsync()
+            } else {
+                call.checkFlagsAndDeadlines()
+            }
             return
         }
         val driver = coroutineContext[EngineDriver]
@@ -215,15 +218,41 @@ internal object Suspensions {
             val leaf = StageLeaf(call, driver, cont, isTransportStage, restorePhase)
             // (1) Record leaf before arming timer or registering callback (SD-25 (6)).
             call.activeLeaf = leaf
-            // (2) Arm deadline timer in async mode when scheduler + deadline exist (SD-25 (7)).
-            if (driver.isAsync) {
-                val scheduler = call.plan?.scheduler
-                if (scheduler != null) {
-                    leaf.armDeadlineTimer(scheduler)
+            var registeringStage = false
+            try {
+                // (2) Arm deadline timer in async mode when scheduler + deadline exist (SD-25 (7)).
+                if (driver.isAsync) {
+                    val scheduler = call.plan?.scheduler
+                    if (scheduler != null) {
+                        leaf.armDeadlineTimer(scheduler)
+                    }
                 }
+                // (3) Register completion callback BEFORE re-reading flags so late Responses close.
+                registeringStage = true
+                stage.whenComplete(leaf)
+            } catch (vm: VirtualMachineError) {
+                val claimed = leaf.cancelBeforeSuspend()
+                if (!registeringStage) {
+                    attachLateResponseCloserQuietly(stage, leaf)
+                }
+                if (claimed) {
+                    call.phase = restorePhase
+                } else {
+                    driver.recordRejection(vm)
+                    call.cancel(byDeadline = false)
+                }
+                throw vm
+            } catch (t: Throwable) {
+                val claimed = leaf.cancelBeforeSuspend()
+                if (!registeringStage) {
+                    attachLateResponseCloserQuietly(stage, leaf)
+                }
+                if (claimed) {
+                    call.phase = restorePhase
+                    throw t
+                }
+                return@suspendCoroutineUninterceptedOrReturn COROUTINE_SUSPENDED
             }
-            // (3) Register completion callback BEFORE re-reading flags so late Responses close.
-            stage.whenComplete(leaf)
             // (4) Re-read flags ONLY (never touch activeLeaf: stage may have completed inline!).
             recheckFlagsAfterRegister(call, leaf)
             COROUTINE_SUSPENDED
@@ -241,10 +270,37 @@ internal object Suspensions {
         // (1) Record leaf before scheduling so cancel always meets it (SD-25 (6)).
         call.activeLeaf = leaf
         // (2) Schedule delay / deadline task (SD-25 (7)).
-        leaf.schedule(scheduler, duration)
+        try {
+            leaf.schedule(scheduler, duration)
+        } catch (vm: VirtualMachineError) {
+            if (leaf.cancelBeforeSuspend()) {
+                call.phase = prevPhase
+            } else {
+                driver.recordRejection(vm)
+                call.cancel(byDeadline = false)
+            }
+            throw vm
+        } catch (t: Throwable) {
+            if (leaf.cancelBeforeSuspend()) {
+                call.phase = prevPhase
+                throw t
+            }
+            return@suspendCoroutineUninterceptedOrReturn COROUTINE_SUSPENDED
+        }
         // (3) Re-read flags ONLY (SD-25 (6)).
         recheckFlagsAfterRegister(call, leaf)
         COROUTINE_SUSPENDED
+    }
+
+    private fun <T> attachLateResponseCloserQuietly(
+        stage: CompletionStage<T>,
+        leaf: StageLeaf<T>,
+    ) {
+        try {
+            stage.whenComplete(leaf)
+        } catch (_: Throwable) {
+            // Best-effort cleanup so a late Response still closes; the primary failure is propagating.
+        }
     }
 
     private fun recheckFlagsAfterRegister(
@@ -410,7 +466,7 @@ internal object Suspensions {
         call: Call,
         io: IOException,
     ): IOException =
-        if (call.hasCapturedContext) {
+        if (call.isAsync) {
             TransportFailures.classifyAsync(io, call) as IOException
         } else {
             TransportFailures.classify(io, call)
@@ -460,6 +516,12 @@ private abstract class TimedLeaf<T>(
     /** Resumes [continuation] with the decided outcome; runs inside the call's context segment. */
     protected abstract fun deliverOutcome()
 
+    /**
+     * Disarms this leaf before suspension returns when setup (timer arming or stage registration)
+     * throws, preventing any concurrent cancel or timer from also resuming [continuation].
+     */
+    fun cancelBeforeSuspend(): Boolean = tryDecide()
+
     protected fun scheduleTimer(
         scheduler: ScheduledExecutorService,
         delayNanos: Long,
@@ -471,10 +533,14 @@ private abstract class TimedLeaf<T>(
         val future =
             try {
                 scheduler.schedule(task, delayNanos, TimeUnit.NANOSECONDS)
-            } catch (re: RejectedExecutionException) {
+            } catch (vm: VirtualMachineError) {
                 task.leaf = null
                 timerTask = null
-                driver.recordRejection(re)
+                throw vm
+            } catch (t: Throwable) {
+                task.leaf = null
+                timerTask = null
+                driver.recordRejection(t)
                 call.cancel(byDeadline = false)
                 return
             }
@@ -544,7 +610,9 @@ private abstract class TimedLeaf<T>(
     /**
      * Runs [block], which resumes [continuation], in the call's context. A context that cannot be
      * restored resumes the call with that failure instead, so it unwinds and its future completes
-     * (PIPE-57); one that cannot be put back afterwards ends the call through the driver.
+     * (PIPE-57); one that cannot be put back afterwards ends the call through the driver when
+     * [block] returned normally, or folds into what [block] threw so a `VirtualMachineError` is
+     * never swallowed.
      */
     private inline fun resumeInSegment(block: () -> Unit) {
         call.phase = restorePhase
@@ -556,10 +624,19 @@ private abstract class TimedLeaf<T>(
                 continuation.resumeWith(Result.failure(t))
                 return
             }
+        var thrown: Throwable? = null
         try {
             block()
-        } finally {
-            scope.closeAfter(prior = null)?.let { driver.failSegmentExit(it) }
+        } catch (t: Throwable) {
+            thrown = t
+        }
+        val failure = scope.closeAfter(thrown)
+        if (failure != null) {
+            if (thrown == null) {
+                driver.failSegmentExit(failure)
+            } else {
+                throw failure
+            }
         }
     }
 
@@ -651,11 +728,11 @@ private class StageLeaf<T>(
         }
         val value = outcomeValue
         outcomeValue = null
-        if (call.isAborted()) {
+        if (call.isSelfOrAncestorAborted()) {
             if (value is Response) {
                 closeQuietly(value)
             }
-            continuation.resumeWith(Result.failure(call.abortException()))
+            continuation.resumeWith(Result.failure(call.selfOrAncestorAbortException()))
             return
         }
         if (isTransportStage) {
@@ -694,7 +771,10 @@ private class DelayLeaf(
         val deadlineNanos = call.earliestDeadlineNanos()
         if (deadlineNanos != Call.NO_DEADLINE) {
             val remNanos = call.nanosUntil(deadlineNanos).coerceAtLeast(0L)
-            if (remNanos <= targetNanos) {
+            // Parity with Call.sleep (CALL-8): only a duration strictly longer than remaining time
+            // (or an already-expired deadline) fails with the deadline error; duration == remaining
+            // completes normally.
+            if (remNanos == 0L || rawNanos == Long.MIN_VALUE || remNanos < targetNanos) {
                 delayNanos = remNanos
                 isDeadlineExpiry = true
                 isCallDeadline = call.isCallDeadlineAt(deadlineNanos)
@@ -717,7 +797,8 @@ private class DelayLeaf(
         val err = outcomeError
         when {
             err != null -> continuation.resumeWith(Result.failure(err))
-            call.isAborted() -> continuation.resumeWith(Result.failure(call.abortException()))
+            call.isSelfOrAncestorAborted() ->
+                continuation.resumeWith(Result.failure(call.selfOrAncestorAbortException()))
             else -> continuation.resumeWith(Result.success(Unit))
         }
     }

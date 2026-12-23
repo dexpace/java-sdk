@@ -63,27 +63,37 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
 @Suppress("LongParameterList")
 public class Retry private constructor(
     /** Default retry budget when the call's `RequestOptions.maxRetries` is absent (`0` = no retries). */
-    public val maxRetries: Int,
+    @get:JvmSynthetic
+    internal val maxRetries: Int,
     /** Initial exponential backoff delay before the first retry (`attempt == 1`). */
-    public val baseDelay: Duration,
+    @get:JvmSynthetic
+    internal val baseDelay: Duration,
     /** Upper cap on computed exponential backoff delays. */
-    public val maxDelay: Duration,
+    @get:JvmSynthetic
+    internal val maxDelay: Duration,
     /** Longest single wait Retry will perform (server hints included); longer delays give up. */
-    public val maxWait: Duration,
+    @get:JvmSynthetic
+    internal val maxWait: Duration,
     /** Optional flat delay replacing exponential backoff when no override or pacing hint applies. */
-    public val fixedDelay: Duration?,
+    @get:JvmSynthetic
+    internal val fixedDelay: Duration?,
     retryAfterHeaders: List<HttpHeaderName>,
     /** Predicate deciding whether a response or `IOException` is retryable. */
-    public val shouldRetry: RetryPredicate,
+    @get:JvmSynthetic
+    internal val shouldRetry: RetryPredicate,
     /** Optional caller delay override consulted before pacing headers and backoff. */
-    public val delay: RetryDelay?,
+    @get:JvmSynthetic
+    internal val delay: RetryDelay?,
     /** Request header whose presence makes a body-less non-idempotent request re-sendable. */
-    public val idempotencyHeader: HttpHeaderName,
+    @get:JvmSynthetic
+    internal val idempotencyHeader: HttpHeaderName,
     /** Optional per-attempt request header stamped with the 1-based attempt number (`1`, `2`, ...). */
-    public val attemptHeader: HttpHeaderName?,
+    @get:JvmSynthetic
+    internal val attemptHeader: HttpHeaderName?,
 ) : HttpPlugin {
     /** Unmodifiable ordered list of response headers consulted for server pacing hints. */
-    public val retryAfterHeaders: List<HttpHeaderName> =
+    @get:JvmSynthetic
+    internal val retryAfterHeaders: List<HttpHeaderName> =
         if (retryAfterHeaders.isEmpty()) {
             Collections.emptyList()
         } else {
@@ -100,7 +110,7 @@ public class Retry private constructor(
     }
 
     /** Returns a new [Builder] pre-populated with this [Retry] plugin's configuration. */
-    public fun newBuilder(): Builder = Builder(this)
+    public fun newBuilder(): Builder = Builder.from(this)
 
     override fun toString(): String =
         "Retry(maxRetries=$maxRetries, baseDelay=$baseDelay, maxDelay=$maxDelay, maxWait=$maxWait, " +
@@ -112,7 +122,7 @@ public class Retry private constructor(
      *
      * Not thread-safe; confine to a single thread until [build] returns the immutable plugin.
      */
-    public class Builder internal constructor() : SdkBuilder<Retry> {
+    public class Builder private constructor() : SdkBuilder<Retry> {
         private var maxRetries: Int = DEFAULT_MAX_RETRIES
         private var baseDelay: Duration = defaultBaseDelay
         private var maxDelay: Duration = defaultMaxDelay
@@ -124,7 +134,7 @@ public class Retry private constructor(
         private var idempotencyHeader: HttpHeaderName = HttpHeaderName.IDEMPOTENCY_KEY
         private var attemptHeader: HttpHeaderName? = null
 
-        internal constructor(source: Retry) : this() {
+        private constructor(source: Retry) : this() {
             maxRetries = source.maxRetries
             baseDelay = source.baseDelay
             maxDelay = source.maxDelay
@@ -210,10 +220,12 @@ public class Retry private constructor(
 
         /**
          * Sets a custom [RetryDelay] function consulted before server pacing hints, [fixedDelay],
-         * and exponential backoff. Returning `null` falls through to the next delay source. A
-         * negative result counts as zero, and one above 365 days as 365 days (RETRY-13).
+         * and exponential backoff. Returning `null` falls through to the next delay source;
+         * passing `null` clears any custom delay override (restoring the built-in delay
+         * precedence). A negative result counts as zero, and one above 365 days as 365 days
+         * (RETRY-13).
          */
-        public fun delay(value: RetryDelay): Builder =
+        public fun delay(value: RetryDelay?): Builder =
             apply {
                 delay = value
             }
@@ -266,16 +278,26 @@ public class Retry private constructor(
             "Retry.Builder(maxRetries=$maxRetries, baseDelay=$baseDelay, maxDelay=$maxDelay, " +
                 "maxWait=$maxWait, fixedDelay=$fixedDelay, idempotencyHeader=$idempotencyHeader, " +
                 "attemptHeader=$attemptHeader)"
+
+        internal companion object {
+            @JvmSynthetic
+            internal fun create(): Builder = Builder()
+
+            @JvmSynthetic
+            internal fun from(source: Retry): Builder = Builder(source)
+        }
     }
 
     public companion object {
         /** Built-in plugin identifier for [Retry] (`"dexpace.retry"`). */
         public const val ID: String = "dexpace.retry"
 
-        internal const val DEFAULT_MAX_RETRIES: Int = 2
-        internal val defaultBaseDelay: Duration = Duration.ofMillis(200)
-        internal val defaultMaxDelay: Duration = Duration.ofSeconds(8)
-        internal val defaultMaxWait: Duration = Duration.ofSeconds(60)
+        private const val DEFAULT_MAX_RETRIES: Int = 2
+        private val defaultBaseDelay: Duration = Duration.ofMillis(200)
+        private val defaultMaxDelay: Duration = Duration.ofSeconds(8)
+        private val defaultMaxWait: Duration = Duration.ofSeconds(60)
+
+        @get:JvmSynthetic
         internal val defaultRetryAfterHeaders: List<HttpHeaderName> =
             Collections.unmodifiableList(
                 listOf(
@@ -287,12 +309,12 @@ public class Retry private constructor(
 
         /** Creates a new [Builder] seeded with the SDK's default retry policy (SD-54). */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
 
         /**
          * Returns the SDK's default [RetryPredicate] (RETRY-47):
          * 1. Call cancelled or call deadline passed → `false`.
-         * 2. Current thread interrupted → `false` (regardless of error type).
+         * 2. Current thread interrupted (blocking calls only) → `false` (regardless of error type).
          * 3. Response present → `408`, `429`, or `500..599` excluding `501` and `505`.
          * 4. Error present → first [Retryable] on the error or its cause chain, else `IOException`
          *    or `TimeoutException` anywhere in the cause chain.
@@ -312,7 +334,7 @@ public class Retry private constructor(
  * [toString] never prints request/response headers, query values, URLs, or exception messages
  * (SD-75).
  */
-public class RetryContext internal constructor(
+public class RetryContext private constructor(
     /** The request for the attempt being judged. */
     public val request: Request,
     /** The active [Call] (exposes `call.attempt`, `call.hop`, `call.options`, `call.remaining()`). */
@@ -327,6 +349,26 @@ public class RetryContext internal constructor(
     override fun toString(): String =
         "RetryContext(callId=${call.id}, attempt=${call.attempt}, hop=${call.hop}, " +
             "status=${response?.status?.code}, errorType=${error?.javaClass?.name}, retryAfter=$retryAfter)"
+
+    internal companion object {
+        @JvmSynthetic
+        internal fun create(
+            request: Request,
+            call: Call,
+            response: Response?,
+            error: IOException?,
+            retryAfter: Duration?,
+        ): RetryContext = RetryContext(request, call, response, error, retryAfter)
+
+        @JvmSynthetic
+        internal operator fun invoke(
+            request: Request,
+            call: Call,
+            response: Response?,
+            error: IOException?,
+            retryAfter: Duration?,
+        ): RetryContext = RetryContext(request, call, response, error, retryAfter)
+    }
 }
 
 /**

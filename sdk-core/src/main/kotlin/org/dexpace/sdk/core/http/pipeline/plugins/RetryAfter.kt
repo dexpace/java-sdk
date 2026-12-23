@@ -43,7 +43,7 @@ internal object RetryAfter {
     private const val NANOS_PER_SECOND: Double = 1_000_000_000.0
     private const val CENTURY_YEARS: Int = 100
     private const val RFC850_FUTURE_CUTOFF_YEARS: Int = 50
-    private const val WEEKDAY_COMMA_MAX_INDEX: Int = 4
+    private const val IMF_WEEKDAY_LENGTH: Int = 3
     private const val ZONE_UTC_LEN: Int = 4
     private const val ZONE_NUMERIC_COLON_LEN: Int = 7
     private const val IMF_YEAR_DIGITS: Int = 4
@@ -141,16 +141,6 @@ internal object RetryAfter {
         }
         return null
     }
-
-    /**
-     * Parses a single header [value] according to [name]'s semantics and clamps the result at this
-     * single exit to `[Duration.ZERO, maxPacingDelay]`. Never throws.
-     */
-    internal fun parseHeaderValue(
-        name: HttpHeaderName,
-        value: String,
-        now: Instant,
-    ): Duration? = parseHeaderValueLazy(name, value) { now }
 
     private fun parseHeaderValueLazy(
         name: HttpHeaderName,
@@ -250,7 +240,7 @@ internal object RetryAfter {
 
     private fun parseImfFixdateInstant(value: String): Instant? {
         val normalized = normalizeZone(value)
-        val withoutWeekday = stripShortWeekday(normalized)
+        val withoutWeekday = stripShortWeekday(normalized) ?: return null
         return try {
             Instant.from(imfSingleDayParser.parse(withoutWeekday))
         } catch (_: DateTimeException) {
@@ -351,16 +341,20 @@ internal object RetryAfter {
         }
     }
 
-    private fun stripShortWeekday(s: String): String {
+    private fun stripShortWeekday(s: String): String? {
         val comma = s.indexOf(',')
-        if (comma in 1 until WEEKDAY_COMMA_MAX_INDEX) {
-            var idx = comma + 1
-            if (idx < s.length && s[idx] == ' ') {
-                idx++
-            }
-            return s.substring(idx)
+        if (comma != IMF_WEEKDAY_LENGTH) {
+            return null
         }
-        return s
+        val weekday = s.substring(0, IMF_WEEKDAY_LENGTH).lowercase(Locale.US)
+        if (weekday !in shortWeekdays) {
+            return null
+        }
+        var idx = comma + 1
+        if (idx < s.length && s[idx] == ' ') {
+            idx++
+        }
+        return s.substring(idx)
     }
 
     private fun normalizeZone(s: String): String =

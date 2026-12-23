@@ -63,6 +63,7 @@ internal object AsyncDriver {
         call: Call,
         executor: Executor,
     ): CallFuture {
+        call.markAsync()
         call.phase = Call.PHASE_QUEUED
         val future = CallFuture(call, executor)
         try {
@@ -136,8 +137,15 @@ private class QueuedCall(
         } catch (_: RejectedExecutionException) {
             // The call may still get a thread in time and need no timer again: let it run, its
             // deadline checked when it does.
+            task.leaf = null
+            timerTask = null
             Suspensions.clearActiveLeafIfSelf(call, this)
             return false
+        } catch (t: Throwable) {
+            task.leaf = null
+            timerTask = null
+            Suspensions.clearActiveLeafIfSelf(call, this)
+            throw t
         }
         if (call.isAborted()) {
             releaseTimer()

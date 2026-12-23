@@ -57,20 +57,21 @@ internal class RetryStage(
         nextStage: Int,
     ): Response {
         val maxRetries = call.options.maxRetries ?: config.maxRetries
-        var attempt = 1
+        var retriesUsed = 0
         var suppressed: ArrayList<Throwable>? = null
 
         try {
             while (true) {
-                call.attempt = attempt
-                if (attempt > 1) {
+                val attemptNumber = attemptNumberFor(retriesUsed)
+                call.attempt = attemptNumber
+                if (retriesUsed > 0) {
                     call.resetAttemptAbortHooks()
                 }
                 var response: Response? = null
                 var failure: IOException? = null
                 call.startAttemptDeadline()
                 try {
-                    response = call.descend(nextStage, stampAttemptHeader(request, attempt), chainAttributes)
+                    response = call.descend(nextStage, stampAttemptHeader(request, attemptNumber), chainAttributes)
                 } catch (io: IOException) {
                     failure = io
                 } catch (e: Error) {
@@ -84,21 +85,14 @@ internal class RetryStage(
 
                 val waitDelay =
                     if (response != null) {
-                        prepareResponseWait(call, request, response, attempt, maxRetries, suppressed) ?: return response
+                        prepareResponseWait(call, request, response, retriesUsed, maxRetries, suppressed)
+                            ?: return response
                     } else {
-                        // descend returns a response or throws; the engine fails a null from user code at its
-                        // boundary, so an attempt with neither outcome is a runtime defect, never a re-send.
                         val io = checkNotNull(failure) { "Attempt ended with neither a response nor a failure" }
-                        val wait = decideErrorWait(call, request, io, attempt, maxRetries, suppressed)
-                        if (wait == null) {
-                            attachSuppressed(io, suppressed)
-                            throw io
-                        }
-                        val trail = suppressed ?: ArrayList()
-                        suppressed = trail
+                        val delay = prepareErrorWait(call, request, io, retriesUsed, maxRetries, suppressed)
+                        val trail = suppressed ?: ArrayList<Throwable>().also { suppressed = it }
                         trail.add(io)
-                        emitRetryScheduled(call, io.javaClass.name, wait, attempt + 1)
-                        wait.delay
+                        delay
                     }
 
                 try {
@@ -109,24 +103,30 @@ internal class RetryStage(
                     attachSuppressed(t, suppressed)
                     throw t
                 }
-                attempt += 1
+                retriesUsed += 1
             }
         } finally {
             call.clearExpiredAttempt()
         }
     }
 
+    internal fun attemptNumberFor(retriesUsed: Int): Int =
+        if (retriesUsed == Int.MAX_VALUE) Int.MAX_VALUE else retriesUsed + 1
+
+    private fun nextAttemptNumber(retriesUsed: Int): Int =
+        if (retriesUsed >= Int.MAX_VALUE - 1) Int.MAX_VALUE else retriesUsed + 2
+
     private fun prepareResponseWait(
         call: Call,
         request: Request,
         response: Response,
-        attempt: Int,
+        retriesUsed: Int,
         maxRetries: Int,
         suppressed: List<Throwable>?,
     ): Duration? {
         val wait =
             try {
-                decideResponseWait(call, request, response, attempt, maxRetries, suppressed)
+                decideResponseWait(call, request, response, retriesUsed, maxRetries, suppressed)
             } catch (t: Throwable) {
                 // One guard for the region: a throwing predicate, delay or clock abandons the response
                 // this attempt holds, closed here once (SEAM-30).
@@ -135,7 +135,25 @@ internal class RetryStage(
             } ?: return null
         val statusCode = response.status.code
         closeDiscardedResponse(response)
-        emitRetryScheduled(call, "status:$statusCode", wait, attempt + 1)
+        emitRetryScheduled(call, "status:$statusCode", wait, nextAttemptNumber(retriesUsed))
+        return wait.delay
+    }
+
+    @Throws(IOException::class)
+    private fun prepareErrorWait(
+        call: Call,
+        request: Request,
+        io: IOException,
+        retriesUsed: Int,
+        maxRetries: Int,
+        suppressed: List<Throwable>?,
+    ): Duration {
+        val wait = decideErrorWait(call, request, io, retriesUsed, maxRetries, suppressed)
+        if (wait == null) {
+            attachSuppressed(io, suppressed)
+            throw io
+        }
+        emitRetryScheduled(call, io.javaClass.name, wait, nextAttemptNumber(retriesUsed))
         return wait.delay
     }
 
@@ -149,13 +167,14 @@ internal class RetryStage(
         call: Call,
         request: Request,
         response: Response,
-        attempt: Int,
+        retriesUsed: Int,
         maxRetries: Int,
         suppressed: List<Throwable>?,
     ): ScheduledWait? {
-        if (attempt > maxRetries) {
+        if (retriesUsed >= maxRetries) {
             return null
         }
+        val attempt = attemptNumberFor(retriesUsed)
         if (isDefaultPredicate) {
             if (!RetryUtils.isRetryable(response.status.code)) {
                 return null
@@ -169,7 +188,7 @@ internal class RetryStage(
             return null
         }
         val parsedHint = RetryAfter.parse(response.headers, config.retryAfterHeaders, call.clock)
-        val context = RetryContext(request, call, response, null, parsedHint)
+        val context = RetryContext.create(request, call, response, null, parsedHint)
         val shouldRetry =
             try {
                 config.shouldRetry.shouldRetry(context)
@@ -201,7 +220,7 @@ internal class RetryStage(
             }
         val customDelay =
             if (hasCustomDelay) {
-                val ctx = existingContext ?: RetryContext(request, call, response, null, parsedHint)
+                val ctx = existingContext ?: RetryContext.create(request, call, response, null, parsedHint)
                 invokeCustomDelayForResponse(ctx, suppressed)
             } else {
                 null
@@ -218,13 +237,14 @@ internal class RetryStage(
         call: Call,
         request: Request,
         error: IOException,
-        attempt: Int,
+        retriesUsed: Int,
         maxRetries: Int,
         suppressed: List<Throwable>?,
     ): ScheduledWait? {
-        if (attempt > maxRetries || DefaultRetryPredicate.isTerminalForRetry(call) || !isRetrySafe(request)) {
+        if (retriesUsed >= maxRetries || DefaultRetryPredicate.isTerminalForRetry(call) || !isRetrySafe(request)) {
             return null
         }
+        val attempt = attemptNumberFor(retriesUsed)
         val context: RetryContext?
         if (isDefaultPredicate) {
             if (!DefaultRetryPredicate.classifyRetryableError(error)) {
@@ -232,7 +252,7 @@ internal class RetryStage(
             }
             context = null
         } else {
-            val ctx = RetryContext(request, call, null, error, null)
+            val ctx = RetryContext.create(request, call, null, error, null)
             val shouldRetry =
                 try {
                     config.shouldRetry.shouldRetry(ctx)
@@ -249,7 +269,7 @@ internal class RetryStage(
         }
         val customDelay =
             if (hasCustomDelay) {
-                val ctx = context ?: RetryContext(request, call, null, error, null)
+                val ctx = context ?: RetryContext.create(request, call, null, error, null)
                 invokeCustomDelayForError(ctx, error, suppressed)
             } else {
                 null
