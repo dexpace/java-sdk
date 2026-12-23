@@ -35,6 +35,7 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
+import org.dexpace.sdk.core.testing.AbortableErrorBody
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FutureSender
@@ -56,6 +57,7 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -432,6 +434,58 @@ class CoroutinesTest {
             val failure = assertFailsWith<HttpException> { sender.serverSentEvents(getRequest()).toList() }
             assertEquals(401, failure.status.code)
             assertTrue(body.closeCount >= 1, "the error response is closed")
+        }
+
+    @Test
+    fun `serverSentEvents reads an error body off the collector's thread, where cancellation reaches it`() {
+        val collectorThread = namedExecutor("collector")
+        val ioPool = namedExecutor("io")
+        try {
+            val errorBody = AbortableErrorBody()
+            val pipeline =
+                HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.respondTo(req, call) })
+                    .executor(ioPool)
+                    .build()
+            runBlocking {
+                val collecting =
+                    launch(collectorThread.asCoroutineDispatcher()) {
+                        pipeline.serverSentEvents(getRequest()).toList()
+                    }
+                assertTrue(withContext(Dispatchers.IO) { errorBody.awaitRead() })
+                assertEquals("io", errorBody.readerThread)
+                collectorThread.submit {}.get(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                collecting.cancel()
+                assertTrue(errorBody.isAborted, "cancelling must abort the exchange")
+                collecting.join()
+            }
+            ioPool.submit {}.get(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertTrue(errorBody.closeCount >= 1, "the error response is closed")
+        } finally {
+            collectorThread.shutdownNow()
+            ioPool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `serverSentEvents cancelled before its error body is read closes the response unread`() =
+        runBlocking {
+            val errorBody = AbortableErrorBody()
+            val queued = LinkedBlockingQueue<Runnable>()
+            val pipeline =
+                HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.respondTo(req, call) })
+                    .executor { queued.add(it) }
+                    .build()
+            val collecting = launch(Dispatchers.IO) { pipeline.serverSentEvents(getRequest()).toList() }
+            val send = withContext(Dispatchers.IO) { queued.poll(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            checkNotNull(send).run()
+            val read = withContext(Dispatchers.IO) { queued.poll(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            collecting.cancel()
+            collecting.join()
+            assertEquals(1, errorBody.closeCount)
+            // The executor gets to the read only now: it must leave the closed response alone.
+            checkNotNull(read).run()
+            assertEquals(null, errorBody.readerThread)
+            assertEquals(1, errorBody.closeCount)
         }
 
     @Test

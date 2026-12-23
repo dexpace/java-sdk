@@ -16,6 +16,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
 import org.dexpace.sdk.core.http.sse.ServerSentEventReader
 import org.dexpace.sdk.core.http.sse.SseStream
+import org.dexpace.sdk.core.internal.abortExchange
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.requireSseSuccess
 import reactor.core.publisher.Flux
@@ -61,8 +62,8 @@ public fun Sender.sendMono(
 
 /**
  * Returns a cold [Flux] of [ServerSentEvent]s backed by [Sender.sendAsync], issuing one call per
- * subscription and reading events lazily on [scheduler] (defaulting to
- * [Schedulers.boundedElastic], never the subscriber's thread).
+ * subscription and reading events lazily, and an error response's body, on [scheduler] (defaulting
+ * to [Schedulers.boundedElastic], never the subscriber's thread).
  *
  * Downstream demand governs reading via [Flux.generate] with no eager read-ahead, and the
  * underlying [Response] is closed on normal completion, error, or cancellation (cancellation also
@@ -81,10 +82,7 @@ public fun Sender.serverSentEvents(
     val callExecutor = executor() ?: schedulerExecutor(scheduler)
     return Flux.usingWhen(
         sendMono(request, options, callExecutor)
-            .map { response ->
-                requireSseSuccess(response)
-                openStreamResource(response)
-            }
+            .map { response -> openStreamResource(response) }
             .doOnDiscard(SseResource::class.java) { resource -> closeQuietly(resource) },
         { resource -> resource.toFlux(scheduler) },
         { resource -> closeResourceMono(resource) },
@@ -134,7 +132,10 @@ public fun ServerSentEventReader.toFlux(): Flux<ServerSentEvent> {
 private fun schedulerExecutor(scheduler: Scheduler): Executor = Executor { command -> scheduler.schedule(command) }
 
 private fun openStreamResource(response: Response): SseResource {
-    val body = response.body ?: return SseResource(stream = null, response = response)
+    val body = response.body
+    if (body == null || !response.status.isSuccess) {
+        return SseResource(stream = null, response = response)
+    }
     return try {
         SseResource(stream = SseStream.from(body.source(), response), response = response)
     } catch (t: Throwable) {
@@ -148,11 +149,22 @@ private fun closeResourceMono(resource: SseResource): Mono<Void> =
         closeQuietly(resource)
     }
 
+/** A [response] and the [stream] over its body, or no stream when it has no events to read. */
 private class SseResource(
     private val stream: SseStream?,
     private val response: Response,
 ) : Closeable {
+    /** Set by whichever closes a [response] with no stream: the read of its error body, or [close]. */
+    private val isClaimed = AtomicBoolean(false)
+
     fun toFlux(scheduler: Scheduler): Flux<ServerSentEvent> {
+        if (!response.status.isSuccess) {
+            return Mono.fromRunnable<ServerSentEvent> {
+                if (isClaimed.compareAndSet(false, true)) {
+                    requireSseSuccess(response)
+                }
+            }.subscribeOn(scheduler).flux()
+        }
         val activeStream = stream ?: return Flux.empty()
         return Flux.generate<ServerSentEvent, Iterator<ServerSentEvent>>(
             { activeStream.iterator() },
@@ -177,8 +189,11 @@ private class SseResource(
     override fun close() {
         if (stream != null) {
             stream.close()
-        } else {
+        } else if (isClaimed.compareAndSet(false, true)) {
             response.close()
+        } else {
+            // The scheduler's thread reads the error body, or has, and closes it.
+            abortExchange(response)
         }
     }
 }

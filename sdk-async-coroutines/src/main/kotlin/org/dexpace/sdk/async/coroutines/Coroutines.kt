@@ -25,6 +25,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.sse.ServerSentEvent
 import org.dexpace.sdk.core.http.sse.SseStream
 import org.dexpace.sdk.core.internal.Futures
+import org.dexpace.sdk.core.internal.abortExchange
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.requireSseSuccess
 import java.util.concurrent.CompletableFuture
@@ -60,8 +61,9 @@ public suspend fun Sender.sendAwait(
 /**
  * Returns a cold [Flow] of [ServerSentEvent]s produced by sending [request] on each collection.
  *
- * Each collection issues a fresh call through [sendAwait], reads events one at a time on the
- * sender's [Executor] (defaulting to `Dispatchers.IO.asExecutor()`, never the collector's thread),
+ * Each collection issues a fresh call through [sendAwait], reads events one at a time, and an error
+ * response's body, on the sender's [Executor] (defaulting to `Dispatchers.IO.asExecutor()`, never the
+ * collector's thread),
  * honors downstream backpressure without eager read-ahead, and closes the underlying [Response] on
  * normal completion, failure, or cancellation (aborting any in-flight call or blocked read). A
  * non-2xx response fails the flow, a 4xx or 5xx with its `HttpException`, rather than read its
@@ -74,7 +76,9 @@ public fun Sender.serverSentEvents(
     flow {
         val callExecutor = executor() ?: Dispatchers.IO.asExecutor()
         val response = sendAwait(request, options, callExecutor)
-        requireSseSuccess(response)
+        if (!response.status.isSuccess) {
+            failOnStatus(response, callExecutor)
+        }
         val stream = openSseStream(response) ?: return@flow
         stream.use { sse ->
             val iterator = sse.iterator()
@@ -109,6 +113,28 @@ private suspend fun awaitResponse(future: CompletableFuture<Response>): Response
         }
     }
 
+/**
+ * Fails the flow of a [response] that is no 2xx, reading and closing it on [executor], where cancelling
+ * the flow aborts the read. A flow cancelled before that began closes it here.
+ */
+private suspend fun failOnStatus(
+    response: Response,
+    executor: Executor,
+) {
+    val isClaimed = AtomicBoolean(false)
+    try {
+        runCancellable(executor, onCancel = { abortExchange(response) }) {
+            if (isClaimed.compareAndSet(false, true)) {
+                requireSseSuccess(response)
+            }
+        }
+    } finally {
+        if (isClaimed.compareAndSet(false, true)) {
+            closeQuietly(response)
+        }
+    }
+}
+
 private fun openSseStream(response: Response): SseStream? {
     val body = response.body
     if (body == null) {
@@ -128,26 +154,40 @@ private suspend fun readNextEvent(
     stream: SseStream,
     executor: Executor,
 ): ServerSentEvent? =
+    runCancellable(executor, onCancel = { closeQuietly(stream) }) {
+        if (iterator.hasNext()) iterator.next() else null
+    }
+
+/**
+ * Runs the blocking [read] on [executor] and suspends until it returns. Cancelling the coroutine
+ * interrupts the thread running it and calls [onCancel], which must end a read that ignores
+ * interrupts; a [read] not begun by then never runs.
+ */
+private suspend fun <T> runCancellable(
+    executor: Executor,
+    onCancel: () -> Unit,
+    read: () -> T,
+): T =
     suspendCancellableCoroutine { cont ->
         val state = ReadCancelState()
         val finished = AtomicBoolean(false)
         cont.invokeOnCancellation {
             state.cancelAndInterrupt()
-            closeQuietly(stream)
+            onCancel()
         }
-        submitBlockingRead(executor, state, finished, iterator, cont)
+        submitBlockingRead(executor, state, finished, read, cont)
     }
 
-private fun submitBlockingRead(
+private fun <T> submitBlockingRead(
     executor: Executor,
     state: ReadCancelState,
     finished: AtomicBoolean,
-    iterator: Iterator<ServerSentEvent>,
-    cont: CancellableContinuation<ServerSentEvent?>,
+    read: () -> T,
+    cont: CancellableContinuation<T>,
 ) {
     try {
         executor.execute {
-            runBlockingRead(state, finished, iterator, cont)
+            runBlockingRead(state, finished, read, cont)
         }
     } catch (vm: VirtualMachineError) {
         resumeFailureOnce(finished, cont, vm)
@@ -157,19 +197,19 @@ private fun submitBlockingRead(
     }
 }
 
-private fun runBlockingRead(
+private fun <T> runBlockingRead(
     state: ReadCancelState,
     finished: AtomicBoolean,
-    iterator: Iterator<ServerSentEvent>,
-    cont: CancellableContinuation<ServerSentEvent?>,
+    read: () -> T,
+    cont: CancellableContinuation<T>,
 ) {
     if (!state.enterWorker()) {
         return
     }
     try {
-        val next = if (iterator.hasNext()) iterator.next() else null
+        val result = read()
         if (finished.compareAndSet(false, true) && cont.isActive) {
-            cont.resume(next)
+            cont.resume(result)
         }
     } catch (vm: VirtualMachineError) {
         resumeFailureOnce(finished, cont, vm)
@@ -183,7 +223,7 @@ private fun runBlockingRead(
 
 private fun resumeFailureOnce(
     finished: AtomicBoolean,
-    cont: CancellableContinuation<ServerSentEvent?>,
+    cont: CancellableContinuation<*>,
     error: Throwable,
 ) {
     if (finished.compareAndSet(false, true) && cont.isActive) {

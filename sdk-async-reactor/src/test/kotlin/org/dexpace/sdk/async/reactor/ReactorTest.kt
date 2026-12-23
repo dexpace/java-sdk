@@ -25,6 +25,7 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
+import org.dexpace.sdk.core.testing.AbortableErrorBody
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FutureSender
@@ -407,6 +408,51 @@ class ReactorTest {
         val failure = assertFailsWith<HttpException> { sender.serverSentEvents(getRequest()).collectList().block() }
         assertEquals(401, failure.status.code)
         assertTrue(body.closeCount >= 1, "the error response is closed")
+    }
+
+    @Test
+    fun `serverSentEvents reads an error body on its scheduler, where disposal reaches it`() {
+        val errorBody = AbortableErrorBody()
+        val pool = namedExecutor("sender")
+        val scheduler = Schedulers.newSingle("sse-reader")
+        try {
+            val pipeline =
+                HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.respondTo(req, call) })
+                    .executor(pool)
+                    .build()
+            val subscription =
+                pipeline.serverSentEvents(getRequest(), RequestOptions.EMPTY, scheduler).subscribe({}, {})
+            assertTrue(errorBody.awaitRead())
+            assertTrue(errorBody.readerThread.orEmpty().startsWith("sse-reader"), "read on ${errorBody.readerThread}")
+            subscription.dispose()
+            assertTrue(errorBody.isAborted, "disposing must abort the exchange")
+            val idle = CountDownLatch(1)
+            scheduler.schedule { idle.countDown() }
+            assertTrue(idle.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS), "the reader's thread must be freed")
+            assertTrue(errorBody.closeCount >= 1, "the error response is closed")
+        } finally {
+            pool.shutdownNow()
+            scheduler.dispose()
+        }
+    }
+
+    @Test
+    fun `serverSentEvents disposed before its error body is read closes the response unread`() {
+        val errorBody = AbortableErrorBody()
+        val pipeline =
+            HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.respondTo(req, call) })
+                .executor { it.run() }
+                .build()
+        // Holds every task, so the read is still queued when the flux is disposed.
+        val queued = CopyOnWriteArrayList<Runnable>()
+        val scheduler = Schedulers.fromExecutor { queued.add(it) }
+        val subscription = pipeline.serverSentEvents(getRequest(), RequestOptions.EMPTY, scheduler).subscribe({}, {})
+        assertTrue(queued.isNotEmpty(), "the read must have been handed to the scheduler")
+        subscription.dispose()
+        assertEquals(1, errorBody.closeCount)
+        queued.forEach { it.run() }
+        assertEquals(null, errorBody.readerThread)
+        assertEquals(1, errorBody.closeCount)
     }
 
     @Test

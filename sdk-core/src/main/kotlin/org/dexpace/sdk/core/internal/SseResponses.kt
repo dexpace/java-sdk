@@ -38,3 +38,14 @@ public fun requireSseSuccess(response: Response) {
     }
     throw IOException("A server-sent event stream needs a 2xx response, got HTTP ${status.code}")
 }
+
+/**
+ * Aborts the exchange behind [response] for a helper whose caller stopped waiting while another thread
+ * reads the body: that read fails, and the thread it ran on closes [response], whose buffer no other
+ * thread may touch meanwhile (IO-37). Does nothing once [response] is closed.
+ *
+ * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
+ * for both Kotlin and Java callers.
+ */
+@InternalDexpaceApi
+public fun abortExchange(response: Response): Unit = response.fireAbortHandle()
