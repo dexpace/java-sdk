@@ -128,6 +128,7 @@ class BearerFetchInterruptTest {
         blockInGetTokenAsync: Boolean = false,
     ): Boolean? {
         val pool = Executors.newSingleThreadExecutor()
+        val cancelled = CountDownLatch(1)
         try {
             val flagAtTaskEnd = AtomicReference<Boolean?>()
             val worker = AtomicReference<Thread>()
@@ -149,11 +150,11 @@ class BearerFetchInterruptTest {
                     }
                 }
             val fetchStarted = CountDownLatch(1)
-            val cancelled = CountDownLatch(1)
             val work = {
                 fetchStarted.countDown()
+                val spinDeadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
                 // Waits without consuming an interrupt: an interrupted await throws at once.
-                while (cancelled.count > 0) {
+                while (cancelled.count > 0 && System.nanoTime() - spinDeadlineNanos < 0L) {
                     LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1))
                 }
                 Thread.sleep(TimeUnit.SECONDS.toMillis(10))
@@ -199,6 +200,7 @@ class BearerFetchInterruptTest {
             assertTrue(drained.await(15, TimeUnit.SECONDS))
             return flagAtTaskEnd.get()
         } finally {
+            cancelled.countDown()
             pool.shutdownNow()
         }
     }

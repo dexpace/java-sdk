@@ -18,6 +18,9 @@ import java.util.Objects
  * `header.name` and `header.value` read clearly compared to `.first` and `.second`.
  *
  * [toString] redacts [value] so accidental stringification never leaks credentials.
+ *
+ * @property name Header name (for example, `Authorization` or `Proxy-Authorization`).
+ * @property value Header value produced for the challenge (redacted by [toString]).
  */
 public class AuthorizationHeader(
     public val name: String,

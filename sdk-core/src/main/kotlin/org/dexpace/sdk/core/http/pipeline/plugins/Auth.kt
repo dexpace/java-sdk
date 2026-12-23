@@ -31,6 +31,7 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.net.URL
 import java.util.Collections
@@ -156,6 +157,9 @@ public class Auth private constructor(
             }
         }
 
+        override fun toString(): String =
+            "Auth.Builder(schemes=${authenticators.keys}, defaultSecurity=$defaultSecurity)"
+
         internal companion object {
             @JvmSynthetic
             internal fun create(): Builder = Builder()
@@ -274,15 +278,6 @@ internal class AuthStage(
         }
     }
 
-    private fun checkHttpsForReplay(
-        url: URL,
-        scheme: String,
-    ) {
-        check(UrlParts.asciiEqualsIgnoreCase(url.protocol, HTTPS_SCHEME)) {
-            "Refusing to replay credentials for scheme [$scheme] over non-HTTPS URL scheme '${url.protocol}'"
-        }
-    }
-
     @Throws(IOException::class)
     private suspend fun applyAuthenticators(
         call: Call,
@@ -358,14 +353,15 @@ internal class AuthStage(
                 }
             }
         } catch (t: Throwable) {
+            val scheme = firstChallengeScheme(response) ?: selected[0].authenticator.scheme
+            val toThrow = closeSuppressing(response, t)
             emitAuthChallenged(
                 call = call,
-                scheme = firstChallengeScheme(response) ?: selected[0].authenticator.scheme,
+                scheme = scheme,
                 isReplayed = false,
                 reason = REASON_ERROR,
             )
-            closeQuietly(response)
-            throw t
+            throw toThrow
         }
 
         if (replacement == null || handlingScheme == null) {
@@ -395,17 +391,22 @@ internal class AuthStage(
             return original401
         }
         if (!UrlParts.asciiEqualsIgnoreCase(replacement.url.protocol, HTTPS_SCHEME)) {
+            val error =
+                IllegalStateException(
+                    "Refusing to replay credentials for scheme [$scheme] over non-HTTPS URL scheme " +
+                        "'${replacement.url.protocol}'",
+                )
+            val toThrow = closeSuppressing(original401, error)
             emitAuthChallenged(call, scheme, isReplayed = false, reason = REASON_NON_HTTPS)
-            closeQuietly(original401)
-            checkHttpsForReplay(replacement.url, scheme)
+            throw toThrow
         }
         if (!TransportFailures.isBodyResendable(replacement)) {
             emitAuthChallenged(call, scheme, isReplayed = false, reason = REASON_NON_REPLAYABLE_BODY)
             return original401
         }
 
-        emitAuthChallenged(call, scheme, isReplayed = true, reason = REASON_REPLAYED)
         closeQuietly(original401)
+        emitAuthChallenged(call, scheme, isReplayed = true, reason = REASON_REPLAYED)
         val prevReplay = call.isReplay
         call.isReplay = true
         return try {

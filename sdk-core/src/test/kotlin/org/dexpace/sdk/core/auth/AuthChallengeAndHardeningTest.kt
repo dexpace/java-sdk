@@ -952,6 +952,218 @@ class AuthChallengeAndHardeningTest {
         assertNull(transport.requests.single().headers.get(keyHeader))
     }
 
+    // ---- Sync pre-interrupt / deadline fail-fast, Auth close ordering, async ambient interrupt -
+
+    @Test
+    fun `sync pipeline send with pre-interrupted thread or expired deadline fails fast without calling credential`() {
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            for (useExecutor in listOf(false, true)) {
+                val fetches = AtomicInteger(0)
+                val bearer =
+                    HttpBearerAuthenticator(
+                        "oauth",
+                        TokenCredential { _, _ -> BearerToken("tok-${fetches.incrementAndGet()}", null) },
+                    )
+                val clock = FixedClock(Instant.EPOCH)
+                val builder =
+                    HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
+                        .clock(clock)
+                        .remove(Retry.ID)
+                        .onRequest(org.dexpace.sdk.core.http.pipeline.Position.ATTEMPT) { req, _ ->
+                            if (req.url.path == "/expired") {
+                                clock.advance(Duration.ofSeconds(2))
+                            }
+                            req
+                        }
+                        .install(
+                            Auth.builder()
+                                .authenticator(bearer)
+                                .defaultSecurity(SecurityRequirement.of("oauth"))
+                                .build(),
+                        )
+                if (useExecutor) {
+                    builder.executor(pool)
+                }
+                val pipeline = builder.build()
+
+                Thread.currentThread().interrupt()
+                try {
+                    assertFailsWith<InterruptedIOException> { pipeline.send(getRequest()) }
+                    assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must stay set")
+                } finally {
+                    Thread.interrupted()
+                }
+                assertEquals(
+                    0,
+                    fetches.get(),
+                    "pre-interrupted sync send must not invoke credential (exec=$useExecutor)",
+                )
+
+                val expiredOpts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
+                assertFailsWith<DeadlineExceededException> {
+                    pipeline.send(getRequest("https://api.example/expired"), expiredOpts)
+                }
+                assertEquals(0, fetches.get(), "expired sync send must not invoke credential (exec=$useExecutor)")
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `Auth closes 401 response before emitting AuthChallenged on replay, non-HTTPS, and challenge error`() {
+        val log = CopyOnWriteArrayList<String>()
+
+        // 1. Replayed: close precedes AuthChallenged(replayed).
+        assertNull(
+            runAuthCloseOrderingCase(log, "replay") {
+                it.newBuilder().setHeader(HttpHeaderName.AUTHORIZATION, "Custom 2").build()
+            },
+        )
+        assertEquals(listOf("close:replay", "event:replayed"), log)
+
+        // 2. Non-HTTPS replay: close precedes AuthChallenged(non_https), close IOException suppressed on ISE.
+        val closeIo = IOException("401 close boom")
+        val nonHttpsErr =
+            assertIs<IllegalStateException>(
+                runAuthCloseOrderingCase(log, "non_https", closeIo) {
+                    Request.builder().get().url("http://api.example/v1/items").build()
+                },
+            )
+        assertEquals(listOf("close:non_https", "event:non_https"), log)
+        assertTrue(nonHttpsErr.suppressed.any { it === closeIo }, "close failure must be suppressed on non-HTTPS error")
+
+        // 3. Challenge error: close precedes AuthChallenged(error), close VME promoted over primary IOException.
+        val primaryIo = IOException("challenge boom")
+        val closeVme = OutOfMemoryError("close OOM")
+        val promoted = assertIs<OutOfMemoryError>(runAuthCloseOrderingCase(log, "error", closeVme) { throw primaryIo })
+        assertEquals(listOf("close:error", "event:error"), log)
+        assertTrue(promoted.suppressed.any { it === primaryIo }, "primary error must be suppressed on promoted VME")
+    }
+
+    private fun runAuthCloseOrderingCase(
+        log: MutableList<String>,
+        label: String,
+        closeError: Throwable? = null,
+        onChallengeAction: (Request) -> Request?,
+    ): Throwable? {
+        log.clear()
+        var first = true
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                if (first) {
+                    first = false
+                    Response.builder()
+                        .request(req)
+                        .status(Status.UNAUTHORIZED)
+                        .protocol(Protocol.HTTP_1_1)
+                        .headers(Headers.builder().add(HttpHeaderName.WWW_AUTHENTICATE, "Bearer").build())
+                        .body(recordingCloseBody(log, label, closeError))
+                        .build()
+                } else {
+                    okResponse(req)
+                }
+            }
+        val custom = challengeAuthenticator(onChallengeAction)
+        val sink = authChallengedRecordingSink(log)
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .remove(Retry.ID)
+                .trustOrigin("http://api.example")
+                .eventSink(sink)
+                .install(Auth.builder().authenticator(custom).defaultSecurity(SecurityRequirement.of("custom")).build())
+                .build()
+        return try {
+            pipeline.send(getRequest()).close()
+            null
+        } catch (t: Throwable) {
+            t
+        }
+    }
+
+    private fun recordingCloseBody(
+        log: MutableList<String>,
+        label: String,
+        closeError: Throwable?,
+    ): org.dexpace.sdk.core.http.response.ResponseBody =
+        object : org.dexpace.sdk.core.http.response.ResponseBody() {
+            override fun mediaType() = null
+
+            override fun contentLength(): Long = 0L
+
+            override fun source() = Io.provider.source(ByteArray(0))
+
+            override fun close() {
+                log.add("close:$label")
+                if (closeError != null) {
+                    throw closeError
+                }
+            }
+        }
+
+    private fun challengeAuthenticator(onChallengeAction: (Request) -> Request?): Authenticator =
+        object : Authenticator {
+            override val scheme: String = "custom"
+
+            override fun authenticate(
+                request: Request,
+                call: Call,
+                scopes: List<String>,
+            ): Request = request
+
+            override fun onChallenge(
+                rejected: Request,
+                response: Response,
+                call: Call,
+                scopes: List<String>,
+            ): Request? = onChallengeAction(rejected)
+        }
+
+    private fun authChallengedRecordingSink(log: MutableList<String>): EventSink =
+        object : EventSink {
+            override fun observes(definition: EventDefinition<*>): Boolean = true
+
+            override fun <T : Any> accept(
+                definition: EventDefinition<T>,
+                payload: T,
+                callId: Long,
+            ) {
+                if (payload is AuthChallenged) {
+                    log.add("event:${payload.reason}")
+                }
+            }
+        }
+
+    @Test
+    fun `BearerTokenCache isCallerBoundFailure ignores ambient thread interrupt on async call`() {
+        val syncCall = Call(id = 1L, options = RequestOptions.EMPTY, clock = FixedClock())
+        val asyncCall = Call(id = 2L, options = RequestOptions.EMPTY, clock = FixedClock()).apply { markAsync() }
+        val ioInterrupt = InterruptedIOException("upstream reset")
+
+        Thread.currentThread().interrupt()
+        try {
+            assertTrue(
+                BearerTokenCache.isCallerBoundFailure(ioInterrupt, syncCall),
+                "sync call must treat interrupted thread + cancellation IO as caller-bound",
+            )
+            assertFalse(
+                BearerTokenCache.isCallerBoundFailure(ioInterrupt, asyncCall),
+                "async call must ignore ambient thread interrupt when not cancelled",
+            )
+            assertTrue(
+                BearerTokenCache.canSyncWaiterRetry(asyncCall),
+                "async waiter must ignore ambient thread interrupt when deciding retry",
+            )
+            assertFalse(
+                BearerTokenCache.canSyncWaiterRetry(syncCall),
+                "sync waiter must stop retrying when its thread is interrupted",
+            )
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
     // ---- Helpers ------------------------------------------------------------------------------
 
     private fun testClock(

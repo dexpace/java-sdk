@@ -9,9 +9,9 @@ package org.dexpace.sdk.core.auth
 
 import org.dexpace.sdk.core.client.BlockingRegions
 import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
-import org.dexpace.sdk.core.client.CALL_INTERRUPTED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.SdkTask
+import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.client.withLockYielding
@@ -145,7 +145,7 @@ internal class BearerTokenCache(
     ): Request {
         var now = initialNow
         while (true) {
-            checkBlockingCallActive(call)
+            TransportFailures.checkBeforeSend(call)
             val acquired = acquireOrJoinFetch(key, call, now)
             val cachedToken = acquired.cachedToken
             if (cachedToken != null) {
@@ -163,27 +163,13 @@ internal class BearerTokenCache(
             when (outcome) {
                 is FetchOutcome.Success -> return stampBearer(request, outcome.cachedToken.headerValue)
                 is FetchOutcome.Failure -> {
-                    if (!claimedInline && outcome.retryableByOtherWaiters) {
-                        if (canSyncWaiterRetry(call)) {
-                            now = call.clock.now()
-                            continue
-                        }
-                        ownStop(call, isBlocking = true)?.let { throw it }
+                    if (shouldRetrySyncWaiter(call, claimedInline, outcome)) {
+                        now = call.clock.now()
+                        continue
                     }
                     throw active.failureForWaiter(outcome.error)
                 }
             }
-        }
-    }
-
-    @Throws(IOException::class)
-    private fun checkBlockingCallActive(call: Call) {
-        if (call === Call.NONE) {
-            if (Thread.currentThread().isInterrupted) {
-                throw InterruptedIOException(CALL_INTERRUPTED)
-            }
-        } else {
-            call.checkFlagsAndDeadlines()
         }
     }
 
@@ -377,6 +363,9 @@ internal class BearerTokenCache(
         call: Call,
         now: Instant,
     ): CompletableFuture<Request> {
+        if (call !== Call.NONE) {
+            TransportFailures.checkBeforeSend(call)
+        }
         val acquired = acquireOrJoinFetch(key, call, now)
         val cachedToken = acquired.cachedToken
         if (cachedToken != null) {
@@ -1017,6 +1006,18 @@ internal class BearerTokenCache(
             val won =
                 try {
                     cache.forceClearOnError(this)
+                } catch (vm: VirtualMachineError) {
+                    val toDeliver =
+                        if (outcomeError is VirtualMachineError) {
+                            outcomeError
+                        } else {
+                            vm.addSuppressed(outcomeError)
+                            vm
+                        }
+                    if (!sharedOutcome.isDone) {
+                        sharedOutcome.complete(FetchOutcome.Failure(toDeliver, retryableByOtherWaiters))
+                    }
+                    throw vm
                 } catch (_: Throwable) {
                     markDoneLocked()
                 }
@@ -1121,6 +1122,7 @@ internal class BearerTokenCache(
         @Throws(IOException::class)
         private fun runSyncLoop(): Request {
             while (true) {
+                TransportFailures.checkBeforeSend(waiterCall)
                 val fetch = nextSyncFetch()
                 val cachedToken = fetch.cachedToken
                 if (cachedToken != null) {
@@ -1131,11 +1133,8 @@ internal class BearerTokenCache(
                 when (val outcome = awaitOutcome(active)) {
                     is FetchOutcome.Success -> return stampBearer(request, outcome.cachedToken.headerValue)
                     is FetchOutcome.Failure -> {
-                        if (!claimedInline && outcome.retryableByOtherWaiters) {
-                            if (canSyncWaiterRetry(waiterCall)) {
-                                continue
-                            }
-                            ownStop(waiterCall, isBlocking = true)?.let { throw it }
+                        if (shouldRetrySyncWaiter(waiterCall, claimedInline, outcome)) {
+                            continue
                         }
                         throw active.failureForWaiter(outcome.error)
                     }
@@ -1219,7 +1218,8 @@ internal class BearerTokenCache(
                         }
                     } catch (vm: VirtualMachineError) {
                         // A failing clock, stamping, or retry submission leaves no fetch for this
-                        // waiter to follow; fail here rather than stay pending (PIPE-57).
+                        // waiter to follow; fail here rather than stay pending (PIPE-57). The
+                        // rethrow lands in the shared fetch's completion, which records it (#602).
                         failAsync(vm)
                         throw vm
                     } catch (t: Throwable) {
@@ -1423,46 +1423,19 @@ internal class BearerTokenCache(
         }
 
         fun completeFromAsync(value: Request) {
-            super.complete(value)
+            completeInternal(value)
         }
 
         fun failFromAsync(error: Throwable) {
-            super.completeExceptionally(error)
+            completeExceptionallyInternal(error)
         }
 
         fun cancelAsyncOnly() {
             super.cancel(false)
         }
 
-        override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
-            val changed = super.cancel(mayInterruptIfRunning)
-            state.detachOnExternalStop()
-            return changed
-        }
-
-        override fun complete(value: Request): Boolean {
-            val changed = super.complete(value)
-            if (changed) {
-                state.detachOnExternalStop()
-            }
-            return changed
-        }
-
-        override fun completeExceptionally(ex: Throwable): Boolean {
-            val changed = super.completeExceptionally(ex)
-            if (changed) {
-                state.detachOnExternalStop()
-            }
-            return changed
-        }
-
-        override fun obtrudeValue(value: Request) {
-            super.obtrudeValue(value)
-            state.detachOnExternalStop()
-        }
-
-        override fun obtrudeException(ex: Throwable) {
-            super.obtrudeException(ex)
+        override fun onExternalCompletion() {
+            super.onExternalCompletion()
             state.detachOnExternalStop()
         }
     }
@@ -1519,7 +1492,7 @@ internal class BearerTokenCache(
                 error is DeadlineExceededException ->
                     runnerCall.isCallDeadlineFlagSet() || runnerCall.isCallDeadlineExceededNow()
                 isCancellationIo(error) ->
-                    runnerCall.isCancelled || Thread.currentThread().isInterrupted
+                    runnerCall.isCancelled || (!runnerCall.isAsync && Thread.currentThread().isInterrupted)
                 error is NetworkException ->
                     runnerCall.isAttemptDeadlineExceededNow()
                 else -> false
@@ -1535,7 +1508,22 @@ internal class BearerTokenCache(
         }
 
         internal fun canSyncWaiterRetry(call: Call): Boolean =
-            !Thread.currentThread().isInterrupted && canAsyncWaiterRetry(call)
+            (call.isAsync || !Thread.currentThread().isInterrupted) && canAsyncWaiterRetry(call)
+
+        @Throws(IOException::class)
+        internal fun shouldRetrySyncWaiter(
+            call: Call,
+            claimedInline: Boolean,
+            outcome: FetchOutcome.Failure,
+        ): Boolean {
+            if (!claimedInline && outcome.retryableByOtherWaiters) {
+                if (canSyncWaiterRetry(call)) {
+                    return true
+                }
+                ownStop(call, isBlocking = true)?.let { throw it }
+            }
+            return false
+        }
 
         /**
          * Returns the abort, deadline or interrupt that keeps [call] from fetching again once the call that

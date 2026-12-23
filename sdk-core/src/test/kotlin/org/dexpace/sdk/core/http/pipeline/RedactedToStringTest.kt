@@ -358,7 +358,7 @@ class RedactedToStringTest {
                 TokenCredential { _, _ -> BearerToken(PLANTED_AUTH, null) },
             )
         val tokenRequest = TokenRequest.of(listOf("read", "write"))
-        val authPlugin =
+        val authBuilder =
             Auth.builder()
                 .authenticator(apiKeyHeader)
                 .authenticator(apiKeyQuery)
@@ -366,7 +366,28 @@ class RedactedToStringTest {
                 .authenticator(basicAuth)
                 .authenticator(bearerAuth)
                 .defaultSecurity(SecurityRequirement.of("apiKeyHeader"))
-                .build()
+        val authPlugin = authBuilder.build()
+        val secretCustomAuth =
+            object : org.dexpace.sdk.core.auth.Authenticator {
+                override val scheme: String = "custom"
+
+                override fun authenticate(
+                    request: Request,
+                    call: Call,
+                    scopes: List<String>,
+                ): Request = request
+
+                override fun toString(): String = "SecretAuth($PLANTED_AUTH, $PLANTED_API_KEY)"
+            }
+        val customBuilder = Auth.builder().authenticator(secretCustomAuth)
+        assertTrue(
+            authBuilder.toString().startsWith("Auth.Builder("),
+            "Auth.Builder must override toString(): $authBuilder",
+        )
+        assertTrue(
+            customBuilder.toString().contains("custom"),
+            "Auth.Builder.toString() must include configured scheme names: $customBuilder",
+        )
         val authPipeline = HttpPipeline.builder(transport).install(authPlugin).build()
         return listOf(
             "ApiKeyAuthenticator.header" to apiKeyHeader.toString(),
@@ -376,6 +397,8 @@ class RedactedToStringTest {
             "HttpBearerAuthenticator" to bearerAuth.toString(),
             "TokenRequest" to tokenRequest.toString(),
             "Auth" to authPlugin.toString(),
+            "Auth.Builder" to authBuilder.toString(),
+            "Auth.Builder(custom)" to customBuilder.toString(),
             "AuthPipeline.describe" to authPipeline.describe(),
         )
     }
