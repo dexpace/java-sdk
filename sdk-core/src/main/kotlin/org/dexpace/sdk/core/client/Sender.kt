@@ -14,6 +14,9 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseHandler
+import org.dexpace.sdk.core.instrumentation.MdcPropagator
+import org.dexpace.sdk.core.instrumentation.Restorer
+import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeUnreceivedValue
@@ -87,11 +90,14 @@ public fun interface Sender {
         executor: Executor,
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
+        val mdcRestorer = MdcPropagator.instance?.capture()
         return SdkTask.submit(
             executor,
             {
-                EventLoopCheck.checkCurrentThread()
-                send(request, options)
+                withRestoredMdc(mdcRestorer) {
+                    EventLoopCheck.checkCurrentThread()
+                    send(request, options)
+                }
             },
         )
     }
@@ -117,8 +123,9 @@ public fun interface Sender {
     /**
      * Executes [request] asynchronously on [executor], applies [handler] to the response, closes
      * the response on every exit (normal return, handler failure, or arrival after cancellation),
-     * and completes with the handler's result. The handler runs as a task on [executor], so never
-     * inside this call on the calling thread unless [executor] runs its tasks there.
+     * and completes with the handler's result. The handler runs as a task on [executor] with the
+     * caller's SLF4J MDC (when SLF4J is on the classpath) restored around it, so never inside this
+     * call on the calling thread unless [executor] runs its tasks there.
      *
      * External completion of the returned future cancels the underlying call directly.
      */
@@ -127,7 +134,10 @@ public fun interface Sender {
         handler: ResponseHandler<T>,
         options: RequestOptions,
         executor: Executor,
-    ): CompletableFuture<T> = sendAsyncWithHandler(sendAsync(request, options, executor), handler, executor)
+    ): CompletableFuture<T> {
+        val mdcRestorer = MdcPropagator.instance?.capture()
+        return sendAsyncWithHandler(sendAsync(request, options, executor), handler, executor, mdcRestorer)
+    }
 
     /**
      * Executes [request] asynchronously on [executor] and transforms the response via [handler].
@@ -172,6 +182,30 @@ private fun Sender.requireExecutor(): Executor =
         "No executor configured on this Sender; pass an Executor to sendAsync or configure one on the pipeline"
     }
 
+private inline fun <R> withRestoredMdc(
+    restorer: Restorer?,
+    block: () -> R,
+): R {
+    if (restorer == null) {
+        return block()
+    }
+    val scope = restorer.restore()
+    var result: R? = null
+    var failure: Throwable? = null
+    try {
+        result = block()
+    } catch (t: Throwable) {
+        failure = t
+    }
+    failure = scope.closeAfter(failure)
+    if (failure != null) {
+        closeQuietly(result as? AutoCloseable)
+        throw failure
+    }
+    @Suppress("UNCHECKED_CAST")
+    return result as R
+}
+
 /**
  * Applies [handler] once [inner] completes, always as a task on [executor]: so, unless [executor]
  * runs its tasks in place, never inline in `sendAsync` on its caller's thread (PIPE-42), and never
@@ -193,6 +227,7 @@ private fun <T> sendAsyncWithHandler(
     inner: CompletableFuture<Response>,
     handler: ResponseHandler<T>,
     executor: Executor,
+    mdcRestorer: Restorer?,
 ): CompletableFuture<T> {
     val outer = HandlerFuture<T>(inner)
     val caller = Thread.currentThread()
@@ -203,7 +238,7 @@ private fun <T> sendAsyncWithHandler(
             completeWithoutHandler(outer, error)
         } else {
             try {
-                handOff(outer, handler, response, executor)
+                handOff(outer, handler, response, executor, mdcRestorer)
             } catch (vm: VirtualMachineError) {
                 if (Thread.currentThread() === caller) {
                     // On the caller's thread this runs inside the `whenComplete` call, which records
@@ -252,6 +287,7 @@ private fun <T> handOff(
     handler: ResponseHandler<T>,
     response: Response,
     executor: Executor,
+    mdcRestorer: Restorer?,
 ) {
     val claimed = AtomicBoolean(false)
 
@@ -264,7 +300,7 @@ private fun <T> handOff(
     try {
         executor.execute {
             if (claimed.compareAndSet(false, true)) {
-                runHandler(outer, handler, response)
+                runHandlerWithMdc(outer, handler, response, mdcRestorer)
             }
         }
     } catch (vm: VirtualMachineError) {
@@ -272,6 +308,40 @@ private fun <T> handOff(
         throw vm
     } catch (t: Throwable) {
         failUnlessClaimed(t)
+    }
+}
+
+private fun <T> runHandlerWithMdc(
+    outer: HandlerFuture<T>,
+    handler: ResponseHandler<T>,
+    response: Response,
+    mdcRestorer: Restorer?,
+) {
+    if (mdcRestorer == null) {
+        runHandler(outer, handler, response)
+        return
+    }
+    val scope =
+        try {
+            mdcRestorer.restore()
+        } catch (vm: VirtualMachineError) {
+            closeQuietly(response)
+            outer.finishExceptionally(vm)
+            throw vm
+        } catch (t: Throwable) {
+            closeQuietly(response)
+            outer.finishExceptionally(normalizeHandlerError(t))
+            return
+        }
+    var thrown: Throwable? = null
+    try {
+        runHandler(outer, handler, response)
+    } catch (t: Throwable) {
+        thrown = t
+    }
+    val failure = scope.closeAfter(thrown)
+    if (failure != null) {
+        throw failure
     }
 }
 

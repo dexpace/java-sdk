@@ -53,10 +53,14 @@ internal object PercentEncoding {
      * Malformed percent-encoding falls back to the raw text rather than throwing, so a legacy
      * URL a transport already accepted cannot break parsing.
      */
-    internal fun decodeComponent(component: String): String =
-        try {
+    internal fun decodeComponent(component: String): String {
+        if ('%' !in component) {
+            return component
+        }
+        return try {
             URLDecoder.decode(component.replace("+", "%2B"), UTF_8)
-        } catch (ignored: IllegalArgumentException) {
+        } catch (_: IllegalArgumentException) {
             component
         }
+    }
 }

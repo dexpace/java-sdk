@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
@@ -23,10 +24,12 @@ import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
+import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.SdkInfo
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
 import org.dexpace.sdk.core.Builder as SdkBuilder
@@ -46,6 +49,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * Instances are immutable after [Builder.build] and safe to share concurrently across threads.
  */
 public class HttpPipeline private constructor(
+    @get:JvmSynthetic
     internal val plan: CallPlan,
 ) : Sender {
     /**
@@ -125,49 +129,25 @@ public class HttpPipeline private constructor(
      * Calling [Builder.build] on the derived builder shares the transport and plugin instances,
      * re-runs every plugin's [HttpPlugin.install] with a fresh install scope, and re-validates.
      */
-    public fun newBuilder(): Builder = Builder(plan.snapshot)
+    public fun newBuilder(): Builder = Builder.fromSnapshot(plan.snapshot)
 
     /**
      * Exposes this pipeline as an [HttpTransport] for nesting inside another pipeline (SD-15,
      * SD-45, PIPE-44, TRANSPORT-38).
      *
      * Calls made through the returned transport inherit the outer [Call]'s deadlines, cancellation,
-     * and trusted origins (never trusting the received request's own origin when invoked under a
-     * parent call) and report [HttpTransport.canSend] identically to this pipeline's underlying
-     * transport. Once the nested call commits and returns a response, an abort hook is registered
-     * on the outer attempt holding the nested call so an outer abort or delivered-response handle
-     * still aborts the nested exchange (SD-45).
+     * trusted origins, and registered secrets (never trusting the received request's own origin
+     * when invoked under a parent call) and report [HttpTransport.canSend] identically to this
+     * pipeline's underlying transport. When this pipeline's underlying transport supports
+     * non-blocking `executeAsync`, the returned transport exposes non-blocking `executeAsync` so
+     * nested async pipelines neither pin threads nor deadlock single-threaded executors; otherwise
+     * it inherits [HttpTransport]'s blocking default.
      */
     public fun asTransport(): HttpTransport =
-        object : HttpTransport {
-            override fun execute(
-                request: Request,
-                call: Call,
-            ): Response {
-                if (call === Call.NONE) {
-                    return sendInternal(request, RequestOptions.EMPTY, parent = null)
-                }
-                val nestedCall =
-                    Call(
-                        id = Call.nextId(),
-                        options = plan.mergedDefaults,
-                        clock = plan.clock,
-                        trustRoot = call.trustRoot,
-                        parent = call,
-                        plan = plan,
-                        initialRequest = request,
-                        context = if (plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty,
-                        callExecutor = call.callExecutor ?: plan.executor,
-                    )
-                val response = SyncDriver(nestedCall).runCall()
-                // SD-45: register one onAbort hook on the outer attempt holding nestedCall directly
-                // (never reading response.abortHandle when firing, since the outer engine overwrites
-                // response.abortHandle with the outer call before delivering).
-                call.onAbort { nestedCall.fireAbortHooks(finalAbort = true) }
-                return response
-            }
-
-            override fun canSend(url: URL): Boolean = plan.transport.canSend(url)
+        if (plan.transportIsNonBlocking) {
+            AsyncPipelineTransport(this)
+        } else {
+            BlockingPipelineTransport(this)
         }
 
     /**
@@ -181,6 +161,7 @@ public class HttpPipeline private constructor(
 
     override fun toString(): String = "HttpPipeline(transport=${plan.transport.javaClass.simpleName})"
 
+    @JvmSynthetic
     @Throws(IOException::class)
     internal fun sendInternal(
         request: Request,
@@ -225,7 +206,7 @@ public class HttpPipeline private constructor(
      * instance of this class that rejects application-only methods and closes once `install()`
      * returns (SD-35, PLUG-17).
      */
-    public class Builder internal constructor(
+    public class Builder private constructor(
         private val transport: HttpTransport,
         private val installScope: InstallScopeState?,
     ) : SdkBuilder<HttpPipeline> {
@@ -248,9 +229,7 @@ public class HttpPipeline private constructor(
         private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
         private var anonymousSeq: Int = 0
 
-        internal constructor(transport: HttpTransport) : this(transport, installScope = null)
-
-        internal constructor(snapshot: BuilderSnapshot) : this(snapshot.transport, installScope = null) {
+        private constructor(snapshot: BuilderSnapshot) : this(snapshot.transport, installScope = null) {
             entries.addAll(snapshot.entries)
             propagators.addAll(snapshot.propagators)
             eventSinks.addAll(snapshot.eventSinks)
@@ -640,6 +619,17 @@ public class HttpPipeline private constructor(
                 )
             }
         }
+
+        internal companion object {
+            @JvmSynthetic
+            internal fun create(
+                transport: HttpTransport,
+                installScope: InstallScopeState?,
+            ): Builder = Builder(transport, installScope)
+
+            @JvmSynthetic
+            internal fun fromSnapshot(snapshot: BuilderSnapshot): Builder = Builder(snapshot)
+        }
     }
 
     public companion object {
@@ -660,11 +650,115 @@ public class HttpPipeline private constructor(
          */
         @JvmStatic
         public fun builder(transport: HttpTransport): Builder =
-            Builder(transport)
+            Builder.create(transport, installScope = null)
                 .install(Redirect.builder().build())
                 .install(Retry.builder().build())
 
         @JvmSynthetic
-        internal fun emptyBuilder(transport: HttpTransport): Builder = Builder(transport)
+        internal fun emptyBuilder(transport: HttpTransport): Builder = Builder.create(transport, installScope = null)
+    }
+}
+
+private open class BlockingPipelineTransport(
+    protected val pipeline: HttpPipeline,
+) : HttpTransport, NonBlockingAwareTransport {
+    override val isNonBlocking: Boolean
+        get() = false
+
+    @Throws(IOException::class)
+    override fun execute(
+        request: Request,
+        call: Call,
+    ): Response {
+        if (call === Call.NONE) {
+            return pipeline.sendInternal(request, RequestOptions.EMPTY, parent = null)
+        }
+        val nestedCall =
+            Call(
+                id = Call.nextId(),
+                options = pipeline.plan.mergedDefaults,
+                clock = pipeline.plan.clock,
+                trustRoot = call.trustRoot,
+                parent = call,
+                plan = pipeline.plan,
+                initialRequest = request,
+                context = if (pipeline.plan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty,
+                callExecutor = call.callExecutor ?: pipeline.plan.executor,
+            )
+        val response = SyncDriver(nestedCall).runCall()
+        // SD-45: register one onAbort hook on the outer attempt holding nestedCall directly
+        // (never reading response.abortHandle when firing, since the outer engine overwrites
+        // response.abortHandle with the outer call before delivering).
+        call.onAbort { nestedCall.fireAbortHooks(finalAbort = true) }
+        return response
+    }
+
+    override fun canSend(url: URL): Boolean = pipeline.plan.transport.canSend(url)
+}
+
+private class AsyncPipelineTransport(
+    pipeline: HttpPipeline,
+) : BlockingPipelineTransport(pipeline) {
+    override val isNonBlocking: Boolean
+        get() = true
+
+    override fun executeAsync(
+        request: Request,
+        call: Call,
+    ): CompletionStage<Response> {
+        val plan = pipeline.plan
+        if (call === Call.NONE) {
+            val exec = plan.executor ?: directExecutor
+            EventLoopCheck.checkExecutor(exec)
+            val merged = plan.mergedDefaults
+            return AsyncDriver.capturing(plan) { captured ->
+                val nestedCall =
+                    Call(
+                        id = Call.nextId(),
+                        options = merged,
+                        clock = plan.clock,
+                        trustRoot = merged.trustAnchor ?: request.url,
+                        parent = null,
+                        plan = plan,
+                        initialRequest = request,
+                        context = captured,
+                        callExecutor = exec,
+                        hasCapturedContext = true,
+                    )
+                AsyncDriver.start(nestedCall, exec)
+            }
+        }
+        if (call.isSelfOrAncestorAborted()) {
+            return Futures.failed(call.selfOrAncestorAbortException())
+        }
+        val exec = call.callExecutor ?: plan.executor ?: directExecutor
+        EventLoopCheck.checkExecutor(exec)
+        return AsyncDriver.capturing(plan) { captured ->
+            val nestedCall =
+                Call(
+                    id = Call.nextId(),
+                    options = plan.mergedDefaults,
+                    clock = plan.clock,
+                    trustRoot = call.trustRoot,
+                    parent = call,
+                    plan = plan,
+                    initialRequest = request,
+                    context = captured,
+                    callExecutor = exec,
+                    hasCapturedContext = true,
+                )
+            // TRUST-8 / CALL-7 / SD-45: cancel the nested call while in flight, and once it has
+            // committed a response (where cancel is a no-op) still fire its abort hooks so an
+            // outer abort or delivered-response handle aborts the nested exchange.
+            call.onAbort {
+                nestedCall.cancel(byDeadline = call.isCallDeadlineFlagSet() && !call.isCancelled)
+                nestedCall.fireAbortHooks(finalAbort = true)
+            }
+            AsyncDriver.start(nestedCall, exec)
+        }
+    }
+
+    private companion object {
+        private val directExecutor: Executor = Executor { it.run() }
     }
 }

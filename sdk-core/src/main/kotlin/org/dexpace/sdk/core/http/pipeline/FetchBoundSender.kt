@@ -20,14 +20,15 @@ import java.io.InterruptedIOException
 import java.net.URL
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Side-pipeline [Sender] bound to a single bearer token fetch (SD-52, SD-57, AUTH-42, CALL-15).
  *
- * Carries the starting call's trusted-origin set (trust root plus ancestor `trustOrigin` entries)
- * and cancels every active side request when [cancelAll] is invoked (for example when the last
- * waiter leaves a detached fetch).
+ * Carries the starting call's trusted-origin set and ancestor secret registry, and cancels every
+ * active side request when [cancelAll] is invoked (for example when the last waiter leaves a
+ * detached fetch).
  *
  * - When [boundCall] is `null` (detached executor fetch), each side call has `parent = null` and
  *   uses only the side pipeline's defaults merged with per-request [RequestOptions] (never the
@@ -38,11 +39,12 @@ import java.util.concurrent.locks.ReentrantLock
 internal class FetchBoundSender private constructor(
     private val mainPlan: CallPlan?,
     private val trustRoot: URL?,
-    private val ancestorExtraOrigins: Array<Origin>?,
+    private val ancestorOverrides: AncestorSideOverrides?,
     private val boundCall: Call?,
     private val starterExecutor: Executor?,
 ) : Sender {
     private val lock = ReentrantLock()
+    private val cachedOverridePlan: AtomicReference<CallPlan?> = AtomicReference(null)
     private var cancelled: Boolean = false
     private val activeCalls: MutableList<Call> = ArrayList(2)
     private val activeFutures: MutableList<CompletableFuture<Response>> = ArrayList(2)
@@ -52,7 +54,7 @@ internal class FetchBoundSender private constructor(
         request: Request,
         options: RequestOptions,
     ): Response {
-        val effectivePlan = resolveEffectivePlan()
+        val effectivePlan = SidePipeline.resolveEffectiveSidePlan(mainPlan, ancestorOverrides, cachedOverridePlan)
         val merged = effectivePlan.mergedDefaults.merge(options)
         val call = createSideCall(effectivePlan, merged, request, captured = null, callExecutor = null)
         registerCallOrThrow(call)
@@ -69,20 +71,28 @@ internal class FetchBoundSender private constructor(
         executor: Executor,
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
-        val effectivePlan = resolveEffectivePlan()
+        val effectivePlan = SidePipeline.resolveEffectiveSidePlan(mainPlan, ancestorOverrides, cachedOverridePlan)
         val merged = effectivePlan.mergedDefaults.merge(options)
         return AsyncDriver.capturing(effectivePlan) { captured ->
             val call = createSideCall(effectivePlan, merged, request, captured = captured, callExecutor = executor)
             if (!registerCallIfActive(call)) {
                 return Futures.failed(InterruptedIOException("Token fetch cancelled"))
             }
-            val future = AsyncDriver.start(call, executor)
-            registerFutureOrCancel(future)
-            future.whenComplete { _, _ ->
+            var started: CompletableFuture<Response>? = null
+            try {
+                val future = AsyncDriver.start(call, executor)
+                started = future
+                registerFutureOrCancel(future)
+                future.whenComplete { _, _ ->
+                    unregisterCall(call)
+                    unregisterFuture(future)
+                }
+                future
+            } catch (t: Throwable) {
                 unregisterCall(call)
-                unregisterFuture(future)
+                started?.let { unregisterFuture(it) }
+                throw t
             }
-            future
         }
     }
 
@@ -113,40 +123,22 @@ internal class FetchBoundSender private constructor(
     override fun toString(): String =
         "FetchBoundSender(transport=${mainPlan?.transport?.javaClass?.simpleName ?: "none"})"
 
-    private fun resolveEffectivePlan(): CallPlan {
-        val plan =
-            checkNotNull(mainPlan) {
-                "Call.NONE does not belong to a pipeline and has no sideSender"
-            }
-        val base = plan.sidePlan()
-        val extra = ancestorExtraOrigins ?: return base
-        return base.withTrustedOrigins(extra)
-    }
-
     private fun createSideCall(
         effectivePlan: CallPlan,
         mergedOptions: RequestOptions,
         request: Request,
         captured: CapturedContext?,
         callExecutor: Executor?,
-    ): Call {
-        val parent = boundCall?.takeIf { it !== Call.NONE }
-        val context =
-            captured ?: if (effectivePlan.hasCallSpan) CapturedContext.forCallSpanOnly() else CapturedContext.empty
-        return Call(
-            id = Call.nextId(),
-            options = mergedOptions,
-            clock = effectivePlan.clock,
+    ): Call =
+        SidePipeline.newSideCall(
+            effectivePlan = effectivePlan,
+            mergedOptions = mergedOptions,
+            request = request,
             trustRoot = trustRoot,
-            parent = parent,
-            isSideCall = true,
-            plan = effectivePlan,
-            initialRequest = request,
-            context = context,
+            parent = boundCall?.takeIf { it !== Call.NONE },
+            captured = captured,
             callExecutor = callExecutor ?: boundCall?.callExecutor ?: starterExecutor,
-            hasCapturedContext = captured != null,
         )
-    }
 
     @Throws(IOException::class)
     private fun registerCallOrThrow(call: Call) {
@@ -203,7 +195,7 @@ internal class FetchBoundSender private constructor(
             FetchBoundSender(
                 mainPlan = starterCall.plan,
                 trustRoot = starterCall.trustRoot,
-                ancestorExtraOrigins = SidePipeline.collectAncestorExtraOrigins(starterCall),
+                ancestorOverrides = SidePipeline.collectAncestorSideOverrides(starterCall),
                 boundCall = boundCall,
                 starterExecutor = starterCall.callExecutor ?: starterCall.plan?.executor,
             )

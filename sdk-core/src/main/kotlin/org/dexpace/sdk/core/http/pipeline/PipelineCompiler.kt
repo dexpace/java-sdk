@@ -204,11 +204,12 @@ internal object PipelineCompiler {
         val compiledSecretHeaders = compileSecretHeaders(buildSlots.secretHeaders)
         val compiledSecretHeaderNames =
             compiledSecretHeaders.mapTo(HashSet(compiledSecretHeaders.size)) { it.caseInsensitiveName }
-        val compiledSecretQueryParams = UrlParts.normalizeQueryParamNames(buildSlots.secretQueryParameters)
+        val compiledSecretQueryParams = UrlParts.normalizeLiteralQueryParamNames(buildSlots.secretQueryParameters)
         val compiledTrustedOrigins =
             if (snapshot.trustedOrigins.isEmpty()) CallPlan.emptyOrigins else snapshot.trustedOrigins.toTypedArray()
         val compiledSinks =
             if (buildSlots.eventSinks.isEmpty()) CallPlan.emptyEventSinks else buildSlots.eventSinks.toTypedArray()
+        val transportNonBlocking = isTransportNonBlocking(snapshot.transport)
         val describeText =
             buildDescription(
                 snapshot,
@@ -218,6 +219,7 @@ internal object PipelineCompiler {
                 buildSlots,
                 compiledSecretHeaders,
                 unmatched,
+                transportNonBlocking,
             )
         return CallPlan(
             transport = snapshot.transport,
@@ -230,11 +232,11 @@ internal object PipelineCompiler {
             propagators = buildPropagatorArray(buildSlots.propagators),
             canUseFastPath =
                 canUseFastPath(
-                    snapshot,
                     callResolved,
                     attemptResolved,
                     buildSlots,
                     compiledTrustedOrigins,
+                    transportNonBlocking,
                 ),
             describeText = describeText,
             snapshot = snapshot,
@@ -245,15 +247,16 @@ internal object PipelineCompiler {
             secretQueryParamNames = compiledSecretQueryParams,
             trustedOrigins = compiledTrustedOrigins,
             secretHeaders = compiledSecretHeaders,
+            transportIsNonBlocking = transportNonBlocking,
         )
     }
 
     private fun canUseFastPath(
-        snapshot: BuilderSnapshot,
         callResolved: ResolvedPosition,
         attemptResolved: ResolvedPosition,
         buildSlots: BuildSlotAccumulator,
         compiledTrustedOrigins: Array<Origin>,
+        transportNonBlocking: Boolean,
     ): Boolean {
         val hasHandlers = callResolved.stage != null || attemptResolved.stage != null
         val hasSlots =
@@ -264,8 +267,10 @@ internal object PipelineCompiler {
         return !hasHandlers &&
             !hasSlots &&
             buildSlots.callSpanLifecycle == null &&
-            !isTransportNonBlocking(snapshot.transport) &&
-            compiledTrustedOrigins.isEmpty()
+            !transportNonBlocking &&
+            compiledTrustedOrigins.isEmpty() &&
+            buildSlots.secretHeaders.isEmpty() &&
+            buildSlots.secretQueryParameters.isEmpty()
     }
 
     private fun compileSecretHeaders(registered: List<HttpHeaderName>): Array<HttpHeaderName> =
@@ -361,7 +366,7 @@ internal object PipelineCompiler {
                 continue
             }
             val scopeState = InstallScopeState(pid, indexed.entryIndex, collectedHandlers, buildSlots)
-            val scope = HttpPipeline.Builder(transport, scopeState)
+            val scope = HttpPipeline.Builder.create(transport, scopeState)
             try {
                 indexed.plugin.install(scope)
             } finally {
@@ -550,6 +555,7 @@ internal object PipelineCompiler {
             add(Stage.TransportStage)
         }.toTypedArray()
 
+    @Suppress("LongParameterList")
     private fun buildDescription(
         snapshot: BuilderSnapshot,
         indexedPlugins: List<IndexedPlugin>,
@@ -558,9 +564,10 @@ internal object PipelineCompiler {
         slots: BuildSlotAccumulator,
         compiledSecretHeaders: Array<HttpHeaderName>,
         unmatched: List<String>,
+        transportNonBlocking: Boolean,
     ): String {
         val transportName = describeTransportClass(snapshot.transport.javaClass)
-        val transportMode = if (isTransportNonBlocking(snapshot.transport)) "non-blocking" else "blocking"
+        val transportMode = if (transportNonBlocking) "non-blocking" else "blocking"
         return buildString {
             appendLine("HttpPipeline")
             appendLine("  transport: $transportName ($transportMode)")
@@ -666,8 +673,19 @@ internal object PipelineCompiler {
         }
     }
 
-    private fun isTransportNonBlocking(transport: HttpTransport): Boolean =
-        try {
+    /**
+     * Determines whether [transport] supports non-blocking [HttpTransport.executeAsync] dispatch.
+     *
+     * Internal pipeline transports declare their capability directly via [NonBlockingAwareTransport]
+     * without reflection; arbitrary third-party [HttpTransport] implementations fall back to
+     * checking whether they override [HttpTransport.executeAsync] (since [HttpTransport] is a
+     * single-abstract-method SPI with a default `executeAsync` returning `null`).
+     */
+    internal fun isTransportNonBlocking(transport: HttpTransport): Boolean {
+        if (transport is NonBlockingAwareTransport) {
+            return transport.isNonBlocking
+        }
+        return try {
             val method =
                 transport.javaClass.getMethod(
                     "executeAsync",
@@ -678,6 +696,15 @@ internal object PipelineCompiler {
         } catch (_: NoSuchMethodException) {
             false
         }
+    }
+}
+
+/**
+ * Capability marker implemented by internal [HttpTransport] wrappers (such as
+ * `HttpPipeline.asTransport()`) to declare non-blocking dispatch without reflection.
+ */
+internal interface NonBlockingAwareTransport {
+    val isNonBlocking: Boolean
 }
 
 /**

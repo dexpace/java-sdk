@@ -92,6 +92,23 @@ public data class Headers private constructor(
         return snapshot.entries
     }
 
+    @JvmSynthetic
+    internal fun isEmpty(): Boolean = headersMap.isEmpty()
+
+    @JvmSynthetic
+    internal fun rawEntries(): Set<Map.Entry<String, List<String>>> = headersMap.entries
+
+    /**
+     * Iterates the internal header map directly without allocating a defensive [LinkedHashMap]
+     * snapshot. Keys are canonical lower-case header names.
+     */
+    @JvmSynthetic
+    internal inline fun forEachEntry(action: (name: String, values: List<String>) -> Unit) {
+        for ((name, values) in rawEntries()) {
+            action(name, values)
+        }
+    }
+
     /** Returns a new [Builder] initialized with the existing headers. */
     public fun newBuilder(): Builder = Builder(this)
 

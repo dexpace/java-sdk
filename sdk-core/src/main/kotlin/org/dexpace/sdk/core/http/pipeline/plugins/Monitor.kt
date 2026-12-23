@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.events.IdleAwareEventSink
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import java.util.concurrent.ConcurrentHashMap
@@ -158,7 +159,10 @@ public class Monitor private constructor(
         }
     }
 
-    private inner class MonitorEventSink : EventSink {
+    private inner class MonitorEventSink : EventSink, IdleAwareEventSink {
+        override val hasSubscribers: Boolean
+            get() = activeCount != 0
+
         override fun observes(definition: EventDefinition<*>): Boolean =
             activeCount != 0 && !subscribersByDefinition[definition].isNullOrEmpty() && delivering.get() != true
 
@@ -220,6 +224,11 @@ public class Monitor private constructor(
         @JvmStatic
         public fun create(): Monitor = Monitor(loggerOverride = null)
 
+        /**
+         * Deliberate internal test seam injecting a test [ClientLogger]: [Monitor] has no builder
+         * or public logger setter, so tests use this factory to verify `WARN` logging and
+         * secondary-failure isolation without mutating global SLF4J state.
+         */
         @JvmSynthetic
         internal fun createForTesting(logger: ClientLogger): Monitor = Monitor(loggerOverride = logger)
     }

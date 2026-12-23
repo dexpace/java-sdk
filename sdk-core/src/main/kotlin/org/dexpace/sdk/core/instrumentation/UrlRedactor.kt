@@ -105,8 +105,13 @@ public object UrlRedactor {
                         url = url,
                         authority = authority,
                         atIndex = atIndex,
-                        allowedNormalized = UrlParts.normalizeQueryParamNames(allowedQueryParams),
-                        secretNormalized = UrlParts.normalizeQueryParamNames(secretQueryParams),
+                        allowedNormalized =
+                            if (allowedQueryParams === DEFAULT_ALLOWED) {
+                                DEFAULT_ALLOWED
+                            } else {
+                                UrlParts.normalizeLiteralQueryParamNames(allowedQueryParams)
+                            },
+                        secretNormalized = UrlParts.normalizeLiteralQueryParamNames(secretQueryParams),
                     )
                 }
             }
@@ -185,7 +190,8 @@ public object UrlRedactor {
         return when {
             leadingSlashes > AUTHORITY_SLASHES -> MALFORMED
             leadingSlashes == AUTHORITY_SLASHES -> maskAuthorityUserinfo(base, authStart = AUTHORITY_SLASHES) + suffix
-            schemeSep > 0 && isValidScheme(base, schemeSep) -> redactUnparseableSchemeAuthority(base, schemeSep, suffix)
+            schemeSep > 0 && UrlParts.isValidScheme(base, schemeSep) ->
+                redactUnparseableSchemeAuthority(base, schemeSep, suffix)
             colon > 0 && isAuthorityRequiredScheme(base.substring(0, colon)) -> MALFORMED
             leadingSlashes == 0 -> maskAuthorityUserinfo(base, authStart = likelyAuthorityStart(base)) + suffix
             else -> base + suffix
@@ -247,25 +253,6 @@ public object UrlRedactor {
             append(base, atIndex, base.length)
         }
     }
-
-    private fun isValidScheme(
-        value: String,
-        endExclusive: Int,
-    ): Boolean {
-        if (endExclusive <= 0 || !isAsciiLetter(value[0])) {
-            return false
-        }
-        for (i in 1 until endExclusive) {
-            if (!isSchemeChar(value[i])) {
-                return false
-            }
-        }
-        return true
-    }
-
-    private fun isSchemeChar(c: Char): Boolean = isAsciiLetter(c) || c in '0'..'9' || c in "+-."
-
-    private fun isAsciiLetter(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z'
 
     private fun rebuild(
         url: URL,

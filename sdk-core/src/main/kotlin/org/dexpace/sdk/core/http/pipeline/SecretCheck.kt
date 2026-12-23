@@ -8,6 +8,8 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.hasAnySecretQueryParams
+import org.dexpace.sdk.core.client.isSecretQueryParam
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
@@ -61,40 +63,39 @@ internal object SecretCheck {
             return request
         }
         if (call.isSideCall && call.hop == 0) {
-            rejectUntrustedSideRequest(
+            rejectUntrustedSideRequest(request, call, plan)
+            return request
+        }
+        if (call.parent == null) {
+            return stripUntrusted(
                 request = request,
+                call = call,
                 secretHeaders = plan.secretHeaders,
                 secretQueryParamsNormalized = plan.secretQueryParamNames,
             )
-            return request
         }
-        return stripUntrusted(
-            request = request,
-            call = call,
-            secretHeaders = plan.secretHeaders,
-            secretQueryParamsNormalized = plan.secretQueryParamNames,
-        )
+        return stripUntrustedWithAncestors(request, call, plan)
     }
 
     /**
      * Enforces SD-52 rule (1) on a side call's first hop: if an untrusted [request] carries any
-     * registered secret header, registered secret query parameter, or URL userinfo, throws
-     * [IllegalStateException] naming the secret(s) and redacted origin (never secret values) and
-     * stating either that `trustOrigin(...)` allows it or, for origin-less URLs, that no setting
-     * does.
+     * registered secret header, registered secret query parameter, or URL userinfo (including
+     * secrets registered on ancestor pipelines), throws [IllegalStateException] naming the
+     * secret(s) and redacted origin (never secret values) and stating either that `trustOrigin(...)`
+     * allows it or, for origin-less URLs, that no setting does.
      */
     private fun rejectUntrustedSideRequest(
         request: Request,
-        secretHeaders: Array<HttpHeaderName>,
-        secretQueryParamsNormalized: Set<String>,
+        call: Call,
+        plan: CallPlan,
     ) {
-        val presentHeaders = findPresentSecretHeaders(request, secretHeaders)
+        val presentHeaders = findPresentSecretHeadersForCall(request, call, plan)
         val url = request.url
         val hasUserinfo = UrlParts.userinfoEndIndex(url.authority) >= 0
         val rawQuery = url.query
         val presentQueryNames =
-            if (secretQueryParamsNormalized.isNotEmpty() && !rawQuery.isNullOrEmpty()) {
-                findPresentSecretQueryParams(rawQuery, secretQueryParamsNormalized)
+            if (call.hasAnySecretQueryParams() && !rawQuery.isNullOrEmpty()) {
+                findPresentSecretQueryParams(rawQuery) { call.isSecretQueryParam(it) }
             } else {
                 null
             }
@@ -117,21 +118,21 @@ internal object SecretCheck {
     }
 
     private fun formatSecretDescriptions(
-        headers: Set<String>?,
+        headers: Set<HttpHeaderName>?,
         queryNames: Set<String>?,
         hasUserinfo: Boolean,
     ): String =
         buildList {
-            headers?.forEach { add("header '$it'") }
+            headers?.forEach { add("header '${it.caseSensitiveName}'") }
             queryNames?.forEach { add("query parameter '$it'") }
             if (hasUserinfo) {
                 add("URL userinfo")
             }
         }.joinToString(", ")
 
-    private fun findPresentSecretQueryParams(
+    private inline fun findPresentSecretQueryParams(
         rawQuery: String,
-        secretNormalized: Set<String>,
+        isSecret: (String) -> Boolean,
     ): LinkedHashSet<String>? {
         var found: LinkedHashSet<String>? = null
         var cursor = 0
@@ -143,7 +144,7 @@ internal object SecretCheck {
                 val eq = segment.indexOf('=')
                 val encodedName = if (eq < 0) segment else segment.substring(0, eq)
                 val normalized = UrlParts.normalizeQueryParamName(encodedName)
-                if (normalized in secretNormalized) {
+                if (isSecret(normalized)) {
                     val set = found ?: LinkedHashSet<String>().also { found = it }
                     set.add(normalized)
                 }
@@ -163,17 +164,42 @@ internal object SecretCheck {
         secretQueryParamsNormalized: Set<String>,
     ): Request {
         val removedHeaders = findPresentSecretHeaders(request, secretHeaders)
+        val rawQuery = request.url.query
+        val queryStrip =
+            if (secretQueryParamsNormalized.isNotEmpty() && !rawQuery.isNullOrEmpty()) {
+                stripQueryParameters(rawQuery) { it in secretQueryParamsNormalized }
+            } else {
+                null
+            }
+        return applyStripping(request, call, removedHeaders, queryStrip)
+    }
+
+    private fun stripUntrustedWithAncestors(
+        request: Request,
+        call: Call,
+        plan: CallPlan,
+    ): Request {
+        val removedHeaders = findPresentSecretHeadersForCall(request, call, plan)
+        val rawQuery = request.url.query
+        val queryStrip =
+            if (call.hasAnySecretQueryParams() && !rawQuery.isNullOrEmpty()) {
+                stripQueryParameters(rawQuery) { call.isSecretQueryParam(it) }
+            } else {
+                null
+            }
+        return applyStripping(request, call, removedHeaders, queryStrip)
+    }
+
+    private fun applyStripping(
+        request: Request,
+        call: Call,
+        removedHeaders: LinkedHashSet<HttpHeaderName>?,
+        queryStrip: QueryStripResult?,
+    ): Request {
         val url = request.url
         val authority = url.authority
         val atIndex = UrlParts.userinfoEndIndex(authority)
         val hasUserinfo = atIndex >= 0
-        val rawQuery = url.query
-        val queryStrip =
-            if (secretQueryParamsNormalized.isNotEmpty() && !rawQuery.isNullOrEmpty()) {
-                stripQueryParameters(rawQuery, secretQueryParamsNormalized)
-            } else {
-                null
-            }
 
         if (removedHeaders == null && !hasUserinfo && queryStrip == null) {
             return request
@@ -192,11 +218,8 @@ internal object SecretCheck {
                         url(cleanedUrl)
                     }
                     if (removedHeaders != null) {
-                        for (i in secretHeaders.indices) {
-                            val header = secretHeaders[i]
-                            if (request.headers.contains(header)) {
-                                removeHeader(header)
-                            }
+                        for (header in removedHeaders) {
+                            removeHeader(header)
                         }
                     }
                 }.build()
@@ -204,7 +227,9 @@ internal object SecretCheck {
         call.emitIfObserved(CoreEvents.SECRET_STRIPPED) {
             SecretStripped(
                 callId = call.id,
-                headerNames = removedHeaders ?: emptySet(),
+                headerNames =
+                    removedHeaders?.mapTo(LinkedHashSet(removedHeaders.size)) { it.caseSensitiveName }
+                        ?: emptySet(),
                 queryParameterNames = queryStrip?.removedNames ?: emptySet(),
                 targetOrigin = Origin.redactedTargetOrigin(url),
             )
@@ -212,17 +237,42 @@ internal object SecretCheck {
         return cleanedRequest
     }
 
+    private fun findPresentSecretHeadersForCall(
+        request: Request,
+        call: Call,
+        plan: CallPlan,
+    ): LinkedHashSet<HttpHeaderName>? {
+        if (call.parent == null) {
+            return findPresentSecretHeaders(request, plan.secretHeaders)
+        }
+        var removed: LinkedHashSet<HttpHeaderName>? = null
+        val headers = request.headers
+        var cur: Call? = call
+        while (cur != null) {
+            val secretHeaders = cur.plan?.secretHeaders ?: CallPlan.emptySecretHeaders
+            for (i in secretHeaders.indices) {
+                val name = secretHeaders[i]
+                if (headers.contains(name)) {
+                    val set = removed ?: LinkedHashSet<HttpHeaderName>().also { removed = it }
+                    set.add(name)
+                }
+            }
+            cur = cur.parent
+        }
+        return removed
+    }
+
     private fun findPresentSecretHeaders(
         request: Request,
         secretHeaders: Array<HttpHeaderName>,
-    ): LinkedHashSet<String>? {
-        var removed: LinkedHashSet<String>? = null
+    ): LinkedHashSet<HttpHeaderName>? {
+        var removed: LinkedHashSet<HttpHeaderName>? = null
         val headers = request.headers
         for (i in secretHeaders.indices) {
             val name = secretHeaders[i]
             if (headers.contains(name)) {
-                val set = removed ?: LinkedHashSet<String>().also { removed = it }
-                set.add(name.caseSensitiveName)
+                val set = removed ?: LinkedHashSet<HttpHeaderName>().also { removed = it }
+                set.add(name)
             }
         }
         return removed
@@ -239,13 +289,13 @@ internal object SecretCheck {
     )
 
     /**
-     * Strips every `&`- or `;`-separated query segment whose normalized name (UTF-8 decoded and
-     * lower-cased via [UrlParts.normalizeQueryParamName]) is in [secretNormalized]. Keeps all
-     * other segments byte-exact. Returns `null` when nothing matched.
+     * Strips every `&`- or `;`-separated query segment whose normalized name (RFC 3986 UTF-8
+     * decoded and lower-cased via [UrlParts.normalizeQueryParamName]) satisfies [isSecret]. Keeps
+     * all other segments byte-exact. Returns `null` when nothing matched.
      */
-    private fun stripQueryParameters(
+    private inline fun stripQueryParameters(
         rawQuery: String,
-        secretNormalized: Set<String>,
+        isSecret: (String) -> Boolean,
     ): QueryStripResult? {
         var removed: LinkedHashSet<String>? = null
         val kept = ArrayList<KeptSegment>()
@@ -259,7 +309,7 @@ internal object SecretCheck {
                 val eq = segment.indexOf('=')
                 val encodedName = if (eq < 0) segment else segment.substring(0, eq)
                 val normalized = UrlParts.normalizeQueryParamName(encodedName)
-                if (normalized in secretNormalized) {
+                if (isSecret(normalized)) {
                     val set = removed ?: LinkedHashSet<String>().also { removed = it }
                     set.add(normalized)
                 } else {

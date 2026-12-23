@@ -13,7 +13,9 @@ import org.dexpace.sdk.core.http.pipeline.CallPlan
 import org.dexpace.sdk.core.http.pipeline.SidePipeline
 import org.dexpace.sdk.core.http.pipeline.events.CallPhase
 import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
+import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.events.IdleAwareEventSink
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
@@ -56,22 +58,25 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
  * Safe to share across threads participating in the same call. Flags, blocking regions, and abort
  * hooks coordinate through atomic compare-and-set operations without monitors.
  */
-public class Call internal constructor(
+public class Call private constructor(
     /** Process-unique call identifier (`0` for [NONE]). */
     public val id: Long,
     /** Effective merged [RequestOptions] for this call. */
     public val options: RequestOptions,
     clock: Clock,
     trustRoot: URL? = null,
+    @get:JvmSynthetic
     internal val parent: Call? = null,
     isSideCall: Boolean = false,
     plan: CallPlan? = null,
+    @get:JvmSynthetic
     internal val initialRequest: Request? = null,
     /**
      * Thread-bound context captured at `sendAsync` (and any active call span), restorable on any
      * thread via [CapturedContext.restore] (SD-47, CALL-11). Empty on blocking `send` and [NONE].
      */
     public val context: CapturedContext = CapturedContext.empty,
+    @get:JvmSynthetic
     internal val callExecutor: Executor? = null,
     hasCapturedContext: Boolean = false,
 ) {
@@ -79,32 +84,54 @@ public class Call internal constructor(
     // wrapper carrying an explicit trust root (only used by unbound `sideSender` calls).
     private val clockOrPlan: Any
 
+    @get:JvmSynthetic
     internal val plan: CallPlan? get() = resolvePlan(clockOrPlan)
+
+    @get:JvmSynthetic
     internal val clock: Clock get() = resolveClock(clockOrPlan)
+
+    @get:JvmSynthetic
     internal val trustRoot: URL? get() = resolveTrustRoot(clockOrPlan, parent, options, initialRequest)
+
+    @get:JvmSynthetic
     internal val isSideCall: Boolean get() = (flags and FLAG_SIDE_CALL) != 0
+
+    @get:JvmSynthetic
     internal val hasCapturedContext: Boolean get() = (flags and FLAG_CAPTURED_CONTEXT) != 0
+
+    @get:JvmSynthetic
+    internal val isAsync: Boolean get() = (flags and FLAG_ASYNC) != 0
+
+    @get:JvmSynthetic
     internal val callSpan: Span? get() = context.callSpan
 
     /** Current redirect hop count (starts at `0` and increments on each followed redirect). */
     @Volatile
     public var hop: Int = 0
+        @JvmSynthetic
         internal set
 
     /** Current transport attempt count within the active hop (starts at `1`, resets on each hop). */
     @Volatile
     public var attempt: Int = 1
+        @JvmSynthetic
         internal set
 
     /** Total transport attempts dispatched across all hops of this call (for events). */
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var totalAttempts: Int = 0
 
     /** Innermost running interceptor invocation on the main path, or `null` when outside one. */
     @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var currentForkOwner: Any? = null
 
     /** True when the current transport send is an auth challenge replay inside the active attempt. */
     @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var isReplay: Boolean = false
 
     @Volatile
@@ -114,6 +141,8 @@ public class Call internal constructor(
     private var abortPhaseByte: Byte = -1
 
     /** Current lifecycle phase encoded as one of `PHASE_*` for event reporting. */
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var phase: Int
         get() = phaseByte.toInt()
         set(value) {
@@ -121,6 +150,8 @@ public class Call internal constructor(
         }
 
     // First lifecycle phase observed when aborting (cancel or call-deadline expiry), or -1 if unset.
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var abortPhase: Int
         get() = abortPhaseByte.toInt()
         set(value) {
@@ -129,8 +160,8 @@ public class Call internal constructor(
 
     // The state fields below are JVM fields for their atomic updaters; @field:JvmSynthetic keeps
     // Java code, which a hook, transport or authenticator handed this Call could be, from naming them.
-    // Flags word: FLAG_CANCELLED (1), FLAG_CALL_DEADLINE (2), FLAG_DONE (4), plus immutable
-    // construction bits FLAG_HAS_CALL_DEADLINE (8), FLAG_SIDE_CALL (16), FLAG_CAPTURED_CONTEXT (32).
+    // Flags word: FLAG_CANCELLED (1), FLAG_CALL_DEADLINE (2), FLAG_DONE (4), plus construction/driver
+    // bits FLAG_HAS_CALL_DEADLINE (8), FLAG_SIDE_CALL (16), FLAG_CAPTURED_CONTEXT (32), FLAG_ASYNC (64).
     // Updated after construction exclusively via FLAGS_UPDATER compare-and-set loops (Lincheck-safe).
     @Volatile
     @field:JvmSynthetic
@@ -157,23 +188,34 @@ public class Call internal constructor(
 
     // Call deadline computed once at construction, saturating (CALL-4): absent when bound, with no timeout,
     // or when it would end at or past NO_DEADLINE.
+    @get:JvmSynthetic
     internal val hasCallDeadline: Boolean
         get() = (flags and FLAG_HAS_CALL_DEADLINE) != 0
+
+    @get:JvmSynthetic
     internal val callDeadlineNanos: Long
 
     // Attempt deadline managed by Retry, SingleAttemptStage in its place, or the empty pipeline's fast path.
     @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var hasAttemptDeadline: Boolean = false
 
     @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var attemptDeadlineNanos: Long = 0L
 
     // Call start timestamp (monotonic nanos), recorded only when needed (deadline or observed event).
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var startNanos: Long = UNSET_START_NANOS
 
+    @get:JvmSynthetic
     internal val hasStartNanos: Boolean
         get() = startNanos != UNSET_START_NANOS
 
+    @JvmSynthetic
     internal fun recordStartNanos(now: Long) {
         startNanos = if (now == UNSET_START_NANOS) UNSET_START_NANOS + 1L else now
     }
@@ -448,12 +490,27 @@ public class Call internal constructor(
         deliverEvent(plan, event, payload, id)
     }
 
-    // ---- Internal deadline & slot lifecycle helpers -------------------------------------------
+    // ---- Internal deadline, secret & slot lifecycle helpers -----------------------------------
 
+    @JvmSynthetic
+    internal fun markAsync() {
+        while (true) {
+            val cur = flags
+            if ((cur and FLAG_ASYNC) != 0) {
+                return
+            }
+            if (flagsUpdater.compareAndSet(this, cur, cur or FLAG_ASYNC)) {
+                return
+            }
+        }
+    }
+
+    @JvmSynthetic
     internal fun attachCallSpan(span: Span) {
         context.attachCallSpan(span)
     }
 
+    @JvmSynthetic
     internal fun startAttemptDeadline() {
         if (parent != null) {
             return
@@ -473,6 +530,7 @@ public class Call internal constructor(
         }
     }
 
+    @JvmSynthetic
     internal fun stopAttemptDeadline() {
         hasAttemptDeadline = false
     }
@@ -482,6 +540,7 @@ public class Call internal constructor(
      * [includeOwnAttempt] `false` this call's own attempt deadline is left out, as for a Retry backoff,
      * which no attempt deadline of its own bounds (CALL-4, RETRY-46).
      */
+    @JvmSynthetic
     internal fun hasAnyDeadlineInForce(includeOwnAttempt: Boolean = true): Boolean {
         var cur: Call? = this
         while (cur != null) {
@@ -493,12 +552,16 @@ public class Call internal constructor(
         return false
     }
 
+    @JvmSynthetic
     internal fun isCallDeadlineFlagSet(): Boolean = (flags and FLAG_CALL_DEADLINE) != 0
 
+    @JvmSynthetic
     internal fun isDone(): Boolean = (flags and FLAG_DONE) != 0
 
+    @JvmSynthetic
     internal fun isAborted(): Boolean = (flags and ABORT_MASK) != 0
 
+    @JvmSynthetic
     internal fun isSelfOrAncestorAborted(): Boolean {
         var cur: Call? = this
         while (cur != null) {
@@ -510,6 +573,7 @@ public class Call internal constructor(
         return false
     }
 
+    @JvmSynthetic
     internal fun isCallDeadlineExceededNow(): Boolean {
         var anyDeadline = false
         var cur: Call? = this
@@ -536,6 +600,7 @@ public class Call internal constructor(
         return false
     }
 
+    @JvmSynthetic
     internal fun isAttemptDeadlineExceededNow(): Boolean {
         var anyAttempt = false
         var cur: Call? = this
@@ -613,6 +678,7 @@ public class Call internal constructor(
      * Checks flags and active deadlines without allocating a [Duration], throwing the exact
      * cancellation or deadline exception if this call cannot proceed.
      */
+    @JvmSynthetic
     @Throws(IOException::class)
     internal fun checkFlagsAndDeadlines() {
         val failure: IOException? =
@@ -633,6 +699,7 @@ public class Call internal constructor(
      * call/attempt deadlines without rejecting an ambient interrupt on the submitting thread
      * (async calls are cancelled via [Call], not the caller thread's interrupt flag).
      */
+    @JvmSynthetic
     @Throws(IOException::class)
     internal fun checkFlagsAndDeadlinesAsync() {
         val failure: IOException? =
@@ -648,6 +715,7 @@ public class Call internal constructor(
     }
 
     /** Returns the exception matching this call's current abort flag. */
+    @JvmSynthetic
     internal fun abortException(cause: Throwable? = null): IOException =
         if (isCallDeadlineFlagSet() && !isCancelled) {
             DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
@@ -659,14 +727,17 @@ public class Call internal constructor(
             }
         }
 
+    @JvmSynthetic
     internal fun requirePlan(): CallPlan = checkNotNull(plan) { "Call has no attached CallPlan" }
 
+    @JvmSynthetic
     internal fun requireInitialRequest(): Request = checkNotNull(initialRequest) { "Call has no initial Request" }
 
     /**
      * Returns the exception matching whichever deadline fired (call deadline wins over attempt
      * deadline).
      */
+    @JvmSynthetic
     internal fun deadlineException(
         cause: Throwable? = null,
         boundWasCallDeadline: Boolean = false,
@@ -680,6 +751,7 @@ public class Call internal constructor(
 
     // ---- Internal flags, cancellation, and hook transitions -----------------------------------
 
+    @JvmSynthetic
     internal fun casRegionState(
         expected: Any?,
         update: Any?,
@@ -689,6 +761,7 @@ public class Call internal constructor(
      * Marks this call done (delivery or terminal failure) iff no abort flag is set.
      * Returns `true` if delivery/completion won the race against cancellation/deadline.
      */
+    @JvmSynthetic
     internal fun tryMarkDone(): Boolean {
         while (true) {
             val cur = flags
@@ -716,6 +789,7 @@ public class Call internal constructor(
      * 3. Outside the lock: cancel snapshotted forks, cascade to bound calls with this abort kind,
      *    fire attempt `onAbort` hooks, and resume any active suspended leaf.
      */
+    @JvmSynthetic
     internal fun cancel(byDeadline: Boolean = false): Boolean {
         if (this === NONE) {
             return false
@@ -735,6 +809,7 @@ public class Call internal constructor(
         return true
     }
 
+    @JvmSynthetic
     internal fun fireAbortHooks(finalAbort: Boolean) {
         val marker = if (finalAbort) callAborted else attemptAborted
         while (true) {
@@ -759,6 +834,7 @@ public class Call internal constructor(
         }
     }
 
+    @JvmSynthetic
     internal fun resetAttemptAbortHooks() {
         while (true) {
             val cur = abortHooks
@@ -776,6 +852,7 @@ public class Call internal constructor(
      * in its place, by proceeding again or through another transport, is not aborted for it (CALL-7).
      * Live hooks, such as the delivered response's, stay, which [resetAttemptAbortHooks] would drop.
      */
+    @JvmSynthetic
     internal fun clearExpiredAttempt() {
         abortHooksUpdater.compareAndSet(this, attemptAborted, null)
     }
@@ -784,12 +861,14 @@ public class Call internal constructor(
      * Makes a hook registered from now on run at once (CALL-7). For a call that ended with no response:
      * an attempt that expired may register one still, which nothing would run otherwise.
      */
+    @JvmSynthetic
     internal fun refuseLateAbortHooks() {
         abortHooksUpdater.compareAndSet(this, null, attemptAborted)
     }
 
     // ---- Internal wait helpers (SD-50) --------------------------------------------------------
 
+    @JvmSynthetic
     @Throws(IOException::class)
     internal fun throwIfAborted() {
         if (isAborted()) {
@@ -831,36 +910,12 @@ public class Call internal constructor(
     }
 
     /**
-     * Returns how long to wait again after a wait bounded by the earliest deadline in force ended
-     * at its bound, with [leftNanos] the time this call's clock shows left now and
-     * [lastLeftNanos] the time it showed left when that wait began; `0` when the deadline is taken
-     * as reached. A wait can end short of its bound (a foreign future's timed `get`, a clock whose
-     * `sleep` is short), so it is repeated for the time left while the clock moved during the last
-     * wait, and never past [realEndNanos], the `System.nanoTime` reading at which the first bound
-     * runs out, each wait cut to the real time left (CALL-8). With a clock that follows real time
-     * the two agree, and the deadline is reached once the clock says so. A clock that has not
-     * moved, or that has not kept pace with real time by then, such as a fake one, is taken to
-     * have reached it. The time left is measured against the deadline the wait began with, so one
-     * stopped, re-armed or coming into force while it waits is not followed, the limitation the
-     * waits' docs state (#604).
-     */
-    private fun nanosToWaitAgain(
-        leftNanos: Long,
-        lastLeftNanos: Long,
-        realEndNanos: Long,
-    ): Long {
-        if (leftNanos !in 1 until lastLeftNanos) {
-            return 0L
-        }
-        return nanosWithin(leftNanos, realEndNanos)
-    }
-
-    /**
      * Waits for [future] for [boundNanos], the time left before [deadlineNanos], the earliest
      * deadline in force read when the wait began, and again for as long as [nanosToWaitAgain] gives
      * toward that deadline, then throws the last wait's [TimeoutException]. With [NO_DEADLINE], as
      * when the deadline a caller checked for stopped before its reading, it waits without a bound.
      */
+    @JvmSynthetic
     @Throws(InterruptedException::class, ExecutionException::class, TimeoutException::class)
     internal fun <T> getBeforeDeadline(
         future: Future<T>,
@@ -907,69 +962,6 @@ public class Call internal constructor(
         }
     }
 
-    @Throws(IOException::class)
-    private fun <T> awaitUnbounded(future: Future<T>): T {
-        if (Thread.currentThread().isInterrupted) {
-            throw InterruptedIOException(CALL_INTERRUPTED)
-        }
-        return try {
-            future.get()
-        } catch (e: Throwable) {
-            throw translateAwaitThrowable(e, bounded = false, boundWasCallDeadline = false)
-        }
-    }
-
-    private fun translateAwaitThrowable(
-        e: Throwable,
-        bounded: Boolean,
-        boundWasCallDeadline: Boolean,
-    ): Throwable =
-        when (e) {
-            is TimeoutException -> deadlineException(e, boundWasCallDeadline)
-            is InterruptedException -> {
-                Thread.currentThread().interrupt()
-                if (bounded && isSelfOrAncestorAborted()) {
-                    selfOrAncestorAbortException(e)
-                } else {
-                    InterruptedIOException("Await interrupted").apply { initCause(e) }
-                }
-            }
-            is ExecutionException -> unwrapExecutionException(e)
-            is CancellationException ->
-                if (bounded && isSelfOrAncestorAborted()) {
-                    selfOrAncestorAbortException(e)
-                } else {
-                    IOException("Awaited future was cancelled", e)
-                }
-            else -> e
-        }
-
-    @Throws(IOException::class)
-    private fun awaitUntilInsideRegion(wait: TimedWait) {
-        while (true) {
-            checkFlagsAndDeadlines()
-            val arg = nextWaitArgument()
-            if (tryWaitOnce(wait, arg)) {
-                return
-            }
-            if (hasAnyDeadlineInForce() && remainingNanos() <= 0L) {
-                throw deadlineException()
-            }
-        }
-    }
-
-    @Throws(IOException::class)
-    private fun nextWaitArgument(): Duration {
-        if (!hasAnyDeadlineInForce()) {
-            return unboundedWait
-        }
-        val remNanos = remainingNanos()
-        if (remNanos <= 0L) {
-            throw deadlineException()
-        }
-        return Duration.ofNanos(remNanos)
-    }
-
     override fun toString(): String = "Call(id=$id, hop=$hop, attempt=$attempt, cancelled=$isCancelled)"
 
     public companion object {
@@ -979,6 +971,7 @@ public class Call internal constructor(
         internal const val FLAG_HAS_CALL_DEADLINE: Int = 8
         internal const val FLAG_SIDE_CALL: Int = 16
         internal const val FLAG_CAPTURED_CONTEXT: Int = 32
+        internal const val FLAG_ASYNC: Int = 64
         internal const val ABORT_MASK: Int = FLAG_CANCELLED or FLAG_CALL_DEADLINE
 
         /** What [earliestDeadlineNanos] reads with no deadline in force; a deadline is always earlier. */
@@ -1011,8 +1004,39 @@ public class Call internal constructor(
         @JvmField
         public val NONE: Call = Call(id = 0L, options = RequestOptions.EMPTY, clock = Clock.SYSTEM)
 
+        @JvmSynthetic
+        @Suppress("LongParameterList")
+        internal operator fun invoke(
+            id: Long,
+            options: RequestOptions,
+            clock: Clock,
+            trustRoot: URL? = null,
+            parent: Call? = null,
+            isSideCall: Boolean = false,
+            plan: CallPlan? = null,
+            initialRequest: Request? = null,
+            context: CapturedContext = CapturedContext.empty,
+            callExecutor: Executor? = null,
+            hasCapturedContext: Boolean = false,
+        ): Call =
+            Call(
+                id = id,
+                options = options,
+                clock = clock,
+                trustRoot = trustRoot,
+                parent = parent,
+                isSideCall = isSideCall,
+                plan = plan,
+                initialRequest = initialRequest,
+                context = context,
+                callExecutor = callExecutor,
+                hasCapturedContext = hasCapturedContext,
+            )
+
+        @JvmSynthetic
         internal fun nextId(): Long = callIdSeq.incrementAndGet()
 
+        @JvmSynthetic
         internal fun toNanosOrMinValue(duration: Duration): Long =
             try {
                 duration.toNanos()
@@ -1051,6 +1075,7 @@ internal fun Call.isCallDeadlineAt(deadlineNanos: Long): Boolean {
     return false
 }
 
+@JvmSynthetic
 internal fun isCancellationIo(error: Throwable?): Boolean =
     error is InterruptedIOException && error !is SocketTimeoutException
 
@@ -1114,14 +1139,37 @@ private object CallAbortLogger {
     }
 }
 
-internal fun Call.hasEventSinks(): Boolean = !plan?.eventSinks.isNullOrEmpty()
+@JvmSynthetic
+internal fun Call.hasEventSinks(): Boolean = hasActiveEventSinks()
 
+/**
+ * Returns `true` iff this call's pipeline has at least one registered [EventSink] that is not a
+ * known-idle [IdleAwareEventSink]. Allows the engine to skip async continuation frames when an
+ * installed `Monitor` has zero subscribers (NFR-18, EVT-2).
+ */
+@JvmSynthetic
+internal fun Call.hasActiveEventSinks(): Boolean {
+    val sinks = plan?.eventSinks
+    if (sinks.isNullOrEmpty()) {
+        return false
+    }
+    for (i in sinks.indices) {
+        val sink = sinks[i]
+        if (sink !is IdleAwareEventSink || sink.hasSubscribers) {
+            return true
+        }
+    }
+    return false
+}
+
+@JvmSynthetic
 internal fun Call.recordAbortPhaseIfUnset(phaseAtAbort: Int) {
     if (abortPhase < 0) {
         abortPhase = phaseAtAbort
     }
 }
 
+@JvmSynthetic
 internal fun Call.resolveAbortPhase(): CallPhase = phaseCodeToCallPhase(if (abortPhase >= 0) abortPhase else phase)
 
 private inline fun <R> Call.runWaitRegion(block: () -> R): R {
@@ -1317,4 +1365,181 @@ private fun Call.awaitUntilUnbounded(wait: TimedWait) {
             return
         }
     }
+}
+
+/**
+ * Returns `true` iff [lowerName] (already lower-cased) is registered as a secret header on this
+ * call's pipeline or any bound ancestor pipeline (TRUST-2, TRUST-5, TRUST-8). Allocates nothing.
+ */
+@JvmSynthetic
+internal fun Call.isSecretHeader(lowerName: String): Boolean {
+    if (parent == null) {
+        return lowerName in (plan?.secretHeaderNames ?: EventRedactor.defaultSecretHeaderNames)
+    }
+    var cur: Call? = this
+    while (cur != null) {
+        if (lowerName in (cur.plan?.secretHeaderNames ?: EventRedactor.defaultSecretHeaderNames)) {
+            return true
+        }
+        cur = cur.parent
+    }
+    return false
+}
+
+/**
+ * Returns `true` iff [lowerName] (already decoded and lower-cased via `Locale.ROOT`) is registered
+ * as a secret query parameter on this call's pipeline or any bound ancestor pipeline (TRUST-2,
+ * TRUST-5, TRUST-8). Allocates nothing.
+ */
+@JvmSynthetic
+internal fun Call.isSecretQueryParam(lowerName: String): Boolean {
+    if (parent == null) {
+        val names = plan?.secretQueryParamNames ?: return false
+        return lowerName in names
+    }
+    var cur: Call? = this
+    while (cur != null) {
+        val names = cur.plan?.secretQueryParamNames
+        if (names != null && lowerName in names) {
+            return true
+        }
+        cur = cur.parent
+    }
+    return false
+}
+
+/**
+ * Returns `true` iff this call or any bound ancestor pipeline registers at least one secret query
+ * parameter. Allocates nothing.
+ */
+@JvmSynthetic
+internal fun Call.hasAnySecretQueryParams(): Boolean {
+    if (parent == null) {
+        return !plan?.secretQueryParamNames.isNullOrEmpty()
+    }
+    var cur: Call? = this
+    while (cur != null) {
+        if (!cur.plan?.secretQueryParamNames.isNullOrEmpty()) {
+            return true
+        }
+        cur = cur.parent
+    }
+    return false
+}
+
+/**
+ * Returns the effective normalized secret query-parameter set across this call and all bound
+ * ancestors. Zero allocation for top-level calls (`parent == null`) and when no ancestor defines
+ * secret query parameters.
+ */
+@JvmSynthetic
+internal fun Call.effectiveSecretQueryParamNames(): Set<String> {
+    val own = plan?.secretQueryParamNames ?: emptySet()
+    if (parent == null) {
+        return own
+    }
+    var merged: HashSet<String>? = null
+    var cur: Call? = parent
+    while (cur != null) {
+        val ancestorNames = cur.plan?.secretQueryParamNames
+        if (!ancestorNames.isNullOrEmpty()) {
+            val target =
+                merged
+                    ?: HashSet<String>(own.size + ancestorNames.size).also {
+                        it.addAll(own)
+                        merged = it
+                    }
+            target.addAll(ancestorNames)
+        }
+        cur = cur.parent
+    }
+    return merged ?: own
+}
+
+/**
+ * Returns how long to wait again after a wait bounded by the earliest deadline in force ended
+ * at its bound, with [leftNanos] the time this call's clock shows left now and
+ * [lastLeftNanos] the time it showed left when that wait began; `0` when the deadline is taken
+ * as reached. A wait can end short of its bound (a foreign future's timed `get`, a clock whose
+ * `sleep` is short), so it is repeated for the time left while the clock moved during the last
+ * wait, and never past [realEndNanos], the `System.nanoTime` reading at which the first bound
+ * runs out, each wait cut to the real time left (CALL-8). With a clock that follows real time
+ * the two agree, and the deadline is reached once the clock says so. A clock that has not
+ * moved, or that has not kept pace with real time by then, such as a fake one, is taken to
+ * have reached it. The time left is measured against the deadline the wait began with, so one
+ * stopped, re-armed or coming into force while it waits is not followed, the limitation the
+ * waits' docs state (#604).
+ */
+private fun nanosToWaitAgain(
+    leftNanos: Long,
+    lastLeftNanos: Long,
+    realEndNanos: Long,
+): Long {
+    if (leftNanos !in 1 until lastLeftNanos) {
+        return 0L
+    }
+    return nanosWithin(leftNanos, realEndNanos)
+}
+
+@Throws(IOException::class)
+private fun <T> Call.awaitUnbounded(future: Future<T>): T {
+    if (Thread.currentThread().isInterrupted) {
+        throw InterruptedIOException(CALL_INTERRUPTED)
+    }
+    return try {
+        future.get()
+    } catch (e: Throwable) {
+        throw translateAwaitThrowable(e, bounded = false, boundWasCallDeadline = false)
+    }
+}
+
+private fun Call.translateAwaitThrowable(
+    e: Throwable,
+    bounded: Boolean,
+    boundWasCallDeadline: Boolean,
+): Throwable =
+    when (e) {
+        is TimeoutException -> deadlineException(e, boundWasCallDeadline)
+        is InterruptedException -> {
+            Thread.currentThread().interrupt()
+            if (bounded && isSelfOrAncestorAborted()) {
+                selfOrAncestorAbortException(e)
+            } else {
+                InterruptedIOException("Await interrupted").apply { initCause(e) }
+            }
+        }
+        is ExecutionException -> unwrapExecutionException(e)
+        is CancellationException ->
+            if (bounded && isSelfOrAncestorAborted()) {
+                selfOrAncestorAbortException(e)
+            } else {
+                IOException("Awaited future was cancelled", e)
+            }
+        else -> e
+    }
+
+@Throws(IOException::class)
+private fun Call.awaitUntilInsideRegion(wait: TimedWait) {
+    while (true) {
+        checkFlagsAndDeadlines()
+        val arg = nextWaitArgument()
+        if (tryWaitOnce(wait, arg)) {
+            return
+        }
+        if (hasAnyDeadlineInForce() && remainingNanos() <= 0L) {
+            throw deadlineException()
+        }
+    }
+}
+
+@Throws(IOException::class)
+private fun Call.nextWaitArgument(): Duration {
+    if (!hasAnyDeadlineInForce()) {
+        return unboundedWait
+    }
+    val remNanos = remainingNanos()
+    if (remNanos <= 0L) {
+        throw deadlineException()
+    }
+    return Duration.ofNanos(remNanos)
 }

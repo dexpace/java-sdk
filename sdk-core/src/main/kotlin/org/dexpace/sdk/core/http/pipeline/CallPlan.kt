@@ -45,6 +45,7 @@ internal class CallPlan(
     val secretQueryParamNames: Set<String> = emptySet(),
     val trustedOrigins: Array<Origin> = emptyOrigins,
     val secretHeaders: Array<HttpHeaderName> = emptySecretHeaders,
+    val transportIsNonBlocking: Boolean = PipelineCompiler.isTransportNonBlocking(transport),
 ) {
     private val sidePlanRef: AtomicReference<CallPlan?> = AtomicReference(null)
 
@@ -68,9 +69,18 @@ internal class CallPlan(
         }
     }
 
+    /**
+     * Deliberate internal test seam verifying lazy side-pipeline compilation (SD-52) without
+     * triggering [sidePlan] itself.
+     */
     internal fun hasCompiledSidePlan(): Boolean = sidePlanRef.get() != null
 
-    internal fun withTrustedOrigins(origins: Array<Origin>): CallPlan =
+    internal fun withAncestorOverrides(
+        origins: Array<Origin> = trustedOrigins,
+        headers: Array<HttpHeaderName> = secretHeaders,
+        headerNames: Set<String> = secretHeaderNames,
+        queryParamNames: Set<String> = secretQueryParamNames,
+    ): CallPlan =
         CallPlan(
             transport = transport,
             executor = executor,
@@ -86,10 +96,11 @@ internal class CallPlan(
             eventSinks = eventSinks,
             allowedHeaderNames = allowedHeaderNames,
             allowedQueryParamNames = allowedQueryParamNames,
-            secretHeaderNames = secretHeaderNames,
-            secretQueryParamNames = secretQueryParamNames,
+            secretHeaderNames = headerNames,
+            secretQueryParamNames = queryParamNames,
             trustedOrigins = origins,
-            secretHeaders = secretHeaders,
+            secretHeaders = headers,
+            transportIsNonBlocking = transportIsNonBlocking,
         )
 
     companion object {

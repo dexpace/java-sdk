@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 import org.dexpace.sdk.core.client.ATTEMPT_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.client.effectiveSecretQueryParamNames
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
@@ -116,7 +117,7 @@ internal class RedirectStage(
                     call.cancel(byDeadline = true)
                     call.abortException()
                 }
-                Thread.currentThread().isInterrupted -> {
+                !call.isAsync && Thread.currentThread().isInterrupted -> {
                     call.cancel(byDeadline = false)
                     call.abortException()
                 }
@@ -341,7 +342,7 @@ internal class RedirectStage(
         if (activeLogger != null && activeLogger.canLog(LogLevel.WARNING)) {
             val plan = call.plan
             val allowedQuery = plan?.allowedQueryParamNames ?: UrlRedactor.DEFAULT_ALLOWED
-            val secretQuery = plan?.secretQueryParamNames ?: emptySet()
+            val secretQuery = call.effectiveSecretQueryParamNames()
             activeLogger.atWarning()
                 .event("http.redirect.malformed_location")
                 .field("location.raw", UrlRedactor.redactUrlValue(rawLocation, allowedQuery, secretQuery))

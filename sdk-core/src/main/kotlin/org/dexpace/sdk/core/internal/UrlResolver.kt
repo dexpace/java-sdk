@@ -269,15 +269,7 @@ internal object UrlResolver {
 
     private fun hasScheme(ref: String): Boolean {
         val colon = ref.indexOf(':')
-        if (colon <= 0 || !isAsciiAlpha(ref[0])) {
-            return false
-        }
-        for (i in 1 until colon) {
-            if (!isSchemeChar(ref[i])) {
-                return false
-            }
-        }
-        return true
+        return colon > 0 && UrlParts.isValidScheme(ref, colon)
     }
 
     private fun hasColonInFirstSegment(ref: String): Boolean {
@@ -289,8 +281,4 @@ internal object UrlResolver {
         }
         return false
     }
-
-    private fun isSchemeChar(c: Char): Boolean = isAsciiAlpha(c) || c in '0'..'9' || c in "+-."
-
-    private fun isAsciiAlpha(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z'
 }
