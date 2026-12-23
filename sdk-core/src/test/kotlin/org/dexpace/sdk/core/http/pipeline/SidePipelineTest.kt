@@ -39,6 +39,7 @@ import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.IOException
@@ -702,7 +703,7 @@ class SidePipelineTest {
             assertTrue(sideEntered.await(5, TimeUnit.SECONDS))
             assertTrue(mainFuture.cancel(false))
 
-            waitUntil { sideErrRef.get() != null }
+            awaitCondition("side call error observed", pollMillis = 5L) { sideErrRef.get() != null }
             assertIs<InterruptedIOException>(sideErrRef.get())
             assertEquals(1, sideAborts.get(), "cancelling parent must fire bound side attempt onAbort")
 
@@ -1166,12 +1167,5 @@ class SidePipelineTest {
             "expected no-setting message for origin-less URL: $message",
         )
         assertFalse(message.contains(secretValue), "secret value must never leak into exception message: $message")
-    }
-
-    private fun waitUntil(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (!condition() && System.nanoTime() < deadline) {
-            Thread.sleep(5L)
-        }
     }
 }

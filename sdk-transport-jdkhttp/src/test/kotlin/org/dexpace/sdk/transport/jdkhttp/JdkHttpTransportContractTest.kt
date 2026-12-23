@@ -29,6 +29,7 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -169,13 +170,12 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
                         )
                         // Polling reader.state is required here (#606) because no test hook runs inside
                         // JDK's HttpResponseInputStream.read() once it parks on its blocking queue.
-                        val parkDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                        while (reader.state != Thread.State.WAITING && reader.state != Thread.State.TIMED_WAITING) {
-                            assertTrue(
-                                System.nanoTime() - parkDeadline < 0L,
-                                "readTimeout=$readTimeout: reader never parked in blocked read (state=${reader.state})",
-                            )
-                            Thread.sleep(1)
+                        awaitCondition(
+                            description = "readTimeout=$readTimeout: reader parked in blocked read",
+                            timeoutMs = TimeUnit.SECONDS.toMillis(10),
+                            pollMillis = 1L,
+                        ) {
+                            reader.state == Thread.State.WAITING || reader.state == Thread.State.TIMED_WAITING
                         }
                         reader.interrupt()
                         reader.join(TimeUnit.SECONDS.toMillis(10))

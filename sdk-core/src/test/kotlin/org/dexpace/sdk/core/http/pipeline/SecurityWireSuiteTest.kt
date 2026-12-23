@@ -26,8 +26,6 @@ import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
-import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
-import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
@@ -46,6 +44,7 @@ import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import java.io.File
@@ -136,19 +135,6 @@ class SecurityWireSuiteTest {
             }
         } else {
             pipeline.send(request, options)
-        }
-
-    private fun recordingSink(out: MutableList<Any>): EventSink =
-        object : EventSink {
-            override fun observes(definition: EventDefinition<*>): Boolean = true
-
-            override fun <T : Any> accept(
-                definition: EventDefinition<T>,
-                payload: T,
-                callId: Long,
-            ) {
-                out.add(payload)
-            }
         }
 
     private fun assertNoSecretsLeaked(
@@ -275,7 +261,7 @@ class SecurityWireSuiteTest {
         val builder =
             HttpPipeline.builder(transport)
                 .secretHeader(xHookSecret)
-                .eventSink(recordingSink(events))
+                .eventSink(recordingEventSink(events))
                 .install(Redirect.builder().follow303(true).build())
                 .install(auth)
                 .install(Logging.builder().level(HttpLogLevel.HEADERS).logger(ClientLogger.forTesting(logs)).build())
@@ -365,7 +351,7 @@ class SecurityWireSuiteTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .secretQueryParameter("tok")
-                .eventSink(recordingSink(events))
+                .eventSink(recordingEventSink(events))
                 .install(auth)
                 .install(Logging.builder().level(HttpLogLevel.HEADERS).logger(ClientLogger.forTesting(logs)).build())
                 .build()
@@ -430,7 +416,7 @@ class SecurityWireSuiteTest {
             HttpPipeline.builder(transport)
                 .secretHeader(xApiKey)
                 .secretQueryParameter("api_key")
-                .eventSink(recordingSink(events))
+                .eventSink(recordingEventSink(events))
         when (path) {
             "call-interceptor" ->
                 builder.intercept(Position.CALL) { req, chain ->
@@ -759,7 +745,7 @@ class SecurityWireSuiteTest {
                         val pipeline =
                             HttpPipeline.builder(transport)
                                 .trustOrigin(urlB)
-                                .eventSink(recordingSink(events))
+                                .eventSink(recordingEventSink(events))
                                 .build()
                         val req =
                             Request.builder()
@@ -965,7 +951,7 @@ class SecurityWireSuiteTest {
             HttpPipeline.builder(transport)
                 .secretHeader(xApiKey)
                 .secretHeader(xHookSecret)
-                .eventSink(recordingSink(events))
+                .eventSink(recordingEventSink(events))
                 .install(Redirect.builder().allowSchemeDowngrade(true).build())
                 .install(Auth.builder().authenticator(auth).defaultSecurity(SecurityRequirement.of("k")).build())
                 .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().setHeader(xHookSecret, "H").build() }
@@ -1025,7 +1011,7 @@ class SecurityWireSuiteTest {
                             .build()
                     val pipeline =
                         HttpPipeline.builder(transport)
-                            .eventSink(recordingSink(events))
+                            .eventSink(recordingEventSink(events))
                             .install(auth)
                             .install(
                                 Logging.builder()

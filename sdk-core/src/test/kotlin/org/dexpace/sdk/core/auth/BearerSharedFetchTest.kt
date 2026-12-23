@@ -245,6 +245,8 @@ class BearerSharedFetchTest {
                 } else {
                     pool.submit<Response> { joining.send(sampleReq, options) }
                 }
+            // Polling activeWaiterCount and Thread.State / activeLeaf is required here (#606) because
+            // no test hook fires when the joining call parks on the in-flight fetch.
             await { bearer.activeWaiterCount(emptyList()) == 2 }
             // A call that found its deadline passed before it waited would not read the fetch's end.
             await {

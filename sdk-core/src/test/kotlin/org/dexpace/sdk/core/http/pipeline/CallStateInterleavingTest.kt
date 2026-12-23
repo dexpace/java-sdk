@@ -921,6 +921,8 @@ class CallStateInterleavingTest {
                     }
                 assertTrue(enteringCall2.await(5, TimeUnit.SECONDS))
                 val t1 = t1Ref.get()
+                // Polling Thread.State is required here (#606) because BlockingRegions.run exposes no
+                // test hook when parking on call2's contended lock.
                 val waitDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(25)
                 while (t1.state != Thread.State.WAITING && System.nanoTime() < waitDeadline) {
                     Thread.sleep(1L)

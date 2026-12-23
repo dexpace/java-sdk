@@ -16,6 +16,7 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.core.testing.threadLocalPropagator
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -286,7 +287,9 @@ class ForkTest {
                     .build()
 
             pipeline.send(sampleReq).close()
-            waitUntil { lateBody.closeCount == 1 && lateSideBody.closeCount == 1 }
+            awaitCondition("abandoned fork responses closed", pollMillis = 5L) {
+                lateBody.closeCount == 1 && lateSideBody.closeCount == 1
+            }
             assertEquals(1, lateBody.closeCount, "late Response returned by abandoned fork must be closed once")
             assertEquals(1, lateSideBody.closeCount, "late side response from abandoned fork must be closed once")
         } finally {
@@ -406,7 +409,7 @@ class ForkTest {
             hookPipe.send(sampleReq).close()
             assertTrue(hookForkRef.get().isCancelled, "call-owned hook fork must cancel when send returns")
             allowHookFork.countDown()
-            waitUntil { hookLateBody.closeCount == 1 }
+            awaitCondition("call-owned fork response closed", pollMillis = 5L) { hookLateBody.closeCount == 1 }
             assertEquals(1, hookLateBody.closeCount, "late Response from call-owned fork must close once")
         } finally {
             pool.shutdownNow()
@@ -463,7 +466,11 @@ class ForkTest {
                     }
                 }
             helper.start()
-            waitUntil { helper.state == Thread.State.WAITING }
+            // Polling Thread.State is required here (#606) because CompletableFuture.allOf(...).join()
+            // exposes no test hook when the helper thread parks.
+            awaitCondition("helper parked in WAITING on allOf", pollMillis = 5L) {
+                helper.state == Thread.State.WAITING
+            }
 
             // While helper is parked in WAITING on allOf, neither fork has started
             assertFalse(started1.get(), "allOf must not claim fork 1")
@@ -782,13 +789,6 @@ class ForkTest {
             assertTrue(sawVirtual.get(), "fork must execute on virtual thread")
         } finally {
             vt?.shutdownNow()
-        }
-    }
-
-    private fun waitUntil(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (!condition() && System.nanoTime() < deadline) {
-            Thread.sleep(5L)
         }
     }
 }

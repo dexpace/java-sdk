@@ -15,6 +15,10 @@ private const val DEFAULT_AWAIT_POLL_MILLIS: Long = 10L
 /**
  * Polls [predicate] every [pollMillis] ms until it returns `true` or [timeoutMs] ms elapses,
  * throwing [AssertionError] with [description] on timeout.
+ *
+ * Bounded polling is reserved for external or unhookable state (for example, `Thread.State`,
+ * `CompletableFuture.numberOfDependents`, or native client internals) where no deterministic latch
+ * or hook can fire (#606).
  */
 fun awaitCondition(
     description: String = "condition",

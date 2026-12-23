@@ -199,15 +199,12 @@ class AsyncNoThreadHeldTest {
         executor: CountingExecutor,
         phase: String,
     ) {
-        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(FAILSAFE_WAIT_MS)
-        while (executor.runningCount != 0) {
-            if (System.nanoTime() >= deadlineNanos) {
-                throw AssertionError(
-                    "Expected running task count to reach 0 during $phase within " +
-                        "$FAILSAFE_WAIT_MS ms, but remained ${executor.runningCount}",
-                )
-            }
-            Thread.sleep(POLL_INTERVAL_MS)
+        awaitCondition(
+            description = "running task count to reach 0 during $phase",
+            timeoutMs = FAILSAFE_WAIT_MS,
+            pollMillis = POLL_INTERVAL_MS,
+        ) {
+            executor.runningCount == 0
         }
         val holdUntilNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HOLD_ZERO_MS)
         while (System.nanoTime() < holdUntilNanos) {

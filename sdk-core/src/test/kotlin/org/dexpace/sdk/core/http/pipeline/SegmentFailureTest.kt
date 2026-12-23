@@ -32,6 +32,7 @@ import org.dexpace.sdk.core.instrumentation.TracingScope
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.core.testing.recordingEventSink
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
@@ -720,10 +721,12 @@ class SegmentFailureTest {
     // Polling numberOfDependents is required here (#606) because no test hook runs when the engine
     // waits on the stage without coupling the test to a specific CompletionStage method.
     private fun awaitDependent(stage: CompletableFuture<*>) {
-        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_SECONDS)
-        while (stage.numberOfDependents == 0) {
-            assertTrue(System.nanoTime() - end < 0L, "the engine never waited on the stage")
-            Thread.sleep(1)
+        awaitCondition(
+            description = "the engine never waited on the stage",
+            timeoutMs = TimeUnit.SECONDS.toMillis(FAILSAFE_SECONDS),
+            pollMillis = 1L,
+        ) {
+            stage.numberOfDependents > 0
         }
     }
 

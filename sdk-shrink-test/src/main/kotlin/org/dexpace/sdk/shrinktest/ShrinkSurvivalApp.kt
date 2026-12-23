@@ -29,6 +29,7 @@ import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.serde.JsonField
@@ -40,6 +41,8 @@ import org.dexpace.sdk.serde.jackson.JacksonSerde
 import org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -50,7 +53,8 @@ import java.net.http.HttpClient as JdkHttpClient
  * Representative SDK consumer shrunk by R8 using only the shipped `META-INF/proguard` rules.
  * Drives both [OkHttpTransport] and [JdkHttpTransport] through [HttpPipeline] with a third-party
  * [HttpPlugin] (hook + interceptor), a custom [Authenticator], [Monitor], `send`, `sendAsync`,
- * `describe()`, and [JacksonSerde] round-trips, printing [SUCCESS_SENTINEL] on a clean run.
+ * `describe()`, default [HttpTransport.isNonBlocking], and [JacksonSerde] round-trips, printing
+ * [SUCCESS_SENTINEL] on a clean run.
  */
 public object ShrinkSurvivalApp {
     /** Printed verbatim to stdout once every exercise below has passed. */
@@ -74,11 +78,44 @@ public object ShrinkSurvivalApp {
         Io.installProvider(OkioIoProvider)
 
         exerciseTransportRoundTrips()
+        exerciseDefaultIsNonBlocking()
         exerciseSerdeRoundTrip()
         exerciseOpenEnumRoundTrip()
         exerciseJsonFieldRoundTrip()
 
         println(SUCCESS_SENTINEL)
+    }
+
+    private fun exerciseDefaultIsNonBlocking() {
+        val blockingCustom = HttpTransport { _, _ -> throw UnsupportedOperationException("not executed") }
+        val asyncCustom =
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response = throw UnsupportedOperationException("not executed")
+
+                override fun executeAsync(
+                    request: Request,
+                    call: Call,
+                ): CompletionStage<Response> =
+                    CompletableFuture.failedFuture(UnsupportedOperationException("not executed"))
+            }
+
+        check(!blockingCustom.isNonBlocking()) {
+            "default HttpTransport.isNonBlocking() must return false for a blocking SAM lambda"
+        }
+        check(asyncCustom.isNonBlocking()) {
+            "default HttpTransport.isNonBlocking() must return true when executeAsync is overridden"
+        }
+        val blockingDesc = HttpPipeline.builder(blockingCustom).build().describe()
+        check(blockingDesc.contains("(blocking)")) {
+            "describe() must report custom blocking transport as blocking: $blockingDesc"
+        }
+        val asyncDesc = HttpPipeline.builder(asyncCustom).build().describe()
+        check(asyncDesc.contains("(non-blocking)")) {
+            "describe() must report custom async transport as non-blocking: $asyncDesc"
+        }
     }
 
     private fun exerciseTransportRoundTrips() {

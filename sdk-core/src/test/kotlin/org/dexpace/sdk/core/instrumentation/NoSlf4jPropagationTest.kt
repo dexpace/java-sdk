@@ -18,6 +18,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.testing.threadLocalPropagator
 import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -88,25 +89,7 @@ class NoSlf4jPropagationTest {
                     override fun end(throwable: Throwable) = Unit
                 }
 
-            val propagator =
-                ContextPropagator {
-                    val captured = customLocal.get()
-                    Restorer {
-                        val prev = customLocal.get()
-                        if (captured == null) {
-                            customLocal.remove()
-                        } else {
-                            customLocal.set(captured)
-                        }
-                        ContextScope {
-                            if (prev == null) {
-                                customLocal.remove()
-                            } else {
-                                customLocal.set(prev)
-                            }
-                        }
-                    }
-                }
+            val propagator = threadLocalPropagator(customLocal)
 
             val pipeline =
                 HttpPipeline.builder(okTransport())

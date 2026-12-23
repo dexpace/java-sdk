@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.http.sse
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.testing.ZeroReturningBufferedSource
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
@@ -262,22 +263,8 @@ class ServerSentEventParserTest {
     @Test
     @Timeout(value = 2, unit = TimeUnit.SECONDS)
     fun `source returning zero for a positive read fails next with IOException`() {
-        val backing = Io.provider.buffer()
-        val zeroSource =
-            object : BufferedSource by backing {
-                override fun read(
-                    sink: Buffer,
-                    byteCount: Long,
-                ): Long {
-                    if (Thread.interrupted()) {
-                        throw AssertionError("Read loop spun on 0-byte reads until interrupted by timeout")
-                    }
-                    return 0L
-                }
-            }
-
         assertFailsWith<IOException> {
-            ServerSentEventReader(zeroSource).next()
+            ServerSentEventReader(ZeroReturningBufferedSource()).next()
         }
     }
 
