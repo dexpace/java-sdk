@@ -134,6 +134,17 @@ public object UrlRedactor {
 
     @JvmSynthetic
     internal fun redactUrlValue(
+        rawValue: String,
+        allowedQueryParams: Set<String>,
+        secretQueryParams: Set<String>,
+    ): String {
+        // `URL` ignores leading blanks and control characters, so they must not hide an authority here.
+        val value = rawValue.trimStart { it <= ' ' }
+        val redacted = redactTrimmedValue(value, allowedQueryParams, secretQueryParams)
+        return if (redacted == value) rawValue else redacted
+    }
+
+    private fun redactTrimmedValue(
         value: String,
         allowedQueryParams: Set<String>,
         secretQueryParams: Set<String>,
@@ -176,11 +187,27 @@ public object UrlRedactor {
             leadingSlashes == AUTHORITY_SLASHES -> maskAuthorityUserinfo(base, authStart = AUTHORITY_SLASHES) + suffix
             schemeSep > 0 && isValidScheme(base, schemeSep) -> redactUnparseableSchemeAuthority(base, schemeSep, suffix)
             colon > 0 && isAuthorityRequiredScheme(base.substring(0, colon)) -> MALFORMED
-            // A URL missing its scheme, `user:secret@host/x`, reads as a relative path whose first segment
-            // is the authority the caller meant.
-            leadingSlashes == 0 -> maskAuthorityUserinfo(base, authStart = 0) + suffix
+            leadingSlashes == 0 -> maskAuthorityUserinfo(base, authStart = likelyAuthorityStart(base)) + suffix
             else -> base + suffix
         }
+    }
+
+    /**
+     * Where the authority the caller meant starts in a value that names no valid scheme: at the start for
+     * `user:secret@host/x`, whose scheme is missing, and after the slashes for `https//user:secret@host/x`,
+     * whose scheme is mistyped.
+     */
+    private fun likelyAuthorityStart(base: String): Int {
+        val firstSlash = base.indexOf('/')
+        val isDoubled = firstSlash >= 0 && base.startsWith("//", firstSlash)
+        if (!isDoubled || base.lastIndexOf('@', firstSlash) >= 0) {
+            return 0
+        }
+        var start = firstSlash
+        while (start < base.length && base[start] == '/') {
+            start++
+        }
+        return start
     }
 
     private fun redactUnparseableSchemeAuthority(

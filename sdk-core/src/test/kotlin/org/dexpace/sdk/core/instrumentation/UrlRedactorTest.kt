@@ -306,6 +306,15 @@ class UrlRedactorTest {
                 "\\/user:S3CR3T@h.example\\x" to "\\/***:***@h.example\\x",
                 "\\\\\\user:S3CR3T@h.example" to "[malformed url]",
                 "wss:\\\\user:S3CR3T@h.example" to "[malformed url]",
+                // Leading blanks and control characters, which `URL` ignores, hide no authority.
+                " //user:S3CR3T@h.example/x" to "//***:***@h.example/x",
+                "\t\n wss://user:S3CR3T@h.example/x" to "wss://***:***@h.example/x",
+                " user:S3CR3T@h.example/x" to "***:***@h.example/x",
+                // Nor does a mistyped scheme.
+                "https//user:S3CR3T@h.example/x" to "https//***:***@h.example/x",
+                "https///user:S3CR3T@h.example/x" to "https///***:***@h.example/x",
+                "ht tp://user:S3CR3T@h.example/x" to "ht tp://***:***@h.example/x",
+                "user:S3CR3T@h.example//x@y" to "***:***@h.example//x@y",
             )
         for ((value, redacted) in expected) {
             assertEquals(redacted, UrlRedactor.redactUrlValue(value), value)
@@ -314,7 +323,9 @@ class UrlRedactorTest {
 
     @Test
     fun `redactUrlValue keeps an at sign that belongs to a relative path`() {
-        for (path in listOf("/users/@me", "/a@b.example/x", "./a@b", "users/a@b.example", "/x:y@z", "../@me")) {
+        val paths =
+            listOf("/users/@me", "/a@b.example/x", "./a@b", "users/a@b.example", "/x:y@z", "../@me", " /a", "a/b//c@d")
+        for (path in paths) {
             assertEquals(path, UrlRedactor.redactUrlValue(path))
         }
     }
