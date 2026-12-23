@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.auth
 
 import org.dexpace.sdk.core.client.BlockingRegions
+import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.isCancellationIo
@@ -27,6 +28,10 @@ import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.internal.Futures
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
@@ -199,7 +204,8 @@ internal class BearerTokenCache(
         if (isAheadRefreshPausedOrInFlight(entry, now)) {
             return
         }
-        claimAheadRefresh(key, entry, call, now)?.let { submitFetchToExecutor(executor, it) }
+        // Detached, so no call waits on it yet, which is no reason to cancel it (CALL-15).
+        claimAheadRefresh(key, entry, call, now, initialWaiters = 0)?.let { submitFetchToExecutor(executor, it) }
     }
 
     /**
@@ -211,6 +217,7 @@ internal class BearerTokenCache(
         entry: CacheEntry,
         call: Call,
         now: Instant,
+        initialWaiters: Int,
     ): InFlightFetch? =
         cacheLock.withLockYielding {
             if (isAheadRefreshPausedOrInFlight(entry, now)) {
@@ -222,7 +229,7 @@ internal class BearerTokenCache(
                         entry = entry,
                         starterCall = call,
                         isAheadOfExpiry = true,
-                        initialWaiters = 0,
+                        initialWaiters = initialWaiters,
                         cache = this,
                     )
                 entry.inFlight = fetch
@@ -237,16 +244,18 @@ internal class BearerTokenCache(
         call: Call,
         now: Instant,
     ): BearerToken? {
-        val fetch = claimAheadRefresh(key, entry, call, now) ?: return null
-        fetch.tryClaimAndRunInline(call)
+        val fetch = claimAheadRefresh(key, entry, call, now, initialWaiters = 1) ?: return null
         val outcome =
             try {
+                fetch.tryClaimAndRunInline(call)
                 call.await(fetch.sharedOutcome)
             } catch (vm: VirtualMachineError) {
                 throw vm
             } catch (t: Throwable) {
                 rethrowIfFatalOrCallerBound(t, call)
                 return null
+            } finally {
+                fetch.removeWaiter()
             }
         return when (outcome) {
             is FetchOutcome.Success -> outcome.token
@@ -501,7 +510,29 @@ internal class BearerTokenCache(
         internal class Failure(
             val error: Throwable,
             val retryableByOtherWaiters: Boolean,
-        ) : FetchOutcome()
+        ) : FetchOutcome() {
+            /**
+             * [error] rebuilt for one waiter, with [error] as its cause. A call's Retry attaches the
+             * call's own earlier failures to the exception it surfaces (RETRY-34); on one instance
+             * every waiter shares, those would link the failures of unrelated calls together,
+             * without bound while the token endpoint is down.
+             *
+             * An [error] of any type not listed here reaches every waiter as it is, since rebuilding
+             * it could lose what it carries.
+             */
+            fun errorForWaiter(): Throwable =
+                when (error.javaClass) {
+                    NetworkException::class.java -> NetworkException(error.message, error)
+                    DeadlineExceededException::class.java ->
+                        DeadlineExceededException(error.message ?: CALL_DEADLINE_EXCEEDED, error)
+                    IOException::class.java -> IOException(error.message, error)
+                    SocketException::class.java -> SocketException(error.message).initCause(error)
+                    ConnectException::class.java -> ConnectException(error.message).initCause(error)
+                    SocketTimeoutException::class.java -> SocketTimeoutException(error.message).initCause(error)
+                    UnknownHostException::class.java -> UnknownHostException(error.message).initCause(error)
+                    else -> error
+                }
+        }
     }
 
     internal class InFlightFetch(
@@ -561,6 +592,11 @@ internal class BearerTokenCache(
                 }
             }
 
+        /**
+         * Counts one waiter out, and cancels the fetch when it was the last (CALL-15), so a fetch
+         * that never answers does not keep later calls joining it. A refresh ahead of expiry that no
+         * call has joined has no waiter to leave it.
+         */
         internal fun removeWaiter() {
             var senderToCancel: FetchBoundSender? = null
             var shouldCompleteCancelled = false
@@ -569,8 +605,7 @@ internal class BearerTokenCache(
                 if (activeWaiters > 0) {
                     activeWaiters -= 1
                 }
-                val canCancel =
-                    activeWaiters == 0 && !isAheadOfExpiry && state != STATE_DONE && state != STATE_CANCELLED
+                val canCancel = activeWaiters == 0 && state != STATE_DONE && state != STATE_CANCELLED
                 if (canCancel) {
                     val wasDetached = state == STATE_RUNNING_DETACHED
                     state = STATE_CANCELLED
@@ -898,7 +933,7 @@ internal class BearerTokenCache(
                         if (!claimedInline && outcome.retryableByOtherWaiters && canSyncWaiterRetry(waiterCall)) {
                             continue
                         }
-                        throw outcome.error
+                        throw outcome.errorForWaiter()
                     }
                 }
             }
@@ -997,9 +1032,10 @@ internal class BearerTokenCache(
                         if (outcome.retryableByOtherWaiters && canAsyncWaiterRetry(waiterCall)) {
                             shouldRetry = true
                         } else {
-                            terminalError = outcome.error
+                            val error = outcome.errorForWaiter()
+                            terminalError = error
                             mode = MODE_STOPPED
-                            errorToDeliver = outcome.error
+                            errorToDeliver = error
                         }
                     }
                 }

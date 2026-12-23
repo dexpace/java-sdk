@@ -1,0 +1,271 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.auth
+
+import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.TestExecutors
+import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
+import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.internal.Futures
+import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.io.OkioIoProvider
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/** One token fetch serving many calls: how it ends when it hangs, and what each call gets when it fails. */
+class BearerSharedFetchTest {
+    private val clock = FixedClock()
+    private val sampleReq = TestExecutors.sampleRequest("/shared-fetch")
+    private lateinit var pool: ExecutorService
+
+    @BeforeTest
+    fun setUp() {
+        Io.installProvider(OkioIoProvider)
+        pool = Executors.newCachedThreadPool()
+    }
+
+    @AfterTest
+    fun tearDown() {
+        pool.shutdownNow()
+    }
+
+    /** Hands out one-minute tokens, except that fetch [hangingFetch] never answers. */
+    private inner class HangingCredential(
+        private val isAsync: Boolean,
+        private val hangingFetch: Int,
+    ) : TokenCredential {
+        val fetches = AtomicInteger()
+        val release = CountDownLatch(1)
+
+        private fun token(n: Int) = BearerToken("tok-$n", clock.now().plusSeconds(TOKEN_SECONDS))
+
+        override fun getToken(
+            request: TokenRequest,
+            sender: Sender,
+        ): BearerToken {
+            val n = fetches.incrementAndGet()
+            if (n == hangingFetch) {
+                release.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+            }
+            return token(n)
+        }
+
+        override fun getTokenAsync(
+            request: TokenRequest,
+            sender: Sender,
+        ): CompletionStage<BearerToken>? {
+            if (!isAsync) {
+                return null
+            }
+            val n = fetches.incrementAndGet()
+            return if (n == hangingFetch) CompletableFuture() else CompletableFuture.completedFuture(token(n))
+        }
+    }
+
+    @Test
+    fun `a hung refresh ahead of expiry is cancelled once the last call that joined it gives up`() {
+        for (isAsync in listOf(true, false)) {
+            clock.current = Instant.EPOCH
+            val credential = HangingCredential(isAsync, hangingFetch = 2)
+            val bearer = HttpBearerAuthenticator("oauth", credential)
+            val pipeline = pipeline(bearer).executor(pool).build()
+
+            assertEquals("Bearer tok-1", authorizationOf(pipeline))
+            clock.advance(Duration.ofSeconds(TOKEN_SECONDS - 10))
+            assertEquals("Bearer tok-1", authorizationOf(pipeline), "the refresh ahead of expiry is detached")
+            await { credential.fetches.get() == 2 }
+
+            clock.advance(Duration.ofSeconds(20))
+            assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, SHORT) }
+            assertFalse(bearer.hasInFlight(emptyList()), "async=$isAsync: the hung refresh must be given up")
+            assertEquals("Bearer tok-3", authorizationOf(pipeline), "async=$isAsync")
+            credential.release.countDown()
+        }
+    }
+
+    @Test
+    fun `a hung refresh that ran on its caller is cancelled when that caller gives up`() {
+        val credential = HangingCredential(isAsync = true, hangingFetch = 2)
+        val bearer = HttpBearerAuthenticator("oauth", credential)
+        val pipeline = pipeline(bearer).build()
+
+        assertEquals("Bearer tok-1", authorizationOf(pipeline))
+        clock.advance(Duration.ofSeconds(TOKEN_SECONDS - 10))
+        assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, SHORT) }
+        assertFalse(bearer.hasInFlight(emptyList()))
+        clock.advance(Duration.ofSeconds(20))
+        assertEquals("Bearer tok-3", authorizationOf(pipeline))
+    }
+
+    @Test
+    fun `a refresh ahead of expiry that no call joined outlives the call that started it`() {
+        val credential = HangingCredential(isAsync = false, hangingFetch = 2)
+        val bearer = HttpBearerAuthenticator("oauth", credential)
+        val pipeline = pipeline(bearer).executor(pool).build()
+
+        assertEquals("Bearer tok-1", authorizationOf(pipeline))
+        clock.advance(Duration.ofSeconds(TOKEN_SECONDS - 10))
+        assertEquals("Bearer tok-1", authorizationOf(pipeline))
+        await { credential.fetches.get() == 2 }
+        assertTrue(bearer.hasInFlight(emptyList()))
+        credential.release.countDown()
+        await { !bearer.hasInFlight(emptyList()) }
+        assertEquals("Bearer tok-2", authorizationOf(pipeline))
+    }
+
+    @Test
+    fun `calls sharing a failed fetch each get an exception of its type holding only their own failures`() {
+        val failures =
+            listOf(
+                NetworkException("down"),
+                DeadlineExceededException("down"),
+                IOException("down"),
+                SocketException("down"),
+                ConnectException("down"),
+                SocketTimeoutException("down"),
+                UnknownHostException("down"),
+            )
+        for (isAsyncDriver in listOf(false, true)) {
+            for (shared in failures) {
+                val received = failShared(shared, isAsyncDriver)
+                val label = "${shared.javaClass.simpleName}, async=$isAsyncDriver"
+                assertEquals(CALLS, received.distinctBy { System.identityHashCode(it) }.size, label)
+                for (failure in received) {
+                    assertEquals<Class<*>>(shared.javaClass, failure.javaClass, label)
+                    assertEquals("down", failure.message, label)
+                    assertSame(shared, failure.cause, label)
+                }
+                assertEquals(0, shared.suppressed.size, "$label: the shared failure must stay untouched")
+            }
+        }
+    }
+
+    @Test
+    fun `retries over shared failed fetches link a call's failures to no other call's`() {
+        val gate = CyclicBarrier(CALLS)
+        val credential = TokenCredential { _, _ -> throw NetworkException("down") }
+        val pipeline =
+            pipeline(HttpBearerAuthenticator("oauth", credential))
+                .install(Retry.builder().maxRetries(RETRIES).fixedDelay(Duration.ZERO).build())
+                .executor(pool)
+                .build()
+        val calls =
+            List(CALLS) {
+                pool.submit<Throwable> {
+                    gate.await(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+                    assertFailsWith<NetworkException> { pipeline.send(sampleReq) }
+                }
+            }
+        for (call in calls) {
+            val failure = call.get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+            assertEquals(RETRIES, failure.suppressed.size)
+            for (earlier in failure.suppressed) {
+                assertEquals(0, earlier.suppressed.size)
+            }
+        }
+    }
+
+    @Test
+    fun `a failure of a type the SDK cannot rebuild reaches every call as it is`() {
+        class CustomFailure(
+            val code: Int,
+        ) : IOException("custom")
+        val shared = CustomFailure(code = 7)
+        for (failure in failShared(shared, isAsyncDriver = false)) {
+            assertSame<Throwable>(shared, failure)
+        }
+    }
+
+    /** Fails one fetch with [shared] once [CALLS] calls wait on it, and returns what each call got. */
+    private fun failShared(
+        shared: IOException,
+        isAsyncDriver: Boolean,
+    ): List<Throwable> {
+        val answer = CompletableFuture<BearerToken>()
+        val credential =
+            object : TokenCredential {
+                override fun getToken(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): BearerToken = error("getTokenAsync answers")
+
+                override fun getTokenAsync(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): CompletionStage<BearerToken> = answer
+            }
+        val bearer = HttpBearerAuthenticator("oauth", credential)
+        val pipeline = pipeline(bearer).executor(pool).build()
+        val options = RequestOptions.builder().maxRetries(0).build()
+        val calls =
+            List(CALLS) {
+                if (isAsyncDriver) {
+                    pipeline.sendAsync(sampleReq, options)
+                } else {
+                    pool.submit { pipeline.send(sampleReq, options) }
+                }
+            }
+        await { bearer.activeWaiterCount(emptyList()) == CALLS }
+        answer.completeExceptionally(shared)
+        return calls.map { call ->
+            Futures.unwrap(assertFailsWith<Exception> { call.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) })
+        }
+    }
+
+    private fun pipeline(bearer: HttpBearerAuthenticator): HttpPipeline.Builder =
+        HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) })
+            .clock(clock)
+            .install(Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+
+    private fun authorizationOf(pipeline: HttpPipeline): String? =
+        pipeline.send(sampleReq).use { it.request.headers.get(HttpHeaderName.AUTHORIZATION) }
+
+    private fun await(condition: () -> Boolean) {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(FAILSAFE_SECONDS)
+        while (!condition()) {
+            assertTrue(System.nanoTime() < end, "condition not reached")
+            Thread.sleep(1)
+        }
+    }
+
+    private companion object {
+        const val FAILSAFE_SECONDS = 30L
+        const val TOKEN_SECONDS = 60L
+        const val CALLS = 4
+        const val RETRIES = 2
+        val SHORT: RequestOptions = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
+    }
+}
