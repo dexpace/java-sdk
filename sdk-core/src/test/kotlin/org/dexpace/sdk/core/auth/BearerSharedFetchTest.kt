@@ -21,8 +21,11 @@ import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.io.OkioIoProvider
+import java.io.EOFException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -32,16 +35,21 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -155,18 +163,27 @@ class BearerSharedFetchTest {
                 IOException("down"),
                 SocketException("down"),
                 ConnectException("down"),
-                SocketTimeoutException("down"),
+                SocketTimeoutException("down").apply { bytesTransferred = 7 },
+                InterruptedIOException("down").apply { bytesTransferred = 7 },
                 UnknownHostException("down"),
+                NoRouteToHostException("down"),
+                EOFException("down"),
+                SSLException("down"),
+                SSLHandshakeException("down"),
+                SSLPeerUnverifiedException("down"),
             )
-        for (isAsyncDriver in listOf(false, true)) {
+        for ((isAsyncDriver, calls) in listOf(false to 2, true to 2, false to CALLS, true to CALLS)) {
             for (shared in failures) {
-                val received = failShared(shared, isAsyncDriver)
-                val label = "${shared.javaClass.simpleName}, async=$isAsyncDriver"
-                assertEquals(CALLS, received.distinctBy { System.identityHashCode(it) }.size, label)
+                val received = failShared(shared, isAsyncDriver, calls)
+                val label = "${shared.javaClass.simpleName}, async=$isAsyncDriver, calls=$calls"
+                assertEquals(calls, received.distinctBy { System.identityHashCode(it) }.size, label)
                 for (failure in received) {
                     assertEquals<Class<*>>(shared.javaClass, failure.javaClass, label)
                     assertEquals("down", failure.message, label)
                     assertSame(shared, failure.cause, label)
+                    if (shared is InterruptedIOException) {
+                        assertEquals(7, assertIs<InterruptedIOException>(failure).bytesTransferred, label)
+                    }
                 }
                 assertEquals(0, shared.suppressed.size, "$label: the shared failure must stay untouched")
             }
@@ -199,20 +216,52 @@ class BearerSharedFetchTest {
     }
 
     @Test
+    fun `a call that shared its fetch with none gets the credential's own failure`() {
+        val own = NetworkException("dns", UnknownHostException("token.example"))
+        val pipeline = pipeline(HttpBearerAuthenticator("oauth", TokenCredential { _, _ -> throw own })).build()
+        val options = RequestOptions.builder().maxRetries(0).build()
+        assertSame(own, assertFailsWith<NetworkException> { pipeline.send(sampleReq, options) })
+        val sent = pipeline.sendAsync(sampleReq, options, pool)
+        assertSame(
+            own,
+            assertFailsWith<ExecutionException> { sent.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }.cause,
+        )
+    }
+
+    @Test
+    fun `a refresh ahead of expiry its caller runs is not cancelled when a call that joined it leaves`() {
+        val credential = HangingCredential(isAsync = false, hangingFetch = 2)
+        val bearer = HttpBearerAuthenticator("oauth", credential)
+        val pipeline = pipeline(bearer).build()
+        assertEquals("Bearer tok-1", authorizationOf(pipeline))
+        clock.advance(Duration.ofSeconds(TOKEN_SECONDS - 10))
+        val runner = pool.submit<String?> { authorizationOf(pipeline) }
+        await { credential.fetches.get() == 2 }
+
+        clock.advance(Duration.ofSeconds(20))
+        assertFailsWith<DeadlineExceededException> { pipeline.send(sampleReq, SHORT) }
+        assertTrue(bearer.hasInFlight(emptyList()), "the call running the fetch still waits on it")
+        credential.release.countDown()
+        assertEquals("Bearer tok-2", runner.get(FAILSAFE_SECONDS, TimeUnit.SECONDS))
+        assertEquals(2, credential.fetches.get())
+    }
+
+    @Test
     fun `a failure of a type the SDK cannot rebuild reaches every call as it is`() {
         class CustomFailure(
             val code: Int,
         ) : IOException("custom")
         val shared = CustomFailure(code = 7)
-        for (failure in failShared(shared, isAsyncDriver = false)) {
+        for (failure in failShared(shared, isAsyncDriver = false, calls = CALLS)) {
             assertSame<Throwable>(shared, failure)
         }
     }
 
-    /** Fails one fetch with [shared] once [CALLS] calls wait on it, and returns what each call got. */
+    /** Fails one fetch with [shared] once [calls] calls wait on it, and returns what each call got. */
     private fun failShared(
         shared: IOException,
         isAsyncDriver: Boolean,
+        calls: Int,
     ): List<Throwable> {
         val answer = CompletableFuture<BearerToken>()
         val credential =
@@ -230,17 +279,17 @@ class BearerSharedFetchTest {
         val bearer = HttpBearerAuthenticator("oauth", credential)
         val pipeline = pipeline(bearer).executor(pool).build()
         val options = RequestOptions.builder().maxRetries(0).build()
-        val calls =
-            List(CALLS) {
+        val sent =
+            List(calls) {
                 if (isAsyncDriver) {
                     pipeline.sendAsync(sampleReq, options)
                 } else {
                     pool.submit { pipeline.send(sampleReq, options) }
                 }
             }
-        await { bearer.activeWaiterCount(emptyList()) == CALLS }
+        await { bearer.activeWaiterCount(emptyList()) == calls }
         answer.completeExceptionally(shared)
-        return calls.map { call ->
+        return sent.map { call ->
             Futures.unwrap(assertFailsWith<Exception> { call.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) })
         }
     }

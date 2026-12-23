@@ -23,11 +23,17 @@ import java.util.concurrent.CompletionStage
  * Override [getTokenAsync] ONLY when the implementation never blocks the calling thread on that
  * path, delivering failures through the returned [CompletionStage]. Returning `null` (the default)
  * directs [HttpBearerAuthenticator] to invoke [getToken] instead.
+ *
+ * ## Failures
+ * Fail each fetch with a new exception, also when a circuit breaker remembers the last failure: a retried
+ * call attaches its earlier failures to the exception it surfaces, so one instance thrown again and again
+ * would gather those of every call.
  */
 public fun interface TokenCredential {
     /**
      * Fetches a fresh [BearerToken] for [request] using [sender] for any outbound HTTP calls
-     * (AUTH-42). May block; fetch errors propagate and are never cached (AUTH-11, AUTH-35).
+     * (AUTH-42). May block; fetch errors propagate and are never cached (AUTH-11, AUTH-35), each a new
+     * exception.
      *
      * @throws IOException on transport, cancellation, or deadline failure.
      */

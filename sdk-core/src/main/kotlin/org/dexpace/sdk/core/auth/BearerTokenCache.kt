@@ -26,9 +26,11 @@ import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.internal.Futures
+import java.io.EOFException
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -42,6 +44,9 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 /**
  * Single-flight, bounded approximate-LRU bearer token cache backing [HttpBearerAuthenticator]
@@ -510,29 +515,7 @@ internal class BearerTokenCache(
         internal class Failure(
             val error: Throwable,
             val retryableByOtherWaiters: Boolean,
-        ) : FetchOutcome() {
-            /**
-             * [error] rebuilt for one waiter, with [error] as its cause. A call's Retry attaches the
-             * call's own earlier failures to the exception it surfaces (RETRY-34); on one instance
-             * every waiter shares, those would link the failures of unrelated calls together,
-             * without bound while the token endpoint is down.
-             *
-             * An [error] of any type not listed here reaches every waiter as it is, since rebuilding
-             * it could lose what it carries.
-             */
-            fun errorForWaiter(): Throwable =
-                when (error.javaClass) {
-                    NetworkException::class.java -> NetworkException(error.message, error)
-                    DeadlineExceededException::class.java ->
-                        DeadlineExceededException(error.message ?: CALL_DEADLINE_EXCEEDED, error)
-                    IOException::class.java -> IOException(error.message, error)
-                    SocketException::class.java -> SocketException(error.message).initCause(error)
-                    ConnectException::class.java -> ConnectException(error.message).initCause(error)
-                    SocketTimeoutException::class.java -> SocketTimeoutException(error.message).initCause(error)
-                    UnknownHostException::class.java -> UnknownHostException(error.message).initCause(error)
-                    else -> error
-                }
-        }
+        ) : FetchOutcome()
     }
 
     internal class InFlightFetch(
@@ -546,6 +529,7 @@ internal class BearerTokenCache(
         private val lock = ReentrantLock()
         private var state: Int = STATE_NEW
         private var activeWaiters: Int = initialWaiters
+        private var totalWaiters: Int = initialWaiters
         private var inlineRunnerCall: Call? = null
         private var runnerThread: Thread? = null
         private var deliveredInterrupt: Boolean = false
@@ -588,6 +572,7 @@ internal class BearerTokenCache(
                     false
                 } else {
                     activeWaiters += 1
+                    totalWaiters += 1
                     true
                 }
             }
@@ -630,6 +615,19 @@ internal class BearerTokenCache(
                     ),
                 )
             }
+        }
+
+        /**
+         * Returns what one waiter of this ended fetch fails with: [error] itself when no other call waited
+         * on the fetch, else [error] rebuilt for that waiter ([rebuildFailure]). A call's Retry attaches
+         * the call's own earlier failures to the exception it surfaces (RETRY-34); on one instance several
+         * calls share, those would link the failures of unrelated calls together, without bound while the
+         * token endpoint is down. A credential that throws one instance from fetch after fetch still
+         * collects them on it, which [TokenCredential] asks implementations not to do.
+         */
+        internal fun failureForWaiter(error: Throwable): Throwable {
+            val isShared = lock.withLockYielding { totalWaiters > 1 }
+            return if (isShared) rebuildFailure(error) else error
         }
 
         internal fun markDoneLocked(): Boolean =
@@ -933,7 +931,7 @@ internal class BearerTokenCache(
                         if (!claimedInline && outcome.retryableByOtherWaiters && canSyncWaiterRetry(waiterCall)) {
                             continue
                         }
-                        throw outcome.errorForWaiter()
+                        throw active.failureForWaiter(outcome.error)
                     }
                 }
             }
@@ -1032,7 +1030,7 @@ internal class BearerTokenCache(
                         if (outcome.retryableByOtherWaiters && canAsyncWaiterRetry(waiterCall)) {
                             shouldRetry = true
                         } else {
-                            val error = outcome.errorForWaiter()
+                            val error = fetch.failureForWaiter(outcome.error)
                             terminalError = error
                             mode = MODE_STOPPED
                             errorToDeliver = error
@@ -1264,4 +1262,42 @@ private object BearerCacheLogger {
             .cause(error)
             .log("Ahead-of-expiry bearer token refresh failed; continuing with still-valid cached token")
     }
+}
+
+/**
+ * How [rebuildFailure] makes another exception of each type it knows, from the message: the network
+ * failures of the SDK and the JDK that hold nothing but what the constructor and [rebuildFailure] copy.
+ */
+private val failureConstructors: Map<Class<out Throwable>, (String?) -> Throwable> =
+    mapOf(
+        IOException::class.java to { message -> IOException(message) },
+        EOFException::class.java to { message -> EOFException(message) },
+        InterruptedIOException::class.java to { message -> InterruptedIOException(message) },
+        SocketTimeoutException::class.java to { message -> SocketTimeoutException(message) },
+        SocketException::class.java to { message -> SocketException(message) },
+        ConnectException::class.java to { message -> ConnectException(message) },
+        NoRouteToHostException::class.java to { message -> NoRouteToHostException(message) },
+        UnknownHostException::class.java to { message -> UnknownHostException(message) },
+        SSLException::class.java to { message -> SSLException(message) },
+        SSLHandshakeException::class.java to { message -> SSLHandshakeException(message) },
+        SSLPeerUnverifiedException::class.java to { message -> SSLPeerUnverifiedException(message) },
+    )
+
+/**
+ * Returns an exception of [failure]'s own type and message with [failure] as its cause, or [failure]
+ * itself when its type is none of [failureConstructors] nor the SDK's own: rebuilding a type unknown here
+ * could lose what it carries, so several calls then share it.
+ */
+private fun rebuildFailure(failure: Throwable): Throwable {
+    val rebuilt =
+        when (failure.javaClass) {
+            NetworkException::class.java -> return NetworkException(failure.message, failure)
+            DeadlineExceededException::class.java ->
+                return DeadlineExceededException(failure.message ?: CALL_DEADLINE_EXCEEDED, failure)
+            else -> failureConstructors[failure.javaClass]?.invoke(failure.message) ?: return failure
+        }
+    if (rebuilt is InterruptedIOException && failure is InterruptedIOException) {
+        rebuilt.bytesTransferred = failure.bytesTransferred
+    }
+    return rebuilt.initCause(failure)
 }
