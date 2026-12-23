@@ -296,6 +296,10 @@ class RedactedToStringTest {
                 .attemptHeader(HttpHeaderName.fromString("X-Attempt"))
                 .build()
         val retryBuilder = retryPlugin.newBuilder()
+        assertTrue(
+            retryBuilder.toString().contains("retryAfterHeaders="),
+            "Retry.Builder.toString() must include retryAfterHeaders: $retryBuilder",
+        )
         val serverOverride = org.dexpace.sdk.core.http.pipeline.plugins.ServerOverrideRetryPredicate()
         val retryContextResponse =
             org.dexpace.sdk.core.http.pipeline.plugins.RetryContext(
@@ -444,22 +448,36 @@ class RedactedToStringTest {
                 org.dexpace.sdk.core.http.pipeline.events.CoreEvents.CALL_STARTED,
                 secretHandler,
             )
+        val secretKeyGen =
+            object : org.dexpace.sdk.core.http.pipeline.plugins.IdempotencyKeyGenerator {
+                override fun newKey(): String = PLANTED_API_KEY
+
+                override fun toString(): String = "SecretKeyGen($PLANTED_API_KEY)"
+            }
+        val idempotencyBuilder =
+            org.dexpace.sdk.core.http.pipeline.plugins.Idempotency.builder()
+                .keyGenerator(secretKeyGen)
+        val userAgentBuilder =
+            org.dexpace.sdk.core.http.pipeline.plugins.UserAgent.builder()
+                .headerName(HttpHeaderName.fromString("X-Api-Key"))
+                .addToken(PLANTED_API_KEY)
+        assertTrue(
+            idempotencyBuilder.toString().startsWith("Idempotency.Builder("),
+            "Idempotency.Builder must override toString(): $idempotencyBuilder",
+        )
+        assertTrue(
+            userAgentBuilder.toString().startsWith("UserAgent.Builder("),
+            "UserAgent.Builder must override toString(): $userAgentBuilder",
+        )
         return listOf(
-            "Idempotency" to
-                org.dexpace.sdk.core.http.pipeline.plugins.Idempotency.builder()
-                    .keyGenerator { PLANTED_API_KEY }
-                    .build()
-                    .toString(),
+            "Idempotency" to idempotencyBuilder.build().toString(),
+            "Idempotency.Builder" to idempotencyBuilder.toString(),
             "Monitor" to monitor.toString(),
             "Subscription" to sub.toString(),
             "SetDate" to org.dexpace.sdk.core.http.pipeline.plugins.SetDate.create().toString(),
             "ThrowOnHttpError" to org.dexpace.sdk.core.http.pipeline.plugins.ThrowOnHttpError.create().toString(),
-            "UserAgent" to
-                org.dexpace.sdk.core.http.pipeline.plugins.UserAgent.builder()
-                    .headerName(HttpHeaderName.fromString("X-Api-Key"))
-                    .addToken(PLANTED_API_KEY)
-                    .build()
-                    .toString(),
+            "UserAgent" to userAgentBuilder.build().toString(),
+            "UserAgent.Builder" to userAgentBuilder.toString(),
         )
     }
 

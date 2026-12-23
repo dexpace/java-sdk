@@ -2035,4 +2035,93 @@ class RetryTest {
                 return rejected.newBuilder().setHeader(HttpHeaderName.AUTHORIZATION, "Bearer v2").build()
             }
         }
+
+    @Test
+    fun `cancelling call inside custom shouldRetry or RetryDelay emits no RetryScheduled and aborts immediately`() {
+        for (mode in drivers) {
+            for (cancelInDelay in listOf(false, true)) {
+                for (onError in listOf(false, true)) {
+                    val scheduled = CopyOnWriteArrayList<RetryScheduled>()
+                    val transport = FakeHttpTransport()
+                    if (onError) {
+                        transport.enqueueFailure(IOException("transient"))
+                    } else {
+                        transport.enqueueSync { r, _ -> response(r, Status.SERVICE_UNAVAILABLE) }
+                    }
+                    transport.enqueueSync { r, _ -> response(r, Status.OK) }
+                    val retryBuilder = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO)
+                    if (cancelInDelay) {
+                        retryBuilder.delay { ctx ->
+                            ctx.call.cancel(byDeadline = false)
+                            Duration.ZERO
+                        }
+                    } else {
+                        retryBuilder.shouldRetry { ctx ->
+                            ctx.call.cancel(byDeadline = false)
+                            true
+                        }
+                    }
+                    assertFailsWith<InterruptedIOException>(
+                        "[$mode, cancelInDelay=$cancelInDelay, onError=$onError] must abort immediately",
+                    ) {
+                        runCall(mode, transport, retryBuilder.build()) {
+                            eventSink(retryScheduledSink(scheduled))
+                        }
+                    }
+                    assertEquals(
+                        0,
+                        scheduled.size,
+                        "[$mode, cancelInDelay=$cancelInDelay, onError=$onError] must emit no RetryScheduled",
+                    )
+                    assertEquals(
+                        1,
+                        transport.callCount,
+                        "[$mode, cancelInDelay=$cancelInDelay, onError=$onError] must not issue a second attempt",
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `shouldRetry throwing attaches response close IOException as suppressed and promotes VirtualMachineError`() {
+        for (vmCloseError in listOf(false, true)) {
+            val primary = IllegalStateException("predicate-boom")
+            val closeErr: Throwable =
+                if (vmCloseError) StackOverflowError("close-vm-boom") else IOException("close-io-boom")
+            val failingCloseBody =
+                object : org.dexpace.sdk.core.http.response.ResponseBody() {
+                    override fun mediaType() = null
+
+                    override fun contentLength(): Long = 0L
+
+                    override fun source() = Io.provider.source(ByteArray(0))
+
+                    override fun close() {
+                        throw closeErr
+                    }
+                }
+            val transport =
+                FakeHttpTransport().enqueueSync { r, _ ->
+                    Response.builder()
+                        .request(r)
+                        .status(Status.SERVICE_UNAVAILABLE)
+                        .protocol(Protocol.HTTP_1_1)
+                        .body(failingCloseBody)
+                        .build()
+                }
+            val retry = Retry.builder().maxRetries(1).shouldRetry { throw primary }.build()
+            val thrown = assertFailsWith<Throwable> { runCall(DriverMode.SYNC, transport, retry) }
+            if (vmCloseError) {
+                assertSame(closeErr, thrown, "VirtualMachineError from close() must be promoted")
+                assertTrue(thrown.suppressed.any { it === primary }, "primary must be suppressed on VM error")
+            } else {
+                assertSame(primary, thrown, "primary exception must propagate")
+                assertTrue(
+                    thrown.suppressed.any { it === closeErr },
+                    "close IOException must be attached as suppressed",
+                )
+            }
+        }
+    }
 }
