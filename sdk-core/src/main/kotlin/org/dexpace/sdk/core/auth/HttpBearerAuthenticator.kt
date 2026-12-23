@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
 import java.io.IOException
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 
 /**
@@ -38,8 +39,9 @@ import java.util.concurrent.CompletionStage
  *   refresh runs (paused for `refreshAhead / 10` after a failure); expired or missing tokens join
  *   or start a single-flight fetch whose waiters each await their own handle under their own
  *   deadline.
- * - On a `401` whose `WWW-Authenticate` values advertise a `Bearer` challenge, [onChallenge]
- *   evicts only the exact rejected token and re-stamps with a freshly fetched token.
+ * - On a `401` whose `WWW-Authenticate` values advertise a `Bearer` challenge, [onChallenge] and
+ *   [onChallengeAsync] evict only the exact rejected token and re-stamp with a freshly fetched
+ *   token.
  *
  * ## Thread-safety and redaction
  * Safe to share concurrently across calls and derived pipelines. [toString] names [scheme] and the
@@ -72,6 +74,18 @@ public class HttpBearerAuthenticator
             scopes: List<String>,
         ): Request = cache.authenticateBlocking(request, call, scopes)
 
+        /**
+         * Returns a [CompletionStage] that stamps [request] with a Bearer token for [scopes]
+         * without blocking the calling thread (AUTH-37, AUTH-45).
+         *
+         * - When a fresh token is cached (or a still-valid token is within [refreshAhead] and
+         *   [call] has an executor), returns an already-completed stage.
+         * - When a fetch or inline ahead-of-expiry refresh is needed and [call] has no executor
+         *   (including [Call.NONE]), returns a claimable pending stage (`SdkTask`) that runs the
+         *   fetch inline only when a caller blocks on it (`toCompletableFuture().get()`, `join()`,
+         *   [Call.await], or the synchronous pipeline driver); passive composition alone (such as
+         *   `thenApply`) will not start a fetch without a configured executor.
+         */
         override fun authenticateAsync(
             request: Request,
             call: Call,
@@ -93,10 +107,38 @@ public class HttpBearerAuthenticator
             return cache.authenticateBlocking(rejected, call, scopes)
         }
 
+        /**
+         * Non-blocking `401` challenge handler (AUTH-36, AUTH-39, AUTH-45).
+         *
+         * Returns an already-completed `null` stage immediately when [rejected] carried no
+         * `Authorization` header or [response] carries no `Bearer` challenge. Otherwise evicts
+         * only the exact rejected token and delegates to [authenticateAsync], following the same
+         * detached-executor and missing-executor / [Call.NONE] claimable-stage semantics.
+         */
+        override fun onChallengeAsync(
+            rejected: Request,
+            response: Response,
+            call: Call,
+            scopes: List<String>,
+        ): CompletionStage<Request?> {
+            val rejectedHeader = rejected.headers.get(HttpHeaderName.AUTHORIZATION)
+            if (rejectedHeader == null || !offersBearerChallenge(response)) {
+                return CompletableFuture.completedFuture(null)
+            }
+            cache.evictIfMatches(scopes, rejectedHeader)
+            @Suppress("UNCHECKED_CAST")
+            return cache.authenticateAsync(rejected, call, scopes) as CompletionStage<Request?>
+        }
+
         override fun toString(): String = "HttpBearerAuthenticator(scheme=$scheme, header=Authorization)"
 
+        // Deliberate white-box test seams for deterministic cache-cap (XCUT-14), single-flight
+        // waiter synchronization (CALL-15), and ahead-of-expiry refresh state (AUTH-44) tests
+        // without reflection or timing sleeps; hidden from Java callers via @JvmSynthetic.
+        @JvmSynthetic
         internal fun cacheSize(): Int = cache.size()
 
+        @JvmSynthetic
         internal fun activeWaiterCount(scopes: List<String>): Int = cache.activeWaiterCount(scopes)
 
         @JvmSynthetic

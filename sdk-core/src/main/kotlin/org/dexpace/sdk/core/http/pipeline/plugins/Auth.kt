@@ -52,8 +52,9 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  *
  * ## Security invariants
  * 1. **Trust first (AUTH-29):** requests bound for an untrusted origin skip all authenticator
- *    members (`authenticate`, `authenticateAsync`, `onChallenge`) and forward unchanged so allowed
- *    downgrade hops proceed credential-free and untrusted `401`s never reach authenticators.
+ *    members (`authenticate`, `authenticateAsync`, `onChallenge`, `onChallengeAsync`) and forward
+ *    unchanged so allowed downgrade hops proceed credential-free and untrusted `401`s never reach
+ *    authenticators.
  * 2. **HTTPS required (AUTH-28):** trusted requests with a non-empty selected alternative fail
  *    with [IllegalStateException] before any authenticator runs if the URL scheme is not `https`
  *    (case-insensitive). The same guard applies to challenge replays (AUTH-31).
@@ -61,9 +62,9 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  *    in the order they were registered with [Builder.authenticator], not the requirement map's key
  *    order, so signers registered last see every header earlier authenticators wrote.
  * 4. **Single replay on 401 (AUTH-30..33):** a `401` with `WWW-Authenticate` on a trusted request
- *    consults selected authenticators' `onChallenge` in registration order; the first non-null
- *    replacement is replayed once iff its origin is trusted, its scheme is `https`, and its body
- *    is absent or replayable.
+ *    consults selected authenticators' `onChallengeAsync` (falling back to `onChallenge`) in
+ *    registration order; the first non-null replacement is replayed once iff its origin is trusted,
+ *    its scheme is `https`, and its body is absent or replayable.
  *
  * ## Thread-safety and redaction
  * Immutable after construction and safe to share across pipelines and threads. [toString] and
@@ -78,7 +79,7 @@ public class Auth private constructor(
     override val id: String = ID
 
     /** Returns a new [Builder] prefilled with this plugin's authenticators and default security. */
-    public fun newBuilder(): Builder = Builder(this)
+    public fun newBuilder(): Builder = Builder.from(this)
 
     override fun install(builder: HttpPipeline.Builder) {
         for (authenticator in orderedAuthenticators) {
@@ -105,11 +106,11 @@ public class Auth private constructor(
     /**
      * Mutable builder for [Auth]. Construct via [Auth.builder] or [Auth.newBuilder].
      */
-    public class Builder internal constructor() : SdkBuilder<Auth> {
+    public class Builder private constructor() : SdkBuilder<Auth> {
         private val authenticators: LinkedHashMap<String, Authenticator> = LinkedHashMap()
         private var defaultSecurity: SecurityRequirement? = null
 
-        internal constructor(source: Auth) : this() {
+        private constructor(source: Auth) : this() {
             for (authenticator in source.orderedAuthenticators) {
                 authenticators[authenticator.scheme] = authenticator
             }
@@ -129,9 +130,10 @@ public class Auth private constructor(
 
         /**
          * Sets the fallback [SecurityRequirement] applied when a call's merged
-         * [org.dexpace.sdk.core.http.request.RequestOptions.security] is unset (AUTH-4).
+         * [org.dexpace.sdk.core.http.request.RequestOptions.security] is unset, or clears it when
+         * `null` (AUTH-4).
          */
-        public fun defaultSecurity(value: SecurityRequirement): Builder =
+        public fun defaultSecurity(value: SecurityRequirement?): Builder =
             apply {
                 defaultSecurity = value
             }
@@ -153,6 +155,14 @@ public class Auth private constructor(
                 )
             }
         }
+
+        internal companion object {
+            @JvmSynthetic
+            internal fun create(): Builder = Builder()
+
+            @JvmSynthetic
+            internal fun from(source: Auth): Builder = Builder(source)
+        }
     }
 
     /** Constants and factory for [Auth]. */
@@ -162,7 +172,7 @@ public class Auth private constructor(
 
         /** Returns a fresh [Builder]. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
     }
 }
 
@@ -329,9 +339,14 @@ internal class AuthStage(
         var handlingScheme: String? = null
         try {
             for (item in selected) {
+                val stage = item.authenticator.onChallengeAsync(authorized, response, call, item.scopes)
                 val candidate =
-                    BlockingRegions.run(call) {
-                        item.authenticator.onChallenge(authorized, response, call, item.scopes)
+                    if (stage != null) {
+                        Suspensions.awaitStage(call, stage, isTransportStage = false)
+                    } else {
+                        BlockingRegions.run(call) {
+                            item.authenticator.onChallenge(authorized, response, call, item.scopes)
+                        }
                     }
                 if (call.isSelfOrAncestorAborted()) {
                     throw call.selfOrAncestorAbortException()

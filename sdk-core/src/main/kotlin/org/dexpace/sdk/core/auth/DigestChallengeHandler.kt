@@ -388,7 +388,9 @@ public class DigestChallengeHandler
             ) {
                 append(key).append("=\"")
                 for (c in value) {
-                    if (c == '\\' || c == '"') append('\\')
+                    if (c == '\\' || c == '"') {
+                        append('\\')
+                    }
                     append(c)
                 }
                 append('"')

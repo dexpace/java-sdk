@@ -32,9 +32,13 @@ import java.util.concurrent.CompletionStage
  * region of the [Call].
  *
  * ## Challenge handling
- * Override [onChallenge] to react to a `401 Unauthorized` response carrying a `WWW-Authenticate`
- * header on a trusted request (for example, to evict a rejected bearer token and re-stamp with a
- * fresh one). Returning `null` (the default) leaves the `401` unchanged for the caller.
+ * Override [onChallenge] (or optionally non-blocking [onChallengeAsync]) to react to a
+ * `401 Unauthorized` response carrying a `WWW-Authenticate` header on a trusted request (for
+ * example, to evict a rejected bearer token and re-stamp with a fresh one). The Auth slot invokes
+ * [onChallengeAsync] first and awaits any non-null stage without holding a thread; when
+ * [onChallengeAsync] returns `null` (the default), the slot runs [onChallenge] inside a blocking
+ * region of the [Call]. Returning `null` (or completing [onChallengeAsync] with `null`) leaves the
+ * `401` unchanged for the caller.
  *
  * ## Redaction and thread-safety
  * Implementations MUST be safe for concurrent calls across requests (XCUT-11). [toString] MUST
@@ -105,6 +109,26 @@ public interface Authenticator {
         call: Call,
         scopes: List<String>,
     ): Request? = null
+
+    /**
+     * Optional non-blocking `401 Unauthorized` challenge handler (AUTH-30, AUTH-39).
+     *
+     * Return a non-null [CompletionStage] ONLY when this path never blocks the calling thread; any
+     * failure must be delivered through the returned stage, and completing the stage with `null`
+     * declines the challenge (identical to returning `null` from [onChallenge]). Returning `null`
+     * (the default) directs the Auth slot to invoke [onChallenge] inside a blocking region instead.
+     *
+     * @param rejected the authenticated request that produced [response].
+     * @param response the open `401` response; do not close it (the Auth slot owns closing it).
+     * @param call the active pipeline call.
+     * @param scopes the scopes from the selected [SecurityRequirement] alternative.
+     */
+    public fun onChallengeAsync(
+        rejected: Request,
+        response: Response,
+        call: Call,
+        scopes: List<String>,
+    ): CompletionStage<Request?>? = null
 }
 
 private val defaultSecretHeaders: Set<HttpHeaderName> =

@@ -39,7 +39,7 @@ public class SecurityRequirement private constructor(
         SecurityRequirement(Collections.unmodifiableList(alternatives + other.alternatives))
 
     /** Returns a new [Builder] prefilled with this requirement's alternatives. */
-    public fun newBuilder(): Builder = Builder(this)
+    public fun newBuilder(): Builder = Builder.from(this)
 
     /** Value equality over [alternatives]. */
     override fun equals(other: Any?): Boolean =
@@ -55,10 +55,10 @@ public class SecurityRequirement private constructor(
      * Mutable builder for [SecurityRequirement]. Construct via [SecurityRequirement.builder] or
      * [SecurityRequirement.newBuilder].
      */
-    public class Builder internal constructor() : SdkBuilder<SecurityRequirement> {
+    public class Builder private constructor() : SdkBuilder<SecurityRequirement> {
         private val alternatives: MutableList<Map<String, List<String>>> = mutableListOf()
 
-        internal constructor(source: SecurityRequirement) : this() {
+        private constructor(source: SecurityRequirement) : this() {
             alternatives.addAll(source.alternatives)
         }
 
@@ -96,6 +96,14 @@ public class SecurityRequirement private constructor(
                     Collections.unmodifiableList(ArrayList(alternatives))
                 },
             )
+
+        internal companion object {
+            @JvmSynthetic
+            internal fun create(): Builder = Builder()
+
+            @JvmSynthetic
+            internal fun from(source: SecurityRequirement): Builder = Builder(source)
+        }
     }
 
     public companion object {
@@ -129,6 +137,6 @@ public class SecurityRequirement private constructor(
 
         /** Returns a fresh empty [Builder]. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
     }
 }
