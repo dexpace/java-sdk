@@ -161,7 +161,7 @@ public class Call internal constructor(
         get() = (flags and FLAG_HAS_CALL_DEADLINE) != 0
     internal val callDeadlineNanos: Long
 
-    // Attempt deadline managed by Retry (or SingleAttemptStage in its place).
+    // Attempt deadline managed by Retry, SingleAttemptStage in its place, or the empty pipeline's fast path.
     @Volatile
     internal var hasAttemptDeadline: Boolean = false
 

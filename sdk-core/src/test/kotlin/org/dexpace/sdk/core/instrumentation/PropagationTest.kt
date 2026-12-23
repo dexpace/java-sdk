@@ -298,7 +298,7 @@ class PropagationTest {
     }
 
     @Test
-    fun `empty mdc capture shares CapturedContext and returns shared noop scope on empty target thread`() {
+    fun `empty mdc capture shares CapturedContext and the scope that clears an empty target thread`() {
         MDC.clear()
         val propagators = arrayOf(MdcPropagator.instance!!)
         val first = CapturedContext.capture(propagators, bindCallSpan = false)

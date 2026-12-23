@@ -1199,6 +1199,28 @@ class EngineTest {
     }
 
     @Test
+    fun `a transport stage failing on a blocking caller's interrupted thread is the caller's interrupt`() {
+        val transport =
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response = error("executeAsync answers")
+
+                override fun executeAsync(
+                    request: Request,
+                    call: Call,
+                ): CompletionStage<Response> {
+                    Thread.currentThread().interrupt()
+                    return CompletableFuture<Response>().apply { completeExceptionally(IOException("refused")) }
+                }
+            }
+        val pipeline = HttpPipeline.builder(transport).build()
+        assertFailsWith<InterruptedIOException> { pipeline.send(sampleReq) }
+        assertTrue(Thread.interrupted(), "the flag is the caller's and must stay set")
+    }
+
+    @Test
     fun `fixed shape runs CALL, Redirect, Retry, ATTEMPT, Auth, SecretCheck, Logging, transport on both drivers`() {
         val direct = Executor { it.run() }
         for (async in listOf(false, true)) {
