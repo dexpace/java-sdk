@@ -23,10 +23,11 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * Adapts an SDK [SdkRequest] into OkHttp's [Request].
  *
  * Adaptation steps:
- *  1. URL: refused when it has no authority, so no host (RFC 9110 section 4.2.1), or when a
- *     non-empty authority is paired with a non-empty path not starting with `'/'` (RFC 3986 §3.3
- *     `path-abempty`), which would fuse authority and path on `toExternalForm()`; otherwise
- *     `request.url.toExternalForm()` → `Request.Builder.url(String)`.
+ *  1. URL: validated via [UrlParts.requireValidAuthorityAndPath] (rejecting missing authority for
+ *     `http`/`https`, fused authority+non-slash path, and authority-embedded delimiters
+ *     `?`/`#`/`/`/`\`), then parsed via `Request.Builder.url(url.toExternalForm())`. Any
+ *     [IllegalArgumentException] from OkHttp is rethrown with only [UrlRedactor.redact] and no
+ *     native cause (TRANSPORT-38, XCUT-19).
  *  2. Headers: copied via [OutboundHeaderPolicy], dropping [restrictedHeaders] (which OkHttp
  *     computes from the body / connection) and logging any header OkHttp's grammar rejects.
  *  3. Method + body: a [FileRequestBody] is wrapped in [FileRequestBodyAdapter]; any other SDK
@@ -47,11 +48,14 @@ internal class RequestAdapter(
 
     fun adapt(request: SdkRequest): Request {
         val url = request.url
-        require(!UrlParts.hasNoAuthority(url)) { "Unsupported request URL (missing host): ${UrlRedactor.redact(url)}" }
-        require(!UrlParts.hasFusedAuthorityPath(url)) {
-            "Unsupported request URL (authority-bearing path must start with '/'): ${UrlRedactor.redact(url)}"
-        }
-        val builder = Request.Builder().url(url.toExternalForm())
+        UrlParts.requireValidAuthorityAndPath(url, "URL")
+        val builder =
+            try {
+                Request.Builder().url(url.toExternalForm())
+            } catch (_: IllegalArgumentException) {
+                // Intentionally omit the native cause: its message can quote unredacted URL parts (XCUT-19).
+                throw IllegalArgumentException("Invalid request URL: ${UrlRedactor.redact(url)}")
+            }
         headerPolicy.copyHeaders(
             headers = request.headers,
             logger = logger,

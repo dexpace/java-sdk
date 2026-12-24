@@ -130,9 +130,10 @@ public class OkHttpTransport private constructor(
     /**
      * Returns `true` when [url] has a valid authority/path boundary and OkHttp can parse and
      * address it without rejecting it before dispatch (TRANSPORT-38). A URL with no authority has
-     * no host and a URL with an authority whose non-empty path does not start with `'/'` fuses
-     * authority and path on serialization; both are refused before parsing so OkHttp cannot read
-     * path text as a host or userinfo.
+     * no host, a URL with an authority whose non-empty path does not start with `'/'` fuses
+     * authority and path on serialization, and an authority holding `'?'`, `'#'`, `'/'`, or `'\\'`
+     * splits or terminates the authority early; all three are refused before parsing so OkHttp
+     * cannot misread path or authority text as another host or userinfo.
      */
     override fun canSend(url: URL): Boolean =
         !UrlParts.hasMalformedAuthorityOrPath(url) && url.toExternalForm().toHttpUrlOrNull() != null

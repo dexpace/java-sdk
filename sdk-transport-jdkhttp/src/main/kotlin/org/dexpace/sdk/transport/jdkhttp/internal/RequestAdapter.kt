@@ -41,9 +41,9 @@ internal class RequestAdapter(
      *
      * @throws IllegalArgumentException if [request.method] is [Method.CONNECT] or if
      *         [request.url] fails URI conversion, has a non-HTTP(S) scheme, has no host, pairs an
-     *         authority with a non-slash path, or has a port above 65535. The message names the
-     *         reason and the URL only through [UrlRedactor.redact], with no native cause (SD-29,
-     *         XCUT-19).
+     *         authority with a non-slash path, carries an embedded delimiter (`'?'`, `'#'`, `'/'`,
+     *         or `'\\'`) in its authority, or has a port above 65535. The message names the reason
+     *         and the URL only through [UrlRedactor.redact], with no native cause (SD-29, XCUT-19).
      */
     fun adapt(
         request: SdkRequest,
@@ -79,11 +79,9 @@ internal class RequestAdapter(
             "Unsupported request URI (scheme '${url.protocol}' is not http or https): ${UrlRedactor.redact(url)}"
         }
         // Before the re-parse: a URL with no authority whose path starts `//` re-parses with a host,
-        // and an authority paired with a non-slash path fuses into a different authority on `toURI()`.
-        require(!UrlParts.hasNoAuthority(url)) { "Unsupported request URI (missing host): ${UrlRedactor.redact(url)}" }
-        require(!UrlParts.hasFusedAuthorityPath(url)) {
-            "Unsupported request URI (authority-bearing path must start with '/'): ${UrlRedactor.redact(url)}"
-        }
+        // an authority paired with a non-slash path fuses into a different authority on `toURI()`,
+        // and authority-embedded delimiters split or terminate the authority early.
+        UrlParts.requireValidAuthorityAndPath(url, "URI")
         val uri =
             try {
                 url.toURI()

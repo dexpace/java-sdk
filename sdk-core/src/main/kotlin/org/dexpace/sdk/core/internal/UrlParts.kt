@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.internal
 
 import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.http.common.PercentEncoding
+import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import java.net.MalformedURLException
 import java.net.URL
 import java.util.Locale
@@ -21,11 +22,13 @@ import java.util.Locale
  * guarantees that what logs and events redact matches what the secret check strips.
  *
  * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
- * for both Kotlin and Java callers. Only [isHttpScheme], [hasNoAuthority],
- * [hasFusedAuthorityPath], and [hasMalformedAuthorityOrPath] are public, for the transports.
+ * for both Kotlin and Java callers. Only [isHttpScheme], [hasMalformedAuthorityOrPath], and
+ * [requireValidAuthorityAndPath] are public, for the transports.
  */
 @InternalDexpaceApi
 public object UrlParts {
+    private const val SCHEME_SEPARATOR_LENGTH: Int = 3
+
     /**
      * Returns the index of the last `'@'` in [authority], or `-1` when [authority] is null, empty,
      * or holds no `'@'`.
@@ -39,13 +42,15 @@ public object UrlParts {
 
     /**
      * Returns a copy of [url] with everything in its authority up to and including the last `'@'`
-     * removed, or [url] unchanged when it has no authority or no `'@'` in its authority.
+     * removed, or [url] unchanged when it has no `'@'` in its authority and a valid authority/path
+     * boundary.
      *
      * When stripping leaves an empty authority (e.g. `http://x@…`), builds an authority-less URL
      * (`authority == ""`, [hasNoAuthority] `true`) rather than concatenating `"://"` onto the path,
      * so path text can never be promoted into a host or userinfo (TRUST-3, TRUST-9, PAGE-37,
      * TRANSPORT-38). Throws [MalformedURLException] when a non-empty remaining authority is paired
-     * with a non-empty path that does not begin with `'/'` (RFC 3986 §3.3 `path-abempty`).
+     * with a non-empty path that does not begin with `'/'` (RFC 3986 §3.3 `path-abempty`), or when
+     * the authority contains an embedded delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`).
      */
     @JvmSynthetic
     internal fun stripUserinfo(url: URL): URL {
@@ -54,6 +59,9 @@ public object UrlParts {
         if (at < 0) {
             if (hasFusedAuthorityPath(url)) {
                 throw MalformedURLException("Authority-bearing URL path must start with '/'")
+            }
+            if (hasAuthorityDelimiter(authority)) {
+                throw MalformedURLException("Authority must not contain '?', '#', '/', or '\\'")
             }
             return url
         }
@@ -70,14 +78,15 @@ public object UrlParts {
      * Rebuilds [url] without authority userinfo up to [atIndex] and with [query] replacing
      * `url.query`.
      *
-     * Whenever the remaining authority is empty (`authority.isNullOrEmpty()` or
-     * `atIndex + 1 >= authority.length`), constructs `URL(url.protocol, "", -1, file)` directly
-     * instead of concatenating `"://"` onto the path, keeping `authority == ""` and
-     * [hasNoAuthority] `true` so transports reject it (TRANSPORT-38) and path text is never
-     * promoted into a host or userinfo (TRUST-3, TRUST-9, PAGE-37). When the remaining authority
-     * is non-empty and the path is non-empty without a leading `'/'`, never returns a fused
-     * authority+path `URL`: throws [MalformedURLException] when [fallbackOnMalformed] is `false`,
-     * or returns an authority-less `URL` when [fallbackOnMalformed] is `true`.
+     * Whenever the authority contains an embedded delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`), or
+     * whenever the remaining authority is non-empty and the path is non-empty without a leading
+     * `'/'`, never returns a smuggled or fused `URL`: throws [MalformedURLException] when
+     * [fallbackOnMalformed] is `false`, or returns an authority-less `URL` when
+     * [fallbackOnMalformed] is `true`. Whenever the remaining authority is empty
+     * (`authority.isNullOrEmpty()` or `atIndex + 1 >= authority.length`), constructs
+     * `URL(url.protocol, "", -1, file)` directly instead of concatenating `"://"` onto the path,
+     * keeping `authority == ""` and [hasNoAuthority] `true` so transports reject it (TRANSPORT-38)
+     * and path text is never promoted into a host or userinfo (TRUST-3, TRUST-9, PAGE-37).
      */
     @JvmSynthetic
     internal fun rebuildUrl(
@@ -89,6 +98,12 @@ public object UrlParts {
     ): URL {
         val path = url.path
         val ref = url.ref
+        if (hasAuthorityDelimiter(authority)) {
+            if (!fallbackOnMalformed) {
+                throw MalformedURLException("Authority must not contain '?', '#', '/', or '\\'")
+            }
+            return withoutAuthority(url.protocol, path, query, ref)
+        }
         val remainingStart = if (atIndex >= 0) atIndex + 1 else 0
         if (authority.isNullOrEmpty() || remainingStart >= authority.length) {
             return withoutAuthority(url.protocol, path, query, ref)
@@ -99,8 +114,15 @@ public object UrlParts {
             }
             return withoutAuthority(url.protocol, path, query, ref)
         }
+        val capacity =
+            url.protocol.length +
+                SCHEME_SEPARATOR_LENGTH +
+                (authority.length - remainingStart) +
+                (path?.length ?: 0) +
+                (if (query != null) query.length + 1 else 0) +
+                (if (ref != null) ref.length + 1 else 0)
         val rebuilt =
-            buildString(url.toExternalForm().length) {
+            buildString(capacity) {
                 append(url.protocol).append("://")
                 append(authority, remainingStart, authority.length)
                 if (!path.isNullOrEmpty()) {
@@ -132,10 +154,11 @@ public object UrlParts {
     }
 
     /**
-     * Builds an authority-less `URL` (`authority == ""`, [hasNoAuthority] `true`) carrying [path],
-     * optional [query], and optional [ref].
+     * Builds an authority-less `URL` (`authority == ""`, [hasNoAuthority] `true` for `http`/`https`)
+     * carrying [path], optional [query], and optional [ref].
      */
-    private fun withoutAuthority(
+    @JvmSynthetic
+    internal fun withoutAuthority(
         protocol: String,
         path: String?,
         query: String?,
@@ -154,7 +177,11 @@ public object UrlParts {
         if (query == null && ref == null) {
             return path.orEmpty()
         }
-        return buildString {
+        val capacity =
+            (path?.length ?: 0) +
+                (if (query != null) query.length + 1 else 0) +
+                (if (ref != null) ref.length + 1 else 0)
+        return buildString(capacity) {
             if (!path.isNullOrEmpty()) {
                 append(path)
             }
@@ -280,28 +307,149 @@ public object UrlParts {
      * Returns `true` for an `http` or `https` [url] with no authority, so no host, which every
      * transport refuses (TRANSPORT-38, RFC 9110 section 4.2.1). Read from [url] itself, never from a
      * re-parse of its external form: `URL("http", "", -1, "//h/p")` prints as `http://h/p`, which a
-     * re-parse reads with host `h`. Public in the internal tier for the transports.
+     * re-parse reads with host `h`.
      */
-    public fun hasNoAuthority(url: URL): Boolean = isHttpScheme(url.protocol) && url.authority.isNullOrEmpty()
+    @JvmSynthetic
+    internal fun hasNoAuthority(url: URL): Boolean = isHttpScheme(url.protocol) && url.authority.isNullOrEmpty()
 
     /**
      * Returns `true` when [url] has a non-empty authority paired with a non-empty path that does
      * not begin with `'/'` (violating RFC 3986 §3.3 `path-abempty`). `java.net.URL.toExternalForm()`
      * and `toURI()` concatenate authority and path verbatim in that state, fusing path text such as
      * `@evil.example/steal` or `.evil.example/steal` into the authority (TRUST-1, TRUST-3,
-     * TRANSPORT-38, OBS-16). Public in the internal tier for the transports.
+     * TRANSPORT-38, OBS-16).
      */
-    public fun hasFusedAuthorityPath(url: URL): Boolean {
+    @JvmSynthetic
+    internal fun hasFusedAuthorityPath(url: URL): Boolean {
         val path = url.path
         return !url.authority.isNullOrEmpty() && !path.isNullOrEmpty() && !path.startsWith("/")
     }
 
     /**
-     * Returns `true` when [url] either is an `http` or `https` URL with no authority
-     * ([hasNoAuthority]) or pairs a non-empty authority with a non-slash path
-     * ([hasFusedAuthorityPath]). Public in the internal tier for the transports.
+     * Returns `true` iff [authority] is non-null and contains an embedded URI delimiter (`'?'`,
+     * `'#'`, `'/'`, or `'\\'`). Serializing such an authority via `toExternalForm()` or `toURI()`
+     * terminates or splits the authority early in downstream parsers (TRUST-1, TRUST-3,
+     * TRANSPORT-38, OBS-16).
      */
-    public fun hasMalformedAuthorityOrPath(url: URL): Boolean = hasNoAuthority(url) || hasFusedAuthorityPath(url)
+    @JvmSynthetic
+    internal fun hasAuthorityDelimiter(authority: String?): Boolean {
+        if (authority.isNullOrEmpty()) {
+            return false
+        }
+        for (i in 0 until authority.length) {
+            when (authority[i]) {
+                '?', '#', '/', '\\' -> return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Returns `true` when [url] is an `http` or `https` URL with no authority ([hasNoAuthority]),
+     * pairs a non-empty authority with a non-slash path ([hasFusedAuthorityPath]), or holds an
+     * embedded delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`) in its authority
+     * ([hasAuthorityDelimiter]). Public in the internal tier for the transports.
+     */
+    public fun hasMalformedAuthorityOrPath(url: URL): Boolean =
+        hasNoAuthority(url) || hasFusedAuthorityPath(url) || hasAuthorityDelimiter(url.authority)
+
+    /**
+     * Validates that [url] has a non-empty authority (for `http`/`https`), a slash-prefixed path
+     * when an authority is present, and no authority-embedded delimiter (`'?'`, `'#'`, `'/'`, or
+     * `'\\'`), throwing [IllegalArgumentException] with only the redacted URL on violation
+     * (TRANSPORT-38, XCUT-19). Public in the internal tier for the transports.
+     */
+    public fun requireValidAuthorityAndPath(
+        url: URL,
+        kind: String = "URL",
+    ) {
+        require(!hasNoAuthority(url)) { "Unsupported request $kind (missing host): ${UrlRedactor.redact(url)}" }
+        require(!hasFusedAuthorityPath(url)) {
+            "Unsupported request $kind (authority-bearing path must start with '/'): ${UrlRedactor.redact(url)}"
+        }
+        require(!hasAuthorityDelimiter(url.authority)) {
+            "Unsupported request $kind (invalid delimiter in authority): ${UrlRedactor.redact(url)}"
+        }
+    }
+
+    /**
+     * Returns `true` when `text[hostStart until authEnd]` holds a `':'` or bracketed literal that
+     * is neither a valid numeric port (or empty RFC 3986 port) nor a valid bracketed IPv6 literal
+     * (with optional port), catching credential-shaped authorities such as
+     * `https://user:SECRET_PASS`, `https://[user:SECRET_PW]/x`, or `https://[::1:SECRET_IPV6]/x`.
+     */
+    @JvmSynthetic
+    internal fun hasInvalidAuthorityColon(
+        text: String,
+        hostStart: Int,
+        authEnd: Int,
+        allowLeadingPlus: Boolean = false,
+    ): Boolean {
+        if (hostStart >= authEnd) {
+            return false
+        }
+        if (text[hostStart] == '[') {
+            return !isValidBracketedIpv6HostPort(text, hostStart, authEnd, allowLeadingPlus)
+        }
+        val colon = indexOfChar(text, ':', hostStart, authEnd)
+        return colon >= 0 && !isValidPortSlice(text, colon + 1, authEnd, allowLeadingPlus)
+    }
+
+    private fun isValidBracketedIpv6HostPort(
+        text: String,
+        hostStart: Int,
+        authEnd: Int,
+        allowLeadingPlus: Boolean,
+    ): Boolean {
+        val close = indexOfChar(text, ']', hostStart + 1, authEnd)
+        if (close <= hostStart + 1 || !isIpv6LiteralContent(text, hostStart + 1, close)) {
+            return false
+        }
+        return when {
+            close + 1 == authEnd -> true
+            text[close + 1] != ':' -> false
+            else -> isValidPortSlice(text, close + 2, authEnd, allowLeadingPlus)
+        }
+    }
+
+    private fun isValidPortSlice(
+        text: String,
+        start: Int,
+        end: Int,
+        allowLeadingPlus: Boolean,
+    ): Boolean {
+        if (start >= end) {
+            return true
+        }
+        val digitsStart = if (allowLeadingPlus && text[start] == '+' && start + 1 < end) start + 1 else start
+        return allAsciiDigits(text, digitsStart, end)
+    }
+
+    private fun isIpv6LiteralContent(
+        text: String,
+        start: Int,
+        end: Int,
+    ): Boolean {
+        var sawColon = false
+        var inZone = false
+        for (i in start until end) {
+            val c = text[i]
+            if (inZone) {
+                if (c == ':' || c == '[' || c == ']') {
+                    return false
+                }
+            } else if (c == '%') {
+                inZone = true
+            } else if (c == ':') {
+                sawColon = true
+            } else if (!isIpv6AddressChar(c)) {
+                return false
+            }
+        }
+        return sawColon
+    }
+
+    private fun isIpv6AddressChar(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' || c == '.'
 
     /**
      * Returns the index of the first occurrence of [ch] in `text[start until end]`, or `-1` if

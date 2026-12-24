@@ -26,10 +26,14 @@ import java.net.URL
  *
  * The path and scheme are not modified.
  *
- * Designed for hot-path logging: the fast path (non-empty authority for `http`/`https`, no `@`
- * in the authority, no `?`, no fragment) returns `url.toString()` with no rebuild. An
- * `http`/`https` URL with no authority or any unexpected failure returns `"[malformed url]"`
- * rather than throwing or leaking userinfo — logging must never break the caller.
+ * Designed for hot-path logging: the fast path (valid authority/path boundary — non-empty
+ * authority for `http`/`https`, no fused non-slash path, no authority-embedded `?`/`#`/`/`/`\`,
+ * no invalid bracketed or colon-bearing host/port — no `@` in the authority or an authority-less
+ * path, no `?`, no fragment) returns `url.toString()` with no rebuild. An `http`/`https` URL with
+ * no authority, a fused authority and non-slash path, an authority containing `?`/`#`/`/`/`\`, an
+ * invalid bracketed or colon-bearing authority, an authority-less URL with `@` in its path, or any
+ * unexpected failure returns `"[malformed url]"` rather than throwing or leaking credentials —
+ * logging must never break the caller.
  *
  * Thread-safe: stateless singleton.
  */
@@ -63,7 +67,10 @@ public object UrlRedactor {
 
     /**
      * Returns a loggable URL string with userinfo and disallowed query values redacted, or
-     * `"[malformed url]"` for an `http`/`https` URL with no authority or on an unexpected failure.
+     * `"[malformed url]"` for an `http`/`https` URL with no authority, a fused authority and
+     * non-slash path, an authority containing `?`/`#`/`/`/`\`, an invalid bracketed or
+     * colon-bearing authority, an authority-less URL with `@` in its path, or on an unexpected
+     * failure.
      *
      * @param allowedQueryParams query parameter names (case-insensitive, decoded form) whose
      *   values should be kept. Empty set means redact every query value.
@@ -113,9 +120,11 @@ public object UrlRedactor {
         try {
             val authority = url.authority
             // Reject http/https URLs with no authority (e.g. `https:/u:secret@h/x`), URLs whose
-            // non-empty authority fuses into a non-slash path (RFC 3986 §3.3 `path-abempty`), and
-            // authority-less URLs carrying `@` in their path (e.g. `ftp:u:pw@h/p`,
-            // `jar:http://u:pw@h/a.jar!/b`). A two-`@` authority is non-empty and is handled below.
+            // non-empty authority fuses into a non-slash path (RFC 3986 §3.3 `path-abempty`),
+            // authorities containing `?`/`#`/`/`/`\`, invalid bracketed or colon-bearing host/port
+            // slices (e.g. `[user:secret]`, `[::1:secret]`), and authority-less URLs carrying `@`
+            // in their path (e.g. `ftp:u:pw@h/p`, `jar:http://u:pw@h/a.jar!/b`). A two-`@`
+            // authority with a valid host/port is handled below.
             if (isMalformedUrl(url, authority)) {
                 MALFORMED
             } else {
@@ -149,6 +158,15 @@ public object UrlRedactor {
         authority: String?,
     ): Boolean =
         UrlParts.hasMalformedAuthorityOrPath(url) ||
+            (
+                !authority.isNullOrEmpty() &&
+                    UrlParts.hasInvalidAuthorityColon(
+                        authority,
+                        UrlParts.userinfoEndIndex(authority) + 1,
+                        authority.length,
+                        allowLeadingPlus = true,
+                    )
+            ) ||
             (authority.isNullOrEmpty() && !url.path.isNullOrEmpty() && '@' in url.path)
 
     /**
@@ -336,71 +354,9 @@ public object UrlRedactor {
         val hostStart = if (hasMaskedUserinfo) atIndex + 1 else authStart
         val hasLeakedCreds =
             (rejectUnmaskedAt && !hasMaskedUserinfo && base.indexOf('@', authStart) >= 0) ||
-                hasInvalidAuthorityColon(base, hostStart, authEnd)
+                UrlParts.hasInvalidAuthorityColon(base, hostStart, authEnd)
         return if (hasLeakedCreds) MALFORMED else maskAuthorityUserinfo(base, authStart) + suffix
     }
-
-    /**
-     * Returns `true` when `base[hostStart until authEnd]` holds a `':'` that is neither a valid
-     * numeric port nor a valid bracketed IPv6 literal (with optional numeric port), catching
-     * unparseable credential-shaped authorities such as `https://user:SECRET_PASS`.
-     */
-    private fun hasInvalidAuthorityColon(
-        base: String,
-        hostStart: Int,
-        authEnd: Int,
-    ): Boolean {
-        if (hostStart >= authEnd) {
-            return false
-        }
-        if (base[hostStart] == '[') {
-            return !isValidBracketedIpv6HostPort(base, hostStart, authEnd)
-        }
-        val colon = UrlParts.indexOfChar(base, ':', hostStart, authEnd)
-        return colon >= 0 && (colon + 1 >= authEnd || !UrlParts.allAsciiDigits(base, colon + 1, authEnd))
-    }
-
-    private fun isValidBracketedIpv6HostPort(
-        base: String,
-        hostStart: Int,
-        authEnd: Int,
-    ): Boolean {
-        val close = UrlParts.indexOfChar(base, ']', hostStart + 1, authEnd)
-        if (close <= hostStart + 1 || !isIpv6LiteralContent(base, hostStart + 1, close)) {
-            return false
-        }
-        return when {
-            close + 1 == authEnd -> true
-            base[close + 1] != ':' -> false
-            else -> close + 2 < authEnd && UrlParts.allAsciiDigits(base, close + 2, authEnd)
-        }
-    }
-
-    private fun isIpv6LiteralContent(
-        text: String,
-        start: Int,
-        end: Int,
-    ): Boolean {
-        var sawColon = false
-        var inZone = false
-        for (i in start until end) {
-            val c = text[i]
-            if (inZone) {
-                if (c == ':' || c == '[' || c == ']') {
-                    return false
-                }
-            } else if (c == '%') {
-                inZone = true
-            } else if (c == ':') {
-                sawColon = true
-            } else if (!isIpv6AddressChar(c)) {
-                return false
-            }
-        }
-        return sawColon
-    }
-
-    private fun isIpv6AddressChar(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' || c == '.'
 
     private fun isAuthorityRequiredScheme(scheme: String): Boolean =
         UrlParts.isHttpScheme(scheme) ||
@@ -437,7 +393,7 @@ public object UrlRedactor {
         val raw = url.toString()
         val out = StringBuilder(raw.length + REBUILD_BUILDER_SLACK)
         out.append(url.protocol)
-        if (authority != null) {
+        if (!authority.isNullOrEmpty()) {
             out.append(SCHEME_SEPARATOR)
             if (atIndex >= 0) {
                 out.append(USERINFO_REDACTED).append('@')

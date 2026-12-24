@@ -23,10 +23,12 @@ import java.net.URL
  * performed.
  *
  * A URL whose authority is absent/empty, has an empty host, pairs a non-empty authority with a
- * non-empty path not starting with `'/'` (RFC 3986 §3.3 `path-abempty`), contains any character
- * outside RFC 3986 §3.2's authority character set, contains more than one `'@'`, or has a port
- * containing any non-digit character has no origin (`of(url) == null`). Such a URL is trusted ONLY
- * when its authority is non-empty, its path boundary is valid, its scheme matches the trust root's
+ * non-empty path not starting with `'/'` (RFC 3986 §3.3 `path-abempty`), contains an embedded
+ * authority delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`), contains any character outside RFC 3986
+ * §3.2's authority character set, contains more than one `'@'`, has an invalid bracketed host
+ * literal, or has a port containing any non-digit character has no origin (`of(url) == null`).
+ * Such a URL is trusted ONLY when its authority is non-empty, its authority and path boundary are
+ * valid ([UrlParts.hasMalformedAuthorityOrPath] is `false`), its scheme matches the trust root's
  * (ASCII case-insensitively), and its raw authority is identical character-for-character to the
  * trust root's.
  */
@@ -77,7 +79,7 @@ internal class Origin private constructor(
          * and non-empty host that yields an origin tuple under SD-40. Allocates nothing.
          */
         fun hasValidOrigin(url: URL): Boolean {
-            if (UrlParts.hasFusedAuthorityPath(url)) {
+            if (UrlParts.hasMalformedAuthorityOrPath(url)) {
                 return false
             }
             val authority = url.authority
@@ -90,7 +92,8 @@ internal class Origin private constructor(
                 return false
             }
             val hostStart = lastAt + 1
-            return hostStart < authority.length && hasValidPortSyntax(authority, hostStart)
+            return hostStart < authority.length &&
+                !UrlParts.hasInvalidAuthorityColon(authority, hostStart, authority.length)
         }
 
         /**
@@ -164,7 +167,7 @@ internal class Origin private constructor(
 
         /**
          * Returns `true` iff [target] is trusted against [trustRoot] alone under SD-40:
-         * - neither has a fused authority+path boundary, AND
+         * - neither has a malformed authority or path boundary ([UrlParts.hasMalformedAuthorityOrPath]), AND
          * - [target] has a non-empty authority identical to [trustRoot]'s non-empty authority AND
          *   their schemes match (ASCII case-insensitively), OR
          * - both have valid origins and their normalized origins are equal.
@@ -178,8 +181,8 @@ internal class Origin private constructor(
             val targetAuth = target.authority
             if (
                 targetAuth.isNullOrEmpty() ||
-                UrlParts.hasFusedAuthorityPath(target) ||
-                UrlParts.hasFusedAuthorityPath(trustRoot)
+                UrlParts.hasMalformedAuthorityOrPath(target) ||
+                UrlParts.hasMalformedAuthorityOrPath(trustRoot)
             ) {
                 return false
             }
@@ -201,7 +204,7 @@ internal class Origin private constructor(
             call: Call,
             url: URL,
         ): Boolean {
-            if (url.authority.isNullOrEmpty() || UrlParts.hasFusedAuthorityPath(url)) {
+            if (url.authority.isNullOrEmpty()) {
                 return false
             }
             val root = call.trustRoot
@@ -241,16 +244,19 @@ internal class Origin private constructor(
                 return valid.toOriginString()
             }
             val authority = url.authority
-            if (authority.isNullOrEmpty() || UrlParts.hasFusedAuthorityPath(url)) {
+            if (authority.isNullOrEmpty() || UrlParts.hasMalformedAuthorityOrPath(url)) {
                 return UrlRedactor.MALFORMED
             }
             val at = UrlParts.userinfoEndIndex(authority)
-            val hostPort = if (at >= 0) authority.substring(at + 1) else authority
-            return if (hostPort.isEmpty()) {
-                UrlRedactor.MALFORMED
-            } else {
-                "${asciiLowercase(url.protocol)}://$hostPort"
+            val hostStart = at + 1
+            if (
+                hostStart >= authority.length ||
+                UrlParts.hasInvalidAuthorityColon(authority, hostStart, authority.length)
+            ) {
+                return UrlRedactor.MALFORMED
             }
+            val hostPort = if (at >= 0) authority.substring(hostStart) else authority
+            return "${asciiLowercase(url.protocol)}://$hostPort"
         }
 
         private const val INVALID_AUTHORITY: Int = -2
@@ -275,30 +281,6 @@ internal class Origin private constructor(
                 }
             }
             return atIndex
-        }
-
-        private fun hasValidPortSyntax(
-            authority: String,
-            hostStart: Int,
-        ): Boolean =
-            if (authority[hostStart] == '[') {
-                hasValidBracketedPortSyntax(authority, hostStart)
-            } else {
-                val colon = authority.indexOf(':', hostStart)
-                colon < 0 || UrlParts.allAsciiDigits(authority, colon + 1)
-            }
-
-        private fun hasValidBracketedPortSyntax(
-            authority: String,
-            hostStart: Int,
-        ): Boolean {
-            val close = authority.indexOf(']', hostStart + 1)
-            return when {
-                close < 0 -> false
-                close + 1 == authority.length -> true
-                authority[close + 1] != ':' -> false
-                else -> UrlParts.allAsciiDigits(authority, close + 2)
-            }
         }
 
         private fun isAuthorityChar(c: Char): Boolean =

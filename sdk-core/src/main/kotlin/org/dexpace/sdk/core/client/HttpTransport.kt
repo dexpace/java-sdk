@@ -89,10 +89,13 @@ public fun interface HttpTransport : AutoCloseable {
     /**
      * Returns `true` when this transport would attempt to send a request to [url] rather than
      * refusing it before dispatch (for example, rejecting unsupported schemes, malformed hosts, or
-     * out-of-range ports). Defaults to `true`, except for an `http` or `https` URL with no
-     * authority, so no host, which every transport refuses (TRANSPORT-38, RFC 9110 section 4.2.1).
+     * out-of-range ports). Defaults to `true`, except for URLs with a malformed authority or path
+     * boundary — an `http` or `https` URL with no authority (RFC 9110 section 4.2.1), a non-empty
+     * authority paired with a non-empty path not starting with `'/'` (RFC 3986 §3.3
+     * `path-abempty`), or an authority containing `'?'`, `'#'`, `'/'`, or `'\\'` — which every
+     * transport refuses (TRANSPORT-38).
      */
-    public fun canSend(url: URL): Boolean = !UrlParts.hasNoAuthority(url)
+    public fun canSend(url: URL): Boolean = !UrlParts.hasMalformedAuthorityOrPath(url)
 
     /** Releases transport-owned resources. Default implementation is a no-op. */
     override fun close() {

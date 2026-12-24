@@ -29,7 +29,10 @@ import java.util.Collections
  * secret header, every registered secret query parameter (matched after UTF-8 percent-decoding and
  * lower-casing via [UrlParts.normalizeQueryParamName], keeping the remaining query byte-exact), and
  * URL userinfo (everything before the authority's last `'@'` via [UrlParts.userinfoEndIndex])
- * stripped. Never throws in the main pipeline.
+ * stripped. Untrusted requests carrying a malformed authority/path boundary (a non-empty authority
+ * paired with a non-slash path or an authority containing `'?'`, `'#'`, `'/'`, or `'\\'`) also
+ * allocate to drop the authority so transports cannot fuse or smuggle it, even when no secrets or
+ * query parameters are present. Never throws in the main pipeline.
  */
 internal object SecretCheck {
     /**
@@ -51,11 +54,13 @@ internal object SecretCheck {
      * Inspects [request] against [call]'s trusted set and strips registered secrets when the
      * target origin is untrusted.
      *
-     * Allocates nothing when the target is trusted, or when an untrusted request carries no
-     * secrets and either no secret query parameters are registered or the URL has no query string.
-     * When an untrusted request carries a non-empty query string and secret query parameters are
-     * registered, a lightweight name scan runs first and defers rebuild allocations until a secret
-     * parameter actually matches.
+     * Allocates nothing when the target is trusted, or when an untrusted request carries a valid
+     * authority/path boundary, no secrets, and either no secret query parameters are registered or
+     * the URL has no query string. Untrusted requests whose authority/path boundary is malformed
+     * (fused non-slash path or authority-embedded delimiters) allocate to drop the authority even
+     * without secrets or query parameters. When an untrusted request carries a non-empty query
+     * string and secret query parameters are registered, a lightweight name scan runs first and
+     * defers rebuild allocations until a secret parameter actually matches.
      */
     internal fun check(
         request: Request,
@@ -67,7 +72,7 @@ internal object SecretCheck {
         }
         if (call.isSideCall && call.hop == 0) {
             rejectUntrustedSideRequest(request, call, plan)
-            return request
+            return neutralizeMalformedBoundary(request)
         }
         if (call.parent == null) {
             return stripUntrusted(
@@ -120,6 +125,19 @@ internal object SecretCheck {
         error(message)
     }
 
+    private fun hasMalformedAuthorityBoundary(url: URL): Boolean =
+        UrlParts.hasFusedAuthorityPath(url) || UrlParts.hasAuthorityDelimiter(url.authority)
+
+    private fun neutralizeMalformedBoundary(request: Request): Request {
+        val url = request.url
+        if (!hasMalformedAuthorityBoundary(url)) {
+            return request
+        }
+        val authority = url.authority
+        val cleanedUrl = rebuildUrl(url, authority, UrlParts.userinfoEndIndex(authority), queryStrip = null)
+        return request.newBuilder().url(cleanedUrl).build()
+    }
+
     private fun formatSecretDescriptions(
         headers: Set<HttpHeaderName>?,
         queryNames: Set<String>?,
@@ -157,7 +175,9 @@ internal object SecretCheck {
     }
 
     /**
-     * Strips registered secrets and userinfo from an untrusted [request]. Never throws.
+     * Strips registered secrets and userinfo from an untrusted [request] and drops the authority
+     * when the request URL has a malformed authority/path boundary (fused non-slash path or
+     * authority-embedded delimiters), even without secrets or query parameters. Never throws.
      */
     internal fun stripUntrusted(
         request: Request,
@@ -202,15 +222,15 @@ internal object SecretCheck {
         val authority = url.authority
         val atIndex = UrlParts.userinfoEndIndex(authority)
         val hasUserinfo = atIndex >= 0
-        val hasFusedPath = UrlParts.hasFusedAuthorityPath(url)
+        val hasMalformedBoundary = hasMalformedAuthorityBoundary(url)
         val hasStrippedSecrets = removedHeaders != null || hasUserinfo || queryStrip != null
 
-        if (!hasStrippedSecrets && !hasFusedPath) {
+        if (!hasStrippedSecrets && !hasMalformedBoundary) {
             return request
         }
 
         val cleanedUrl =
-            if (hasUserinfo || queryStrip != null || hasFusedPath) {
+            if (hasUserinfo || queryStrip != null || hasMalformedBoundary) {
                 rebuildUrl(url, authority, atIndex, queryStrip)
             } else {
                 url

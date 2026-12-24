@@ -61,7 +61,7 @@ internal object UrlResolver {
                 // colon there without a valid scheme before it makes the reference invalid, as
                 // `java.net.URI` judges it (REDIR-18, PAGE-19).
                 hasColonInFirstSegment(reference) -> null
-                else -> URL(resolveRelativeText(base, reference))
+                else -> resolveRelative(base, reference)
             }
         } catch (_: MalformedURLException) {
             null
@@ -112,10 +112,10 @@ internal object UrlResolver {
         return LinkResolution.Resolved(rawUrl = resolved, strippedUrl = stripped)
     }
 
-    private fun resolveRelativeText(
+    private fun resolveRelative(
         base: URL,
         reference: String,
-    ): String {
+    ): URL? {
         val hashIdx = reference.indexOf('#')
         val beforeFrag = if (hashIdx >= 0) reference.substring(0, hashIdx) else reference
         val refFragment = if (hashIdx >= 0) reference.substring(hashIdx + 1) else null
@@ -139,6 +139,9 @@ internal object UrlResolver {
             }
             targetQuery = refQuery
         } else {
+            if (UrlParts.hasMalformedAuthorityOrPath(base)) {
+                return null
+            }
             targetAuthority = base.authority
             if (beforeQuery.isEmpty()) {
                 targetPath = base.path.orEmpty()
@@ -154,12 +157,25 @@ internal object UrlResolver {
             }
         }
 
-        return assembleUrl(
-            scheme = base.protocol,
-            authority = targetAuthority,
-            path = targetPath,
-            query = targetQuery,
-            fragment = refFragment,
+        // Build empty/absent-authority results directly via UrlParts.withoutAuthority rather than
+        // string-assembling `scheme://` or `scheme:` onto a path (which would promote a non-slash
+        // path or a `//`-prefixed path from `////h/p` into an authority host).
+        if (targetAuthority.isNullOrEmpty()) {
+            return UrlParts.withoutAuthority(
+                protocol = base.protocol,
+                path = targetPath,
+                query = targetQuery,
+                ref = refFragment,
+            )
+        }
+        return URL(
+            assembleUrl(
+                scheme = base.protocol,
+                authority = targetAuthority,
+                path = targetPath,
+                query = targetQuery,
+                fragment = refFragment,
+            ),
         )
     }
 
@@ -252,7 +268,7 @@ internal object UrlResolver {
                 DELIMITER_CAPACITY_SLACK
         return buildString(capacity) {
             append(scheme)
-            if (authority != null) {
+            if (!authority.isNullOrEmpty()) {
                 append("://").append(authority)
             } else {
                 append(':')
