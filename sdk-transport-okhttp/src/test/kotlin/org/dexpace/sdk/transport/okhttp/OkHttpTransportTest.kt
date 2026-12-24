@@ -1144,4 +1144,38 @@ class OkHttpTransportTest {
         assertEquals(1, thrown.suppressed.size)
         assertIs<NetworkException>(thrown.suppressed[0])
     }
+
+    @Test
+    fun `ws and wss URLs are rejected identically by canSend and execute without hitting server`() {
+        // Request.Builder.url(String) rewrites ws:/wss: to http:/https:; parsing via toHttpUrl()
+        // keeps execute aligned with canSend (TRANSPORT-38, XCUT-19).
+        val dummyHandler =
+            object : java.net.URLStreamHandler() {
+                override fun openConnection(u: URL): java.net.URLConnection =
+                    throw UnsupportedOperationException("not used")
+            }
+        val urls =
+            listOf(
+                URL("ws", "127.0.0.1", server.port, "/ws-probe?api_key=TOP_SECRET", dummyHandler),
+                URL(
+                    null,
+                    "wss://user:TOP_SECRET@127.0.0.1:${server.port}/ws-probe?api_key=TOP_SECRET",
+                    dummyHandler,
+                ),
+            )
+        server.enqueue(MockResponse.Builder().code(200).body("must-not-reach").build())
+        for (wsUrl in urls) {
+            assertFalse(transport.canSend(wsUrl), "canSend must reject $wsUrl")
+            val req = Request.builder().method(Method.GET).url(wsUrl).build()
+            val ex =
+                assertFailsWith<IllegalArgumentException>("execute must reject $wsUrl with IAE") {
+                    transport.execute(req, Call.NONE).close()
+                }
+            assertNull(ex.cause, "URL adaptation failure must carry no native cause")
+            val msg = ex.message.orEmpty()
+            assertFalse(msg.contains("TOP_SECRET"), "rejection message leaked secret: $msg")
+            assertTrue(msg.contains("api_key=***"), "expected redacted query in rejection message: $msg")
+        }
+        assertEquals(0, server.requestCount, "rejected ws/wss URLs must never reach MockWebServer")
+    }
 }

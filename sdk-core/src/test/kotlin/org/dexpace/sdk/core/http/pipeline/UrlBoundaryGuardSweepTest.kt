@@ -16,11 +16,15 @@ import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
+import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.internal.UrlResolver
@@ -31,11 +35,16 @@ import org.dexpace.sdk.core.pagination.PaginationStrategy
 import org.dexpace.sdk.core.pagination.Paginator
 import org.dexpace.sdk.core.pagination.RequestRebuilder
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.FakeSlf4jLogger
+import org.dexpace.sdk.core.testing.RecordingTracer
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.lang.management.ManagementFactory
 import java.net.MalformedURLException
 import java.net.URL
+import java.net.URLConnection
+import java.net.URLStreamHandler
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -521,8 +530,8 @@ class UrlBoundaryGuardSweepTest {
 
     @Test
     fun `UrlRedactor pre-normalized overloads do not copy or iterate supplied query parameter sets`() {
-        val noIterateAllowed = noIterationSet(setOf("api-version", "api_key"))
-        val noIterateSecret = noIterationSet(setOf("api_key"))
+        val noIterateAllowed = IterationTrackingSet(setOf("api-version", "api_key"))
+        val noIterateSecret = IterationTrackingSet(setOf("api_key"))
 
         val url = URL("https://u:pw@api.example/v1?Api-Version=2026-01&API_KEY=SECRET&other=VAL#tok=FRAG")
         val redactedUrl = UrlRedactor.redactPreNormalized(url, noIterateAllowed, noIterateSecret)
@@ -530,6 +539,8 @@ class UrlBoundaryGuardSweepTest {
             "https://***:***@api.example/v1?Api-Version=2026-01&API_KEY=***&other=***#tok=***",
             redactedUrl,
         )
+        assertFalse(noIterateAllowed.iterated.get(), "redactPreNormalized must not iterate allowed set")
+        assertFalse(noIterateSecret.iterated.get(), "redactPreNormalized must not iterate secret set")
 
         val redactedHeader =
             UrlRedactor.redactUrlValuePreNormalized(
@@ -538,17 +549,24 @@ class UrlBoundaryGuardSweepTest {
                 noIterateSecret,
             )
         assertEquals("//***:***@api.example/next?api-version=1&api_key=***", redactedHeader)
+        assertFalse(noIterateAllowed.iterated.get(), "redactUrlValuePreNormalized must not iterate allowed set")
+        assertFalse(noIterateSecret.iterated.get(), "redactUrlValuePreNormalized must not iterate secret set")
     }
 
-    private fun noIterationSet(delegate: Set<String>): Set<String> =
-        object : AbstractSet<String>() {
-            override val size: Int get() = delegate.size
+    private class IterationTrackingSet(
+        private val delegate: Set<String>,
+    ) : AbstractSet<String>() {
+        val iterated: AtomicBoolean = AtomicBoolean(false)
 
-            override fun contains(element: String): Boolean = element in delegate
+        override val size: Int get() = delegate.size
 
-            override fun iterator(): Iterator<String> =
-                throw AssertionError("pre-normalized redaction must not iterate or copy supplied sets")
+        override fun contains(element: String): Boolean = element in delegate
+
+        override fun iterator(): Iterator<String> {
+            iterated.set(true)
+            return delegate.iterator()
         }
+    }
 
     @Test
     fun `SecretCheck defers segment and rebuild allocation when untrusted query has no matching secret`() {
@@ -757,36 +775,43 @@ class UrlBoundaryGuardSweepTest {
         }
 
         // Side-call hop 0 carrying secrets to fused or delimiter URL still rejects with redacted sentinel.
-        val secretMalformedUrls =
-            listOf(
-                URL("http", "good.example", -1, ":SECRET_PW@evil.example/steal?api_key=TOP_SECRET"),
-                URL("http://localhost:8080\\@good.example/steal?api_key=TOP_SECRET"),
-            )
-        for (badUrl in secretMalformedUrls) {
-            val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
-            val pipeline =
-                HttpPipeline.builder(transport)
-                    .secretQueryParameter("api_key")
-                    .onRequest(Position.CALL) { req, call ->
-                        val sideReq =
-                            Request.builder()
-                                .get()
-                                .url(badUrl)
-                                .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
-                                .build()
-                        val err =
-                            assertFailsWith<IllegalStateException> {
-                                call.sideSender.send(sideReq).close()
-                            }
-                        val msg = err.message.orEmpty()
-                        assertTrue(msg.contains(UrlRedactor.MALFORMED), "expected malformed sentinel: $msg")
-                        assertFalse(msg.contains("SECRET_PW"), "leaked password: $msg")
-                        assertFalse(msg.contains("TOP_SECRET"), "leaked token: $msg")
-                        req
-                    }
-                    .build()
-            pipeline.send(Request.builder().get().url(goodRoot).build()).close()
-        }
+        assertSideCallRejectsSecretMalformedUrl(
+            goodRoot,
+            URL("http", "good.example", -1, ":SECRET_PW@evil.example/steal?api_key=TOP_SECRET"),
+        )
+        assertSideCallRejectsSecretMalformedUrl(
+            goodRoot,
+            URL("http://localhost:8080\\@good.example/steal?api_key=TOP_SECRET"),
+        )
+    }
+
+    private fun assertSideCallRejectsSecretMalformedUrl(
+        goodRoot: URL,
+        badUrl: URL,
+    ) {
+        val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .secretQueryParameter("api_key")
+                .onRequest(Position.CALL) { req, call ->
+                    val sideReq =
+                        Request.builder()
+                            .get()
+                            .url(badUrl)
+                            .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
+                            .build()
+                    val err =
+                        assertFailsWith<IllegalStateException> {
+                            call.sideSender.send(sideReq).close()
+                        }
+                    val msg = err.message.orEmpty()
+                    assertTrue(msg.contains(UrlRedactor.MALFORMED), "expected malformed sentinel: $msg")
+                    assertFalse(msg.contains("SECRET_PW"), "leaked password: $msg")
+                    assertFalse(msg.contains("TOP_SECRET"), "leaked token: $msg")
+                    req
+                }
+                .build()
+        pipeline.send(Request.builder().get().url(goodRoot).build()).close()
     }
 
     @Test
@@ -935,14 +960,218 @@ class UrlBoundaryGuardSweepTest {
         // Early short-circuit on malformed URLs must not normalize/iterate allowedQueryParams even
         // when the URL carries a non-empty query string.
         val fusedWithQuery = URL("http", "good.example", -1, "@evil.example/steal?token=SECRET")
-        assertEquals(
-            UrlRedactor.MALFORMED,
-            UrlRedactor.redact(fusedWithQuery, noIterationSet(setOf("api-version"))),
-        )
+        val trackedAllowed = IterationTrackingSet(setOf("api-version"))
+        assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(fusedWithQuery, trackedAllowed))
+        assertFalse(trackedAllowed.iterated.get(), "malformed URL short-circuit must not iterate allowedQueryParams")
 
         // FakeHttpTransport reports its configured execution mode via isNonBlocking().
         assertFalse(FakeHttpTransport(asyncMode = false).isNonBlocking())
         assertTrue(FakeHttpTransport(asyncMode = true).isNonBlocking())
+    }
+
+    @Test
+    fun `UrlParts hasAuthorityDelimiter rejects delimiters, whitespace, and controls on strings and slices`() {
+        val rejected = listOf("a?b", "a#b", "a/b", "a\\b", "a b", "a\tb", "a\nb", "a\rb", "a\u0000b", "a\u007fb")
+        for (sample in rejected) {
+            assertTrue(UrlParts.hasAuthorityDelimiter(sample), "expected true for ${sample.map { it.code }}")
+            assertTrue(UrlParts.hasAuthorityDelimiter("xx${sample}yy", 2, 2 + sample.length), "slice must match")
+        }
+        assertFalse(UrlParts.hasAuthorityDelimiter(null))
+        assertFalse(UrlParts.hasAuthorityDelimiter(""))
+        assertFalse(UrlParts.hasAuthorityDelimiter("good.example:443"))
+        assertFalse(UrlParts.hasAuthorityDelimiter("[::1]:8443"))
+        assertFalse(UrlParts.hasAuthorityDelimiter("?good.example:443 ", 1, 17))
+        assertFalse(UrlParts.hasAuthorityDelimiter("a?b", 1, 1))
+    }
+
+    @Test
+    fun `authority whitespace and control characters are rejected across UrlParts, Redactor, Logging, and Redirect`() {
+        val spaceValue = "https:// /user:TOP_SECRET@evil.example/steal"
+        val tabWss = "wss://\t/user:TOP_SECRET@evil.example/steal"
+        val delWss = "wss://\u007f/user:TOP_SECRET@evil.example/steal"
+        val nulWss = "wss://\u0000/user:TOP_SECRET@evil.example/steal"
+        for (raw in listOf(spaceValue, tabWss, delWss, nulWss)) {
+            assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redactUrlValue(raw), "redactUrlValue must reject $raw")
+        }
+
+        runCatching { URL(spaceValue) }.getOrNull()?.let { spaceUrl ->
+            assertTrue(UrlParts.hasAuthorityDelimiter(spaceUrl.authority))
+            assertTrue(UrlParts.hasMalformedAuthorityOrPath(spaceUrl))
+            assertFalse(defaultCanSendTransport.canSend(spaceUrl))
+            assertFalse(Origin.hasValidOrigin(spaceUrl))
+            assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(spaceUrl))
+            assertFailsWith<MalformedURLException> { UrlParts.stripUserinfo(spaceUrl) }
+            val err = assertFailsWith<IllegalArgumentException> { UrlParts.requireValidAuthorityAndPath(spaceUrl) }
+            assertFalse(err.message.orEmpty().contains("TOP_SECRET"), "leaked secret: ${err.message}")
+        }
+
+        // Location headers carrying authority whitespace/control characters must be redacted in Logging and Redirect.
+        for (location in listOf(spaceValue, tabWss)) {
+            val loggingFake = FakeSlf4jLogger()
+            val redirectFake = FakeSlf4jLogger()
+            val transport =
+                FakeHttpTransport().enqueueSync { req, _ ->
+                    Response.builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.fromCode(302))
+                        .addHeader("Location", location)
+                        .build()
+                }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(Redirect.builder().logger(ClientLogger.forTesting(redirectFake)).build())
+                    .install(
+                        Logging.builder()
+                            .level(HttpLogLevel.HEADERS)
+                            .logger(ClientLogger.forTesting(loggingFake))
+                            .build(),
+                    )
+                    .build()
+            pipeline.send(Request.builder().get().url("https://api.example/start").build()).use { resp ->
+                assertEquals(302, resp.status.code)
+            }
+            assertEquals(1, transport.callCount)
+            val allLogs =
+                (loggingFake.records + redirectFake.records).joinToString("\n") { "${it.message} ${it.keyValues}" }
+            assertFalse(allLogs.contains("TOP_SECRET"), "logs leaked TOP_SECRET for $location:\n$allLogs")
+            assertTrue(allLogs.contains(UrlRedactor.MALFORMED), "expected malformed sentinel in logs:\n$allLogs")
+        }
+    }
+
+    @Test
+    fun `strict RFC 3986 IPv6, RFC 6874 zone ID, stray brackets, and userinfo brackets are enforced`() {
+        val invalidHosts =
+            listOf(
+                "[deadbeef]",
+                "[:]",
+                "[:::]",
+                "[1::2::3]",
+                "[dead:beef]",
+                "[:%TOP_SECRET]",
+                "[::1%TOP_SECRET]",
+                "[::1%25foo bar]",
+                "[::1%]",
+                "[::1%25]",
+                "[::1%25a[b]",
+                "[::1%25eth0:SECRET_PASS]",
+                "[1:2:3:4:5:6:7:8::]",
+                "[::ffff:256.0.0.1]",
+                "[::ffff:01.0.0.1]",
+                "[v1.fe80::a+en1]",
+                "foo[bar]:443",
+                "foo]bar",
+                "[::1%a@b]",
+            )
+        for (host in invalidHosts) {
+            val at = UrlParts.userinfoEndIndex(host)
+            assertTrue(UrlParts.hasInvalidAuthorityColon(host, at + 1, host.length), "expected invalid host: $host")
+            val redacted = UrlRedactor.redactUrlValue("https://$host/steal")
+            assertEquals(UrlRedactor.MALFORMED, redacted, "redactUrlValue must reject $host")
+        }
+
+        // Userinfo brackets are forbidden by RFC 3986 §3.2.1; 4-arg URL auto-bracketing yields trailing ']'.
+        for (spec in listOf("https://user[1]@api.example/p", "https://[user]@api.example/p")) {
+            assertFailsWith<IllegalArgumentException> { Origin.parseTrustedOrigin(spec) }
+            runCatching { URL(spec) }.getOrNull()?.let { assertFalse(Origin.hasValidOrigin(it), "reject $spec") }
+        }
+        tryUrl("http", "user:TOP_SECRET@good.example", 8080, "/p")?.let { autoBracketed ->
+            assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(autoBracketed))
+            assertFalse(Origin.hasValidOrigin(autoBracketed))
+            assertEquals(UrlRedactor.MALFORMED, Origin.redactedTargetOrigin(autoBracketed))
+        }
+
+        val validIpv6 =
+            listOf(
+                "[::]",
+                "[::1]",
+                "[2001:db8::1]",
+                "[::ffff:127.0.0.1]",
+                "[fe80::1%25eth0]",
+                "[fe80::1%25en0%201]:8443",
+                "[2001:0db8:0000:0000:0000:ff00:0042:8329]",
+                "[1:2:3:4:5:6:7::]",
+            )
+        for (host in validIpv6) {
+            assertFalse(UrlParts.hasInvalidAuthorityColon(host, 0, host.length), "expected valid IPv6: $host")
+        }
+    }
+
+    @Test
+    fun `LoggingStage attempt span omits server address and port for malformed and credential-shaped URLs`() {
+        val badUrls =
+            buildList {
+                add(URL("https://[::1%TOP_SECRET]/steal"))
+                add(URL("https://[::1%25eth0:TOP_SECRET]/steal"))
+                tryUrl("http", "user:TOP_SECRET", 8080, "/p")?.let { add(it) }
+                tryUrl("http", "user:TOP_SECRET@good.example", 8080, "/p")?.let { add(it) }
+                runCatching { URL("https:// /user:TOP_SECRET@evil.example/steal") }.getOrNull()?.let { add(it) }
+            }
+        for (badUrl in badUrls) {
+            val tracer = RecordingTracer()
+            val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(Logging.builder().level(HttpLogLevel.NONE).tracer(tracer).build())
+                    .build()
+            pipeline.send(Request.builder().get().url(badUrl).build()).close()
+
+            val attemptSpan = tracer.spans[1]
+            assertEquals(UrlRedactor.MALFORMED, attemptSpan.initialAttributes["url.full"], "$badUrl")
+            assertNull(attemptSpan.initialAttributes["server.address"], "must omit server.address for $badUrl")
+            assertNull(attemptSpan.initialAttributes["server.port"], "must omit server.port for $badUrl")
+            val serialized = attemptSpan.initialAttributes.toString()
+            assertFalse(serialized.contains("TOP_SECRET"), "span leaked TOP_SECRET for $badUrl: $serialized")
+        }
+
+        // Valid URLs still populate server.address and server.port normally.
+        val validTracer = RecordingTracer()
+        val validPipeline =
+            HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
+                .install(Logging.builder().level(HttpLogLevel.NONE).tracer(validTracer).build())
+                .build()
+        validPipeline.send(Request.builder().get().url("https://api.example:8443/v1").build()).close()
+        validPipeline.send(Request.builder().get().url("https://[::1]:8443/v1").build()).close()
+
+        assertEquals("api.example", validTracer.spans[1].initialAttributes["server.address"])
+        assertEquals(8443, validTracer.spans[1].initialAttributes["server.port"])
+        assertEquals("::1", validTracer.spans[3].initialAttributes["server.address"])
+        assertEquals(8443, validTracer.spans[3].initialAttributes["server.port"])
+    }
+
+    @Test
+    fun `UrlRedactor rethrows VirtualMachineError instead of collapsing to malformed sentinel`() {
+        val oomHandler =
+            object : URLStreamHandler() {
+                override fun openConnection(u: URL): URLConnection = throw UnsupportedOperationException("not used")
+
+                override fun toExternalForm(u: URL): String = throw OutOfMemoryError("oom-redactor-probe")
+            }
+        val fastPathUrl = URL("https", "api.example", 443, "/ok", oomHandler)
+        val rebuildPathUrl = URL("https", "api.example", 443, "/ok?token=SECRET", oomHandler)
+
+        assertFailsWith<OutOfMemoryError> { UrlRedactor.redact(fastPathUrl) }
+        assertFailsWith<OutOfMemoryError> { UrlRedactor.redact(rebuildPathUrl) }
+        assertFailsWith<OutOfMemoryError> { UrlRedactor.redactPreNormalized(fastPathUrl, emptySet(), emptySet()) }
+        assertFailsWith<OutOfMemoryError> { UrlRedactor.redactPreNormalized(rebuildPathUrl, emptySet(), emptySet()) }
+    }
+
+    @Test
+    fun `UrlRedactor pins all OBS-16 Conformance examples`() {
+        val malformedExamples =
+            listOf(
+                "https://\\u:SECRET@h",
+                "https://user:SECRET_PASS",
+                "https://h /p@SECRET",
+                "\\u:SECRET@h/x",
+            )
+        for (raw in malformedExamples) {
+            assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redactUrlValue(raw), "OBS-16 malformed example: $raw")
+        }
+        assertEquals("https://h/p@SECRET", UrlRedactor.redactUrlValue("https://h/p@SECRET"))
+        assertEquals("/cb?***", UrlRedactor.redactUrlValue("/cb?code=SECRET"))
+        assertEquals("/users/@me", UrlRedactor.redactUrlValue("/users/@me"))
+        assertEquals("a/b//c@d", UrlRedactor.redactUrlValue("a/b//c@d"))
     }
 
     private fun singleNextTargetStrategy(nextUrl: URL): PaginationStrategy<String> {

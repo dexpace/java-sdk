@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 class OriginAuthorityTest {
     @Test
     fun `each RFC 3986 authority character keeps the authority plain`() {
-        for (ch in RFC_3986_AUTHORITY_CHARS) {
+        for (ch in RFC_3986_USERINFO_CHARS) {
             val spec = "https://u${ch}x@api.example/a"
             if (JdkUrlParsing.refusesAtConstruction && JdkUrlParsing.refusedInUserInfo(ch)) {
                 assertFailsWith<MalformedURLException>("'$ch' in the userinfo") { URL(spec) }
@@ -29,8 +29,8 @@ class OriginAuthorityTest {
                 assertTrue(Origin.hasValidOrigin(url), "'$ch' in the userinfo must keep the authority plain")
             }
         }
-        // A ':' in the host would start the port.
-        for (ch in RFC_3986_AUTHORITY_CHARS - ':') {
+        // RFC 3986 §3.2.2 reg-name allows neither ':' (which starts the port) nor '[' / ']' (IP-literal only).
+        for (ch in RFC_3986_REG_NAME_CHARS) {
             val host = "a${ch}b.example"
             if (JdkUrlParsing.refusesAtConstruction && JdkUrlParsing.refusedInHost(ch)) {
                 assertFailsWith<MalformedURLException>("'$ch' in the host") { URL("https://$host/a") }
@@ -44,9 +44,10 @@ class OriginAuthorityTest {
 
     @Test
     fun `any other ASCII character in the authority makes it not plain`() {
-        // '/', '?' and '#' end the authority, and '@' delimits its userinfo.
-        val others = (0 until 0x80).map { it.toChar() }.filter { it !in RFC_3986_AUTHORITY_CHARS && it !in "/?#@" }
-        for (ch in others) {
+        // '/', '?' and '#' end the authority, and '@' delimits its userinfo. Brackets '[' and ']'
+        // are forbidden in RFC 3986 §3.2.1 userinfo and outside an IP-literal host in §3.2.2.
+        val nonUserInfo = (0 until 0x80).map { it.toChar() }.filter { it !in RFC_3986_USERINFO_CHARS && it !in "/?#@" }
+        for (ch in nonUserInfo) {
             val code = "U+%04X".format(ch.code)
             val spec = "https://u${ch}x@api.example/a"
             if (JdkUrlParsing.refusesAtConstruction && JdkUrlParsing.refusedInUserInfo(ch)) {
@@ -59,7 +60,9 @@ class OriginAuthorityTest {
         }
         // java.net.URL refuses a control character or DEL in a host on every JDK measured (8u514,
         // 11.0.33, 21.0.13).
-        for (ch in others.filter { it.code in 0x20..0x7E }) {
+        val nonRegName =
+            (0x20..0x7E).map { it.toChar() }.filter { it !in RFC_3986_REG_NAME_CHARS && it !in ":/?#@" }
+        for (ch in nonRegName) {
             val code = "U+%04X".format(ch.code)
             val host = "a${ch}b.example"
             if (JdkUrlParsing.refusesAtConstruction && JdkUrlParsing.refusedInHost(ch)) {
@@ -150,13 +153,17 @@ class OriginAuthorityTest {
 
     private companion object {
         /**
-         * The characters RFC 3986 §3.2 allows in an authority bar the `@` delimiting its userinfo,
-         * spelled from its grammar rather than from the code under test: `unreserved`, the `%` of
-         * `pct-encoded`, `sub-delims`, the `:` of userinfo, port and IP literal, and the `[` `]` of an
-         * IP literal.
+         * Characters RFC 3986 §3.2.1 permits in `userinfo`: `unreserved`, `'%'` of `pct-encoded`,
+         * `sub-delims`, and `':'` (never `'['` or `']'`).
          */
-        val RFC_3986_AUTHORITY_CHARS: Set<Char> =
-            (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~".toList() + '%' + "!$&'()*+,;=".toList() + ':' + '[' + ']')
+        val RFC_3986_USERINFO_CHARS: Set<Char> =
+            (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~".toList() + '%' + "!$&'()*+,;=".toList() + ':')
                 .toSet()
+
+        /**
+         * Characters RFC 3986 §3.2.2 permits in `reg-name`: `unreserved`, `'%'` of `pct-encoded`,
+         * and `sub-delims` (neither `':'` nor `'['`/`']'`).
+         */
+        val RFC_3986_REG_NAME_CHARS: Set<Char> = RFC_3986_USERINFO_CHARS - ':'
     }
 }

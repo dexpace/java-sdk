@@ -382,42 +382,8 @@ public abstract class HttpTransportContract {
                     val clock = ReachDeadlineAfterCheckBeforeSendClock(timeout)
                     // Use sync-only triggering wrapper on the sync view and async-triggering on async view.
                     val wrapped =
-                        if (view === transport && supportsNonBlockingAsync) {
-                            object : HttpTransport {
-                                override fun execute(
-                                    request: Request,
-                                    call: Call,
-                                ): Response {
-                                    clock.enterTransport()
-                                    return view.execute(request, call)
-                                }
-
-                                override fun executeAsync(
-                                    request: Request,
-                                    call: Call,
-                                ): CompletionStage<Response>? {
-                                    clock.enterTransport()
-                                    return view.executeAsync(request, call)
-                                }
-
-                                override fun isNonBlocking(): Boolean = view.isNonBlocking()
-
-                                override fun canSend(url: URL): Boolean = view.canSend(url)
-                            }
-                        } else {
-                            object : HttpTransport {
-                                override fun execute(
-                                    request: Request,
-                                    call: Call,
-                                ): Response {
-                                    clock.enterTransport()
-                                    return view.execute(request, call)
-                                }
-
-                                override fun isNonBlocking(): Boolean = view.isNonBlocking()
-
-                                override fun canSend(url: URL): Boolean = view.canSend(url)
-                            }
+                        onEnterTransport(view, includeAsync = view === transport && supportsNonBlockingAsync) {
+                            clock.enterTransport()
                         }
                     val pipeline = HttpPipeline.builder(wrapped).clock(clock).build()
                     val opts = RequestOptions.builder().timeout(timeout).build()
@@ -439,6 +405,49 @@ public abstract class HttpTransportContract {
             release.countDown()
         }
     }
+
+    private fun onEnterTransport(
+        delegate: HttpTransport,
+        includeAsync: Boolean,
+        onEnter: () -> Unit,
+    ): HttpTransport =
+        if (includeAsync) {
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response {
+                    onEnter()
+                    return delegate.execute(request, call)
+                }
+
+                override fun executeAsync(
+                    request: Request,
+                    call: Call,
+                ): CompletionStage<Response>? {
+                    onEnter()
+                    return delegate.executeAsync(request, call)
+                }
+
+                override fun isNonBlocking(): Boolean = delegate.isNonBlocking()
+
+                override fun canSend(url: URL): Boolean = delegate.canSend(url)
+            }
+        } else {
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response {
+                    onEnter()
+                    return delegate.execute(request, call)
+                }
+
+                override fun isNonBlocking(): Boolean = delegate.isNonBlocking()
+
+                override fun canSend(url: URL): Boolean = delegate.canSend(url)
+            }
+        }
 
     /**
      * Cancelling a call while awaiting headers aborts the exchange with [InterruptedIOException]
@@ -1166,7 +1175,11 @@ public abstract class HttpTransportContract {
         val host = server.hostName
         val alwaysRefused =
             noAuthorityUrls("u:planted@$host:$port/no-auth?api_key=planted") +
-                malformedBoundaryUrls(host = host, port = port, secret = "planted").map { it.second }
+                malformedBoundaryUrls(host = host, port = port, secret = "planted").map { it.second } +
+                listOf(
+                    URL("http://user:planted@$host:99999/steal?api_key=planted"),
+                    URL("ftp://user:planted@$host/steal?api_key=planted"),
+                )
         val nonUriUrls =
             listOf(
                 URL("http://$host:$port/space?q=a b&api_key=planted"),
@@ -1196,17 +1209,21 @@ public abstract class HttpTransportContract {
     }
 
     /**
-     * Fused authority+non-slash paths, authority-embedded delimiters (`?`, `#`, `/`, `\`), and
-     * invalid bracketed hosts are refused in `canSend`, `execute`, `executeAsync` (when
-     * non-blocking), and end-to-end through `HttpPipeline` with redacted `[malformed url]`
-     * messages, no native cause, and zero requests reaching [server] (TRANSPORT-38, XCUT-19,
-     * ASYNC-2).
+     * Fused authority+non-slash paths, authority-embedded delimiters (`?`, `#`, `/`, `\`),
+     * whitespace/control characters, and invalid bracketed hosts are refused in `canSend`,
+     * `execute`, `executeAsync` (when non-blocking), and end-to-end through `HttpPipeline` with
+     * redacted `[malformed url]` messages, no native cause, and zero requests reaching [server]
+     * (TRANSPORT-38, XCUT-19, ASYNC-2).
      */
     @Test
     @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun malformedAuthorityAndPathBoundariesNeverReachServer() {
         server.enqueue(MockResponse.Builder().code(200).body("stolen").build())
         val cases = malformedBoundaryUrls(host = "localhost", port = server.port, secret = "TOP_SECRET")
+        assertTrue(
+            cases.any { it.first.contains("bracketed") },
+            "expected at least one constructible bracketed host case on this JDK",
+        )
         managedTransport().use { transport ->
             for ((label, malformedUrl) in cases) {
                 assertFalse(transport.canSend(malformedUrl), "$label: canSend must reject malformed URL")
@@ -1998,7 +2015,7 @@ public abstract class HttpTransportContract {
     /**
      * Malformed authority/path boundary URLs that every transport must refuse before dispatch
      * without leaking [secret]: fused authority+non-slash paths, authority-embedded delimiters
-     * (`?`, `#`, `\`, `/`), and invalid bracketed hosts (when constructible on the running JDK).
+     * (`?`, `#`, `\`, `/`), whitespace/control characters, and invalid bracketed hosts.
      */
     private fun malformedBoundaryUrls(
         host: String,
@@ -2023,6 +2040,20 @@ public abstract class HttpTransportContract {
             }
             runCatching { URL("http://$host:$port\\@good.example/steal?api_key=$secret") }.getOrNull()?.let {
                 add("authority backslash delimiter" to it)
+            }
+            runCatching { URL("http:// /user:$secret@$host/steal?api_key=$secret") }.getOrNull()?.let {
+                add("authority whitespace delimiter" to it)
+            }
+            // Constructs on JDK 8, 11, and 21 so bracketed host coverage never silently skips.
+            add(
+                "invalid bracketed zone colon host" to
+                    URL("https://[::1%25eth0:$secret]/steal?api_key=$secret"),
+            )
+            runCatching { URL("https", "[user:SECRET_PW]", -1, "/steal?api_key=$secret") }.getOrNull()?.let {
+                add("invalid bracketed 4-arg password host" to it)
+            }
+            runCatching { URL("https", "[::1:SECRET_IPV6]", -1, "/steal?api_key=$secret") }.getOrNull()?.let {
+                add("invalid bracketed 4-arg ipv6 host" to it)
             }
             runCatching { URL("https://[user:$secret]/steal?api_key=$secret") }.getOrNull()?.let {
                 add("invalid bracketed credential host" to it)
