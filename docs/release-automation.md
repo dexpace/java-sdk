@@ -165,7 +165,7 @@ A sketch of the follow-up's `release.yml`, not a committed workflow:
    fails unless `GITHUB_REF_NAME` is `v` plus the `version` in `gradle.properties`, and uses
    `publishingType=AUTOMATIC`. Every other event, in practice the rehearsal dispatch, is fixed to
    `USER_MANAGED`, and no input can change that. Export both values through `$GITHUB_ENV`.
-5. **Build** with `./gradlew build` (`timeout-minutes: 10`, as in `ci.yml`), then **stage** with
+5. **Build** with `./gradlew build` (`timeout-minutes: 20`, as in `ci.yml`), then **stage** with
    `./gradlew publishAllPublicationsToLocalRepository`, exporting `SIGNING_KEY` and
    `SIGNING_PASSWORD` from the environment.
 6. **Check completeness and zip:**

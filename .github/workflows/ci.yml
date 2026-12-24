@@ -43,6 +43,9 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # Full `./gradlew build` runs the module test suites (including the JDK-21 suites and
+      # Lincheck `interleavingTest`), R8 shrink-survival, and the JMH allocation gate (~9–11 min
+      # on ubuntu-latest), so 20 min leaves headroom without hiding hangs.
       - name: Build
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: ./gradlew build
