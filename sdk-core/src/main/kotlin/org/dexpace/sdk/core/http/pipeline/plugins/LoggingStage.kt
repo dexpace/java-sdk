@@ -36,9 +36,11 @@ import org.dexpace.sdk.core.instrumentation.Span
 import org.dexpace.sdk.core.instrumentation.Tracer
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.ResponseAssembly
+import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.Buffer
 import java.io.IOException
+import java.net.URL
 
 private const val NANOS_PER_MILLI_DOUBLE: Double = 1_000_000.0
 private const val HTTP_ERROR_STATUS_THRESHOLD: Int = 400
@@ -412,22 +414,46 @@ private fun startAttemptSpan(
     val attrs = LinkedHashMap<String, Any>(ATTEMPT_SPAN_ATTR_CAPACITY)
     attrs["http.request.method"] = request.method.name
     attrs["url.full"] = redactedUrl
-    val url = request.url
-    val host = url.host
-    if (!host.isNullOrEmpty()) {
-        val address = stripIpv6Brackets(host)
-        if (address.isNotEmpty()) {
-            attrs["server.address"] = address
-        }
-    }
-    val port = if (url.port != -1) url.port else url.defaultPort
-    if (port > 0) {
-        attrs["server.port"] = port
+    // Omit server.address and server.port whenever the URL or its host is malformed or
+    // credential-shaped so secrets never leak into span attributes (OBS-44, XCUT-19, TRUST-5).
+    if (redactedUrl != UrlRedactor.MALFORMED) {
+        appendServerAddressAttributes(attrs, request.url)
     }
     attrs["attempt"] = call.attempt
     attrs["hop"] = call.hop
     return tracer.startSpan(request.method.name, attrs)
 }
+
+@OptIn(InternalDexpaceApi::class)
+private fun appendServerAddressAttributes(
+    attrs: MutableMap<String, Any>,
+    url: URL,
+) {
+    val host = url.host
+    if (UrlParts.hasMalformedAuthorityOrPath(url) || host.isNullOrEmpty()) {
+        return
+    }
+    if (UrlParts.hasAuthorityDelimiter(host) || !isSafeServerHost(host)) {
+        return
+    }
+    val address = stripIpv6Brackets(host)
+    if (address.isEmpty()) {
+        return
+    }
+    attrs["server.address"] = address
+    val port = if (url.port != -1) url.port else url.defaultPort
+    if (port > 0) {
+        attrs["server.port"] = port
+    }
+}
+
+@OptIn(InternalDexpaceApi::class)
+private fun isSafeServerHost(host: String): Boolean =
+    if (host[0] == '[') {
+        host.endsWith(']') && !UrlParts.hasInvalidAuthorityColon(host, 0, host.length)
+    } else {
+        '@' !in host && ':' !in host && '[' !in host && ']' !in host
+    }
 
 private fun stripIpv6Brackets(host: String): String =
     if (host.startsWith('[') && host.endsWith(']') && host.length > 2) {

@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.transport.okhttp.internal
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -25,9 +26,11 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  * Adaptation steps:
  *  1. URL: validated via [UrlParts.requireValidAuthorityAndPath] (rejecting missing authority for
  *     `http`/`https`, fused authority+non-slash path, and authority-embedded delimiters
- *     `?`/`#`/`/`/`\`), then parsed via `Request.Builder.url(url.toExternalForm())`. Any
- *     [IllegalArgumentException] from OkHttp is rethrown with only [UrlRedactor.redact] and no
- *     native cause (TRANSPORT-38, XCUT-19).
+ *     `?`/`#`/`/`/`\`, whitespace, or control characters), then parsed via
+ *     `url.toExternalForm().toHttpUrl()` so `ws:`/`wss:` are rejected identically to
+ *     [org.dexpace.sdk.transport.okhttp.OkHttpTransport.canSend]. Any [IllegalArgumentException]
+ *     from OkHttp is rethrown with only [UrlRedactor.redact] and no native cause (TRANSPORT-38,
+ *     XCUT-19).
  *  2. Headers: copied via [OutboundHeaderPolicy], dropping [restrictedHeaders] (which OkHttp
  *     computes from the body / connection) and logging any header OkHttp's grammar rejects.
  *  3. Method + body: a [FileRequestBody] is wrapped in [FileRequestBodyAdapter]; any other SDK
@@ -51,7 +54,10 @@ internal class RequestAdapter(
         UrlParts.requireValidAuthorityAndPath(url, "URL")
         val builder =
             try {
-                Request.Builder().url(url.toExternalForm())
+                // Parse via toHttpUrl() rather than Request.Builder.url(String), which silently
+                // rewrites ws:/wss: to http:/https: and would disagree with canSend (TRANSPORT-38).
+                val httpUrl = url.toExternalForm().toHttpUrl()
+                Request.Builder().url(httpUrl)
             } catch (_: IllegalArgumentException) {
                 // Intentionally omit the native cause: its message can quote unredacted URL parts (XCUT-19).
                 throw IllegalArgumentException("Invalid request URL: ${UrlRedactor.redact(url)}")

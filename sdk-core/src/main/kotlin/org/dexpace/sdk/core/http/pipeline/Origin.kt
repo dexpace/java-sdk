@@ -24,13 +24,14 @@ import java.net.URL
  *
  * A URL whose authority is absent/empty, has an empty host, pairs a non-empty authority with a
  * non-empty path not starting with `'/'` (RFC 3986 §3.3 `path-abempty`), contains an embedded
- * authority delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`), contains any character outside RFC 3986
- * §3.2's authority character set, contains more than one `'@'`, has an invalid bracketed host
- * literal, or has a port containing any non-digit character has no origin (`of(url) == null`).
- * Such a URL is trusted ONLY when its authority is non-empty, its authority and path boundary are
- * valid ([UrlParts.hasMalformedAuthorityOrPath] is `false`), its scheme matches the trust root's
- * (ASCII case-insensitively), and its raw authority is identical character-for-character to the
- * trust root's.
+ * authority delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`), ASCII whitespace, or a control character,
+ * contains any character outside RFC 3986 §3.2's authority character set, contains more than one
+ * `'@'`, contains `'['` or `']'` in `userinfo` or outside a single bracketed host literal, has an
+ * invalid bracketed host literal, or has a port containing any non-digit character has no origin
+ * (`of(url) == null`). Such a URL is trusted ONLY when its authority is non-empty, its authority
+ * and path boundary are valid ([UrlParts.hasMalformedAuthorityOrPath] is `false`), its scheme
+ * matches the trust root's (ASCII case-insensitively), and its raw authority is identical
+ * character-for-character to the trust root's.
  */
 internal class Origin private constructor(
     val scheme: String,
@@ -73,15 +74,18 @@ internal class Origin private constructor(
         private const val MAX_PORT: Int = 65535
         private const val HASH_MULTIPLIER: Int = 31
         private const val ASCII_CASE_DELTA: Int = 'a'.code - 'A'.code
+        private const val BRACKET_NONE: Int = 0
+        private const val BRACKET_OPEN: Int = 1
+        private const val BRACKET_CLOSED: Int = 2
 
         /**
          * Returns `true` iff [url] has a valid RFC 3986 authority, valid authority/path boundary,
          * and non-empty host that yields an origin tuple under SD-40. Allocates nothing.
          */
-        fun hasValidOrigin(url: URL): Boolean {
-            if (UrlParts.hasMalformedAuthorityOrPath(url)) {
-                return false
-            }
+        fun hasValidOrigin(url: URL): Boolean =
+            !UrlParts.hasMalformedAuthorityOrPath(url) && hasValidOriginAfterBoundaryCheck(url)
+
+        private fun hasValidOriginAfterBoundaryCheck(url: URL): Boolean {
             val authority = url.authority
             val host = url.host
             if (authority.isNullOrEmpty() || host.isNullOrEmpty() || host.indexOf('@') >= 0) {
@@ -178,21 +182,21 @@ internal class Origin private constructor(
             target: URL,
             trustRoot: URL,
         ): Boolean {
-            val targetAuth = target.authority
-            if (
-                targetAuth.isNullOrEmpty() ||
-                UrlParts.hasMalformedAuthorityOrPath(target) ||
-                UrlParts.hasMalformedAuthorityOrPath(trustRoot)
-            ) {
+            if (target.authority.isNullOrEmpty() || UrlParts.hasMalformedAuthorityOrPath(target)) {
                 return false
             }
-            val rootAuth = trustRoot.authority
-            val sameSchemeAndAuthority =
-                !rootAuth.isNullOrEmpty() &&
-                    UrlParts.asciiEqualsIgnoreCase(target.protocol, trustRoot.protocol) &&
-                    targetAuth == rootAuth
-            return sameSchemeAndAuthority ||
-                (hasValidOrigin(target) && hasValidOrigin(trustRoot) && originsEqual(target, trustRoot))
+            if (target === trustRoot) {
+                return true
+            }
+            if (UrlParts.hasMalformedAuthorityOrPath(trustRoot)) {
+                return false
+            }
+            return sameSchemeAndAuthority(target, trustRoot) ||
+                (
+                    hasValidOriginAfterBoundaryCheck(target) &&
+                        hasValidOriginAfterBoundaryCheck(trustRoot) &&
+                        originsEqual(target, trustRoot)
+                )
         }
 
         /**
@@ -204,14 +208,35 @@ internal class Origin private constructor(
             call: Call,
             url: URL,
         ): Boolean {
-            if (url.authority.isNullOrEmpty()) {
+            if (url.authority.isNullOrEmpty() || UrlParts.hasMalformedAuthorityOrPath(url)) {
                 return false
             }
             val root = call.trustRoot
-            if (root != null && isSameOriginOrIdentity(url, root)) {
+            if (root != null && matchesRootIdentity(url, root)) {
                 return true
             }
-            return hasValidOrigin(url) && matchesAnyCallOrigin(call, url)
+            if (!hasValidOriginAfterBoundaryCheck(url)) {
+                return false
+            }
+            val matchesRootOrigin = root != null && hasValidOrigin(root) && originsEqual(url, root)
+            return matchesRootOrigin || matchesAnyCallOrigin(call, url)
+        }
+
+        private fun matchesRootIdentity(
+            url: URL,
+            root: URL,
+        ): Boolean = url === root || (!UrlParts.hasMalformedAuthorityOrPath(root) && sameSchemeAndAuthority(url, root))
+
+        private fun sameSchemeAndAuthority(
+            target: URL,
+            trustRoot: URL,
+        ): Boolean {
+            val targetAuth = target.authority
+            val rootAuth = trustRoot.authority
+            return !targetAuth.isNullOrEmpty() &&
+                !rootAuth.isNullOrEmpty() &&
+                UrlParts.asciiEqualsIgnoreCase(target.protocol, trustRoot.protocol) &&
+                targetAuth == rootAuth
         }
 
         private fun matchesAnyCallOrigin(
@@ -262,26 +287,44 @@ internal class Origin private constructor(
         private const val INVALID_AUTHORITY: Int = -2
 
         /**
-         * Scans [authority] for RFC 3986 §3.2 authority characters and at most one `'@'`.
-         * Returns `-1` if no `'@'` is present, the index of the single `'@'` if one is present, or
-         * [INVALID_AUTHORITY] if the authority contains an illegal character or more than one `'@'`.
+         * Scans [authority] for RFC 3986 §3.2 authority characters, at most one `'@'`, no `'['`/`']'`
+         * inside `userinfo` (RFC 3986 §3.2.1), and no stray `'['`/`']'` outside a single bracketed
+         * host literal. Returns `-1` if no `'@'` is present, the index of the single `'@'` if one
+         * is present, or [INVALID_AUTHORITY] on any violation.
          */
         private fun scanAuthority(authority: String): Int {
             var atIndex = -1
+            var bracketState = BRACKET_NONE
             for (i in 0 until authority.length) {
                 val c = authority[i]
                 if (!isAuthorityChar(c)) {
                     return INVALID_AUTHORITY
                 }
                 if (c == '@') {
-                    if (atIndex >= 0) {
+                    if (atIndex >= 0 || bracketState != BRACKET_NONE) {
                         return INVALID_AUTHORITY
                     }
                     atIndex = i
+                } else if (c == '[' || c == ']') {
+                    bracketState = nextBracketState(c, bracketState, atHostStart = i == atIndex + 1)
+                    if (bracketState == INVALID_AUTHORITY) {
+                        return INVALID_AUTHORITY
+                    }
                 }
             }
-            return atIndex
+            return if (bracketState == BRACKET_OPEN) INVALID_AUTHORITY else atIndex
         }
+
+        private fun nextBracketState(
+            c: Char,
+            state: Int,
+            atHostStart: Boolean,
+        ): Int =
+            when {
+                c == '[' && state == BRACKET_NONE && atHostStart -> BRACKET_OPEN
+                c == ']' && state == BRACKET_OPEN -> BRACKET_CLOSED
+                else -> INVALID_AUTHORITY
+            }
 
         private fun isAuthorityChar(c: Char): Boolean =
             (c in 'a'..'z') ||

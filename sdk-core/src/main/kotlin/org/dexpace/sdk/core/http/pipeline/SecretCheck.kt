@@ -30,9 +30,10 @@ import java.util.Collections
  * lower-casing via [UrlParts.normalizeQueryParamName], keeping the remaining query byte-exact), and
  * URL userinfo (everything before the authority's last `'@'` via [UrlParts.userinfoEndIndex])
  * stripped. Untrusted requests carrying a malformed authority/path boundary (a non-empty authority
- * paired with a non-slash path or an authority containing `'?'`, `'#'`, `'/'`, or `'\\'`) also
- * allocate to drop the authority so transports cannot fuse or smuggle it, even when no secrets or
- * query parameters are present. Never throws in the main pipeline.
+ * paired with a non-slash path or an authority containing `'?'`, `'#'`, `'/'`, `'\\'`, ASCII
+ * whitespace, or a control character) also allocate to drop the authority so transports cannot
+ * fuse or smuggle it, even when no secrets or query parameters are present. Never throws in the
+ * main pipeline.
  */
 internal object SecretCheck {
     /**
@@ -57,10 +58,11 @@ internal object SecretCheck {
      * Allocates nothing when the target is trusted, or when an untrusted request carries a valid
      * authority/path boundary, no secrets, and either no secret query parameters are registered or
      * the URL has no query string. Untrusted requests whose authority/path boundary is malformed
-     * (fused non-slash path or authority-embedded delimiters) allocate to drop the authority even
-     * without secrets or query parameters. When an untrusted request carries a non-empty query
-     * string and secret query parameters are registered, a lightweight name scan runs first and
-     * defers rebuild allocations until a secret parameter actually matches.
+     * (fused non-slash path or authority-embedded delimiters, whitespace, or control characters)
+     * allocate to drop the authority even without secrets or query parameters. When an untrusted
+     * request carries a non-empty query string and secret query parameters are registered, a
+     * lightweight name scan runs first and defers rebuild allocations until a secret parameter
+     * actually matches.
      */
     internal fun check(
         request: Request,
@@ -133,8 +135,7 @@ internal object SecretCheck {
         if (!hasMalformedAuthorityBoundary(url)) {
             return request
         }
-        val authority = url.authority
-        val cleanedUrl = rebuildUrl(url, authority, UrlParts.userinfoEndIndex(authority), queryStrip = null)
+        val cleanedUrl = UrlParts.withoutAuthority(url.protocol, url.path, url.query, url.ref)
         return request.newBuilder().url(cleanedUrl).build()
     }
 

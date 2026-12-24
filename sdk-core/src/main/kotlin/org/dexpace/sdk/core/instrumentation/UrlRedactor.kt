@@ -28,12 +28,13 @@ import java.net.URL
  *
  * Designed for hot-path logging: the fast path (valid authority/path boundary — non-empty
  * authority for `http`/`https`, no fused non-slash path, no authority-embedded `?`/`#`/`/`/`\`,
- * no invalid bracketed or colon-bearing host/port — no `@` in the authority or an authority-less
- * path, no `?`, no fragment) returns `url.toString()` with no rebuild. An `http`/`https` URL with
- * no authority, a fused authority and non-slash path, an authority containing `?`/`#`/`/`/`\`, an
- * invalid bracketed or colon-bearing authority, an authority-less URL with `@` in its path, or any
- * unexpected failure returns `"[malformed url]"` rather than throwing or leaking credentials —
- * logging must never break the caller.
+ * whitespace, or control character, no invalid bracketed or colon-bearing host/port — no `@` in
+ * the authority or an authority-less path, no `?`, no fragment) returns `url.toString()` with no
+ * rebuild. An `http`/`https` URL with no authority, a fused authority and non-slash path, an
+ * authority containing `?`/`#`/`/`/`\`, whitespace, or a control character, an invalid bracketed
+ * or colon-bearing authority, an authority-less URL with `@` in its path, or any unexpected
+ * failure returns `"[malformed url]"` rather than throwing or leaking credentials — logging must
+ * never break the caller (except [VirtualMachineError], which always propagates per PIPE-57).
  *
  * Thread-safe: stateless singleton.
  */
@@ -68,9 +69,9 @@ public object UrlRedactor {
     /**
      * Returns a loggable URL string with userinfo and disallowed query values redacted, or
      * `"[malformed url]"` for an `http`/`https` URL with no authority, a fused authority and
-     * non-slash path, an authority containing `?`/`#`/`/`/`\`, an invalid bracketed or
-     * colon-bearing authority, an authority-less URL with `@` in its path, or on an unexpected
-     * failure.
+     * non-slash path, an authority containing `?`/`#`/`/`/`\`, whitespace, or a control character,
+     * an invalid bracketed or colon-bearing authority, an authority-less URL with `@` in its path,
+     * or on an unexpected failure.
      *
      * @param allowedQueryParams query parameter names (case-insensitive, decoded form) whose
      *   values should be kept. Empty set means redact every query value.
@@ -89,7 +90,9 @@ public object UrlRedactor {
         secretQueryParams: Set<String>,
     ): String =
         try {
-            if (isMalformedUrl(url, url.authority)) {
+            val authority = url.authority
+            val atIndex = UrlParts.userinfoEndIndex(authority)
+            if (isMalformedUrl(url, authority, atIndex)) {
                 MALFORMED
             } else {
                 val needsParams = !url.query.isNullOrEmpty() || !url.ref.isNullOrEmpty()
@@ -100,8 +103,10 @@ public object UrlRedactor {
                     } else {
                         UrlParts.normalizeLiteralQueryParamNames(secretQueryParams)
                     }
-                redactPreNormalized(url, allowedLower, secretLower)
+                redactValidated(url, authority, atIndex, allowedLower, secretLower)
             }
+        } catch (vm: VirtualMachineError) {
+            throw vm
         } catch (_: Throwable) {
             MALFORMED
         }
@@ -119,54 +124,71 @@ public object UrlRedactor {
     ): String =
         try {
             val authority = url.authority
+            val atIndex = UrlParts.userinfoEndIndex(authority)
             // Reject http/https URLs with no authority (e.g. `https:/u:secret@h/x`), URLs whose
             // non-empty authority fuses into a non-slash path (RFC 3986 §3.3 `path-abempty`),
-            // authorities containing `?`/`#`/`/`/`\`, invalid bracketed or colon-bearing host/port
-            // slices (e.g. `[user:secret]`, `[::1:secret]`), and authority-less URLs carrying `@`
-            // in their path (e.g. `ftp:u:pw@h/p`, `jar:http://u:pw@h/a.jar!/b`). A two-`@`
-            // authority with a valid host/port is handled below.
-            if (isMalformedUrl(url, authority)) {
+            // authorities containing `?`/`#`/`/`/`\`, whitespace, or controls, invalid bracketed or
+            // colon-bearing host/port slices (e.g. `[user:secret]`, `[::1:secret]`), and
+            // authority-less URLs carrying `@` in their path (e.g. `ftp:u:pw@h/p`,
+            // `jar:http://u:pw@h/a.jar!/b`). A two-`@` authority with a valid host/port is handled
+            // below.
+            if (isMalformedUrl(url, authority, atIndex)) {
                 MALFORMED
             } else {
-                val atIndex = UrlParts.userinfoEndIndex(authority)
-                val hasUserInfo = atIndex >= 0
-                // Drive the query branch off the actual query component, not a whole-string scan:
-                // a URL whose only '?' lives in the fragment (e.g. http://h/p#a?b=c) has
-                // url.query == null and must NOT be treated as having a query. An empty query
-                // string (https://h/x?) has url.query == "" (non-null) and is still preserved.
-                val hasQuery = url.query != null
-                val hasFragment = url.ref != null
-
-                if (!hasUserInfo && !hasQuery && !hasFragment) {
-                    url.toString()
-                } else {
-                    rebuild(
-                        url = url,
-                        authority = authority,
-                        atIndex = atIndex,
-                        allowedNormalized = allowedLower,
-                        secretNormalized = secretLower,
-                    )
-                }
+                redactValidated(url, authority, atIndex, allowedLower, secretLower)
             }
+        } catch (vm: VirtualMachineError) {
+            throw vm
         } catch (_: Throwable) {
             MALFORMED
         }
 
+    private fun redactValidated(
+        url: URL,
+        authority: String?,
+        atIndex: Int,
+        allowedLower: Set<String>,
+        secretLower: Set<String>,
+    ): String {
+        val hasUserInfo = atIndex >= 0
+        // Drive the query branch off the actual query component, not a whole-string scan:
+        // a URL whose only '?' lives in the fragment (e.g. http://h/p#a?b=c) has
+        // url.query == null and must NOT be treated as having a query. An empty query
+        // string (https://h/x?) has url.query == "" (non-null) and is still preserved.
+        val hasQuery = url.query != null
+        val hasFragment = url.ref != null
+
+        return if (!hasUserInfo && !hasQuery && !hasFragment) {
+            url.toString()
+        } else {
+            rebuild(
+                url = url,
+                authority = authority,
+                atIndex = atIndex,
+                allowedNormalized = allowedLower,
+                secretNormalized = secretLower,
+            )
+        }
+    }
+
     private fun isMalformedUrl(
         url: URL,
         authority: String?,
+        atIndex: Int,
     ): Boolean =
         UrlParts.hasMalformedAuthorityOrPath(url) ||
             (
                 !authority.isNullOrEmpty() &&
                     UrlParts.hasInvalidAuthorityColon(
                         authority,
-                        UrlParts.userinfoEndIndex(authority) + 1,
+                        atIndex + 1,
                         authority.length,
+                        // java.net.URL parses signed positive ports (:+443); keep those valid URLs intact.
                         allowLeadingPlus = true,
                     )
             ) ||
+            // OBS-11 returns MALFORMED for any authority-less URL with '@' in its path, even for
+            // schemes such as `mailto:` (#579).
             (authority.isNullOrEmpty() && !url.path.isNullOrEmpty() && '@' in url.path)
 
     /**
@@ -178,7 +200,8 @@ public object UrlRedactor {
      * to its last `@`, and an unparseable or relative value drops any query or fragment behind
      * `?***` while keeping its path. Unparseable values with malformed or credential-shaped
      * authorities — such as an empty authority, `///…`, a backslash immediately after `://`, an
-     * invalid authority colon, an unmasked `@`, or a single leading `\` — return `"[malformed url]"`.
+     * authority delimiter/whitespace/control character, an invalid authority colon, an unmasked
+     * `@`, or a single leading `\` — return `"[malformed url]"`.
      *
      * @param allowedQueryParams query parameter names whose values are kept (see [redact]).
      */
@@ -242,6 +265,8 @@ public object UrlRedactor {
         }
         return try {
             redactPreNormalized(URL(value), allowedLower, secretLower)
+        } catch (vm: VirtualMachineError) {
+            throw vm
         } catch (_: Throwable) {
             redactUnparseableValue(value)
         }
@@ -258,6 +283,8 @@ public object UrlRedactor {
         return try {
             redactPreNormalized(URL("$HTTPS_SCHEME_PREFIX$value"), allowedLower, secretLower)
                 .removePrefix(HTTPS_SCHEME_PREFIX)
+        } catch (vm: VirtualMachineError) {
+            throw vm
         } catch (_: Throwable) {
             redactUnparseableValue(value)
         }
@@ -278,6 +305,7 @@ public object UrlRedactor {
                     authStart = AUTHORITY_SLASHES,
                     suffix = suffix,
                     rejectUnmaskedAt = value.startsWith("//"),
+                    backslashEndsAuthority = !value.startsWith("//"),
                 )
             schemeSep > 0 && UrlParts.isValidScheme(base, schemeSep) ->
                 redactUnparseableSchemeAuthority(base, schemeSep, suffix)
@@ -343,19 +371,39 @@ public object UrlRedactor {
         authStart: Int,
         suffix: String,
         rejectUnmaskedAt: Boolean,
+        backslashEndsAuthority: Boolean = false,
     ): String {
-        val slashIndex = base.indexOf('/', authStart)
-        val authEnd = if (slashIndex < 0) base.length else slashIndex
-        if (authEnd <= authStart) {
+        val authEnd = findAuthorityEnd(base, authStart, backslashEndsAuthority)
+        if (authEnd <= authStart || UrlParts.hasAuthorityDelimiter(base, authStart, authEnd)) {
             return MALFORMED
         }
         val atIndex = base.lastIndexOf('@', authEnd - 1)
         val hasMaskedUserinfo = atIndex >= authStart
         val hostStart = if (hasMaskedUserinfo) atIndex + 1 else authStart
+        val stoppedAtBackslash = backslashEndsAuthority && authEnd < base.length && base[authEnd] == '\\'
         val hasLeakedCreds =
             (rejectUnmaskedAt && !hasMaskedUserinfo && base.indexOf('@', authStart) >= 0) ||
+                (stoppedAtBackslash && base.indexOf('@', authEnd) >= 0) ||
                 UrlParts.hasInvalidAuthorityColon(base, hostStart, authEnd)
-        return if (hasLeakedCreds) MALFORMED else maskAuthorityUserinfo(base, authStart) + suffix
+        if (hasLeakedCreds) {
+            return MALFORMED
+        }
+        val masked = if (hasMaskedUserinfo) replaceUserinfo(base, authStart, atIndex) else base
+        return masked + suffix
+    }
+
+    private fun findAuthorityEnd(
+        base: String,
+        authStart: Int,
+        backslashEndsAuthority: Boolean,
+    ): Int {
+        for (i in authStart until base.length) {
+            val c = base[i]
+            if (c == '/' || (backslashEndsAuthority && c == '\\')) {
+                return i
+            }
+        }
+        return base.length
     }
 
     private fun isAuthorityRequiredScheme(scheme: String): Boolean =
@@ -373,15 +421,19 @@ public object UrlRedactor {
             return base
         }
         val atIndex = base.lastIndexOf('@', authEnd - 1)
-        if (atIndex < authStart) {
-            return base
-        }
-        return buildString(base.length + REBUILD_BUILDER_SLACK) {
+        return if (atIndex < authStart) base else replaceUserinfo(base, authStart, atIndex)
+    }
+
+    private fun replaceUserinfo(
+        base: String,
+        authStart: Int,
+        atIndex: Int,
+    ): String =
+        buildString(base.length + REBUILD_BUILDER_SLACK) {
             append(base, 0, authStart)
             append(USERINFO_REDACTED)
             append(base, atIndex, base.length)
         }
-    }
 
     private fun rebuild(
         url: URL,

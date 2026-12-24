@@ -172,8 +172,7 @@ public class Logging private constructor(
         @JvmSynthetic
         internal fun logger(value: ClientLogger): Builder = apply { configuredLogger = value }
 
-        @JvmSynthetic
-        internal fun copyFrom(source: Logging): Builder =
+        private fun copyFrom(source: Logging): Builder =
             apply {
                 level = source.level
                 allowedHeaderNames = source.allowedHeaderNames

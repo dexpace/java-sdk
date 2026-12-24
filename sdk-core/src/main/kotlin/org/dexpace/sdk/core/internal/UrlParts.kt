@@ -28,6 +28,7 @@ import java.util.Locale
 @InternalDexpaceApi
 public object UrlParts {
     private const val SCHEME_SEPARATOR_LENGTH: Int = 3
+    private const val ASCII_DEL: Char = '\u007f'
 
     /**
      * Returns the index of the last `'@'` in [authority], or `-1` when [authority] is null, empty,
@@ -50,7 +51,8 @@ public object UrlParts {
      * so path text can never be promoted into a host or userinfo (TRUST-3, TRUST-9, PAGE-37,
      * TRANSPORT-38). Throws [MalformedURLException] when a non-empty remaining authority is paired
      * with a non-empty path that does not begin with `'/'` (RFC 3986 §3.3 `path-abempty`), or when
-     * the authority contains an embedded delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`).
+     * the authority contains an embedded delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`), ASCII
+     * whitespace, or a control character.
      */
     @JvmSynthetic
     internal fun stripUserinfo(url: URL): URL {
@@ -61,7 +63,9 @@ public object UrlParts {
                 throw MalformedURLException("Authority-bearing URL path must start with '/'")
             }
             if (hasAuthorityDelimiter(authority)) {
-                throw MalformedURLException("Authority must not contain '?', '#', '/', or '\\'")
+                throw MalformedURLException(
+                    "Authority must not contain '?', '#', '/', '\\', whitespace, or control characters",
+                )
             }
             return url
         }
@@ -78,12 +82,12 @@ public object UrlParts {
      * Rebuilds [url] without authority userinfo up to [atIndex] and with [query] replacing
      * `url.query`.
      *
-     * Whenever the authority contains an embedded delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`), or
-     * whenever the remaining authority is non-empty and the path is non-empty without a leading
-     * `'/'`, never returns a smuggled or fused `URL`: throws [MalformedURLException] when
-     * [fallbackOnMalformed] is `false`, or returns an authority-less `URL` when
-     * [fallbackOnMalformed] is `true`. Whenever the remaining authority is empty
-     * (`authority.isNullOrEmpty()` or `atIndex + 1 >= authority.length`), constructs
+     * Whenever the authority contains an embedded delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`),
+     * ASCII whitespace, or a control character, or whenever the remaining authority is non-empty
+     * and the path is non-empty without a leading `'/'`, never returns a smuggled or fused `URL`:
+     * throws [MalformedURLException] when [fallbackOnMalformed] is `false`, or returns an
+     * authority-less `URL` when [fallbackOnMalformed] is `true`. Whenever the remaining authority
+     * is empty (`authority.isNullOrEmpty()` or `atIndex + 1 >= authority.length`), constructs
      * `URL(url.protocol, "", -1, file)` directly instead of concatenating `"://"` onto the path,
      * keeping `authority == ""` and [hasNoAuthority] `true` so transports reject it (TRANSPORT-38)
      * and path text is never promoted into a host or userinfo (TRUST-3, TRUST-9, PAGE-37).
@@ -100,7 +104,9 @@ public object UrlParts {
         val ref = url.ref
         if (hasAuthorityDelimiter(authority)) {
             if (!fallbackOnMalformed) {
-                throw MalformedURLException("Authority must not contain '?', '#', '/', or '\\'")
+                throw MalformedURLException(
+                    "Authority must not contain '?', '#', '/', '\\', whitespace, or control characters",
+                )
             }
             return withoutAuthority(url.protocol, path, query, ref)
         }
@@ -114,44 +120,65 @@ public object UrlParts {
             }
             return withoutAuthority(url.protocol, path, query, ref)
         }
+        val rebuilt = buildRebuiltUrlString(url.protocol, authority, remainingStart, path, query, ref)
+        return if (!fallbackOnMalformed) {
+            URL(rebuilt)
+        } else {
+            parseOrRebuildFromParts(rebuilt, url.protocol, authority, remainingStart, path, query, ref)
+        }
+    }
+
+    private fun buildRebuiltUrlString(
+        protocol: String,
+        authority: String,
+        remainingStart: Int,
+        path: String?,
+        query: String?,
+        ref: String?,
+    ): String {
         val capacity =
-            url.protocol.length +
+            protocol.length +
                 SCHEME_SEPARATOR_LENGTH +
                 (authority.length - remainingStart) +
                 (path?.length ?: 0) +
                 (if (query != null) query.length + 1 else 0) +
                 (if (ref != null) ref.length + 1 else 0)
-        val rebuilt =
-            buildString(capacity) {
-                append(url.protocol).append("://")
-                append(authority, remainingStart, authority.length)
-                if (!path.isNullOrEmpty()) {
-                    append(path)
-                }
-                if (query != null) {
-                    append('?').append(query)
-                }
-                if (ref != null) {
-                    append('#').append(ref)
-                }
+        return buildString(capacity) {
+            append(protocol).append("://")
+            append(authority, remainingStart, authority.length)
+            if (!path.isNullOrEmpty()) {
+                append(path)
             }
-        return if (!fallbackOnMalformed) {
-            URL(rebuilt)
-        } else {
-            try {
-                URL(rebuilt)
-            } catch (_: MalformedURLException) {
-                // The rebuilt spelling did not parse, as when the original's authority holds
-                // characters `URL` only tolerated there. Build from components instead, never
-                // falling back to the original, which still carries what was stripped (TRUST-3).
-                val hostPort = if (remainingStart > 0) authority.substring(remainingStart) else authority
-                // `URL.host` reads no host from an authority such as `x@[bad`, where TRUST-3 reads
-                // `[bad`, everything after the last `@`. Keep that host, so the rebuilt URL names
-                // the origin the check judged and its path cannot take the host's place.
-                rebuildFromParts(url.protocol, hostPort, buildFile(path, query, ref))
+            if (query != null) {
+                append('?').append(query)
+            }
+            if (ref != null) {
+                append('#').append(ref)
             }
         }
     }
+
+    private fun parseOrRebuildFromParts(
+        rebuilt: String,
+        protocol: String,
+        authority: String,
+        remainingStart: Int,
+        path: String?,
+        query: String?,
+        ref: String?,
+    ): URL =
+        try {
+            URL(rebuilt)
+        } catch (_: MalformedURLException) {
+            // The rebuilt spelling did not parse, as when the original's authority holds
+            // characters `URL` only tolerated there. Build from components instead, never
+            // falling back to the original, which still carries what was stripped (TRUST-3).
+            val hostPort = if (remainingStart > 0) authority.substring(remainingStart) else authority
+            // `URL.host` reads no host from an authority such as `x@[bad`, where TRUST-3 reads
+            // `[bad`, everything after the last `@`. Keep that host, so the rebuilt URL names
+            // the origin the check judged and its path cannot take the host's place.
+            rebuildFromParts(protocol, hostPort, buildFile(path, query, ref))
+        }
 
     /**
      * Builds an authority-less `URL` (`authority == ""`, [hasNoAuthority] `true` for `http`/`https`)
@@ -317,7 +344,7 @@ public object UrlParts {
      * not begin with `'/'` (violating RFC 3986 §3.3 `path-abempty`). `java.net.URL.toExternalForm()`
      * and `toURI()` concatenate authority and path verbatim in that state, fusing path text such as
      * `@evil.example/steal` or `.evil.example/steal` into the authority (TRUST-1, TRUST-3,
-     * TRANSPORT-38, OBS-16).
+     * TRANSPORT-38, OBS-11, OBS-16).
      */
     @JvmSynthetic
     internal fun hasFusedAuthorityPath(url: URL): Boolean {
@@ -327,28 +354,43 @@ public object UrlParts {
 
     /**
      * Returns `true` iff [authority] is non-null and contains an embedded URI delimiter (`'?'`,
-     * `'#'`, `'/'`, or `'\\'`). Serializing such an authority via `toExternalForm()` or `toURI()`
-     * terminates or splits the authority early in downstream parsers (TRUST-1, TRUST-3,
-     * TRANSPORT-38, OBS-16).
+     * `'#'`, `'/'`, or `'\\'`), ASCII whitespace, or an ASCII control character (`<= ' '` or
+     * `'\u007f'`). Serializing such an authority via `toExternalForm()` or `toURI()` terminates,
+     * splits, or shifts the authority in downstream parsers (TRUST-1, TRUST-3, TRANSPORT-38,
+     * OBS-11, OBS-16).
      */
     @JvmSynthetic
-    internal fun hasAuthorityDelimiter(authority: String?): Boolean {
-        if (authority.isNullOrEmpty()) {
-            return false
-        }
-        for (i in 0 until authority.length) {
-            when (authority[i]) {
-                '?', '#', '/', '\\' -> return true
+    internal fun hasAuthorityDelimiter(authority: String?): Boolean =
+        !authority.isNullOrEmpty() && hasAuthorityDelimiter(authority, 0, authority.length)
+
+    /**
+     * Zero-allocation slice overload of [hasAuthorityDelimiter] scanning `text[start until end]`.
+     */
+    @JvmSynthetic
+    internal fun hasAuthorityDelimiter(
+        text: String,
+        start: Int,
+        end: Int,
+    ): Boolean {
+        for (i in start until end) {
+            if (isAuthorityDelimiterOrControl(text[i])) {
+                return true
             }
         }
         return false
     }
 
+    private fun isAuthorityDelimiterOrControl(c: Char): Boolean =
+        when (c) {
+            '?', '#', '/', '\\', ASCII_DEL -> true
+            else -> c <= ' '
+        }
+
     /**
      * Returns `true` when [url] is an `http` or `https` URL with no authority ([hasNoAuthority]),
      * pairs a non-empty authority with a non-slash path ([hasFusedAuthorityPath]), or holds an
-     * embedded delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`) in its authority
-     * ([hasAuthorityDelimiter]). Public in the internal tier for the transports.
+     * embedded delimiter (`'?'`, `'#'`, `'/'`, or `'\\'`), ASCII whitespace, or a control character
+     * in its authority ([hasAuthorityDelimiter]). Public in the internal tier for the transports.
      */
     public fun hasMalformedAuthorityOrPath(url: URL): Boolean =
         hasNoAuthority(url) || hasFusedAuthorityPath(url) || hasAuthorityDelimiter(url.authority)
@@ -356,8 +398,12 @@ public object UrlParts {
     /**
      * Validates that [url] has a non-empty authority (for `http`/`https`), a slash-prefixed path
      * when an authority is present, and no authority-embedded delimiter (`'?'`, `'#'`, `'/'`, or
-     * `'\\'`), throwing [IllegalArgumentException] with only the redacted URL on violation
-     * (TRANSPORT-38, XCUT-19). Public in the internal tier for the transports.
+     * `'\\'`), ASCII whitespace, or control character, throwing [IllegalArgumentException] with
+     * only the redacted URL on violation (TRANSPORT-38, XCUT-19). Public in the internal tier for
+     * the transports.
+     *
+     * @param kind label included in the rejection message (for example `"URL"` or `"URI"`).
+     * @throws IllegalArgumentException if [url] fails any authority or path boundary check.
      */
     public fun requireValidAuthorityAndPath(
         url: URL,
@@ -368,15 +414,20 @@ public object UrlParts {
             "Unsupported request $kind (authority-bearing path must start with '/'): ${UrlRedactor.redact(url)}"
         }
         require(!hasAuthorityDelimiter(url.authority)) {
-            "Unsupported request $kind (invalid delimiter in authority): ${UrlRedactor.redact(url)}"
+            "Unsupported request $kind (invalid delimiter or control char in authority): ${UrlRedactor.redact(url)}"
         }
     }
 
     /**
-     * Returns `true` when `text[hostStart until authEnd]` holds a `':'` or bracketed literal that
-     * is neither a valid numeric port (or empty RFC 3986 port) nor a valid bracketed IPv6 literal
-     * (with optional port), catching credential-shaped authorities such as
-     * `https://user:SECRET_PASS`, `https://[user:SECRET_PW]/x`, or `https://[::1:SECRET_IPV6]/x`.
+     * Returns `true` when `text[hostStart until authEnd]` holds a `':'` or bracket that is neither
+     * a valid numeric port (or empty RFC 3986 port) nor a valid bracketed RFC 3986 §3.2.2 IPv6
+     * literal (with optional RFC 6874 §2 `%25` zone ID and optional port), catching
+     * credential-shaped or malformed authorities such as `https://user:SECRET_PASS`,
+     * `https://[user:SECRET_PW]/x`, `https://[::1:SECRET_IPV6]/x`, `foo[bar]:443`, or `foo]bar`.
+     *
+     * @param allowLeadingPlus when `true`, accepts a signed positive port such as `:+443` that
+     *   `java.net.URL` already parsed (used by [UrlRedactor] so valid `URL` instances are not
+     *   collapsed to `"[malformed url]"`). Strict RFC 3986 callers pass `false`.
      */
     @JvmSynthetic
     internal fun hasInvalidAuthorityColon(
@@ -391,7 +442,16 @@ public object UrlParts {
         if (text[hostStart] == '[') {
             return !isValidBracketedIpv6HostPort(text, hostStart, authEnd, allowLeadingPlus)
         }
-        val colon = indexOfChar(text, ':', hostStart, authEnd)
+        var colon = -1
+        for (i in hostStart until authEnd) {
+            val c = text[i]
+            if (c == '[' || c == ']') {
+                return true
+            }
+            if (c == ':' && colon < 0) {
+                colon = i
+            }
+        }
         return colon >= 0 && !isValidPortSlice(text, colon + 1, authEnd, allowLeadingPlus)
     }
 
@@ -424,32 +484,6 @@ public object UrlParts {
         val digitsStart = if (allowLeadingPlus && text[start] == '+' && start + 1 < end) start + 1 else start
         return allAsciiDigits(text, digitsStart, end)
     }
-
-    private fun isIpv6LiteralContent(
-        text: String,
-        start: Int,
-        end: Int,
-    ): Boolean {
-        var sawColon = false
-        var inZone = false
-        for (i in start until end) {
-            val c = text[i]
-            if (inZone) {
-                if (c == ':' || c == '[' || c == ']') {
-                    return false
-                }
-            } else if (c == '%') {
-                inZone = true
-            } else if (c == ':') {
-                sawColon = true
-            } else if (!isIpv6AddressChar(c)) {
-                return false
-            }
-        }
-        return sawColon
-    }
-
-    private fun isIpv6AddressChar(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' || c == '.'
 
     /**
      * Returns the index of the first occurrence of [ch] in `text[start until end]`, or `-1` if
@@ -514,3 +548,208 @@ public object UrlParts {
 
     private fun isAsciiAlpha(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z'
 }
+
+private const val ZONE_PREFIX_LENGTH: Int = 3
+private const val PCT_ENCODED_LENGTH: Int = 3
+private const val IPV6_MAX_GROUPS: Int = 8
+private const val IPV6_H16_MAX_CHARS: Int = 4
+private const val IPV4_OCTETS: Int = 4
+private const val DECIMAL_BASE: Int = 10
+private const val MAX_IPV4_OCTET: Int = 255
+
+/**
+ * Validates `text[start until end]` as a strict RFC 3986 §3.2.2 `IPv6address` with an optional
+ * RFC 6874 §2 `"%25" ZoneID` suffix (`ZoneID = 1*( unreserved / pct-encoded )`). Zero allocation.
+ */
+@OptIn(InternalDexpaceApi::class)
+private fun isIpv6LiteralContent(
+    text: String,
+    start: Int,
+    end: Int,
+): Boolean {
+    val pct = UrlParts.indexOfChar(text, '%', start, end)
+    val addrEnd =
+        if (pct >= 0) {
+            if (!isValidZoneIdSuffix(text, pct, end)) {
+                return false
+            }
+            pct
+        } else {
+            end
+        }
+    return isValidIpv6Address(text, start, addrEnd)
+}
+
+private fun isValidZoneIdSuffix(
+    text: String,
+    pct: Int,
+    end: Int,
+): Boolean {
+    if (pct + ZONE_PREFIX_LENGTH >= end || text[pct + 1] != '2' || text[pct + 2] != '5') {
+        return false
+    }
+    var i = pct + ZONE_PREFIX_LENGTH
+    while (i < end) {
+        val c = text[i]
+        if (c == '%') {
+            if (i + 2 >= end || !isHexDigit(text[i + 1]) || !isHexDigit(text[i + 2])) {
+                return false
+            }
+            i += PCT_ENCODED_LENGTH
+        } else if (isUnreservedChar(c)) {
+            i++
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
+private fun isValidIpv6Address(
+    text: String,
+    start: Int,
+    end: Int,
+): Boolean {
+    if (start >= end) {
+        return false
+    }
+    var i = start
+    var compressed = false
+    if (text[i] == ':') {
+        if (i + 1 >= end || text[i + 1] != ':') {
+            return false
+        }
+        compressed = true
+        i += 2
+        if (i == end) {
+            return true
+        }
+    }
+    return scanIpv6Groups(text, i, end, compressed)
+}
+
+private fun scanIpv6Groups(
+    text: String,
+    start: Int,
+    end: Int,
+    initialCompressed: Boolean,
+): Boolean {
+    var i = start
+    var groups = 0
+    var compressed = initialCompressed
+    var valid = true
+    while (valid && i < end) {
+        val tokenStart = i
+        var sawDot = false
+        while (i < end && text[i] != ':') {
+            if (text[i] == '.') {
+                sawDot = true
+            }
+            i++
+        }
+        if (sawDot) {
+            valid = i == end && isValidIpv4Address(text, tokenStart, i)
+            groups += 2
+        } else {
+            valid = isValidH16(text, tokenStart, i)
+            groups++
+        }
+        if (valid && i < end) {
+            val next = advanceIpv6Separator(text, i, end, compressed)
+            if (next < 0) {
+                valid = false
+            } else {
+                if (next - i == 2) {
+                    compressed = true
+                }
+                i = next
+            }
+        }
+    }
+    return valid && if (compressed) groups < IPV6_MAX_GROUPS else groups == IPV6_MAX_GROUPS
+}
+
+private fun isValidH16(
+    text: String,
+    start: Int,
+    end: Int,
+): Boolean {
+    val len = end - start
+    if (len !in 1..IPV6_H16_MAX_CHARS) {
+        return false
+    }
+    for (i in start until end) {
+        if (!isHexDigit(text[i])) {
+            return false
+        }
+    }
+    return true
+}
+
+private fun advanceIpv6Separator(
+    text: String,
+    colonIndex: Int,
+    end: Int,
+    alreadyCompressed: Boolean,
+): Int {
+    val afterFirst = colonIndex + 1
+    if (afterFirst >= end) {
+        return -1
+    }
+    if (text[afterFirst] != ':') {
+        return afterFirst
+    }
+    val afterSecond = afterFirst + 1
+    return if (alreadyCompressed || (afterSecond < end && text[afterSecond] == ':')) -1 else afterSecond
+}
+
+private fun isValidIpv4Address(
+    text: String,
+    start: Int,
+    end: Int,
+): Boolean {
+    var i = start
+    var octets = 0
+    while (i < end && octets < IPV4_OCTETS) {
+        val next = readIpv4OctetEnd(text, i, end)
+        if (next < 0) {
+            return false
+        }
+        octets++
+        i = next
+        if (i < end) {
+            if (text[i] != '.' || i + 1 >= end) {
+                return false
+            }
+            i++
+        }
+    }
+    return octets == IPV4_OCTETS && i == end
+}
+
+private fun readIpv4OctetEnd(
+    text: String,
+    start: Int,
+    end: Int,
+): Int {
+    var i = start
+    var value = 0
+    while (i < end && text[i] != '.') {
+        val c = text[i]
+        if (c !in '0'..'9') {
+            return -1
+        }
+        value = value * DECIMAL_BASE + (c - '0')
+        if (value > MAX_IPV4_OCTET) {
+            return -1
+        }
+        i++
+    }
+    val digits = i - start
+    return if (digits == 0 || (digits > 1 && text[start] == '0')) -1 else i
+}
+
+private fun isHexDigit(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
+
+private fun isUnreservedChar(c: Char): Boolean =
+    c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c == '-' || c == '.' || c == '_' || c == '~'

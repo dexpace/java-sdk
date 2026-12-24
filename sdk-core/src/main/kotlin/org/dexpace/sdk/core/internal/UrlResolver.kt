@@ -42,7 +42,10 @@ internal object UrlResolver {
 
     /**
      * Resolves [reference] against [base] per RFC 3986 §5.2.2 and §5.2.4, returning `null` when
-     * `java.net.URL` refuses the resulting spelling (e.g. an unparseable port or unknown scheme).
+     * `java.net.URL` refuses the resulting spelling (e.g. an unparseable port or unknown scheme),
+     * when a relative reference holds a colon in its first path segment, or when a non-network-path
+     * relative reference is resolved against a malformed [base]
+     * ([UrlParts.hasMalformedAuthorityOrPath] is `true`).
      *
      * Absolute references (those beginning with a valid RFC 3986 scheme followed by `':'`) are
      * parsed as written without dot-segment removal (REDIR-14). Relative references — including
@@ -70,7 +73,9 @@ internal object UrlResolver {
     /**
      * Resolves [reference] against [base] and validates that the target can be followed as an
      * `http`/`https` link:
-     * 1. [resolveReference] succeeds (`java.net.URL` accepts it).
+     * 1. [resolveReference] succeeds (`java.net.URL` accepts the resolved spelling and, for
+     *    non-network-path relative references, [base] is not malformed under
+     *    [UrlParts.hasMalformedAuthorityOrPath]).
      * 2. `java.net.URI` accepts the resolved text with userinfo still present (rejecting spaces,
      *    backslashes, and other characters outside `URI` syntax identically across JDK versions).
      * 3. The scheme is `http` or `https` (REDIR-31).
@@ -124,59 +129,55 @@ internal object UrlResolver {
         val beforeQuery = if (queryIdx >= 0) beforeFrag.substring(0, queryIdx) else beforeFrag
         val refQuery = if (queryIdx >= 0) beforeFrag.substring(queryIdx + 1) else null
 
-        val targetAuthority: String?
-        val targetPath: String
-        val targetQuery: String?
-
         if (beforeQuery.startsWith(NETWORK_PATH_PREFIX)) {
-            val slashIdx = beforeQuery.indexOf('/', startIndex = NETWORK_PATH_PREFIX.length)
-            if (slashIdx >= 0) {
-                targetAuthority = beforeQuery.substring(NETWORK_PATH_PREFIX.length, slashIdx)
-                targetPath = removeDotSegments(beforeQuery.substring(slashIdx))
-            } else {
-                targetAuthority = beforeQuery.substring(NETWORK_PATH_PREFIX.length)
-                targetPath = ""
-            }
-            targetQuery = refQuery
-        } else {
-            if (UrlParts.hasMalformedAuthorityOrPath(base)) {
-                return null
-            }
-            targetAuthority = base.authority
-            if (beforeQuery.isEmpty()) {
-                targetPath = base.path.orEmpty()
-                targetQuery = refQuery ?: base.query
-            } else {
-                targetPath =
-                    if (beforeQuery.startsWith("/")) {
-                        removeDotSegments(beforeQuery)
-                    } else {
-                        removeDotSegments(mergePath(base, beforeQuery))
-                    }
-                targetQuery = refQuery
-            }
+            return resolveNetworkPath(base.protocol, beforeQuery, refQuery, refFragment)
         }
+        if (UrlParts.hasMalformedAuthorityOrPath(base)) {
+            return null
+        }
+        val targetPath =
+            when {
+                beforeQuery.isEmpty() -> base.path.orEmpty()
+                beforeQuery.startsWith("/") -> removeDotSegments(beforeQuery)
+                else -> removeDotSegments(mergePath(base, beforeQuery))
+            }
+        val targetQuery = if (beforeQuery.isEmpty()) refQuery ?: base.query else refQuery
+        return buildResolvedUrl(base.protocol, base.authority, targetPath, targetQuery, refFragment)
+    }
 
+    private fun resolveNetworkPath(
+        protocol: String,
+        beforeQuery: String,
+        query: String?,
+        fragment: String?,
+    ): URL {
+        val slashIdx = beforeQuery.indexOf('/', startIndex = NETWORK_PATH_PREFIX.length)
+        val authority: String
+        val path: String
+        if (slashIdx >= 0) {
+            authority = beforeQuery.substring(NETWORK_PATH_PREFIX.length, slashIdx)
+            path = removeDotSegments(beforeQuery.substring(slashIdx))
+        } else {
+            authority = beforeQuery.substring(NETWORK_PATH_PREFIX.length)
+            path = ""
+        }
+        return buildResolvedUrl(protocol, authority, path, query, fragment)
+    }
+
+    private fun buildResolvedUrl(
+        protocol: String,
+        authority: String?,
+        path: String,
+        query: String?,
+        fragment: String?,
+    ): URL {
         // Build empty/absent-authority results directly via UrlParts.withoutAuthority rather than
         // string-assembling `scheme://` or `scheme:` onto a path (which would promote a non-slash
         // path or a `//`-prefixed path from `////h/p` into an authority host).
-        if (targetAuthority.isNullOrEmpty()) {
-            return UrlParts.withoutAuthority(
-                protocol = base.protocol,
-                path = targetPath,
-                query = targetQuery,
-                ref = refFragment,
-            )
+        if (authority.isNullOrEmpty()) {
+            return UrlParts.withoutAuthority(protocol = protocol, path = path, query = query, ref = fragment)
         }
-        return URL(
-            assembleUrl(
-                scheme = base.protocol,
-                authority = targetAuthority,
-                path = targetPath,
-                query = targetQuery,
-                fragment = refFragment,
-            ),
-        )
+        return URL(assembleUrl(protocol, authority, path, query, fragment))
     }
 
     private fun mergePath(
@@ -254,26 +255,20 @@ internal object UrlResolver {
 
     private fun assembleUrl(
         scheme: String,
-        authority: String?,
+        authority: String,
         path: String,
         query: String?,
         fragment: String?,
     ): String {
         val capacity =
             scheme.length +
-                (authority?.length ?: 0) +
+                authority.length +
                 path.length +
                 (query?.length ?: 0) +
                 (fragment?.length ?: 0) +
                 DELIMITER_CAPACITY_SLACK
         return buildString(capacity) {
-            append(scheme)
-            if (!authority.isNullOrEmpty()) {
-                append("://").append(authority)
-            } else {
-                append(':')
-            }
-            append(path)
+            append(scheme).append("://").append(authority).append(path)
             if (query != null) {
                 append('?').append(query)
             }
