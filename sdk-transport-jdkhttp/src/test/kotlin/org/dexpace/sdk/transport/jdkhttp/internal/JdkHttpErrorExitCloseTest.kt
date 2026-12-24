@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.testing.ManualScheduler
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
@@ -25,14 +26,9 @@ import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.Optional
-import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
-import java.util.concurrent.Delayed
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.Future
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -107,7 +103,7 @@ class JdkHttpErrorExitCloseTest {
         val closes = AtomicInteger(0)
         val inFlight = CompletableFuture<HttpResponse<InputStream>>()
         val result =
-            bridgeAsyncResponse(inFlight, cancelledCall(), supportsNativeCancel = false) {
+            bridgeAsyncResponse(inFlight, Call.NONE, supportsNativeCancel = false) {
                 error("adapt must not run when result is already settled")
             }
         result.cancel(true)
@@ -122,7 +118,7 @@ class JdkHttpErrorExitCloseTest {
     private fun runIdleTimeoutCloseFailure(readerCloseError: Throwable): Throwable {
         val clockNanos = AtomicLong(1_000_000L)
         val timeoutNanos = TimeUnit.MILLISECONDS.toNanos(50)
-        val capturedTask = AtomicReference<Runnable>()
+        val scheduler = ManualScheduler()
         val closeCalls = AtomicInteger(0)
         val delegate =
             object : InputStream() {
@@ -131,7 +127,7 @@ class JdkHttpErrorExitCloseTest {
                 override fun read(): Int {
                     // Simulate the watchdog firing after the idle timeout elapses while read blocks.
                     clockNanos.addAndGet(timeoutNanos + 1L)
-                    checkNotNull(capturedTask.get()).run()
+                    assertTrue(scheduler.runNext(), "expected watchdog task to be scheduled")
                     throw IOException("stream closed by idle watchdog")
                 }
 
@@ -147,7 +143,7 @@ class JdkHttpErrorExitCloseTest {
             IdleTimeoutInputStream(
                 delegate = delegate,
                 timeoutNanos = timeoutNanos,
-                scheduler = CapturingOnceScheduler(capturedTask),
+                scheduler = scheduler,
                 nanoTime = clockNanos::get,
             )
         val thrown = assertFailsWith<Throwable> { stream.read() }
@@ -230,100 +226,6 @@ class JdkHttpErrorExitCloseTest {
                 future.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             }
         return checkNotNull(ex.cause)
-    }
-
-    private class CapturingOnceScheduler(
-        private val captured: AtomicReference<Runnable>,
-    ) : ScheduledExecutorService {
-        override fun schedule(
-            command: Runnable,
-            delay: Long,
-            unit: TimeUnit,
-        ): ScheduledFuture<*> {
-            captured.set(command)
-            return NoOpScheduledFuture
-        }
-
-        override fun <V : Any?> schedule(
-            callable: Callable<V>,
-            delay: Long,
-            unit: TimeUnit,
-        ): ScheduledFuture<V> = throw UnsupportedOperationException()
-
-        override fun scheduleAtFixedRate(
-            command: Runnable,
-            initialDelay: Long,
-            period: Long,
-            unit: TimeUnit,
-        ): ScheduledFuture<*> = throw UnsupportedOperationException()
-
-        override fun scheduleWithFixedDelay(
-            command: Runnable,
-            initialDelay: Long,
-            delay: Long,
-            unit: TimeUnit,
-        ): ScheduledFuture<*> = throw UnsupportedOperationException()
-
-        override fun shutdown() = Unit
-
-        override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
-
-        override fun isShutdown(): Boolean = false
-
-        override fun isTerminated(): Boolean = false
-
-        override fun awaitTermination(
-            timeout: Long,
-            unit: TimeUnit,
-        ): Boolean = true
-
-        override fun <T : Any?> submit(task: Callable<T>): Future<T> = throw UnsupportedOperationException()
-
-        override fun <T : Any?> submit(
-            task: Runnable,
-            result: T,
-        ): Future<T> = throw UnsupportedOperationException()
-
-        override fun submit(task: Runnable): Future<*> = throw UnsupportedOperationException()
-
-        override fun <T : Any?> invokeAll(tasks: MutableCollection<out Callable<T>>): MutableList<Future<T>> =
-            throw UnsupportedOperationException()
-
-        override fun <T : Any?> invokeAll(
-            tasks: MutableCollection<out Callable<T>>,
-            timeout: Long,
-            unit: TimeUnit,
-        ): MutableList<Future<T>> = throw UnsupportedOperationException()
-
-        override fun <T : Any?> invokeAny(tasks: MutableCollection<out Callable<T>>): T =
-            throw UnsupportedOperationException()
-
-        override fun <T : Any?> invokeAny(
-            tasks: MutableCollection<out Callable<T>>,
-            timeout: Long,
-            unit: TimeUnit,
-        ): T = throw UnsupportedOperationException()
-
-        override fun execute(command: Runnable) = throw UnsupportedOperationException()
-    }
-
-    private object NoOpScheduledFuture : ScheduledFuture<Any?> {
-        override fun getDelay(unit: TimeUnit): Long = 0L
-
-        override fun compareTo(other: Delayed?): Int = 0
-
-        override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
-
-        override fun isCancelled(): Boolean = false
-
-        override fun isDone(): Boolean = false
-
-        override fun get(): Any? = null
-
-        override fun get(
-            timeout: Long,
-            unit: TimeUnit,
-        ): Any? = null
     }
 
     private companion object {

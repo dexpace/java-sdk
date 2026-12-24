@@ -42,6 +42,7 @@ import org.dexpace.sdk.core.pagination.PaginationStrategy
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeSlf4jLogger
 import org.dexpace.sdk.core.testing.FutureSender
+import org.dexpace.sdk.core.testing.ManualScheduler
 import org.dexpace.sdk.core.testing.SseTestBodies
 import org.dexpace.sdk.core.testing.withMdcAdapter
 import org.dexpace.sdk.io.OkioIoProvider
@@ -51,11 +52,13 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.time.Duration
 import java.util.ArrayDeque
-import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.Future
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -624,6 +627,218 @@ class ErrorExitCloseSweepTest {
         assertFalse(cleanDoneDuringClose, "page must finish closing before result completes exceptionally")
     }
 
+    @Test
+    fun `Suspensions StageLeaf deliverOutcome closes response via closeSuppressing on interrupted blocking send`() {
+        val closeIo = IOException("stage-leaf interrupted close io")
+        val ioBody = countingThrowingBody("", closeIo)
+        val (ioThrown, ioInterrupted, ioCancelled) = runStageLeafInterruptedBlocking(ioBody)
+        assertIs<InterruptedIOException>(ioThrown)
+        assertHasSuppressed(ioThrown, closeIo)
+        assertTrue(ioInterrupted, "blocking send must preserve caller interrupt flag")
+        assertTrue(ioCancelled, "interrupted blocking StageLeaf delivery must cancel call")
+        assertEquals(1, ioBody.closeCount)
+
+        val closeOom = OutOfMemoryError("stage-leaf interrupted close oom")
+        val vmeBody = countingThrowingBody("", closeOom)
+        val (vmeThrown, vmeInterrupted, vmeCancelled) = runStageLeafInterruptedBlocking(vmeBody)
+        assertSame(closeOom, vmeThrown)
+        assertTrue(vmeThrown.suppressed.any { it is InterruptedIOException })
+        assertTrue(vmeInterrupted, "blocking send must preserve caller interrupt flag on VME")
+        assertTrue(vmeCancelled, "interrupted blocking StageLeaf delivery must cancel call")
+        assertEquals(1, vmeBody.closeCount)
+    }
+
+    @Test
+    fun `Suspensions unwrapDoneFuture cancels call on interrupted failed or cancelled done future`() {
+        val stageFailure = IllegalStateException("done stage boom")
+        val failedFuture = CompletableFuture<Response>().apply { completeExceptionally(stageFailure) }
+        val (failedThrown, failedInterrupted, failedCancelled) = runUnwrapDoneInterruptedStage(failedFuture)
+        assertIs<InterruptedIOException>(failedThrown)
+        assertSame(stageFailure, failedThrown.cause)
+        assertTrue(failedInterrupted, "interrupt flag must stay set")
+        assertTrue(failedCancelled, "call must be cancelled on interrupted failed done future")
+
+        val cancelledFuture = CompletableFuture<Response>().apply { cancel(false) }
+        val (cancelThrown, cancelInterrupted, cancelCancelled) = runUnwrapDoneInterruptedStage(cancelledFuture)
+        assertIs<InterruptedIOException>(cancelThrown)
+        assertTrue(cancelInterrupted, "interrupt flag must stay set")
+        assertTrue(cancelCancelled, "call must be cancelled on interrupted cancelled done future")
+
+        val stageOom = OutOfMemoryError("done stage oom")
+        val vmeFuture = CompletableFuture<Response>().apply { completeExceptionally(stageOom) }
+        val (vmeThrown, vmeInterrupted, _) = runUnwrapDoneInterruptedStage(vmeFuture)
+        assertSame(stageOom, vmeThrown)
+        assertTrue(vmeInterrupted, "interrupt flag must stay set on VME")
+    }
+
+    @Test
+    fun `CallFuture unwindClaimed publishes suppressed errors before whenComplete and aligns VME`() {
+        // (1) whenComplete observer already sees unwindScopeErr on closeOom.suppressed
+        val rej1 = RejectedExecutionException("resumption rejected (observer)")
+        val closeOom1 = OutOfMemoryError("carried response close oom (observer)")
+        val unwindScopeErr = IllegalStateException("unwind scope close boom (observer)")
+        val obs1 = AtomicReference<List<Throwable>>()
+        val (f1, t1) = runUnwindClaimedWithUnwindFailure(rej1, closeOom1, unwindScopeErr, obs1)
+        assertSame(closeOom1, f1)
+        assertSame(closeOom1, t1)
+        assertTrue(obs1.get().orEmpty().any { it === rej1 }, "whenComplete must see rejection error")
+        assertTrue(obs1.get().orEmpty().any { it === unwindScopeErr }, "whenComplete must see unwindScopeErr")
+
+        // (2) Primary VME vs secondary unwind VME keeps future and thread aligned on primary VME
+        val rej2 = RejectedExecutionException("resumption rejected (double vme)")
+        val closeOom2 = OutOfMemoryError("primary close oom")
+        val unwindOom2 = OutOfMemoryError("secondary unwind oom")
+        val obs2 = AtomicReference<List<Throwable>>()
+        val (f2, t2) = runUnwindClaimedWithUnwindFailure(rej2, closeOom2, unwindOom2, obs2)
+        assertSame(closeOom2, f2)
+        assertSame(closeOom2, t2)
+        assertHasSuppressed(closeOom2, rej2)
+        assertHasSuppressed(closeOom2, unwindOom2)
+        assertTrue(obs2.get().orEmpty().any { it === unwindOom2 }, "whenComplete must see secondary unwind VME")
+
+        // (3) Non-VM rejection + unwind VME promotes cleanly on both future and thread
+        val rej3 = RejectedExecutionException("resumption rejected (promote)")
+        val unwindOom3 = OutOfMemoryError("promoted unwind oom")
+        val obs3 = AtomicReference<List<Throwable>>()
+        val (f3, t3) = runUnwindClaimedWithUnwindFailure(rej3, closeError = null, unwindOom3, obs3)
+        assertSame(unwindOom3, f3)
+        assertSame(unwindOom3, t3)
+        assertHasSuppressed(unwindOom3, rej3)
+        assertTrue(obs3.get().orEmpty().any { it === rej3 }, "whenComplete must see suppressed rejection")
+
+        // (4) Primary VME vs FailureHook secondary VME inside deliverFailure stays aligned on primary VME
+        val rej4 = RejectedExecutionException("resumption rejected (hook vme)")
+        val closeOom4 = OutOfMemoryError("primary close oom (hook)")
+        val hookOom4 = OutOfMemoryError("hook secondary oom")
+        val obs4 = AtomicReference<List<Throwable>>()
+        val (f4, t4) = runUnwindClaimedWithUnwindFailure(rej4, closeOom4, null, obs4, hookOom4)
+        assertSame(closeOom4, f4)
+        assertSame(closeOom4, t4)
+        assertHasSuppressed(closeOom4, rej4)
+        assertHasSuppressed(closeOom4, hookOom4)
+        assertTrue(obs4.get().orEmpty().any { it === hookOom4 }, "whenComplete must see hook secondary VME")
+    }
+
+    @Test
+    fun `Futures closeUnreceivedValue keeps primary VME over secondary close VME`() {
+        // (1) AsyncDriver.start: executor runs first task inline (producing Response) then throws primary VME
+        val primaryDriverOom = OutOfMemoryError("driver exec primary oom")
+        val secondaryDriverCloseOom = OutOfMemoryError("driver close secondary oom")
+        val driverBody = countingThrowingBody("ok", secondaryDriverCloseOom)
+        val pipeline =
+            HttpPipeline.builder(HttpTransport { req, _ -> responseWithBody(Status.OK, driverBody, req) })
+                .remove(Retry.ID)
+                .build()
+        val driverThrown =
+            assertFailsWith<OutOfMemoryError> {
+                pipeline.sendAsync(sampleRequest(), RequestOptions.EMPTY) { task ->
+                    task.run()
+                    throw primaryDriverOom
+                }
+            }
+        assertSame(primaryDriverOom, driverThrown)
+        assertEquals(1, driverBody.closeCount)
+
+        // (2) Sender handler overload: executor runs handler inline (producing AutoCloseable) then throws primary VME
+        val primaryHandlerOom = OutOfMemoryError("handler exec primary oom")
+        val secondaryOrphanCloseOom = OutOfMemoryError("handler orphan close secondary oom")
+        val orphanCloses = AtomicInteger(0)
+        val orphan = countingThrowingCloseable(secondaryOrphanCloseOom, orphanCloses)
+        val sender = FutureSender { CompletableFuture.completedFuture(TestExecutors.okResponse(sampleRequest())) }
+        val handlerThrown =
+            assertFailsWith<OutOfMemoryError> {
+                sender.sendAsync(sampleRequest(), ResponseHandler { orphan }, RequestOptions.EMPTY) { task ->
+                    task.run()
+                    throw primaryHandlerOom
+                }
+            }
+        assertSame(primaryHandlerOom, handlerThrown)
+        assertEquals(1, orphanCloses.get())
+    }
+
+    @Test
+    fun `AsyncPaginator Walk resume closes staged response and fails result when MDC restore throws`() {
+        // (1) Pooled executor: non-VM restore failure + close IOException -> closes staged response, no hang
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val poolRestoreErr = IllegalStateException("paginator restore boom (pool)")
+            val poolCloseIo = IOException("paginator staged close io")
+            val poolBody = countingThrowingBody("a", poolCloseIo)
+            val poolErr = runPaginatorMdcRestoreFailure(pool, poolRestoreErr, poolBody)
+            assertSame(poolRestoreErr, poolErr)
+            assertHasSuppressed(poolErr, poolCloseIo)
+            assertEquals(1, poolBody.closeCount)
+        } finally {
+            pool.shutdownNow()
+        }
+
+        // (2) Direct executor: non-VM restore failure + close VME -> promotes close VME without hanging
+        val directRestoreErr = IllegalStateException("paginator restore boom (direct)")
+        val directCloseOom = OutOfMemoryError("paginator staged close oom")
+        val directBody = countingThrowingBody("a", directCloseOom)
+        val directErr = runPaginatorMdcRestoreFailure(Executor { it.run() }, directRestoreErr, directBody)
+        assertSame(directCloseOom, directErr)
+        assertHasSuppressed(directCloseOom, directRestoreErr)
+        assertEquals(1, directBody.closeCount)
+
+        // (3) MDC scope.close() failure after drive suspends fails result without hanging (#603)
+        val scopeCloseErr = IllegalStateException("paginator mdc scope close boom")
+        val (scopeFutureErr, scopeThreadErr) = runPaginatorMdcScopeCloseFailure(scopeCloseErr)
+        assertSame(scopeCloseErr, scopeFutureErr)
+        assertEquals(null, scopeThreadErr)
+    }
+
+    @Test
+    fun `Async entry points fail future on MDC capture error and rethrow VME`() {
+        val sends = AtomicInteger(0)
+        val direct = Executor { it.run() }
+        val customSender =
+            Sender { req, _ ->
+                sends.incrementAndGet()
+                TestExecutors.okResponse(req)
+            }
+        val transport =
+            HttpTransport { req, _ ->
+                sends.incrementAndGet()
+                TestExecutors.okResponse(req)
+            }
+        val pipeline = HttpPipeline.builder(transport).remove(Retry.ID).build()
+        val paginator = AsyncPaginator(customSender, sampleRequest(), singlePageStrategy(), executor = direct)
+
+        val entries: List<() -> CompletableFuture<*>> =
+            listOf(
+                { customSender.sendAsync(sampleRequest(), RequestOptions.EMPTY, direct) },
+                { customSender.sendAsync(sampleRequest(), ResponseHandler { "ok" }, RequestOptions.EMPTY, direct) },
+                { pipeline.sendAsync(sampleRequest(), ResponseHandler { "ok" }, RequestOptions.EMPTY, direct) },
+                { paginator.collectAllAsync() },
+            )
+
+        val captureBoom = IllegalStateException("mdc capture boom")
+        withFailingCaptureMdc(captureBoom) {
+            entries.forEach { start ->
+                val future = start()
+                assertSame(captureBoom, awaitFailure(future))
+                assertFalse(future.isCancelled)
+            }
+        }
+        val foreignCancel = CancellationException("mdc foreign cancel")
+        withFailingCaptureMdc(foreignCancel) {
+            entries.forEach { start ->
+                val future = start()
+                val err = assertIs<IOException>(awaitFailure(future))
+                assertSame(foreignCancel, err.cause)
+                assertFalse(future.isCancelled)
+            }
+        }
+        val captureOom = OutOfMemoryError("mdc capture oom")
+        withFailingCaptureMdc(captureOom) {
+            entries.forEach { start ->
+                assertSame(captureOom, assertFailsWith<OutOfMemoryError> { start() })
+            }
+        }
+        assertEquals(0, sends.get(), "failed MDC capture must not dispatch any send")
+    }
+
     // ---- Helpers -----------------------------------------------------------------------------
 
     private fun runAsyncFirstSegmentExit(
@@ -871,16 +1086,7 @@ class ErrorExitCloseSweepTest {
         mediaTypeError: Throwable,
         closeError: Throwable,
     ): Throwable {
-        val body =
-            object : ResponseBody() {
-                override fun mediaType(): MediaType? = throw mediaTypeError
-
-                override fun contentLength(): Long = 0L
-
-                override fun source(): BufferedSource = Io.provider.source(ByteArray(0))
-
-                override fun close() = throw closeError
-            }
+        val body = throwingMediaTypeBody(mediaTypeError, closeError)
         val pipeline =
             HttpPipeline.builder(HttpTransport { req, _ -> responseWithBody(Status.OK, body, req) })
                 .remove(Retry.ID)
@@ -918,7 +1124,7 @@ class ErrorExitCloseSweepTest {
     private fun throwingMediaTypeBody(
         mediaTypeError: Throwable,
         closeError: Throwable,
-        closes: AtomicInteger,
+        closes: AtomicInteger = AtomicInteger(0),
     ): ResponseBody =
         object : ResponseBody() {
             override fun mediaType(): MediaType? = throw mediaTypeError
@@ -933,29 +1139,36 @@ class ErrorExitCloseSweepTest {
             }
         }
 
-    private fun runUnwindClaimedWithUnwindFailure(
-        rejectError: Throwable,
-        closeError: Throwable,
-        unwindScopeError: Throwable,
-    ): Pair<Throwable, Throwable?> {
+    private fun secondScopeClosePropagator(unwindScopeError: Throwable?): ContextPropagator {
         val restores = AtomicInteger(0)
-        val propagator =
-            ContextPropagator {
-                Restorer {
-                    val idx = restores.incrementAndGet()
-                    ContextScope {
-                        if (idx == 2) {
-                            throw unwindScopeError
-                        }
+        return ContextPropagator {
+            Restorer {
+                val idx = restores.incrementAndGet()
+                ContextScope {
+                    if (idx == 2 && unwindScopeError != null) {
+                        throw unwindScopeError
                     }
                 }
             }
+        }
+    }
+
+    private fun runUnwindClaimedWithUnwindFailure(
+        rejectError: Throwable,
+        closeError: Throwable?,
+        unwindScopeError: Throwable?,
+        observedSuppressed: AtomicReference<List<Throwable>>? = null,
+        failureHookError: Throwable? = null,
+    ): Pair<Throwable, Throwable?> {
         val stage = DirectCallbackStage<Response>()
-        val pipeline =
+        val builder =
             HttpPipeline.builder(asyncStageTransport(stage))
                 .remove(Retry.ID)
-                .propagate(propagator)
-                .build()
+                .propagate(secondScopeClosePropagator(unwindScopeError))
+        if (failureHookError != null) {
+            builder.onFailure(Position.CALL) { _, _ -> throw failureHookError }
+        }
+        val pipeline = builder.build()
         val dispatches = AtomicInteger(0)
         val tasks = ArrayDeque<Runnable>()
         val future =
@@ -966,11 +1179,19 @@ class ErrorExitCloseSweepTest {
                     throw rejectError
                 }
             }
+        if (observedSuppressed != null) {
+            future.whenComplete { _, err ->
+                observedSuppressed.set(if (err != null) Futures.unwrap(err).suppressed.toList() else emptyList())
+            }
+        }
         tasks.removeFirst().run()
-        val threadThrown =
-            runCatching {
-                stage.deliver(throwingCloseResponse(closeError))
-            }.exceptionOrNull()
+        val response =
+            if (closeError != null) {
+                throwingCloseResponse(closeError)
+            } else {
+                TestExecutors.okResponse(sampleRequest())
+            }
+        val threadThrown = runCatching { stage.deliver(response) }.exceptionOrNull()
         return awaitFailure(future) to threadThrown
     }
 
@@ -997,6 +1218,118 @@ class ErrorExitCloseSweepTest {
         } finally {
             Thread.interrupted()
         }
+    }
+
+    private fun runStageLeafInterruptedBlocking(body: CloseCountingResponseBody): Triple<Throwable, Boolean, Boolean> =
+        runInterruptedBlockingStage { req -> immediateStage(responseWithBody(Status.OK, body, req)) }
+
+    private fun runUnwrapDoneInterruptedStage(stage: CompletionStage<Response>): Triple<Throwable, Boolean, Boolean> =
+        runInterruptedBlockingStage { stage }
+
+    private fun runInterruptedBlockingStage(
+        stageFactory: (Request) -> CompletionStage<Response>,
+    ): Triple<Throwable, Boolean, Boolean> {
+        val callRef = AtomicReference<Call>()
+        val transport =
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response = error("unused")
+
+                override fun executeAsync(
+                    request: Request,
+                    call: Call,
+                ): CompletionStage<Response> {
+                    callRef.set(call)
+                    Thread.currentThread().interrupt()
+                    return stageFactory(request)
+                }
+            }
+        val pipeline = HttpPipeline.builder(transport).remove(Retry.ID).build()
+        return try {
+            val thrown = assertFailsWith<Throwable> { pipeline.send(sampleRequest()) }
+            Triple(thrown, Thread.currentThread().isInterrupted, checkNotNull(callRef.get()).isCancelled)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    private fun <T> immediateStage(value: T): CompletionStage<T> =
+        object : CompletionStage<T> by CompletableFuture() {
+            override fun whenComplete(action: java.util.function.BiConsumer<in T, in Throwable?>): CompletionStage<T> {
+                action.accept(value, null)
+                return this
+            }
+        }
+
+    private fun runPaginatorMdcRestoreFailure(
+        executor: Executor,
+        restoreError: Throwable,
+        body: CloseCountingResponseBody,
+    ): Throwable {
+        val page1 = CompletableFuture<Response>()
+        val failRestore = AtomicBoolean(false)
+        val failingRestoreAdapter =
+            object : BasicMDCAdapter() {
+                override fun getCopyOfContextMap(): MutableMap<String, String>? {
+                    if (failRestore.get()) {
+                        throw restoreError
+                    }
+                    return null
+                }
+            }
+        return withMdcAdapter(failingRestoreAdapter) {
+            val paginator =
+                AsyncPaginator(
+                    sender = FutureSender { page1 },
+                    initialRequest = sampleRequest(),
+                    strategy = singlePageStrategy(),
+                    executor = executor,
+                )
+            val future = paginator.forEachAsync { }
+            if (executor is ExecutorService) {
+                executor.submit {}.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }
+            failRestore.set(true)
+            page1.complete(responseWithBody(Status.OK, body))
+            awaitFailure(future)
+        }
+    }
+
+    private fun runPaginatorMdcScopeCloseFailure(scopeCloseError: Throwable): Pair<Throwable, Throwable?> {
+        val page1 = CompletableFuture<Response>()
+        val failingClearAdapter =
+            object : BasicMDCAdapter() {
+                override fun clear() {
+                    throw scopeCloseError
+                }
+            }
+        return withMdcAdapter(failingClearAdapter) {
+            val tasks = ArrayDeque<Runnable>()
+            val paginator =
+                AsyncPaginator(
+                    sender = FutureSender { page1 },
+                    initialRequest = sampleRequest(),
+                    strategy = singlePageStrategy(),
+                    executor = { tasks.add(it) },
+                )
+            val future = paginator.forEachAsync { }
+            val threadThrown = runCatching { tasks.removeFirst().run() }.exceptionOrNull()
+            assertTrue(page1.isCancelled, "in-flight page future must be cancelled when scope close fails the walk")
+            awaitFailure(future) to threadThrown
+        }
+    }
+
+    private fun withFailingCaptureMdc(
+        captureError: Throwable,
+        block: () -> Unit,
+    ) {
+        val failingCaptureAdapter =
+            object : BasicMDCAdapter() {
+                override fun getCopyOfContextMap(): MutableMap<String, String>? = throw captureError
+            }
+        withMdcAdapter(failingCaptureAdapter, block)
     }
 
     private fun runPaginatorRedispatchRejection(
@@ -1058,73 +1391,12 @@ class ErrorExitCloseSweepTest {
         PaginationStrategy { _, _ -> PageInfo(items = listOf("item"), nextRequest = null) }
 
     private fun rejectingScheduler(rejectError: Throwable): ScheduledExecutorService =
-        object : ScheduledExecutorService {
+        object : ScheduledExecutorService by ManualScheduler() {
             override fun schedule(
                 command: Runnable,
                 delay: Long,
                 unit: TimeUnit,
             ): ScheduledFuture<*> = throw rejectError
-
-            override fun <V : Any?> schedule(
-                callable: Callable<V>,
-                delay: Long,
-                unit: TimeUnit,
-            ): ScheduledFuture<V> = throw rejectError
-
-            override fun scheduleAtFixedRate(
-                command: Runnable,
-                initialDelay: Long,
-                period: Long,
-                unit: TimeUnit,
-            ): ScheduledFuture<*> = throw rejectError
-
-            override fun scheduleWithFixedDelay(
-                command: Runnable,
-                initialDelay: Long,
-                delay: Long,
-                unit: TimeUnit,
-            ): ScheduledFuture<*> = throw rejectError
-
-            override fun shutdown() = Unit
-
-            override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
-
-            override fun isShutdown(): Boolean = false
-
-            override fun isTerminated(): Boolean = false
-
-            override fun awaitTermination(
-                timeout: Long,
-                unit: TimeUnit,
-            ): Boolean = true
-
-            override fun <T : Any?> submit(task: Callable<T>): Future<T> = throw rejectError
-
-            override fun <T : Any?> submit(
-                task: Runnable,
-                result: T,
-            ): Future<T> = throw rejectError
-
-            override fun submit(task: Runnable): Future<*> = throw rejectError
-
-            override fun <T : Any?> invokeAll(tasks: MutableCollection<out Callable<T>>): MutableList<Future<T>> =
-                throw rejectError
-
-            override fun <T : Any?> invokeAll(
-                tasks: MutableCollection<out Callable<T>>,
-                timeout: Long,
-                unit: TimeUnit,
-            ): MutableList<Future<T>> = throw rejectError
-
-            override fun <T : Any?> invokeAny(tasks: MutableCollection<out Callable<T>>): T = throw rejectError
-
-            override fun <T : Any?> invokeAny(
-                tasks: MutableCollection<out Callable<T>>,
-                timeout: Long,
-                unit: TimeUnit,
-            ): T = throw rejectError
-
-            override fun execute(command: Runnable) = throw rejectError
         }
 
     private class DirectCallbackStage<T> : CompletionStage<T> by CompletableFuture() {
