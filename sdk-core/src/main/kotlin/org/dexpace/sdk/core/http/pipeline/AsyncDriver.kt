@@ -73,7 +73,7 @@ internal object AsyncDriver {
             executor.execute(QueuedCall.timing(call, future) ?: future)
         } catch (vm: VirtualMachineError) {
             future.completeFailureFromStart(vm)
-            closeUnreceivedValue(future)
+            closeUnreceivedValue(future, vm)
             throw vm
         } catch (t: Throwable) {
             future.completeFailureFromStart(t)
@@ -225,10 +225,10 @@ internal class CallFuture(
                     }
                 }
                 cur !is VirtualMachineError && normalized is VirtualMachineError -> {
+                    if (normalized.suppressed.none { it === cur }) {
+                        normalized.addSuppressed(cur)
+                    }
                     if (rejectionErrorUpdater.compareAndSet(this, cur, normalized)) {
-                        if (normalized.suppressed.none { it === cur }) {
-                            normalized.addSuppressed(cur)
-                        }
                         return
                     }
                 }
@@ -363,10 +363,16 @@ internal class CallFuture(
     private fun deliverFailure(error: Throwable) {
         val mapped = normalizeCallFailure(call, error)
         call.tryMarkDone()
-        val reported = if (mapped is VirtualMachineError) mapped else (rejectionError ?: mapped)
-        completeExceptionallyInternal(reported)
         if (mapped is VirtualMachineError) {
-            throw mapped
+            recordRejection(mapped)
+            val reported = attachDistinctFailure(rejectionError ?: mapped, mapped)
+            if (unwindingFuture.get() !== this) {
+                completeExceptionallyInternal(reported)
+            }
+            throw reported
+        }
+        if (unwindingFuture.get() !== this) {
+            completeExceptionallyInternal(rejectionError ?: mapped)
         }
     }
 
@@ -398,27 +404,51 @@ internal class CallFuture(
         recordRejection(reported)
         call.cancel(byDeadline = false)
         var unwindFailure: Throwable? = null
+        val prevUnwinding = unwindingFuture.get()
+        unwindingFuture.set(this)
         try {
             task.unwindRejected(reported)
         } catch (unwindErr: Throwable) {
             unwindFailure = unwindErr
             recordRejection(unwindErr)
+        } finally {
+            if (prevUnwinding == null) {
+                unwindingFuture.remove()
+            } else {
+                unwindingFuture.set(prevUnwinding)
+            }
         }
-        completeExceptionallyInternal(rejectionError ?: reported)
+        val winning = rejectionError ?: reported
+        if (reported is VirtualMachineError) {
+            attachDistinctFailure(winning, reported)
+        }
         val toThrow =
             when {
-                unwindFailure != null && reported is VirtualMachineError -> foldFailure(reported, unwindFailure)
+                unwindFailure != null && winning is VirtualMachineError -> attachDistinctFailure(winning, unwindFailure)
                 unwindFailure != null -> unwindFailure
-                reported is VirtualMachineError -> reported
+                winning is VirtualMachineError -> winning
                 else -> null
             }
+        completeExceptionallyInternal(winning)
         if (toThrow != null) {
             throw toThrow
         }
     }
 
+    private fun attachDistinctFailure(
+        primary: Throwable,
+        secondary: Throwable,
+    ): Throwable =
+        if (primary !== secondary && primary.suppressed.none { it === secondary }) {
+            foldFailure(primary, secondary)
+        } else {
+            primary
+        }
+
     companion object {
         private val rejectionErrorUpdater: AtomicReferenceFieldUpdater<CallFuture, Throwable?> =
             AtomicReferenceFieldUpdater.newUpdater(CallFuture::class.java, Throwable::class.java, "rejectionError")
+
+        private val unwindingFuture: ThreadLocal<CallFuture?> = ThreadLocal()
     }
 }

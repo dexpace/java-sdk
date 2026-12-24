@@ -90,16 +90,17 @@ public fun interface Sender {
         executor: Executor,
     ): CompletableFuture<Response> {
         EventLoopCheck.checkExecutor(executor)
-        val mdcRestorer = MdcPropagator.instance?.capture()
-        return SdkTask.submit(
-            executor,
-            {
-                withRestoredMdc(mdcRestorer) {
-                    EventLoopCheck.checkCurrentThread()
-                    send(request, options)
-                }
-            },
-        )
+        return capturingMdc { mdcRestorer ->
+            SdkTask.submit(
+                executor,
+                {
+                    withRestoredMdc(mdcRestorer) {
+                        EventLoopCheck.checkCurrentThread()
+                        send(request, options)
+                    }
+                },
+            )
+        }
     }
 
     /**
@@ -135,8 +136,10 @@ public fun interface Sender {
         options: RequestOptions,
         executor: Executor,
     ): CompletableFuture<T> {
-        val mdcRestorer = MdcPropagator.instance?.capture()
-        return sendAsyncWithHandler(sendAsync(request, options, executor), handler, executor, mdcRestorer)
+        EventLoopCheck.checkExecutor(executor)
+        return capturingMdc { mdcRestorer ->
+            sendAsyncWithHandler(sendAsync(request, options, executor), handler, executor, mdcRestorer)
+        }
     }
 
     /**
@@ -181,6 +184,18 @@ private fun Sender.requireExecutor(): Executor =
     checkNotNull(executor()) {
         "No executor configured on this Sender; pass an Executor to sendAsync or configure one on the pipeline"
     }
+
+private inline fun <R> capturingMdc(block: (Restorer?) -> CompletableFuture<R>): CompletableFuture<R> {
+    val mdcRestorer =
+        try {
+            MdcPropagator.instance?.capture()
+        } catch (vm: VirtualMachineError) {
+            throw vm
+        } catch (t: Throwable) {
+            return Futures.failed(asForeignCancellation(t))
+        }
+    return block(mdcRestorer)
+}
 
 private inline fun <R> withRestoredMdc(
     restorer: Restorer?,
@@ -254,7 +269,7 @@ private fun <T> sendAsyncWithHandler(
         // sendAsync throws in place of returning outer, so nobody receives it: fail it, so a handler
         // still running closes its own result, or close the result it already holds (SEAM-30).
         if (!outer.finishExceptionally(it)) {
-            closeUnreceivedValue(outer, alreadyClosed = callerResponse)
+            closeUnreceivedValue(outer, it, alreadyClosed = callerResponse)
         }
         throw it
     }
@@ -322,9 +337,6 @@ private fun <T> runHandlerWithMdc(
     val scope =
         try {
             mdcRestorer.restore()
-        } catch (vm: VirtualMachineError) {
-            failHandlerAndCloseResponse(outer, response, vm)
-            return
         } catch (t: Throwable) {
             failHandlerAndCloseResponse(outer, response, normalizeHandlerError(t))
             return

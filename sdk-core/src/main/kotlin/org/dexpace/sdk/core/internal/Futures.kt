@@ -66,15 +66,18 @@ public object Futures {
  * error has that error rethrown in place of [future], so nobody else would close its value. SEAM-30
  * requires this for a response; the SDK does the same for any other closeable value. A value that is
  * [alreadyClosed], as a response handler may return the response it was handed, is not closed again.
+ * Routes the close through [closeSuppressing] with [primary] so a secondary close failure, including
+ * another [VirtualMachineError], never replaces the primary failure being rethrown.
  */
 internal fun closeUnreceivedValue(
     future: CompletableFuture<*>,
+    primary: Throwable,
     alreadyClosed: Any? = null,
 ) {
     if (future.isDone && !future.isCompletedExceptionally) {
         val value = future.getNow(null)
         if (value !== alreadyClosed) {
-            closeQuietly(value as? AutoCloseable)
+            closeSuppressing(value as? AutoCloseable, primary)
         }
     }
 }

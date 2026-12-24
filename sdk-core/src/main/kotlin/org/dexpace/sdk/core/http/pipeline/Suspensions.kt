@@ -15,6 +15,7 @@ import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.SdkTask
 import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.client.isCancellationIo
 import org.dexpace.sdk.core.client.nanosUntilOnClock
 import org.dexpace.sdk.core.client.remainingOnClock
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
@@ -301,6 +302,8 @@ internal object Suspensions {
     ) {
         try {
             stage.whenComplete(leaf)
+        } catch (vm: VirtualMachineError) {
+            throw vm
         } catch (_: Throwable) {
             // Best-effort cleanup so a late Response still closes; the primary failure is propagating.
         }
@@ -327,7 +330,21 @@ internal object Suspensions {
             throw closeCompletedResponseSuppressing(cf, call.selfOrAncestorAbortException())
         }
         val value = readDoneFutureValue(call, cf, isTransportStage)
-        checkBlockingInterruptOnDoneValue(call, value)
+        return finalizeStageValue(call, value, isTransportStage)
+    }
+
+    @Throws(IOException::class)
+    internal fun <T> finalizeStageValue(
+        call: Call,
+        value: T?,
+        isTransportStage: Boolean,
+    ): T {
+        if (call.isSelfOrAncestorAborted() || (!call.isAsync && Thread.currentThread().isInterrupted)) {
+            if (!call.isSelfOrAncestorAborted()) {
+                call.cancel(byDeadline = false)
+            }
+            throw closeSuppressing(value as? Response, call.selfOrAncestorAbortException())
+        }
         if (isTransportStage) {
             takeFromTransport(value as Response? ?: throw IOException(NULL_STAGE_RESPONSE))
         }
@@ -335,17 +352,28 @@ internal object Suspensions {
         return value as T
     }
 
-    @Throws(IOException::class)
-    private fun checkBlockingInterruptOnDoneValue(
+    internal fun finalizeStageFailure(
         call: Call,
-        value: Any?,
-    ) {
+        error: Throwable,
+    ): Throwable {
+        if (error is VirtualMachineError) {
+            return error
+        }
         if (!call.isAsync && Thread.currentThread().isInterrupted) {
             if (!call.isSelfOrAncestorAborted()) {
-                call.cancel(byDeadline = false)
+                if (error is DeadlineExceededException || call.isCallDeadlineExceededNow()) {
+                    call.cancel(byDeadline = true)
+                } else {
+                    call.cancel(byDeadline = false)
+                }
             }
-            throw closeSuppressing(value as? Response, call.selfOrAncestorAbortException())
+            return when {
+                call.isCancelled && isCancellationIo(error) -> error
+                !call.isCancelled && error is DeadlineExceededException -> error
+                else -> call.selfOrAncestorAbortException(error)
+            }
         }
+        return error
     }
 
     private fun <T> readDoneFutureValue(
@@ -356,9 +384,9 @@ internal object Suspensions {
         try {
             cf.getNow(null)
         } catch (e: CancellationException) {
-            throw mapStageThrowable(call, e, isTransportStage)
+            throw finalizeStageFailure(call, mapStageThrowable(call, e, isTransportStage))
         } catch (e: CompletionException) {
-            throw mapStageThrowable(call, e, isTransportStage)
+            throw finalizeStageFailure(call, mapStageThrowable(call, e, isTransportStage))
         }
 
     private fun <T> closeCompletedResponseSuppressing(
@@ -740,26 +768,21 @@ private class StageLeaf<T>(
     override fun deliverOutcome() {
         val err = outcomeError
         if (err != null) {
-            val mapped = Suspensions.mapStageThrowable(call, err, isTransportStage)
+            val mapped =
+                Suspensions.finalizeStageFailure(call, Suspensions.mapStageThrowable(call, err, isTransportStage))
             continuation.resumeWith(Result.failure(mapped))
             return
         }
         val value = outcomeValue
         outcomeValue = null
-        if (call.isSelfOrAncestorAborted()) {
-            val reported = closeSuppressing(value as? Response, call.selfOrAncestorAbortException())
-            continuation.resumeWith(Result.failure(reported))
-            return
-        }
-        if (isTransportStage) {
-            if (value == null) {
-                continuation.resumeWith(Result.failure(IOException(NULL_STAGE_RESPONSE)))
+        val finalized =
+            try {
+                Suspensions.finalizeStageValue(call, value, isTransportStage)
+            } catch (t: Throwable) {
+                continuation.resumeWith(Result.failure(t))
                 return
             }
-            takeFromTransport(value as Response)
-        }
-        @Suppress("UNCHECKED_CAST")
-        continuation.resumeWith(Result.success(value as T))
+        continuation.resumeWith(Result.success(finalized))
     }
 }
 

@@ -171,7 +171,7 @@ internal open class SdkTask<T>(
             } catch (vm: VirtualMachineError) {
                 future.completeExceptionally(vm)
                 onFinish?.invoke(future)
-                closeUnreceivedValue(future)
+                closeUnreceivedValue(future, vm)
                 throw vm
             } catch (t: Throwable) {
                 future.completeExceptionally(asForeignCancellation(t))

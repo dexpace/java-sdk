@@ -111,7 +111,7 @@ private fun <T> submitForkToExecutor(
     } catch (vm: VirtualMachineError) {
         forkTask.completeExceptionally(vm)
         call.unregisterFork(forkTask)
-        closeUnreceivedValue(forkTask)
+        closeUnreceivedValue(forkTask, vm)
         throw vm
     } catch (t: Throwable) {
         forkTask.completeExceptionally(asForeignCancellation(t))

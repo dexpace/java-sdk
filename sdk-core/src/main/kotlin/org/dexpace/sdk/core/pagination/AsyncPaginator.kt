@@ -9,17 +9,20 @@ package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.pipeline.EventLoopCheck
+import org.dexpace.sdk.core.http.pipeline.asForeignCancellation
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.instrumentation.Restorer
+import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Consumer
 
 /**
@@ -244,7 +247,14 @@ public class AsyncPaginator<T>
             completeResult: (CompletableFuture<R>) -> Unit,
         ): CompletableFuture<R> {
             val walkExecutor = resolveExecutor()
-            val capturedMdc = MdcPropagator.instance?.capture()
+            val capturedMdc =
+                try {
+                    MdcPropagator.instance?.capture()
+                } catch (vm: VirtualMachineError) {
+                    throw vm
+                } catch (t: Throwable) {
+                    return Futures.failed(asForeignCancellation(t))
+                }
             val result = CompletableFuture<R>()
             Walk(pageSink, walkExecutor, capturedMdc, result, completeResult).start()
             return result
@@ -267,7 +277,7 @@ public class AsyncPaginator<T>
             // would otherwise recurse into the loop that scheduled it. We trampoline instead —
             // whichever stack frame owns the loop picks up the staged work.
             private val driving = AtomicBoolean(false)
-            private var pendingResponse: Response? = null
+            private val pendingResponse = AtomicReference<Response?>(null)
 
             // The sendAsync future for the page currently being fetched: null until the first
             // fetch, thereafter the most recently dispatched exchange (it is never reset to null,
@@ -299,11 +309,11 @@ public class AsyncPaginator<T>
                 fun failWalk(cause: Throwable) {
                     val staged =
                         if (claimed.compareAndSet(false, true)) {
-                            pendingResponse.also { pendingResponse = null }
+                            pendingResponse.getAndSet(null)
                         } else {
                             null
                         }
-                    val reported = closeSuppressing(staged, cause)
+                    val reported = closeSuppressing(staged, asForeignCancellation(cause))
                     result.completeExceptionally(reported)
                     if (reported is VirtualMachineError) {
                         throw reported
@@ -312,17 +322,40 @@ public class AsyncPaginator<T>
                 try {
                     walkExecutor.execute {
                         if (claimed.compareAndSet(false, true)) {
-                            val scope = capturedMdc?.restore()
-                            try {
-                                drive()
-                            } finally {
-                                scope?.close()
-                            }
+                            runWalkTask()
                         }
                     }
                 } catch (t: Throwable) {
                     failWalk(t)
                 }
+            }
+
+            private fun runWalkTask() {
+                val scope =
+                    try {
+                        capturedMdc?.restore()
+                    } catch (t: Throwable) {
+                        failWalkTask(t)
+                        return
+                    }
+                var thrown: Throwable? = null
+                try {
+                    drive()
+                } catch (t: Throwable) {
+                    thrown = t
+                }
+                val failure = scope?.closeAfter(thrown) ?: thrown
+                if (failure != null) {
+                    failWalkTask(failure)
+                }
+            }
+
+            private fun failWalkTask(cause: Throwable) {
+                val staged = pendingResponse.getAndSet(null)
+                driving.set(false)
+                val reported = closeSuppressing(staged, asForeignCancellation(cause))
+                // Record in result without rethrowing out of the walk task (#603).
+                result.completeExceptionally(reported)
             }
 
             /**
@@ -357,7 +390,7 @@ public class AsyncPaginator<T>
              * and yields [Step.SUSPEND].
              */
             private fun step(): Step {
-                val staged = pendingResponse
+                val staged = pendingResponse.getAndSet(null)
                 if (staged != null) {
                     return drainStaged(staged)
                 }
@@ -387,7 +420,6 @@ public class AsyncPaginator<T>
              * the result settled during the parse, which drops and closes the parsed page.
              */
             private fun drainStaged(staged: Response): Step {
-                pendingResponse = null
                 if (result.isDone) {
                     closeQuietly(staged)
                     return Step.DONE
@@ -423,7 +455,7 @@ public class AsyncPaginator<T>
                 if (response == null) {
                     return false
                 }
-                pendingResponse = response
+                pendingResponse.set(response)
                 return true
             }
 
