@@ -243,8 +243,11 @@ class ForkTest {
             val forkStarted = CountDownLatch(1)
             val allowForkFinish = CountDownLatch(1)
             val forkDone = CountDownLatch(1)
-            val lateBody = CloseCountingResponseBody.ofText("late-closeable")
-            val lateSideBody = CloseCountingResponseBody.ofText("late-side-resp")
+            val lateBodyClosed = CountDownLatch(1)
+            val lateSideBodyClosed = CountDownLatch(1)
+            val lateBody = CloseCountingResponseBody.ofText("late-closeable", onClose = { lateBodyClosed.countDown() })
+            val lateSideBody =
+                CloseCountingResponseBody.ofText("late-side-resp", onClose = { lateSideBodyClosed.countDown() })
             val sideStarted = CountDownLatch(1)
             val allowSideReturn = CountDownLatch(1)
             val sideForkDone = CountDownLatch(1)
@@ -287,9 +290,8 @@ class ForkTest {
                     .build()
 
             pipeline.send(sampleReq).close()
-            awaitCondition("abandoned fork responses closed", pollMillis = 5L) {
-                lateBody.closeCount == 1 && lateSideBody.closeCount == 1
-            }
+            assertTrue(lateBodyClosed.await(5, TimeUnit.SECONDS), "abandoned fork response closed")
+            assertTrue(lateSideBodyClosed.await(5, TimeUnit.SECONDS), "abandoned fork side response closed")
             assertEquals(1, lateBody.closeCount, "late Response returned by abandoned fork must be closed once")
             assertEquals(1, lateSideBody.closeCount, "late side response from abandoned fork must be closed once")
         } finally {
@@ -379,7 +381,9 @@ class ForkTest {
             val hookForkRef = AtomicReference<CompletableFuture<Response>>()
             val hookForkStarted = CountDownLatch(1)
             val allowHookFork = CountDownLatch(1)
-            val hookLateBody = CloseCountingResponseBody.ofText("hook-late")
+            val hookLateBodyClosed = CountDownLatch(1)
+            val hookLateBody =
+                CloseCountingResponseBody.ofText("hook-late", onClose = { hookLateBodyClosed.countDown() })
             val hookPipe =
                 HttpPipeline.builder(okTransport())
                     .executor(pool)
@@ -409,7 +413,7 @@ class ForkTest {
             hookPipe.send(sampleReq).close()
             assertTrue(hookForkRef.get().isCancelled, "call-owned hook fork must cancel when send returns")
             allowHookFork.countDown()
-            awaitCondition("call-owned fork response closed", pollMillis = 5L) { hookLateBody.closeCount == 1 }
+            assertTrue(hookLateBodyClosed.await(5, TimeUnit.SECONDS), "call-owned fork response closed")
             assertEquals(1, hookLateBody.closeCount, "late Response from call-owned fork must close once")
         } finally {
             pool.shutdownNow()

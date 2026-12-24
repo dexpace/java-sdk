@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.http.pipeline.events.AttemptFinished
 import org.dexpace.sdk.core.http.pipeline.events.AttemptStarted
 import org.dexpace.sdk.core.http.pipeline.events.AuthChallenged
 import org.dexpace.sdk.core.http.pipeline.events.CredentialRefreshed
+import org.dexpace.sdk.core.http.pipeline.events.EventDefinition
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
@@ -1460,6 +1461,7 @@ class AuthTest {
         private val fetches = AtomicInteger(0)
         private val failedFetches = AtomicInteger(0)
         private val events = CopyOnWriteArrayList<Any>()
+        private val aheadRefreshed = CountDownLatch(1)
         private val failRefresh = AtomicReference<Boolean>(false)
         private val cred =
             TokenCredential { _, _ ->
@@ -1478,7 +1480,22 @@ class AuthTest {
             HttpPipeline.builder(transport)
                 .clock(clock)
                 .executor(executor)
-                .eventSink(recordingSink(events))
+                .eventSink(
+                    object : EventSink {
+                        override fun observes(definition: EventDefinition<*>): Boolean = true
+
+                        override fun <T : Any> accept(
+                            definition: EventDefinition<T>,
+                            payload: T,
+                            callId: Long,
+                        ) {
+                            events.add(payload)
+                            if (payload is CredentialRefreshed && payload.isAheadOfExpiry) {
+                                aheadRefreshed.countDown()
+                            }
+                        }
+                    },
+                )
                 .install(
                     Auth.builder()
                         .authenticator(bearer)
@@ -1504,7 +1521,8 @@ class AuthTest {
             // Inside refreshAhead (EPOCH+100s, 20s left < 30s): stamps tok-1 and starts 1 detached refresh.
             clock.advance(Duration.ofSeconds(40))
             execute(driver, pipeline, getRequest()).close()
-            awaitCondition { fetches.get() == 2 && events.filterIsInstance<CredentialRefreshed>().size >= 2 }
+            assertTrue(aheadRefreshed.await(5, TimeUnit.SECONDS), "ahead-of-expiry CredentialRefreshed event")
+            assertEquals(2, fetches.get())
             val refreshedEvents = events.filterIsInstance<CredentialRefreshed>()
             assertTrue(refreshedEvents.any { it.scheme == "oauth" && !it.isAheadOfExpiry })
             assertTrue(refreshedEvents.any { it.scheme == "oauth" && it.isAheadOfExpiry })
@@ -1522,13 +1540,21 @@ class AuthTest {
             repeat(1_000) {
                 pipeline.send(getRequest()).close()
             }
-            awaitCondition { failedFetches.get() == 1 && !bearer.hasInFlight(listOf("s1")) }
+            // Polling hasInFlight is required here (#606) because BearerTokenCache.onFetchFailure
+            // exposes no test hook when a failed detached refresh clears inFlight and installs its pause.
+            awaitCondition("first failed ahead refresh cleared from inFlight") {
+                failedFetches.get() == 1 && !bearer.hasInFlight(listOf("s1"))
+            }
             assertEquals(beforeBurst + 1, fetches.get())
 
             // Advance to EPOCH+218s (past previous 3s pause): triggers one more failed refresh until EPOCH+221s.
             clock.advance(Duration.ofSeconds(18))
             pipeline.send(getRequest()).close()
-            awaitCondition { failedFetches.get() == 2 && !bearer.hasInFlight(listOf("s1")) }
+            // Polling hasInFlight is required here (#606) for the same reason: no hook fires when
+            // the failed detached refresh finishes clearing inFlight.
+            awaitCondition("second failed ahead refresh cleared from inFlight") {
+                failedFetches.get() == 2 && !bearer.hasInFlight(listOf("s1"))
+            }
             assertEquals(beforeBurst + 2, fetches.get())
 
             // Advance to EPOCH+220.5s (past expiry 220s, inside 221s pause): expired caller MUST fetch (AUTH-44).
@@ -1949,7 +1975,11 @@ class AuthTest {
                     getRequest("https://api.example/resource-2"),
                     RequestOptions.builder().timeout(Duration.ofSeconds(10)).build(),
                 )
-            awaitCondition { bearer.activeWaiterCount(emptyList()) == 2 }
+            // Polling activeWaiterCount is required here (#606) because BearerTokenCache exposes
+            // no test hook when a second waiter attaches to an in-flight fetch.
+            awaitCondition("second waiter attached to in-flight fetch") {
+                bearer.activeWaiterCount(emptyList()) == 2
+            }
 
             val starterErr = assertFailsWith<Throwable> { starterFuture.get(5, TimeUnit.SECONDS) }
             assertTrue(Futures.unwrap(starterErr) is DeadlineExceededException, "got ${Futures.unwrap(starterErr)}")
@@ -2022,7 +2052,11 @@ class AuthTest {
             val f1 = pipeline.sendAsync(getRequest("https://api.example/r1"))
             assertTrue(fetch1Entered.await(5, TimeUnit.SECONDS))
             val f2 = pipeline.sendAsync(getRequest("https://api.example/r2"))
-            awaitCondition { bearer.activeWaiterCount(emptyList()) == 2 }
+            // Polling activeWaiterCount is required here (#606) because BearerTokenCache exposes
+            // no test hook when a second waiter attaches to an in-flight fetch.
+            awaitCondition("second waiter attached to in-flight fetch") {
+                bearer.activeWaiterCount(emptyList()) == 2
+            }
 
             // Cancelling f1 leaves f2 waiting, so fetch 1 is NOT aborted yet.
             assertTrue(f1.cancel(false))
@@ -2759,6 +2793,7 @@ class AuthTest {
     @Test
     fun `ATTEMPT onAbort hook stays live across a 401 challenge replay`() {
         val attemptAborts = AtomicInteger(0)
+        val attemptAborted = CountDownLatch(1)
         val replayEntered = CountDownLatch(1)
         val attemptNum = AtomicInteger(0)
         val transport =
@@ -2794,7 +2829,10 @@ class AuthTest {
                 HttpPipeline.builder(transport)
                     .executor(executor)
                     .onRequest(Position.ATTEMPT) { req, call ->
-                        call.onAbort { attemptAborts.incrementAndGet() }
+                        call.onAbort {
+                            attemptAborts.incrementAndGet()
+                            attemptAborted.countDown()
+                        }
                         req
                     }
                     .install(
@@ -2805,7 +2843,7 @@ class AuthTest {
             val future = pipeline.sendAsync(getRequest())
             assertTrue(replayEntered.await(5, TimeUnit.SECONDS))
             assertTrue(future.cancel(false))
-            awaitCondition { attemptAborts.get() == 1 }
+            assertTrue(attemptAborted.await(5, TimeUnit.SECONDS), "attempt abort hook must run on cancel")
             assertEquals(1, attemptAborts.get())
         } finally {
             executor.shutdownNow()

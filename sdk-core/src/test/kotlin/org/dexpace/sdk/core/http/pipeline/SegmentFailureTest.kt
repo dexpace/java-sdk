@@ -722,7 +722,7 @@ class SegmentFailureTest {
     // waits on the stage without coupling the test to a specific CompletionStage method.
     private fun awaitDependent(stage: CompletableFuture<*>) {
         awaitCondition(
-            description = "the engine never waited on the stage",
+            description = "the engine to wait on the stage",
             timeoutMs = TimeUnit.SECONDS.toMillis(FAILSAFE_SECONDS),
             pollMillis = 1L,
         ) {

@@ -34,8 +34,8 @@ import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.core.testing.assertDroppedHeaderLoggingModes
 import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.plugin.testing.assertDroppedHeaderLoggingModes
 import org.dexpace.sdk.transport.okhttp.internal.SdkRequestBodyAdapter
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
@@ -57,8 +57,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -324,10 +326,10 @@ class OkHttpTransportTest {
     fun droppedHeaderLoggingPolicyIsWiredThroughBuilderAndCreate() {
         // End-to-end forwarding test for DroppedHeaderLogging across Builder and create(); the
         // per-mode dedup rules themselves are also unit-tested in OutboundHeaderPolicyTest.
-        val space = 32.toChar() // 0x20: model-valid printable ASCII, not an RFC 7230 token char
         val byoClient = OkHttpClient()
         try {
             assertDroppedHeaderLoggingModes(
+                server = server,
                 loggerName = "test.okhttp.dropped-header",
                 eventName = "transport.okhttp.header.rejected",
                 factories =
@@ -335,24 +337,7 @@ class OkHttpTransportTest {
                         "builder" to { policy -> OkHttpTransport.builder().droppedHeaderLogging(policy).build() },
                         "create" to { policy -> OkHttpTransport.create(byoClient, policy) },
                     ),
-            ) { candidate, policy, source ->
-                repeat(2) {
-                    server.enqueue(MockResponse.Builder().code(200).body("ok").build())
-                    val request =
-                        Request.builder()
-                            .method(Method.GET)
-                            .url(server.url("/policy-$source-$policy").toUrl())
-                            .addHeader("X-Uni" + space + "code", "plain")
-                            .addHeader("X-Pass-Through", "kept")
-                            .build()
-                    candidate.execute(request).use { response ->
-                        assertEquals(200, response.status.code)
-                    }
-                    val wire = server.takeRequest()
-                    assertNull(wire.headers["X-Uni" + space + "code"], "non-token name must be dropped under $policy")
-                    assertEquals("kept", wire.headers["X-Pass-Through"])
-                }
-            }
+            )
         } finally {
             byoClient.dispatcher.executorService.shutdown()
         }
@@ -1130,5 +1115,33 @@ class OkHttpTransportTest {
             assertEquals(0, callsStarted.get(), "no OkHttp call may start once the deadline has passed")
             assertEquals(0, server.requestCount)
         }
+    }
+
+    @Test
+    fun `ensureNotTimedOutAfterHeaders attaches close IOException as suppressed`() {
+        val closeError = IOException("close boom")
+        val failingCloseable = AutoCloseable { throw closeError }
+
+        val thrown =
+            assertFailsWith<NetworkException> {
+                OkHttpTransport.ensureNotTimedOutAfterHeaders(failingCloseable, timedOut = true, call = Call.NONE)
+            }
+
+        assertEquals(listOf<Throwable>(closeError), thrown.suppressed.toList())
+    }
+
+    @Test
+    fun `ensureNotTimedOutAfterHeaders promotes VirtualMachineError from close`() {
+        val vmError = object : VirtualMachineError("fatal oom") {}
+        val failingCloseable = AutoCloseable { throw vmError }
+
+        val thrown =
+            assertFailsWith<VirtualMachineError> {
+                OkHttpTransport.ensureNotTimedOutAfterHeaders(failingCloseable, timedOut = true, call = Call.NONE)
+            }
+
+        assertSame(vmError, thrown)
+        assertEquals(1, thrown.suppressed.size)
+        assertIs<NetworkException>(thrown.suppressed[0])
     }
 }

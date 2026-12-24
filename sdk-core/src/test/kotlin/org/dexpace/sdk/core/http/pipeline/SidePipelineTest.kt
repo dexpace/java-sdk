@@ -39,7 +39,6 @@ import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FakeSlf4jLogger
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.IOException
@@ -659,6 +658,7 @@ class SidePipelineTest {
         val lateBody = CloseCountingResponseBody.ofText("cancelled-side")
         val sideSenderRef = AtomicReference<Sender>()
         val sideErrRef = AtomicReference<Throwable?>()
+        val sideErrObserved = CountDownLatch(1)
         val sideCancelReq = Request.builder().method(Method.GET).url(URL("https://api.example/side-cancel")).build()
         val unboundReq = Request.builder().method(Method.GET).url(URL("https://api.example/side-unbound")).build()
 
@@ -693,6 +693,7 @@ class SidePipelineTest {
                             chain.call.send(sideCancelReq).close()
                         } catch (t: Throwable) {
                             sideErrRef.set(t)
+                            sideErrObserved.countDown()
                             throw t
                         }
                         chain.proceed(req)
@@ -703,7 +704,7 @@ class SidePipelineTest {
             assertTrue(sideEntered.await(5, TimeUnit.SECONDS))
             assertTrue(mainFuture.cancel(false))
 
-            awaitCondition("side call error observed", pollMillis = 5L) { sideErrRef.get() != null }
+            assertTrue(sideErrObserved.await(5, TimeUnit.SECONDS), "side call error observed")
             assertIs<InterruptedIOException>(sideErrRef.get())
             assertEquals(1, sideAborts.get(), "cancelling parent must fire bound side attempt onAbort")
 

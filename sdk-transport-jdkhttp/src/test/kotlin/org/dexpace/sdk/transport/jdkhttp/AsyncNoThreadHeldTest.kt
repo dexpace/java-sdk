@@ -19,7 +19,6 @@ import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.io.OkioIoProvider
 import java.time.Duration
 import java.util.concurrent.CancellationException
@@ -34,6 +33,8 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -82,7 +83,7 @@ class AsyncNoThreadHeldTest {
                         buildPipeline(transport, clock, scheduler, executor, requestHooks, responseHooks)
                     val future = pipeline.sendAsync(Request.get(server.url("/no-thread-held").toString()))
 
-                    verifyBackoffPhaseHoldsNoThread(manualScheduler, executor, future)
+                    verifyBackoffPhaseHoldsNoThread(scheduler, manualScheduler, executor, future)
                     assertTrue(manualScheduler.runNext(), "Expected backoff task to run")
                     verifyHeaderWaitPhaseHoldsNoThread(secondRequestReceived, executor, future)
 
@@ -129,12 +130,17 @@ class AsyncNoThreadHeldTest {
             .build()
 
     private fun verifyBackoffPhaseHoldsNoThread(
-        scheduler: ManualScheduler,
+        scheduler: BlockingFutureScheduler,
+        manualScheduler: ManualScheduler,
         executor: CountingExecutor,
         future: CompletableFuture<*>,
     ) {
-        awaitCondition("backoff task queued") { scheduler.pendingCount == 1 }
-        assertEquals(listOf(Duration.ofSeconds(1)), scheduler.recordedDelays)
+        assertTrue(
+            scheduler.awaitScheduled(FAILSAFE_WAIT_MS),
+            "Timed out waiting for backoff task to be queued",
+        )
+        assertEquals(1, manualScheduler.pendingCount)
+        assertEquals(listOf(Duration.ofSeconds(1)), manualScheduler.recordedDelays)
         assertRunningCountStaysZero(executor, "backoff wait")
         assertFalse(future.isDone, "Call completed before backoff task ran")
     }
@@ -199,13 +205,13 @@ class AsyncNoThreadHeldTest {
         executor: CountingExecutor,
         phase: String,
     ) {
-        awaitCondition(
-            description = "running task count to reach 0 during $phase",
-            timeoutMs = FAILSAFE_WAIT_MS,
-            pollMillis = POLL_INTERVAL_MS,
-        ) {
-            executor.runningCount == 0
-        }
+        assertTrue(
+            executor.awaitIdle(FAILSAFE_WAIT_MS),
+            "Timed out waiting for running task count to reach 0 during $phase",
+        )
+        // Absence watch (#606): no latch can signal that no executor task starts while the call
+        // remains parked. A defect that blocks an executor thread or spawns tasks during backoff
+        // or header wait would make `executor.runningCount` non-zero within this window.
         val holdUntilNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HOLD_ZERO_MS)
         while (System.nanoTime() < holdUntilNanos) {
             assertEquals(
@@ -220,18 +226,37 @@ class AsyncNoThreadHeldTest {
     private class CountingExecutor(
         private val delegate: Executor,
     ) : Executor {
+        private val lock = ReentrantLock()
+        private val idle = lock.newCondition()
         private val running = AtomicInteger(0)
 
         val runningCount: Int
             get() = running.get()
 
+        fun awaitIdle(timeoutMs: Long): Boolean {
+            var remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+            lock.withLock {
+                while (running.get() > 0) {
+                    if (remainingNanos <= 0L) {
+                        return false
+                    }
+                    remainingNanos = idle.awaitNanos(remainingNanos)
+                }
+                return true
+            }
+        }
+
         override fun execute(command: Runnable) {
             delegate.execute {
-                running.incrementAndGet()
+                lock.withLock { running.incrementAndGet() }
                 try {
                     command.run()
                 } finally {
-                    running.decrementAndGet()
+                    lock.withLock {
+                        if (running.decrementAndGet() == 0) {
+                            idle.signalAll()
+                        }
+                    }
                 }
             }
         }
@@ -245,6 +270,10 @@ class AsyncNoThreadHeldTest {
     private class BlockingFutureScheduler(
         private val delegate: ManualScheduler,
     ) : ScheduledExecutorService by delegate {
+        private val scheduled = CountDownLatch(1)
+
+        fun awaitScheduled(timeoutMs: Long): Boolean = scheduled.await(timeoutMs, TimeUnit.MILLISECONDS)
+
         override fun schedule(
             command: Runnable,
             delay: Long,
@@ -263,6 +292,7 @@ class AsyncNoThreadHeldTest {
                     delay,
                     unit,
                 )
+            scheduled.countDown()
             return BlockingScheduledFuture(inner, done)
         }
     }

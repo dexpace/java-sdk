@@ -56,7 +56,6 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import org.dexpace.sdk.core.testing.awaitCondition as awaitSharedCondition
 
 internal object ContractDefaults {
     const val FAILSAFE_SECONDS: Long = 15L
@@ -88,12 +87,13 @@ internal object ContractDefaults {
     fun okResponse(
         request: Request,
         bodyText: String = "ok",
+        onClose: (() -> Unit)? = null,
     ): Response =
         Response.builder()
             .request(request)
             .protocol(Protocol.HTTP_1_1)
             .status(Status.OK)
-            .body(CloseCountingResponseBody.ofText(bodyText))
+            .body(CloseCountingResponseBody.ofText(bodyText, onClose = onClose))
             .build()
 
     fun redirectResponse(
@@ -146,6 +146,9 @@ internal object ContractHelpers {
         future: CompletableFuture<Response>,
         harness: PluginHarness,
     ): Response {
+        // Polling future.get with short timeouts is required here (#606) because ManualScheduler
+        // exposes no hook when an arbitrary plugin under test schedules a delayed task, so this
+        // loop interleaves waiting on the call future with draining ManualScheduler.
         val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(ContractDefaults.FAILSAFE_SECONDS)
         while (!future.isDone) {
             if (harness.scheduler.pendingCount > 0) {
@@ -162,18 +165,6 @@ internal object ContractHelpers {
             }
         }
         return future.get(ContractDefaults.FAILSAFE_SECONDS, TimeUnit.SECONDS)
-    }
-
-    fun awaitCondition(
-        description: String,
-        predicate: () -> Boolean,
-    ) {
-        awaitSharedCondition(
-            description = description,
-            timeoutMs = TimeUnit.SECONDS.toMillis(ContractDefaults.FAILSAFE_SECONDS),
-            pollMillis = ContractDefaults.POLL_MILLIS,
-            predicate = predicate,
-        )
     }
 
     fun extractOrderDescription(describe: String): String {
@@ -354,6 +345,9 @@ internal object ContractScenarios {
         threads: List<Thread>,
         harness: PluginHarness,
     ) {
+        // Polling Thread.isAlive and ManualScheduler.pendingCount is required here (#606) because
+        // ManualScheduler exposes no hook when concurrent plugins schedule delayed tasks, and
+        // Thread.isAlive has no completion callback across multiple threads.
         val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(ContractDefaults.FAILSAFE_SECONDS)
         while (threads.any { it.isAlive }) {
             if (harness.scheduler.pendingCount > 0) {
@@ -395,12 +389,12 @@ internal object ContractScenarios {
         route: Route,
     ) {
         PluginHarness(asyncTransport = true).use { harness ->
-            val abortRan = AtomicBoolean(false)
+            val abortRan = CountDownLatch(1)
             val entered = CountDownLatch(1)
             val callFinished = CountDownLatch(1)
             val transportFuture = CompletableFuture<Response>()
             harness.transport.enqueueHandler { _, call ->
-                call.onAbort { abortRan.set(true) }
+                call.onAbort { abortRan.countDown() }
                 entered.countDown()
                 transportFuture
             }
@@ -416,7 +410,10 @@ internal object ContractScenarios {
             started.cancel()
             started.awaitStarter()
             assertCancelledOrFailed(started, isDirect, "mid-wait")
-            ContractHelpers.awaitCondition("transport onAbort ran mid-wait") { abortRan.get() }
+            assertTrue(
+                abortRan.await(ContractDefaults.FAILSAFE_SECONDS, TimeUnit.SECONDS),
+                "transport onAbort ran mid-wait",
+            )
             assertTrue(
                 callFinished.await(ContractDefaults.FAILSAFE_SECONDS, TimeUnit.SECONDS),
                 "Call did not finish unwinding after mid-wait cancel",
@@ -430,12 +427,13 @@ internal object ContractScenarios {
         baseRequest: Request,
         harness: PluginHarness,
     ) {
-        val lateResponse = ContractDefaults.okResponse(baseRequest)
-        val lateBody = lateResponse.body as CloseCountingResponseBody
+        val lateClosed = CountDownLatch(1)
+        val lateResponse = ContractDefaults.okResponse(baseRequest, onClose = { lateClosed.countDown() })
         transportFuture.complete(lateResponse)
-        ContractHelpers.awaitCondition("late orphaned response closed mid-wait") {
-            lateBody.closeCount >= 1
-        }
+        assertTrue(
+            lateClosed.await(ContractDefaults.FAILSAFE_SECONDS, TimeUnit.SECONDS),
+            "late orphaned response closed mid-wait",
+        )
         harness.assertEveryResponseClosedOnce()
     }
 
@@ -448,14 +446,14 @@ internal object ContractScenarios {
         route: Route,
     ) {
         PluginHarness(asyncTransport = true).use { harness ->
-            val abortRan = AtomicBoolean(false)
+            val abortRan = CountDownLatch(1)
             val transportEntered = CountDownLatch(1)
             val hookEntered = CountDownLatch(1)
             val hookRelease = CountDownLatch(1)
             val callFinished = CountDownLatch(1)
             val transportFuture = CompletableFuture<Response>()
             harness.transport.enqueueHandler { _, call ->
-                call.onAbort { abortRan.set(true) }
+                call.onAbort { abortRan.countDown() }
                 transportEntered.countDown()
                 transportFuture
             }
@@ -473,7 +471,10 @@ internal object ContractScenarios {
                 )
                 started.cancel()
                 if (!isBlocking && !isDirect) {
-                    ContractHelpers.awaitCondition("transport onAbort ran mid-hook") { abortRan.get() }
+                    assertTrue(
+                        abortRan.await(ContractDefaults.FAILSAFE_SECONDS, TimeUnit.SECONDS),
+                        "transport onAbort ran mid-hook",
+                    )
                 }
             } finally {
                 hookRelease.countDown()
@@ -540,13 +541,13 @@ internal object ContractScenarios {
         route: Route,
     ) {
         PluginHarness(asyncTransport = false).use { harness ->
-            val abortRan = AtomicBoolean(false)
+            val abortRan = CountDownLatch(1)
             val entered = CountDownLatch(1)
             val exited = CountDownLatch(1)
             val callFinished = CountDownLatch(1)
             val holdFuture = CompletableFuture<Unit>()
             harness.transport.respond { req, call ->
-                call.onAbort { abortRan.set(true) }
+                call.onAbort { abortRan.countDown() }
                 ContractDefaults.okResponse(req)
             }
             val builder =
@@ -571,7 +572,10 @@ internal object ContractScenarios {
                 )
                 started.cancel()
                 if (!isBlocking && !isDirect) {
-                    ContractHelpers.awaitCondition("transport onAbort ran mid-interceptor") { abortRan.get() }
+                    assertTrue(
+                        abortRan.await(ContractDefaults.FAILSAFE_SECONDS, TimeUnit.SECONDS),
+                        "transport onAbort ran mid-interceptor",
+                    )
                 }
                 assertTrue(
                     exited.await(ContractDefaults.FAILSAFE_SECONDS, TimeUnit.SECONDS),

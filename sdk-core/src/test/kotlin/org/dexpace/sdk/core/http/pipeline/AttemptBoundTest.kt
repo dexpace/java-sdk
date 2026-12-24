@@ -97,7 +97,10 @@ class AttemptBoundTest {
             val worker = Executors.newSingleThreadExecutor()
             try {
                 val sent = worker.submit<Response> { pipeline.sendAsync(sampleReq, options).get() }
-                awaitTrue("$slots: the first attempt never armed its deadline") {
+                // Polling activeLeaf is required here (#606) because chain.proceed runs under
+                // SyncDriver, which assigns Call.activeLeaf inside Suspensions after executeAsync
+                // returns and exposes no test hook on installation.
+                awaitTrue("$slots: the first attempt to arm its deadline") {
                     transport.callCount == 1 && transport.calls[0].activeLeaf != null
                 }
                 clock.advance(Duration.ofSeconds(1))
@@ -144,7 +147,10 @@ class AttemptBoundTest {
                 try {
                     val options = attemptTimeout(Duration.ofSeconds(1))
                     val sent = worker.submit<Response> { pipeline.sendAsync(sampleReq, options).get() }
-                    awaitTrue("$slots: the first attempt never armed its deadline") {
+                    // Polling activeLeaf is required here (#606) because chain.proceed runs under
+                    // SyncDriver, which assigns Call.activeLeaf inside Suspensions after
+                    // executeAsync returns and exposes no test hook on installation.
+                    awaitTrue("$slots: the first attempt to arm its deadline") {
                         transport.callCount == 1 && transport.calls[0].activeLeaf != null
                     }
                     clock.advance(Duration.ofSeconds(1))
@@ -326,6 +332,7 @@ class AttemptBoundTest {
     private fun attemptTimeout(duration: Duration): RequestOptions =
         RequestOptions.builder().attemptTimeout(duration).maxRetries(0).build()
 
+    // Bounded poll helper for unhookable engine internals such as Call.activeLeaf (#606).
     private fun awaitTrue(
         message: String,
         condition: () -> Boolean,

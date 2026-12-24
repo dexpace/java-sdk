@@ -7,9 +7,7 @@
 
 package org.dexpace.sdk.core.testing
 
-import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.slf4j.Logger
 import org.slf4j.Marker
 import org.slf4j.event.KeyValuePair
@@ -477,38 +475,4 @@ fun attachRecordingSlf4jLogger(
     loggerField.isAccessible = true
     loggerField.set(adapter, clientLogger)
     return fake
-}
-
-/**
- * Verifies every [DroppedHeaderLogging] mode across every transport construction path in
- * [factories]: attaches a recording [FakeSlf4jLogger], invokes [sendRejectedHeaderTwice], and
- * asserts the recorded SLF4J levels for [eventName] match the mode's contract
- * (`PER_OCCURRENCE` -> WARN/WARN, `ONCE_PER_HEADER` -> WARN/DEBUG, `VERBOSE_ONLY` -> DEBUG/DEBUG).
- */
-fun <T : HttpTransport> assertDroppedHeaderLoggingModes(
-    loggerName: String,
-    eventName: String,
-    factories: Map<String, (DroppedHeaderLogging) -> T>,
-    sendRejectedHeaderTwice: (transport: T, policy: DroppedHeaderLogging, source: String) -> Unit,
-) {
-    val expectedLevelsByPolicy =
-        mapOf(
-            DroppedHeaderLogging.PER_OCCURRENCE to listOf(Level.WARN, Level.WARN),
-            DroppedHeaderLogging.ONCE_PER_HEADER to listOf(Level.WARN, Level.DEBUG),
-            DroppedHeaderLogging.VERBOSE_ONLY to listOf(Level.DEBUG, Level.DEBUG),
-        )
-    for ((policy, expectedLevels) in expectedLevelsByPolicy) {
-        for ((source, createTransport) in factories) {
-            createTransport(policy).use { candidate ->
-                val fake = attachRecordingSlf4jLogger(candidate, loggerName)
-                sendRejectedHeaderTwice(candidate, policy, source)
-                val actualLevels = fake.eventLevels(eventName)
-                if (actualLevels != expectedLevels) {
-                    throw AssertionError(
-                        "droppedHeaderLogging=$policy via $source: expected $expectedLevels, was $actualLevels",
-                    )
-                }
-            }
-        }
-    }
 }

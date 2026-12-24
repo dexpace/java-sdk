@@ -32,9 +32,9 @@ import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
 import org.dexpace.sdk.core.testing.FixedClock
-import org.dexpace.sdk.core.testing.assertDroppedHeaderLoggingModes
 import org.dexpace.sdk.core.testing.withProvider
 import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.plugin.testing.assertDroppedHeaderLoggingModes
 import org.dexpace.sdk.transport.jdkhttp.internal.BodyPublishers
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -495,7 +495,6 @@ class JdkHttpTransportTest {
     fun `droppedHeaderLoggingPolicyIsWiredThroughBuilderAndCreate`() {
         // End-to-end forwarding test for DroppedHeaderLogging across Builder and create(); the
         // per-mode dedup rules themselves are also unit-tested in OutboundHeaderPolicyTest.
-        val space = 32.toChar() // 0x20: model-valid printable ASCII, not an RFC 7230 token char
         val byoClient =
             HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
@@ -503,6 +502,7 @@ class JdkHttpTransportTest {
                 .build()
         try {
             assertDroppedHeaderLoggingModes(
+                server = server,
                 loggerName = "test.jdkhttp.dropped-header",
                 eventName = "transport.jdkhttp.header.rejected",
                 factories =
@@ -515,24 +515,7 @@ class JdkHttpTransportTest {
                         },
                         "create" to { policy -> JdkHttpTransport.create(byoClient, droppedHeaderLogging = policy) },
                     ),
-            ) { candidate, policy, source ->
-                repeat(2) {
-                    server.enqueue(MockResponse.Builder().code(200).body("ok").build())
-                    val request =
-                        Request.builder()
-                            .method(Method.GET)
-                            .url(server.url("/policy-$source-$policy").toUrl())
-                            .addHeader("X-Uni" + space + "code", "plain")
-                            .addHeader("X-Pass-Through", "kept")
-                            .build()
-                    candidate.execute(request).use { response ->
-                        assertEquals(200, response.status.code)
-                    }
-                    val wire = server.takeRequest()
-                    assertNull(wire.headers["X-Uni" + space + "code"], "non-token name must be dropped under $policy")
-                    assertEquals("kept", wire.headers["X-Pass-Through"])
-                }
-            }
+            )
         } finally {
             (byoClient as? AutoCloseable)?.close()
         }
