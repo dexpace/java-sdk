@@ -607,7 +607,9 @@ fun interface HttpTransport : AutoCloseable {
 
     fun executeAsync(request: Request, call: Call): CompletionStage<Response>? = null
 
-    fun canSend(url: URL): Boolean = true
+    fun isNonBlocking(): Boolean // true when concrete class overrides executeAsync
+
+    fun canSend(url: URL): Boolean = !UrlParts.hasMalformedAuthorityOrPath(url)
 
     override fun close() { /* no-op default */ }
 }
@@ -619,8 +621,18 @@ fun interface HttpTransport : AutoCloseable {
   - `executeAsync(request, call)` is overridden **only** when the transport starts the exchange
     without blocking the calling thread; the default returns `null`, signaling the pipeline
     engine to run `execute(request, call)` on the call's executor.
-  - `canSend(url)` lets a transport refuse unsupported schemes, malformed hosts, or out-of-range
-    ports before dispatch.
+  - `isNonBlocking()` reports whether the transport offers a non-blocking `executeAsync` path.
+    Its reflective default checks whether the concrete class overrides `executeAsync(Request, Call)`
+    outside `HttpTransport` (returning `false` if not); built-in transports override it explicitly
+    (`OkHttpTransport` returns `false`, `JdkHttpTransport` returns `true`, and
+    `HttpPipeline.asTransport()` returns its inner transport's mode). Delegating transports MUST
+    delegate `isNonBlocking()` alongside `canSend(url)` and pass `Call` unchanged (`SEAM-11`,
+    `TRANSPORT-34`).
+  - `canSend(url)` defaults to `!UrlParts.hasMalformedAuthorityOrPath(url)`, returning `false`
+    for `http`/`https` URLs with no authority, URLs pairing a non-empty authority with a non-empty
+    path not starting with `'/'`, and URLs whose authority contains `'?'`, `'#'`, `'/'`, or `'\\'`,
+    and `true` otherwise (`TRANSPORT-38`). Transports override it to also refuse unsupported
+    schemes, malformed hosts, or out-of-range ports before dispatch.
   - Transports call `TransportFailures.checkBeforeSend(call)` before sending, bound
     time-to-headers by `call.remaining()`, register cancellation hooks with `call.onAbort(...)`,
     and classify failures through `TransportFailures.classify(error, call)` and

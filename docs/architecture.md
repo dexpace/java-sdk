@@ -298,7 +298,9 @@ public fun interface HttpTransport : AutoCloseable {
 
     public fun executeAsync(request: Request, call: Call): CompletionStage<Response>? = null
 
-    public fun canSend(url: URL): Boolean = true
+    public fun isNonBlocking(): Boolean // true when concrete class overrides executeAsync
+
+    public fun canSend(url: URL): Boolean = !UrlParts.hasMalformedAuthorityOrPath(url)
 
     override fun close() { /* default no-op */ }
 }
@@ -314,6 +316,18 @@ public fun interface HttpTransport : AutoCloseable {
 - Override `executeAsync` only when the transport starts the exchange without blocking the
   calling thread; the default returns `null`, signaling the engine to run `execute` on the call's
   executor.
+- `isNonBlocking()` reports whether the transport offers a non-blocking `executeAsync` path. Its
+  reflective default inspects whether the concrete class declares `executeAsync(Request, Call)`
+  outside `HttpTransport` (returning `false` if not); built-in transports override it explicitly
+  (`OkHttpTransport` returns `false`, `JdkHttpTransport` returns `true`, and
+  `HttpPipeline.asTransport()` returns its inner transport's mode). Delegating transports MUST
+  delegate `isNonBlocking()` alongside `canSend(url)` and pass `Call` unchanged (`SEAM-11`,
+  `TRANSPORT-34`).
+- `canSend(url)` defaults to `!UrlParts.hasMalformedAuthorityOrPath(url)` — returning `false` for
+  `http`/`https` URLs with no authority, URLs pairing a non-empty authority with a non-empty path
+  not starting with `'/'`, and URLs whose authority contains `'?'`, `'#'`, `'/'`, or `'\\'`, and
+  `true` otherwise (`TRANSPORT-38`). Transports override it to also reject schemes, hosts, or ports
+  their native client refuses before dispatch.
 - Two reference transports ship today: `sdk-transport-okhttp` (OkHttp 5.x, Java 8) and
   `sdk-transport-jdkhttp` (`java.net.http.HttpClient`, Java 11).
 

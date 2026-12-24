@@ -33,7 +33,9 @@ dependencies {
     // SLF4J is `compileOnly` for the main source set; test fixtures (FakeSlf4jLogger) and tests
     // that reference SLF4J types (ClientLoggerTest) need it on their compile classpaths, and the
     // test runtime needs an implementation so LoggerFactory can resolve a binding. Keeping SLF4J
-    // compileOnly on testFixtures preserves `:sdk-core:noSlf4jTest`'s SLF4J-free runtime classpath.
+    // `compileOnly` on testFixtures keeps SLF4J API off the transitive test runtime classpath of
+    // downstream modules that consume `testFixtures(project(":sdk-core"))` (while
+    // `:sdk-core:noSlf4jTest` independently filters `slf4j-*` from its runtime classpath).
     testFixturesCompileOnly(libs.slf4j.api)
     testCompileOnly(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
