@@ -250,10 +250,16 @@ class DescribeTest {
             "Expected non-blocking transport line:\n${nonBlocking.describe()}",
         )
 
-        val fakeNonBlocking = HttpPipeline.builder(FakeHttpTransport()).build()
+        val fakeNonBlocking = HttpPipeline.builder(FakeHttpTransport(asyncMode = true)).build()
         assertTrue(
             fakeNonBlocking.describe().contains("transport: FakeHttpTransport (non-blocking)"),
-            "Expected FakeHttpTransport to report non-blocking:\n${fakeNonBlocking.describe()}",
+            "Expected FakeHttpTransport(asyncMode = true) to report non-blocking:\n${fakeNonBlocking.describe()}",
+        )
+
+        val fakeBlocking = HttpPipeline.builder(FakeHttpTransport()).build()
+        assertTrue(
+            fakeBlocking.describe().contains("transport: FakeHttpTransport (blocking)"),
+            "Expected default FakeHttpTransport() to report blocking:\n${fakeBlocking.describe()}",
         )
 
         val blocking = HttpPipeline.builder(BlockingFakeTransport()).build()
