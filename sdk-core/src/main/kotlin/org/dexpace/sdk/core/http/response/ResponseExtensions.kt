@@ -257,9 +257,9 @@ public fun Response.throwOnError(): Response {
  * snapshot). Returns [response] unchanged (after closing it to release any attached abort handle)
  * when it has no body.
  *
- * The in-memory buffer is acquired inside [response]'s `use` block, so a failure to resolve an
- * [Io] provider still closes the original body and releases any abort handle rather than leaking
- * the connection (CALL-7, BODY-30).
+ * The in-memory buffer is acquired inside the error-closing block (closing [response] via
+ * [closeSuppressing] on failure), so a failure to resolve an [Io] provider still closes the
+ * original body and releases any abort handle rather than leaking the connection (CALL-7, BODY-30).
  */
 private fun bufferErrorBody(response: Response): Response {
     val original = response.body

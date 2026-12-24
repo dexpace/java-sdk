@@ -291,7 +291,6 @@ public object UrlParts {
      * `@evil.example/steal` or `.evil.example/steal` into the authority (TRUST-1, TRUST-3,
      * TRANSPORT-38, OBS-16). Public in the internal tier for the transports.
      */
-    @InternalDexpaceApi
     public fun hasFusedAuthorityPath(url: URL): Boolean {
         val path = url.path
         return !url.authority.isNullOrEmpty() && !path.isNullOrEmpty() && !path.startsWith("/")
@@ -302,7 +301,6 @@ public object UrlParts {
      * ([hasNoAuthority]) or pairs a non-empty authority with a non-slash path
      * ([hasFusedAuthorityPath]). Public in the internal tier for the transports.
      */
-    @InternalDexpaceApi
     public fun hasMalformedAuthorityOrPath(url: URL): Boolean = hasNoAuthority(url) || hasFusedAuthorityPath(url)
 
     /**
