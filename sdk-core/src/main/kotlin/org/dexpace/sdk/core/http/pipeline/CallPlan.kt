@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.instrumentation.ContextPropagator
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
@@ -39,7 +40,7 @@ internal class CallPlan(
     val describeText: String,
     val snapshot: BuilderSnapshot,
     val eventSinks: Array<EventSink> = emptyEventSinks,
-    val allowedHeaderNames: Set<String> = EventRedactor.defaultAllowedHeaderNames,
+    val allowedHeaderNames: Set<String> = Logging.defaultAllowedHeaderLowerNames,
     val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
     val secretHeaderNames: Set<String> = EventRedactor.defaultSecretHeaderNames,
     val secretQueryParamNames: Set<String> = emptySet(),
@@ -130,7 +131,7 @@ internal class BuilderSnapshot(
     val callSpanLifecycle: CallSpanLifecycle?,
     val propagators: List<ContextPropagator>,
     val eventSinks: List<EventSink> = emptyList(),
-    val allowedHeaderNames: Set<String> = EventRedactor.defaultAllowedHeaderNames,
+    val allowedHeaderNames: Set<String> = Logging.defaultAllowedHeaderLowerNames,
     val allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED,
     val trustedOrigins: List<Origin> = emptyList(),
     val secretHeaders: List<HttpHeaderName> = emptyList(),

@@ -86,17 +86,7 @@ public class Logging private constructor(
      * Returns a new [Builder] seeded with this instance's configuration so callers can derive a
      * modified variant without mutating this plugin.
      */
-    public fun newBuilder(): Builder =
-        Builder.create().also { b ->
-            b.level(level)
-            b.allowedHeaderNames(allowedHeaderNames)
-            b.allowedQueryParamNames(allowedQueryParamNames)
-            b.redactedHeaderNamesLogged(redactedHeaderNamesLogged)
-            b.tracer(tracer)
-            b.bodyPreviewMaxBytes(bodyPreviewMaxBytes)
-            b.readAheadPreview(readAheadPreview)
-            configuredLogger?.let { b.logger(it) }
-        }
+    public fun newBuilder(): Builder = Builder.from(this)
 
     override fun toString(): String =
         "Logging(level=$level, bodyPreviewMaxBytes=$bodyPreviewMaxBytes, " +
@@ -182,6 +172,19 @@ public class Logging private constructor(
         @JvmSynthetic
         internal fun logger(value: ClientLogger): Builder = apply { configuredLogger = value }
 
+        @JvmSynthetic
+        internal fun copyFrom(source: Logging): Builder =
+            apply {
+                level = source.level
+                allowedHeaderNames = source.allowedHeaderNames
+                allowedQueryParamNames = source.allowedQueryParamNames
+                redactedHeaderNamesLogged = source.redactedHeaderNamesLogged
+                tracer = source.tracer
+                bodyPreviewMaxBytes = source.bodyPreviewMaxBytes
+                readAheadPreview = source.readAheadPreview
+                configuredLogger = source.configuredLogger
+            }
+
         /**
          * Validates configuration and constructs an immutable [Logging] plugin.
          *
@@ -227,6 +230,9 @@ public class Logging private constructor(
         internal companion object {
             @JvmSynthetic
             internal fun create(): Builder = Builder()
+
+            @JvmSynthetic
+            internal fun from(source: Logging): Builder = Builder().copyFrom(source)
         }
     }
 
@@ -275,7 +281,8 @@ public class Logging private constructor(
                 ),
             )
 
-        private val defaultAllowedHeaderLowerNames: Set<String> =
+        @get:JvmSynthetic
+        internal val defaultAllowedHeaderLowerNames: Set<String> =
             Collections.unmodifiableSet(
                 defaultAllowedHeaders.mapTo(HashSet(defaultAllowedHeaders.size)) { it.caseInsensitiveName },
             )

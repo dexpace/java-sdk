@@ -13,8 +13,8 @@ import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.client.selfOrAncestorAbortException
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
-import org.dexpace.sdk.core.http.pipeline.events.EventRedactor
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Request
@@ -225,7 +225,7 @@ public class HttpPipeline private constructor(
         private var authSlot: SlotStage? = null
         private var loggingSlot: SlotStage? = null
         private var callSpanLifecycle: CallSpanLifecycle? = null
-        private var allowedHeaderNames: Set<String> = EventRedactor.defaultAllowedHeaderNames
+        private var allowedHeaderNames: Set<String> = Logging.defaultAllowedHeaderLowerNames
         private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
         private var anonymousSeq: Int = 0
 

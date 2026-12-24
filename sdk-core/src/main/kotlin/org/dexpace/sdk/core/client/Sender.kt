@@ -292,11 +292,7 @@ private fun <T> handOff(
 
     fun failUnlessClaimed(cause: Throwable) {
         if (claimed.compareAndSet(false, true)) {
-            val reported = closeSuppressing(response, asForeignCancellation(cause))
-            outer.finishExceptionally(reported)
-            if (reported is VirtualMachineError) {
-                throw reported
-            }
+            failHandlerAndCloseResponse(outer, response, asForeignCancellation(cause))
         }
     }
     try {
@@ -327,10 +323,10 @@ private fun <T> runHandlerWithMdc(
         try {
             mdcRestorer.restore()
         } catch (vm: VirtualMachineError) {
-            failHandlerMdcRestore(outer, response, vm)
+            failHandlerAndCloseResponse(outer, response, vm)
             return
         } catch (t: Throwable) {
-            failHandlerMdcRestore(outer, response, normalizeHandlerError(t))
+            failHandlerAndCloseResponse(outer, response, normalizeHandlerError(t))
             return
         }
     var thrown: Throwable? = null
@@ -345,7 +341,7 @@ private fun <T> runHandlerWithMdc(
     }
 }
 
-private fun failHandlerMdcRestore(
+private fun failHandlerAndCloseResponse(
     outer: HandlerFuture<*>,
     response: Response,
     primary: Throwable,

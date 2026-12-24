@@ -40,10 +40,6 @@ internal object EventRedactor {
 
     internal val emptyHeaders: Headers = Headers.builder().build()
 
-    /** Logging's default allow-list, so events and logs reveal the same header values. */
-    internal val defaultAllowedHeaderNames: Set<String> =
-        Logging.defaultAllowedHeaders.mapTo(HashSet()) { it.caseInsensitiveName }
-
     /** The secret check's built-in secret headers, so events redact what it strips. */
     internal val defaultSecretHeaderNames: Set<String> =
         SecretCheck.builtInHeaders.mapTo(HashSet()) { it.caseInsensitiveName }
@@ -65,7 +61,7 @@ internal object EventRedactor {
             return emptyHeaders
         }
         val plan = call.plan
-        val allowedHeaderNames = plan?.allowedHeaderNames ?: defaultAllowedHeaderNames
+        val allowedHeaderNames = plan?.allowedHeaderNames ?: Logging.defaultAllowedHeaderLowerNames
         val allowedQueryParamNames = plan?.allowedQueryParamNames ?: UrlRedactor.DEFAULT_ALLOWED
         val secretQueryParamNames = call.effectiveSecretQueryParamNames()
         val builder = Headers.builder()
