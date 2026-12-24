@@ -327,11 +327,25 @@ internal object Suspensions {
             throw closeCompletedResponseSuppressing(cf, call.selfOrAncestorAbortException())
         }
         val value = readDoneFutureValue(call, cf, isTransportStage)
+        checkBlockingInterruptOnDoneValue(call, value)
         if (isTransportStage) {
             takeFromTransport(value as Response? ?: throw IOException(NULL_STAGE_RESPONSE))
         }
         @Suppress("UNCHECKED_CAST")
         return value as T
+    }
+
+    @Throws(IOException::class)
+    private fun checkBlockingInterruptOnDoneValue(
+        call: Call,
+        value: Any?,
+    ) {
+        if (!call.isAsync && Thread.currentThread().isInterrupted) {
+            if (!call.isSelfOrAncestorAborted()) {
+                call.cancel(byDeadline = false)
+            }
+            throw closeSuppressing(value as? Response, call.selfOrAncestorAbortException())
+        }
     }
 
     private fun <T> readDoneFutureValue(

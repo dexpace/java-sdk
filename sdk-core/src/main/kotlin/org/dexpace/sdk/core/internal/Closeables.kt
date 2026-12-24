@@ -12,9 +12,10 @@ package org.dexpace.sdk.core.internal
 import org.dexpace.sdk.core.InternalDexpaceApi
 
 /**
- * Best-effort close that swallows any failure. Use on a discard path — where the value is already
- * being dropped (a computed result that lost a completion race, a response being released before a
- * retry), so a failure to close it has nothing actionable to surface. Null-safe.
+ * Best-effort close that swallows any non-[VirtualMachineError] failure. Use on a discard path —
+ * where the value is already being dropped (a computed result that lost a completion race, a
+ * response being released before a retry), so a failure to close it has nothing actionable to
+ * surface. [VirtualMachineError]s are always rethrown (`PIPE-57`, `RETRY-25`). Null-safe.
  *
  * Call sites closing a resource on an error exit should use [closeSuppressing] so close failures
  * are attached as suppressed exceptions (and [VirtualMachineError]s are promoted) rather than
@@ -28,6 +29,8 @@ import org.dexpace.sdk.core.InternalDexpaceApi
 public fun closeQuietly(closeable: AutoCloseable?) {
     try {
         closeable?.close()
+    } catch (vm: VirtualMachineError) {
+        throw vm
     } catch (_: Throwable) {
         // Intentionally ignored: the value is already being discarded.
     }

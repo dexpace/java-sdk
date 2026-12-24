@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.internal
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -60,6 +61,29 @@ class CloseablesTest {
             },
         )
         assertEquals(1, closed)
+    }
+
+    @Test
+    fun `closeQuietly rethrows VirtualMachineError while swallowing IOException and AssertionError`() {
+        var closed = 0
+        val countAndThrow = { error: Throwable ->
+            AutoCloseable {
+                closed += 1
+                throw error
+            }
+        }
+        closeQuietly(countAndThrow(IOException("io")))
+        closeQuietly(countAndThrow(AssertionError("assert")))
+        assertEquals(2, closed)
+
+        val oom = OutOfMemoryError("close-oom")
+        val thrownOom = assertFailsWith<OutOfMemoryError> { closeQuietly(countAndThrow(oom)) }
+        assertSame(oom, thrownOom)
+
+        val soe = StackOverflowError("close-soe")
+        val thrownSoe = assertFailsWith<StackOverflowError> { closeQuietly(countAndThrow(soe)) }
+        assertSame(soe, thrownSoe)
+        assertEquals(4, closed)
     }
 
     @Test

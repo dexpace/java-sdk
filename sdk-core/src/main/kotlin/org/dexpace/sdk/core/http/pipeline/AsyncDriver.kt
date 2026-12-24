@@ -10,10 +10,12 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.client.AbortableLeaf
 import org.dexpace.sdk.core.client.CALL_DEADLINE_EXCEEDED
 import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.nanosUntilOnClock
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.closeAfter
+import org.dexpace.sdk.core.instrumentation.foldFailure
 import org.dexpace.sdk.core.internal.ExternalCompletionFuture
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
@@ -26,6 +28,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
 import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
@@ -131,7 +134,7 @@ private class QueuedCall(
         val task = LeafTimerTask(this, isDeadlineExpiry = true, isCallDeadline = true)
         timerTask = task
         call.activeLeaf = this
-        val delayNanos = call.nanosUntil(call.callDeadlineNanos).coerceAtLeast(0L)
+        val delayNanos = nanosUntilOnClock(call.clock, call.callDeadlineNanos).coerceAtLeast(0L)
         try {
             timer = scheduler.schedule(task, delayNanos, TimeUnit.NANOSECONDS)
         } catch (_: RejectedExecutionException) {
@@ -201,7 +204,9 @@ internal class CallFuture(
     private val executor: Executor,
 ) : ExternalCompletionFuture<Response>(), EngineDriver, Runnable {
     @Volatile
-    private var rejectionError: Throwable? = null
+    @field:JvmSynthetic
+    @JvmField
+    internal var rejectionError: Throwable? = null
 
     override val context: CoroutineContext
         get() = this
@@ -210,8 +215,25 @@ internal class CallFuture(
         get() = true
 
     override fun recordRejection(cause: Throwable) {
-        if (rejectionError == null) {
-            rejectionError = asForeignCancellation(cause)
+        val normalized = asForeignCancellation(cause)
+        while (true) {
+            val cur = rejectionError
+            when {
+                cur == null -> {
+                    if (rejectionErrorUpdater.compareAndSet(this, null, normalized)) {
+                        return
+                    }
+                }
+                cur !is VirtualMachineError && normalized is VirtualMachineError -> {
+                    if (rejectionErrorUpdater.compareAndSet(this, cur, normalized)) {
+                        if (normalized.suppressed.none { it === cur }) {
+                            normalized.addSuppressed(cur)
+                        }
+                        return
+                    }
+                }
+                else -> return
+            }
         }
     }
 
@@ -329,7 +351,7 @@ internal class CallFuture(
     internal fun completeFailureFromStart(error: Throwable) {
         recordRejection(error)
         call.cancel(byDeadline = false)
-        completeExceptionallyInternal(asForeignCancellation(error))
+        completeExceptionallyInternal(rejectionError ?: asForeignCancellation(error))
     }
 
     private fun deliverResponse(response: Response) {
@@ -375,9 +397,28 @@ internal class CallFuture(
         val reported = task.closeCarriedResponseSuppressing(cause)
         recordRejection(reported)
         call.cancel(byDeadline = false)
-        task.unwindRejected(reported)
-        if (reported is VirtualMachineError) {
-            throw reported
+        var unwindFailure: Throwable? = null
+        try {
+            task.unwindRejected(reported)
+        } catch (unwindErr: Throwable) {
+            unwindFailure = unwindErr
+            recordRejection(unwindErr)
         }
+        completeExceptionallyInternal(rejectionError ?: reported)
+        val toThrow =
+            when {
+                unwindFailure != null && reported is VirtualMachineError -> foldFailure(reported, unwindFailure)
+                unwindFailure != null -> unwindFailure
+                reported is VirtualMachineError -> reported
+                else -> null
+            }
+        if (toThrow != null) {
+            throw toThrow
+        }
+    }
+
+    companion object {
+        private val rejectionErrorUpdater: AtomicReferenceFieldUpdater<CallFuture, Throwable?> =
+            AtomicReferenceFieldUpdater.newUpdater(CallFuture::class.java, Throwable::class.java, "rejectionError")
     }
 }

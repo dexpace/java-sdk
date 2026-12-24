@@ -16,6 +16,7 @@ import org.dexpace.sdk.core.instrumentation.MdcPropagator
 import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -296,10 +297,17 @@ public class AsyncPaginator<T>
                 val claimed = AtomicBoolean(false)
 
                 fun failWalk(cause: Throwable) {
-                    if (claimed.compareAndSet(false, true)) {
-                        closeStagedResponseQuietly()
+                    val staged =
+                        if (claimed.compareAndSet(false, true)) {
+                            pendingResponse.also { pendingResponse = null }
+                        } else {
+                            null
+                        }
+                    val reported = closeSuppressing(staged, cause)
+                    result.completeExceptionally(reported)
+                    if (reported is VirtualMachineError) {
+                        throw reported
                     }
-                    result.completeExceptionally(cause)
                 }
                 try {
                     walkExecutor.execute {
@@ -312,22 +320,9 @@ public class AsyncPaginator<T>
                             }
                         }
                     }
-                } catch (vm: VirtualMachineError) {
-                    failWalk(vm)
-                    throw vm
                 } catch (t: Throwable) {
                     failWalk(t)
                 }
-            }
-
-            /**
-             * Closes a staged-but-unparsed response and clears [pendingResponse], swallowing any
-             * close error so it cannot mask the failure being propagated (#414, #420).
-             */
-            private fun closeStagedResponseQuietly() {
-                val staged = pendingResponse
-                pendingResponse = null
-                closeQuietly(staged)
             }
 
             /**
@@ -434,24 +429,33 @@ public class AsyncPaginator<T>
 
             /**
              * Delivers a parsed page to the page sink, schedules the next request, and closes the
-             * page's [Response] whether the sink succeeded or threw.
+             * page's [Response] before completing [result] on any failure.
              */
             private fun drainPage(prepared: PreparedPage<T>): Boolean {
-                val sinkThrew: Boolean =
-                    try {
-                        pageSink(prepared.page)
-                        nextRequest = prepared.nextRequest
-                        false
-                    } catch (t: Throwable) {
-                        result.completeExceptionally(t)
-                        true
-                    }
+                var failure: Throwable? = null
                 try {
-                    prepared.page.close()
+                    pageSink(prepared.page)
+                    nextRequest = prepared.nextRequest
                 } catch (t: Throwable) {
-                    result.completeExceptionally(t)
+                    failure = t
                 }
-                return !sinkThrew
+                failure =
+                    if (failure != null) {
+                        closeSuppressing(prepared.page, failure)
+                    } else {
+                        try {
+                            prepared.page.close()
+                            null
+                        } catch (t: Throwable) {
+                            t
+                        }
+                    }
+                if (failure != null) {
+                    // Record in result without rethrowing out of the walk task (#603).
+                    result.completeExceptionally(failure)
+                    return false
+                }
+                return true
             }
 
             /**

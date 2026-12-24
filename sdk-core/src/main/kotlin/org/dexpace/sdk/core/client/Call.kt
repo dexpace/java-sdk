@@ -600,14 +600,6 @@ public class Call private constructor(
         }
 
     /**
-     * The time left on this call's clock before [deadlineNanos] (a deadline recorded on
-     * `this.clock`): `Long.MAX_VALUE` for [NO_DEADLINE], which the subtraction would overflow on a
-     * clock reading below zero, a reading CFG-16 allows.
-     */
-    @JvmSynthetic
-    internal fun nanosUntil(deadlineNanos: Long): Long = nanosUntilOnClock(clock, deadlineNanos)
-
-    /**
      * Checks flags and active deadlines without allocating a [Duration], throwing the exact
      * cancellation or deadline exception if this call cannot proceed. Asynchronous calls ignore
      * the executing thread's interrupt flag because that thread is not the caller's.
@@ -1373,9 +1365,9 @@ private fun <T : Any> safeAccept(
 private val unboundedWait: Duration = Duration.ofNanos(Long.MAX_VALUE)
 
 /**
- * The `System.nanoTime` reading at which a wait given [clockLeftNanos], the time the call's clock
- * showed left just before, runs out in real time. The clock is read first, so with a clock that
- * follows real time this is at or after the clock's deadline (CALL-8).
+ * The `System.nanoTime` reading at which a wait given [clockLeftNanos], the time the winning
+ * deadline's clock showed left just before, runs out in real time. The clock is read first, so with
+ * a clock that follows real time this is at or after the clock's deadline (CALL-8).
  */
 private fun realEndAfter(clockLeftNanos: Long): Long = System.nanoTime() + clockLeftNanos
 
@@ -1556,7 +1548,7 @@ internal fun Call.effectiveSecretQueryParamNames(): Set<String> {
 
 /**
  * Returns how long to wait again after a wait bounded by the earliest deadline in force ended
- * at its bound, with [leftNanos] the time this call's clock shows left now and
+ * at its bound, with [leftNanos] the time the winning deadline's clock shows left now and
  * [lastLeftNanos] the time it showed left when that wait began; `0` when the deadline is taken
  * as reached. A wait can end short of its bound (a foreign future's timed `get`, a clock whose
  * `sleep` is short), so it is repeated for the time left while the clock moved during the last

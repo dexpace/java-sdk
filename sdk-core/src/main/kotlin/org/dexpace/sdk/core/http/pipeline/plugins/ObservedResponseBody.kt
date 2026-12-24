@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.http.pipeline.plugins
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.internal.BoundedPreviewBuffer
+import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
@@ -163,13 +164,9 @@ internal class ObservedResponseBody(
 
     private fun closeOriginalOnEof() {
         if (closed.compareAndSet(false, true)) {
-            try {
-                original.close()
-            } catch (vm: VirtualMachineError) {
-                throw vm
-            } catch (_: Throwable) {
-                // Intentionally ignored on clean EOF: the bytes were already delivered (BODY-27).
-            }
+            // Non-VM close failures are ignored on clean EOF (bytes were already delivered, BODY-27);
+            // VirtualMachineError still rethrows through closeQuietly.
+            closeQuietly(original)
         }
     }
 
