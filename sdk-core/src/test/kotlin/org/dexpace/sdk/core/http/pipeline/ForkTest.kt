@@ -272,17 +272,7 @@ class ForkTest {
                         forkFutureRef.set(
                             forkLateResponse(chain.call, req, forkStarted, allowForkFinish, forkDone, lateBody),
                         )
-                        sideForkRef.set(
-                            chain.call.fork(
-                                Callable {
-                                    try {
-                                        chain.call.send(sideReq)
-                                    } finally {
-                                        sideForkDone.countDown()
-                                    }
-                                },
-                            ),
-                        )
+                        sideForkRef.set(forkSideSend(chain.call, sideForkDone))
                         assertTrue(forkStarted.await(5, TimeUnit.SECONDS))
                         assertTrue(sideStarted.await(5, TimeUnit.SECONDS))
                         chain.proceed(req)
@@ -317,6 +307,20 @@ class ForkTest {
                 TestExecutors.okResponse(req)
             }
         }
+
+    private fun forkSideSend(
+        call: Call,
+        done: CountDownLatch,
+    ): CompletableFuture<Response> =
+        call.fork(
+            Callable {
+                try {
+                    call.send(sideReq)
+                } finally {
+                    done.countDown()
+                }
+            },
+        )
 
     private fun forkLateResponse(
         call: Call,

@@ -13,6 +13,8 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.core.testing.awaitCondition
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.time.Duration
@@ -977,9 +979,9 @@ class WaitsTest {
                     assertFailsWith<InterruptedIOException> { call.await(pending) }
                 }
             assertTrue(started.await(5, TimeUnit.SECONDS))
-            // Wait until worker is parked inside await's blocking region
-            while (call.regionState == null) {
-                Thread.yield()
+            // Bounded poll (#606): Call.await exposes no hook when registering regionState.
+            awaitCondition("worker parked in await blocking region", pollMillis = 1L) {
+                call.regionState != null
             }
             call.cancel()
             worker.get(5, TimeUnit.SECONDS)
@@ -1157,24 +1159,7 @@ class WaitsTest {
         val neverStage = CompletableFuture<String>()
         val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
         try {
-            val slot =
-                object : org.dexpace.sdk.core.http.pipeline.SlotStage {
-                    override val description: String = "fixed-clock-await-stage"
-
-                    override suspend fun execute(
-                        call: Call,
-                        request: org.dexpace.sdk.core.http.request.Request,
-                        chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
-                        nextStage: Int,
-                    ): org.dexpace.sdk.core.http.response.Response {
-                        org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
-                            call = call,
-                            stage = neverStage,
-                            isTransportStage = false,
-                        )
-                        return call.descend(nextStage, request, chainAttributes)
-                    }
-                }
+            val slot = awaitStageSlot("fixed-clock-await-stage", neverStage)
             val transport =
                 org.dexpace.sdk.core.testing.FakeHttpTransport().respond { r, _ ->
                     org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r)
@@ -1205,21 +1190,17 @@ class WaitsTest {
     }
 
     @Test
-    fun `cross-clock child awaits spurious wake, looping sleep, and early-timeout future on owner clock`() {
+    fun `cross-clock child awaitUntil re-reads owner clock after spurious wake`() {
         val nearMax = Long.MAX_VALUE - 1_000_000L
-
-        // (1) Call.awaitUntilInsideRegion: non-expired spurious wake must re-read ownerClock.
-        val awaitUntilParentClock = FixedClock()
-        val awaitUntilParent =
-            Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(10)).build(), awaitUntilParentClock)
-        val awaitUntilChild =
-            Call(Call.nextId(), RequestOptions.EMPTY, fakeClock { nearMax }, parent = awaitUntilParent)
+        val parentClock = FixedClock()
+        val parent = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(10)).build(), parentClock)
+        val child = Call(Call.nextId(), RequestOptions.EMPTY, fakeClock { nearMax }, parent = parent)
         val rounds = AtomicInteger(0)
         val observedRemaining = ArrayList<Duration>()
-        awaitUntilChild.awaitUntil { rem ->
+        child.awaitUntil { rem ->
             observedRemaining.add(rem)
             if (rounds.incrementAndGet() == 1) {
-                awaitUntilParentClock.advance(Duration.ofSeconds(1))
+                parentClock.advance(Duration.ofSeconds(1))
                 false
             } else {
                 true
@@ -1227,29 +1208,33 @@ class WaitsTest {
         }
         assertEquals(2, rounds.get(), "spurious wake with 9s left on parent clock must loop")
         assertEquals(listOf(Duration.ofSeconds(10), Duration.ofSeconds(9)), observedRemaining)
+    }
 
-        // (2) Call.sleepInsideRegion loop: sleep exceeding parent budget repeats on ownerClock.
-        val sleepParentClock = FixedClock()
-        val sleepParent =
-            Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), sleepParentClock)
+    @Test
+    fun `cross-clock child sleep loops on owner clock until parent deadline expires`() {
+        val nearMax = Long.MAX_VALUE - 1_000_000L
+        val parentClock = FixedClock()
+        val parent = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), parentClock)
         val slept = ArrayList<Duration>()
-        val sleepChildClock =
+        val childClock =
             fakeClock(
                 sleeps = { d ->
                     slept.add(d)
-                    sleepParentClock.advance(minOf(d, Duration.ofSeconds(2)))
+                    parentClock.advance(minOf(d, Duration.ofSeconds(2)))
                 },
             ) { nearMax }
-        val sleepChild = Call(Call.nextId(), RequestOptions.EMPTY, sleepChildClock, parent = sleepParent)
-        assertFailsWith<DeadlineExceededException> { sleepChild.sleep(Duration.ofSeconds(10)) }
+        val child = Call(Call.nextId(), RequestOptions.EMPTY, childClock, parent = parent)
+        assertFailsWith<DeadlineExceededException> { child.sleep(Duration.ofSeconds(10)) }
         assertEquals(3, slept.size, "early-waking sleep must repeat until owner clock reaches deadline: $slept")
-        assertEquals(Duration.ofSeconds(5).toNanos(), sleepParentClock.monotonic())
+        assertEquals(Duration.ofSeconds(5).toNanos(), parentClock.monotonic())
+    }
 
-        // (3) Call.awaitInsideRegion & Call.getBeforeDeadline: early timeout repeats on ownerClock.
-        val awaitParentClock = FixedClock()
-        val awaitParent =
-            Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), awaitParentClock)
-        val awaitChild = Call(Call.nextId(), RequestOptions.EMPTY, fakeClock { nearMax }, parent = awaitParent)
+    @Test
+    fun `cross-clock child await repeats timed future get on owner clock after early timeout`() {
+        val nearMax = Long.MAX_VALUE - 1_000_000L
+        val parentClock = FixedClock()
+        val parent = Call(Call.nextId(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build(), parentClock)
+        val child = Call(Call.nextId(), RequestOptions.EMPTY, fakeClock { nearMax }, parent = parent)
         val getBounds = ArrayList<Long>()
         val gets = AtomicInteger(0)
         val future =
@@ -1268,13 +1253,13 @@ class WaitsTest {
                 ): String {
                     getBounds.add(unit.toNanos(timeout))
                     if (gets.incrementAndGet() == 1) {
-                        awaitParentClock.advance(Duration.ofSeconds(1))
+                        parentClock.advance(Duration.ofSeconds(1))
                         throw java.util.concurrent.TimeoutException()
                     }
                     return "ok"
                 }
             }
-        assertEquals("ok", awaitChild.await(future))
+        assertEquals("ok", child.await(future))
         assertEquals(2, getBounds.size, "early-timeout future must repeat on ownerClock")
         assertEquals(Duration.ofSeconds(5).toNanos(), getBounds[0])
         assertTrue(
@@ -1332,6 +1317,28 @@ class WaitsTest {
         verifyCrossClockDelayLeafTimer(nearMax, direct, req, parentOpts)
     }
 
+    private fun awaitStageSlot(
+        description: String,
+        stage: CompletableFuture<*>,
+    ): org.dexpace.sdk.core.http.pipeline.SlotStage =
+        object : org.dexpace.sdk.core.http.pipeline.SlotStage {
+            override val description: String = description
+
+            override suspend fun execute(
+                call: Call,
+                request: org.dexpace.sdk.core.http.request.Request,
+                chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
+                nextStage: Int,
+            ): org.dexpace.sdk.core.http.response.Response {
+                org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
+                    call = call,
+                    stage = stage,
+                    isTransportStage = false,
+                )
+                return call.descend(nextStage, request, chainAttributes)
+            }
+        }
+
     private fun verifyCrossClockBlockingAwaitStage(
         nearMax: Long,
         direct: java.util.concurrent.Executor,
@@ -1354,24 +1361,7 @@ class WaitsTest {
                     }
                 }
             }
-        val slot =
-            object : org.dexpace.sdk.core.http.pipeline.SlotStage {
-                override val description: String = "cross-clock-blocking-stage"
-
-                override suspend fun execute(
-                    call: Call,
-                    request: org.dexpace.sdk.core.http.request.Request,
-                    chainAttributes: org.dexpace.sdk.core.http.pipeline.ChainAttributes?,
-                    nextStage: Int,
-                ): org.dexpace.sdk.core.http.response.Response {
-                    org.dexpace.sdk.core.http.pipeline.Suspensions.awaitStage(
-                        call = call,
-                        stage = stage,
-                        isTransportStage = false,
-                    )
-                    return call.descend(nextStage, request, chainAttributes)
-                }
-            }
+        val slot = awaitStageSlot("cross-clock-blocking-stage", stage)
         val leaf =
             org.dexpace.sdk.core.testing.FakeHttpTransport(asyncMode = true).enqueueHandler { r, _ ->
                 CompletableFuture.completedFuture(org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(r))
@@ -1404,7 +1394,7 @@ class WaitsTest {
         parentOpts: RequestOptions,
     ) {
         val outerClock = FixedClock()
-        val scheduler = RecordingDelayScheduler()
+        val scheduler = ManualScheduler()
         val pending = CompletableFuture<org.dexpace.sdk.core.http.response.Response>()
         val leaf = org.dexpace.sdk.core.testing.FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> pending }
         val inner =
@@ -1421,8 +1411,8 @@ class WaitsTest {
 
         val future = outer.sendAsync(req, parentOpts)
         assertEquals(
-            listOf(Duration.ofSeconds(5).toNanos()),
-            scheduler.delaysNanos,
+            listOf(Duration.ofSeconds(5)),
+            scheduler.recordedDelays,
             "StageLeaf.armDeadlineTimer must schedule parent remaining 5s, not 0 from child clock",
         )
         pending.complete(org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse(req))
@@ -1436,7 +1426,7 @@ class WaitsTest {
         parentOpts: RequestOptions,
     ) {
         val outerClock = FixedClock()
-        val scheduler = RecordingDelayScheduler()
+        val scheduler = ManualScheduler()
         val delaySlot =
             object : org.dexpace.sdk.core.http.pipeline.SlotStage {
                 override val description: String = "cross-clock-delay"
@@ -1470,111 +1460,13 @@ class WaitsTest {
 
         val future = outer.sendAsync(req, parentOpts)
         assertEquals(
-            listOf(Duration.ofSeconds(2).toNanos()),
-            scheduler.delaysNanos,
+            listOf(Duration.ofSeconds(2)),
+            scheduler.recordedDelays,
             "DelayLeaf.schedule must schedule full 2s delay against 5s parent budget, not 0 from child clock",
         )
-        scheduler.tasks.single().run()
+        assertTrue(scheduler.runNext(), "DelayLeaf must have scheduled a runnable task")
         future.get(5, TimeUnit.SECONDS).use { assertEquals(200, it.status.code) }
     }
-}
-
-private class RecordingDelayScheduler : java.util.concurrent.ScheduledExecutorService {
-    val delaysNanos = ArrayList<Long>()
-    val tasks = ArrayList<Runnable>()
-
-    override fun schedule(
-        command: Runnable,
-        delay: Long,
-        unit: TimeUnit,
-    ): java.util.concurrent.ScheduledFuture<*> {
-        delaysNanos.add(unit.toNanos(delay))
-        tasks.add(command)
-        return InertScheduledFuture
-    }
-
-    override fun <V : Any?> schedule(
-        callable: java.util.concurrent.Callable<V>,
-        delay: Long,
-        unit: TimeUnit,
-    ): java.util.concurrent.ScheduledFuture<V> = throw UnsupportedOperationException()
-
-    override fun scheduleAtFixedRate(
-        command: Runnable,
-        initialDelay: Long,
-        period: Long,
-        unit: TimeUnit,
-    ): java.util.concurrent.ScheduledFuture<*> = throw UnsupportedOperationException()
-
-    override fun scheduleWithFixedDelay(
-        command: Runnable,
-        initialDelay: Long,
-        delay: Long,
-        unit: TimeUnit,
-    ): java.util.concurrent.ScheduledFuture<*> = throw UnsupportedOperationException()
-
-    override fun shutdown() = Unit
-
-    override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
-
-    override fun isShutdown(): Boolean = false
-
-    override fun isTerminated(): Boolean = false
-
-    override fun awaitTermination(
-        timeout: Long,
-        unit: TimeUnit,
-    ): Boolean = true
-
-    override fun <T : Any?> submit(task: java.util.concurrent.Callable<T>): java.util.concurrent.Future<T> =
-        throw UnsupportedOperationException()
-
-    override fun <T : Any?> submit(
-        task: Runnable,
-        result: T,
-    ): java.util.concurrent.Future<T> = throw UnsupportedOperationException()
-
-    override fun submit(task: Runnable): java.util.concurrent.Future<*> = throw UnsupportedOperationException()
-
-    override fun <T : Any?> invokeAll(
-        tasks: MutableCollection<out java.util.concurrent.Callable<T>>,
-    ): MutableList<java.util.concurrent.Future<T>> = throw UnsupportedOperationException()
-
-    override fun <T : Any?> invokeAll(
-        tasks: MutableCollection<out java.util.concurrent.Callable<T>>,
-        timeout: Long,
-        unit: TimeUnit,
-    ): MutableList<java.util.concurrent.Future<T>> = throw UnsupportedOperationException()
-
-    override fun <T : Any?> invokeAny(tasks: MutableCollection<out java.util.concurrent.Callable<T>>): T =
-        throw UnsupportedOperationException()
-
-    override fun <T : Any?> invokeAny(
-        tasks: MutableCollection<out java.util.concurrent.Callable<T>>,
-        timeout: Long,
-        unit: TimeUnit,
-    ): T = throw UnsupportedOperationException()
-
-    override fun execute(command: Runnable) = throw UnsupportedOperationException()
-}
-
-private object InertScheduledFuture : java.util.concurrent.ScheduledFuture<Any?> {
-    override fun getDelay(unit: TimeUnit): Long = 0L
-
-    override fun compareTo(other: java.util.concurrent.Delayed?): Int = 0
-
-    override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
-
-    override fun isCancelled(): Boolean = false
-
-    override fun isDone(): Boolean = false
-
-    override fun get(): Any? = null
-
-    override fun get(
-        timeout: Long,
-        unit: TimeUnit,
-    ): Any? = null
 }
 
 /** A future that never completes and whose timed `get` ends early, sleeping whole milliseconds only. */

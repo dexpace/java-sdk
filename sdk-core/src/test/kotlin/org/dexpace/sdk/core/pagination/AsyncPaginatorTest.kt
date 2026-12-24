@@ -20,6 +20,9 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.withMdcAdapter
+import org.slf4j.MDC
+import org.slf4j.helpers.BasicMDCAdapter
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.CompletableFuture
@@ -1308,81 +1311,82 @@ class AsyncPaginatorTest {
 
     @Test
     fun `caller MDC propagates across sendAsync, strategy parse, and consumer callbacks on walkExecutor`() {
-        val field = org.slf4j.MDC::class.java.getDeclaredField("MDC_ADAPTER")
-        field.isAccessible = true
-        val originalAdapter = field.get(null)
-        field.set(null, org.slf4j.helpers.BasicMDCAdapter())
-        val walkPool = Executors.newSingleThreadExecutor()
-        val ioPool = Executors.newSingleThreadExecutor()
-        try {
-            // Seed worker thread BEFORE setting caller MDC so InheritableThreadLocal cannot explain propagation.
-            walkPool.submit {
-                org.slf4j.MDC.clear()
-                org.slf4j.MDC.put("stale", "worker-value")
-            }.get(10, TimeUnit.SECONDS)
-
-            val sendMdc = CopyOnWriteArrayList<Pair<String?, String?>>()
-            val parseMdc = CopyOnWriteArrayList<Pair<String?, String?>>()
-            val consumerMdc = CopyOnWriteArrayList<Pair<String?, String?>>()
-            val sender =
-                asyncSender(defaultExecutor = null) { req ->
-                    sendMdc.add(org.slf4j.MDC.get("reqId") to org.slf4j.MDC.get("stale"))
-                    CompletableFuture.supplyAsync(
-                        {
-                            if (req.url.toString().endsWith("/items")) {
-                                textResponse(
-                                    req,
-                                    "a",
-                                    extraHeaders =
-                                        mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
-                                )
-                            } else {
-                                textResponse(req, "b")
-                            }
-                        },
-                        ioPool,
-                    )
-                }
-            val delegateStrategy = strategy()
-            val observingStrategy =
-                PaginationStrategy<String> { resp, template ->
-                    parseMdc.add(org.slf4j.MDC.get("reqId") to org.slf4j.MDC.get("stale"))
-                    delegateStrategy.parse(resp, template)
-                }
-            val paginator = AsyncPaginator(sender, initialRequest(), observingStrategy, executor = walkPool)
-
-            org.slf4j.MDC.clear()
-            org.slf4j.MDC.put("reqId", "caller-42")
-            val future =
-                paginator.forEachAsync {
-                    consumerMdc.add(org.slf4j.MDC.get("reqId") to org.slf4j.MDC.get("stale"))
-                }
-            // Clear caller MDC immediately to ensure snapshot was captured at startWalk.
-            org.slf4j.MDC.clear()
-
-            future.get(10, TimeUnit.SECONDS)
-
-            val expectedMdc = listOf<Pair<String?, String?>>("caller-42" to null, "caller-42" to null)
-            assertEquals(expectedMdc, sendMdc)
-            assertEquals(expectedMdc, parseMdc)
-            assertEquals(expectedMdc, consumerMdc)
-
-            val restoredWorkerMdc =
-                walkPool.submit<Pair<String?, String?>> {
-                    org.slf4j.MDC.get("reqId") to org.slf4j.MDC.get("stale")
+        withMdcAdapter(BasicMDCAdapter()) {
+            val walkPool = Executors.newSingleThreadExecutor()
+            val ioPool = Executors.newSingleThreadExecutor()
+            try {
+                // Seed worker thread BEFORE setting caller MDC so InheritableThreadLocal cannot explain propagation.
+                walkPool.submit {
+                    MDC.clear()
+                    MDC.put("stale", "worker-value")
                 }.get(10, TimeUnit.SECONDS)
-            assertEquals(
-                null to "worker-value",
-                restoredWorkerMdc,
-                "walkExecutor thread must restore its prior MDC after each task",
-            )
-        } finally {
-            walkPool.shutdownNow()
-            ioPool.shutdownNow()
-            org.slf4j.MDC.clear()
-            field.set(null, originalAdapter)
+
+                val sendMdc = CopyOnWriteArrayList<Pair<String?, String?>>()
+                val parseMdc = CopyOnWriteArrayList<Pair<String?, String?>>()
+                val consumerMdc = CopyOnWriteArrayList<Pair<String?, String?>>()
+                val sender = twoPageMdcSender(ioPool, sendMdc)
+                val delegateStrategy = strategy()
+                val observingStrategy =
+                    PaginationStrategy<String> { resp, template ->
+                        parseMdc.add(MDC.get("reqId") to MDC.get("stale"))
+                        delegateStrategy.parse(resp, template)
+                    }
+                val paginator = AsyncPaginator(sender, initialRequest(), observingStrategy, executor = walkPool)
+
+                MDC.clear()
+                MDC.put("reqId", "caller-42")
+                val future =
+                    paginator.forEachAsync {
+                        consumerMdc.add(MDC.get("reqId") to MDC.get("stale"))
+                    }
+                // Clear caller MDC immediately to ensure snapshot was captured at startWalk.
+                MDC.clear()
+
+                future.get(10, TimeUnit.SECONDS)
+
+                val expectedMdc = listOf<Pair<String?, String?>>("caller-42" to null, "caller-42" to null)
+                assertEquals(expectedMdc, sendMdc)
+                assertEquals(expectedMdc, parseMdc)
+                assertEquals(expectedMdc, consumerMdc)
+
+                val restoredWorkerMdc =
+                    walkPool.submit<Pair<String?, String?>> {
+                        MDC.get("reqId") to MDC.get("stale")
+                    }.get(10, TimeUnit.SECONDS)
+                assertEquals(
+                    null to "worker-value",
+                    restoredWorkerMdc,
+                    "walkExecutor thread must restore its prior MDC after each task",
+                )
+            } finally {
+                walkPool.shutdownNow()
+                ioPool.shutdownNow()
+                MDC.clear()
+            }
         }
     }
+
+    private fun twoPageMdcSender(
+        ioPool: Executor,
+        sendMdc: MutableList<Pair<String?, String?>>,
+    ): Sender =
+        asyncSender(defaultExecutor = null) { req ->
+            sendMdc.add(MDC.get("reqId") to MDC.get("stale"))
+            CompletableFuture.supplyAsync(
+                {
+                    if (req.url.toString().endsWith("/items")) {
+                        textResponse(
+                            req,
+                            "a",
+                            extraHeaders = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\""),
+                        )
+                    } else {
+                        textResponse(req, "b")
+                    }
+                },
+                ioPool,
+            )
+        }
 }
 
 private class ManualExecutor : Executor {

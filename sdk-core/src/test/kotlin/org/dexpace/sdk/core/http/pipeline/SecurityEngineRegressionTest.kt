@@ -49,10 +49,10 @@ import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
+import org.dexpace.sdk.core.testing.withMdcAdapter
 import org.dexpace.sdk.io.OkioIoProvider
 import org.slf4j.MDC
 import org.slf4j.helpers.BasicMDCAdapter
-import org.slf4j.spi.MDCAdapter
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
@@ -846,60 +846,66 @@ class SecurityEngineRegressionTest {
 
     @Test
     fun `Sender default sendAsync and response handler overloads propagate and restore caller MDC`() {
-        val originalAdapter: MDCAdapter? = MDC.getMDCAdapter()
-        val mdcField = MDC::class.java.getDeclaredField("MDC_ADAPTER").apply { isAccessible = true }
-        mdcField.set(null, BasicMDCAdapter())
-        MDC.clear()
-        val pool = Executors.newSingleThreadExecutor()
-        try {
-            // Seed stale MDC on the worker thread to verify restoration (not leaking caller MDC).
-            pool.submit { MDC.put("workerKey", "stale") }.get(5, TimeUnit.SECONDS)
-
-            val seenInSend = AtomicReference<String?>()
-            val seenWorkerInSend = AtomicReference<String?>()
-            val seenInHandler = AtomicReference<String?>()
-            val customSender =
-                Sender { req, _ ->
-                    seenInSend.set(MDC.get("reqId"))
-                    seenWorkerInSend.set(MDC.get("workerKey"))
-                    MDC.put("mutated", "yes")
-                    okResponse(req)
-                }
-
-            MDC.put("reqId", "corr-123")
-            val handled =
-                try {
-                    customSender
-                        .sendAsync(
-                            getRequest("https://api.example/mdc"),
-                            ResponseHandler { resp ->
-                                seenInHandler.set(MDC.get("reqId"))
-                                resp.status.code
-                            },
-                            RequestOptions.EMPTY,
-                            pool,
-                        )
-                        .get(5, TimeUnit.SECONDS)
-                } finally {
-                    MDC.clear()
-                }
-            assertEquals(200, handled)
-            assertEquals("corr-123", seenInSend.get(), "default Sender.sendAsync must propagate caller MDC")
-            assertNull(seenWorkerInSend.get(), "stale worker MDC must not bleed into send")
-            assertEquals("corr-123", seenInHandler.get(), "ResponseHandler must receive caller MDC")
-
-            // Verify HttpPipeline.sendAsync(req, handler, opts, pool) also restores MDC in handler.
-            val seenInPipelineHandler = AtomicReference<String?>()
-            val pipeline =
-                HttpPipeline.builder(FakeHttpTransport(asyncMode = true).respond { req, _ -> okResponse(req) })
-                    .build()
-            MDC.put("reqId", "pipe-456")
+        withMdcAdapter(BasicMDCAdapter()) {
+            MDC.clear()
+            val pool = Executors.newSingleThreadExecutor()
             try {
-                pipeline
+                // Seed stale MDC on the worker thread to verify restoration (not leaking caller MDC).
+                pool.submit { MDC.put("workerKey", "stale") }.get(5, TimeUnit.SECONDS)
+
+                val seenInSend = AtomicReference<String?>()
+                val seenWorkerInSend = AtomicReference<String?>()
+                val customSender =
+                    Sender { req, _ ->
+                        seenInSend.set(MDC.get("reqId"))
+                        seenWorkerInSend.set(MDC.get("workerKey"))
+                        MDC.put("mutated", "yes")
+                        okResponse(req)
+                    }
+                val (handled, seenInHandler) =
+                    sendCapturingReqIdMdc(customSender, "https://api.example/mdc", "corr-123", pool)
+                assertEquals(200, handled)
+                assertEquals("corr-123", seenInSend.get(), "default Sender.sendAsync must propagate caller MDC")
+                assertNull(seenWorkerInSend.get(), "stale worker MDC must not bleed into send")
+                assertEquals("corr-123", seenInHandler, "ResponseHandler must receive caller MDC")
+
+                // Verify HttpPipeline.sendAsync(req, handler, opts, pool) also restores MDC in handler.
+                val pipeline =
+                    HttpPipeline.builder(FakeHttpTransport(asyncMode = true).respond { req, _ -> okResponse(req) })
+                        .build()
+                val (_, seenInPipelineHandler) =
+                    sendCapturingReqIdMdc(pipeline, "https://api.example/pipe-mdc", "pipe-456", pool)
+                assertEquals("pipe-456", seenInPipelineHandler, "pipeline ResponseHandler must receive caller MDC")
+
+                // Verify worker thread's prior MDC was restored and handler/send mutations cleared.
+                val afterWorker =
+                    pool
+                        .submit<Pair<String?, String?>> { MDC.get("workerKey") to MDC.get("mutated") }
+                        .get(5, TimeUnit.SECONDS)
+                assertEquals("stale" to null, afterWorker)
+                pool.submit { MDC.clear() }.get(5, TimeUnit.SECONDS)
+            } finally {
+                pool.shutdownNow()
+                MDC.clear()
+            }
+        }
+    }
+
+    private fun sendCapturingReqIdMdc(
+        sender: Sender,
+        url: String,
+        reqId: String,
+        pool: Executor,
+    ): Pair<Int, String?> {
+        val seenInHandler = AtomicReference<String?>()
+        MDC.put("reqId", reqId)
+        val status =
+            try {
+                sender
                     .sendAsync(
-                        getRequest("https://api.example/pipe-mdc"),
+                        getRequest(url),
                         ResponseHandler { resp ->
-                            seenInPipelineHandler.set(MDC.get("reqId"))
+                            seenInHandler.set(MDC.get("reqId"))
                             resp.status.code
                         },
                         RequestOptions.EMPTY,
@@ -909,20 +915,7 @@ class SecurityEngineRegressionTest {
             } finally {
                 MDC.clear()
             }
-            assertEquals("pipe-456", seenInPipelineHandler.get(), "pipeline ResponseHandler must receive caller MDC")
-
-            // Verify worker thread's prior MDC was restored and handler/send mutations cleared.
-            val afterWorker =
-                pool
-                    .submit<Pair<String?, String?>> { MDC.get("workerKey") to MDC.get("mutated") }
-                    .get(5, TimeUnit.SECONDS)
-            assertEquals("stale" to null, afterWorker)
-            pool.submit { MDC.clear() }.get(5, TimeUnit.SECONDS)
-        } finally {
-            pool.shutdownNow()
-            MDC.clear()
-            mdcField.set(null, originalAdapter)
-        }
+        return status to seenInHandler.get()
     }
 
     // ---- 10. Headers.forEachEntry ----

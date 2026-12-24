@@ -550,20 +550,7 @@ internal object ContractScenarios {
                 call.onAbort { abortRan.countDown() }
                 ContractDefaults.okResponse(req)
             }
-            val builder =
-                harness.pipeline(plugin)
-                    .eventSink(CallFinishedSink(callFinished))
-                    .intercept(Position.ATTEMPT, Order.before(plugin.id)) { req, chain ->
-                        val response = chain.proceed(req)
-                        entered.countDown()
-                        try {
-                            chain.call.await(holdFuture)
-                            response
-                        } finally {
-                            exited.countDown()
-                        }
-                    }
-            val pipeline = ContractHelpers.buildOrAssume(builder)
+            val pipeline = buildMidInterceptorPipeline(harness, plugin, callFinished, entered, exited, holdFuture)
             val started = startCancelable(route, pipeline, baseRequest, options, isDirect)
             try {
                 assertTrue(
@@ -592,6 +579,30 @@ internal object ContractScenarios {
             )
             harness.assertEveryResponseClosedOnce()
         }
+    }
+
+    private fun buildMidInterceptorPipeline(
+        harness: PluginHarness,
+        plugin: HttpPlugin,
+        callFinished: CountDownLatch,
+        entered: CountDownLatch,
+        exited: CountDownLatch,
+        holdFuture: CompletableFuture<Unit>,
+    ): HttpPipeline {
+        val builder =
+            harness.pipeline(plugin)
+                .eventSink(CallFinishedSink(callFinished))
+                .intercept(Position.ATTEMPT, Order.before(plugin.id)) { req, chain ->
+                    val response = chain.proceed(req)
+                    entered.countDown()
+                    try {
+                        chain.call.await(holdFuture)
+                        response
+                    } finally {
+                        exited.countDown()
+                    }
+                }
+        return ContractHelpers.buildOrAssume(builder)
     }
 
     private fun startCancelable(
