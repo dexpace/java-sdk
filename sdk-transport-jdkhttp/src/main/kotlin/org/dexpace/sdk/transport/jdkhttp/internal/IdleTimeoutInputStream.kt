@@ -9,6 +9,7 @@ package org.dexpace.sdk.transport.jdkhttp.internal
 
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.io.InputStream
 import java.net.SocketTimeoutException
@@ -94,8 +95,7 @@ internal class IdleTimeoutInputStream(
                 }
             }
         if (timedOut) {
-            closeQuietly(delegate)
-            throw readTimeoutException(caughtIo)
+            throw closeSuppressing(delegate, readTimeoutException(caughtIo))
         }
         if (caughtIo != null) {
             throw caughtIo

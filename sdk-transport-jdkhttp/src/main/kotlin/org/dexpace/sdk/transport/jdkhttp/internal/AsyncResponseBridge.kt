@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.io.InputStream
 import java.io.UncheckedIOException
@@ -45,9 +46,14 @@ internal fun bridgeAsyncResponse(
             error != null -> result.completeExceptionally(TransportFailures.classifyAsync(error, call))
             jdkResponse == null ->
                 result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
-            call.isCancelled || result.isDone -> {
-                closeQuietly(jdkResponse.body())
-                result.completeExceptionally(TransportFailures.classifyAsync(IOException("Call cancelled"), call))
+            result.isDone -> closeQuietly(jdkResponse.body())
+            call.isCancelled -> {
+                val reported =
+                    closeSuppressing(
+                        jdkResponse.body(),
+                        TransportFailures.classifyAsync(IOException("Call cancelled"), call),
+                    )
+                result.completeExceptionally(reported)
             }
             else -> {
                 val adapted =
