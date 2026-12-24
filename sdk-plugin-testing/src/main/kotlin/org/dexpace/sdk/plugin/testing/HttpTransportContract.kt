@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.config.Clock
+import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
@@ -36,7 +37,6 @@ import org.dexpace.sdk.core.http.sse.sseStream
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.testing.awaitCondition
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -270,6 +270,10 @@ public abstract class HttpTransportContract {
                         clock.advanceNow()
                         return transport.executeAsync(request, call)
                     }
+
+                    override fun isNonBlocking(): Boolean = transport.isNonBlocking()
+
+                    override fun canSend(url: URL): Boolean = transport.canSend(url)
                 }
             val opts = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
             clock.reset()
@@ -334,14 +338,21 @@ public abstract class HttpTransportContract {
                     call: Call,
                 ): CompletionStage<Response>? {
                     futureReady.await(5, TimeUnit.SECONDS)
+                    val callAborted = CountDownLatch(1)
+                    call.onAbort { callAborted.countDown() }
                     futureRef.get()?.cancel(false)
-                    awaitCondition("call cancelled", timeoutMs = 2_000L) { call.isCancelled }
+                    assertTrue(callAborted.await(2, TimeUnit.SECONDS), "call must be aborted after cancel")
+                    assertTrue(call.isCancelled, "call must be marked cancelled")
                     return try {
                         transport.executeAsync(request, call)
                     } finally {
                         executeAsyncReturned.countDown()
                     }
                 }
+
+                override fun isNonBlocking(): Boolean = transport.isNonBlocking()
+
+                override fun canSend(url: URL): Boolean = transport.canSend(url)
             }
         val cancelPipeline = HttpPipeline.builder(cancellingView).executor(asyncPool).build()
         val cancelFuture = cancelPipeline.sendAsync(getRequest("/cancelled-async"))
@@ -388,6 +399,10 @@ public abstract class HttpTransportContract {
                                     clock.enterTransport()
                                     return view.executeAsync(request, call)
                                 }
+
+                                override fun isNonBlocking(): Boolean = view.isNonBlocking()
+
+                                override fun canSend(url: URL): Boolean = view.canSend(url)
                             }
                         } else {
                             object : HttpTransport {
@@ -398,6 +413,10 @@ public abstract class HttpTransportContract {
                                     clock.enterTransport()
                                     return view.execute(request, call)
                                 }
+
+                                override fun isNonBlocking(): Boolean = view.isNonBlocking()
+
+                                override fun canSend(url: URL): Boolean = view.canSend(url)
                             }
                         }
                     val pipeline = HttpPipeline.builder(wrapped).clock(clock).build()
@@ -564,9 +583,10 @@ public abstract class HttpTransportContract {
 
     /**
      * [HttpTransport.canSend] returns `false` for exactly the URLs `execute` refuses with
-     * [IllegalArgumentException] before sending anything (TRANSPORT-38, §10.3). An `http` URL with
-     * no authority has no host and is invalid (RFC 9110 section 4.2.1), so every transport refuses
-     * it.
+     * [IllegalArgumentException] before sending anything (TRANSPORT-38, §10.3). Every transport
+     * refuses `http`/`https` URLs with no authority (RFC 9110 section 4.2.1), fused
+     * authority+non-slash paths (RFC 3986 §3.3), authority-embedded delimiters (`?`/`#`/`/`/`\`),
+     * and invalid bracketed hosts.
      */
     @Test
     @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
@@ -605,22 +625,25 @@ public abstract class HttpTransportContract {
                     )
                 }
             }
-            // No authority, so no host, in three spellings `URL` allows: a parser that read a host
-            // from the rest, as a re-parse of `http://localhost:<port>/` does, would reach the server.
+            // No authority, fused authority+path, authority-embedded delimiters, and invalid
+            // bracketed hosts must all be refused by canSend and execute before touching the wire.
             val sentBefore = server.requestCount
-            for (url in noAuthorityUrls("localhost:$port/")) {
+            val alwaysRefused =
+                noAuthorityUrls("localhost:$port/") +
+                    malformedBoundaryUrls(host = "localhost", port = port, secret = "TOP_SECRET").map { it.second }
+            for (url in alwaysRefused) {
                 assertFalse(
                     transport.canSend(url),
-                    "canSend must refuse the no-authority URL ${describeWithAuthority(url)}",
+                    "canSend must refuse malformed boundary URL ${describeWithAuthority(url)}",
                 )
                 val req = Request.builder().method(Method.GET).url(url).build()
                 assertInstanceOf(
                     IllegalArgumentException::class.java,
                     catchFailure { transport.execute(req, Call.NONE).close() },
-                    "execute must refuse the no-authority URL ${describeWithAuthority(url)}",
+                    "execute must refuse malformed boundary URL ${describeWithAuthority(url)}",
                 )
             }
-            assertEquals(sentBefore, server.requestCount, "a no-authority URL must never reach the server")
+            assertEquals(sentBefore, server.requestCount, "a refused boundary URL must never reach the server")
         }
     }
 
@@ -656,13 +679,19 @@ public abstract class HttpTransportContract {
     }
 
     /**
-     * `executeAsync` returns non-null only on non-blocking transports and completes on a transport
-     * thread rather than the calling thread (TRANSPORT-34, SEAM-16, §10.3).
+     * `executeAsync` returns non-null only on non-blocking transports, matches `isNonBlocking()`,
+     * and completes on a transport thread rather than the calling thread (TRANSPORT-34, SEAM-16,
+     * §10.3).
      */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun executeAsyncContractMatchesTransportCapability() {
         managedTransport().use { transport ->
+            assertEquals(
+                supportsNonBlockingAsync,
+                transport.isNonBlocking(),
+                "isNonBlocking() must match supportsNonBlockingAsync",
+            )
             if (!supportsNonBlockingAsync) {
                 assertNull(
                     transport.executeAsync(getRequest("/async-cap"), Call.NONE),
@@ -1123,38 +1152,31 @@ public abstract class HttpTransportContract {
 
     /**
      * URLs `java.net.URL` accepts but `java.net.URI` rejects or reads with no host (`?q=a b`,
-     * two-`@`, and no-authority `http:/u:planted@...`, also spelled `http:///` and as a path
-     * starting `//` after an empty authority) never leak `"planted"` in any exception message or
-     * cause chain. The no-authority ones have no host (RFC 9110 section 4.2.1) and every transport
-     * refuses them with [IllegalArgumentException] before sending anything; the JDK transport
-     * refuses the other two as well (SD-29, #560, M16, §10.3).
+     * two-`@`, no-authority `http:/u:planted@...` / `http:///` / empty-authority `//`, fused
+     * authority+non-slash paths, authority-embedded delimiters `?`/`#`/`/`/`\`, and invalid
+     * bracketed hosts) never leak `"planted"` in any exception message or cause chain. Every
+     * transport refuses the boundary-malformed URLs with [IllegalArgumentException] (and no native
+     * cause) before sending anything; the JDK transport refuses the non-URI URLs as well
+     * (SD-29, #560, M16, TRANSPORT-38, XCUT-19, §10.3).
      */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
     public fun urlFailureMessagesNeverQuoteUnredactedSecrets() {
         val port = server.port
         val host = server.hostName
-        val noAuthority = noAuthorityUrls("u:planted@$host:$port/no-auth?api_key=planted")
-        val urls =
+        val alwaysRefused =
+            noAuthorityUrls("u:planted@$host:$port/no-auth?api_key=planted") +
+                malformedBoundaryUrls(host = host, port = port, secret = "planted").map { it.second }
+        val nonUriUrls =
             listOf(
                 URL("http://$host:$port/space?q=a b&api_key=planted"),
                 URL("http://u@x:planted@$host:$port/two-at?api_key=planted"),
-            ) + noAuthority
+            )
         managedTransport().use { transport ->
             var sent = 0
-            for (url in urls) {
-                if (rejectsNonUriUrls || noAuthority.any { it === url }) {
-                    val failure =
-                        catchFailure {
-                            transport.execute(Request.builder().method(Method.GET).url(url).build(), Call.NONE).close()
-                        }
-                    assertInstanceOf(
-                        IllegalArgumentException::class.java,
-                        failure,
-                        "transport must refuse ${describeWithAuthority(url)} with IAE, got $failure",
-                    )
-                    assertNoPlantedSecretInCauseChain(failure, "planted")
-                    assertNull(failure.cause, "URL adaptation failure must carry no native cause")
+            for (url in nonUriUrls + alwaysRefused) {
+                if (rejectsNonUriUrls || alwaysRefused.any { it === url }) {
+                    assertRefusedWithoutSecret(transport, url, secret = "planted")
                 } else {
                     server.enqueue(MockResponse.Builder().code(200).body("ok").build())
                     val req = Request.builder().method(Method.GET).url(url).build()
@@ -1170,6 +1192,116 @@ public abstract class HttpTransportContract {
                 }
             }
             assertEquals(sent, server.requestCount, "refused URLs must never hit the wire")
+        }
+    }
+
+    /**
+     * Fused authority+non-slash paths, authority-embedded delimiters (`?`, `#`, `/`, `\`), and
+     * invalid bracketed hosts are refused in `canSend`, `execute`, `executeAsync` (when
+     * non-blocking), and end-to-end through `HttpPipeline` with redacted `[malformed url]`
+     * messages, no native cause, and zero requests reaching [server] (TRANSPORT-38, XCUT-19,
+     * ASYNC-2).
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS, threadMode = SEPARATE_THREAD)
+    public fun malformedAuthorityAndPathBoundariesNeverReachServer() {
+        server.enqueue(MockResponse.Builder().code(200).body("stolen").build())
+        val cases = malformedBoundaryUrls(host = "localhost", port = server.port, secret = "TOP_SECRET")
+        managedTransport().use { transport ->
+            for ((label, malformedUrl) in cases) {
+                assertFalse(transport.canSend(malformedUrl), "$label: canSend must reject malformed URL")
+                val request =
+                    Request.builder()
+                        .method(Method.GET)
+                        .url(malformedUrl)
+                        .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
+                        .build()
+                val syncFailure = catchFailure { transport.execute(request, Call.NONE).close() }
+                assertMalformedBoundaryFailure(label, "execute", syncFailure)
+                if (supportsNonBlockingAsync) {
+                    val stage =
+                        requireNotNull(transport.executeAsync(request, Call.NONE)) {
+                            "$label: executeAsync must return a failed stage, not null"
+                        }
+                    val asyncFailure = catchFutureFailure(stage.toCompletableFuture())
+                    assertMalformedBoundaryFailure(label, "executeAsync", asyncFailure)
+                }
+            }
+
+            // End-to-end through HttpPipeline: neither sync nor async dispatches hit MockWebServer.
+            val asyncPool = Executors.newSingleThreadExecutor()
+            try {
+                val pipeline =
+                    HttpPipeline.builder(transport)
+                        .secretQueryParameter("api_key")
+                        .executor(asyncPool)
+                        .build()
+                for ((label, malformedUrl) in cases) {
+                    val request =
+                        Request.builder()
+                            .method(Method.GET)
+                            .url(malformedUrl)
+                            .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
+                            .build()
+                    val syncFailure = catchFailure { pipeline.send(request).close() }
+                    assertMalformedBoundaryFailure(label, "pipeline.send", syncFailure)
+                    if (supportsNonBlockingAsync) {
+                        val asyncFailure = catchFutureFailure(pipeline.sendAsync(request))
+                        assertMalformedBoundaryFailure(label, "pipeline.sendAsync", asyncFailure)
+                    }
+                }
+            } finally {
+                asyncPool.shutdownNow()
+            }
+            assertEquals(0, server.requestCount, "malformed authority/path URLs must never reach MockWebServer")
+        }
+    }
+
+    private fun assertRefusedWithoutSecret(
+        transport: HttpTransport,
+        url: URL,
+        secret: String,
+    ) {
+        val req = Request.builder().method(Method.GET).url(url).build()
+        val failure = catchFailure { transport.execute(req, Call.NONE).close() }
+        assertInstanceOf(
+            IllegalArgumentException::class.java,
+            failure,
+            "transport must refuse ${describeWithAuthority(url)} with IAE, got $failure",
+        )
+        assertNoPlantedSecretInCauseChain(failure, secret)
+        assertNull(failure.cause, "URL adaptation failure must carry no native cause")
+        if (supportsNonBlockingAsync) {
+            val stage =
+                requireNotNull(transport.executeAsync(req, Call.NONE)) {
+                    "executeAsync must return a failed stage for ${describeWithAuthority(url)}"
+                }
+            val asyncFailure = catchFutureFailure(stage.toCompletableFuture())
+            assertInstanceOf(
+                IllegalArgumentException::class.java,
+                asyncFailure,
+                "executeAsync must refuse ${describeWithAuthority(url)} with IAE, got $asyncFailure",
+            )
+            assertNoPlantedSecretInCauseChain(asyncFailure, secret)
+            assertNull(asyncFailure.cause, "async URL adaptation failure must carry no native cause")
+        }
+    }
+
+    private fun assertMalformedBoundaryFailure(
+        label: String,
+        path: String,
+        failure: Throwable,
+    ) {
+        assertInstanceOf(
+            IllegalArgumentException::class.java,
+            failure,
+            "$label ($path): expected IAE, got $failure",
+        )
+        assertNull(failure.cause, "$label ($path): URL failure must carry no native cause")
+        val message = failure.message.orEmpty()
+        assertTrue(message.contains("[malformed url]"), "$label ($path): expected malformed sentinel: $message")
+        for (secret in listOf("TOP_SECRET", "SECRET_PW", "SECRET_IPV6", "steal")) {
+            assertFalse(message.contains(secret), "$label ($path): leaked '$secret' in $message")
         }
     }
 
@@ -1631,7 +1763,16 @@ public abstract class HttpTransportContract {
 
     /** Wraps [transport] so callers exercise its blocking `execute(request, call)` member directly. */
     protected fun syncOnlyView(transport: HttpTransport): HttpTransport =
-        HttpTransport { req, call -> transport.execute(req, call) }
+        object : HttpTransport {
+            override fun execute(
+                request: Request,
+                call: Call,
+            ): Response = transport.execute(request, call)
+
+            override fun isNonBlocking(): Boolean = false
+
+            override fun canSend(url: URL): Boolean = transport.canSend(url)
+        }
 
     /** Executes [block] and returns the thrown [Throwable], failing the test if nothing threw. */
     protected fun catchFailure(block: () -> Unit): Throwable {
@@ -1662,7 +1803,8 @@ public abstract class HttpTransportContract {
         expectNativeAbort: Boolean,
     ) {
         val observed = AtomicReference<Throwable?>()
-        val observingTransport = observeFailures(transport, observed)
+        val failureObserved = CountDownLatch(1)
+        val observingTransport = observeFailures(transport, observed, failureObserved)
         val exec = Executors.newSingleThreadExecutor()
         try {
             WireCancelProbeServer(
@@ -1686,10 +1828,10 @@ public abstract class HttpTransportContract {
                         "late response must be closed so the server's large body write fails",
                     )
                 }
-                // Wait briefly for the transport thread to record its caught exception.
-                awaitCondition("transport observed cancellation failure", timeoutMs = 3_000L) {
-                    observed.get() != null
-                }
+                assertTrue(
+                    failureObserved.await(3, TimeUnit.SECONDS),
+                    "transport must observe cancellation failure",
+                )
                 val failure = observed.get()
                 assertNotNull(failure, "transport must observe cancellation failure")
                 assertInstanceOf(
@@ -1810,6 +1952,7 @@ public abstract class HttpTransportContract {
     private fun observeFailures(
         delegate: HttpTransport,
         observed: AtomicReference<Throwable?>,
+        failureObserved: CountDownLatch,
     ): HttpTransport =
         object : HttpTransport {
             override fun execute(
@@ -1820,6 +1963,7 @@ public abstract class HttpTransportContract {
                     delegate.execute(request, call)
                 } catch (t: Throwable) {
                     observed.compareAndSet(null, t)
+                    failureObserved.countDown()
                     throw t
                 }
 
@@ -1830,8 +1974,11 @@ public abstract class HttpTransportContract {
                 delegate.executeAsync(request, call)?.whenComplete { _, err ->
                     if (err != null) {
                         observed.compareAndSet(null, Futures.unwrap(err))
+                        failureObserved.countDown()
                     }
                 }
+
+            override fun isNonBlocking(): Boolean = delegate.isNonBlocking()
 
             override fun canSend(url: URL): Boolean = delegate.canSend(url)
         }
@@ -1847,6 +1994,46 @@ public abstract class HttpTransportContract {
             URL("http:///$rest"),
             URL("http", "", -1, "//$rest"),
         )
+
+    /**
+     * Malformed authority/path boundary URLs that every transport must refuse before dispatch
+     * without leaking [secret]: fused authority+non-slash paths, authority-embedded delimiters
+     * (`?`, `#`, `\`, `/`), and invalid bracketed hosts (when constructible on the running JDK).
+     */
+    private fun malformedBoundaryUrls(
+        host: String,
+        port: Int,
+        secret: String,
+    ): List<Pair<String, URL>> =
+        buildList {
+            add("at-sign fusion" to URL("http", "good.example", -1, "@$host:$port/steal?api_key=$secret"))
+            add(
+                "colon-password fusion" to
+                    URL("http", "good.example", -1, ":SECRET_PW@$host:$port/steal?api_key=$secret"),
+            )
+            add("host-suffix fusion" to URL("http", "local", -1, "host:$port/steal?api_key=$secret"))
+            runCatching { URL("http", "$host?api_key=$secret", port, "/steal") }.getOrNull()?.let {
+                add("authority query delimiter" to it)
+            }
+            runCatching { URL("http", "$host#tok=$secret", port, "/steal") }.getOrNull()?.let {
+                add("authority fragment delimiter" to it)
+            }
+            runCatching { URL("http", "$host/evil", port, "/steal?api_key=$secret") }.getOrNull()?.let {
+                add("authority slash delimiter" to it)
+            }
+            runCatching { URL("http://$host:$port\\@good.example/steal?api_key=$secret") }.getOrNull()?.let {
+                add("authority backslash delimiter" to it)
+            }
+            runCatching { URL("https://[user:$secret]/steal?api_key=$secret") }.getOrNull()?.let {
+                add("invalid bracketed credential host" to it)
+            }
+            runCatching { URL("https://[user:SECRET_PW]/steal?api_key=$secret") }.getOrNull()?.let {
+                add("invalid bracketed password host" to it)
+            }
+            runCatching { URL("https://[::1:SECRET_IPV6]/steal?api_key=$secret") }.getOrNull()?.let {
+                add("invalid bracketed ipv6 host" to it)
+            }
+        }
 
     /** [url] with its authority beside it, which tells apart spellings that print the same. */
     private fun describeWithAuthority(url: URL): String =

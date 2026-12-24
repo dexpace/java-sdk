@@ -13,14 +13,19 @@ import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.config.Clock
 import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.TestExecutors.okResponse
 import org.dexpace.sdk.core.http.pipeline.events.SecretStripped
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.UrlResolver
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.pagination.LinkHeaderPaginationStrategy
 import org.dexpace.sdk.core.pagination.PageInfo
 import org.dexpace.sdk.core.pagination.PaginationStrategy
 import org.dexpace.sdk.core.pagination.Paginator
@@ -36,6 +41,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -142,6 +149,10 @@ class UrlBoundaryGuardSweepTest {
         for ((label, fusedUrl) in fusedAuthorityPathCandidates()) {
             assertFailsWith<MalformedURLException>("$label: stripUserinfo must reject fused authority+path") {
                 UrlParts.stripUserinfo(fusedUrl)
+            }
+            assertFalse(defaultCanSendTransport.canSend(fusedUrl), "$label: default canSend must reject fused URL")
+            assertFailsWith<IllegalArgumentException>("$label: requireValidAuthorityAndPath must reject fused URL") {
+                UrlParts.requireValidAuthorityAndPath(fusedUrl)
             }
             assertFalse(Origin.hasValidOrigin(fusedUrl), "$label: hasValidOrigin must be false")
             assertNull(Origin.of(fusedUrl), "$label: Origin.of must be null")
@@ -302,18 +313,22 @@ class UrlBoundaryGuardSweepTest {
         twoAtPipeline.send(Request.builder().get().url("https://seed.example/").build()).close()
         assertEquals("http://evil.example/p?keep=1#frag", twoAtTransport.requests.single().url.toExternalForm())
 
-        // Fused authority+path without headers/query still drops its authority to an unaddressable URL.
+        // Fused authority+path without headers/query still drops its authority to an unaddressable
+        // URL without emitting SecretStripped.
         val fusedOnlyUrl = URL("http", "good.example", -1, ":SECRET_PW@evil.example/steal")
+        val fusedEvents = mutableListOf<SecretStripped>()
         val fusedOnlyTransport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val fusedOnlyPipeline =
             HttpPipeline.builder(fusedOnlyTransport)
                 .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().url(fusedOnlyUrl).build() }
+                .eventSink(secretStrippedSink(fusedEvents))
                 .build()
         fusedOnlyPipeline.send(Request.builder().get().url("http://good.example/").build()).close()
         val sentFusedOnly = fusedOnlyTransport.requests.single().url
         assertEquals("", sentFusedOnly.authority)
         assertEquals("", sentFusedOnly.host)
         assertTrue(UrlParts.hasNoAuthority(sentFusedOnly))
+        assertTrue(fusedEvents.isEmpty(), "malformed-only neutralization must not emit SecretStripped")
     }
 
     @Test
@@ -575,6 +590,359 @@ class UrlBoundaryGuardSweepTest {
             "no-match stripUntrusted allocated $bytesPerCall B/call " +
                 "($allocated B total over $ALLOC_MEASURED_CALLS calls)",
         )
+    }
+
+    private fun authorityDelimiterCandidates(): List<Pair<String, URL>> =
+        buildList {
+            tryUrl("http", "good.example?api_key=TOP_SECRET", -1, "/p?api_key=K1&keep=1#frag")?.let {
+                add("authority query delimiter" to it)
+            }
+            tryUrl("http", "good.example#tok=TOP_SECRET", -1, "/p?api_key=K1&keep=1#frag")?.let {
+                add("authority fragment delimiter" to it)
+            }
+            tryUrl("http", "good.example/evil", -1, "/p?api_key=K1&keep=1#frag")?.let {
+                add("authority slash delimiter" to it)
+            }
+            tryUrl("http", "good.example\\evil", -1, "/p?api_key=K1&keep=1#frag")?.let {
+                add("authority backslash host delimiter" to it)
+            }
+            runCatching { URL("http://localhost:8080\\@good.example/steal?api_key=K1&keep=1#frag") }.getOrNull()?.let {
+                add("authority backslash before at-sign" to it)
+            }
+        }
+
+    @Test
+    fun `authority-embedded delimiters are rejected across UrlParts, Origin, Redactor, and canSend`() {
+        val goodRoot = URL("http://good.example/v1")
+        val trustedPipeline =
+            HttpPipeline.builder(HttpTransport { req, _ -> okResponse(req) })
+                .trustOrigin("http://good.example")
+                .build()
+        val call =
+            Call(
+                id = 1L,
+                options = RequestOptions.EMPTY,
+                clock = Clock.SYSTEM,
+                trustRoot = goodRoot,
+                plan = trustedPipeline.plan,
+            )
+
+        val candidates = authorityDelimiterCandidates()
+        assertTrue(candidates.isNotEmpty(), "expected authority delimiter URLs on this JDK")
+        for ((label, url) in candidates) {
+            assertTrue(UrlParts.hasAuthorityDelimiter(url.authority), "$label: hasAuthorityDelimiter must be true")
+            assertTrue(UrlParts.hasMalformedAuthorityOrPath(url), "$label: hasMalformedAuthorityOrPath must be true")
+            assertFalse(defaultCanSendTransport.canSend(url), "$label: default canSend must reject")
+            val reqErr =
+                assertFailsWith<IllegalArgumentException>("$label: requireValidAuthorityAndPath must reject") {
+                    UrlParts.requireValidAuthorityAndPath(url)
+                }
+            assertTrue(reqErr.message.orEmpty().contains(UrlRedactor.MALFORMED), "$label: ${reqErr.message}")
+            assertFalse(reqErr.message.orEmpty().contains("TOP_SECRET"), "$label: leaked secret in ${reqErr.message}")
+
+            assertFailsWith<MalformedURLException>("$label: stripUserinfo must reject") {
+                UrlParts.stripUserinfo(url)
+            }
+            val fallback =
+                UrlParts.rebuildUrl(
+                    url = url,
+                    authority = url.authority,
+                    atIndex = UrlParts.userinfoEndIndex(url.authority),
+                    query = url.query,
+                    fallbackOnMalformed = true,
+                )
+            assertEquals("", fallback.authority, "$label: fallback rebuildUrl must drop authority")
+            assertTrue(UrlParts.hasNoAuthority(fallback), "$label: fallback must report hasNoAuthority")
+
+            assertFalse(Origin.hasValidOrigin(url), "$label: hasValidOrigin must be false")
+            assertNull(Origin.of(url), "$label: Origin.of must be null")
+            assertFalse(Origin.isSameOriginOrIdentity(url, goodRoot), "$label: must not match trustRoot")
+            assertFalse(Origin.isSameOriginOrIdentity(goodRoot, url), "$label: trustRoot must not match delimiter URL")
+            assertFalse(Origin.isSameOriginOrIdentity(url, url), "$label: must not trust itself")
+            assertFalse(Origin.isTrusted(call, url), "$label: call must not trust delimiter URL")
+            assertEquals(UrlRedactor.MALFORMED, Origin.redactedTargetOrigin(url), "$label: targetOrigin")
+
+            assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(url), "$label: UrlRedactor.redact")
+            assertFailsWith<MalformedURLException>("$label: RequestRebuilder.setQueryParam must reject") {
+                RequestRebuilder.setQueryParam(url, "page", "2")
+            }
+        }
+        assertEquals(
+            UrlRedactor.MALFORMED,
+            UrlRedactor.redactUrlValue("http://localhost:8080\\@good.example/steal?api_key=TOP_SECRET"),
+        )
+    }
+
+    @Test
+    fun `authority-embedded delimiters are neutralized by SecretCheck and end Paginator`() {
+        val goodRoot = URL("http://good.example/v1")
+        val initial =
+            Request.builder()
+                .get()
+                .url(goodRoot)
+                .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer SEED_TOKEN")
+                .build()
+
+        for ((label, delimiterUrl) in authorityDelimiterCandidates()) {
+            val events = mutableListOf<SecretStripped>()
+            val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .trustOrigin("http://good.example")
+                    .secretQueryParameter("api_key")
+                    .onRequest(Position.ATTEMPT) { req, _ ->
+                        req.newBuilder()
+                            .url(delimiterUrl)
+                            .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
+                            .build()
+                    }
+                    .eventSink(secretStrippedSink(events))
+                    .build()
+            pipeline.send(Request.builder().get().url(goodRoot).build()).close()
+
+            val sent = transport.requests.single()
+            assertNull(sent.headers.get(HttpHeaderName.AUTHORIZATION), "$label: Authorization must strip")
+            assertEquals("", sent.url.authority, "$label: authority must be dropped")
+            assertTrue(UrlParts.hasNoAuthority(sent.url), "$label: hasNoAuthority must be true")
+            assertEquals("keep=1", sent.url.query, "$label: secret query must strip")
+            assertEquals(UrlRedactor.MALFORMED, events.single().targetOrigin, "$label: event targetOrigin")
+
+            assertPaginatorStopsAtPageOne(label, initial, delimiterUrl)
+        }
+
+        // Delimiter URL without secrets drops authority without emitting SecretStripped.
+        val cleanDelimiterUrl = URL("http", "good.example?x=1", -1, "/p")
+        val noSecretEvents = mutableListOf<SecretStripped>()
+        val noSecretTransport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+        HttpPipeline.builder(noSecretTransport)
+            .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().url(cleanDelimiterUrl).build() }
+            .eventSink(secretStrippedSink(noSecretEvents))
+            .build()
+            .send(Request.builder().get().url(goodRoot).build())
+            .close()
+        assertTrue(UrlParts.hasNoAuthority(noSecretTransport.requests.single().url))
+        assertTrue(noSecretEvents.isEmpty(), "delimiter-only neutralization must not emit SecretStripped")
+    }
+
+    @Test
+    fun `side-call hop 0 neutralizes malformed boundaries without secrets and rejects when carrying secrets`() {
+        val goodRoot = URL("https://good.example/v1")
+        val noSecretMalformedUrls =
+            buildList {
+                add("fused path" to URL("http", "good.example", -1, "@evil.example/steal"))
+                tryUrl("http", "good.example?x=1", -1, "/steal")?.let { add("authority query delimiter" to it) }
+                tryUrl("http", "good.example#frag", -1, "/steal")?.let { add("authority fragment delimiter" to it) }
+                tryUrl("http", "good.example\\evil", -1, "/steal")?.let { add("authority backslash delimiter" to it) }
+            }
+
+        for ((label, badUrl) in noSecretMalformedUrls) {
+            val sideEvents = mutableListOf<SecretStripped>()
+            val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .onRequest(Position.CALL) { req, call ->
+                        call.sideSender.send(Request.builder().get().url(badUrl).build()).close()
+                        req
+                    }
+                    .eventSink(secretStrippedSink(sideEvents))
+                    .build()
+            pipeline.send(Request.builder().get().url(goodRoot).build()).close()
+
+            val sideSent = transport.requests.first()
+            assertEquals("", sideSent.url.authority, "$label: side-call hop 0 must drop malformed authority")
+            assertEquals("", sideSent.url.host, "$label: side-call hop 0 must drop host")
+            assertTrue(UrlParts.hasNoAuthority(sideSent.url), "$label: side-call hop 0 must report hasNoAuthority")
+            assertFalse(defaultCanSendTransport.canSend(sideSent.url), "$label: canSend must reject neutralized URL")
+            assertTrue(sideEvents.isEmpty(), "$label: malformed-only side-call must not emit SecretStripped")
+        }
+
+        // Side-call hop 0 carrying secrets to fused or delimiter URL still rejects with redacted sentinel.
+        val secretMalformedUrls =
+            listOf(
+                URL("http", "good.example", -1, ":SECRET_PW@evil.example/steal?api_key=TOP_SECRET"),
+                URL("http://localhost:8080\\@good.example/steal?api_key=TOP_SECRET"),
+            )
+        for (badUrl in secretMalformedUrls) {
+            val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .secretQueryParameter("api_key")
+                    .onRequest(Position.CALL) { req, call ->
+                        val sideReq =
+                            Request.builder()
+                                .get()
+                                .url(badUrl)
+                                .addHeader(HttpHeaderName.AUTHORIZATION, "Bearer TOP_SECRET")
+                                .build()
+                        val err =
+                            assertFailsWith<IllegalStateException> {
+                                call.sideSender.send(sideReq).close()
+                            }
+                        val msg = err.message.orEmpty()
+                        assertTrue(msg.contains(UrlRedactor.MALFORMED), "expected malformed sentinel: $msg")
+                        assertFalse(msg.contains("SECRET_PW"), "leaked password: $msg")
+                        assertFalse(msg.contains("TOP_SECRET"), "leaked token: $msg")
+                        req
+                    }
+                    .build()
+            pipeline.send(Request.builder().get().url(goodRoot).build()).close()
+        }
+    }
+
+    @Test
+    fun `invalid bracketed and colon-bearing authorities are rejected in UrlParts, Origin, and UrlRedactor`() {
+        val invalidAuthorities =
+            listOf(
+                "[user:SECRET_PW]",
+                "[::1:SECRET_IPV6]",
+                "[::1%25eth0:SECRET_PASS]",
+                "[bad",
+                "[]",
+                "[::1]extra",
+                "user:SECRET_PASS",
+                "[::1]:SECRET_PASS",
+            )
+        for (auth in invalidAuthorities) {
+            assertTrue(UrlParts.hasInvalidAuthorityColon(auth, 0, auth.length), "expected invalid: $auth")
+            val raw = "https://$auth/x?token=SECRET_Q"
+            val redactedValue = UrlRedactor.redactUrlValue(raw)
+            assertEquals(UrlRedactor.MALFORMED, redactedValue, "redactUrlValue must reject $raw")
+            assertFalse(redactedValue.contains("SECRET"), "redactUrlValue leaked secret for $raw: $redactedValue")
+
+            runCatching { URL(raw) }.getOrNull()?.let { parsed ->
+                assertEquals(UrlRedactor.MALFORMED, UrlRedactor.redact(parsed), "redact(URL) must reject $raw")
+                assertFalse(Origin.hasValidOrigin(parsed), "hasValidOrigin must reject $raw")
+                assertNull(Origin.of(parsed), "Origin.of must reject $raw")
+                assertEquals(
+                    UrlRedactor.MALFORMED,
+                    Origin.redactedTargetOrigin(parsed),
+                    "redactedTargetOrigin must reject $raw",
+                )
+            }
+        }
+
+        // Strict RFC 3986 port syntax rejects signed ports, while parsed-URL redaction permits +port.
+        assertTrue(UrlParts.hasInvalidAuthorityColon("api.example:+443", 0, "api.example:+443".length))
+        assertFalse(
+            UrlParts.hasInvalidAuthorityColon(
+                "api.example:+443",
+                0,
+                "api.example:+443".length,
+                allowLeadingPlus = true,
+            ),
+        )
+        assertTrue(
+            UrlParts.hasInvalidAuthorityColon(
+                "api.example:+",
+                0,
+                "api.example:+".length,
+                allowLeadingPlus = true,
+            ),
+        )
+
+        val validAuthorities =
+            listOf("[::1]", "[::1]:8443", "[::1]:", "[fe80::1%25eth0]:8443", "api.example:8443", "api.example:")
+        for (auth in validAuthorities) {
+            assertFalse(UrlParts.hasInvalidAuthorityColon(auth, 0, auth.length), "expected valid: $auth")
+        }
+    }
+
+    @Test
+    fun `UrlResolver refuses relative resolution on malformed bases and never promotes empty-authority paths`() {
+        val malformedBases =
+            buildList {
+                add("empty authority relative" to URL("http", "", -1, "evil.example/steal"))
+                add("no authority slash" to URL("http:/evil.example/steal"))
+                add("fused at-sign path" to URL("http", "good.example", -1, "@evil.example/steal"))
+                add("fused relative path" to URL("http", "good.example", -1, "relative/steal"))
+                tryUrl("http", "good.example?x=1", -1, "/p")?.let { add("authority query delimiter" to it) }
+                tryUrl("http", "good.example#frag", -1, "/p")?.let { add("authority fragment delimiter" to it) }
+                runCatching { URL("http://localhost:8080\\@good.example/p") }.getOrNull()?.let {
+                    add("authority backslash delimiter" to it)
+                }
+            }
+        val relativeRefs = listOf("/next", "next", "?page=2", "#frag")
+        for ((label, base) in malformedBases) {
+            for (ref in relativeRefs) {
+                assertNull(UrlResolver.resolveReference(base, ref), "$label + '$ref' must return null")
+                assertIs<UrlResolver.LinkResolution.Unresolvable>(
+                    UrlResolver.resolveFollowableLink(base, ref),
+                    "$label + '$ref' must be Unresolvable",
+                )
+            }
+        }
+
+        // Empty-authority non-HTTP base keeps authority empty instead of promoting path text into a host.
+        val ftpBase = URL("ftp", "", -1, "dir/a")
+        val ftpResolved = assertNotNull(UrlResolver.resolveReference(ftpBase, "evil.example/b"))
+        assertEquals("", ftpResolved.authority)
+        assertEquals("", ftpResolved.host)
+        assertEquals("dir/evil.example/b", ftpResolved.path)
+
+        // Empty-authority network-path references keep empty authority and never promote `//h/p` into host `h`.
+        val validBase = URL("https://api.example/v1")
+        for (emptyAuthRef in listOf("///h/p", "////h/p")) {
+            val resolved = assertNotNull(UrlResolver.resolveReference(validBase, emptyAuthRef))
+            assertEquals("", resolved.authority, "$emptyAuthRef must keep empty authority")
+            assertEquals("", resolved.host, "$emptyAuthRef must keep empty host")
+            assertTrue(UrlParts.hasNoAuthority(resolved), "$emptyAuthRef must satisfy hasNoAuthority")
+            assertIs<UrlResolver.LinkResolution.Unresolvable>(
+                UrlResolver.resolveFollowableLink(validBase, emptyAuthRef),
+                "$emptyAuthRef must be Unresolvable",
+            )
+        }
+
+        // Redirect and LinkHeaderPaginationStrategy refuse relative links against a malformed base URL.
+        for ((label, base) in malformedBases) {
+            val redirectTransport =
+                FakeHttpTransport().enqueueSync { req, _ ->
+                    Response.builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.fromCode(302))
+                        .addHeader("Location", "?page=2")
+                        .build()
+                }
+            val redirectPipeline = HttpPipeline.builder(redirectTransport).build()
+            redirectPipeline.send(Request.builder().get().url(base).build()).use { resp ->
+                assertEquals(302, resp.status.code, "$label: Redirect must not follow relative Location")
+            }
+            assertEquals(1, redirectTransport.callCount, "$label: Redirect must issue only 1 request")
+
+            val pageTransport =
+                FakeHttpTransport().enqueueSync { req, _ ->
+                    Response.builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .status(Status.OK)
+                        .addHeader("Link", "<?page=2>; rel=\"next\"")
+                        .build()
+                }
+            val pagePipeline = HttpPipeline.builder(pageTransport).build()
+            val strategy = LinkHeaderPaginationStrategy<String>(itemsExtractor = { listOf("page-1") })
+            val pageReq = Request.builder().get().url(base).build()
+            val items = Paginator(pagePipeline, pageReq, strategy).iterateAll().toList()
+            assertEquals(listOf("page-1"), items, "$label: Paginator must stop at page 1")
+            assertEquals(1, pageTransport.callCount, "$label: Paginator must issue only 1 request")
+        }
+    }
+
+    @Test
+    fun `UrlRedactor preserves empty-authority non-http syntax on rebuild and short-circuits malformed URLs early`() {
+        assertEquals("ftp:/p?token=***", UrlRedactor.redact(URL("ftp", "", -1, "/p?token=SECRET")))
+        assertEquals("file:/tmp/a?token=***", UrlRedactor.redact(URL("file", "", -1, "/tmp/a?token=SECRET")))
+
+        // Early short-circuit on malformed URLs must not normalize/iterate allowedQueryParams even
+        // when the URL carries a non-empty query string.
+        val fusedWithQuery = URL("http", "good.example", -1, "@evil.example/steal?token=SECRET")
+        assertEquals(
+            UrlRedactor.MALFORMED,
+            UrlRedactor.redact(fusedWithQuery, noIterationSet(setOf("api-version"))),
+        )
+
+        // FakeHttpTransport reports its configured execution mode via isNonBlocking().
+        assertFalse(FakeHttpTransport(asyncMode = false).isNonBlocking())
+        assertTrue(FakeHttpTransport(asyncMode = true).isNonBlocking())
     }
 
     private fun singleNextTargetStrategy(nextUrl: URL): PaginationStrategy<String> {

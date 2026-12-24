@@ -139,7 +139,8 @@ private class DirectTrackedBody(
 
 /**
  * Blocking wrapper over [FakeHttpTransport] that deliberately inherits [HttpTransport.executeAsync]
- * without overriding it, so `PipelineCompiler` classifies blocking harnesses as blocking.
+ * without overriding it and delegates [HttpTransport.isNonBlocking] to [delegate], so blocking
+ * harnesses are classified as blocking.
  */
 private open class TrackingHttpTransport(
     protected val delegate: FakeHttpTransport,
@@ -150,6 +151,8 @@ private open class TrackingHttpTransport(
         request: Request,
         call: Call,
     ): Response = wrapResponse(request, delegate.execute(request, call))
+
+    override fun isNonBlocking(): Boolean = delegate.isNonBlocking()
 
     override fun canSend(url: URL): Boolean = delegate.canSend(url)
 

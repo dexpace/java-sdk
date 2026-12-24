@@ -130,6 +130,8 @@ class FakeHttpTransport
             }
         }
 
+        override fun isNonBlocking(): Boolean = asyncMode
+
         override fun canSend(url: URL): Boolean = canSendPredicate(url)
 
         override fun close() {
