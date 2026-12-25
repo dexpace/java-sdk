@@ -609,8 +609,8 @@ and is never shut down, so it ignores interrupts and keeps draining (see
 - **Concrete transports**:
   - `sdk-transport-okhttp` — on an SDK-owned client, calls `dispatcher.executorService.shutdown()`,
     `connectionPool.evictAll()`, and `cache?.close()`.
-  - `sdk-transport-jdkhttp` — on an SDK-owned client, casts `java.net.http.HttpClient` to
-    `AutoCloseable` (JDK 21+, JEP 461; documented no-op on JDK 11–20).
+  - `sdk-transport-jdkhttp` — on an SDK-owned client, calls `HttpClient.shutdown()` (JDK 21+;
+    documented no-op on JDK 11–20). Unlike `HttpClient.close()`, it does not wait for open exchanges.
 - **SDK-owned daemon threads**:
   - `dexpace-jdkhttp-read-timeout-*` — `JdkHttpTransport`'s body-read idle watchdog
     (`IdleTimeoutInputStream`), a single-threaded daemon `ScheduledThreadPoolExecutor` configured

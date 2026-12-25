@@ -528,10 +528,9 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     }
 
     /**
-     * Closing a managed transport closes the `HttpClient` it built, which is `AutoCloseable` from
-     * JDK 21 (JEP 461), so the client has terminated when `close()` returns; a caller-supplied
-     * client is left running (SEAM-14). Runs on JDK 21 only (`testOnJdk21`): before it the JDK
-     * client has no close.
+     * Closing a managed transport shuts down the `HttpClient` it built, so the client terminates,
+     * though not before `close()` returns (TRANSPORT-16); a caller-supplied client is left running
+     * (SEAM-14). Runs on JDK 21 only (`testOnJdk21`): before it the JDK client has no shutdown.
      */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
@@ -541,7 +540,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         val managed = JdkHttpTransport.builder().build()
         val managedClient = clientOf(managed)
         managed.close()
-        assertTrue(isTerminated.invoke(managedClient) as Boolean, "close() must terminate the managed client")
+        awaitCondition("close() to terminate the managed client") { isTerminated.invoke(managedClient) as Boolean }
 
         val byoClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
         try {
@@ -549,6 +548,21 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             assertFalse(isTerminated.invoke(byoClient) as Boolean, "close() must not touch a caller-supplied client")
         } finally {
             (byoClient as? AutoCloseable)?.close()
+        }
+    }
+
+    /** `HttpClient.close()` of JDK 21 and later waits for every open exchange; the transport's must not (TRANSPORT-16). */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    fun closeDoesNotWaitForAResponseStillArriving() {
+        val lines = "data: 1\n\n".repeat(20)
+        server.enqueue(MockResponse.Builder().body(lines).throttleBody(9, 100, TimeUnit.MILLISECONDS).build())
+        val transport = JdkHttpTransport.builder().build()
+        transport.execute(getRequest("/events"), Call.NONE).use { response ->
+            val start = System.nanoTime()
+            transport.close()
+            assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(1), "close() must not wait for the body")
+            assertEquals(lines, response.body?.string())
         }
     }
 

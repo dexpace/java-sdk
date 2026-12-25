@@ -403,7 +403,7 @@ Classed by whether the new suites carry each scenario the issue lists.
 | #332 | Add missing tests for pagination and the recovery chain (collectAllAsync cancel, huge retry-after-ms, dot segments) | partly done | **Referenced** | §10.5, SD-55, SD-84 | Carried: #237's, #266's and #223's scenarios; #238's and #265's are moot with a regression row | The `.`/`..` path-parameter test (#267) and the blank-next-link test (#315) stay |
 | #333 | Add missing instrumentation tests (HeaderValueRedactor, multi-@ userinfo, throwing tracer/meter, async cancel) | partly done | **Referenced** | SD-62, SD-69, SD-70 | Carried: `Location` redaction, multi-`@` userinfo (#230's `UrlRedactorTest` row), a throwing tracer, streaming bodies, async cancel (`LoggingTest`, `EngineTest`); the metric rows are moot | A `Content-Location` row through `Logging` stays (`LoggingTest` names `Location` only) |
 | #334 | Add missing async-adapter and shrink tests (ServiceLoader under R8, coroutine orphan close, virtual-thread cancel, no-SLF4J) | partly done | **Referenced** | SD-80–SD-82, SD-85, SD-87 | Carried: the late-response close race; the virtual-thread rows are moot | `ServiceLoader` under R8 (SD-87 keeps the explicit install), a no-SLF4J adapter round trip and the Tristate tests (#269, #272) stay |
-| #335 | Transport spec clauses with no real test (native cancel, explicit Content-Type, 503 Retry-After, concurrency, JDK 21 close) | partly done | **Referenced** | §10.3, SD-105 | Carried: TRANSPORT-7 at the wire, TRANSPORT-10, TRANSPORT-26, OkHttp's derived retry setting | TRANSPORT-8's OkHttp-internal cancel, the concurrency clauses, TRANSPORT-16 on JDK 21 (#242), TRANSPORT-18's writer-side failure and #274's 503 stay |
+| #335 | Transport spec clauses with no real test (native cancel, explicit Content-Type, 503 Retry-After, concurrency, JDK 21 close) | partly done | **Referenced** | §10.3, SD-105 | Carried: TRANSPORT-7 at the wire, TRANSPORT-10, TRANSPORT-26, OkHttp's derived retry setting | TRANSPORT-8's OkHttp-internal cancel, the concurrency clauses, TRANSPORT-18's writer-side failure and #274's 503 stay |
 | #484 | Instrumentation steps: no test asserts the redacted url.full or the forwarded query allow-list | done | **Closes** | SD-62, SD-70 | `LoggingTest` on both drivers asserts the exact redacted `url.full` on both events and a non-default `allowedQueryParamNames` reaching the `Location` header; #484's plant (log `request.url.toString()`) fails it | — |
 | #514 | auth: test every credential carrier through every path that re-aims a request | done | **Closes** | §10.5 | §10.5's security suite, whose carrier list is checked against the tree | — |
 | #515 | UrlRedactor: test with a secret in every URL component and spelling | done | **Closes** | SD-70, §10.5 | §10.5's URL corpus (`UrlCorpusTest`): spellings generated from RFC 3986's authority grammar and every hostile class found, a secret token in every slot, no token any of OkHttp, `URI` and `URL` reads outside the path surviving `redact` or `redactUrlValue`, and the scheme, host, port and path kept (OBS-11…16); `redactUrlValue("wss://u:S3CR3T@h/x")` and an `http(s)` URL with no authority (`https:/u:S3CR3T@h/x`) among its rows. At `a204323`: both return the secret (M19) | Shape: the corpus is in `sdk-core` with OkHttp as a test-only dependency, its parser the oracle, where the issue asks for no new dependency; the no-authority spelling joins the scheme list (SD-70) |
@@ -425,7 +425,7 @@ Each is named in the PR body with the reason here, so a reader of the diff does 
 | #231 | ProxyOptions writes proxy credentials from HTTPS_PROXY to WARN logs | left open | **Referenced** | SD-100, SD-101 | — | `ProxyOptions` moves to `client` and becomes builder-only; its credential logging is untouched |
 | #428 | Fix stale and wrong text in ProxyOptions | left open | **Referenced** | SD-100, SD-101 | — | As #231; its text is untouched |
 | #232 | SLF4J 2.x is required at runtime but never declared (NoClassDefFoundError without it, NoSuchMethodError on 1.7) | left open | **Referenced** | SD-48 | — | The MDC propagator registers only when SLF4J loads, so no new call path needs SLF4J; the packaging question is #473's |
-| #242 | JDK transport close() can block indefinitely on JDK 21+ while a response body is open | left open | **Referenced** | SD-104, §10.3 | — | `close()` is not rewritten (SD-104 leaves its watchdog executor alone); §10.3's rows close their bodies first |
+| #242 | JDK transport close() can block indefinitely on JDK 21+ while a response body is open | fixed | **Closes** | SD-104, §10.3 | `JdkHttpTransportContractTest.closeDoesNotWaitForAResponseStillArriving` | — |
 | #393 | JDK transport: remove the dead ownedExecutor wiring | left open | **Referenced** | SD-104 | — | The dead `ownedExecutor` branch of `close()` is untouched |
 | #398 | Add MediaType.parseOrNull to replace the duplicated Content-Type try/catch in both ResponseAdapters | left open | **Referenced** | SD-105 | — | `ResponseAssembly` takes the header copy and the close on failure, not the Content-Type parse |
 | #399 | JDK transport: inline default-timeout constants that only feed the Builder | left open | **Referenced** | SD-104 | — | SD-104 adds a read-timeout default beside the constants #399 inlines; they are untouched |
@@ -607,11 +607,11 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # row
 
 | Verdict | Rows |
 |---|---|
-| left open | 77 |
+| left open | 76 |
 | unaffected | 66 |
 | done | 67 |
 | moot | 54 |
-| fixed | 47 |
+| fixed | 48 |
 | followed | 18 |
 | partly done | 14 |
 | out of scope | 8 |
@@ -621,8 +621,8 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # row
 
 | How it closes | Rows |
 |---|---|
-| **Closes** | 136 |
-| **Referenced** | 97 |
+| **Closes** | 137 |
+| **Referenced** | 96 |
 | **Untouched** | 66 |
 | **Closed already** | 45 |
 | **Not planned** | 8 |
@@ -660,6 +660,7 @@ Closes #236
 Closes #237
 Closes #238 — deleted: `RetryRecovery`
 Closes #239
+Closes #242
 Closes #243
 Closes #244
 Closes #245
@@ -783,7 +784,7 @@ Closes #565
 
 - Left open, partly done (the remainder named in the issue ledger): #332, #333, #334, #335, #453, #455, #464, #470, #547
 - Left open on a symbol or mechanism this pull request touches: #41, #159, #212, #213, #214, #215, #216, #217, #231,
-  #232, #242, #253, #255, #256, #274, #275, #278, #286, #287, #289, #298, #303, #304, #305, #308, #309, #319, #321,
+  #232, #253, #255, #256, #274, #275, #278, #286, #287, #289, #298, #303, #304, #305, #308, #309, #319, #321,
   #322, #323, #326, #329, #336, #338, #348, #350, #362, #372, #373, #393, #398, #399, #400, #408, #417, #419,
   #421, #422, #423, #425, #427, #428, #429, #432, #450, #451, #452, #454, #465, #466, #478, #482, #485, #494, #495,
   #496, #497, #499, #502, #503, #505, #506, #507, #508, #512, #523

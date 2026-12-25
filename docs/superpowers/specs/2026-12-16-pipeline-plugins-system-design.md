@@ -4174,8 +4174,7 @@ timing row asserts a lower bound and a bound far from it (the server's hold), ne
 is bounded by the module's failsafe. The JDK transport's `≥ 16` cancel branch (SD-32) runs only on a JDK that takes it,
 so `sdk-transport-jdkhttp` gains a `testOnJdk21` `Test` task (JDK 21 launcher, wired into `check`, the M11 mechanism)
 filtered to its contract subclass; the rest of its suite on JDK 21 stays #503's. On JDK 21 the managed JDK transport's
-`close()` waits for open response bodies (#242, an open breach of TRANSPORT-16), so each row closes its responses and
-shuts its server down before the transport is closed, and teardown's `close()` is bounded by the failsafe.
+`close()` calls `HttpClient.shutdown()`, not `close()`, which waits for open response bodies (#242, TRANSPORT-16).
 
 | Case | Assertion |
 |---|---|

@@ -81,7 +81,7 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * - [create] — BYO factory: wrap a caller-supplied [java.net.http.HttpClient]. [close] is a no-op
  *   because the caller owns the client's lifecycle.
  * - [builder] — SDK-managed config: constructs and owns a [java.net.http.HttpClient], which [close]
- *   closes on JDK 21+ (where `HttpClient` implements [AutoCloseable]).
+ *   shuts down on JDK 21+.
  *
  * **Request bodies and the JDK's own resends.** Any body of at most 64 KiB is copied once before
  * dispatch; replayable bodies above that threshold stream fresh on each subscription; one-shot
@@ -326,12 +326,11 @@ public class JdkHttpTransport private constructor(
     /**
      * Releases SDK-owned JDK HTTP resources. When this transport was built via [builder]:
      *
-     *  1. The underlying [java.net.http.HttpClient] is closed when the JDK runtime exposes
-     *     [AutoCloseable] on it. The interface was added in JDK 21 (JEP 461) along with
-     *     `shutdown()` / `shutdownNow()` / `awaitTermination`; on JDK 11–20 the JDK client
-     *     has no public close hook, so the close is skipped (the client's internal selector
-     *     and daemon executor are released by the GC when the transport reference is
-     *     dropped).
+     *  1. The underlying [java.net.http.HttpClient] is shut down on JDK 21 and later: it takes no new
+     *     request, and releases its threads and connections once the calls in flight and the open
+     *     response bodies have ended. `close` does not wait for them. On JDK 11–20 the JDK client has
+     *     no public hook for this, so its internal selector and daemon executor are released by the GC
+     *     when the transport reference is dropped.
      *  2. Any [ExecutorService] the SDK created and passed to the JDK client builder is
      *     shut down. Today the [Builder] does not expose an executor knob, so this branch
      *     is unreachable from public API; the field is wired in advance so a future
@@ -355,19 +354,17 @@ public class JdkHttpTransport private constructor(
         if (!owned) {
             return
         }
-        // `java.net.http.HttpClient` became `AutoCloseable` in JDK 21 (JEP 461). The
-        // `is AutoCloseable` check emits an `instanceof` bytecode that is valid on JDK 11
-        // (where it always evaluates `false`) and on JDK 21+ (where the interface is
-        // present). This keeps the module compilable on Java 11 while still releasing
-        // resources promptly when the runtime supports it.
+        // JDK 21 made the client `AutoCloseable` and gave it `shutdown()`, called by reflection as this module compiles
+        // against JDK 11. Its `close()` would wait for every open exchange, and for ever once a cancelled HTTP/1.1 call
+        // has left the client's count of them too high (#242).
         if (client is AutoCloseable) {
             try {
-                client.close()
-            } catch (e: RuntimeException) {
+                java.net.http.HttpClient::class.java.getMethod("shutdown").invoke(client)
+            } catch (e: ReflectiveOperationException) {
                 log.atWarning()
                     .event("jdkhttp.close.client.failed")
                     .cause(e)
-                    .log("java.net.http.HttpClient close failed")
+                    .log("java.net.http.HttpClient shutdown failed")
             }
         }
         ownedExecutor?.let { exec ->
@@ -644,9 +641,8 @@ public class JdkHttpTransport private constructor(
          * Builds a [JdkHttpTransport]. The underlying [java.net.http.HttpClient] is created
          * with the knobs configured above; unconfigured knobs fall through to the JDK's
          * library defaults. The transport owns the resulting client, so
-         * [JdkHttpTransport.close] will release it on JDK 21+ (where the JDK client gained
-         * [AutoCloseable]) and is a no-op on JDK 11–20 (where the JDK client has no public
-         * close hook).
+         * [JdkHttpTransport.close] will shut it down on JDK 21+ and is a no-op on JDK 11–20 (where
+         * the JDK client has no public hook for it).
          *
          * @throws IllegalArgumentException if [readTimeout] or [connectTimeout] is invalid.
          */

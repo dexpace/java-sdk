@@ -20,10 +20,9 @@ import kotlin.test.assertTrue
  *
  * Ownership rules:
  *  - Transports built via [JdkHttpTransport.builder] own the underlying
- *    [java.net.http.HttpClient]; [close] releases it via [AutoCloseable] when the JDK
- *    runtime supports the interface (JDK 21+ per JEP 461). On JDK 11–20 the JDK client
- *    has no public close hook, so the close is a documented no-op — but the call must
- *    still be safe and idempotent.
+ *    [java.net.http.HttpClient]; [close] shuts it down on JDK 21+. On JDK 11–20 the JDK
+ *    client has no public hook for that, so the close is a documented no-op — but the call
+ *    must still be safe and idempotent.
  *  - Transports created via [JdkHttpTransport.create] do NOT own the client; [close]
  *    must leave the user-supplied client untouched on every runtime.
  *
