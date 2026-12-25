@@ -50,7 +50,11 @@ import org.dexpace.sdk.core.http.response.Response as SdkResponse
 class AsyncResponseBridgeTest {
     @Test
     fun `a failure awaited on an interrupted caller's thread is the caller's interrupt`() {
-        for (failure in listOf(ConnectException("refused"), UncheckedIOException("body", IOException("body")))) {
+        for (failure in listOf(
+            ConnectException("refused"),
+            UncheckedIOException("body", IOException("body")),
+            InternalError("Expected entry for streamid: 7"),
+        )) {
             Thread.currentThread().interrupt()
             val interrupted = classifyAwaited(ExecutionException(failure), Call.NONE)
             assertTrue(Thread.interrupted(), "the flag is the caller's and must stay set")
@@ -58,6 +62,21 @@ class AsyncResponseBridgeTest {
             assertEquals(failure.message, interrupted.message)
 
             assertIs<NetworkException>(classifyAwaited(ExecutionException(failure), Call.NONE), "$failure")
+        }
+    }
+
+    @Test
+    fun `the client's own InternalError is a transport failure that Retry can handle`() {
+        val lost = InternalError("Expected entry for streamid: 7")
+        val inFlight = CompletableFuture.failedFuture<HttpResponse<InputStream>>(lost)
+        val async = bridgeAsyncResponse(inFlight, Call.NONE) { trackingResponse(AtomicBoolean(false)) }
+
+        for (failure in listOf(
+            classifyAwaited(ExecutionException(lost), Call.NONE),
+            async.handle { _, e -> e }.get(),
+        )) {
+            assertIs<NetworkException>(failure)
+            assertEquals(lost.message, failure.message)
         }
     }
 

@@ -43,7 +43,7 @@ internal fun bridgeAsyncResponse(
     val result = CompletableFuture<SdkResponse>()
     inFlight.whenComplete { jdkResponse, error ->
         when {
-            error != null -> result.completeExceptionally(TransportFailures.classifyAsync(error, call))
+            error != null -> result.completeExceptionally(TransportFailures.classifyAsync(asIoFailure(error), call))
             jdkResponse == null ->
                 result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
             result.isDone -> closeQuietly(jdkResponse.body())
@@ -86,13 +86,23 @@ internal fun classifyAwaited(
     error: ExecutionException,
     call: Call,
 ): Throwable {
-    val cause = Futures.unwrap(error)
+    val cause = asIoFailure(error)
     val io = cause as? IOException ?: (cause as? UncheckedIOException)?.let { IOException(it.message, it) }
     return if (io != null && Thread.currentThread().isInterrupted) {
         TransportFailures.classify(io, call)
     } else {
-        Futures.unwrap(TransportFailures.classifyAsync(error, call))
+        Futures.unwrap(TransportFailures.classifyAsync(cause, call))
     }
+}
+
+/**
+ * What [error] wraps, with an [InternalError] as an [IOException] (TRANSPORT-20). The JDK client raises that error
+ * itself when an HTTP/2 upload takes window for its next bytes just after the server's early answer closed its
+ * stream. The answer is lost; a retry gets another.
+ */
+private fun asIoFailure(error: Throwable): Throwable {
+    val cause = Futures.unwrap(error)
+    return if (cause is InternalError) IOException(cause.message, cause) else cause
 }
 
 internal const val NATIVE_CANCEL_MIN_JDK: Int = 16
