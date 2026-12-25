@@ -43,16 +43,22 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.Authenticator
 import java.net.CookieHandler
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
 import java.net.ProxySelector
+import java.net.ServerSocket
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.URL
 import java.net.http.HttpClient
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
@@ -63,11 +69,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
+import javax.net.ssl.SSLSession
 import org.dexpace.sdk.core.io.BufferedSink as SdkBufferedSink
 
 /**
@@ -727,6 +735,123 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     }
 
     /**
+     * `HttpClient.sendAsync` completes its future on the common pool. A blocking call, through a
+     * pipeline or not, must return, and time out, while the application keeps that pool busy.
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    fun blockingCallsNeedNoCommonPoolThread() {
+        val release = CountDownLatch(1)
+        val pool = ForkJoinPool.commonPool()
+        repeat(pool.parallelism) { pool.execute { release.await() } }
+        try {
+            server.enqueue(MockResponse.Builder().body("direct").build())
+            server.enqueue(MockResponse.Builder().body("piped").build())
+            server.enqueue(MockResponse.Builder().headersDelay(10, TimeUnit.SECONDS).build())
+            JdkHttpTransport.builder().responseTimeout(Duration.ofSeconds(2)).build().use { transport ->
+                transport.execute(getRequest("/direct"), Call.NONE).use { assertEquals("direct", it.body?.string()) }
+                HttpPipeline.builder(transport).build().send(getRequest("/piped"))
+                    .use { assertEquals("piped", it.body?.string()) }
+                val failure = catchFailure { transport.execute(getRequest("/held"), Call.NONE).close() }
+                assertInstanceOf(NetworkException::class.java, failure)
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    /**
+     * From JDK 26 `HttpRequest.timeout` also bounds the response body, so on every JDK whose client can
+     * cancel an exchange the transport bounds the headers itself and leaves the request's timeout unset
+     * (TRANSPORT-31); on JDK 11-15 only that timeout aborts an exchange.
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    fun nativeRequestTimeoutIsLeftToTheJdksThatNeedIt() {
+        val expected = if (Runtime.version().feature() >= 16) Optional.empty() else Optional.of(Duration.ofSeconds(5))
+        val client =
+            PendingSendAsyncHttpClient(
+                CountDownLatch(1),
+                CompletableFuture.failedFuture(IOException("unsent")),
+            )
+        JdkHttpTransport.create(client, responseTimeout = Duration.ofSeconds(5)).use { transport ->
+            catchFailure { transport.execute(getRequest("/sync"), Call.NONE).close() }
+            assertEquals(expected, client.lastRequest.get().timeout())
+            transport.executeAsync(getRequest("/async"), Call.NONE)
+            assertEquals(expected, client.lastRequest.get().timeout())
+        }
+    }
+
+    /** A request the server never answers leaves no connection open once the bound on its headers has passed. */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    fun unansweredRequestClosesItsConnectionAtTheHeadersBound() {
+        val closed = CountDownLatch(2)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            ServerSocket(0, 2, InetAddress.getLoopbackAddress()).use { silent ->
+                repeat(2) {
+                    pool.execute {
+                        silent.accept().use { socket ->
+                            try {
+                                while (socket.getInputStream().read() != -1) {
+                                    // Read the request, then wait for the client to close.
+                                }
+                            } finally {
+                                closed.countDown()
+                            }
+                        }
+                    }
+                }
+                val request =
+                    Request.builder().method(Method.GET).url(URL("http://127.0.0.1:${silent.localPort}/silent")).build()
+                // Closing the client would wait for the exchange, so the test leaves it to the garbage collector.
+                val transport =
+                    JdkHttpTransport.create(HttpClient.newHttpClient(), responseTimeout = Duration.ofMillis(300))
+                val blocking = catchFailure { transport.execute(request, Call.NONE).close() }
+                assertInstanceOf(NetworkException::class.java, blocking)
+                val async = awaitAsyncFailure(transport.executeAsync(request, Call.NONE).toCompletableFuture())
+                assertInstanceOf(NetworkException::class.java, async)
+                assertTrue(closed.await(10, TimeUnit.SECONDS), "both connections must close")
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    /** A response that arrives as its bound passes, and is delivered before the bound is acted on, stays open. */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    fun asyncResponseDeliveredAtTheHeadersBoundStaysOpen() {
+        assumeTrue(supportsNativeAbortBeforeHeaders, "JDK 11-15 leave the bound to HttpRequest.timeout")
+        val release = CountDownLatch(1)
+        val pool = ForkJoinPool.commonPool()
+        repeat(pool.parallelism) { pool.execute { release.await() } }
+        val pending = CompletableFuture<HttpResponse<InputStream>>()
+        val client = PendingSendAsyncHttpClient(CountDownLatch(1), pending)
+        val isBodyClosed = AtomicBoolean()
+        val body =
+            object : ByteArrayInputStream("ok".toByteArray()) {
+                override fun close() = isBodyClosed.set(true)
+            }
+        try {
+            JdkHttpTransport.create(client, responseTimeout = Duration.ofMillis(50)).use { transport ->
+                val stage = transport.executeAsync(getRequest("/late"), Call.NONE).toCompletableFuture()
+                // Polled, as the JDK's timer, which queues the failure on the pool, has no hook to wait on (#606).
+                awaitCondition("the passed bound to be queued") { pool.hasQueuedSubmissions() }
+                pending.complete(OkResponse(client.lastRequest.get(), body))
+                val response = stage.get(5, TimeUnit.SECONDS)
+                release.countDown()
+                assertTrue(pool.awaitQuiescence(10, TimeUnit.SECONDS))
+                assertFalse(isBodyClosed.get())
+                response.close()
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    /**
      * Through the JDK transport's managed builder with HTTPS proxy credentials, when the origin
      * inside an `inTunnel()` tunnel answers `407 Proxy-Authenticate: Basic` then `200`, no
      * in-tunnel request carries `Proxy-Authorization` and the client's one re-send returns `200`
@@ -1224,10 +1349,33 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
         ): CompletableFuture<HttpResponse<T>> = throw failure
     }
 
+    private class OkResponse(
+        private val request: HttpRequest,
+        private val body: InputStream,
+    ) : HttpResponse<InputStream> {
+        override fun statusCode(): Int = 200
+
+        override fun request(): HttpRequest = request
+
+        override fun previousResponse(): Optional<HttpResponse<InputStream>> = Optional.empty()
+
+        override fun headers(): HttpHeaders = HttpHeaders.of(emptyMap()) { _, _ -> true }
+
+        override fun body(): InputStream = body
+
+        override fun sslSession(): Optional<SSLSession> = Optional.empty()
+
+        override fun uri(): URI = request.uri()
+
+        override fun version(): HttpClient.Version = HttpClient.Version.HTTP_1_1
+    }
+
     private class PendingSendAsyncHttpClient(
         private val dispatched: CountDownLatch,
         private val pending: CompletableFuture<HttpResponse<java.io.InputStream>>,
     ) : HttpClient() {
+        val lastRequest = AtomicReference<HttpRequest>()
+
         override fun cookieHandler(): Optional<CookieHandler> = Optional.empty()
 
         override fun connectTimeout(): Optional<Duration> = Optional.empty()
@@ -1256,6 +1404,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             request: HttpRequest,
             responseBodyHandler: HttpResponse.BodyHandler<T>,
         ): CompletableFuture<HttpResponse<T>> {
+            lastRequest.set(request)
             dispatched.countDown()
             return pending as CompletableFuture<HttpResponse<T>>
         }
@@ -1266,6 +1415,7 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             responseBodyHandler: HttpResponse.BodyHandler<T>,
             pushPromiseHandler: HttpResponse.PushPromiseHandler<T>?,
         ): CompletableFuture<HttpResponse<T>> {
+            lastRequest.set(request)
             dispatched.countDown()
             return pending as CompletableFuture<HttpResponse<T>>
         }

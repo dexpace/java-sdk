@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.internal.ceilMillisAtLeastOne
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.transport.jdkhttp.internal.JdkExchange
 import org.dexpace.sdk.transport.jdkhttp.internal.NATIVE_CANCEL_MIN_JDK
 import org.dexpace.sdk.transport.jdkhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.jdkhttp.internal.ResponseAdapter
@@ -31,6 +32,7 @@ import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
 import java.net.URL
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.time.Duration
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -41,6 +43,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.dexpace.sdk.core.Builder as SdkBuilder
@@ -55,6 +58,16 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * late response on arrival via `whenComplete` (#243, TRANSPORT-36). Once headers have arrived, the
  * single per-attempt abort hook closes the response body `InputStream` directly on every JDK so
  * stalled body reads unblock promptly (SD-32).
+ *
+ * **Waiting for headers.** `sendAsync` completes its future on `ForkJoinPool.commonPool()`, and so does
+ * the stage of [executeAsync]. [execute] instead waits on a future of its own that the client completes
+ * on its own thread as the headers arrive, so blocking calls finish while the application keeps that
+ * pool busy, as when a parallel stream makes them on the pool's own threads. A failure before the
+ * headers, such as a refused connection, still arrives through the pool: with none of its threads free,
+ * a blocking call reports one only when its wait for the headers ends. From JDK 16 the transport bounds
+ * that wait itself, cancelling the exchange when it ends, because from JDK 26 `HttpRequest.timeout` also
+ * bounds the body read (TRANSPORT-31); on JDK 11–15 it sets that timeout, which there is all that closes
+ * the connection of an unanswered request.
  *
  * Construction:
  * - [create] — BYO factory: wrap a caller-supplied [java.net.http.HttpClient]. [close] is a no-op
@@ -104,7 +117,8 @@ public class JdkHttpTransport private constructor(
 
     /**
      * Executes a single HTTP exchange for [request] under [call] over `client.sendAsync`, awaiting
-     * headers interruptibly and classifying failures via [TransportFailures] (SD-32).
+     * headers interruptibly for the smaller of `call.remaining()` and the response timeout, and
+     * classifying failures via [TransportFailures] (SD-32).
      */
     @Throws(IOException::class)
     override fun execute(
@@ -112,12 +126,13 @@ public class JdkHttpTransport private constructor(
         call: Call,
     ): Response {
         TransportFailures.checkBeforeSend(call)
-        val jdkRequest = adaptRequestForCall(request, call, async = false)
-        val inFlight = client.sendAsync(jdkRequest, HttpResponse.BodyHandlers.ofInputStream())
-        val abortHook = createAbortHook(inFlight)
+        val bound = toJdkRequestTimeout(call.remaining(), responseTimeout)
+        val jdkRequest = adaptRequestForCall(request, call, bound, async = false)
+        val exchange = JdkExchange(jdkRequest, supportsNativeCancel)
+        exchange.send(client)
+        val abortHook = Runnable { exchange.abort(CancellationException()) }
         call.onAbort(abortHook)
-        val jdkResponse = awaitInFlight(inFlight, call)
-        val adapted = responseAdapter.adapt(request, jdkResponse)
+        val adapted = responseAdapter.adapt(request, awaitHead(exchange, bound, call))
         return ResponseAssembly.attachAbortHook(adapted, call, abortHook)
     }
 
@@ -133,8 +148,15 @@ public class JdkHttpTransport private constructor(
         var inFlight: CompletableFuture<HttpResponse<InputStream>>? = null
         return try {
             TransportFailures.checkBeforeSendAsync(call)
-            val jdkRequest = adaptRequestForCall(request, call, async = true)
-            inFlight = client.sendAsync(jdkRequest, HttpResponse.BodyHandlers.ofInputStream())
+            val bound = toJdkRequestTimeout(call.remaining(), responseTimeout)
+            val jdkRequest = adaptRequestForCall(request, call, bound, async = true)
+            val headersBound = CompletableFuture<Unit>()
+            val sent =
+                client.sendAsync(jdkRequest) { _ ->
+                    headersBound.cancel(false)
+                    HttpResponse.BodySubscribers.ofInputStream()
+                }
+            inFlight = sent
             val abortHook = createAbortHook(inFlight)
             val bridged =
                 bridgeAsyncResponse(inFlight, call, supportsNativeCancel) { jdkResponse ->
@@ -143,6 +165,9 @@ public class JdkHttpTransport private constructor(
             call.onAbort {
                 abortHook.run()
                 bridged.completeExceptionally(TransportFailures.classifyAsync(IOException("Call cancelled"), call))
+            }
+            if (bound != null && supportsNativeCancel) {
+                boundHeaders(headersBound, bound, bridged, sent, call)
             }
             bridged
         } catch (e: Exception) {
@@ -153,13 +178,42 @@ public class JdkHttpTransport private constructor(
         }
     }
 
+    /**
+     * Fails [bridged] and cancels [inFlight] when [bound] passes with [headersBound] still pending, which the
+     * arriving headers cancel. The failure is delivered on the pool `sendAsync` delivers on, not on the JDK's
+     * one timer thread, where a caller's blocking continuation would hold up every other timer.
+     */
+    private fun boundHeaders(
+        headersBound: CompletableFuture<Unit>,
+        bound: Duration,
+        bridged: CompletableFuture<Response>,
+        inFlight: CompletableFuture<HttpResponse<InputStream>>,
+        call: Call,
+    ) {
+        headersBound.thenRunAsync {
+            // A response that arrived at the bound may have been delivered first; it is the caller's then.
+            if (bridged.completeExceptionally(TransportFailures.classifyAsync(headersTimedOut(), call))) {
+                inFlight.cancel(true)
+            }
+        }
+        headersBound.completeOnTimeout(Unit, bound.toMillis(), TimeUnit.MILLISECONDS)
+        // A failure or a cancel before the headers frees the timer too.
+        bridged.whenComplete { _, _ -> headersBound.cancel(false) }
+    }
+
+    /**
+     * Adapts [request], giving the JDK [bound] as the request's own timeout only on JDK 11-15, where that timeout
+     * is all that can abort an exchange. From JDK 16 the transport bounds the wait for headers itself, since from
+     * JDK 26 `HttpRequest.timeout` also bounds reading the body (TRANSPORT-31).
+     */
     private fun adaptRequestForCall(
         request: Request,
         call: Call,
+        bound: Duration?,
         async: Boolean,
     ): java.net.http.HttpRequest =
         try {
-            requestAdapter.adapt(request, toJdkRequestTimeout(call.remaining(), responseTimeout))
+            requestAdapter.adapt(request, if (supportsNativeCancel) null else bound)
         } catch (e: IOException) {
             if (!isCallAbortedOrExpired(call, async)) {
                 throw e
@@ -198,17 +252,21 @@ public class JdkHttpTransport private constructor(
      */
     override fun canSend(url: URL): Boolean = RequestAdapter.canSend(url)
 
-    private fun awaitInFlight(
-        inFlight: CompletableFuture<HttpResponse<InputStream>>,
+    private fun awaitHead(
+        exchange: JdkExchange,
+        bound: Duration?,
         call: Call,
     ): HttpResponse<InputStream> =
         try {
-            inFlight.get()
+            if (bound == null) exchange.head.get() else exchange.head.get(bound.toMillis(), TimeUnit.MILLISECONDS)
         } catch (e: InterruptedException) {
-            abandonInFlight(inFlight)
+            exchange.abort(e)
             throw TransportFailures.interrupted(e, call)
+        } catch (_: TimeoutException) {
+            val timedOut = headersTimedOut()
+            exchange.abort(timedOut)
+            throw TransportFailures.classify(timedOut, call)
         } catch (e: CancellationException) {
-            abandonInFlight(inFlight)
             throw TransportFailures.classify(IOException("Request cancelled", e), call)
         } catch (e: ExecutionException) {
             throw when (val classified = classifyAwaited(e, call)) {
@@ -216,6 +274,8 @@ public class JdkHttpTransport private constructor(
                 else -> NetworkException(classified.message, classified)
             }
         }
+
+    private fun headersTimedOut(): HttpTimeoutException = HttpTimeoutException("request timed out")
 
     private fun createAbortHook(inFlight: CompletableFuture<HttpResponse<InputStream>>): Runnable =
         Runnable {
@@ -317,9 +377,9 @@ public class JdkHttpTransport private constructor(
          * rejected with [IllegalArgumentException] so the SDK's Redirect slot and secret check see
          * every hop (TRANSPORT-1, TRANSPORT-35).
          *
-         * [responseTimeout], when non-`null`, is applied to every outgoing request via
-         * [java.net.http.HttpRequest.Builder.timeout] — the JDK client does not expose a global
-         * response-timeout knob. Defaults to `null` (no per-request timeout).
+         * [responseTimeout], when non-`null`, bounds each request's wait for response headers, not
+         * body reads — the JDK client does not expose a global response-timeout knob. Defaults to
+         * `null` (no bound but the call's own deadlines).
          *
          * **Proxy authentication stays the caller's.** The client asks its own
          * [java.net.Authenticator] about every 401 and 407 it receives, so one holding proxy
@@ -439,8 +499,8 @@ public class JdkHttpTransport private constructor(
         }
 
         /**
-         * Computes `min(remaining, responseTimeout)` rounded up to at least 1 ms (never zero or
-         * negative) for `HttpRequest.Builder.timeout` (SD-32, TRANSPORT-6).
+         * Computes the bound on a request's wait for headers: `min(remaining, responseTimeout)`
+         * rounded up to at least 1 ms, never zero or negative (SD-32, TRANSPORT-6), or `null` for none.
          */
         @JvmSynthetic
         internal fun toJdkRequestTimeout(
@@ -503,9 +563,8 @@ public class JdkHttpTransport private constructor(
         public fun connectTimeout(d: Duration?): Builder = apply { connectTimeout = d }
 
         /**
-         * Sets the per-request response timeout. Applied via
-         * [java.net.http.HttpRequest.Builder.timeout] on every outgoing request — bounds the wait
-         * for response headers, not body reads (see [readTimeout]).
+         * Sets the per-request response timeout, which bounds the wait for response headers, not body
+         * reads (see [readTimeout]).
          */
         public fun responseTimeout(d: Duration): Builder = apply { responseTimeout = d }
 

@@ -37,7 +37,7 @@ internal class RequestAdapter(
 
     /**
      * Adapts [request] into a JDK [HttpRequest]. [responseTimeout] is applied per-request via
-     * `HttpRequest.Builder.timeout(...)` when non-null.
+     * `HttpRequest.Builder.timeout(...)` when non-null, which the transport passes on JDK 11-15 only.
      *
      * @throws IllegalArgumentException if [request.method] is [Method.CONNECT] or if
      *         [request.url] fails URI conversion, has a non-HTTP(S) scheme, has no host, pairs an

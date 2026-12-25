@@ -1063,19 +1063,27 @@ failing the JDK's null-body 407 as a `NetworkException`, OkHttp's outcome (the p
 and Retry re-sends a request the proxy refuses). *Evidence:* M5; M17; M18;
 `OkHttpTransport.kt:373`; TRANSPORT-30; anti-goal 1.
 
-**SD-32 — JDK transport.** Implements both members, both over `client.sendAsync`, with the request timeout = min(
-`remaining()`, `responseTimeout`), rounded up to 1 ms, never zero or negative (TRANSPORT-6). `executeAsync`: the
-`sendAsync` stage adapted through the bridge, which takes `call` and classifies through `TransportFailures` (#401: no
-identity `mapError` default; #394: one catch chain). `execute`: the same stage awaited with an interruptible `get()`;
-on `InterruptedException` it arms the late-arrival close, cancels the native future itself on JDK 16 and later (a
-caller on `Call.NONE`, as fast path 1 sends, has no `onAbort` to do it), and throws
+**SD-32 — JDK transport.** Implements both members, both over `client.sendAsync`, the wait for headers bounded by min(
+`remaining()`, `responseTimeout`), rounded up to 1 ms, never zero or negative (TRANSPORT-6). On JDK 11–15 that bound is
+the `HttpRequest.timeout`, which there is all that aborts an exchange. From JDK 16 the transport keeps it itself and
+cancels the exchange when it passes, because from JDK 26 `HttpRequest.timeout` also cuts the body read, which
+TRANSPORT-31 forbids: `execute` by a timed `get()`, `executeAsync` by a `CompletableFuture.completeOnTimeout` that the
+arriving headers cancel and whose failure goes through `ForkJoinPool.commonPool()`, as `sendAsync`'s does, never on the
+JDK's one timer thread. `executeAsync`: the `sendAsync` stage adapted through the bridge, which takes `call` and
+classifies through `TransportFailures` (#401: no identity `mapError` default; #394: one catch chain). `execute`: an
+interruptible `get()` on a future of its own, which the body handler completes on a thread of the client as the headers
+arrive. The native future completes on the common pool, so blocking calls waiting on it from that pool's own threads, a
+parallel stream's, kept each other from finishing, and any other waited for as long as the application kept the pool
+busy; only a failure before the headers still comes that way. On `InterruptedException` it fails that future, so a
+response arriving later is closed, cancels the native future itself on JDK 16 and later (a caller on `Call.NONE`, as
+fast path 1 sends, has no `onAbort` to do it), and throws
 `TransportFailures.interrupted(e, call)` (#243's sync half: `client.send` is not used, since an interrupted `send` on
 JDK 11 leaves an exchange whose response no code can reach or close, M3). A `CancellationException` from that `get()`
-(the `onAbort` hook below cancelled the native future while the thread waited, which on JDK 16 and later happens even
-when the cancel's interrupt came first: a waiting `get()` interrupted and then cancelled threw it in 1,652 to 1,675 of
-2,000 rounds, §B.12) is wrapped in an `IOException` and classified (SD-29: the call is cancelled →
-`InterruptedIOException`), never thrown from `execute` unchecked. The transport registers one `onAbort` hook
-per attempt, holding only the native future: while the future is incomplete the hook cancels it, only when
+(the `onAbort` hook below ended the wait with it, which happens even when the cancel's interrupt came first: a waiting
+`get()` interrupted and then cancelled threw it in 1,652 to 1,675 of 2,000 rounds, §B.12) is wrapped in an `IOException`
+and classified (SD-29: the call is cancelled → `InterruptedIOException`), never thrown from `execute` unchecked. The
+transport registers one `onAbort` hook
+per attempt, holding only the exchange: while it awaits headers the hook cancels its native future, only when
 `Runtime.version().feature() >= 16` (the release #243 names; measured on 11 and 21 only); on every JDK an abandoned
 stage gets a `whenComplete` that closes a response arriving later, which on JDK 11–15 is the only release (#243). Once
 headers have arrived, the native future is complete and cancelling it does nothing on any JDK, so the same hook, finding
@@ -2885,7 +2893,7 @@ quotes no request URL but through `UrlRedactor` (XCUT-19 amended, SD-29).
 | Concern | OkHttp | JDK |
 |---|---|---|
 | Members | `execute` | `execute`, `executeAsync`, both over `sendAsync` |
-| Time to headers | `okio.AsyncTimeout` per attempt, exited at headers | `HttpRequest.timeout(min(remaining, responseTimeout))`, ≥ 1 ms |
+| Time to headers | `okio.AsyncTimeout` per attempt, exited at headers | min(remaining, responseTimeout), ≥ 1 ms: the transport's own wait from JDK 16, `HttpRequest.timeout` on JDK 11–15 |
 | Abort | `call.onAbort { okCall.cancel() }` | one hook per attempt over `inFlight`: cancels it while incomplete (JDK ≥ 16 only), and once it holds a response closes that response's body stream (the delivered response's abort handle, SD-32); `execute`'s wait ends on the engine's interrupt; on every JDK an abandoned stage closes a late response on arrival |
 | Classification | `TransportFailures.classify`, watchdog fire on an un-expired call → retryable `NetworkException` | same; bridge takes `call` |
 | BYO client | derived with redirects, connection retries and the origin `authenticator` off; its `proxyAuthenticator` and a caller-set `Proxy-Authorization` left as the caller's, the KDoc showing the check that answers only the proxy's 407 (SD-31) | rejected when it follows redirects; its `authenticator()` kept and documented (answer only `PROXY`; M18's behaviours) |
