@@ -26,6 +26,10 @@ dependencies {
 val gateJdkMajor = 21
 val requiredGateJvmFlags = listOf("-XX:-DoEscapeAnalysis", "-XX:-OptimizeStringConcat")
 
+// How far a scenario may exceed its `sameRun:` reference: over the profiler's noise of a few bytes
+// per call, and half the smallest object (16 B), so one extra object per call still fails (NFR-18).
+val sameRunToleranceBytes = 8.0
+
 jmh {
     jmhVersion.set(libs.versions.jmh.get())
     failOnError.set(true)
@@ -54,6 +58,7 @@ val verifyAllocations =
         val baselineFile = layout.projectDirectory.file("allocation-baseline.properties")
         val expectedJdkMajor = gateJdkMajor
         val expectedFlags = requiredGateJvmFlags
+        val pairToleranceBytes = sameRunToleranceBytes
 
         doLast {
             val jsonFile = resultsFile.get().asFile
@@ -238,15 +243,16 @@ val verifyAllocations =
                             if (refActual == null) {
                                 scenarioBreaches += "sameRun reference scenario '$refId' missing from results"
                             } else {
-                                val limit = refActual + 1.0
+                                val limit = refActual + pairToleranceBytes
                                 if (actual > limit) {
                                     scenarioBreaches +=
                                         String.format(
                                             Locale.ROOT,
-                                            "%.4f B/op > %s (%.4f) + 1.0 B/op (%.4f B/op)",
+                                            "%.4f B/op > %s (%.4f) + %.1f B/op (%.4f B/op)",
                                             actual,
                                             refId,
                                             refActual,
+                                            pairToleranceBytes,
                                             limit,
                                         )
                                 }

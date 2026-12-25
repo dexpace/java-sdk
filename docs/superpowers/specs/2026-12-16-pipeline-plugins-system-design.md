@@ -286,7 +286,7 @@ Documents read for verdicts on the idea (rule `sweep-consumers-before-recommendi
 | 16 | §7.5, §8 Auth (gap) | Secrets are header names; Auth places API keys in "header, query or cookie" | The secret registry also holds query-parameter names (`secretQueryParameter`, `Authenticator.secretQueryParameters`); and Redirect builds each hop from the request it sent downstream, never from `response.request`, so nothing an ATTEMPT handler or Auth added is carried to the next hop (SD-41, SD-42) | #228 root cause: `DefaultRedirectStep.kt:200` builds the hop from `response.request` |
 | 17 | §10.2 (CI), #525 | "A CI job that fails …", "runs on PRs that touch `sdk-core` or the transports" | A Gradle task under `check` in the one `build` job, always on (SD-7) | `CLAUDE.md` "Repository rules": one job, checks as tasks `check` runs or steps |
 | 18 | §14.0 | A throwaway engine spike before the build | The spike's questions are answered by the foundation slice against the margin and fallback rule fixed here (SD-3) — **needs maintainer confirmation** | the one-PR mandate (#552); M8 fixes the margin's order of magnitude |
-| 19 | §10.2 | Allocation gate on "today's equivalent plus the small fixed margin" | Margin 160 B per call per scenario, gated on JDK 21 with escape analysis and C2's string-concatenation optimisation off; the empty pipeline ≤ bare transport + 1 B, and Logging at NONE, an idle `Monitor` and an already-complete transport stage each ≤ `redirectRetry` + 1 B, and the event path with an idle `Monitor` ≤ the event path + 1 B (SD-5, SD-6, SD-8); §6.2.3 budgets the engine's per-call objects to fit, but a call suspended on a non-blocking transport's stage, one through an interceptor and one through a nested pipeline can exceed today's equivalent by more (SD-6); latency is measured apart, with the JVM's defaults — margin value and those excesses **need maintainer confirmation** | M6, M7, M8, M14, M20, M22, M23, M24 |
+| 19 | §10.2 | Allocation gate on "today's equivalent plus the small fixed margin" | Margin 160 B per call per scenario, gated on JDK 21 with escape analysis and C2's string-concatenation optimisation off; the empty pipeline ≤ bare transport + 8 B, and Logging at NONE, an idle `Monitor` and an already-complete transport stage each ≤ `redirectRetry` + 8 B, and the event path with an idle `Monitor` ≤ the event path + 8 B (SD-5, SD-6, SD-8); §6.2.3 budgets the engine's per-call objects to fit, but a call suspended on a non-blocking transport's stage, one through an interceptor and one through a nested pipeline can exceed today's equivalent by more (SD-6); latency is measured apart, with the JVM's defaults — margin value and those excesses **need maintainer confirmation** | M6, M7, M8, M14, M20, M22, M23, M24 |
 | 20 | §10.1 | Reactor: "subscriber `Context` mapped through propagators" | Not mapped in this PR; the adapter captures thread-bound context on the subscribing thread (SD-82) — **needs maintainer confirmation** | no key → thread-local convention exists without a third-party library (NFR-2) |
 | 21 | §10.3 | Published `sdk-plugin-testing` | Built, unpublished; holds the plugin contract and the transport conformance contract; #547 stays open for publication (SD-77) | approved §10.3 makes #457 a prerequisite; #457 open |
 | 22 | §9 | `Monitor` per-thread drop flag vs §7.4 "No per-thread 'current call' state exists anywhere" | Both hold: the rule is about call state; `Monitor`'s re-entrancy flag is plugin-owned delivery state (SD-71) | — |
@@ -397,26 +397,27 @@ scenario reaches. Scenario map:
 | Id | Today (`a204323`) | New | Gated against |
 |---|---|---|---|
 | `bare` | `transport.execute(request)` | `transport.execute(request)` | ≤ 1 B (the fake allocates nothing, §10.6) |
-| `empty` | `HttpPipeline.of(transport).execute(request)` | `Sender.of(transport).send(request)` | `bare` + 1 B, same run |
+| `empty` | `HttpPipeline.of(transport).execute(request)` | `Sender.of(transport).send(request)` | `bare` + 8 B, same run |
 | `redirectRetry` | builder + `DefaultRedirectStep` + `DefaultRetryStep` | `HttpPipeline.builder(t).build()` | baseline + margin |
-| `standard` | `HttpPipeline.standard(t)` (adds instrumentation at NONE) | builder + `Logging` at NONE without tracer | baseline + margin; new `redirectRetry` + 1 B, same run |
+| `standard` | `HttpPipeline.standard(t)` (adds instrumentation at NONE) | builder + `Logging` at NONE without tracer | baseline + margin; new `redirectRetry` + 8 B, same run |
 | `apiKey` | `redirectRetry` + `KeyCredentialAuthStep` | + `Auth` with a header `ApiKeyAuthenticator` | baseline + margin |
 | `logHeaders` | `redirectRetry` + `DefaultInstrumentationStep(HEADERS)` | + `Logging` at HEADERS | baseline + margin |
 | `oneHook` | `HttpPipeline.of(t)` + one `HttpStep` at `POST_RETRY` (per attempt; `Stage` has no `PRE_RETRY`) passing the request on | `empty` + one ATTEMPT `onRequest` hook | baseline + margin |
 | `timeout` | `HttpPipeline.of(t).execute(request, options(timeout = 30 s))` | `Sender.of(t).send(request, options(timeout = 30 s))` | baseline + margin |
 | `async` | `HttpPipeline.of(t).toAsync(Runnable::run).sendAsync(request).join()` (`AsyncHttpPipeline` has no `execute`) | `Sender.of(t).sendAsync(request, EMPTY, Runnable::run).join()` | baseline + margin |
-| `transportDone` | — | `redirectRetry` over a transport whose `executeAsync` returns a pre-completed future (SD-25's fast return) | new `redirectRetry` + 1 B, same run |
-| `monitorIdle` | — | `redirectRetry` + `Monitor` with no subscriber | new `redirectRetry` + 1 B, same run |
+| `transportDone` | — | `redirectRetry` over a transport whose `executeAsync` returns a pre-completed future (SD-25's fast return) | new `redirectRetry` + 8 B, same run |
+| `monitorIdle` | — | `redirectRetry` + `Monitor` with no subscriber | new `redirectRetry` + 8 B, same run |
 | `eventPath` | — | `redirectRetry`; a request carrying `Cookie` (the secret check, not Redirect, strips it cross-origin, SD-46; a caller-set `Authorization` would leave the check nothing to strip, since Redirect removes it on every hop, REDIR-7); the scripted transport answers 302 to another origin, then 503 with `Retry-After: 0`, then 200 (reaches `RedirectFollowed`, `SecretStripped`, `RetryScheduled`) | reference only |
-| `eventPathMonitorIdle` | — | `eventPath` + `Monitor` with no subscriber | `eventPath` + 1 B, same run |
+| `eventPathMonitorIdle` | — | `eventPath` + `Monitor` with no subscriber | `eventPath` + 8 B, same run |
 
 *Rejected:* measuring out of tree and committing only numbers (not reproducible from the pull request's refs); a
 separate pull request for the baseline (the mandate is one). *Evidence:* #525; approved design §10.2; the reddening and
 reproducibility probes of SD-7.
 
 **SD-6 — Gate criteria.** On the gate's launcher (SD-8): every mapped scenario ≤ its baseline + 160 B per call; in the
-same run, `empty` ≤ `bare` + 1 B, each of `standard`, `transportDone` and `monitorIdle` ≤ `redirectRetry` + 1 B, and
-`eventPathMonitorIdle` ≤ `eventPath` + 1 B; 1 B absorbs JMH's non-integer scores. The same-run rows hold the "costs
+same run, `empty` ≤ `bare` + 8 B, each of `standard`, `transportDone` and `monitorIdle` ≤ `redirectRetry` + 8 B, and
+`eventPathMonitorIdle` ≤ `eventPath` + 8 B. The profiler's noise moves a score by up to a few bytes per call, and 8 B is
+half the smallest object, so one extra object per call still fails. The same-run rows hold the "costs
 nothing" rules of approved design §10.2 (rules 1, 4 and 7) and SD-25's fast return exactly. Latency is not gated, and
 the gate's scores are not latencies: its flags (SD-8) slow the code. Approved design §15 accepts the margin with
 "latency within measurement noise against a fake transport", so the same benchmarks also run, outside `check`, from
@@ -478,7 +479,7 @@ short run is the gate's. The count is then the same on JDK 11 and JDK 21 for eve
 one, which differs by a JDK class's layout (`redirectRetry`: 672 B and 680 B), while with escape analysis on the same
 code moved by up to 112 B between the two JDKs and between benchmark methods (a prototype's `oneHook`: 48 B on JDK 11,
 160 B on JDK 21; at base the empty pipeline measured 56 B below the bare transport on JDK 21), enough to fail or pass
-the 1 B same-run rows on an inlining change (M7, M14). JDK 8 is not measured. The S1 values are recorded on a HotSpot
+the 8 B same-run rows on an inlining change (M7, M14). JDK 8 is not measured. The S1 values are recorded on a HotSpot
 JDK 21; if CI's run differs by more than 1 B, the values CI prints are committed in S1 with the difference noted in the
 file's header. *Rejected:* JDK 11 and JDK 21 with escape analysis on (each measures what its JIT removes, which shifts
 with code shape, and a second launcher adds no information once it is off); escape analysis off alone (the count still
@@ -1683,7 +1684,7 @@ passes them, the kind being fixed at a span's start) as `SpanKind.CLIENT` and an
 `INTERNAL`; the `Tracer` KDoc states that convention. Logging absent
 adds no stage. Logging at NONE without a tracer keeps its stage in the plan, because the call's options can raise the
 level (SD-64), but the engine skips it without a frame for every call whose effective level is NONE: no body wrapping,
-no span and no allocation, held by the gate's `standard` ≤ `redirectRetry` + 1 B (SD-6). Deciding input: plugin at NONE,
+no span and no allocation, held by the gate's `standard` ≤ `redirectRetry` + 8 B (SD-6). Deciding input: plugin at NONE,
 a call with `Logging.LEVEL = HEADERS` in its options → its headers are logged (a stage dropped at `build()` would log
 nothing, and SD-64's per-call level would be dead). *Rejected:* a builder-level `tracer(…)` (spans without Logging would
 contradict "Logging absent: no work"); dropping the stage at `build()` when the plugin's level is NONE (the per-call
@@ -4358,9 +4359,9 @@ scheduled detectors run ≥ 10 times.
 | Abnormal exit closes | skip the `finally` close | slot exit tests |
 | Fast path 1 | always allocate a `Call` | gate `empty` |
 | Fast path 2 shares the engine's call lifecycle | raise `CallFinished` from a copy that omits `attempts` | `EventsTest`'s with-and-without-a-slot rows (SD-18) |
-| Logging at NONE is skipped without a frame | enter the stage and return at once | gate `standard` ≤ `redirectRetry` + 1 B |
+| Logging at NONE is skipped without a frame | enter the stage and return at once | gate `standard` ≤ `redirectRetry` + 8 B |
 | Logging at NONE keeps its stage for a per-call level (SD-62) | drop the stage at `build()` when the plugin's level is NONE | `LoggingTest` SD-62 deciding-input row: no headers line is logged |
-| A completed transport stage returns at once | register `whenComplete` before testing `isDone` | gate `transportDone` ≤ `redirectRetry` + 1 B |
+| A completed transport stage returns at once | register `whenComplete` before testing `isDone` | gate `transportDone` ≤ `redirectRetry` + 8 B |
 | Fast path 2 checks the deadline | skip the check | `EngineTest`: `Sender.of(t)` with a `FixedClock` past the deadline → `DeadlineExceededException`, transport never called |
 | Fast paths stand down under an anchor | take the fast path regardless of the trust root | §10.5 paginator-over-the-empty-pipeline row |
 | Unobserved event allocates no payload | build the payload before `isObserved` in `emitIfObserved` | `EmitTest`: the counting factory runs for an unobserved definition (the gate pairs cannot see it: both sides allocate it, SD-73) |
