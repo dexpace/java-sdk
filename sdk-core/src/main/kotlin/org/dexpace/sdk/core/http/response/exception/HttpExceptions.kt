@@ -175,8 +175,9 @@ public open class UnprocessableEntityException
 
 /**
  * `429 Too Many Requests`. The user has sent too many requests in a given amount of time
- * ("rate limiting"). **Retryable**, with the retry-policy honoring the `Retry-After` or
- * `X-RateLimit-Reset` header where present.
+ * ("rate limiting"). **Retryable**, with the `Retry` plugin honoring the headers its
+ * `retryAfterHeaders` lists: `Retry-After` and its millisecond variants by default, and
+ * `X-RateLimit-Reset` only when added (RETRY-21).
  */
 public open class TooManyRequestsException
     @JvmOverloads
