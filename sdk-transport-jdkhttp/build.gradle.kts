@@ -68,6 +68,12 @@ tasks.test {
     useJUnitPlatform()
 }
 
+// The JDK reads this property once per JVM, so a test cannot set it. Pin its default here: an
+// inherited JAVA_TOOL_OPTIONS that clears it would change what the CONNECT 407 test sees.
+tasks.withType<Test>().configureEach {
+    systemProperty("jdk.http.auth.tunneling.disabledSchemes", "Basic")
+}
+
 // Exercises the JDK >= 16 native-cancel branch and JDK 21 authenticator/close behaviour on a
 // JDK 21 toolchain while keeping the published module compiled to Java 11 bytecode (§10.3).
 tasks.named<Test>("testOnJdk21") {
