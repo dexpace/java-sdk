@@ -347,7 +347,7 @@ public class ProxyOptions private constructor(
                         .event("proxy.config.invalid")
                         .field("url", url)
                         .cause(t)
-                        .field("message", "Could not parse proxy URL; ignoring").log()
+                        .log("Could not parse proxy URL; ignoring")
                     return null
                 }
 
@@ -356,7 +356,7 @@ public class ProxyOptions private constructor(
                 logger.atWarning()
                     .event("proxy.config.invalid")
                     .field("url", url)
-                    .field("message", "Proxy URL has no host; ignoring").log()
+                    .log("Proxy URL has no host; ignoring")
                 return null
             }
 
@@ -369,7 +369,7 @@ public class ProxyOptions private constructor(
                     .event("proxy.config.invalid")
                     .field("url", url)
                     .field("port", rawPort)
-                    .field("message", "Proxy URL port out of range; ignoring").log()
+                    .log("Proxy URL port out of range; ignoring")
                 return null
             }
 
@@ -422,7 +422,7 @@ public class ProxyOptions private constructor(
                     .field("host", host)
                     .field("port", port)
                     .cause(t)
-                    .field("message", "Invalid proxy settings; ignoring").log()
+                    .log("Invalid proxy settings; ignoring")
                 null
             }
 
@@ -473,14 +473,14 @@ public class ProxyOptions private constructor(
                 logger.atWarning()
                     .event("proxy.config.invalid")
                     .field("port", raw)
-                    .field("message", "Proxy port is not numeric; ignoring").log()
+                    .log("Proxy port is not numeric; ignoring")
                 return null
             }
             if (n !in 0..MAX_PORT) {
                 logger.atWarning()
                     .event("proxy.config.invalid")
                     .field("port", n)
-                    .field("message", "Proxy port out of range; ignoring").log()
+                    .log("Proxy port out of range; ignoring")
                 return null
             }
             return n

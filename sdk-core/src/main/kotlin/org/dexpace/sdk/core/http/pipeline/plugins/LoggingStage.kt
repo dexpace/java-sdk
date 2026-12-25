@@ -489,7 +489,7 @@ private fun emitRequestEvent(
                 .field("url.full", ctx.redactedUrl)
                 .field("request.content.length", request.body?.contentLength() ?: -1L)
         appendRedactedHeaders(ev, request.headers, "http.request.header.", ctx, plugin)
-        ev.log()
+        ev.log("HTTP request ${request.method.name} ${ctx.redactedUrl}")
     } catch (vm: VirtualMachineError) {
         throw vm
     } catch (t: Throwable) {
@@ -517,7 +517,10 @@ private fun emitResponseEvent(
                 .field("response.content.length", response.body?.contentLength() ?: -1L)
         appendRedactedHeaders(ev, response.headers, "http.response.header.", ctx, plugin)
         appendRequestBodyFields(ev, capturedRequest)
-        ev.log()
+        ev.log(
+            "HTTP response ${response.status.code} ${request.method.name} ${ctx.redactedUrl} " +
+                "(${elapsedMs.toLong()} ms)",
+        )
     } catch (vm: VirtualMachineError) {
         throw vm
     } catch (t: Throwable) {
@@ -543,7 +546,7 @@ private fun emitFailureEvent(
                 .field("http.response.duration_ms", elapsedMs)
                 .cause(cause)
         appendRequestBodyFields(ev, capturedRequest)
-        ev.log()
+        ev.log("HTTP request failed ${request.method.name} ${ctx.redactedUrl} (${elapsedMs.toLong()} ms)")
     } catch (vm: VirtualMachineError) {
         throw vm
     } catch (t: Throwable) {
@@ -581,6 +584,10 @@ private fun emitResponseBodyEvent(
 ) {
     try {
         val err = observation.error
+        val level = if (err != null) LogLevel.WARNING else LogLevel.INFO
+        if (!logger.canLog(level)) {
+            return
+        }
         val ev = if (err != null) logger.atWarning() else logger.atInfo()
         ev.event("http.response.body")
             .field("http.request.method", request.method.name)
@@ -592,7 +599,7 @@ private fun emitResponseBodyEvent(
         if (err != null) {
             ev.field("error.type", errorTypeOf(err)).cause(err)
         }
-        ev.log()
+        ev.log("HTTP response body ${request.method.name} $redactedUrl (${observation.totalBytes} bytes)")
     } catch (vm: VirtualMachineError) {
         throw vm
     } catch (t: Throwable) {
@@ -655,7 +662,7 @@ internal fun emitInstrumentationError(
             .field("error.phase", phase)
             .field("error.type", errorTypeOf(t))
             .cause(t)
-            .log()
+            .log("HTTP logging failed ($phase)")
     } catch (vm: VirtualMachineError) {
         throw vm
     } catch (_: Throwable) {

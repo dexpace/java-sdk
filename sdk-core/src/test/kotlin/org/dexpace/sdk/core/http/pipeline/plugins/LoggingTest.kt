@@ -606,6 +606,42 @@ class LoggingTest {
         assertEquals(expectedUrl, kvMap(eventsNamed(fake, "http.response").single())["url.full"])
     }
 
+    @Test
+    fun `each record's message names the method, redacted URL, status and duration and nothing else`() =
+        runBothDrivers { driver ->
+            val fake = FakeSlf4jLogger()
+            val clock = FixedClock()
+            val pipeline =
+                HttpPipeline.builder(
+                    makeTransport(driver) { req, _ ->
+                        clock.advance(Duration.ofMillis(12))
+                        if (req.url.path == "/down") throw IOException("connection reset")
+                        textResponse(req, "secret-body")
+                    },
+                )
+                    .remove(Retry.ID)
+                    .clock(clock)
+                    .install(testLogging(HttpLogLevel.BODY_AND_HEADERS, fake))
+                    .build()
+
+            val items = Request.builder().get().url("https://api.example/items?api-version=1&token=planted").build()
+            execute(driver, pipeline, items).use { assertNotNull(it.body).string() }
+            val down = Request.builder().get().url("https://api.example/down?token=planted").build()
+            assertFailsWith<IOException> { execute(driver, pipeline, down) }
+
+            assertEquals(
+                listOf<String?>(
+                    "HTTP request GET https://api.example/items?api-version=1&token=***",
+                    "HTTP response 200 GET https://api.example/items?api-version=1&token=*** (12 ms)",
+                    "HTTP response body GET https://api.example/items?api-version=1&token=*** (11 bytes)",
+                    "HTTP request GET https://api.example/down?token=***",
+                    "HTTP request failed GET https://api.example/down?token=*** (12 ms)",
+                ),
+                fake.records.map { it.message },
+                "messages on $driver",
+            )
+        }
+
     // ---- SD-62 / OBS-34 / #262 / #312: Spans & Tracing -----------------------------------------
 
     @Test
@@ -2099,7 +2135,8 @@ class LoggingTest {
             assertEquals(Status.OK, it.status)
         }
         assertTrue(tracer.spans[1].ended, "attempt span must end cleanly when response clock throws")
-        assertTrue(eventsNamed(fake, "http.instrumentation.emit_response_failed").isNotEmpty())
+        val diagnostic = eventsNamed(fake, "http.instrumentation.emit_response_failed").single()
+        assertEquals("HTTP logging failed (response_event)", diagnostic.message)
 
         // 2. Failure path: throwing clock in emitFailureEvent logs diagnostic, preserves transport error, ends span.
         failTransport.set(true)

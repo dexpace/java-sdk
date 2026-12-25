@@ -254,7 +254,10 @@ Under `HttpLogLevel.BODY_AND_HEADERS`, `LoggingStage` logs two events for a norm
 - `http.response` — emitted when response headers arrive; carries `response.content.length`
   (`response.body?.contentLength() ?: -1L`) and any captured request body fields.
 - `http.response.body` — emitted once when the response body reaches EOF, fails, or closes (or
-  immediately after `http.response` when opt-in read-ahead ran):
+  immediately after `http.response` when opt-in read-ahead ran).
+
+Each record's message is one line naming the method and the redacted URL (`OBS-39`). The rest is in
+key-value fields:
 
 | Field                     | Source                                    | What it reports                                                              |
 |---------------------------|-------------------------------------------|------------------------------------------------------------------------------|

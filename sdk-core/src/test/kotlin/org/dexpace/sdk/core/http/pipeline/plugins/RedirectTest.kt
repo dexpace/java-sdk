@@ -803,6 +803,7 @@ class RedirectTest {
         assertEquals(Level.WARN, record.level, "mode=$mode loc=$loc")
         val rawField = record.keyValues.single { it.key == "location.raw" }.value.toString()
         assertFalse(rawField.contains("SECRET"), "WARN location.raw leaked SECRET for loc=$loc: $rawField")
+        assertEquals("HTTP redirect Location cannot be followed; the redirect response is returned", record.message)
         resp.close()
     }
 
@@ -1090,6 +1091,7 @@ class RedirectTest {
             assertTrue(
                 fakeLogger.records.any { r ->
                     r.level == Level.WARN &&
+                        r.message == "HTTP redirect loop; the redirect response is returned" &&
                         r.keyValues.any { it.key == "url.repeat" && it.value == "https://api.example/a" }
                 },
             )
@@ -1248,6 +1250,11 @@ class RedirectTest {
                 assertEquals(2, transport.callCount)
                 val warn = fakeLogger.records.single { it.level == Level.WARN }
                 assertFalse(warn.toString().contains("SECRET"))
+                assertEquals(
+                    "HTTP redirect downgrades https to http: https://api.example/secure?api_key=*** -> " +
+                        "http://api.example/plain?token=***",
+                    warn.message,
+                )
                 resp.close()
             }
 
@@ -1349,6 +1356,10 @@ class RedirectTest {
         assertEquals("https://api.example/start?token=***", fromField)
         assertEquals("https://other.example/next?secret=***", toField)
         assertEquals(1L, info.keyValues.single { it.key == "http.redirect.attempt" }.value)
+        assertEquals(
+            "HTTP redirect 302 https://api.example/start?token=*** -> https://other.example/next?secret=***",
+            info.message,
+        )
     }
 
     // ----------------- 15. Deadline expiry & cancellation between hops (CALL-4, CALL-6, REDIR-30) -----------------

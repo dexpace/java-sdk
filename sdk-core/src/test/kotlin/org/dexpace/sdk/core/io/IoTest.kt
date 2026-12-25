@@ -279,6 +279,7 @@ class IoTest {
                 warn.keyValues.any { it.key == "installed" },
                 "warning should name the newly-installed provider",
             )
+            assertTrue(warn.message.orEmpty().startsWith("An IoProvider was auto-resolved"), "message: ${warn.message}")
         } finally {
             Io.logger = savedLogger
             Io.swapProvider(savedInstalled)

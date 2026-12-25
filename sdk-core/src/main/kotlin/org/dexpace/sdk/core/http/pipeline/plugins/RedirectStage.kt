@@ -291,20 +291,24 @@ internal class RedirectStage(
     ) {
         val activeLogger = logger
         if (decision.isSchemeDowngrade && activeLogger != null && activeLogger.canLog(LogLevel.WARNING)) {
+            val from = EventRedactor.redactUrl(call, fromUrl)
+            val to = EventRedactor.redactUrl(call, decision.targetUrl)
             activeLogger.atWarning()
                 .event("http.redirect.scheme_downgrade")
-                .field("from", EventRedactor.redactUrl(call, fromUrl))
-                .field("to", EventRedactor.redactUrl(call, decision.targetUrl))
-                .log()
+                .field("from", from)
+                .field("to", to)
+                .log("HTTP redirect downgrades https to http: $from -> $to")
         }
         if (activeLogger != null && activeLogger.canLog(LogLevel.INFO)) {
+            val from = EventRedactor.redactUrl(call, fromUrl)
+            val to = EventRedactor.redactUrl(call, decision.targetUrl)
             activeLogger.atInfo()
                 .event("http.redirect")
                 .field("http.response.status_code", statusCode.toLong())
                 .field("http.redirect.attempt", (call.hop + 1).toLong())
-                .field("redirect.from_url", EventRedactor.redactUrl(call, fromUrl))
-                .field("redirect.target_url", EventRedactor.redactUrl(call, decision.targetUrl))
-                .log()
+                .field("redirect.from_url", from)
+                .field("redirect.target_url", to)
+                .log("HTTP redirect $statusCode $from -> $to")
         }
         call.emitIfObserved(CoreEvents.REDIRECT_FOLLOWED) {
             RedirectFollowed(
@@ -329,7 +333,7 @@ internal class RedirectStage(
                 .event("http.redirect.loop_detected")
                 .field("http.response.status_code", response.status.code.toLong())
                 .field("url.repeat", EventRedactor.redactUrl(call, targetUrl))
-                .log()
+                .log("HTTP redirect loop; the redirect response is returned")
         }
     }
 
@@ -347,7 +351,7 @@ internal class RedirectStage(
                 .event("http.redirect.malformed_location")
                 .field("location.raw", UrlRedactor.redactUrlValue(rawLocation, allowedQuery, secretQuery))
                 .field("error.type", errorType)
-                .log()
+                .log("HTTP redirect Location cannot be followed; the redirect response is returned")
         }
     }
 

@@ -372,6 +372,8 @@ val logging = Logging.builder()
 
 On the request side, replayable bodies (including `FileRequestBody`) are previewed via a separate bounded read/write and sent **unwrapped**; only non-replayable request bodies are teed during write. See [docs/http-body-logging-and-concurrency.md](docs/http-body-logging-and-concurrency.md).
 
+Every log record carries a one-line message with the method, the redacted URL and, on the response, the status and duration. Headers and body previews are SLF4J key-value pairs, which a text layout leaves out unless it asks for them: use `%kvp` in a Logback pattern, or a JSON encoder that writes key-value pairs.
+
 ### Auth
 
 Wire authenticators through the `Auth` plugin and select them with `SecurityRequirement`:

@@ -239,13 +239,12 @@ public object Io {
             .event("io.provider.install_after_resolve")
             .field("resolved", previouslyResolved::class.qualifiedName ?: previouslyResolved::class.toString())
             .field("installed", incoming::class.qualifiedName ?: incoming::class.toString())
-            .field(
-                "message",
+            .log(
                 "An IoProvider was auto-resolved via ServiceLoader and already handed out before " +
                     "Io.installProvider(...) was called; objects created earlier may reference the " +
                     "previously-resolved provider. Install the provider at application startup, before " +
                     "any I/O, to avoid mixed-provider state.",
-            ).log()
+            )
     }
 
     /**
