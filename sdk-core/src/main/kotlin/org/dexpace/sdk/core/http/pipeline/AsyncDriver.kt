@@ -70,6 +70,7 @@ internal object AsyncDriver {
         call.phase = Call.PHASE_QUEUED
         val future = CallFuture(call, executor)
         try {
+            startCallSpan(call)
             executor.execute(QueuedCall.timing(call, future) ?: future)
         } catch (vm: VirtualMachineError) {
             future.completeFailureFromStart(vm)
@@ -239,6 +240,7 @@ internal class CallFuture(
 
     override fun run() {
         if (call.isAborted() || call.isDone()) {
+            endSpanOfUnstartedCall()
             return
         }
         if (call.isCallDeadlineExceededNow()) {
@@ -256,8 +258,21 @@ internal class CallFuture(
      */
     internal fun runExpired() {
         call.cancel(byDeadline = true)
-        if (!call.isCancelled) {
+        if (call.isCancelled) {
+            endSpanOfUnstartedCall()
+        } else {
             runFirstSegment()
+        }
+    }
+
+    /**
+     * Ends the span of a call that never reached [runCall], which ends the span of every other call
+     * (OBS-44): with [failure], or with the call's own abort. A call already done did reach [runCall]; its
+     * executor threw after running the first task.
+     */
+    private fun endSpanOfUnstartedCall(failure: Throwable? = null) {
+        if (call.callSpan != null && !call.isDone()) {
+            finishCallSpan(call, delivered = null, failure = failure ?: call.abortException())
         }
     }
 
@@ -269,15 +284,15 @@ internal class CallFuture(
     private fun runFirstSegment() {
         val scope =
             try {
-                call.context.enterSegment()
+                EventLoopCheck.checkCurrentThread()
+                call.context.restore()
             } catch (t: Throwable) {
-                deliverFailure(t)
+                failUnstarted(t)
                 return
             }
         var outcome: Any? = null
         var failure: Throwable? = null
         try {
-            EventLoopCheck.checkCurrentThread()
             outcome = (Call::runCall).startCoroutineUninterceptedOrReturn(call, this)
         } catch (t: Throwable) {
             failure = t
@@ -290,6 +305,16 @@ internal class CallFuture(
                 val reported = closeSuppressing(outcome as Response?, failure)
                 deliverFailure(reported)
             }
+        }
+    }
+
+    /** Ends the span of a call whose first segment cannot run, and fails its future whatever the tracer does. */
+    private fun failUnstarted(error: Throwable) {
+        val failure = normalizeCallFailure(call, error)
+        try {
+            endSpanOfUnstartedCall(failure)
+        } finally {
+            deliverFailure(failure)
         }
     }
 
@@ -311,7 +336,7 @@ internal class CallFuture(
                 task
             } else {
                 Runnable {
-                    val scope = call.context.enterSegment()
+                    val scope = call.context.restore()
                     try {
                         task.run()
                     } finally {
@@ -351,7 +376,9 @@ internal class CallFuture(
     internal fun completeFailureFromStart(error: Throwable) {
         recordRejection(error)
         call.cancel(byDeadline = false)
-        completeExceptionallyInternal(rejectionError ?: asForeignCancellation(error))
+        val reported = rejectionError ?: asForeignCancellation(error)
+        completeExceptionallyInternal(reported)
+        endSpanOfUnstartedCall(reported)
     }
 
     private fun deliverResponse(response: Response) {

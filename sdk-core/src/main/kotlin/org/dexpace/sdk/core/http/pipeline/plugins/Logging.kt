@@ -154,6 +154,11 @@ public class Logging private constructor(
          * Configures the [Tracer] used to open one call span per call and one child span per
          * transport attempt, or `null` to disable tracing (for example when deriving from
          * [newBuilder]).
+         *
+         * The call span starts on the thread that calls `send` or `sendAsync`, so the span current
+         * there is its parent, and it ends once, on every exit. A call cancelled in its executor's
+         * queue ends its span when the executor reaches it; an executor that drops the call instead,
+         * as `shutdownNow` does, leaves the span open.
          */
         public fun tracer(value: Tracer?): Builder = apply { tracer = value }
 

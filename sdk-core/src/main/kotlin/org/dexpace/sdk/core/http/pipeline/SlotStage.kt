@@ -57,13 +57,16 @@ internal interface SlotStage {
  * Call-span lifecycle registered by the Logging plugin when a tracer is configured (SD-62).
  */
 internal interface CallSpanLifecycle {
-    /** Starts the call-level span for [call] and [request], returning `null` if tracing fails. */
+    /**
+     * Starts the call-level span for [call] and [request] on the thread that called `send` or
+     * `sendAsync`, whose current span is its parent, or returns `null` to open none.
+     */
     fun start(
         call: Call,
         request: Request,
     ): Span?
 
-    /** Ends [span] on normal return or failure; must never throw. */
+    /** Ends [span] once the call ended with [response] or [error]; must never throw. */
     fun finish(
         span: Span,
         response: Response?,

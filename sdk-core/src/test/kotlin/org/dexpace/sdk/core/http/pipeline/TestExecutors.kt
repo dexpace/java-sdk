@@ -95,3 +95,18 @@ internal object TestExecutors {
         )
     }
 }
+
+/** An executor whose thread stays busy until [runQueued]. */
+internal class BusyExecutor : Executor {
+    private val queue = ArrayDeque<Runnable>()
+
+    override fun execute(command: Runnable) {
+        queue.addLast(command)
+    }
+
+    fun runQueued() {
+        while (true) {
+            (queue.removeFirstOrNull() ?: return).run()
+        }
+    }
+}

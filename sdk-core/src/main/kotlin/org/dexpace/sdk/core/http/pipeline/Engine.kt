@@ -36,11 +36,11 @@ import java.util.concurrent.CompletionStage
  * Single suspend call shell executed by both synchronous and asynchronous drivers (SD-24, §6.2.3).
  *
  * Designed as an extension on [Call] with zero extra parameters so drivers start it via a static
- * function reference (`Call::runCall`) with zero capturing lambda allocation.
+ * function reference (`Call::runCall`) with zero capturing lambda allocation. The driver has started
+ * the call's span ([startCallSpan]); this shell ends it.
  */
 @Throws(IOException::class)
 internal suspend fun Call.runCall(): Response {
-    startCallSpan(this)
     val delivered =
         try {
             prepareRunCall(this)
@@ -52,9 +52,23 @@ internal suspend fun Call.runCall(): Response {
     return delivered
 }
 
-private fun startCallSpan(call: Call) {
+/**
+ * Starts the call's span, if its plan has one, on the thread that sends the call, which for `sendAsync`
+ * too is the caller's: the span current there is the parent (OBS-44).
+ */
+internal fun startCallSpan(call: Call) {
     val span = call.requirePlan().callSpanLifecycle?.start(call, call.requireInitialRequest()) ?: return
     call.attachCallSpan(span)
+}
+
+/** Ends the call's span, if it has one, with the status of [delivered] or as [failure]. */
+internal fun finishCallSpan(
+    call: Call,
+    delivered: Response?,
+    failure: Throwable?,
+) {
+    val span = call.callSpan ?: return
+    call.requirePlan().callSpanLifecycle?.finish(span, delivered, failure)
 }
 
 @Throws(IOException::class)
@@ -102,10 +116,7 @@ private fun completeRunCallFinally(
         call.refuseLateAbortHooks()
     }
     onCallFinish(call, call.requireInitialRequest(), delivered, failure)
-    val span = call.callSpan
-    if (span != null) {
-        call.requirePlan().callSpanLifecycle?.finish(span, delivered, failure)
-    }
+    finishCallSpan(call, delivered, failure)
 }
 
 /**

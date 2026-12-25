@@ -13,6 +13,7 @@ import org.dexpace.sdk.core.instrumentation.TracingScope
 import java.util.Collections
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Thread-safe test [Tracer] recording every started [RecordingSpan] along with its parent at
@@ -59,10 +60,15 @@ class RecordingSpan internal constructor(
     var errorType: String? = null
         private set
 
+    private val ends = AtomicInteger()
+
+    /** How many times [end] has been called. */
+    val endCount: Int
+        get() = ends.get()
+
     /** `true` once [end] has been called. */
-    @Volatile
-    var ended: Boolean = false
-        private set
+    val ended: Boolean
+        get() = endCount > 0
 
     /** Throwable passed to [end], or `null` when ended normally or still open. */
     @Volatile
@@ -95,13 +101,13 @@ class RecordingSpan internal constructor(
     }
 
     override fun end() {
-        ended = true
+        ends.incrementAndGet()
         endedLatch.countDown()
     }
 
     override fun end(throwable: Throwable) {
-        ended = true
         endedThrowable = throwable
+        ends.incrementAndGet()
         endedLatch.countDown()
     }
 }

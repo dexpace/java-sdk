@@ -11,6 +11,7 @@ import org.dexpace.sdk.core.client.AbortableLeaf
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.instrumentation.ContextScope
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.instrumentation.foldFailure
 import org.dexpace.sdk.core.internal.closeSuppressing
@@ -72,7 +73,7 @@ internal class SyncDriver(
     /** Starts [Call.runCall] synchronously on this thread, parking only if it suspends. */
     @Throws(IOException::class)
     internal fun runCall(): Response {
-        val scope = call.context.enterSegment()
+        val scope = enterFirstSegment()
         var outcome: Any? = null
         var failure: Throwable? = null
         try {
@@ -95,6 +96,15 @@ internal class SyncDriver(
             throw asCallerSees(e)
         }
     }
+
+    /** Starts the call's span and makes it current for the first segment. */
+    private fun enterFirstSegment(): ContextScope =
+        try {
+            startCallSpan(call)
+            call.context.restore()
+        } catch (e: CancellationException) {
+            throw asCallerSees(e)
+        }
 
     /**
      * Returns what the call ended with as `send` throws it: a cancellation is the call's own once the call
@@ -164,7 +174,7 @@ internal class SyncDriver(
                 if (task is ResumptionTask) {
                     task.run()
                 } else {
-                    val scope = call.context.enterSegment()
+                    val scope = call.context.restore()
                     try {
                         task.run()
                     } finally {

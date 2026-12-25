@@ -40,21 +40,6 @@ class QueuedDeadlineTest {
     private val transport = FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) }
     private val options = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
 
-    /** An executor whose thread stays busy until [runQueued]. */
-    private class BusyExecutor : Executor {
-        private val queue = ArrayDeque<Runnable>()
-
-        override fun execute(command: Runnable) {
-            queue.addLast(command)
-        }
-
-        fun runQueued() {
-            while (true) {
-                (queue.removeFirstOrNull() ?: return).run()
-            }
-        }
-    }
-
     @BeforeTest
     fun installIo() {
         Io.installProvider(OkioIoProvider)

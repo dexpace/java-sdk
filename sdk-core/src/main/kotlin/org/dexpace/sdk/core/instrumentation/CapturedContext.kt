@@ -35,10 +35,6 @@ public class CapturedContext private constructor(
     @set:JvmSynthetic
     internal var callSpan: Span? = null
 
-    // Active engine segment scope during segment 1 before `callSpan` is started.
-    // Accessed only sequentially by the single engine segment executing on the active thread.
-    private var activeSegment: SegmentScope? = null
-
     /**
      * Restores the captured context on the current thread in the fixed order (MDC, application
      * propagators in registration order, then the call span) and returns a [ContextScope] whose
@@ -60,42 +56,11 @@ public class CapturedContext private constructor(
         return restoreComposite(restorers, span)
     }
 
-    /**
-     * Enters an engine execution segment on the current thread.
-     *
-     * When [supportsCallSpan] is `false` or [callSpan] is already started, delegates directly to
-     * [restore] without extra allocation. During segment 1 before [callSpan] starts, returns a
-     * [SegmentScope] so [attachCallSpan] can make the newly started span current at the tail of
-     * the restore stack and close it first when the segment exits.
-     */
-    @JvmSynthetic
-    internal fun enterSegment(): ContextScope {
-        if (!supportsCallSpan || callSpan != null) {
-            return restore()
-        }
-        val scopes = openRestorers(restorers)
-        val segment = SegmentScope(this, scopes)
-        activeSegment = segment
-        return segment
-    }
-
-    /**
-     * Records the newly started [span] on this context and makes it current on the active segment
-     * (if any) so hooks in segment 1 see it on top of restored MDC and user propagators.
-     */
+    /** Records the call's started [span], which every later [restore] makes current last. */
     @JvmSynthetic
     internal fun attachCallSpan(span: Span) {
-        if (!supportsCallSpan) {
-            return
-        }
-        callSpan = span
-        activeSegment?.activateSpan(span)
-    }
-
-    @JvmSynthetic
-    internal fun clearActiveSegment(segment: SegmentScope) {
-        if (activeSegment === segment) {
-            activeSegment = null
+        if (supportsCallSpan) {
+            callSpan = span
         }
     }
 
@@ -243,24 +208,6 @@ private class CompositeContextScope(
     private var spanScope: TracingScope?,
 ) : ContextScope {
     override fun close() {
-        val activeSpan = spanScope
-        spanScope = null
-        closeAllReverse(scopes, activeSpan)
-    }
-}
-
-internal class SegmentScope(
-    private val owner: CapturedContext,
-    private val scopes: Array<ContextScope?>,
-) : ContextScope {
-    private var spanScope: TracingScope? = null
-
-    fun activateSpan(span: Span) {
-        spanScope = MdcPropagator.activateSpan(span)
-    }
-
-    override fun close() {
-        owner.clearActiveSegment(this)
         val activeSpan = spanScope
         spanScope = null
         closeAllReverse(scopes, activeSpan)

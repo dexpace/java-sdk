@@ -418,8 +418,8 @@ folding and default ports (`80` for `http`, `443` for `https`):
 
 `HttpPipeline.sendAsync(request, options, executor)` captures thread-bound context once on the
 calling thread (built-in `MdcPropagator` when SLF4J is present, plus any registered
-`ContextPropagator`s), creates a `Call`, and drives the compiled `CallPlan` through
-`AsyncDriver`.
+`ContextPropagator`s), creates a `Call`, starts its call span there (if a tracer is configured) so
+the caller's current span is its parent, and drives the compiled `CallPlan` through `AsyncDriver`.
 
 - **Every external completion of the returned future aborts the call**: `cancel(false)`,
   `cancel(true)`, `complete(...)`, `completeExceptionally(...)`, `obtrudeValue(...)`, and

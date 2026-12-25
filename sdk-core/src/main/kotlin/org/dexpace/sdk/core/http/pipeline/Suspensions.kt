@@ -666,7 +666,7 @@ private abstract class TimedLeaf<T>(
         call.phase = restorePhase
         val scope =
             try {
-                call.context.enterSegment()
+                call.context.restore()
             } catch (t: Throwable) {
                 val reported = closeCarriedResponseSuppressing(t)
                 continuation.resumeWith(Result.failure(reported))

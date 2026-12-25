@@ -188,6 +188,38 @@ class OpenTelemetryTracingTest {
     }
 
     @Test
+    fun `sendAsync on a pool joins the trace of the span current at the call`() {
+        val transport =
+            FakeHttpTransport().respond { req, _ ->
+                Response.builder().request(req).status(Status.OK).protocol(Protocol.HTTP_1_1).build()
+            }
+        val otelTracer = activeProvider().get("test")
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(pool)
+                    .install(Logging.builder().tracer(OpenTelemetryTracing.tracer(otelTracer)).build())
+                    .build()
+            val request = Request.builder().method(Method.GET).url(URL("https://api.example.com/items")).build()
+            val serverSpan = otelTracer.spanBuilder("server").startSpan()
+
+            val future = serverSpan.makeCurrent().use { pipeline.sendAsync(request) }
+            future.get(FAILSAFE_SECONDS, TimeUnit.SECONDS).close()
+
+            val spans = activeExporter().finishedSpanItems
+            val callSpan = spans.single { it.name == "HTTP GET" }
+            val attemptSpan = spans.single { it.name == "GET" }
+            assertEquals(serverSpan.spanContext.traceId, callSpan.traceId)
+            assertEquals(serverSpan.spanContext.spanId, callSpan.parentSpanId)
+            assertEquals(callSpan.traceId, attemptSpan.traceId)
+            assertEquals(callSpan.spanId, attemptSpan.parentSpanId)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun `transport failure marks attempt and call spans as error with exception class and event`() {
         val transport =
             FakeHttpTransport().respond { _, _ ->
@@ -682,6 +714,7 @@ class OpenTelemetryTracingTest {
         }
 
     private companion object {
+        const val FAILSAFE_SECONDS: Long = 10L
         val METHOD_KEY: AttributeKey<String> = AttributeKey.stringKey("http.request.method")
         val URL_FULL_KEY: AttributeKey<String> = AttributeKey.stringKey("url.full")
         val SERVER_ADDRESS_KEY: AttributeKey<String> = AttributeKey.stringKey("server.address")

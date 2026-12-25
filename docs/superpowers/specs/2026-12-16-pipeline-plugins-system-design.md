@@ -1676,9 +1676,12 @@ a Logging option: when set, the runtime opens one call span (name `operationName
 call and Logging opens one child span per attempt, named `http <method>` as the step's span is at `a204323`, carrying
 the attributes OpenTelemetry requires of an HTTP client span (`http.request.method`, `url.full` redacted,
 `server.address`, `server.port`, and `http.response.status_code` once headers arrive) plus the SDK's `attempt` and
-`hop`, and ended on every exit (#312). It ends as an error, with `error.type`, when an exception escapes (its class
-name) or the status is 400 or more (the status code): the convention gives a client span with a 4xx or 5xx status the
-status Error, and a 503 ended as a success is #262's defect. `Tracer` takes no span kind (#262's last ask), so
+`hop`, and ended on every exit (#312). The call span starts on the thread that calls `send` or `sendAsync`, so the span
+current there is its parent, and it ends once on every exit, a call cancelled in or refused by its executor's queue
+included: started on the executor's thread it would have no parent, and core cannot carry a tracer's own context there.
+A span ends as an error, with `error.type`, when an exception escapes (its class name) or the status is 400 or more (the
+status code): the convention gives a client span with a 4xx or 5xx status the status Error, and a 503 ended as a success
+is #262's defect. `Tracer` takes no span kind (#262's last ask), so
 `OpenTelemetryTracing` (SD-102) starts a span whose `startSpan` attributes carry `http.request.method` (as Logging
 passes them, the kind being fixed at a span's start) as `SpanKind.CLIENT` and any other, the call span included, as
 `INTERNAL`; the `Tracer` KDoc states that convention. Logging absent
@@ -3918,7 +3921,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | Response-body logging | drained up to 8 KiB before returning (stalled SSE) | recorded as the caller reads |
 | OkHttp async per-host limit (5) | applied | gone (OkHttp is called with `execute`) |
 | Metrics | emitted by the instrumentation step | need a `Monitor` subscriber |
-| Spans, with a tracer configured | one `http <method>` span per attempt, parented to whatever span was current, with no status code, ended as a success whatever the status (#262) | the same attempt spans, now children of one call span named `operationName` or `HTTP <method>`, carrying `http.response.status_code` and ended as an error at a status of 400 or more (SD-62) |
+| Spans, with a tracer configured | one `http <method>` span per attempt, parented to whatever span was current, with no status code, ended as a success whatever the status (#262) | the same attempt spans, carrying `http.response.status_code` and ended as an error at a status of 400 or more, now children of one call span named `operationName` or `HTTP <method>`, whose parent is the span current where the call is sent (SD-62) |
 | JDK BYO client following redirects | used verbatim | rejected at `create()` |
 | OkHttp BYO client | used verbatim | derived with redirects, connection retries and the origin `authenticator` off |
 | OkHttp's managed builder through an HTTPS proxy with credentials, the origin answering 407 inside the tunnel | re-sent to the origin with `Proxy-Authorization` carrying the proxy credentials (M17) | the 407 returned unanswered; the proxy's own 407 on `CONNECT` still answered (SD-31). A BYO client's `proxyAuthenticator` is asked as before (SD-31) |
