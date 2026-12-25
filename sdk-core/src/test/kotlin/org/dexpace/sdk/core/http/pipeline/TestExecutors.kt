@@ -7,7 +7,11 @@
 
 package org.dexpace.sdk.core.http.pipeline
 
+import org.dexpace.sdk.core.auth.Authenticator
+import org.dexpace.sdk.core.auth.SecurityRequirement
+import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -16,6 +20,7 @@ import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import java.net.URL
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -81,19 +86,46 @@ internal object TestExecutors {
      */
     fun forEachDriver(block: (send: (HttpPipeline, Request) -> Response, label: String) -> Unit) {
         block({ pipeline, req -> pipeline.send(req) }, "sync")
-        block(
-            { pipeline, req ->
-                try {
-                    pipeline
-                        .sendAsync(req, RequestOptions.EMPTY, directExecutor)
-                        .get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
-                } catch (e: ExecutionException) {
-                    throw e.cause ?: e
-                }
-            },
-            "async",
-        )
+        block(::sendAsync, "async")
     }
+
+    /** The `async` driver of [forEachDriver], for what only an asynchronous call does. */
+    fun sendAsync(
+        pipeline: HttpPipeline,
+        request: Request,
+    ): Response =
+        try {
+            pipeline
+                .sendAsync(request, RequestOptions.EMPTY, directExecutor)
+                .get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+
+    /**
+     * An Auth whose authenticator answers with [stage]. A blocking caller, or an interceptor's `proceed`,
+     * waits for a stage only here: it runs the transport's exchange itself.
+     */
+    fun authAwaiting(stage: (Request) -> CompletionStage<Request>): Auth =
+        Auth.builder()
+            .authenticator(
+                object : Authenticator {
+                    override val scheme: String = "staged"
+
+                    override fun authenticate(
+                        request: Request,
+                        call: Call,
+                        scopes: List<String>,
+                    ): Request = error("authenticateAsync answers")
+
+                    override fun authenticateAsync(
+                        request: Request,
+                        call: Call,
+                        scopes: List<String>,
+                    ): CompletionStage<Request> = stage(request)
+                },
+            ).defaultSecurity(SecurityRequirement.of("staged"))
+            .build()
 }
 
 /** An executor whose thread stays busy until [runQueued]. */

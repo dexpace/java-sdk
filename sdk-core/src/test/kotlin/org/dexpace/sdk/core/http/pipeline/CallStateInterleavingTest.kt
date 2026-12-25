@@ -505,8 +505,11 @@ class CallStateInterleavingTest {
 
     @Test
     fun `lincheck 12 - call bound two levels down ends with DeadlineExceededException on ancestor deadline cancel`() {
-        var stage = CompletableFuture<Response>()
-        val pipeline = barePipelineBuilder(asyncTransport { _, _ -> stage }).build()
+        var stage = CompletableFuture<Request>()
+        val pipeline =
+            barePipelineBuilder(HttpTransport { _, _ -> error("the authenticator never answers") })
+                .install(TestExecutors.authAwaiting { stage })
+                .build()
         Lincheck.runConcurrentTest(TWO_LEVEL_INVOCATIONS) {
             stage = CompletableFuture()
             val clock = FixedClock()
@@ -813,7 +816,8 @@ class CallStateInterleavingTest {
     fun `ordered - nested driver parked before call deadline keeps flag clear and before interrupt keeps flag set`() {
         val interceptorFlagOnDeadline = AtomicBoolean(true)
         val pipeline =
-            barePipelineBuilder(asyncTransport { _, _ -> CompletableFuture() })
+            barePipelineBuilder(HttpTransport { _, _ -> error("the authenticator never answers") })
+                .install(TestExecutors.authAwaiting { CompletableFuture() })
                 .intercept(Position.CALL) { req, chain ->
                     try {
                         chain.proceed(req)
@@ -831,12 +835,13 @@ class CallStateInterleavingTest {
         // Caller interrupt keeps flag set
         val parked = CountDownLatch(1)
         val intPipeline =
-            barePipelineBuilder(
-                asyncTransport { _, _ ->
-                    parked.countDown()
-                    CompletableFuture()
-                },
-            )
+            barePipelineBuilder(HttpTransport { _, _ -> error("the authenticator never answers") })
+                .install(
+                    TestExecutors.authAwaiting {
+                        parked.countDown()
+                        CompletableFuture()
+                    },
+                )
                 .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
                 .build()
         val pool = Executors.newSingleThreadExecutor()

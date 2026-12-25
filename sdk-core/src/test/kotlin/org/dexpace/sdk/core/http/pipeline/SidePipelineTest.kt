@@ -46,7 +46,6 @@ import java.io.InterruptedIOException
 import java.net.URL
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
@@ -550,29 +549,18 @@ class SidePipelineTest {
         val sideAborts = AtomicInteger(0)
         val sideEntered = CountDownLatch(1)
         val sideRelease = CountDownLatch(1)
-        val lateSideBody = CloseCountingResponseBody.ofText("late-side-body")
-        val sideStage = CompletableFuture<Response>()
 
         val transport =
-            object : HttpTransport {
-                override fun execute(
-                    request: Request,
-                    call: Call,
-                ): Response = error("unexpected blocking execute")
-
-                override fun executeAsync(
-                    request: Request,
-                    call: Call,
-                ): CompletionStage<Response> {
-                    if (request.url.path == "/side-inflight") {
-                        call.onAbort {
-                            sideAborts.incrementAndGet()
-                            sideRelease.countDown()
-                        }
-                        sideEntered.countDown()
-                        return sideStage
+            HttpTransport { request, call ->
+                if (request.url.path == "/side-inflight") {
+                    call.onAbort {
+                        sideAborts.incrementAndGet()
+                        sideRelease.countDown()
                     }
-                    return CompletableFuture.completedFuture(TestExecutors.okResponse(request))
+                    sideEntered.countDown()
+                    call.await(CompletableFuture<Response>())
+                } else {
+                    TestExecutors.okResponse(request)
                 }
             }
 
@@ -584,21 +572,11 @@ class SidePipelineTest {
         val lateTransportCount = AtomicInteger(0)
 
         val countingTransport =
-            object : HttpTransport {
-                override fun execute(
-                    request: Request,
-                    call: Call,
-                ): Response = transport.execute(request, call)
-
-                override fun executeAsync(
-                    request: Request,
-                    call: Call,
-                ): CompletionStage<Response>? {
-                    if (request.url.path == "/side-late") {
-                        lateTransportCount.incrementAndGet()
-                    }
-                    return transport.executeAsync(request, call)
+            HttpTransport { request, call ->
+                if (request.url.path == "/side-late") {
+                    lateTransportCount.incrementAndGet()
                 }
+                transport.execute(request, call)
             }
 
         val pipeline =
@@ -641,10 +619,6 @@ class SidePipelineTest {
             )
             assertEquals(1, sideAborts.get(), "side attempt onAbort must fire once")
             assertEquals(0, lateTransportCount.get(), "refused side call must never reach transport")
-
-            // Late response arriving on side stage must be closed once
-            sideStage.complete(TestExecutors.okResponse(sideInflightReq, lateSideBody))
-            assertEquals(1, lateSideBody.closeCount, "late side response must close once")
         } finally {
             pool.shutdownNow()
         }
@@ -654,8 +628,6 @@ class SidePipelineTest {
     fun `cancelling parent cancels bound call send while unbound sideSender outlives parent`() {
         val sideAborts = AtomicInteger(0)
         val sideEntered = CountDownLatch(1)
-        val sideStage = CompletableFuture<Response>()
-        val lateBody = CloseCountingResponseBody.ofText("cancelled-side")
         val sideSenderRef = AtomicReference<Sender>()
         val sideErrRef = AtomicReference<Throwable?>()
         val sideErrObserved = CountDownLatch(1)
@@ -663,22 +635,13 @@ class SidePipelineTest {
         val unboundReq = Request.builder().method(Method.GET).url(URL("https://api.example/side-unbound")).build()
 
         val transport =
-            object : HttpTransport {
-                override fun execute(
-                    request: Request,
-                    call: Call,
-                ): Response = TestExecutors.okResponse(request)
-
-                override fun executeAsync(
-                    request: Request,
-                    call: Call,
-                ): CompletionStage<Response> {
-                    if (request.url.path == "/side-cancel") {
-                        call.onAbort { sideAborts.incrementAndGet() }
-                        sideEntered.countDown()
-                        return sideStage
-                    }
-                    return CompletableFuture.completedFuture(TestExecutors.okResponse(request))
+            HttpTransport { request, call ->
+                if (request.url.path == "/side-cancel") {
+                    call.onAbort { sideAborts.incrementAndGet() }
+                    sideEntered.countDown()
+                    call.await(CompletableFuture<Response>())
+                } else {
+                    TestExecutors.okResponse(request)
                 }
             }
 
@@ -707,9 +670,6 @@ class SidePipelineTest {
             assertTrue(sideErrObserved.await(5, TimeUnit.SECONDS), "side call error observed")
             assertIs<InterruptedIOException>(sideErrRef.get())
             assertEquals(1, sideAborts.get(), "cancelling parent must fire bound side attempt onAbort")
-
-            sideStage.complete(TestExecutors.okResponse(sideCancelReq, lateBody))
-            assertEquals(1, lateBody.closeCount, "late side response must close once")
 
             // Unbound sideSender still succeeds after the originating call was cancelled and ended!
             val unboundResp = sideSenderRef.get().send(unboundReq)

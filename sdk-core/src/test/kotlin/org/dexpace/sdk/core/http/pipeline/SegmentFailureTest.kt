@@ -308,15 +308,9 @@ class SegmentFailureTest {
     fun `a cancellation a call span's scope close throws fails a blocking call as an I-O error`() {
         for (isPending in listOf(false, true)) {
             val foreign = CancellationException("foreign")
-            val stage = CompletableFuture<Response>()
-            val transport =
-                if (isPending) {
-                    FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
-                } else {
-                    respondingTransport()
-                }
             val pipeline =
-                HttpPipeline.builder(transport)
+                HttpPipeline.builder(respondingTransport())
+                    .apply { if (isPending) install(TestExecutors.authAwaiting { CompletableFuture() }) }
                     .configureCallSpan(spanLifecycle(onScopeClose = { throw foreign }))
                     .build()
             val failure = failureOf(pool.submit<Response> { pipeline.send(sampleReq) })
@@ -430,23 +424,25 @@ class SegmentFailureTest {
 
     @Test
     fun `a call span whose scope close throws around a wait ends a blocking call and closes its response`() {
-        // Close 1 ends the segment that waits on the stage, close 2 the one that resumes with its response.
+        // Close 1 ends the segment that waits on the stage, close 2 the one that resumes and sends.
         for (failingClose in 1..2) {
             val held = CloseCountingResponseBody.ofText("held")
             val boom = IllegalStateException("scope")
-            val stage = CompletableFuture<Response>()
-            val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+            val stage = CompletableFuture<Request>()
+            val transport = FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req, held) }
             val closes = AtomicInteger()
             val pipeline =
                 HttpPipeline.builder(transport)
+                    .install(TestExecutors.authAwaiting { stage })
                     .configureCallSpan(
                         spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == failingClose) throw boom }),
                     ).build()
             val sent = pool.submit<Response> { pipeline.send(sampleReq) }
             awaitDependent(stage)
-            stage.complete(TestExecutors.okResponse(sampleReq, held))
+            stage.complete(sampleReq)
             assertSame(boom, failureOf(sent), "close $failingClose")
-            assertEquals(1, held.closeCount, "close $failingClose")
+            assertEquals(failingClose - 1, transport.callCount, "close 1 ends the call before it sends")
+            assertEquals(transport.callCount, held.closeCount, "close $failingClose")
         }
     }
 
@@ -455,17 +451,17 @@ class SegmentFailureTest {
         // A virtual-machine error outranks the call's own failure; anything else is attached to it.
         for (boom in listOf(IllegalStateException("scope"), OutOfMemoryError("scope"))) {
             val refused = IOException("refused")
-            val stage = CompletableFuture<Response>()
-            val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
+            val stage = CompletableFuture<Request>()
             val closes = AtomicInteger()
             val pipeline =
-                HttpPipeline.builder(transport)
+                HttpPipeline.builder(FakeHttpTransport().respond { _, _ -> throw refused })
+                    .install(TestExecutors.authAwaiting { stage })
                     .defaults(RequestOptions.builder().maxRetries(0).build())
                     .configureCallSpan(spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == 2) throw boom }))
                     .build()
             val sent = pool.submit<Response> { pipeline.send(sampleReq) }
             awaitDependent(stage)
-            stage.completeExceptionally(refused)
+            stage.complete(sampleReq)
             val surfaced = failureOf(sent)
             val attached = surfaced.suppressed.single()
             val (callFailure, scopeFailure) = if (boom is Error) attached to surfaced else surfaced to attached
@@ -479,12 +475,14 @@ class SegmentFailureTest {
         for (isAsyncDriver in listOf(false, true)) {
             val refused = IOException("refused")
             val boom = IllegalStateException("scope")
-            val stage = CompletableFuture<Response>()
+            val stage = CompletableFuture<Request>()
             val calls = AtomicReference<Call>()
-            val pipeline = proceedingPipeline(stage, boom) { it.also { calls.set(it.call) }.proceed(sampleReq) }
+            val refusing = FakeHttpTransport().respond { _, _ -> throw refused }
+            val pipeline =
+                proceedingPipeline(stage, refusing, boom) { it.also { calls.set(it.call) }.proceed(sampleReq) }
             val sent = sending(pipeline, isAsyncDriver)
             awaitDependent(stage)
-            stage.completeExceptionally(refused)
+            stage.complete(sampleReq)
             val surfaced = failureOf(sent)
             assertIs<NetworkException>(surfaced, "async=$isAsyncDriver")
             assertSame<Throwable?>(refused, surfaced.cause)
@@ -497,9 +495,10 @@ class SegmentFailureTest {
     fun `an interceptor can recover from a scope close that throws as its proceed ends`() {
         for (isAsyncDriver in listOf(false, true)) {
             val original = CloseCountingResponseBody.ofText("original")
-            val stage = CompletableFuture<Response>()
+            val stage = CompletableFuture<Request>()
+            val answering = FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req, original) }
             val pipeline =
-                proceedingPipeline(stage, IllegalStateException("scope")) { chain ->
+                proceedingPipeline(stage, answering, IllegalStateException("scope")) { chain ->
                     try {
                         chain.proceed(sampleReq)
                     } catch (_: IllegalStateException) {
@@ -509,7 +508,7 @@ class SegmentFailureTest {
             val closedBefore = body.closeCount
             val sent = sending(pipeline, isAsyncDriver)
             awaitDependent(stage)
-            stage.complete(TestExecutors.okResponse(sampleReq, original))
+            stage.complete(sampleReq)
             val response = sent.get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
             assertSame<Any?>(body, response.body, "async=$isAsyncDriver")
             assertEquals(1, original.closeCount, "the response the failure replaced must be closed")
@@ -520,12 +519,14 @@ class SegmentFailureTest {
 
     /** Runs [interceptor] around a transport answering with [stage]; the first scope to close throws [boom]. */
     private fun proceedingPipeline(
-        stage: CompletableFuture<Response>,
+        stage: CompletableFuture<Request>,
+        transport: FakeHttpTransport,
         boom: RuntimeException,
         interceptor: (Chain) -> Response,
     ): HttpPipeline {
         val closes = AtomicInteger()
-        return HttpPipeline.builder(FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage })
+        return HttpPipeline.builder(transport)
+            .install(TestExecutors.authAwaiting { stage })
             .defaults(RequestOptions.builder().maxRetries(0).build())
             .configureCallSpan(spanLifecycle(onScopeClose = { if (closes.incrementAndGet() == 1) throw boom }))
             .intercept(Position.CALL) { _, chain -> interceptor(chain) }
@@ -543,11 +544,10 @@ class SegmentFailureTest {
     fun `a virtual-machine error from a later scope close outranks an earlier close's failure`() {
         val first = IllegalStateException("first close")
         val fatal = OutOfMemoryError("second close")
-        val stage = CompletableFuture<Response>()
-        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> stage }
         val closes = AtomicInteger()
         val pipeline =
-            HttpPipeline.builder(transport)
+            HttpPipeline.builder(respondingTransport())
+                .install(TestExecutors.authAwaiting { CompletableFuture() })
                 .configureCallSpan(
                     spanLifecycle(onScopeClose = { throw if (closes.incrementAndGet() == 1) first else fatal }),
                 ).build()

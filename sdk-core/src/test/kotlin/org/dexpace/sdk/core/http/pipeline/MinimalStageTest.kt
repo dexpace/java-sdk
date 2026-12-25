@@ -88,39 +88,36 @@ class MinimalStageTest {
 
     @Test
     fun `a transport's minimal stage is awaited, done or still pending`() {
-        TestExecutors.forEachDriver { send, driver ->
-            for (delivery in Delivery.values()) {
-                val pipeline =
-                    HttpPipeline.builder(
-                        asyncTransport { req ->
-                            MinimalStage<Response>().also { stage ->
-                                delivery.run(stage) { stage.complete(TestExecutors.okResponse(req)) }
-                            }
-                        },
-                    ).build()
-                val response = send(pipeline, sampleReq)
-                assertEquals(Status.OK, response.status, "$driver, $delivery")
-                response.close()
-            }
+        for (delivery in Delivery.values()) {
+            val pipeline =
+                HttpPipeline.builder(
+                    asyncTransport { req ->
+                        MinimalStage<Response>().also { stage ->
+                            delivery.run(stage) { stage.complete(TestExecutors.okResponse(req)) }
+                        }
+                    },
+                ).build()
+            val response = TestExecutors.sendAsync(pipeline, sampleReq)
+            assertEquals(Status.OK, response.status, "$delivery")
+            response.close()
         }
     }
 
     @Test
     fun `a transport's minimal stage delivers its failure`() {
-        TestExecutors.forEachDriver { send, driver ->
-            for (delivery in Delivery.values()) {
-                val refused = IOException("refused")
-                val pipeline =
-                    HttpPipeline.builder(
-                        asyncTransport {
-                            MinimalStage<Response>().also { stage ->
-                                delivery.run(stage) { stage.completeExceptionally(refused) }
-                            }
-                        },
-                    ).remove("dexpace.retry").build()
-                val failure = assertFailsWith<NetworkException>("$driver, $delivery") { send(pipeline, sampleReq) }
-                assertEquals<Throwable?>(refused, failure.cause, "$driver, $delivery")
-            }
+        for (delivery in Delivery.values()) {
+            val refused = IOException("refused")
+            val pipeline =
+                HttpPipeline.builder(
+                    asyncTransport {
+                        MinimalStage<Response>().also { stage ->
+                            delivery.run(stage) { stage.completeExceptionally(refused) }
+                        }
+                    },
+                ).remove("dexpace.retry").build()
+            val failure =
+                assertFailsWith<NetworkException>("$delivery") { TestExecutors.sendAsync(pipeline, sampleReq) }
+            assertEquals<Throwable?>(refused, failure.cause, "$delivery")
         }
     }
 

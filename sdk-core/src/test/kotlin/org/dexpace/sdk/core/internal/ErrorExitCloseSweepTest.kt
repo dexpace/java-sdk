@@ -543,25 +543,6 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `Suspensions unwrapDoneFuture closes response via closeSuppressing on interrupted blocking send`() {
-        val closeIo = IOException("unwrap-interrupted close io")
-        val ioBody = countingThrowingBody("", closeIo)
-        val (ioThrown, ioInterrupted) = runUnwrapDoneInterruptedBlocking(ioBody)
-        assertIs<InterruptedIOException>(ioThrown)
-        assertHasSuppressed(ioThrown, closeIo)
-        assertTrue(ioInterrupted, "blocking send must leave caller interrupt flag set")
-        assertEquals(1, ioBody.closeCount)
-
-        val closeOom = OutOfMemoryError("unwrap-interrupted close oom")
-        val vmeBody = countingThrowingBody("", closeOom)
-        val (vmeThrown, vmeInterrupted) = runUnwrapDoneInterruptedBlocking(vmeBody)
-        assertSame(closeOom, vmeThrown)
-        assertTrue(vmeThrown.suppressed.any { it is InterruptedIOException })
-        assertTrue(vmeInterrupted, "blocking send must leave caller interrupt flag set even on VME")
-        assertEquals(1, vmeBody.closeCount)
-    }
-
-    @Test
     fun `AsyncPaginator resume suppresses close IOException and promotes or rethrows VirtualMachineError`() {
         // Re-dispatch rejection with IOException from staged response close
         val rejIo = RejectedExecutionException("paginator re-dispatch rejected (io)")
@@ -628,44 +609,23 @@ class ErrorExitCloseSweepTest {
     }
 
     @Test
-    fun `Suspensions StageLeaf deliverOutcome closes response via closeSuppressing on interrupted blocking send`() {
-        val closeIo = IOException("stage-leaf interrupted close io")
-        val ioBody = countingThrowingBody("", closeIo)
-        val (ioThrown, ioInterrupted, ioCancelled) = runStageLeafInterruptedBlocking(ioBody)
-        assertIs<InterruptedIOException>(ioThrown)
-        assertHasSuppressed(ioThrown, closeIo)
-        assertTrue(ioInterrupted, "blocking send must preserve caller interrupt flag")
-        assertTrue(ioCancelled, "interrupted blocking StageLeaf delivery must cancel call")
-        assertEquals(1, ioBody.closeCount)
-
-        val closeOom = OutOfMemoryError("stage-leaf interrupted close oom")
-        val vmeBody = countingThrowingBody("", closeOom)
-        val (vmeThrown, vmeInterrupted, vmeCancelled) = runStageLeafInterruptedBlocking(vmeBody)
-        assertSame(closeOom, vmeThrown)
-        assertTrue(vmeThrown.suppressed.any { it is InterruptedIOException })
-        assertTrue(vmeInterrupted, "blocking send must preserve caller interrupt flag on VME")
-        assertTrue(vmeCancelled, "interrupted blocking StageLeaf delivery must cancel call")
-        assertEquals(1, vmeBody.closeCount)
-    }
-
-    @Test
     fun `Suspensions unwrapDoneFuture cancels call on interrupted failed or cancelled done future`() {
         val stageFailure = IllegalStateException("done stage boom")
-        val failedFuture = CompletableFuture<Response>().apply { completeExceptionally(stageFailure) }
+        val failedFuture = CompletableFuture<Request>().apply { completeExceptionally(stageFailure) }
         val (failedThrown, failedInterrupted, failedCancelled) = runUnwrapDoneInterruptedStage(failedFuture)
         assertIs<InterruptedIOException>(failedThrown)
         assertSame(stageFailure, failedThrown.cause)
         assertTrue(failedInterrupted, "interrupt flag must stay set")
         assertTrue(failedCancelled, "call must be cancelled on interrupted failed done future")
 
-        val cancelledFuture = CompletableFuture<Response>().apply { cancel(false) }
+        val cancelledFuture = CompletableFuture<Request>().apply { cancel(false) }
         val (cancelThrown, cancelInterrupted, cancelCancelled) = runUnwrapDoneInterruptedStage(cancelledFuture)
         assertIs<InterruptedIOException>(cancelThrown)
         assertTrue(cancelInterrupted, "interrupt flag must stay set")
         assertTrue(cancelCancelled, "call must be cancelled on interrupted cancelled done future")
 
         val stageOom = OutOfMemoryError("done stage oom")
-        val vmeFuture = CompletableFuture<Response>().apply { completeExceptionally(stageOom) }
+        val vmeFuture = CompletableFuture<Request>().apply { completeExceptionally(stageOom) }
         val (vmeThrown, vmeInterrupted, _) = runUnwrapDoneInterruptedStage(vmeFuture)
         assertSame(stageOom, vmeThrown)
         assertTrue(vmeInterrupted, "interrupt flag must stay set on VME")
@@ -975,7 +935,7 @@ class ErrorExitCloseSweepTest {
                 }
             }
         val pipeline = HttpPipeline.builder(transport).remove(Retry.ID).build()
-        return assertFailsWith<Throwable> { pipeline.send(sampleRequest()) }
+        return assertFailsWith<Throwable> { TestExecutors.sendAsync(pipeline, sampleRequest()) }
     }
 
     private fun runStageLeafAbortedDelivery(closeError: Throwable): Pair<Throwable, Throwable?> {
@@ -1195,58 +1155,14 @@ class ErrorExitCloseSweepTest {
         return awaitFailure(future) to threadThrown
     }
 
-    private fun runUnwrapDoneInterruptedBlocking(body: CloseCountingResponseBody): Pair<Throwable, Boolean> {
-        val transport =
-            object : HttpTransport {
-                override fun execute(
-                    request: Request,
-                    call: Call,
-                ): Response = error("unused")
-
-                override fun executeAsync(
-                    request: Request,
-                    call: Call,
-                ): CompletionStage<Response> {
-                    Thread.currentThread().interrupt()
-                    return CompletableFuture.completedFuture(responseWithBody(Status.OK, body, request))
-                }
-            }
-        val pipeline = HttpPipeline.builder(transport).remove(Retry.ID).build()
-        return try {
-            val thrown = assertFailsWith<Throwable> { pipeline.send(sampleRequest()) }
-            thrown to Thread.currentThread().isInterrupted
-        } finally {
-            Thread.interrupted()
-        }
-    }
-
-    private fun runStageLeafInterruptedBlocking(body: CloseCountingResponseBody): Triple<Throwable, Boolean, Boolean> =
-        runInterruptedBlockingStage { req -> immediateStage(responseWithBody(Status.OK, body, req)) }
-
-    private fun runUnwrapDoneInterruptedStage(stage: CompletionStage<Response>): Triple<Throwable, Boolean, Boolean> =
-        runInterruptedBlockingStage { stage }
-
-    private fun runInterruptedBlockingStage(
-        stageFactory: (Request) -> CompletionStage<Response>,
-    ): Triple<Throwable, Boolean, Boolean> {
+    private fun runUnwrapDoneInterruptedStage(stage: CompletionStage<Request>): Triple<Throwable, Boolean, Boolean> {
         val callRef = AtomicReference<Call>()
-        val transport =
-            object : HttpTransport {
-                override fun execute(
-                    request: Request,
-                    call: Call,
-                ): Response = error("unused")
-
-                override fun executeAsync(
-                    request: Request,
-                    call: Call,
-                ): CompletionStage<Response> {
-                    callRef.set(call)
-                    Thread.currentThread().interrupt()
-                    return stageFactory(request)
-                }
-            }
-        val pipeline = HttpPipeline.builder(transport).remove(Retry.ID).build()
+        val pipeline =
+            HttpPipeline.builder(HttpTransport { _, _ -> error("unused") })
+                .remove(Retry.ID)
+                .onRequest(Position.CALL) { req, call -> req.also { callRef.set(call) } }
+                .install(TestExecutors.authAwaiting { stage.also { Thread.currentThread().interrupt() } })
+                .build()
         return try {
             val thrown = assertFailsWith<Throwable> { pipeline.send(sampleRequest()) }
             Triple(thrown, Thread.currentThread().isInterrupted, checkNotNull(callRef.get()).isCancelled)
@@ -1254,14 +1170,6 @@ class ErrorExitCloseSweepTest {
             Thread.interrupted()
         }
     }
-
-    private fun <T> immediateStage(value: T): CompletionStage<T> =
-        object : CompletionStage<T> by CompletableFuture() {
-            override fun whenComplete(action: java.util.function.BiConsumer<in T, in Throwable?>): CompletionStage<T> {
-                action.accept(value, null)
-                return this
-            }
-        }
 
     private fun runPaginatorMdcRestoreFailure(
         executor: Executor,

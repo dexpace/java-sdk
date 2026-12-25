@@ -315,7 +315,8 @@ public fun interface HttpTransport : AutoCloseable {
   ignore the submitting thread's interrupt flag.
 - Override `executeAsync` only when the transport starts the exchange without blocking the
   calling thread; the default returns `null`, signaling the engine to run `execute` on the call's
-  executor.
+  executor. The engine calls it only where awaiting its stage frees the thread: a blocking call,
+  and what an interceptor proceeds to, run `execute` on the thread they hold (`SEAM-16`).
 - `isNonBlocking()` reports whether the transport offers a non-blocking `executeAsync` path. Its
   reflective default inspects whether the concrete class declares `executeAsync(Request, Call)`
   outside `HttpTransport` (returning `false` if not); built-in transports override it explicitly

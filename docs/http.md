@@ -620,7 +620,9 @@ fun interface HttpTransport : AutoCloseable {
     for standalone use outside a pipeline.
   - `executeAsync(request, call)` is overridden **only** when the transport starts the exchange
     without blocking the calling thread; the default returns `null`, signaling the pipeline
-    engine to run `execute(request, call)` on the call's executor.
+    engine to run `execute(request, call)` on the call's executor. The engine calls it only where
+    awaiting its stage frees the thread: a blocking call, and what an interceptor proceeds to, run
+    `execute(request, call)` on the thread they hold (`SEAM-16`).
   - `isNonBlocking()` reports whether the transport offers a non-blocking `executeAsync` path.
     Its reflective default checks whether the concrete class overrides `executeAsync(Request, Call)`
     outside `HttpTransport` (returning `false` if not); built-in transports override it explicitly

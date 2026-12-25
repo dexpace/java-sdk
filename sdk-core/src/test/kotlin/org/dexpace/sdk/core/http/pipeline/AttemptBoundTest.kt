@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.http.pipeline
 
 import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.http.pipeline.plugins.Auth
 import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.RequestOptions
@@ -19,7 +20,6 @@ import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.ManualScheduler
-import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
 import java.time.Duration
@@ -66,23 +66,16 @@ class AttemptBoundTest {
     fun `a second proceed after an attempt deadline is not aborted by the first one's expiry`() {
         for (slots in Slots.values()) {
             val clock = FixedClock()
-            val scheduler = ManualScheduler(clock)
-            val firstAborts = AtomicInteger()
-            val secondAborts = AtomicInteger()
-            val transport =
-                FakeHttpTransport(asyncMode = true)
-                    .enqueueHandler { _, call ->
-                        call.onAbort { firstAborts.incrementAndGet() }
-                        CompletableFuture<Response>()
-                    }.enqueueHandler { req, call ->
-                        call.onAbort { secondAborts.incrementAndGet() }
-                        CompletableFuture.completedFuture(TestExecutors.okResponse(req))
-                    }
+            val abortsByAttempt = ArrayList<AtomicInteger>()
             val pipeline =
-                slots.builder(transport)
+                slots.builder(FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) })
                     .clock(clock)
-                    .scheduler(scheduler)
-                    .executor(DIRECT)
+                    .install(authExpiringFirst(clock))
+                    .onRequest(Position.ATTEMPT) { req, call ->
+                        val aborts = AtomicInteger().also { abortsByAttempt.add(it) }
+                        call.onAbort { aborts.incrementAndGet() }
+                        req
+                    }
                     .intercept(Position.CALL) { req, chain ->
                         try {
                             chain.proceed(req)
@@ -90,28 +83,9 @@ class AttemptBoundTest {
                             chain.proceed(req)
                         }
                     }.build()
-            val options =
-                RequestOptions.builder().attemptTimeout(Duration.ofSeconds(1)).maxRetries(0).build()
-
-            // The interceptor blocks the thread that starts the call until the deadline passes.
-            val worker = Executors.newSingleThreadExecutor()
-            try {
-                val sent = worker.submit<Response> { pipeline.sendAsync(sampleReq, options).get() }
-                // Polling activeLeaf is required here (#606) because chain.proceed runs under
-                // SyncDriver, which assigns Call.activeLeaf inside Suspensions after executeAsync
-                // returns and exposes no test hook on installation.
-                awaitTrue("$slots: the first attempt to arm its deadline") {
-                    transport.callCount == 1 && transport.calls[0].activeLeaf != null
-                }
-                clock.advance(Duration.ofSeconds(1))
-                scheduler.runDue()
-                val response = sent.get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
-                assertEquals(Status.OK, response.status, "$slots")
-                assertEquals(1, firstAborts.get(), "$slots: the expired attempt must be aborted")
-                assertEquals(0, secondAborts.get(), "$slots: the healthy attempt must not be aborted")
-                response.close()
-            } finally {
-                worker.shutdownNow()
+            pipeline.send(sampleReq, attemptTimeout(Duration.ofSeconds(1))).use {
+                assertEquals(Status.OK, it.status, "$slots")
+                assertEquals(listOf(1, 0), abortsByAttempt.map { aborts -> aborts.get() }, "$slots: only the first")
             }
         }
     }
@@ -121,9 +95,7 @@ class AttemptBoundTest {
         for (slots in Slots.values()) {
             for (isPipeline in listOf(false, true)) {
                 val clock = FixedClock()
-                val scheduler = ManualScheduler(clock)
                 val fallbackAborts = AtomicInteger()
-                val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> CompletableFuture() }
                 val answering =
                     FakeHttpTransport().respond { req, call ->
                         call.onAbort { fallbackAborts.incrementAndGet() }
@@ -132,10 +104,9 @@ class AttemptBoundTest {
                 val fallback: HttpTransport =
                     if (isPipeline) HttpPipeline.builder(answering).build().asTransport() else answering
                 val pipeline =
-                    slots.builder(transport)
+                    slots.builder(FakeHttpTransport())
                         .clock(clock)
-                        .scheduler(scheduler)
-                        .executor(DIRECT)
+                        .install(authExpiringFirst(clock))
                         .intercept(Position.CALL) { req, chain ->
                             try {
                                 chain.proceed(req)
@@ -143,24 +114,26 @@ class AttemptBoundTest {
                                 fallback.execute(req, chain.call)
                             }
                         }.build()
-                val worker = Executors.newSingleThreadExecutor()
-                try {
-                    val options = attemptTimeout(Duration.ofSeconds(1))
-                    val sent = worker.submit<Response> { pipeline.sendAsync(sampleReq, options).get() }
-                    // Polling activeLeaf is required here (#606) because chain.proceed runs under
-                    // SyncDriver, which assigns Call.activeLeaf inside Suspensions after
-                    // executeAsync returns and exposes no test hook on installation.
-                    awaitTrue("$slots: the first attempt to arm its deadline") {
-                        transport.callCount == 1 && transport.calls[0].activeLeaf != null
-                    }
-                    clock.advance(Duration.ofSeconds(1))
-                    scheduler.runDue()
-                    val response = sent.get(FAILSAFE_SECONDS, TimeUnit.SECONDS)
+                pipeline.send(sampleReq, attemptTimeout(Duration.ofSeconds(1))).use {
+                    assertEquals(1, answering.callCount, "$slots, pipeline=$isPipeline")
                     assertEquals(0, fallbackAborts.get(), "$slots, pipeline=$isPipeline")
-                    response.close()
-                } finally {
-                    worker.shutdownNow()
                 }
+            }
+        }
+    }
+
+    /**
+     * Holds the first attempt at its authenticator's stage while the attempt deadline of 1 s passes. A
+     * transport's stage cannot: an interceptor's thread runs the exchange itself, bounded by the transport.
+     */
+    private fun authExpiringFirst(clock: FixedClock): Auth {
+        val attempts = AtomicInteger()
+        return TestExecutors.authAwaiting { request ->
+            if (attempts.incrementAndGet() == 1) {
+                clock.advance(Duration.ofSeconds(1))
+                CompletableFuture()
+            } else {
+                CompletableFuture.completedFuture(request)
             }
         }
     }
@@ -331,19 +304,6 @@ class AttemptBoundTest {
 
     private fun attemptTimeout(duration: Duration): RequestOptions =
         RequestOptions.builder().attemptTimeout(duration).maxRetries(0).build()
-
-    // Bounded poll helper for unhookable engine internals such as Call.activeLeaf (#606).
-    private fun awaitTrue(
-        message: String,
-        condition: () -> Boolean,
-    ) {
-        awaitCondition(
-            description = message,
-            timeoutMs = TimeUnit.SECONDS.toMillis(FAILSAFE_SECONDS),
-            pollMillis = 1L,
-            predicate = condition,
-        )
-    }
 
     private companion object {
         const val FAILSAFE_SECONDS = 30L

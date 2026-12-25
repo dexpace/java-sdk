@@ -182,17 +182,20 @@ class AbortHandleTest {
         val clock = FixedClock()
         val sideAborts = AtomicInteger()
         val transport =
-            FakeHttpTransport(asyncMode = true)
-                .enqueueHandler { _, _ ->
-                    clock.advance(Duration.ofSeconds(2))
-                    CompletableFuture<Response>()
-                }.enqueueHandler { req, call ->
-                    call.onAbort { sideAborts.incrementAndGet() }
-                    CompletableFuture.completedFuture(TestExecutors.okResponse(req))
-                }
+            FakeHttpTransport().respond { req, call ->
+                call.onAbort { sideAborts.incrementAndGet() }
+                TestExecutors.okResponse(req)
+            }
         val pipeline =
             HttpPipeline.builder(transport)
                 .clock(clock)
+                .install(
+                    // The attempt expires here, at the one stage it waits for; a side request has no Auth.
+                    TestExecutors.authAwaiting {
+                        clock.advance(Duration.ofSeconds(2))
+                        CompletableFuture()
+                    },
+                )
                 .intercept(Position.CALL) { req, chain ->
                     try {
                         chain.proceed(req)

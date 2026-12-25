@@ -80,7 +80,7 @@ public open class PipelineAllocationBenchmark {
     private lateinit var apiKeyPipeline: HttpPipeline
     private lateinit var logHeadersPipeline: HttpPipeline
     private lateinit var logHeadersDisabledPipeline: HttpPipeline
-    private lateinit var transportDonePipeline: HttpPipeline
+    private lateinit var transportDoneSender: Sender
     private lateinit var transportDoneMonitorIdlePipeline: HttpPipeline
     private lateinit var monitorIdlePipeline: HttpPipeline
     private lateinit var eventPathPipeline: HttpPipeline
@@ -164,10 +164,11 @@ public open class PipelineAllocationBenchmark {
             HttpPipeline.builder(transport)
                 .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
                 .build()
-        transportDonePipeline =
-            HttpPipeline.builder(ZeroAllocCompletedAsyncTransport(okResponse)).build()
+        transportDoneSender = Sender.of(ZeroAllocCompletedAsyncTransport(okResponse))
         transportDoneMonitorIdlePipeline =
             HttpPipeline.builder(ZeroAllocCompletedAsyncTransport(okResponse))
+                .remove(Redirect.ID)
+                .remove(Retry.ID)
                 .install(Monitor.create())
                 .build()
         monitorIdlePipeline =
@@ -225,13 +226,15 @@ public open class PipelineAllocationBenchmark {
     @Benchmark
     public open fun async(): Response = emptySender.sendAsync(request, RequestOptions.EMPTY, directExecutor).join()
 
-    /** Executes through the default pipeline over a transport returning an already-done stage. */
+    /** Executes async over a transport returning an already-done stage (must allocate nothing more). */
     @Benchmark
-    public open fun transportDone(): Response = transportDonePipeline.send(request)
+    public open fun transportDone(): Response =
+        transportDoneSender.sendAsync(request, RequestOptions.EMPTY, directExecutor).join()
 
     /** Executes transportDone with an idle Monitor installed (must allocate no extra frame). */
     @Benchmark
-    public open fun transportDoneMonitorIdle(): Response = transportDoneMonitorIdlePipeline.send(request)
+    public open fun transportDoneMonitorIdle(): Response =
+        transportDoneMonitorIdlePipeline.sendAsync(request, RequestOptions.EMPTY, directExecutor).join()
 
     /** Executes through the default pipeline with an idle Monitor installed. */
     @Benchmark

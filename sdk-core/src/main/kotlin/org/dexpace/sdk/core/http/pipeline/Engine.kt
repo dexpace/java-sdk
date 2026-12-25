@@ -31,6 +31,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletionStage
+import kotlin.coroutines.coroutineContext
 
 /**
  * Single suspend call shell executed by both synchronous and asynchronous drivers (SD-24, §6.2.3).
@@ -320,11 +321,12 @@ private fun invokeInterceptorAt(
 /**
  * Shared transport execution invoked by [Call.descend] (SD-29, SD-33, §6.2.3).
  *
- * Checks `transport.executeAsync(request, call)` first in both sync and async mode. With no active
- * event sink (including an idle `Monitor` with zero subscribers, NFR-18 / EVT-2) it tail-calls
- * [Suspensions.awaitStage] when non-null, so this function allocates zero coroutine frames. Falls
- * back to [executeBlockingBody] inside a blocking region when `executeAsync` returns null. The
- * attempt events cost one observation check when no sink takes them.
+ * Under the async driver it calls `transport.executeAsync(request, call)` first; with no active event
+ * sink (including an idle `Monitor` with zero subscribers, NFR-18 / EVT-2) it tail-calls
+ * [Suspensions.awaitStage] when that is non-null, so this function allocates zero coroutine frames.
+ * When it is null, and always under a driver that holds its thread (a blocking caller's, or an
+ * interceptor's), it runs `transport.execute` through [executeBlockingBody] inside a blocking region.
+ * The attempt events cost one observation check when no sink takes them.
  */
 @Throws(IOException::class)
 internal suspend fun executeTransportStage(
@@ -343,9 +345,29 @@ internal suspend fun executeTransportStage(
     val attemptStartNanos = if (measureAttempt) call.clock.monotonic() else 0L
     val prevPhase = call.phase
     call.phase = Call.PHASE_TRANSPORT
+    // A driver that holds its thread runs the exchange on it: waiting for a stage would hold the thread too,
+    // and a nested pipeline's stage needs another thread of the call's executor to complete.
+    val isHeld = !checkNotNull(coroutineContext[EngineDriver]).isAsync
     val stage =
-        startAsyncStageOrNull(transport, request, call, measureAttempt, attemptStartNanos, prevPhase)
-            ?: return executeBlockingBody(transport, call, request, measureAttempt, attemptStartNanos, prevPhase)
+        if (isHeld) {
+            null
+        } else {
+            startAsyncStageOrNull(transport, request, call, measureAttempt, attemptStartNanos, prevPhase)
+        }
+    if (stage == null) {
+        // Interrupting the thread an interceptor of an asynchronous call holds cancels the call, as it does
+        // where that thread parks on a stage (SyncDriver); a flag set before is not that interrupt.
+        val isCancelledByInterrupt = isHeld && call.isAsync && !Thread.currentThread().isInterrupted
+        return executeBlockingBody(
+            transport,
+            call,
+            request,
+            measureAttempt,
+            attemptStartNanos,
+            prevPhase,
+            isCancelledByInterrupt,
+        )
+    }
     if (!call.hasActiveEventSinks()) {
         return Suspensions.awaitStage(call, stage, isTransportStage = true, restorePhase = prevPhase)
     }
@@ -417,6 +439,7 @@ private fun executeBlockingBody(
     measureAttempt: Boolean,
     attemptStartNanos: Long,
     prevPhase: Int,
+    isCancelledByInterrupt: Boolean = false,
 ): Response {
     var response: Response? = null
     try {
@@ -429,6 +452,9 @@ private fun executeBlockingBody(
         emitAttemptFinished(call, raw, null, measureAttempt, attemptStartNanos)
         return raw
     } catch (t: Throwable) {
+        if (isCancelledByInterrupt && Thread.currentThread().isInterrupted) {
+            call.cancel(byDeadline = false)
+        }
         throw failAttempt(call, t, response, measureAttempt, attemptStartNanos)
     } finally {
         call.phase = prevPhase

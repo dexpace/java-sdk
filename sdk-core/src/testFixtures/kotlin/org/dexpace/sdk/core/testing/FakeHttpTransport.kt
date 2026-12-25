@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.internal.closeQuietly
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.CompletableFuture
@@ -110,8 +111,14 @@ class FakeHttpTransport
         ): Response {
             TransportFailures.checkBeforeSend(call)
             val handler = recordAndDequeue(request, call)
-            val stage = handler(request, call)
-            return call.await(stage.toCompletableFuture())
+            val answer = handler(request, call).toCompletableFuture()
+            return try {
+                call.await(answer)
+            } catch (t: Throwable) {
+                // As a real transport does, close a response that arrives once nobody waits for it.
+                answer.whenComplete { late, _ -> closeQuietly(late) }
+                throw t
+            }
         }
 
         override fun executeAsync(

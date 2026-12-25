@@ -32,10 +32,12 @@ import java.util.concurrent.CompletionStage
  * ## Non-blocking execution
  * Override [executeAsync] ONLY when the transport starts the exchange without blocking the
  * calling thread; the default returns `null`, signaling the pipeline engine to run [execute] on
- * the call's executor instead. An [executeAsync] calls [TransportFailures.checkBeforeSendAsync]
- * before sending and completes its stage with failures classified by
- * [TransportFailures.classifyAsync], which, unlike their blocking twins, ignore the submitting
- * thread's interrupt flag.
+ * the call's executor instead. The engine calls [executeAsync] only where awaiting its stage frees
+ * the thread: a blocking call, and what an interceptor proceeds to, run [execute] on the thread
+ * they hold, so a non-blocking transport implements both. An [executeAsync] calls
+ * [TransportFailures.checkBeforeSendAsync] before sending and completes its stage with failures
+ * classified by [TransportFailures.classifyAsync], which, unlike their blocking twins, ignore the
+ * submitting thread's interrupt flag.
  */
 public fun interface HttpTransport : AutoCloseable {
     /**
@@ -61,7 +63,8 @@ public fun interface HttpTransport : AutoCloseable {
     /**
      * Starts a non-blocking HTTP exchange for [request] under [call] and returns a
      * [CompletionStage] that completes with the [Response] once headers arrive, or `null` when
-     * this transport does not offer a non-blocking path.
+     * this transport does not offer a non-blocking path. A blocking call, and what an interceptor
+     * proceeds to, use [execute] instead.
      */
     public fun executeAsync(
         request: Request,

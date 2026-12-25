@@ -78,8 +78,10 @@ CALL position (interceptors wrapping onRequest / onResponse / onFailure hooks)
 - The Logging slot emits structured `http.request` / `http.response` log events, wraps
   observed response bodies when body logging is enabled, and manages call/attempt tracing spans
   when a `Tracer` is configured on `Logging.Builder`.
-- `TransportStage` invokes `HttpTransport.executeAsync(request, call)` (when non-blocking) or
-  `HttpTransport.execute(request, call)` for a single wire exchange.
+- `TransportStage` sends a single wire exchange. An asynchronous call awaits
+  `HttpTransport.executeAsync(request, call)` when the transport is non-blocking; a blocking call,
+  what an interceptor proceeds to, and every call of a blocking transport run
+  `HttpTransport.execute(request, call)` on the thread they hold.
 
 ---
 

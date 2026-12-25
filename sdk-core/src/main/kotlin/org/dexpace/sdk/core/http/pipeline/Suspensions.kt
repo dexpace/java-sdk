@@ -506,19 +506,14 @@ internal object Suspensions {
         }
 
     /**
-     * Classifies what a transport's stage failed with (TRANSPORT-32). The thread an asynchronous call
-     * learns of it on is whichever completed the stage or runs the executor's task, so its interrupt
-     * flag says nothing about the call; a blocking call learns of it on its caller's thread, whose does.
+     * Classifies what a transport's stage failed with (TRANSPORT-32). Only a call whose driver holds no
+     * thread awaits one, and the thread it learns of the failure on is whichever completed the stage or
+     * runs the executor's task, so that thread's interrupt flag says nothing about the call.
      */
     internal fun classifyStageIo(
         call: Call,
         io: IOException,
-    ): IOException =
-        if (call.isAsync) {
-            TransportFailures.classifyAsync(io, call) as IOException
-        } else {
-            TransportFailures.classify(io, call)
-        }
+    ): IOException = TransportFailures.classifyAsync(io, call) as IOException
 
     internal fun clearActiveLeafIfSelf(
         call: Call,

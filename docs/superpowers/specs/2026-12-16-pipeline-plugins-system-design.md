@@ -405,7 +405,7 @@ scenario reaches. Scenario map:
 | `oneHook` | `HttpPipeline.of(t)` + one `HttpStep` at `POST_RETRY` (per attempt; `Stage` has no `PRE_RETRY`) passing the request on | `empty` + one ATTEMPT `onRequest` hook | baseline + margin |
 | `timeout` | `HttpPipeline.of(t).execute(request, options(timeout = 30 s))` | `Sender.of(t).send(request, options(timeout = 30 s))` | baseline + margin |
 | `async` | `HttpPipeline.of(t).toAsync(Runnable::run).sendAsync(request).join()` (`AsyncHttpPipeline` has no `execute`) | `Sender.of(t).sendAsync(request, EMPTY, Runnable::run).join()` | baseline + margin |
-| `transportDone` | — | `redirectRetry` over a transport whose `executeAsync` returns a pre-completed future (SD-25's fast return) | new `redirectRetry` + 8 B, same run |
+| `transportDone` | — | `async` over a transport whose `executeAsync` returns a pre-completed future (SD-25's fast return) | new `async` + 8 B, same run |
 | `monitorIdle` | — | `redirectRetry` + `Monitor` with no subscriber | new `redirectRetry` + 8 B, same run |
 | `eventPath` | — | `redirectRetry`; a request carrying `Cookie` (the secret check, not Redirect, strips it cross-origin, SD-46; a caller-set `Authorization` would leave the check nothing to strip, since Redirect removes it on every hop, REDIR-7); the scripted transport answers 302 to another origin, then 503 with `Retry-After: 0`, then 200 (reaches `RedirectFollowed`, `SecretStripped`, `RetryScheduled`) | reference only |
 | `eventPathMonitorIdle` | — | `eventPath` + `Monitor` with no subscriber | `eventPath` + 8 B, same run |
@@ -415,10 +415,10 @@ separate pull request for the baseline (the mandate is one). *Evidence:* #525; a
 reproducibility probes of SD-7.
 
 **SD-6 — Gate criteria.** On the gate's launcher (SD-8): every mapped scenario ≤ its baseline + 160 B per call; in the
-same run, `empty` ≤ `bare` + 8 B, each of `standard`, `transportDone` and `monitorIdle` ≤ `redirectRetry` + 8 B, and
-`eventPathMonitorIdle` ≤ `eventPath` + 8 B. The profiler's noise moves a score by up to a few bytes per call, and 8 B is
-half the smallest object, so one extra object per call still fails. The same-run rows hold the "costs
-nothing" rules of approved design §10.2 (rules 1, 4 and 7) and SD-25's fast return exactly. Latency is not gated, and
+same run, `empty` ≤ `bare` + 8 B, `transportDone` ≤ `async` + 8 B, each of `standard` and `monitorIdle` ≤
+`redirectRetry` + 8 B, and `eventPathMonitorIdle` ≤ `eventPath` + 8 B. The profiler's noise moves a score by up to a few
+bytes per call, and 8 B is half the smallest object, so one extra object per call still fails. The same-run rows
+hold the "costs nothing" rules of approved design §10.2 (rules 1, 4 and 7) and SD-25's fast return exactly. Latency is not gated, and
 the gate's scores are not latencies: its flags (SD-8) slow the code. Approved design §15 accepts the margin with
 "latency within measurement noise against a fake transport", so the same benchmarks also run, outside `check`, from
 the module's JMH jar, which carries none of the gate's flags
@@ -430,23 +430,21 @@ spent; under the gate's flags a prototype of that budget, with every `Call` fiel
 `onAbort` hook, adds 128 B to `oneHook` (48 → 176 B) and 88 B to `async` (112 → 200 B) and saves 392 B on
 `redirectRetry` (680 → 288 B), where the engine as §6.2 first described it (a frame per stage, a per-call lock, registry
 and origin strings) adds 848 B and 272 B (M14, M20, M22); a sync driver able to park adds 8 B to each sync scenario
-(M23). No scenario's transport stage suspends, while every engine call through the JDK transport awaits one (SD-33).
-There, in a prototype (M23), the suspension adds 96 B where `a204323`'s `execute` blocks in `CompletableFuture.get` for
-48 B; `sendAsync` adds 296 B to the transport's future, 408 B with Redirect and Retry, where `AsyncHttpPipeline` adds
-nothing on an empty pipeline, 48 B with one step and 352 B with its retry step; and a deadline timer adds 113 B to an
-async call with a scheduler. Against approved design §10.2's "no configuration may allocate more than today's
-equivalent pipeline plus the small fixed margin", such a call therefore exceeds the margin with no slot installed (a
-blocking one with one hook by 24 B, an async one by 136 B empty and 88 B with one hook) and, async with a deadline and
-a scheduler, also with the default Redirect and Retry (by 9 B, the timer measured apart). On any transport, so does a
-call through one interceptor, by 48 B (its `Chain` and, per `proceed`, a nested driver and the nested coroutine's
-start, SD-24), and a pipeline used through `asTransport()`, by 296 B with one hook in each, 136 B with a margin per
-pipeline (a second `Call` and driver, SD-45, the 168 B region table its registration with the outer call creates,
-SD-27, and SD-45's 16 B hook for its response); no scenario reaches either (M24).
+(M23). No scenario's transport stage suspends, while an async call through the JDK transport awaits one (SD-33; a
+blocking one waits in `execute`, as at `a204323`). There, in a prototype (M23), the suspension adds 96 B; `sendAsync`
+adds 296 B to the transport's future, 408 B with Redirect and Retry, where `AsyncHttpPipeline` adds nothing on an empty
+pipeline, 48 B with one step and 352 B with its retry step; and a deadline timer adds 113 B to a call with a scheduler.
+Against approved design §10.2's "no configuration may allocate more than today's equivalent pipeline plus the small
+fixed margin", such a call therefore exceeds the margin with no slot installed (by 136 B empty and 88 B with one hook)
+and, with a deadline and a scheduler, also with the default Redirect and Retry (by 9 B, the timer measured apart). On
+any transport, so does a call through one interceptor, by 48 B (its `Chain` and, per `proceed`, a nested driver and the
+nested coroutine's start, SD-24), and a pipeline used through `asTransport()`, by 296 B with one hook in each, 136 B
+with a margin per pipeline (a second `Call` and driver, SD-45, the 168 B region table its registration with the outer
+call creates, SD-27, and SD-45's 16 B hook for its response); no scenario reaches either (M24).
 **Needs maintainer confirmation** of the value, and of these excesses: recommended, accept them, since a future that
 aborts the call needs the `Call` and the `CallFuture` (the gate's `async`), a stage's callback and timer cost what
 `CompletableFuture` and the scheduler allocate, an interceptor's downstream is a coroutine of its own on its thread, and
-a nested pipeline's call is a call; refused, a sync call blocks in `execute` instead (SD-33), which brings the blocking
-excess back under the margin, and the others get margins of their own. *Rejected:* an object-count margin (JMH's GC
+a nested pipeline's call is a call; refused, they get margins of their own. *Rejected:* an object-count margin (JMH's GC
 profiler reports bytes); a percentage margin (scales with today's waste, not with the engine's cost).
 *Evidence:* M7, M8, M14, M20, M22, M23, M24.
 
@@ -1099,8 +1097,14 @@ the caller interrupted at 300 ms: on 11.0.33 the server's write was still blocke
 cancel made it fail with "Broken pipe" (the response closed); on 21.0.13 the interrupted `send` and the cancel each
 released it.
 
-**SD-33 — Which transport member the engine calls.** The engine awaits `executeAsync` whenever it returns non-null, in
-sync and async mode alike (a sync caller parks); otherwise it calls `execute` inside a blocking region, and when
+**SD-33 — Which transport member the engine calls.** The engine calls `executeAsync`, and awaits its stage when it is
+not null, only where the wait releases the thread: in an async call whose thread no interceptor holds. A blocking call,
+and what an interceptor proceeds to, run `execute` on the thread they hold, as an async call does when `executeAsync`
+returns null. A thread that waits for a stage instead is held all the same and needs a second one to complete it: a
+nested pipeline's stage takes one of the call's executor, so a pool full of such calls never finished one, and the JDK
+client's takes one of `ForkJoinPool.commonPool()`, so blocking calls made on that pool's own threads did not either.
+Interrupting the thread an interceptor of an async call holds in `execute` cancels the call, as it does where that
+thread parks on an authenticator's stage (SD-26). `execute` runs inside a blocking region, and when
 `execute` returns a response, or throws `InterruptedIOException`, on a thread whose interrupt flag is set, it cancels
 the call as that thread's interrupt (SD-27: the cancel delivers that thread nothing, so the flag is kept), closes the
 response, and fails the attempt with `InterruptedIOException`, as SD-29 classifies a failure on an interrupted thread;
@@ -2718,7 +2722,7 @@ and a sync driver able to park, 184 B (M14, M22, M23).
 | A retry happens | its `RetryContext`, the backoff computation's `Duration`, the suppressed-trail list on failures |
 | `Retry` with a user `retryIf` or `delay` | one `RetryContext` per attempt (with the defaults, a final response or failure is judged from the call's flags, the status and the exception, building none: approved design §10.2 rule 5) |
 | Async call | `CallFuture`, the captured context unless every propagator captured nothing |
-| A non-blocking transport's stage not yet complete | one leaf object, which is the `whenComplete` callback, the state of SD-25 (3)'s compare-and-set and the task the driver hands its resumption to (a task of its own per resumption would add 24 B), and what `whenComplete` allocates on a `CompletableFuture` stage, a completion node and the stage it returns: 96 B in all (M23); with a deadline and a scheduler, a timer task holding the leaf in the field SD-25 (7) clears, and the scheduler's `ScheduledFuture` (an already-complete stage returns at once: gate `transportDone`) |
+| An async call whose non-blocking transport's stage is not yet complete | one leaf object, which is the `whenComplete` callback, the state of SD-25 (3)'s compare-and-set and the task the driver hands its resumption to (a task of its own per resumption would add 24 B), and what `whenComplete` allocates on a `CompletableFuture` stage, a completion node and the stage it returns: 96 B in all (M23); with a deadline and a scheduler, a timer task holding the leaf in the field SD-25 (7) clears, and the scheduler's `ScheduledFuture` (an already-complete stage returns at once: gate `transportDone`) |
 | Event observed | its payload |
 
 What holds this table: the gate holds a row exactly only where a same-run comparison isolates it (SD-6: fast path 1,
@@ -4368,7 +4372,7 @@ scheduled detectors run ≥ 10 times.
 | Fast path 2 shares the engine's call lifecycle | raise `CallFinished` from a copy that omits `attempts` | `EventsTest`'s with-and-without-a-slot rows (SD-18) |
 | Logging at NONE is skipped without a frame | enter the stage and return at once | gate `standard` ≤ `redirectRetry` + 8 B |
 | Logging at NONE keeps its stage for a per-call level (SD-62) | drop the stage at `build()` when the plugin's level is NONE | `LoggingTest` SD-62 deciding-input row: no headers line is logged |
-| A completed transport stage returns at once | register `whenComplete` before testing `isDone` | gate `transportDone` ≤ `redirectRetry` + 8 B |
+| A completed transport stage returns at once | register `whenComplete` before testing `isDone` | gate `transportDone` ≤ `async` + 8 B |
 | Fast path 2 checks the deadline | skip the check | `EngineTest`: `Sender.of(t)` with a `FixedClock` past the deadline → `DeadlineExceededException`, transport never called |
 | Fast paths stand down under an anchor | take the fast path regardless of the trust root | §10.5 paginator-over-the-empty-pipeline row |
 | Unobserved event allocates no payload | build the payload before `isObserved` in `emitIfObserved` | `EmitTest`: the counting factory runs for an unobserved definition (the gate pairs cannot see it: both sides allocate it, SD-73) |

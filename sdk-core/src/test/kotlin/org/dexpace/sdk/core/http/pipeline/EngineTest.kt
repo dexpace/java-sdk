@@ -1046,10 +1046,9 @@ class EngineTest {
         //    with interrupt flag clear.
         val interceptorSawFlag = AtomicBoolean(true)
         val interceptorSawDeadline = AtomicBoolean(false)
-        val never = CompletableFuture<Response>()
-        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> never }
         val pipeline =
-            HttpPipeline.builder(transport)
+            HttpPipeline.builder(FakeHttpTransport().respond { r, _ -> okResponse(r) })
+                .install(TestExecutors.authAwaiting { CompletableFuture() })
                 .intercept(Position.CALL) { req, chain ->
                     try {
                         chain.proceed(req)
@@ -1072,12 +1071,14 @@ class EngineTest {
     }
 
     @Test
-    fun `sync park ends a pending async transport stage at the attempt deadline`() {
+    fun `sync park ends a pending authenticator stage at the attempt deadline`() {
         // CALL-5: with no scheduler the parked sync caller is what notices the attempt deadline,
         // and with call time left the attempt ends with the retryable attempt-deadline error.
-        val never = CompletableFuture<Response>()
-        val transport = FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> never }
-        val pipeline = HttpPipeline.builder(transport).remove(Retry.ID).build()
+        val pipeline =
+            HttpPipeline.builder(FakeHttpTransport().respond { r, _ -> okResponse(r) })
+                .install(TestExecutors.authAwaiting { CompletableFuture() })
+                .remove(Retry.ID)
+                .build()
         val opts =
             RequestOptions.builder()
                 .timeout(Duration.ofSeconds(10))
@@ -1094,12 +1095,13 @@ class EngineTest {
         // 2. Sync caller interrupted while parked inside CALL interceptor's proceed -> InterruptedIOException, flag set
         val parked = CountDownLatch(1)
         val interruptPipeline =
-            HttpPipeline.builder(
-                FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ ->
-                    parked.countDown()
-                    CompletableFuture()
-                },
-            )
+            HttpPipeline.builder(FakeHttpTransport().respond { r, _ -> okResponse(r) })
+                .install(
+                    TestExecutors.authAwaiting {
+                        parked.countDown()
+                        CompletableFuture()
+                    },
+                )
                 .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
                 .build()
         val worker = Executors.newSingleThreadExecutor()
@@ -1183,19 +1185,23 @@ class EngineTest {
         val stageStarted = CountDownLatch(1)
         val hookEntered = CountDownLatch(1)
         val proceedThrew = CountDownLatch(1)
-        val transport =
-            FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
-                call.onAbort {
-                    hookEntered.countDown()
-                    hookLock.lock()
-                    hookLock.unlock()
-                }
-                stageStarted.countDown()
-                CompletableFuture()
-            }
         val pipeline =
-            HttpPipeline.builder(transport)
+            HttpPipeline.builder(FakeHttpTransport().respond { r, _ -> okResponse(r) })
                 .executor(vt!!)
+                .onRequest(Position.ATTEMPT) { req, call ->
+                    call.onAbort {
+                        hookEntered.countDown()
+                        hookLock.lock()
+                        hookLock.unlock()
+                    }
+                    req
+                }
+                .install(
+                    TestExecutors.authAwaiting {
+                        stageStarted.countDown()
+                        CompletableFuture()
+                    },
+                )
                 .intercept(Position.CALL) { req, chain ->
                     try {
                         chain.proceed(req)
@@ -1322,25 +1328,63 @@ class EngineTest {
     }
 
     @Test
-    fun `a transport stage failing on a blocking caller's interrupted thread is the caller's interrupt`() {
+    fun `a transport failing on a blocking caller's interrupted thread is the caller's interrupt`() {
         val transport =
-            object : HttpTransport {
-                override fun execute(
-                    request: Request,
-                    call: Call,
-                ): Response = error("executeAsync answers")
-
-                override fun executeAsync(
-                    request: Request,
-                    call: Call,
-                ): CompletionStage<Response> {
-                    Thread.currentThread().interrupt()
-                    return CompletableFuture<Response>().apply { completeExceptionally(IOException("refused")) }
-                }
+            HttpTransport { _, _ ->
+                Thread.currentThread().interrupt()
+                throw IOException("refused")
             }
         val pipeline = HttpPipeline.builder(transport).build()
         assertFailsWith<InterruptedIOException> { pipeline.send(sampleReq) }
         assertTrue(Thread.interrupted(), "the flag is the caller's and must stay set")
+    }
+
+    @Test
+    fun `a nested pipeline over a non-blocking transport runs on the thread its outer call holds`() {
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val transport = FakeHttpTransport(asyncMode = true).respond { req, _ -> TestExecutors.okResponse(req) }
+            val nested = HttpPipeline.builder(transport).build().asTransport()
+            val outer =
+                HttpPipeline.builder(nested)
+                    .executor(pool)
+                    .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
+                    .build()
+            // An interceptor holds the pool's one thread, and so does a blocking caller running on it.
+            outer.sendAsync(sampleReq).get(5, TimeUnit.SECONDS).close()
+            pool.submit<Response> { outer.send(sampleReq) }.get(5, TimeUnit.SECONDS).close()
+            assertEquals(2, transport.callCount)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `interrupting the thread an async call's interceptor holds in the transport cancels the call`() {
+        val inTransport = CountDownLatch(1)
+        val held = AtomicReference<Thread>()
+        val transport =
+            FakeHttpTransport().enqueueHandler { _, _ ->
+                held.set(Thread.currentThread())
+                inTransport.countDown()
+                CompletableFuture()
+            }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(pool)
+                    .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
+                    .build()
+            val future = pipeline.sendAsync(sampleReq)
+            assertTrue(inTransport.await(5, TimeUnit.SECONDS))
+            held.get().interrupt()
+            val failure = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
+            assertIs<InterruptedIOException>(failure.cause)
+            assertTrue(transport.calls.single().isCancelled)
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test

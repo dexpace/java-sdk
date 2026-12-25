@@ -253,31 +253,21 @@ class AsyncAmbientInterruptSweepTest {
     }
 
     @Test
-    fun `interceptor over async transport, redirect, retry, and blocking transport ignore ambient interrupts`() {
+    fun `interceptor over async authenticator, redirect, retry, and blocking transport ignore ambient interrupts`() {
         val exec = ambientInterruptExecutor()
-        assertAsyncInterceptorOverAsyncTransport(exec)
+        assertAsyncInterceptorOverAsyncAuthenticator(exec)
         assertAsyncRedirectUnderAmbientInterrupt(exec)
         assertAsyncRetryAndBlockingTransportUnderAmbientInterrupt(exec)
     }
 
-    private fun assertAsyncInterceptorOverAsyncTransport(exec: Executor) {
+    private fun assertAsyncInterceptorOverAsyncAuthenticator(exec: Executor) {
         val bg = Executors.newSingleThreadExecutor()
         try {
-            val asyncTransport =
-                object : HttpTransport {
-                    override fun execute(
-                        request: Request,
-                        call: Call,
-                    ): Response = TestExecutors.okResponse(request)
-
-                    override fun executeAsync(
-                        request: Request,
-                        call: Call,
-                    ): CompletionStage<Response> =
-                        CompletableFuture.supplyAsync({ TestExecutors.okResponse(request) }, bg)
-                }
+            // The thread waits for an authenticator's stage; it runs a transport's exchange itself.
+            val transport = FakeHttpTransport().respond { req, _ -> TestExecutors.okResponse(req) }
             val pipeline =
-                HttpPipeline.builder(asyncTransport)
+                HttpPipeline.builder(transport)
+                    .install(TestExecutors.authAwaiting { CompletableFuture.supplyAsync({ it }, bg) })
                     .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
                     .build()
             awaitResponse(pipeline.sendAsync(request("/intercept"), RequestOptions.EMPTY, exec)).use {
@@ -297,20 +287,9 @@ class AsyncAmbientInterruptSweepTest {
                         }
                     }
                 }
-            val stallingTransport =
-                object : HttpTransport {
-                    override fun execute(
-                        request: Request,
-                        call: Call,
-                    ): Response = TestExecutors.okResponse(request)
-
-                    override fun executeAsync(
-                        request: Request,
-                        call: Call,
-                    ): CompletionStage<Response> = CompletableFuture()
-                }
             val deadlinePipeline =
-                HttpPipeline.builder(stallingTransport)
+                HttpPipeline.builder(transport)
+                    .install(TestExecutors.authAwaiting { CompletableFuture() })
                     .intercept(Position.CALL) { req, chain -> chain.proceed(req) }
                     .build()
             val deadlineOpts = RequestOptions.builder().timeout(Duration.ofMillis(40)).build()
