@@ -2080,6 +2080,46 @@ class AuthTest {
         }
     }
 
+    @Test
+    fun `an abandoned getTokenAsync fetch aborts its token request`() {
+        val tokenRequestSent = CountDownLatch(1)
+        val tokenRequestAborted = CountDownLatch(1)
+        val cred =
+            asyncTokenCredential(AtomicInteger(0)) { sender ->
+                val tokenRequest = getRequest("https://api.example/token")
+                sender.sendAsync(tokenRequest, { resp -> BearerToken(resp.body!!.string(), null) })
+            }
+        val transport =
+            FakeHttpTransport(asyncMode = true).enqueueHandler { _, call ->
+                call.onAbort { tokenRequestAborted.countDown() }
+                tokenRequestSent.countDown()
+                CompletableFuture()
+            }
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(executor)
+                    .install(
+                        Auth.builder()
+                            .authenticator(HttpBearerAuthenticator("oauth", cred))
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
+                    )
+                    .build()
+
+            val onlyWaiter = pipeline.sendAsync(getRequest())
+            assertTrue(tokenRequestSent.await(5, TimeUnit.SECONDS))
+            assertTrue(onlyWaiter.cancel(false))
+
+            // No thread is inside the fetch, so only cancelling its sender can end the request (AUTH-42).
+            assertTrue(tokenRequestAborted.await(5, TimeUnit.SECONDS), "the token request must be aborted")
+            assertEquals(1, transport.callCount)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
     // ---- Inline claim bound to claiming caller & 1-thread executor claim -------------------
 
     @Test
