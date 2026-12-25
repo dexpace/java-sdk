@@ -155,31 +155,20 @@ private class ReplayableBytesResponseBody(
 
 private class PeekedResponseBody(
     private val original: ResponseBody,
-    private val tail: BufferedSource,
+    tail: BufferedSource,
     prefix: ByteArray,
 ) : ResponseBody() {
-    private val sourceClaimed = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
-
-    @Volatile
-    private var prefix: ByteArray? = prefix
+    private val source = Io.provider.bufferedSource(PrefixThenTailSource(prefix, tail, closed, ::close))
 
     override fun mediaType(): MediaType? = original.mediaType()
 
     override fun contentLength(): Long = original.contentLength()
 
-    override fun source(): BufferedSource {
-        check(sourceClaimed.compareAndSet(false, true)) {
-            "Peeked response body can only be consumed once"
-        }
-        val bytes = prefix ?: ByteArray(0)
-        prefix = null
-        return Io.provider.bufferedSource(PrefixThenTailSource(bytes, tail, closed, ::close))
-    }
+    override fun source(): BufferedSource = source
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {
-            prefix = null
             original.close()
         }
     }

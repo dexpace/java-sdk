@@ -27,6 +27,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class ResponseBufferedAndPeekTest {
     private val sampleRequest = Request.builder().method(Method.GET).url(URL("https://api.example/v1")).build()
@@ -131,7 +132,7 @@ class ResponseBufferedAndPeekTest {
     }
 
     @Test
-    fun `peek replays prefix then tail, reports original length, copies preview, and fails second read`() {
+    fun `peek replays prefix then tail, reports original length, copies preview, and gives one source`() {
         val full = "0123456789abcdef"
         val orig = CloseCountingResponseBody.ofText(full, MediaType.APPLICATION_JSON, declaredLength = 16L)
         val peeked = responseWith(orig).peek(6L)
@@ -150,10 +151,10 @@ class ResponseBufferedAndPeekTest {
         // Full read matches original bytes
         peeked.response.use { r ->
             val body = r.body!!
-            val content = body.source().readUtf8()
-            assertEquals(full, content)
-            // Second source() call fails (single-use, BODY-24)
-            assertFailsWith<IllegalStateException> { body.source() }
+            // Every source() call returns the same source, as on any body, so nothing is read twice (BODY-24).
+            assertEquals(full.take(2), body.source().readUtf8(2))
+            assertEquals(full.drop(2), body.source().readUtf8())
+            assertTrue(body.source().exhausted())
         }
         assertEquals(1, orig.closeCount)
         // Idempotent close
