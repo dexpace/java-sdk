@@ -230,7 +230,7 @@ val transport = JdkHttpTransport.create(myJdkHttpClient)
 // OR SDK-managed builder
 val transport = JdkHttpTransport.builder()
     .connectTimeout(Duration.ofSeconds(5))
-    .responseTimeout(Duration.ofSeconds(30))   // time-to-headers
+    .responseTimeout(Duration.ofSeconds(30))   // wait for headers; on JDK 11-15 the upload counts too
     .readTimeout(Duration.ofSeconds(10))       // idle gap between response-body bytes
     .httpVersion(JdkHttpTransport.HttpVersion.HTTP_2)   // default
     .build()

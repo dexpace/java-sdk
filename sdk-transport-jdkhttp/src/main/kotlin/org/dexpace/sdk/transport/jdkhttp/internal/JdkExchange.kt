@@ -31,7 +31,7 @@ import javax.net.ssl.SSLSession
  * Whatever ends the wait first settles [head]; a response that arrives afterwards is closed (TRANSPORT-36).
  */
 internal class JdkExchange(
-    private val request: HttpRequest,
+    val request: HttpRequest,
     private val supportsNativeCancel: Boolean,
 ) : HttpResponse.BodyHandler<InputStream> {
     val head: CompletableFuture<HttpResponse<InputStream>> = CompletableFuture()

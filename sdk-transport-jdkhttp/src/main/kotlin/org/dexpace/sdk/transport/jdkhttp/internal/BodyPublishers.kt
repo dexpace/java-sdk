@@ -333,6 +333,13 @@ internal object BodyPublishers {
     }
 
     /**
+     * The `System.nanoTime()` at which the client last took some of the body [request] streams, or opened it, or
+     * `null` when no streamed body is open. The client takes more only once the connection has room for it.
+     */
+    fun lastReadNanos(request: HttpRequest): Long? =
+        (request.bodyPublisher().orElse(null) as? StreamingPublisher)?.lastReadNanos()
+
+    /**
      * `BodyPublishers.ofInputStream` over [open] with a declared [length], whose [release] ends the current
      * subscription, and one opened afterwards by a client that was still connecting when its exchange was
      * cancelled.
@@ -359,6 +366,8 @@ internal object BodyPublishers {
         override fun contentLength(): Long = length
 
         override fun subscribe(subscriber: Flow.Subscriber<in ByteBuffer>) = source.subscribe(subscriber)
+
+        fun lastReadNanos(): Long? = current.get()?.lastReadNanos
 
         fun release(hasResponse: Boolean) {
             isReleased = true
@@ -654,6 +663,11 @@ internal object BodyPublishers {
         @Volatile
         private var closed = false
 
+        /** See [BodyPublishers.lastReadNanos]. */
+        @Volatile
+        var lastReadNanos: Long = System.nanoTime()
+            private set
+
         override fun read(): Int = checkEndOfStream(readPipe { pipeIn.read() })
 
         override fun read(
@@ -669,7 +683,7 @@ internal object BodyPublishers {
          */
         private inline fun readPipe(read: () -> Int): Int =
             try {
-                read()
+                read().also { lastReadNanos = System.nanoTime() }
             } catch (e: IOException) {
                 if (closed) return END_OF_STREAM
                 if (e is InterruptedIOException) {

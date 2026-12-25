@@ -69,6 +69,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.Optional
+import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CountDownLatch
@@ -77,6 +78,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.Flow
 import java.util.concurrent.ForkJoinPool
+import java.util.concurrent.Future
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1002,6 +1004,63 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             }
         }
     }
+
+    /**
+     * A response timeout of the transport's own ends an upload that stalls, not one that is long: it counts from the
+     * last time the client took some of the body. The call's own deadline ends either (TRANSPORT-31).
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    fun responseTimeoutCountsFromTheUploadsLastProgress() {
+        assumeTrue(supportsNativeAbortBeforeHeaders, "JDK 11-15 leave the bound to HttpRequest.timeout")
+        server.dispatcher = fixedAnswer(MockResponse.Builder().body("stored").build())
+        val steady = Request.put(server.url("/steady").toString(), pacedBody(chunks = 12, pauseMillis = 250))
+        val stalled = Request.put(server.url("/stalled").toString(), pacedBody(chunks = 2, pauseMillis = 20_000))
+        val pool = Executors.newCachedThreadPool()
+        try {
+            JdkHttpTransport.builder().responseTimeout(Duration.ofSeconds(2)).build().use { transport ->
+                val pipeline = HttpPipeline.builder(transport).build()
+                val sends =
+                    listOf<(Request, RequestOptions) -> Future<Response>>(
+                        { request, options -> pool.submit(Callable { pipeline.send(request, options) }) },
+                        { request, options -> pipeline.sendAsync(request, options, pool) },
+                    )
+                val once = RequestOptions.builder().maxRetries(0).build()
+                val short = once.newBuilder().timeout(Duration.ofSeconds(1)).build()
+                val stored = sends.map { it(steady, once) }
+                val stopped = sends.map { it(stalled, once) }
+                val expired = sends.map { it(steady, short) }
+                stored.forEach { sent -> sent.get().use { assertEquals("stored", it.body?.string()) } }
+                stopped.forEach { assertInstanceOf(NetworkException::class.java, catchFailure { it.get() }.cause) }
+                expired.forEach {
+                    assertInstanceOf(DeadlineExceededException::class.java, catchFailure { it.get() }.cause)
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    /** A body that writes [chunks] of 64 KiB, with a pause of [pauseMillis] after each. */
+    private fun pacedBody(
+        chunks: Int,
+        pauseMillis: Long,
+    ): RequestBody =
+        object : RequestBody() {
+            override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+            override fun contentLength(): Long = chunks * 64L * 1024
+
+            override fun isReplayable(): Boolean = true
+
+            override fun writeTo(sink: SdkBufferedSink) {
+                repeat(chunks) {
+                    sink.write(ByteArray(64 * 1024))
+                    sink.flush()
+                    Thread.sleep(pauseMillis)
+                }
+            }
+        }
 
     /** Answers every request with [answer]; the queue would keep one whose request body it never read. */
     private fun fixedAnswer(answer: MockResponse): Dispatcher =

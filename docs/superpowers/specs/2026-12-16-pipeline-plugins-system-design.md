@@ -1074,8 +1074,10 @@ and Retry re-sends a request the proxy refuses). *Evidence:* M5; M17; M18;
 the `HttpRequest.timeout`, which there is all that aborts an exchange. From JDK 16 the transport keeps it itself and
 cancels the exchange when it passes, because from JDK 26 `HttpRequest.timeout` also cuts the body read, which
 TRANSPORT-31 forbids: `execute` by a timed `get()`, `executeAsync` by a `CompletableFuture.completeOnTimeout` that the
-arriving headers cancel and whose failure goes through `ForkJoinPool.commonPool()`, as `sendAsync`'s does, never on the
-JDK's one timer thread. `executeAsync`: the `sendAsync` stage adapted through the bridge, which takes `call` and
+arriving headers end and whose failure goes through `ForkJoinPool.commonPool()`, as `sendAsync`'s does, never on the
+JDK's one timer thread. `responseTimeout` there counts from the client's last read of a streamed request body: when a
+wait runs out, both paths wait again for what is left of it, so it ends an upload that stalls and not a long one. On JDK
+11–15 it includes the upload. `executeAsync`: the `sendAsync` stage adapted through the bridge, which takes `call` and
 classifies through `TransportFailures` (#401: no identity `mapError` default; #394: one catch chain). `execute`: an
 interruptible `get()` on a future of its own, which the handler's subscriber completes on a thread of the client when
 the client, having read the headers, asks it for the body (completed by the handler itself, it lost the error the client
@@ -2925,7 +2927,7 @@ quotes no request URL but through `UrlRedactor` (XCUT-19 amended, SD-29).
 | Concern | OkHttp | JDK |
 |---|---|---|
 | Members | `execute` | `execute`, `executeAsync`, both over `sendAsync` |
-| Time to headers | `okio.AsyncTimeout` per attempt, exited at headers | min(remaining, responseTimeout), ≥ 1 ms: the transport's own wait from JDK 16, `HttpRequest.timeout` on JDK 11–15 |
+| Time to headers | `okio.AsyncTimeout` per attempt, exited at headers | min(remaining, responseTimeout), ≥ 1 ms: the transport's own wait from JDK 16, `responseTimeout` counted from the last read of a streamed request body, `HttpRequest.timeout` on JDK 11–15 |
 | Abort | `call.onAbort { okCall.cancel() }` | one hook per attempt over `inFlight`: cancels it while incomplete (JDK ≥ 16 only), and once it holds a response closes that response's body stream (the delivered response's abort handle, SD-32); `execute`'s wait ends on the engine's interrupt; on every JDK an abandoned stage closes a late response on arrival |
 | Classification | `TransportFailures.classify`, watchdog fire on an un-expired call → retryable `NetworkException` | same; bridge takes `call` |
 | BYO client | derived with redirects, connection retries and the origin `authenticator` off; its `proxyAuthenticator` and a caller-set `Proxy-Authorization` left as the caller's, the KDoc showing the check that answers only the proxy's 407 (SD-31) | rejected when it follows redirects; its `authenticator()` kept and documented (answer only `PROXY`; M18's behaviours) |
