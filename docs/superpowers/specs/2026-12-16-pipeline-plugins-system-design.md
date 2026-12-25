@@ -3921,6 +3921,7 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | Response-body logging | drained up to 8 KiB before returning (stalled SSE) | recorded as the caller reads |
 | OkHttp async per-host limit (5) | applied | gone (OkHttp is called with `execute`) |
 | Metrics | emitted by the instrumentation step | need a `Monitor` subscriber |
+| The `http.retry` INFO record | one per retry | gone; subscribe a `Monitor` to `CoreEvents.RETRY_SCHEDULED` (RETRY-48) |
 | Spans, with a tracer configured | one `http <method>` span per attempt, parented to whatever span was current, with no status code, ended as a success whatever the status (#262) | the same attempt spans, carrying `http.response.status_code` and ended as an error at a status of 400 or more, now children of one call span named `operationName` or `HTTP <method>`, whose parent is the span current where the call is sent (SD-62) |
 | JDK BYO client following redirects | used verbatim | rejected at `create()` |
 | OkHttp BYO client | used verbatim | derived with redirects, connection retries and the origin `authenticator` off |

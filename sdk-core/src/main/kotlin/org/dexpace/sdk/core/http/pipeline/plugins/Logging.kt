@@ -159,6 +159,9 @@ public class Logging private constructor(
          * there is its parent, and it ends once, on every exit. A call cancelled in its executor's
          * queue ends its span when the executor reaches it; an executor that drops the call instead,
          * as `shutdownNow` does, leaves the span open.
+         *
+         * In hooks, and on the thread that runs the transport, the current span is the call span, not
+         * the attempt span, so a `traceparent` injected there names the call span.
          */
         public fun tracer(value: Tracer?): Builder = apply { tracer = value }
 
