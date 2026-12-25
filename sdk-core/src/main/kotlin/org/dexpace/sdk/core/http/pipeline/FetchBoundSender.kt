@@ -97,11 +97,11 @@ internal class FetchBoundSender private constructor(
     }
 
     /**
-     * The fetch's executor. An inline fetch of a caller with none gets [directExecutor], since the
-     * caller's thread already does the fetch, so a credential's `sendAsync` works there too (AUTH-42).
+     * Always [directExecutor], whatever executor the call has (AUTH-42). The thread running the fetch
+     * does its work already, while the calls waiting for the token may hold every thread of the call's
+     * executor, so a credential's `sendAsync` queued there could wait for good.
      */
-    override fun executor(): Executor? =
-        boundCall?.callExecutor ?: starterExecutor ?: directExecutor.takeIf { boundCall != null }
+    override fun executor(): Executor = directExecutor
 
     /** Cancels all in-flight side calls and refuses any new sends on this sender. */
     internal fun cancelAll() {

@@ -1558,8 +1558,11 @@ call, while a caller with no valid token always joins or starts a fetch; fetches
 claimable `SdkTask` (§5.2; SD-26, SD-51): submitted to the starting caller's executor when it has one, else run inline
 on that caller, and run inline by the first waiter that blocks or parks on it before it starts, so a caller on a thread
 of a saturated or one-thread executor never waits for a fetch queued behind itself. The credential's token requests go
-through a sender bound to the fetch, so cancelling the fetch cancels them (SD-27). A fetch running on an executor is
-detached, as approved design §7.4 has it: no caller's deadline bounds it, only its sender's own options (the pipeline's
+through a sender bound to the fetch, so cancelling the fetch cancels them (SD-27). That sender's `executor()` is a
+direct executor, never the call's: calls waiting for the token (a blocking one on a pool thread, one an interceptor
+holds, one with a deadline and no scheduler) can hold every thread of that executor, and a `getTokenAsync` whose
+`sendAsync` queued behind them never finished. A fetch running on an executor is detached, as approved design §7.4 has
+it: no caller's deadline bounds it, only its sender's own options (the pipeline's
 `defaults`; `call.sideSender` is unbound, SD-52), and it is cancelled when the last caller waiting on it stops waiting
 (served, cancelled or out of time); a refresh ahead of expiry, which no caller waits on, is not cancelled for want of
 one. A fetch running inline is bound to the caller whose thread runs it (that caller's deadlines and cancellation, as

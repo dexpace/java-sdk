@@ -45,6 +45,7 @@ import java.net.URL
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
@@ -53,8 +54,10 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
@@ -3069,6 +3072,64 @@ class AuthTest {
             assertEquals(tokenUrl, transport.requests.first().url.toString())
             assertEquals("Bearer sent-tok", transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION))
             assertEquals(2, transport.requestCount)
+        }
+    }
+
+    @Test
+    fun `calls holding their executor's only thread fetch a token through the sender's sendAsync`() {
+        // Each of these calls keeps the thread it waits for the token on, so a token request queued on that
+        // executor would never start (AUTH-42).
+        val tokenUrl = "https://api.example/token"
+        val shapes: Map<String, (HttpPipeline, ExecutorService) -> Future<Response>> =
+            mapOf(
+                "interceptor" to { p, _ ->
+                    p.newBuilder().intercept(Position.CALL) { req, chain -> chain.proceed(req) }.build()
+                        .sendAsync(getRequest())
+                },
+                "timeout, no scheduler" to { p, _ ->
+                    p.sendAsync(getRequest(), RequestOptions.builder().timeout(Duration.ofSeconds(5)).build())
+                },
+                "blocking send" to { p, pool -> pool.submit(Callable { p.send(getRequest()) }) },
+            )
+        for (nonBlocking in listOf(false, true)) {
+            for ((shape, send) in shapes) {
+                val pool = Executors.newSingleThreadExecutor()
+                try {
+                    val cred =
+                        asyncTokenCredential(AtomicInteger(0)) { sender ->
+                            sender.sendAsync(getRequest(tokenUrl), { resp -> BearerToken(resp.body!!.string(), null) })
+                        }
+                    val transport =
+                        FakeHttpTransport(asyncMode = nonBlocking)
+                            .enqueueHandler { req, _ ->
+                                CompletableFuture.supplyAsync {
+                                    okResponse(req, CloseCountingResponseBody.ofText("sent-tok"))
+                                }
+                            }
+                            .respond { req, _ -> okResponse(req) }
+                    val pipeline =
+                        HttpPipeline.builder(transport)
+                            .executor(pool)
+                            .install(
+                                Auth.builder()
+                                    .authenticator(HttpBearerAuthenticator("oauth", cred))
+                                    .defaultSecurity(SecurityRequirement.of("oauth"))
+                                    .build(),
+                            )
+                            .build()
+
+                    val response =
+                        try {
+                            send(pipeline, pool).get(5, TimeUnit.SECONDS)
+                        } catch (e: TimeoutException) {
+                            throw AssertionError("$shape, nonBlocking=$nonBlocking: the call never ended", e)
+                        }
+
+                    response.use { assertEquals(200, it.status.code, "$shape, nonBlocking=$nonBlocking") }
+                } finally {
+                    pool.shutdownNow()
+                }
+            }
         }
     }
 
