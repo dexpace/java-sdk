@@ -3956,7 +3956,9 @@ In the `sdk-core` row, the metrics package (SD-69), the HTTP-tracer family (SD-5
 | Body-less POST with `Idempotency-Key` | not retried | retried |
 | `Retry-After` beyond `maxWait` (60 s) or the deadline | waited (unbounded on the stage stack) | the response is returned at once |
 | Call deadline (`timeout`) reached | surfaced as a retryable timeout | `DeadlineExceededException`, never retried; an `attemptTimeout` alone stays a retryable `NetworkException` (SD-21) |
-| Response-body logging | drained up to 8 KiB before returning (stalled SSE) | recorded as the caller reads |
+| Response-body logging | drained up to 8 KiB before returning (stalled SSE); `response.body.preview` and `response.body.size` on the `http.response` record | recorded as the caller reads; both fields on a separate `http.response.body` record, written when the body ends or is closed (OBS-39) |
+| `error.type` on a log record | the exception's simple class name (`NetworkException`) | its full class name, OpenTelemetry's convention |
+| The WARN record of a failed refresh ahead of expiry | `http.auth.background_refresh_failed` | `http.auth.ahead_refresh_failed` |
 | OkHttp async per-host limit (5) | applied | gone (OkHttp is called with `execute`) |
 | Metrics | emitted by the instrumentation step | need a `Monitor` subscriber |
 | The `http.retry` INFO record | one per retry | gone; subscribe a `Monitor` to `CoreEvents.RETRY_SCHEDULED` (RETRY-48) |
