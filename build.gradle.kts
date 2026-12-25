@@ -188,8 +188,9 @@ allprojects {
     }
 
     // Stamp the SDK coordinates into every Jar manifest so `SdkInfo.sdkVersion` (which reads
-    // `Package.getImplementationVersion()`) resolves to the project version instead of the
-    // "unknown" fallback. Without this the User-Agent emits `dexpace-sdk/unknown`.
+    // `Package.getImplementationVersion()` beside the title `sdk-core`) resolves to the project
+    // version instead of the "unknown" fallback. Without this the User-Agent emits
+    // `dexpace-sdk/unknown`.
     tasks.withType<Jar>().configureEach {
         manifest {
             attributes(

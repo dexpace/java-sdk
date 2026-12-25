@@ -244,6 +244,25 @@ class HttpPluginContractSelfTest {
     }
 
     @Test
+    fun pluginRequiringANewerSdkFailsBuild() {
+        // PLUG-8 against sdk-core's jar, whose manifest names the running version. sdk-core's own tests
+        // load its classes from disk, where the version is unknown and the check is skipped.
+        val plugin =
+            object : HttpPlugin {
+                override val id: String = "acme.needsNewerSdk"
+                override val requiresSdk: String = "9999.0.0"
+
+                override fun install(builder: HttpPipeline.Builder) {
+                    // no-op
+                }
+            }
+        PluginHarness().use { harness ->
+            val failure = assertThrows(IllegalStateException::class.java) { harness.pipeline(plugin).build() }
+            assertTrue(failure.message.orEmpty().contains("requires SDK >= 9999.0.0"), failure.message)
+        }
+    }
+
+    @Test
     fun contractContextPropagatorRestoresTheThreadsOwnValue() {
         // ASYNC-9: reinstating a captured context saves the thread's own value and puts it back.
         val local = ThreadLocal<String?>()

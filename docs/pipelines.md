@@ -209,7 +209,9 @@ public interface HttpPlugin {
   class identity during `build()`.
 - **Dependencies and SDK version checks**: `requires` lists plugin IDs that must already be
   installed (never auto-installed). `requiresSdk` specifies a minimum SDK version compared by
-  Semantic Versioning 2.0 precedence.
+  Semantic Versioning 2.0 precedence. Without `sdk-core`'s own jar manifest, as in an application's
+  shaded or shrunk jar, the running version is unknown, and the check is skipped with one warning
+  naming the plugin.
 - **Isolated install scope**: During `build()`, each plugin's `install(builder)` receives a
   dedicated per-install scope `HttpPipeline.Builder` guarded by a `ReentrantLock`. Plugins may
   register hooks, interceptors, context propagators, event sinks, secret headers/query params, or

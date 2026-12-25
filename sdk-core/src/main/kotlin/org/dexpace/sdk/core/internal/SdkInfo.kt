@@ -18,11 +18,12 @@ package org.dexpace.sdk.core.internal
  * - [sdkVersion] is read from the JAR manifest's `Implementation-Version` attribute
  *   (i.e. [Package.getImplementationVersion]). The build stamps this attribute into every
  *   module's Jar manifest from the project version, so a JAR-packaged SDK resolves a concrete
- *   version. It falls back to `"unknown"` only when the SDK is loaded from classes-on-disk
- *   (e.g. during local unit tests where there is no enclosing JAR) and
- *   [Package.getImplementationVersion] returns `null`. The fallback is intentional:
- *   identity tokens must always render a non-blank value so that downstream
- *   `joinToString(" ")` cannot produce a malformed `User-Agent`.
+ *   version. It counts only beside the `Implementation-Title` stamped with it: a shaded or shrunk
+ *   jar has the application's manifest, whose version is not the SDK's (PLUG-8). There, and when
+ *   the SDK is loaded from classes-on-disk (e.g. during local unit tests where there is no
+ *   enclosing JAR), it falls back to `"unknown"`. The fallback is intentional: identity tokens
+ *   must always render a non-blank value so that downstream `joinToString(" ")` cannot produce a
+ *   malformed `User-Agent`.
  * - [javaVersion], [javaVendor], [osName] are read from `System.getProperty(...)`. The
  *   same `"unknown"` fallback applies if a property is unset (uncommon but possible in
  *   stripped-down embedded JVMs).
@@ -33,11 +34,14 @@ package org.dexpace.sdk.core.internal
  */
 internal object SdkInfo {
     /**
-     * The SDK's `Implementation-Version` as embedded in the JAR manifest, or `"unknown"`
-     * when running from class files without a manifest (e.g. local unit tests).
+     * The SDK's `Implementation-Version` as embedded in its own JAR manifest, or `"unknown"`
+     * when running without that manifest (e.g. local unit tests, or an application's shaded jar).
      */
     public val sdkVersion: String =
-        SdkInfo::class.java.`package`?.implementationVersion ?: UNKNOWN
+        SdkInfo::class.java.`package`
+            ?.takeIf { it.implementationTitle == IMPLEMENTATION_TITLE }
+            ?.implementationVersion
+            ?: UNKNOWN
 
     /**
      * Value of the `java.version` system property, or `"unknown"` if the property is not
@@ -71,4 +75,7 @@ internal object SdkInfo {
         )
 
     internal const val UNKNOWN: String = "unknown"
+
+    /** The `Implementation-Title` the root build script stamps into `sdk-core`'s Jar manifest. */
+    private const val IMPLEMENTATION_TITLE: String = "sdk-core"
 }
