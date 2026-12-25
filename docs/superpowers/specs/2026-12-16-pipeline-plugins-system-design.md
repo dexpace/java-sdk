@@ -674,7 +674,8 @@ interrupted while its call is in flight gets `InterruptedIOException` with the f
 future the caller cancelled or completed reports what the caller did (`CancellationException`, or the caller's value or
 exception); internally the engine unwinds with `InterruptedIOException("call cancelled")`. Once a call is cancelled,
 `FailureHook`s still run but cannot change that outcome: the sync caller gets the `InterruptedIOException` whatever they
-return (a hook that maps every `IOException` to a domain exception would otherwise hide the interrupt). An attempt
+return (a hook that maps every `IOException` to a domain exception would otherwise hide the interrupt). On a call its
+deadline ended, they receive the `DeadlineExceededException` and what they return stands. An attempt
 timeout with call time left is a retryable `NetworkException`. Configuration errors detected per call (`sendAsync`
 without an executor, an unsatisfiable `SecurityRequirement`, credentials over `http`, an event-loop executor, `Chain`
 misuse) throw `IllegalStateException`; `build()` throws `IllegalStateException` whose message lists every problem, one

@@ -10,16 +10,25 @@ package org.dexpace.sdk.core.http.pipeline
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.FixedClock
+import org.dexpace.sdk.core.testing.ManualScheduler
 import java.io.IOException
 import java.net.URL
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertSame
 
 class FailureHookTest {
@@ -45,6 +54,26 @@ class FailureHookTest {
         assertEquals(1, hookCalls.get())
         assertEquals("wrapped:pre-send-fail", ex.message)
         assertEquals(0, transport.requestCount)
+    }
+
+    @Test
+    fun `a failure hook's error is what a call its deadline ended fails with`() {
+        val clock = FixedClock()
+        val scheduler = ManualScheduler(clock)
+        val mapped = IOException("mapped")
+        val seen = ArrayList<IOException>()
+        val pipeline =
+            HttpPipeline.builder(FakeHttpTransport(asyncMode = true).enqueueHandler { _, _ -> CompletableFuture() })
+                .clock(clock)
+                .scheduler(scheduler)
+                .executor { it.run() }
+                .onFailure(Position.CALL) { error, _ -> mapped.also { seen.add(error) } }
+                .build()
+        val future = pipeline.sendAsync(sampleReq, RequestOptions.builder().timeout(Duration.ofSeconds(1)).build())
+        clock.advance(Duration.ofSeconds(1))
+        scheduler.runDue()
+        assertSame<Throwable?>(mapped, assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }.cause)
+        assertIs<DeadlineExceededException>(seen.single())
     }
 
     @Test

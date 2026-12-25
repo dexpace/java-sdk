@@ -259,7 +259,9 @@ Four functional interfaces live in `org.dexpace.sdk.core.http.pipeline`:
   `IOException` is raised by its position's `RequestHook`s, anything downstream, or its
   position's `ResponseHook`s. Multiple `FailureHook`s fold in resolved order; throwing an
   `IOException` replaces the error (attaching the previous error as suppressed) and continues the
-  fold. Unchecked exceptions bypass `onFailure` and propagate immediately.
+  fold. Unchecked exceptions bypass `onFailure` and propagate immediately. On a call its deadline
+  ended, the hooks receive the `DeadlineExceededException` and their result stands; on a cancelled
+  call the result is discarded and the call ends cancelled.
 - **`Interceptor`**: `intercept(request: Request, chain: Chain): Response` — wraps a position's
   hooks and all downstream stages. Unlike hooks, an interceptor may block, short-circuit by
   returning a `Response` without calling `chain.proceed`, or call `chain.proceed` **multiple

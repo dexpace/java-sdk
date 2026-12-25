@@ -50,7 +50,9 @@ public fun interface ResponseHook {
  *
  * Multiple `FailureHook`s at one position fold in resolved order; throwing an [IOException]
  * replaces the error (attaching the previous error as suppressed) and continues the fold.
- * Unchecked exceptions skip `onFailure` and propagate immediately.
+ * Unchecked exceptions skip `onFailure` and propagate immediately. On a call its deadline ended, the
+ * hooks receive the `DeadlineExceededException` and their result stands; on a cancelled call they
+ * observe the failure, but the call ends cancelled whatever they return.
  *
  * A handler MUST NOT call its own pipeline's `send` or `sendAsync` (`PIPE-61`); side work goes
  * through [Call.send], [Call.sideSender], or [Call.fork].

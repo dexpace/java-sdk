@@ -25,7 +25,6 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.ForeignExchange
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.abortHandleOnDelivery
-import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -626,12 +625,7 @@ internal fun normalizeCallFailure(
     when {
         error is CancellationException && !call.isCancelled -> asForeignCancellation(error)
         call.isCancelled && error is IOException -> mapCancelledIo(call, error)
-        call.isCallDeadlineFlagSet() && !call.isCancelled && error is IOException ->
-            if (error is DeadlineExceededException) {
-                error
-            } else {
-                call.abortException(error)
-            }
+        call.isCallDeadlineFlagSet() && error is IOException && isCancellationIo(error) -> call.abortException(error)
         else -> error
     }
 
