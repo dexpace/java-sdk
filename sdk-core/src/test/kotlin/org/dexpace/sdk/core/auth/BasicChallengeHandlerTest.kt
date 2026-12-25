@@ -86,8 +86,10 @@ class BasicChallengeHandlerTest {
     }
 
     @Test
-    fun `empty password is rejected at construction`() {
-        assertFailsWith<IllegalArgumentException> { BasicChallengeHandler("u", "") }
+    fun `empty password is accepted`() {
+        val handler = BasicChallengeHandler("sk_test_123", "")
+        val result = handler.handleChallenges(Method.GET, uri, listOf(basicChallenge))
+        assertEquals("Basic c2tfdGVzdF8xMjM6", result?.value)
     }
 
     @Test
@@ -100,7 +102,7 @@ class BasicChallengeHandlerTest {
     }
 
     @Test
-    fun `whitespace-only password is accepted (RFC 7617 allows empty password)`() {
+    fun `whitespace-only password is accepted`() {
         // RFC 7617 permits a colon-separated pair where the password may be blank.
         val handler = BasicChallengeHandler("u", " ")
         val result = handler.handleChallenges(Method.GET, uri, listOf(basicChallenge))

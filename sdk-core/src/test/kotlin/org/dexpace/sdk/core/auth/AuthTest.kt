@@ -555,39 +555,28 @@ class AuthTest {
         }
 
     @Test
-    fun `HttpBasicAuthenticator encodes UTF-8 credentials up front and allows whitespace-only per RFC 7617`() =
+    fun `HttpBasicAuthenticator encodes UTF-8 credentials up front and takes every pair RFC 7617 allows`() =
         runBothDrivers { driver ->
-            val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
-            val basic = HttpBasicAuthenticator("basic", "aladdin", "päss:word")
-            val whitespaceBasic = HttpBasicAuthenticator("wsBasic", " ", " ")
-            val pipeline =
-                HttpPipeline.builder(transport)
-                    .install(
-                        Auth.builder()
-                            .authenticator(basic)
-                            .authenticator(whitespaceBasic)
-                            .build(),
-                    )
-                    .build()
+            // An API that takes its key as the user name wants an empty password.
+            val pairs = listOf("aladdin" to "päss:word", " " to " ", "sk_test_123" to "")
+            for ((user, password) in pairs) {
+                val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
+                val pipeline =
+                    HttpPipeline.builder(transport)
+                        .install(
+                            Auth.builder()
+                                .authenticator(HttpBasicAuthenticator("basic", user, password))
+                                .defaultSecurity(SecurityRequirement.of("basic"))
+                                .build(),
+                        )
+                        .build()
 
-            execute(
-                driver,
-                pipeline,
-                getRequest(),
-                RequestOptions.builder().security(SecurityRequirement.of("basic")).build(),
-            ).close()
-            val expected =
-                "Basic " + Base64.getEncoder().encodeToString("aladdin:päss:word".toByteArray(Charsets.UTF_8))
-            assertEquals(expected, transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION))
+                execute(driver, pipeline, getRequest(), RequestOptions.EMPTY).close()
 
-            execute(
-                driver,
-                pipeline,
-                getRequest(),
-                RequestOptions.builder().security(SecurityRequirement.of("wsBasic")).build(),
-            ).close()
-            val expectedWs = "Basic " + Base64.getEncoder().encodeToString(" : ".toByteArray(Charsets.UTF_8))
-            assertEquals(expectedWs, transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION))
+                val expected =
+                    "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray(Charsets.UTF_8))
+                assertEquals(expected, transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION))
+            }
         }
 
     @Test
@@ -603,7 +592,6 @@ class AuthTest {
         assertFailsWith<IllegalArgumentException> { ApiKeyAuthenticator.cookie("s", "n", " ") }
         assertFailsWith<IllegalArgumentException> { HttpBasicAuthenticator(" ", "u", "p") }
         assertFailsWith<IllegalArgumentException> { HttpBasicAuthenticator("s", "", "p") }
-        assertFailsWith<IllegalArgumentException> { HttpBasicAuthenticator("s", "u", "") }
         // RFC 7617 section 2: a user-id holding a colon is invalid (AUTH-14).
         assertFailsWith<IllegalArgumentException> { HttpBasicAuthenticator("s", "al:ice", "pw") }
     }

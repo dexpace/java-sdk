@@ -21,13 +21,14 @@ import java.net.URI
  * Security: `Basic` transmits the password in a trivially reversible form. Use only
  * over HTTPS or trusted-network tunnels.
  *
- * @throws IllegalArgumentException if [username] or [password] is empty, or [username] contains
- *   `:`, which RFC 7617 section 2 makes invalid.
+ * An empty [password] is valid, as for an API that takes its key as the user name.
+ *
+ * @throws IllegalArgumentException if [username] is empty or contains `:`, which RFC 7617 section 2
+ *   makes invalid.
  */
 public class BasicChallengeHandler(username: String, password: String) : ChallengeHandler {
-    // Non-empty, not non-blank: RFC 7617 permits whitespace-only credentials, where
-    // DigestChallengeHandler's isNotBlank follows RFC 7616. basicCredential also refuses a
-    // username holding ':' (RFC 7617 section 2).
+    // RFC 7617 permits a whitespace-only username and any password, where DigestChallengeHandler's
+    // isNotBlank follows RFC 7616. basicCredential refuses an empty username and one holding ':'.
     private val authHeaderValue = basicCredential("username", username, password)
 
     override fun canHandle(challenges: List<AuthenticateChallenge>): Boolean =
