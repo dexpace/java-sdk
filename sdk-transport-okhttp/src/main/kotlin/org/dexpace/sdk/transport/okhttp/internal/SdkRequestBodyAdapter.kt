@@ -53,13 +53,10 @@ internal class SdkRequestBodyAdapter(
     override fun isOneShot(): Boolean = !sdkBody.isReplayable()
 
     override fun writeTo(sink: BufferedSink) {
-        // The outer .use closes the OkHttp-supplied okio sink wrapper only — OkHttp itself
-        // is responsible for the underlying network sink. The inner .use closes the SDK
-        // BufferedSink we created via IoProvider, which flushes any staged bytes through.
-        sink.outputStream().use { os ->
-            Io.provider.sink(os).use { sdkSink ->
-                sdkBody.writeTo(sdkSink)
-            }
-        }
+        // Closed only once the write has succeeded: closing OkHttp's sink ends an HTTP/2 request normally, so a server
+        // would take what it received of a failed body of unknown length for the whole one (TRANSPORT-17).
+        val sdkSink = Io.provider.sink(sink.outputStream())
+        sdkBody.writeTo(sdkSink)
+        sdkSink.close()
     }
 }

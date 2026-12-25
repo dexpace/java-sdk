@@ -16,16 +16,20 @@ import okhttp3.Authenticator
 import okhttp3.Credentials
 import okhttp3.Dns
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
+import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.io.OkioIoProvider
@@ -37,6 +41,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -44,6 +49,7 @@ import java.net.ServerSocket
 import java.net.URL
 import java.time.Duration
 import java.util.concurrent.Callable
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -263,6 +269,46 @@ class OkHttpTransportContractTest : HttpTransportContract() {
             val refused = Request.get("http://127.0.0.1:$closedPort/")
             assertInstanceOf(NetworkException::class.java, catchFailure { transport.execute(refused, Call.NONE) })
             assertEquals(1, byo.connectionPool.idleConnectionCount())
+        }
+    }
+
+    /**
+     * Over HTTP/2 closing OkHttp's request sink ends the stream normally, so a body of unknown length that fails
+     * part-way must leave the sink open, or the server takes the part it received for the whole body (#277).
+     */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    fun failedBodyOfUnknownLengthNeverReachesAnHttp2ServerAsComplete() {
+        val failing =
+            object : RequestBody() {
+                override fun mediaType(): MediaType? = null
+
+                override fun writeTo(sink: BufferedSink) {
+                    sink.write(ByteArray(4096))
+                    throw IOException("producer failed")
+                }
+            }
+        MockWebServer().use { h2 ->
+            val dispatched = CopyOnWriteArrayList<String>()
+            h2.protocols = listOf(Protocol.H2_PRIOR_KNOWLEDGE)
+            h2.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        dispatched.add(request.url.encodedPath)
+                        return MockResponse.Builder().body("ok").build()
+                    }
+                }
+            h2.start()
+            val byo = OkHttpClient.Builder().protocols(listOf(Protocol.H2_PRIOR_KNOWLEDGE)).build()
+            OkHttpTransport.create(byo).use { transport ->
+                val upload = Request.post(h2.url("/upload").toString(), failing)
+                val failure = catchFailure { transport.execute(upload, Call.NONE).close() }
+                assertEquals("producer failed", failure.message)
+                transport.execute(Request.get(h2.url("/next").toString()), Call.NONE).close()
+            }
+            // The server records both requests, the upload as one that failed: it is dispatched only when complete.
+            repeat(2) { h2.takeRequest() }
+            assertEquals(listOf("/next"), dispatched)
         }
     }
 

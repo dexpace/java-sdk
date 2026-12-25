@@ -369,6 +369,7 @@ same input (the issue's own reproduction).
 | #284 | Sync retry leaks the response when logging or sleep throws, and a throwing predicate drops the failure trail | fixed | **Closes** | SD-23, SD-55 | `RetryTest`: a `RetryDelay` returning `ChronoUnit.FOREVER.getDuration()` is clamped; a throwing predicate or delay closes the response (SD-23) and surfaces its exception with every earlier attempt's failure, the one it was judging included, as suppressed (SD-55, RETRY-34). At `a204323`, probed (design §B.19): the `FOREVER` delay surfaced `ArithmeticException: long overflow` with the 503 closed 0 times; a predicate throwing on the second failure surfaced its `IllegalStateException` with nothing suppressed | — |
 | #297 | An interrupt during FileRequestBody.writeTo surfaces as a retryable IOException | fixed | **Closes** | SD-29, SD-55 | §10.3's `FileRequestBody` interrupt row: `InterruptedIOException`, flag kept, one attempt. At `a204323`, probed (design §B.19; `HttpRetryOptions.fixed(2, ZERO)`, the thread interrupted as the first send writes the body): the `ClosedByInterruptException` is classified retryable, the upload sent three times, and that exception surfaced with the flag set | — |
 | #327 | OkHttp file upload reopens the path on the default filesystem (zipfs/Jimfs paths upload the wrong file) | fixed | **Closes** | SD-106 | `OkHttpTransportTest.fileRequestBodyIsReadFromItsOwnFileSystem`: the bytes of a zip archive's entry reach the server. At `a204323`, probed: the upload failed with `FileNotFoundException`, or, where a file with the entry's path was on disk, sent that file's bytes | — |
+| #277 | OkHttp: a failed unknown-length body write ends the HTTP/2 stream cleanly (truncated body) | fixed | **Closes** | SD-105 | `OkHttpTransportContractTest.failedBodyOfUnknownLengthNeverReachesAnHttp2ServerAsComplete`: the server dispatches no request for a body that fails after 4 KiB. Before, probed: it dispatched a `POST` with those 4 KiB as the whole body | — |
 | #230 | UrlRedactor leaks credentials when the URL's userinfo contains more than one '@' | fixed | **Closes** | SD-70 | `UrlRedactorTest`: `redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` keeps no secret and names `api.example`, with a query too (OBS-14); `redactUrlValue("//u:S3CR3T@h.example/x")`, the issue's second path, keeps no secret. At `a204323`, probed (design §B.19; JDK 8u514): both are returned verbatim, `S3CR3T` included (M19) | Fixed where `Logging`, every event payload and SD-29's messages carry URLs |
 | #313 | UrlRedactor: a ';' separator gets past an allow-listed query parameter | fixed | **Closes** | SD-70 | `UrlRedactorTest`: an allow-listed `api-version=1;sig=S3CR3T` is redacted whole. At `a204323`, probed (design §B.19): `redact` of `https://api.example/x?api-version=1;sig=S3CR3T` returns it verbatim (M19) | As #230 |
 | #302 | HttpHeaderName.fromString interns header names without bound when logging is on | fixed | **Closes** | SD-64, SD-70 | `LoggingTest` at HEADERS: 1,000 responses each with a distinct header name leave `HttpHeaderName`'s intern map (read reflectively) the same size. At `a204323`, probed (design §B.19): the map grew from 76 to 1,076 entries, since `InstrumentationEmitter.kt:224` interns every name | The new header comparisons never call `HttpHeaderName.fromString` per response header |
@@ -509,7 +510,6 @@ names as left untouched.
 | #267 | Path parameters '.' and '..' allow dot-segment path injection in OperationRequestAssembler | unaffected | **Untouched** | — | — | `OperationRequestAssembler` |
 | #269 | Tristate: a missing key decodes as Null instead of Absent (a PATCH round-trip clears fields) | unaffected | **Untouched** | — | — | Tristate decoding (§12) |
 | #273 | No module declares api(...) dependencies, so consumers get compile errors for types in public signatures | unaffected | **Untouched** | — | — | Published dependency scopes; no published module is added |
-| #277 | OkHttp: a failed unknown-length body write ends the HTTP/2 stream cleanly (truncated body) | unaffected | **Untouched** | — | — | OkHttp's request-body adapter |
 | #280 | JDK protocol mapping throws NoWhenBranchMatchedException for HTTP/3 (JDK 26+) | unaffected | **Untouched** | — | — | JDK protocol mapping |
 | #288 | Digest -sess without qop produces a response the server can never verify | unaffected | **Untouched** | — | — | Digest (#464) |
 | #290 | Digest uri is wrong for proxy authentication (absolute-form / CONNECT) | unaffected | **Untouched** | — | — | Digest (#464) |
@@ -608,10 +608,10 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # row
 | Verdict | Rows |
 |---|---|
 | left open | 77 |
-| unaffected | 68 |
+| unaffected | 67 |
 | done | 67 |
 | moot | 54 |
-| fixed | 45 |
+| fixed | 46 |
 | followed | 18 |
 | partly done | 14 |
 | out of scope | 8 |
@@ -621,9 +621,9 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # row
 
 | How it closes | Rows |
 |---|---|
-| **Closes** | 134 |
+| **Closes** | 135 |
 | **Referenced** | 97 |
-| **Untouched** | 68 |
+| **Untouched** | 67 |
 | **Closed already** | 45 |
 | **Not planned** | 8 |
 | **Comment** | 6 |
@@ -681,6 +681,7 @@ Closes #268
 Closes #270
 Closes #271
 Closes #276
+Closes #277
 Closes #279 — deleted: OkHttp's async path
 Closes #281 — deleted: `HttpPipeline.steps`
 Closes #282
