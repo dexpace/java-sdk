@@ -218,7 +218,9 @@ On first terminal event (EOF, read error, or close):
 
 When `close()` runs before EOF — for instance when `Retry` or `Redirect` discards an
 intermediate response, or a caller closes without reading — `ObservedResponseBody.close()` emits
-the event (with whatever bytes were read, possibly 0) **before** closing the delegate body.
+the event (with whatever bytes were read, possibly 0) **before** closing the delegate body. Reaching
+EOF releases the delegate too, but it is not a close by the caller: later reads still report the end
+(`IO-1`).
 
 **Why record as read instead of eagerly draining a bounded prefix?**
 

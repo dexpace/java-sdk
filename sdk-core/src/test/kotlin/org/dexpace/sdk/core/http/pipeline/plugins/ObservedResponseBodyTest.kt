@@ -14,6 +14,7 @@ import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.Source
+import org.dexpace.sdk.core.testing.CloseCountingResponseBody
 import org.dexpace.sdk.core.testing.ZeroReturningBufferedSource
 import org.dexpace.sdk.io.OkioIoProvider
 import org.junit.jupiter.api.Timeout
@@ -144,6 +145,37 @@ class ObservedResponseBodyTest {
         eofObserved.close()
         assertEquals(1, eofCloseCalls.get(), "original must close once across EOF + source.close + body.close")
         assertEquals(1, eofObservations.size, "body event must emit once")
+    }
+
+    @Test
+    fun `reads after the end keep reporting the end until the caller closes the body`() {
+        val original = CloseCountingResponseBody.ofText("hello")
+        val observations = CopyOnWriteArrayList<BodyObservation>()
+        val observed = ObservedResponseBody(original, maxPreviewBytes = 16) { observations.add(it) }
+        val source = observed.source()
+        val sink = OkioIoProvider.buffer()
+
+        assertEquals("hello", source.readUtf8())
+        assertEquals(1, original.closeCount, "the end releases the original")
+
+        assertEquals(-1L, source.read(sink, 1L))
+        assertEquals(0L, source.read(sink, 0L))
+        assertTrue(source.exhausted())
+        assertNull(source.readUtf8Line())
+        assertEquals(1, original.closeCount, "the original must be closed once")
+        assertEquals(1, observations.size, "the body event must be emitted once")
+    }
+
+    @Test
+    fun `a read after the body is closed before its end is refused`() {
+        val original = CloseCountingResponseBody.ofText("hello")
+        val observed = ObservedResponseBody(original, maxPreviewBytes = 16) {}
+        val source = observed.source()
+
+        observed.close()
+
+        assertFailsWith<IOException> { source.readByte() }
+        assertEquals(1, original.closeCount)
     }
 
     @Test

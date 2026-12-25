@@ -53,7 +53,8 @@ internal class BodyObservation(
  * ## Resource lifecycle (BODY-27, OBS-42)
  * [closed] guarantees [original] is closed at most once across all paths (explicit [close],
  * source [close], EOF auto-release, and read-error auto-release), deregistering any tracked
- * resource from `LeakDetector` on every terminal path.
+ * resource from `LeakDetector` on every terminal path. The auto-release at the end is not a close by
+ * the caller, so reads after it keep reporting the end (IO-1).
  */
 internal class ObservedResponseBody(
     private val original: ResponseBody,
@@ -204,11 +205,18 @@ internal class ObservedResponseBody(
         private var scratch: Buffer? = null
         private var readerCaptured: Int = 0
 
+        // The end releases [original] as a close does, but the caller closed nothing, so later reads
+        // still report the end (IO-1).
+        private var isExhausted: Boolean = false
+
         override fun read(
             sink: Buffer,
             byteCount: Long,
         ): Long {
             require(byteCount >= 0L) { "byteCount < 0: $byteCount" }
+            if (isExhausted) {
+                return if (byteCount == 0L) 0L else -1L
+            }
             if (closed.get()) {
                 throw IOException("Response body is closed")
             }
@@ -232,6 +240,7 @@ internal class ObservedResponseBody(
                 if (emitFailure != null) {
                     throw closeOriginalSuppressing(emitFailure)
                 }
+                isExhausted = true
                 closeOriginalOnEof()
                 return -1L
             }

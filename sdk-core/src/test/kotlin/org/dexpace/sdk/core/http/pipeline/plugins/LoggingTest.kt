@@ -1612,6 +1612,23 @@ class LoggingTest {
             assertMidReadErrorLogsObservedBytes(driver)
         }
 
+    @Test
+    fun `a body without a final newline is read by lines to its end under body logging`() =
+        runBothDrivers { driver ->
+            val fake = FakeSlf4jLogger()
+            val source = chunkedSource("{\"n\":1}\n", "{\"n\":2}")
+            val pipeline = bodyLoggingPipeline(driver, fake, source, -1L)
+
+            val resp = execute(driver, pipeline, Request.builder().get().url("https://api.example/nd").build())
+            val lines =
+                assertNotNull(resp.body).source().inputStream().bufferedReader().use { reader ->
+                    generateSequence { reader.readLine() }.toList()
+                }
+
+            assertEquals(listOf("{\"n\":1}", "{\"n\":2}"), lines, "lines on $driver")
+            assertEquals(1, eventsNamed(fake, "http.response.body").size, "http.response.body on $driver")
+        }
+
     private fun assertPartialReadLogsObservedBytes(driver: Driver) {
         val fake = FakeSlf4jLogger()
         val chunked = chunkedSource("abcd", "efghij")
