@@ -24,9 +24,9 @@ import javax.net.ssl.SSLSession
  *
  * The future `sendAsync` returns completes on `ForkJoinPool.commonPool()`, so a caller waiting on it would also
  * wait for a free thread of that pool, which the application may keep busy or be blocking on this very call. The
- * client calls the body handler as soon as it has the headers, on a thread of its own, so [head] completes there.
- * A failure before the headers, and a response the client returns without calling the handler (an unanswered
- * `CONNECT` 407), still arrive through that future.
+ * client asks the body subscriber for the body as soon as it has read the headers, on a thread of its own, so
+ * [head] completes there. A failure before that, an unreadable `Content-Length` included, and a response the client
+ * returns without calling the handler (an unanswered `CONNECT` 407), still arrive through that future.
  *
  * Whatever ends the wait first settles [head]; a response that arrives afterwards is closed (TRANSPORT-36).
  */
@@ -52,13 +52,8 @@ internal class JdkExchange(
         }
     }
 
-    override fun apply(info: HttpResponse.ResponseInfo): HttpResponse.BodySubscriber<InputStream> {
-        val subscriber = HttpResponse.BodySubscribers.ofInputStream()
-        // `ofInputStream`'s body is complete from the start: the stream blocks its reader until bytes arrive.
-        val body = subscriber.body.toCompletableFuture().join()
-        deliver(ArrivedResponse(request, info, body))
-        return subscriber
-    }
+    override fun apply(info: HttpResponse.ResponseInfo): HttpResponse.BodySubscriber<InputStream> =
+        DiscardingBodySubscriber { body -> deliver(ArrivedResponse(request, info, body)) }
 
     /**
      * Ends the exchange: fails [head] with [cause] and, on JDK 16 and later, cancels the exchange, or closes the

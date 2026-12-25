@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.internal.ceilMillisAtLeastOne
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.transport.jdkhttp.internal.DiscardingBodySubscriber
 import org.dexpace.sdk.transport.jdkhttp.internal.JdkExchange
 import org.dexpace.sdk.transport.jdkhttp.internal.NATIVE_CANCEL_MIN_JDK
 import org.dexpace.sdk.transport.jdkhttp.internal.RequestAdapter
@@ -68,6 +69,12 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * that wait itself, cancelling the exchange when it ends, because from JDK 26 `HttpRequest.timeout` also
  * bounds the body read (TRANSPORT-31); on JDK 11–15 it sets that timeout, which there is all that closes
  * the connection of an unanswered request.
+ *
+ * **Closing a response early.** The JDK client closes the connection of a body it is told to stop reading.
+ * So that a call which reads only the status keeps its connection, closing a response whose body has not
+ * ended lets the client read on for up to 100 ms, on its own threads, before it is told to stop: a short
+ * body ends in that time. `close` itself does not wait, but the server of a long stream sees it end that
+ * much later.
  *
  * Construction:
  * - [create] — BYO factory: wrap a caller-supplied [java.net.http.HttpClient]. [close] is a no-op
@@ -154,7 +161,7 @@ public class JdkHttpTransport private constructor(
             val sent =
                 client.sendAsync(jdkRequest) { _ ->
                     headersBound.cancel(false)
-                    HttpResponse.BodySubscribers.ofInputStream()
+                    DiscardingBodySubscriber()
                 }
             inFlight = sent
             val abortHook = createAbortHook(inFlight)

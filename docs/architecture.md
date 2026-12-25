@@ -701,7 +701,7 @@ keys on `Configuration`:
 | `sdk-async-reactor` | `Sender.sendMono`, `Sender.serverSentEvents`, `ServerSentEventReader.toFlux` (`Reactor.kt`) |
 | `sdk-async-netty` | `Sender.sendNetty` (`Netty.kt`) |
 | `sdk-transport-okhttp` | `OkHttpTransport` (public), internal `RequestAdapter`, `ResponseAdapter`, `SdkRequestBodyAdapter`, `TunnelGatedProxyAuthenticator` |
-| `sdk-transport-jdkhttp` | `JdkHttpTransport` (public), internal `AsyncResponseBridge`, `BodyPublishers`, `IdleTimeoutInputStream`, `InterruptibleInputStream`, `RequestAdapter`, `ResponseAdapter` |
+| `sdk-transport-jdkhttp` | `JdkHttpTransport` (public), internal `AsyncResponseBridge`, `BodyPublishers`, `DiscardingBodySubscriber`, `IdleTimeoutInputStream`, `InterruptibleInputStream`, `JdkExchange`, `RequestAdapter`, `ResponseAdapter` |
 | `sdk-serde-jackson` | `JacksonSerde`, `JacksonObjectMappers`, `TristateModule`, `OpenEnumModule`, `JsonFieldModule`, `JsonResponseHandler`, `Extensions` |
 | `sdk-instrumentation-otel` | `OpenTelemetryTracing` (public), internal `OpenTelemetryTracer`, `OpenTelemetrySpan` |
 | `sdk-plugin-testing` | `HttpTransportContract`, `PluginHarness`, `HttpPluginContract`, `HttpPluginContractSupport`, `PinnedThreadListener`, `ProbeServers`, `Route` |

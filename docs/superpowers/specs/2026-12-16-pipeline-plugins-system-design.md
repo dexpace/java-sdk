@@ -1071,10 +1071,20 @@ TRANSPORT-31 forbids: `execute` by a timed `get()`, `executeAsync` by a `Complet
 arriving headers cancel and whose failure goes through `ForkJoinPool.commonPool()`, as `sendAsync`'s does, never on the
 JDK's one timer thread. `executeAsync`: the `sendAsync` stage adapted through the bridge, which takes `call` and
 classifies through `TransportFailures` (#401: no identity `mapError` default; #394: one catch chain). `execute`: an
-interruptible `get()` on a future of its own, which the body handler completes on a thread of the client as the headers
-arrive. The native future completes on the common pool, so blocking calls waiting on it from that pool's own threads, a
-parallel stream's, kept each other from finishing, and any other waited for as long as the application kept the pool
-busy; only a failure before the headers still comes that way. On `InterruptedException` it fails that future, so a
+interruptible `get()` on a future of its own, which the handler's subscriber completes on a thread of the client when
+the client, having read the headers, asks it for the body (completed by the handler itself, it lost the error the client
+raises after that on an unreadable `Content-Length`). The native future completes on the common pool, so blocking calls
+waiting on it from that pool's own threads, a parallel stream's, kept each other from finishing, and any other waited
+for as long as the application kept the pool busy; only a failure before the headers still comes that way. The client
+closes the connection of a body it is told to stop reading, or resets its HTTP/2 stream, and even an empty body ends
+only some time after the headers, so a caller that reads just the status, and a redirect or a retry that drops the
+response, would mostly cost the call its connection. Closing the body therefore lets the client read on, unread bytes
+discarded, for at most 8 reads and 100 ms before it is stopped; `close` itself waits for nothing. Over HTTP/1.1, plain
+and TLS, on JDK 11, 17, 21 and 26, 400 sequential calls closed unread then open 1 to 4 connections, whatever the body's
+framing, against 69 to 400 before (JDK 11 and 21). *Rejected:* `execute` waiting up to 1 ms for a short body of declared
+length (the same for such a body, but 12 to 400 for a chunked one, and a body that comes later still costs the
+connection); OkHttp's way, the closing thread reading on (it blocks an event loop that closes a response). On
+`InterruptedException` it fails that future, so a
 response arriving later is closed, cancels the native future itself on JDK 16 and later (a caller on `Call.NONE`, as
 fast path 1 sends, has no `onAbort` to do it), and throws
 `TransportFailures.interrupted(e, call)` (#243's sync half: `client.send` is not used, since an interrupted `send` on

@@ -32,6 +32,7 @@ import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.HttpTransportContract
+import org.dexpace.sdk.transport.jdkhttp.internal.DiscardingBodySubscriber
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -54,6 +55,7 @@ import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
 import java.net.ProxySelector
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
@@ -69,9 +71,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.Flow
 import java.util.concurrent.ForkJoinPool
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
@@ -757,6 +762,93 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             }
         } finally {
             release.countDown()
+        }
+    }
+
+    /**
+     * The JDK client closes the connection of a body it is told to stop reading. A caller that reads only the
+     * status closes the response before its body has ended, as Redirect and Retry do with one they replace. The
+     * server here sends each body only after that, and its connection must still serve later calls (TRANSPORT-25).
+     */
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    fun bodyClosedUnreadKeepsItsConnection() {
+        val calls = 20
+        for (async in listOf(false, true)) {
+            val connections = AtomicInteger()
+            val closed = Semaphore(0)
+            val pool = Executors.newCachedThreadPool()
+            try {
+                ServerSocket(0, calls, InetAddress.getLoopbackAddress()).use { listener ->
+                    pool.execute {
+                        while (true) {
+                            val socket = listener.accept()
+                            connections.incrementAndGet()
+                            pool.execute { answerEach(socket) { closed.acquire() } }
+                        }
+                    }
+                    val request = Request.get("http://127.0.0.1:${listener.localPort}/status-only")
+                    managedTransport().use { transport ->
+                        repeat(calls) {
+                            val response =
+                                if (async) {
+                                    transport.executeAsync(request, Call.NONE)!!.toCompletableFuture().get()
+                                } else {
+                                    transport.execute(request, Call.NONE)
+                                }
+                            response.close()
+                            closed.release()
+                        }
+                    }
+                }
+            } finally {
+                pool.shutdownNow()
+            }
+            // Not one: a call may start before the client has read the body of the one before it to its end.
+            val opened = connections.get()
+            assertTrue(opened <= calls / 2, "async=$async: $calls calls opened $opened connections")
+        }
+    }
+
+    /** Answers every request on [socket] with headers and, once [beforeBody] returns, a body of several client reads. */
+    private fun answerEach(
+        socket: Socket,
+        beforeBody: () -> Unit,
+    ) = socket.use {
+        it.tcpNoDelay = true
+        val requests = it.getInputStream().bufferedReader()
+        val body = ByteArray(40_000)
+        while (generateSequence { requests.readLine() }.takeWhile(String::isNotEmpty).count() > 0) {
+            it.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\n\r\n".toByteArray())
+            beforeBody()
+            it.getOutputStream().write(body)
+        }
+    }
+
+    /** The client subscribes the body on another thread, so a caller may close the response before that. */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    fun bodyClosedBeforeItIsSubscribedIsStoppedToo() {
+        val subscriber = DiscardingBodySubscriber()
+        val stopped = CountDownLatch(1)
+        subscriber.body.toCompletableFuture().join().close()
+        subscriber.onSubscribe(
+            object : Flow.Subscription {
+                override fun request(n: Long) = Unit
+
+                override fun cancel() = stopped.countDown()
+            },
+        )
+        assertTrue(stopped.await(5, TimeUnit.SECONDS), "the body of a closed response was never stopped")
+    }
+
+    /** An error the client raises once it has called the body handler fails the call, not a later body read. */
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS)
+    fun unreadableContentLengthFailsTheCall() {
+        server.enqueue(MockResponse.Builder().body("abcde").setHeader("Content-Length", "5, 5").build())
+        managedTransport().use { transport ->
+            catchFailure { transport.execute(getRequest("/twice"), Call.NONE).close() }
         }
     }
 
