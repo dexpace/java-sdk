@@ -1490,7 +1490,8 @@ internal class BearerTokenCache(
         ): Boolean =
             when {
                 runnerCall === Call.NONE -> isCancellationIo(error) && Thread.currentThread().isInterrupted
-                runnerCall.isSelfOrAncestorAborted() -> true
+                // The end of the call cancelled the fetch's requests, also when only its attempt ran out of time.
+                runnerCall.isSelfOrAncestorAborted() || runnerCall.isDone() -> true
                 error is DeadlineExceededException ->
                     runnerCall.isCallDeadlineFlagSet() || runnerCall.isCallDeadlineExceededNow()
                 isCancellationIo(error) ->

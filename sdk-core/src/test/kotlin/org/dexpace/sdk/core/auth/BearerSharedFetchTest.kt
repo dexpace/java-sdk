@@ -9,6 +9,7 @@ package org.dexpace.sdk.core.auth
 
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.Position
@@ -257,6 +258,56 @@ class BearerSharedFetchTest {
             runner.cancel(true)
             val failure = assertFailsWith<ExecutionException> { joined.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }
             assertIs<DeadlineExceededException>(failure.cause, "async=$isAsyncDriver")
+        }
+    }
+
+    @Test
+    fun `a call waiting for a token outlives the attempt timeout of the call that ran its fetch`() {
+        val firstFetch = CountDownLatch(1)
+        val transport =
+            FakeHttpTransport(asyncMode = true)
+                .enqueueHandler { _, call ->
+                    // A token endpoint that does not answer; the client fails the exchange once it is aborted.
+                    CompletableFuture<Response>().also { answer ->
+                        call.onAbort {
+                            val aborted = IOException("Call cancelled")
+                            answer.completeExceptionally(TransportFailures.classifyAsync(aborted, call))
+                        }
+                        firstFetch.countDown()
+                    }
+                }.respond { req, _ -> TestExecutors.okResponse(req) }
+        val credential =
+            object : TokenCredential {
+                override fun getToken(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): BearerToken = error("getTokenAsync answers")
+
+                override fun getTokenAsync(
+                    request: TokenRequest,
+                    sender: Sender,
+                ): CompletionStage<BearerToken> =
+                    sender.sendAsync(TestExecutors.sampleRequest("/token")).thenApply {
+                        it.close()
+                        BearerToken("tok", null)
+                    }
+            }
+        val bearer = HttpBearerAuthenticator("oauth", credential)
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .install(Auth.builder().authenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+                .build()
+        val short = RequestOptions.builder().attemptTimeout(Duration.ofMillis(500)).maxRetries(0).build()
+        val runner = pool.submit<Response> { pipeline.send(sampleReq, short) }
+        assertTrue(firstFetch.await(FAILSAFE_SECONDS, TimeUnit.SECONDS))
+        val waiter = pool.submit<Response> { pipeline.send(sampleReq, RequestOptions.builder().maxRetries(0).build()) }
+        // On a slow machine the runner may be done before the waiter joins, which then fetches for itself.
+        await { bearer.activeWaiterCount(emptyList()) == 2 || runner.isDone }
+
+        val timedOut = assertFailsWith<ExecutionException> { runner.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }
+        assertIs<NetworkException>(timedOut.cause)
+        waiter.get(FAILSAFE_SECONDS, TimeUnit.SECONDS).use {
+            assertEquals("Bearer tok", it.request.headers.get(HttpHeaderName.AUTHORIZATION))
         }
     }
 
