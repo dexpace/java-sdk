@@ -245,6 +245,8 @@ Implements both `execute(request, call)` and non-blocking `executeAsync(request,
 
 Request bodies over 64 KiB, or of unknown length, are streamed rather than buffered, and are sent with `Content-Length` when their length is known. The JDK client can resend a request by itself, re-reading its body — for example, when a BYO client supplies an authenticator, or after an HTTP/2 `GOAWAY` for an unprocessed stream on newer JDKs. A one-shot (non-replayable) body of that size cannot be resent, so supply a replayable body whenever such a resend may happen.
 
+Behind a proxy that needs a login, use the OkHttp transport on JDK 17 and 21: with `builder().proxy(...)` credentials set, the JDK client drops the request's own `Authorization` header there, so `Auth`'s bearer and Basic credentials never reach the server (#562).
+
 ### Building a pipeline (sync and async)
 
 `HttpPipeline.builder(transport)` installs `Redirect` and `Retry` by default. Install any additional built-in plugins — `Auth`, `Idempotency`, `UserAgent`, `Logging`, `Monitor`, `ThrowOnHttpError`, `SetDate` — or your own `HttpPlugin`, hooks, and interceptors:

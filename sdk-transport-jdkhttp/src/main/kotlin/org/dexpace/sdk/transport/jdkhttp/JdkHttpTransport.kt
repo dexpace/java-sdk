@@ -87,6 +87,11 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * bodies above that threshold cannot be resent and fail with a [NetworkException] if the JDK
  * attempts a native resend (such as a plaintext-proxy 407 or an HTTP/2 `GOAWAY`).
  *
+ * **Uploads an HTTP/2 server answers early.** The client returns a response only once it has sent the
+ * whole request body or the server has ended the stream. JDK 11's client never returns the second kind:
+ * a 401 or 413 sent before a body of more than 64 KiB was read ends the call there only when its
+ * response timeout or deadline passes.
+ *
  * **JDK 11+ bytecode.** Consumers on Java 8 / 9 / 10 cannot use this module; `sdk-transport-okhttp`
  * covers JDK 8+.
  *
@@ -393,9 +398,9 @@ public class JdkHttpTransport private constructor(
          * credentials should return them only when `getRequestorType()` is `PROXY`, as the one
          * [Builder.proxy] installs does: one that answers `SERVER` challenges sends credentials to
          * every host that challenges (untrusted redirect targets included, beneath the secret
-         * check). With any authenticator, a Basic 401 left unanswered fails the attempt with a
-         * retryable [NetworkException], and on JDK 17 and 21 the client drops the request's own
-         * `Authorization` header (#562). An unanswered `CONNECT` 407 is returned as a `407`
+         * check). With any authenticator, the client drops the request's own `Authorization` header
+         * on JDK 17 and 21, and on JDK 11, 17 and 21 a Basic 401 left unanswered fails the attempt
+         * with a retryable [NetworkException] (#562). An unanswered `CONNECT` 407 is returned as a `407`
          * [Response] with an empty body and its `Proxy-Authenticate` header intact (#563).
          *
          * `java.net.http` also natively re-sends an idempotent request (such as `GET`) when a
@@ -590,6 +595,13 @@ public class JdkHttpTransport private constructor(
          * the request itself. A one-shot request body above the copy threshold or of unknown length
          * cannot be resent, so that call fails; supply a replayable body (see the class
          * documentation).
+         *
+         * **With proxy credentials, JDK 17 and 21 drop the request's own `Authorization` header**
+         * from every request, one to a host the proxy is bypassed for included, so `Auth`'s bearer
+         * and Basic credentials never reach the server (#562). JDK 11 and 26 send the header, as
+         * `sdk-transport-okhttp` does on any JDK, and a credential in another header, such as an API
+         * key, is sent everywhere. On JDK 11, 17 and 21 a Basic 401 from the server then also fails
+         * the attempt with a retryable [NetworkException] instead of returning.
          */
         public fun proxy(p: ProxyOptions?): Builder = apply { proxy = p }
 
@@ -604,10 +616,9 @@ public class JdkHttpTransport private constructor(
          *
          * If the resolved proxy carries Basic credentials, note the HTTPS CONNECT-tunnel caveat
          * documented on [applyProxy]: the JDK client does not send Basic proxy credentials on an
-         * HTTPS tunnel unless `jdk.http.auth.tunneling.disabledSchemes` is cleared. The one-shot
-         * body caveat on [proxy] applies too: on a plaintext HTTP proxy with credentials, the JDK
-         * answers a 407 by resending the request, which a one-shot body above the copy threshold or
-         * of unknown length cannot survive.
+         * HTTPS tunnel unless `jdk.http.auth.tunneling.disabledSchemes` is cleared. What [proxy]
+         * says of credentials applies too: the dropped `Authorization` header, and the one-shot body
+         * that cannot survive the JDK's own resend.
          */
         public fun proxyFromEnvironment(): Builder = apply { ProxyOptions.fromEnvironment()?.let { proxy = it } }
 
