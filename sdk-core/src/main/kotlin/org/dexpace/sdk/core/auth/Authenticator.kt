@@ -82,6 +82,9 @@ public interface Authenticator {
      * Return a non-null [CompletionStage] ONLY when this path never blocks the calling thread; any
      * failure must be delivered through the returned stage. Returning `null` (the default) directs
      * the Auth slot to invoke [authenticate] inside a blocking region instead.
+     *
+     * A request sent here with [Call.sideSender]'s `sendAsync` runs on the pipeline's executor, which
+     * calls waiting for it may already fill: pass `sendAsync` an executor of your own.
      */
     public fun authenticateAsync(
         request: Request,

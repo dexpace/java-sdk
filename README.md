@@ -64,6 +64,8 @@ pipeline.sendAsync(Request.get("https://api.example.com/v1/resource"), RequestOp
     }
 ```
 
+Without `HttpPipeline.Builder.scheduler(...)`, a call that waits to retry holds a thread of that executor for the whole wait: up to a minute when a server sends `Retry-After`. Set one if the executor is bounded.
+
 **Minimal bare transport** with no plugins:
 
 ```kotlin
