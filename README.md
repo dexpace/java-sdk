@@ -504,11 +504,17 @@ pipeline.send(Request.get("https://api.example.com/slow"), opts).use { response 
 `Paginator` and `AsyncPaginator` take any `Sender` — pass your `HttpPipeline` directly so every page request runs through the same plugins:
 
 ```kotlin
+data class ItemsPage(val items: List<String>, val nextToken: String?)
+
 val paginator = Paginator(
     sender = pipeline,
     initialRequest = Request.get("https://api.example.com/items"),
     strategy = CursorPaginationStrategy(
-        extractor = { response -> CursorResult(parseItems(response), nextToken(response)) },
+        extractor = { response ->
+            // A response body can be read once, so decode the items and the cursor together.
+            val page = response.deserialize<ItemsPage>(serde)
+            CursorResult(page.items, page.nextToken)
+        },
         cursorQueryParam = "page_token",
     ),
 )
