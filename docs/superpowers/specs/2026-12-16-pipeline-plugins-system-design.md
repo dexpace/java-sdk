@@ -1556,13 +1556,15 @@ whose schemes have a registered authenticator; an empty alternative is anonymous
 authenticators in the order they were registered with the Auth plugin (signers last), not in the requirement's key
 order, using `authenticateAsync` when it returns non-null, else `authenticate` in a blocking region. On a 401 with at
 least one `WWW-Authenticate` header to a trusted request (an untrusted one reaches no authenticator, SD-43; AUTH-30
-amended), it asks the selected authenticators' `onChallenge` in registration order; the first non-null replacement is
-replayed once, and only when its origin is trusted and its body is null or replayable; otherwise the 401 is returned
-unclosed (AUTH-31). A replacement to a trusted origin whose scheme is not `https` closes the 401 and throws
-`IllegalStateException`, as SD-43 does for a first send (AUTH-28 covers the replay). The 401 is closed before the replay
-is sent (AUTH-30) and before an `onChallenge` failure propagates (AUTH-32); the replay's response is returned whatever
-its status, never challenged again, so a 401 to the replay is the caller's (AUTH-30's single re-challenge). The replay
-passes the secret check and Logging but not the ATTEMPT handlers. Raises `AuthChallenged` (replayed or blocked, and
+amended), it asks the selected authenticators' `onChallenge` in registration order, each with the request as it left it;
+the first non-null replacement goes through the authenticators registered after its own, so a signer signs the new
+credential, and is replayed once, both only when its origin is trusted and its body is null or replayable; otherwise the
+401 is returned unclosed (AUTH-31). A replacement to a trusted origin whose scheme is not `https` closes the 401 and
+throws `IllegalStateException`, as SD-43 does for a first send (AUTH-28 covers the replay). The 401 is closed before the
+replay is sent (AUTH-30) and before a failure of `onChallenge` or of an authenticator run on the replacement propagates
+(AUTH-32); the replay's response is returned whatever its status, never challenged again, so a 401 to the replay is the
+caller's (AUTH-30's single re-challenge). The replay passes the secret check and Logging but not the ATTEMPT handlers.
+Raises `AuthChallenged` (replayed or blocked, and
 why). Deciding inputs: requirement [{`oauth`}, {`apiKey`}] with both registered selects `oauth`, with only `apiKey`
 registered selects `apiKey`; authenticators registered [`apiKey`, `hmac`] and a selected alternative written {`hmac`,
 `apiKey`} run `apiKey` then `hmac` (requirement order would run the signer first and sign a request the key then

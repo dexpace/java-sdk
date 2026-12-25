@@ -65,7 +65,8 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  * 4. **Single replay on 401 (AUTH-30..33):** a `401` with `WWW-Authenticate` on a trusted request
  *    consults selected authenticators' `onChallengeAsync` (falling back to `onChallenge`) in
  *    registration order; the first non-null replacement is replayed once iff its origin is trusted,
- *    its scheme is `https`, and its body is absent or replayable.
+ *    its scheme is `https`, and its body is absent or replayable. The authenticators registered after
+ *    the one that returned it run again on it first, so a signature covers the credential sent.
  *
  * ## Thread-safety and redaction
  * Immutable after construction and safe to share across pipelines and threads. [toString] and
@@ -183,7 +184,10 @@ public class Auth private constructor(
 private class SelectedAuthenticator(
     val authenticator: Authenticator,
     val scopes: List<String>,
-)
+) {
+    /** The request as this authenticator left it, without what those after it wrote (AUTH-30). */
+    lateinit var written: Request
+}
 
 /**
  * Runtime [SlotStage] backing the [Auth] plugin (SD-43, SD-56).
@@ -235,7 +239,7 @@ internal class AuthStage(
             return response
         }
 
-        return handleChallenge(call, authorized, response, selected, chainAttributes, nextStage)
+        return handleChallenge(call, response, selected, chainAttributes, nextStage)
     }
 
     private fun selectAuthenticators(requirement: SecurityRequirement): List<SelectedAuthenticator> {
@@ -307,6 +311,7 @@ internal class AuthStage(
                         "Authenticator '${item.authenticator.scheme}' returned null from authenticate"
                     }
                 }
+            item.written = next
             current = next
         }
         return current
@@ -324,23 +329,23 @@ internal class AuthStage(
     @Throws(IOException::class)
     private suspend fun handleChallenge(
         call: Call,
-        authorized: Request,
         response: Response,
         selected: List<SelectedAuthenticator>,
         chainAttributes: ChainAttributes?,
         nextStage: Int,
     ): Response {
         var replacement: Request? = null
-        var handlingScheme: String? = null
+        var handling = 0
         try {
-            for (item in selected) {
-                val stage = item.authenticator.onChallengeAsync(authorized, response, call, item.scopes)
+            for (index in selected.indices) {
+                val item = selected[index]
+                val stage = item.authenticator.onChallengeAsync(item.written, response, call, item.scopes)
                 val candidate =
                     if (stage != null) {
                         Suspensions.awaitStage(call, stage, isTransportStage = false)
                     } else {
                         BlockingRegions.run(call) {
-                            item.authenticator.onChallenge(authorized, response, call, item.scopes)
+                            item.authenticator.onChallenge(item.written, response, call, item.scopes)
                         }
                     }
                 if (call.isSelfOrAncestorAborted()) {
@@ -348,23 +353,15 @@ internal class AuthStage(
                 }
                 if (candidate != null) {
                     replacement = candidate
-                    handlingScheme = item.authenticator.scheme
+                    handling = index
                     break
                 }
             }
         } catch (t: Throwable) {
-            val scheme = firstChallengeScheme(response) ?: selected[0].authenticator.scheme
-            val toThrow = closeSuppressing(response, t)
-            emitAuthChallenged(
-                call = call,
-                scheme = scheme,
-                isReplayed = false,
-                reason = REASON_ERROR,
-            )
-            throw toThrow
+            throw failChallenge(call, response, selected, t)
         }
 
-        if (replacement == null || handlingScheme == null) {
+        if (replacement == null) {
             emitAuthChallenged(
                 call = call,
                 scheme = firstChallengeScheme(response) ?: selected[0].authenticator.scheme,
@@ -374,7 +371,19 @@ internal class AuthStage(
             return response
         }
 
-        return replayOrReturn(call, response, replacement, handlingScheme, chainAttributes, nextStage)
+        return replayOrReturn(call, response, replacement, selected, handling, chainAttributes, nextStage)
+    }
+
+    private fun failChallenge(
+        call: Call,
+        response: Response,
+        selected: List<SelectedAuthenticator>,
+        failure: Throwable,
+    ): Throwable {
+        val scheme = firstChallengeScheme(response) ?: selected[0].authenticator.scheme
+        val toThrow = closeSuppressing(response, failure)
+        emitAuthChallenged(call, scheme, isReplayed = false, reason = REASON_ERROR)
+        return toThrow
     }
 
     @Throws(IOException::class)
@@ -382,10 +391,12 @@ internal class AuthStage(
         call: Call,
         original401: Response,
         replacement: Request,
-        scheme: String,
+        selected: List<SelectedAuthenticator>,
+        handling: Int,
         chainAttributes: ChainAttributes?,
         nextStage: Int,
     ): Response {
+        val scheme = selected[handling].authenticator.scheme
         if (!Origin.isTrusted(call, replacement.url)) {
             emitAuthChallenged(call, scheme, isReplayed = false, reason = REASON_UNTRUSTED_ORIGIN)
             return original401
@@ -405,12 +416,20 @@ internal class AuthStage(
             return original401
         }
 
+        // The authenticators after the one that answered ran on the credential the server refused.
+        val replay =
+            try {
+                applyAuthenticators(call, replacement, selected.subList(handling + 1, selected.size))
+            } catch (t: Throwable) {
+                throw failChallenge(call, original401, selected, t)
+            }
+
         closeQuietly(original401)
         emitAuthChallenged(call, scheme, isReplayed = true, reason = REASON_REPLAYED)
         val prevReplay = call.isReplay
         call.isReplay = true
         return try {
-            call.descend(nextStage, replacement, chainAttributes)
+            call.descend(nextStage, replay, chainAttributes)
         } finally {
             call.isReplay = prevReplay
         }

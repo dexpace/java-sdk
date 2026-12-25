@@ -320,7 +320,7 @@ All built-in plugins live in `org.dexpace.sdk.core.http.pipeline.plugins`:
 |---|---|---|---|
 | `Redirect` | `"dexpace.redirect"` | **Yes** | Redirect slot. Follows `3xx` responses (`maxHops = 3`, `allowedMethods = {GET, HEAD}`, `follow303 = false`, `allowSchemeDowngrade = false`, optional `RedirectPredicate`). |
 | `Retry` | `"dexpace.retry"` | **Yes** | Retry slot. Iterative retry loop with backoff, server pacing headers, idempotency check, and optional attempt header. |
-| `Auth` | `"dexpace.auth"` | No | Auth slot. Applies configured `Authenticator`s according to `SecurityRequirement` and answers `401` challenges. |
+| `Auth` | `"dexpace.auth"` | No | Auth slot. Applies configured `Authenticator`s according to `SecurityRequirement` and answers `401` challenges. A handler that must see or sign what `Auth` writes is an `Authenticator` registered last: hooks run before `Auth`, while the authenticators registered after the one that answers a `401` run again on its replay. |
 | `Logging` | `"dexpace.logging"` | No | Logging slot. Emits structured `http.request`/`http.response` logs with redaction, observes response bodies via `ObservedResponseBody`, and starts call/attempt spans when `tracer(...)` is set on `Logging.Builder`. |
 | `Monitor` | `"dexpace.monitor"` | No | Registers an `EventSink`; `subscribe(definition, handler)` returns an `AutoCloseable` `Subscription` for runtime event observation (synchronous delivery on the raising thread, with a sync re-entrancy guard). |
 | `ThrowOnHttpError` | `"dexpace.throw-on-http-error"` | No | `Position.CALL` `onResponse`. Calls `response.throwOnError()` on final `4xx`/`5xx` responses (buffers up to 1 MiB, closes original body, throws typed `HttpException`). |

@@ -95,8 +95,10 @@ public interface Authenticator {
      *
      * Return a replacement [Request] to trigger a single replay (gated on trusted origin, HTTPS,
      * and body replayability), or `null` (the default) to decline and return the `401` unchanged.
+     * The authenticators registered after this one run again on the replacement, so a signature
+     * covers the credential sent.
      *
-     * @param rejected the authenticated request that produced [response].
+     * @param rejected the request as this authenticator left it for the attempt that produced [response].
      * @param response the open `401` response; do not close it (the Auth slot owns closing it).
      * @param call the active pipeline call.
      * @param scopes the scopes from the selected [SecurityRequirement] alternative.
@@ -118,7 +120,7 @@ public interface Authenticator {
      * declines the challenge (identical to returning `null` from [onChallenge]). Returning `null`
      * (the default) directs the Auth slot to invoke [onChallenge] inside a blocking region instead.
      *
-     * @param rejected the authenticated request that produced [response].
+     * @param rejected the request as this authenticator left it for the attempt that produced [response].
      * @param response the open `401` response; do not close it (the Auth slot owns closing it).
      * @param call the active pipeline call.
      * @param scopes the scopes from the selected [SecurityRequirement] alternative.

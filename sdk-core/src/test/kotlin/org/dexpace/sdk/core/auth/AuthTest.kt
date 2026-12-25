@@ -1087,6 +1087,91 @@ class AuthTest {
     }
 
     @Test
+    fun `authenticators registered after the one that answers a challenge run again on its replacement`() =
+        runBothDrivers { driver ->
+            val fetches = AtomicInteger()
+            val bearer =
+                HttpBearerAuthenticator("oauth", { _, _ -> BearerToken("tok${fetches.incrementAndGet()}", null) })
+            val signature = HttpHeaderName.fromString("Signature")
+            val signer =
+                object : Authenticator {
+                    override val scheme: String = "signature"
+
+                    override fun authenticate(
+                        request: Request,
+                        call: Call,
+                        scopes: List<String>,
+                    ): Request {
+                        val signed = request.headers.get(HttpHeaderName.AUTHORIZATION)
+                        return request.newBuilder().addHeader(signature.caseSensitiveName, "over $signed").build()
+                    }
+                }
+            val transport =
+                FakeHttpTransport()
+                    .enqueueSync { req, _ -> unauthorizedResponse(req, listOf("Bearer error=\"invalid_token\"")) }
+                    .respond { req, _ -> okResponse(req) }
+            val auth =
+                Auth.builder()
+                    .authenticator(bearer)
+                    .authenticator(ApiKeyAuthenticator.cookie("session", "sid", "v"))
+                    .authenticator(signer)
+                    .defaultSecurity(
+                        SecurityRequirement.builder()
+                            .alternative(listOf("oauth", "session", "signature").associateWith { emptyList<String>() })
+                            .build(),
+                    ).build()
+            val pipeline = HttpPipeline.builder(transport).install(auth).build()
+
+            execute(driver, pipeline, getRequest()).use { assertEquals(200, it.status.code) }
+
+            val replay = transport.requests[1].headers
+            assertEquals("Bearer tok2", replay.get(HttpHeaderName.AUTHORIZATION))
+            assertEquals(listOf("over Bearer tok2"), replay.values(signature))
+            assertEquals(listOf("sid=v"), replay.values(HttpHeaderName.COOKIE))
+        }
+
+    @Test
+    fun `an authenticator that fails on a challenge's replacement closes the open 401`() =
+        runBothDrivers { driver ->
+            val events = mutableListOf<Any>()
+            val body401 = CloseCountingResponseBody.ofText("401-closed-on-throw")
+            val transport =
+                FakeHttpTransport().respond { req, _ -> unauthorizedResponse(req, listOf("Custom"), body401) }
+            val runs = AtomicInteger()
+            val failing =
+                object : Authenticator {
+                    override val scheme: String = "signature"
+
+                    override fun authenticate(
+                        request: Request,
+                        call: Call,
+                        scopes: List<String>,
+                    ): Request = if (runs.incrementAndGet() == 1) request else throw IOException("no key")
+                }
+            val auth =
+                Auth.builder()
+                    .authenticator(replayingCustomAuth(AtomicInteger()))
+                    .authenticator(failing)
+                    .defaultSecurity(
+                        SecurityRequirement.builder()
+                            .alternative(mapOf("custom" to emptyList(), "signature" to emptyList()))
+                            .build(),
+                    ).build()
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .remove(Retry.ID)
+                    .eventSink(recordingSink(events))
+                    .install(auth)
+                    .build()
+
+            val ex = assertFailsWith<IOException> { execute(driver, pipeline, getRequest()) }
+            assertEquals("no key", ex.message)
+            assertEquals(1, transport.requests.size)
+            assertEquals(1, body401.closeCount)
+            assertEquals("error", events.filterIsInstance<AuthChallenged>().single().reason)
+        }
+
+    @Test
     fun `second 401 after challenge replay is returned without consulting onChallenge again`() =
         runBothDrivers { driver ->
             val challengeCalls = AtomicInteger(0)
