@@ -983,7 +983,13 @@ and `exit()` returned true, `timeout(-1 ns)` threw `IllegalArgumentException: ti
 **SD-31 — Native redirects, retries and origin authenticator off, including for BYO clients.** Both builders lose
 `followRedirects`. OkHttp `create(client)` derives `client.newBuilder().followRedirects(false).followSslRedirects(false)
 .retryOnConnectionFailure(false).authenticator(okhttp3.Authenticator.NONE).build()` (shares the pool and dispatcher;
-`close()` still never closes a BYO client's resources). Origin challenges are the Auth slot's (SD-56): OkHttp asks
+`close()` still never closes a BYO client's resources). When a connection breaks under a request (an end of stream or a
+reset, not a timeout or a failure to connect), `execute` calls `connectionPool.evictAll()`, on a BYO client's pool too:
+OkHttp keeps up to 5 idle connections and checks none before a GET, and a server closes its idle ones together, so after
+a quiet spell every one of Retry's 3 sends met another dead one, where the BYO client's own connection retry used to
+hide them. *Rejected:* leaving `retryOnConnectionFailure` on for a BYO client (it re-sends a POST, TRANSPORT-35); a pool
+of the transport's own (the caller's connections are no longer shared). Origin challenges are the Auth slot's
+(SD-56): OkHttp asks
 `client.authenticator` on every 401 whatever the redirect settings (`RetryAndFollowUpInterceptor.followUpRequest`,
 OkHttp 5.0.0), so a BYO authenticator would answer an untrusted redirect target's 401 with the caller's credentials.
 `proxyAuthenticator` is kept: `followUpRequest` also hands it a 407 the origin returns inside an HTTPS tunnel, and the

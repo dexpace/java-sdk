@@ -27,7 +27,10 @@ import org.dexpace.sdk.core.internal.closeSuppressing
 import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.ResponseAdapter
 import org.dexpace.sdk.transport.okhttp.internal.TunnelGatedProxyAuthenticator
+import java.io.EOFException
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.time.Duration
@@ -104,6 +107,11 @@ public class OkHttpTransport private constructor(
             } catch (e: IOException) {
                 exited = true
                 timedOut = exitWatchdog(watchdog)
+                if (!okCall.isCanceled() && isBrokenConnection(e)) {
+                    // OkHttp checks no pooled connection before a GET, and a server closes its idle ones together,
+                    // so each retry would otherwise pick the next dead one.
+                    client.connectionPool.evictAll()
+                }
                 throw classifyWithWatchdog(e, call, timedOut)
             } catch (e: InterruptedException) {
                 // OkHttp 5's fast-fallback connect throws a raw InterruptedException with the flag
@@ -169,6 +177,16 @@ public class OkHttpTransport private constructor(
             }
         return TransportFailures.classify(effective, call)
     }
+
+    /**
+     * Whether [error] says the connection ended under the request, as a pooled one the server has closed
+     * does: an end of stream, or a reset or a broken pipe, for which the JDK throws [SocketException] itself.
+     * A timeout, an unknown host, a refused connection (a subclass) and a bad certificate do not say so.
+     */
+    private fun isBrokenConnection(error: IOException): Boolean =
+        error !is InterruptedIOException &&
+            generateSequence<Throwable>(error) { it.cause }
+                .any { it is EOFException || it.javaClass == SocketException::class.java }
 
     /** Per-attempt Okio watchdog that cancels [okCall] if response headers do not arrive in time. */
     private class HeaderTimeout(
@@ -266,11 +284,12 @@ public class OkHttpTransport private constructor(
          *
          * **Stale pooled connections.** Without `retryOnConnectionFailure`, OkHttp does not send a
          * request again when the pooled connection it picked turns out to have been closed by the
-         * server, and the attempt fails with a `NetworkException`. The Retry slot covers a request it
-         * may send again; one it may not, such as a `POST` with no body or a one-shot one, fails
-         * after an idle gap longer than the server keeps connections. Give [client] a pool that drops
-         * them sooner, such as `ConnectionPool(5, 4, TimeUnit.SECONDS)` for a server that keeps them
-         * 5 s.
+         * server, and the attempt fails with a `NetworkException`. Whenever a connection breaks under a
+         * request, the transport evicts the idle connections of [client]'s pool, as a server closes its
+         * idle ones together, so the Retry slot's next send opens a new one. A request Retry may not
+         * send again, such as a `POST` with no body or a one-shot one, fails after an idle gap longer
+         * than the server keeps connections. Give [client] a pool that drops them sooner, such as
+         * `ConnectionPool(5, 4, TimeUnit.SECONDS)` for a server that keeps them 5 s.
          *
          * Interceptors installed on [client] run beneath the SDK's secret check on every request
          * the pipeline sends. OkHttp's own follow-up on a `503` response carrying `Retry-After: 0`

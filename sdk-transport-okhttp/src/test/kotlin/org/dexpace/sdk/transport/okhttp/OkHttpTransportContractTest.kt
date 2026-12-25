@@ -7,8 +7,10 @@
 
 package org.dexpace.sdk.transport.okhttp
 
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import mockwebserver3.SocketEffect
 import okhttp3.Authenticator
 import okhttp3.Credentials
@@ -17,8 +19,12 @@ import okhttp3.OkHttpClient
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.ProxyOptions
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.CloseCountingResponseBody
@@ -34,8 +40,12 @@ import org.junit.jupiter.api.Timeout
 import java.io.InterruptedIOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.URL
 import java.time.Duration
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -193,6 +203,70 @@ class OkHttpTransportContractTest : HttpTransportContract() {
     }
 
     /**
+     * A server closes its idle connections at about the same time, so after a quiet spell all pooled ones are stale.
+     * The attempt that picks one drops the others too, and a single retry opens a new connection (TRANSPORT-35).
+     */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    fun oneRetryOutlivesEveryStalePooledConnection() {
+        val byo = OkHttpClient()
+        for (transport in listOf(OkHttpTransport.builder().build(), OkHttpTransport.create(byo))) {
+            val opened = CountDownLatch(STALE_CONNECTIONS)
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val response = MockResponse.Builder().body("ok")
+                        if (request.url.encodedPath == "/burst") {
+                            // Held until all have arrived, so each call opens a connection of its own.
+                            opened.countDown()
+                            opened.await(5, TimeUnit.SECONDS)
+                            response.onResponseEnd(SocketEffect.CloseSocket())
+                        }
+                        return response.build()
+                    }
+                }
+            val pool = Executors.newFixedThreadPool(STALE_CONNECTIONS)
+            try {
+                transport.use {
+                    val pipeline = HttpPipeline.builder(it).install(Retry.builder().maxRetries(1).build()).build()
+                    List(STALE_CONNECTIONS) {
+                        pool.submit(Callable { pipeline.send(getRequest("/burst")).use { r -> r.body?.string() } })
+                    }.forEach { call -> assertEquals("ok", call.get(10, TimeUnit.SECONDS)) }
+
+                    pipeline.send(getRequest("/after")).use { r -> assertEquals("ok", r.body?.string()) }
+                }
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+    }
+
+    /** A caller's pool loses its idle connections only when a connection broke, not to a host that is down or slow. */
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.SECONDS)
+    fun refusedAndEndedCallsLeaveIdleConnectionsPooled() {
+        val byo = OkHttpClient()
+        server.enqueue(MockResponse.Builder().body("ok").build())
+        OkHttpTransport.create(byo).use { it.execute(getRequest("/warm"), Call.NONE).use { r -> r.body?.string() } }
+        assertEquals(1, byo.connectionPool.idleConnectionCount())
+        val impatient = byo.newBuilder().readTimeout(Duration.ofMillis(200)).build()
+        OkHttpTransport.create(impatient).use { transport ->
+            ServerSocket(0, 2, InetAddress.getLoopbackAddress()).use { silent ->
+                val slow = Request.get("http://127.0.0.1:${silent.localPort}/")
+                assertInstanceOf(NetworkException::class.java, catchFailure { transport.execute(slow, Call.NONE) })
+                // The transport cancels the OkHttp call at the call's deadline, which closes its socket.
+                val options = RequestOptions.builder().timeout(Duration.ofMillis(100)).build()
+                val pipeline = HttpPipeline.builder(OkHttpTransport.create(byo)).build()
+                assertInstanceOf(DeadlineExceededException::class.java, catchFailure { pipeline.send(slow, options) })
+            }
+            val closedPort = ServerSocket(0).use { it.localPort }
+            val refused = Request.get("http://127.0.0.1:$closedPort/")
+            assertInstanceOf(NetworkException::class.java, catchFailure { transport.execute(refused, Call.NONE) })
+            assertEquals(1, byo.connectionPool.idleConnectionCount())
+        }
+    }
+
+    /**
      * Pins M18 on OkHttp: an unanswered `CONNECT` 407 from an HTTPS-tunnelling proxy fails with
      * [NetworkException] ("Failed to authenticate with proxy") (§10.3).
      */
@@ -219,5 +293,10 @@ class OkHttpTransportContractTest : HttpTransportContract() {
                 assertTrue((failure as NetworkException).isRetryable)
             }
         }
+    }
+
+    private companion object {
+        /** More than the attempts of a call under the default Retry, and no more than OkHttp keeps idle. */
+        const val STALE_CONNECTIONS: Int = 4
     }
 }
