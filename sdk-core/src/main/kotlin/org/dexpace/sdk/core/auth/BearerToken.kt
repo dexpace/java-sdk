@@ -14,10 +14,10 @@ import java.util.Objects
 /**
  * OAuth-style access token + optional expiry.
  *
- * A null [expiresAt] models a long-lived token that never expires (a refresh would have to
- * be triggered manually by the application). When [expiresAt] is non-null, callers can
- * pre-emptively refresh by passing a `marginBefore` to [isExpiredAt] — useful for avoiding
- * mid-flight expiries during long requests.
+ * A null [expiresAt] models a long-lived token that never expires ([HttpBearerAuthenticator] does
+ * not refresh it, but replaces it after a `401` with a `Bearer` challenge). When [expiresAt] is
+ * non-null, callers can pre-emptively refresh by passing a `marginBefore` to [isExpiredAt] — useful
+ * for avoiding mid-flight expiries during long requests.
  *
  * Value semantics ([equals]/[hashCode]) compare [token] and [expiresAt], while [toString]
  * redacts [token].

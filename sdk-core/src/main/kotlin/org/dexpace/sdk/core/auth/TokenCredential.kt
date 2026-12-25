@@ -19,6 +19,11 @@ import java.util.concurrent.CompletionStage
  * token requests run over the originating call's side pipeline under its trusted-origin set
  * (TRUST-8) and cancel automatically when the fetch is cancelled.
  *
+ * ## Sending token requests
+ * Send them through that [Sender]. The call's `timeout` may not end a fetch made through another
+ * HTTP client, so set that client's own timeouts. Never send them through the pipeline this
+ * credential authenticates: that call would wait for this same fetch.
+ *
  * ## Non-blocking fetches
  * Override [getTokenAsync] ONLY when the implementation never blocks the calling thread on that
  * path, delivering failures through the returned [CompletionStage]. Returning `null` (the default)
