@@ -1314,28 +1314,28 @@ class JdkHttpTransportTest {
     }
 
     @Test
-    fun `subscriptionStreamFailsCheckedOnceClosed`() {
-        // The other half of the pipe-failure contract: the JDK 11 reader closes the stream at a
-        // normal end-of-stream and then reads it once more, relying on that read's checked "Pipe
-        // closed" being swallowed as end-of-stream. Raised unchecked, it would fail every successful
-        // unknown-length send. So after close() a read must fail with a checked IOException (which
-        // UncheckedIOException is not) — both after a full read and for an abandoned stream.
+    fun `subscriptionStreamReadsAsEndedOnceClosed`() {
+        // The JDK 11 reader closes the stream at a normal end-of-stream and then reads it once more, and
+        // the transport closes the stream of an HTTP/2 upload the server refused early, which a client
+        // that is then granted more window on the connection may read once more. A failure of either read
+        // would fail the exchange, and with it the response the caller may be reading. So a closed stream
+        // is at its end, whether it was read whole, cut off with its writer failed, or never read.
         val bytes = randomBytes(128 * 1024, seed = 1100L)
-        val drained =
-            BodyPublishers.openSubscriptionStreamForTest(
-                RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM),
-            )
-        assertContentEquals(bytes, drained.readBytes())
-        drained.close()
-        assertFailsWith<IOException>("read() after close") { drained.read() }
-        assertFailsWith<IOException>("read(ByteArray) after close") { drained.read(ByteArray(16)) }
 
-        val abandoned =
+        fun open() =
             BodyPublishers.openSubscriptionStreamForTest(
                 RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM),
             )
-        abandoned.close()
-        assertFailsWith<IOException>("read() of an abandoned, closed stream") { abandoned.read() }
+
+        val drained = open()
+        assertContentEquals(bytes, drained.readBytes())
+        val cutOff = open()
+        assertContentEquals(bytes.copyOf(16), cutOff.readNBytes(16))
+        for ((label, stream) in listOf("drained" to drained, "cut off" to cutOff, "never read" to open())) {
+            stream.close()
+            assertEquals(-1, stream.read(), "$label: read()")
+            assertEquals(-1, stream.read(ByteArray(16)), "$label: read(ByteArray)")
+        }
     }
 
     @Test
@@ -1754,13 +1754,14 @@ class JdkHttpTransportTest {
         // A subscription that is acquired but never drained (connect failure, cancellation
         // before body send) would otherwise leave the writer thread blocked forever in
         // PipedOutputStream.write once the 8 KiB pipe fills. Closing the supplied InputStream must
-        // cancel/interrupt the writer. (The JDK closes it at end-of-stream; a subscription the JDK
-        // cancels without closing the stream is not yet covered, see #328.) We open one
-        // subscription's stream via the test seam, let the writer fill the pipe and park in
-        // write(), then close the stream and assert the writer is released. The stream is closed
-        // only once the body is running: a close that cancels the writer before a pool thread has
-        // started it leaves the body never invoked (correctly: nothing is stranded), so there would
-        // be no running body to release and the release check would fail spuriously.
+        // cancel/interrupt the writer. (The JDK closes it at end-of-stream; the transport closes that
+        // of an upload the JDK gives up on, see `uploadTheServerEndsEarlyReleasesItsWriter` in
+        // JdkHttpTransportContractTest.) We open one subscription's stream via the test seam, let
+        // the writer fill the pipe and park in write(), then close the stream and assert the writer
+        // is released. The stream is closed only once the body is running: a close that cancels the
+        // writer before a pool thread has started it leaves the body never invoked (correctly:
+        // nothing is stranded), so there would be no running body to release and the release check
+        // would fail spuriously.
         val writerEntered = CountDownLatch(1)
         val writerExited = CountDownLatch(1)
         val bytes = randomBytes(512 * 1024, seed = 99L)
@@ -1779,6 +1780,48 @@ class JdkHttpTransportTest {
             writerExited.await(3, TimeUnit.SECONDS),
             "closing the abandoned subscription stream must unblock/cancel the writer thread",
         )
+    }
+
+    @Test
+    fun `releasedUploadEndsForItsReaderOnlyWhenTheExchangeHasAResponse`() {
+        // The JDK 11 client reports a timeout before it closes the connection, while it may still be reading
+        // the body: an end-of-stream there would complete a chunked body that was cut short. A client whose
+        // HTTP/2 upload was refused early may read on too, where a failed read would fail that response.
+        for (hasResponse in listOf(false, true)) {
+            val entered = CountDownLatch(1)
+            val exited = CountDownLatch(1)
+            val publisher = BodyPublishers.adaptBody(SilentWaitingBody(entered, CountDownLatch(1), exited))
+            val drained = CompletableFuture.supplyAsync({ drainPublisher(publisher) }) { Thread(it).start() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "the writer must be running before the release")
+
+            BodyPublishers.release(uploadOf(publisher), hasResponse)
+
+            assertTrue(exited.await(5, TimeUnit.SECONDS), "hasResponse=$hasResponse: the writer must be released")
+            if (hasResponse) {
+                assertEquals(0, drained.get(5, TimeUnit.SECONDS).size)
+            } else {
+                assertReadFailed(assertFails("the body must not read as ended") { drained.get(5, TimeUnit.SECONDS) })
+            }
+        }
+    }
+
+    @Test
+    fun `subscriptionOpenedAfterTheReleaseIsAbandonedAtOnce`() {
+        // A client still connecting when its exchange is cancelled may subscribe to the body afterwards.
+        val body = RequestBody.create(randomBytes(512 * 1024, seed = 98L), CommonMediaTypes.APPLICATION_OCTET_STREAM)
+        val publisher = BodyPublishers.adaptBody(body)
+        BodyPublishers.release(uploadOf(publisher), hasResponse = false)
+
+        assertReadFailed(assertFails("a subscription left open would strand its writer") { drainPublisher(publisher) })
+    }
+
+    private fun uploadOf(publisher: HttpRequest.BodyPublisher): HttpRequest =
+        HttpRequest.newBuilder(server.url("/upload").toUri()).POST(publisher).build()
+
+    /** The failed read is thrown straight out of the subscription's request on JDK 11, else through `onError`. */
+    private fun assertReadFailed(failure: Throwable) {
+        val chain = generateSequence(failure) { it.cause }.toList()
+        assertTrue(chain.any { it is UncheckedIOException }, "the read must fail unchecked, chain was: $chain")
     }
 
     // -------- proxy challengeHandler --------

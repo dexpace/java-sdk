@@ -106,7 +106,7 @@ They are treated in the classes below; the issue ledger holds the row for each (
 | Bugs moot by deletion | `Closes #N`: the defective code is gone at the head; the PR body names the deleted symbol, and #234, #238 and #259 have regression tests on the code that replaces theirs (§10.5; #259's: `Sender`'s default `sendAsync` on a direct executor leaves an interrupted caller's flag set, SD-14) | #219, #234, #238, #252, #259, #265, #279, #281, #285, #316, #318, #320, #325, #487 (SD-104's watchdog, the one thread the PR adds, sets its context class loader as #487 asks); #292 only if SD-60 is confirmed; #263 (the code recording the metric goes with the steps whether or not SD-69 is confirmed, #545); #294 (SD-61) |
 | Other issues moot by deletion | Closed after merge as not planned, each comment naming the deleted symbol, as #552 §3 closed its moot issues (SD-92) | #225, #371 (SD-102 deletes `TraceIdType`), #488; #356, #360 only if SD-60 is confirmed; and the bug #317, whose `RetryRecovery` is deleted while SD-26 keeps the stage retry's rule it asks to reverse (a rejected backoff fails the call), the comment recording that decision |
 | Enhancement met in substance | Closed after merge by a comment recording the declined parts (SD-92) | #27: per-call options are `RequestOptions` (SD-16, SD-17); a per-call credential is declined (SD-57 keeps credentials out of options), and so is a per-call response-validation switch (`ThrowOnHttpError` is installed per pipeline; a derived pipeline gives a call another policy), and its "transport SPI unchanged" is superseded by SPI v2 |
-| Defects in mechanisms the PR rewrites | Constraints the new code must meet; each has a proving test in §10.5 or the issue ledger and closes with the PR, but #249, closed after merge by a comment recording the scenario it declines (SD-92) | #107, #108, #230, #236, #237, #239, #243, #244, #245, #246, #248, #249, #254, #257, #258, #260, #262, #266, #268, #270, #271, #276, #282, #283, #284, #297, #302, #312, #313, #314, #327, #397, #477 |
+| Defects in mechanisms the PR rewrites | Constraints the new code must meet; each has a proving test in §10.5 or the issue ledger and closes with the PR, but #249, closed after merge by a comment recording the scenario it declines (SD-92) | #107, #108, #230, #236, #237, #239, #243, #244, #245, #246, #248, #249, #254, #257, #258, #260, #262, #266, #268, #270, #271, #276, #282, #283, #284, #297, #302, #312, #313, #314, #327, #328, #397, #477 |
 | Fixed by the #552 work of §4.15 | Closed with the decision that fixes each, its test in that decision | #221 (SD-104), #264 (SD-102), #291 (SD-98), #376 (SD-102), #390, #391 and #392 (SD-105), #418 (SD-100), #476 (SD-107) |
 | Unaffected or deliberately left | Left open; the PR body names, with the reason, the ones a reader might expect closed (the issue ledger's **Referenced**) and not the others (its **Untouched**) | #255 (`throwOnError` not rewritten), #274 (OkHttp's 503 follow-up: no client setting controls it, SD-31), #305, #322, #338 (only its rows in rewritten sections are settled), #505 (SD-87), the rest of the issue ledger's section 13.7, and the remaining build, serde, I/O, codegen and Digest issues |
 
@@ -1121,6 +1121,13 @@ the caller interrupted at 300 ms: on 11.0.33 the server's write was still blocke
 `send`, and after `sendAsync` + `get()` + a cancel-then-`whenComplete`, while `get()` + `whenComplete` without the
 cancel made it fail with "Broken pipe" (the response closed); on 21.0.13 the interrupted `send` and the cancel each
 released it.
+
+A streamed request body's writer ends with its exchange (#328). The client never closes the body's stream when it gives
+up on an upload, so the transport ends it as the native future completes, never on an abort. With a response the stream
+then reads as ended, since a failed read would fail an early HTTP/2 refusal that the caller is still reading. With a
+failure every later read fails instead: the client of JDK 11 completes the future of a timed-out exchange before it
+closes the connection, and an end-of-stream in between completed a chunked HTTP/1.1 body that was cut short, in 37 to 83
+of 3,000 slow uploads whose timeouts were set to pass mid-body on 11.0.33, and in none once the read failed.
 
 **SD-33 — Which transport member the engine calls.** The engine calls `executeAsync`, and awaits its stage when it is
 not null, only where the wait releases the thread: in an async call whose thread no interceptor holds. A blocking call,

@@ -43,6 +43,7 @@ internal class JdkExchange(
         val sent = client.sendAsync(request, this)
         inFlight = sent
         sent.whenComplete { response, error ->
+            BodyPublishers.release(request, hasResponse = response != null)
             when {
                 error != null -> head.completeExceptionally(error)
                 response == null ->

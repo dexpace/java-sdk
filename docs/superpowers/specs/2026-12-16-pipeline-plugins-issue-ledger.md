@@ -370,6 +370,7 @@ same input (the issue's own reproduction).
 | #297 | An interrupt during FileRequestBody.writeTo surfaces as a retryable IOException | fixed | **Closes** | SD-29, SD-55 | §10.3's `FileRequestBody` interrupt row: `InterruptedIOException`, flag kept, one attempt. At `a204323`, probed (design §B.19; `HttpRetryOptions.fixed(2, ZERO)`, the thread interrupted as the first send writes the body): the `ClosedByInterruptException` is classified retryable, the upload sent three times, and that exception surfaced with the flag set | — |
 | #327 | OkHttp file upload reopens the path on the default filesystem (zipfs/Jimfs paths upload the wrong file) | fixed | **Closes** | SD-106 | `OkHttpTransportTest.fileRequestBodyIsReadFromItsOwnFileSystem`: the bytes of a zip archive's entry reach the server. At `a204323`, probed: the upload failed with `FileNotFoundException`, or, where a file with the entry's path was on disk, sent that file's bytes | — |
 | #277 | OkHttp: a failed unknown-length body write ends the HTTP/2 stream cleanly (truncated body) | fixed | **Closes** | SD-105 | `OkHttpTransportContractTest.failedBodyOfUnknownLengthNeverReachesAnHttp2ServerAsComplete`: the server dispatches no request for a body that fails after 4 KiB. Before, probed: it dispatched a `POST` with those 4 KiB as the whole body | — |
+| #328 | JDK streaming upload: the writer thread can be stranded when the JDK abandons the upload | fixed | **Closes** | SD-32 | `JdkHttpTransportContractTest.uploadTheServerEndsEarlyReleasesItsWriter` on JDK 11 and 21: the writers of 512 KB uploads the server resets, refuses early or never answers all return. At `a204323`, probed (10 uploads per ending over HTTP/2): 10 of 10 writers stayed parked for each ending on JDK 11.0.33, and 8, 3 and 10 of 10 on JDK 21.0.13 | On JDK 11–15 a cancelled call's writer lasts as long as its exchange (TRANSPORT-36) |
 | #230 | UrlRedactor leaks credentials when the URL's userinfo contains more than one '@' | fixed | **Closes** | SD-70 | `UrlRedactorTest`: `redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` keeps no secret and names `api.example`, with a query too (OBS-14); `redactUrlValue("//u:S3CR3T@h.example/x")`, the issue's second path, keeps no secret. At `a204323`, probed (design §B.19; JDK 8u514): both are returned verbatim, `S3CR3T` included (M19) | Fixed where `Logging`, every event payload and SD-29's messages carry URLs |
 | #313 | UrlRedactor: a ';' separator gets past an allow-listed query parameter | fixed | **Closes** | SD-70 | `UrlRedactorTest`: an allow-listed `api-version=1;sig=S3CR3T` is redacted whole. At `a204323`, probed (design §B.19): `redact` of `https://api.example/x?api-version=1;sig=S3CR3T` returns it verbatim (M19) | As #230 |
 | #302 | HttpHeaderName.fromString interns header names without bound when logging is on | fixed | **Closes** | SD-64, SD-70 | `LoggingTest` at HEADERS: 1,000 responses each with a distinct header name leave `HttpHeaderName`'s intern map (read reflectively) the same size. At `a204323`, probed (design §B.19): the map grew from 76 to 1,076 entries, since `InstrumentationEmitter.kt:224` interns every name | The new header comparisons never call `HttpHeaderName.fromString` per response header |
@@ -518,7 +519,6 @@ names as left untouched.
 | #306 | One bad ServiceLoader entry aborts all IoProvider discovery | unaffected | **Untouched** | — | — | `IoProvider` discovery |
 | #307 | The same IoProvider loaded by two classloaders is reported as ambiguous | unaffected | **Untouched** | — | — | `IoProvider` discovery |
 | #311 | TeeSink.write(Buffer, n) throws IndexOutOfBoundsException instead of IOException when n exceeds the source | unaffected | **Untouched** | — | — | `TeeSink` |
-| #328 | JDK streaming upload: the writer thread can be stranded when the JDK abandons the upload | unaffected | **Untouched** | — | — | JDK body publisher |
 | #330 | build-logic cannot auto-provision its JDK 21 toolchain (foojay resolver missing from its settings) | unaffected | **Untouched** | — | — | `build-logic` toolchain |
 | #342 | MediaType.parse re-implements of(); remove the empty isHeaderUnsafe wrapper | unaffected | **Untouched** | — | — | `MediaType` |
 | #344 | MultipartBody.Part.file/serialized repeat RequestBody.create | unaffected | **Untouched** | — | — | `MultipartBody` (§12) |
@@ -608,10 +608,10 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # row
 | Verdict | Rows |
 |---|---|
 | left open | 77 |
-| unaffected | 67 |
+| unaffected | 66 |
 | done | 67 |
 | moot | 54 |
-| fixed | 46 |
+| fixed | 47 |
 | followed | 18 |
 | partly done | 14 |
 | out of scope | 8 |
@@ -621,9 +621,9 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # row
 
 | How it closes | Rows |
 |---|---|
-| **Closes** | 135 |
+| **Closes** | 136 |
 | **Referenced** | 97 |
-| **Untouched** | 67 |
+| **Untouched** | 66 |
 | **Closed already** | 45 |
 | **Not planned** | 8 |
 | **Comment** | 6 |
@@ -702,6 +702,7 @@ Closes #320 — deleted: `RequestRecoveryChain`
 Closes #324
 Closes #325 — deleted: `sdk-async-virtualthreads`
 Closes #327
+Closes #328
 Closes #331
 Closes #339
 Closes #341

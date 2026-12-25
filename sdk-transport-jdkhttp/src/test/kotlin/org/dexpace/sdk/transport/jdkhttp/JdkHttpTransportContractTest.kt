@@ -7,9 +7,12 @@
 
 package org.dexpace.sdk.transport.jdkhttp
 
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockResponseBody
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import okio.BufferedSink
@@ -910,6 +913,80 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             pool.shutdownNow()
         }
     }
+
+    /**
+     * The client does not close the body stream of an HTTP/2 upload the server ends early, by a reset, a refusal
+     * or no answer until the bound on the headers. The writer must be released with the exchange, while a refusing
+     * response is still open, and that response must stay readable (TRANSPORT-19, #328). JDK 11 never delivers the
+     * refusal, so there the bound ends that exchange too.
+     */
+    @Test
+    @Timeout(value = 60, unit = TimeUnit.SECONDS)
+    fun uploadTheServerEndsEarlyReleasesItsWriter() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        val endings =
+            mapOf(
+                "reset" to MockResponse.Builder().onRequestBody(SocketEffect.CloseStream(http2ErrorCode = 2)),
+                "refused" to MockResponse.Builder().code(413).doNotReadRequestBody().body("too large"),
+                "unanswered" to MockResponse.Builder().doNotReadRequestBody().headersDelay(3, TimeUnit.SECONDS),
+            )
+        MockWebServer().use { https ->
+            https.useHttps(serverCerts.sslSocketFactory())
+            https.start()
+            for ((ending, answer) in endings) {
+                for (async in listOf(false, true)) {
+                    https.dispatcher = fixedAnswer(answer.build())
+                    // A client, so a connection, of its own: the server never reads what an abandoned upload sent.
+                    val client = HttpClient.newBuilder().sslContext(clientCerts.sslContext()).build()
+                    val transport = JdkHttpTransport.create(client, responseTimeout = Duration.ofSeconds(1))
+                    val writing = AtomicInteger()
+                    val upload = Request.post(https.url("/upload").toString(), countingBody(writing))
+                    val response =
+                        try {
+                            if (async) {
+                                transport.executeAsync(upload, Call.NONE).toCompletableFuture().get()
+                            } else {
+                                transport.execute(upload, Call.NONE)
+                            }
+                        } catch (_: IOException) {
+                            null
+                        } catch (_: ExecutionException) {
+                            null
+                        }
+                    assertEquals(ending == "refused" && supportsNativeAbortBeforeHeaders, response != null, ending)
+                    awaitCondition("the writer of the upload ($ending, async=$async)") { writing.get() == 0 }
+                    response?.use { assertEquals("too large", it.body?.string()) }
+                }
+            }
+        }
+    }
+
+    /** Answers every request with [answer]; the queue would keep one whose request body it never read. */
+    private fun fixedAnswer(answer: MockResponse): Dispatcher =
+        object : Dispatcher() {
+            override fun peek(): MockResponse = answer
+
+            override fun dispatch(request: RecordedRequest): MockResponse = answer
+        }
+
+    /** A 512 KB body that counts the threads inside its `writeTo` in [writing]. */
+    private fun countingBody(writing: AtomicInteger): RequestBody =
+        object : RequestBody() {
+            override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+            override fun contentLength(): Long = 512L * 1024
+
+            override fun isReplayable(): Boolean = true
+
+            override fun writeTo(sink: SdkBufferedSink) {
+                writing.incrementAndGet()
+                try {
+                    sink.write(ByteArray(512 * 1024))
+                } finally {
+                    writing.decrementAndGet()
+                }
+            }
+        }
 
     /** A response that arrives as its bound passes, and is delivered before the bound is acted on, stays open. */
     @Test

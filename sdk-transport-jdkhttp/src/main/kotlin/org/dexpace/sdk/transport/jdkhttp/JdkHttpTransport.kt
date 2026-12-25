@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.internal.ResponseAssembly
 import org.dexpace.sdk.core.internal.ceilMillisAtLeastOne
 import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.transport.jdkhttp.internal.BodyPublishers
 import org.dexpace.sdk.transport.jdkhttp.internal.DiscardingBodySubscriber
 import org.dexpace.sdk.transport.jdkhttp.internal.JdkExchange
 import org.dexpace.sdk.transport.jdkhttp.internal.NATIVE_CANCEL_MIN_JDK
@@ -174,6 +175,8 @@ public class JdkHttpTransport private constructor(
                 bridgeAsyncResponse(inFlight, call, supportsNativeCancel) { jdkResponse ->
                     ResponseAssembly.attachAbortHook(responseAdapter.adapt(request, jdkResponse), call, abortHook)
                 }
+            // Added after the bridge, so it runs before the bridge does, and the caller's continuations.
+            sent.whenComplete { response, _ -> BodyPublishers.release(jdkRequest, hasResponse = response != null) }
             call.onAbort {
                 abortHook.run()
                 bridged.completeExceptionally(TransportFailures.classifyAsync(IOException("Call cancelled"), call))
