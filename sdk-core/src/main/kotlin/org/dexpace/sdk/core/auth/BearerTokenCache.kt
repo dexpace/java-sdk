@@ -646,7 +646,9 @@ internal class BearerTokenCache(
                     runnerThread = Thread.currentThread()
                     FetchBoundSender.create(starterCall, boundCall = null).also { fetchSender = it }
                 }
-            executeFetch(sender, runnerCall = null)
+            // The executor's thread has no call's context, unlike the caller an inline fetch runs on: the
+            // starting call's makes the fetch's logs and spans show the call that needed it (CALL-15).
+            starterCall.context.restore().use { executeFetch(sender, runnerCall = null) }
         }
 
         internal fun tryClaimAndRunInline(runnerCall: Call): Boolean {

@@ -38,6 +38,7 @@ import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.awaitCondition
 import org.dexpace.sdk.core.testing.recordingEventSink
+import org.dexpace.sdk.core.testing.threadLocalPropagator
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -3130,6 +3131,56 @@ class AuthTest {
                     pool.shutdownNow()
                 }
             }
+        }
+    }
+
+    @Test
+    fun `a fetch on the executor runs with the context of the call that started it`() {
+        val tenant = ThreadLocal<String?>()
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            for (async in listOf(false, true)) {
+                val seen = AtomicReference<String?>()
+                val token = BearerToken("ctx-tok", null)
+                val cred =
+                    object : TokenCredential {
+                        override fun getToken(
+                            request: TokenRequest,
+                            sender: Sender,
+                        ): BearerToken = token.also { seen.set(tenant.get()) }
+
+                        override fun getTokenAsync(
+                            request: TokenRequest,
+                            sender: Sender,
+                        ): CompletionStage<BearerToken>? {
+                            if (!async) return null
+                            seen.set(tenant.get())
+                            return CompletableFuture.completedFuture(token)
+                        }
+                    }
+                val pipeline =
+                    HttpPipeline.builder(FakeHttpTransport().respond { req, _ -> okResponse(req) })
+                        .executor(pool)
+                        .propagate(threadLocalPropagator(tenant))
+                        .install(
+                            Auth.builder()
+                                .authenticator(HttpBearerAuthenticator("oauth", cred))
+                                .defaultSecurity(SecurityRequirement.of("oauth"))
+                                .build(),
+                        )
+                        .build()
+                tenant.set("acme")
+                try {
+                    pipeline.sendAsync(getRequest()).get(5, TimeUnit.SECONDS).close()
+                } finally {
+                    tenant.remove()
+                }
+
+                assertEquals("acme", seen.get(), "async=$async")
+                assertNull(pool.submit(Callable { tenant.get() }).get(5, TimeUnit.SECONDS), "async=$async: left behind")
+            }
+        } finally {
+            pool.shutdownNow()
         }
     }
 

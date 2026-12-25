@@ -1561,8 +1561,9 @@ of a saturated or one-thread executor never waits for a fetch queued behind itse
 through a sender bound to the fetch, so cancelling the fetch cancels them (SD-27). That sender's `executor()` is a
 direct executor, never the call's: calls waiting for the token (a blocking one on a pool thread, one an interceptor
 holds, one with a deadline and no scheduler) can hold every thread of that executor, and a `getTokenAsync` whose
-`sendAsync` queued behind them never finished. A fetch running on an executor is detached, as approved design §7.4 has
-it: no caller's deadline bounds it, only its sender's own options (the pipeline's
+`sendAsync` queued behind them never finished. A fetch running on an executor runs with the context of the call that
+started it, and is detached, as approved design §7.4 has it: no caller's deadline bounds it, only its sender's own
+options (the pipeline's
 `defaults`; `call.sideSender` is unbound, SD-52), and it is cancelled when the last caller waiting on it stops waiting
 (served, cancelled or out of time); a refresh ahead of expiry, which no caller waits on, is not cancelled for want of
 one. A fetch running inline is bound to the caller whose thread runs it (that caller's deadlines and cancellation, as
