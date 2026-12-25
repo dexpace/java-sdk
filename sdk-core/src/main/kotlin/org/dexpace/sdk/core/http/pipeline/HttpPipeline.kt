@@ -142,6 +142,13 @@ public class HttpPipeline private constructor(
      * non-blocking `executeAsync`, the returned transport exposes non-blocking `executeAsync` so
      * nested async pipelines neither pin threads nor deadlock single-threaded executors; otherwise
      * it inherits [HttpTransport]'s blocking default.
+     *
+     * Under an outer call, the `timeout` and `attemptTimeout` in this pipeline's own `defaults` do not
+     * apply (CALL-4): set them on the outer pipeline or call.
+     *
+     * To add `Auth` to an existing pipeline, use `newBuilder().install(auth)` rather than nesting.
+     * Under an outer pipeline with `Auth`, build this one without [Redirect]: its Redirect drops
+     * `Authorization` on every hop (REDIR-7), and the outer `Auth` does not run again to restore it.
      */
     public fun asTransport(): HttpTransport =
         if (plan.transportIsNonBlocking) {

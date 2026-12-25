@@ -145,7 +145,11 @@ Methods on a built `HttpPipeline`:
 - `asTransport(): HttpTransport` — exposes the pipeline as an `HttpTransport` for nesting inside
   another pipeline. Nested calls inherit the outer `Call`'s deadlines, cancellation, and trusted
   origins, and register an abort hook on the outer attempt so aborting the outer call also aborts
-  the nested exchange.
+  the nested exchange. The `timeout` and `attemptTimeout` in the nested pipeline's own `defaults` do
+  not apply to them (CALL-4): set them on the outer pipeline or call.
+  To add `Auth` to an existing pipeline, use `newBuilder().install(auth)` rather than nesting. Under
+  an outer pipeline with `Auth`, build the nested one without `Redirect`: its Redirect drops
+  `Authorization` on every hop (REDIR-7), and the outer `Auth` does not run again to restore it.
 - `describe(): String` — deterministic inspection report of the compiled pipeline, including
   unmatched `Order` constraints and any mismatch between `Idempotency`'s header and `Retry`'s
   `idempotencyHeader`.
