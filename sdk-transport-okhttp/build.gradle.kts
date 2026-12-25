@@ -24,11 +24,10 @@ tasks.withType<KotlinCompile>().configureEach {
 // Java 8 bytecode is inherited from the root build script — this transport ships to JDK 8
 // consumers just like `sdk-core` does. OkHttp 5.x itself supports JDK 8+ at runtime.
 //
-// The Okio dependency that OkHttp drags in transitively is referenced only inside the
-// request-body adapters: `SdkRequestBodyAdapter` bridges a generic body through
-// `okio.BufferedSink.outputStream()` + `IoProvider.sink(OutputStream)`, while
-// `FileRequestBodyAdapter` uses okio's `FileSystem`/`FileHandle` for a zero-copy file
-// upload. Adapter code elsewhere in the module stays clear of okio types.
+// The Okio dependency that OkHttp drags in transitively is referenced only by
+// `SdkRequestBodyAdapter`, which bridges a body through `okio.BufferedSink.outputStream()` +
+// `IoProvider.sink(OutputStream)`, and by `OkHttpTransport`'s own `AsyncTimeout`. Adapter code
+// elsewhere in the module stays clear of okio types.
 
 dependencies {
     implementation(project(":sdk-core"))

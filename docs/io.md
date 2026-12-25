@@ -172,7 +172,7 @@ Built-in bodies and their replayability:
 | `create(content: String, …)`             | true             | Encodes once, reuses the byte array                            |
 | `create(formData: Map, …)`               | true             | Pre-encodes the form payload as bytes                          |
 | `create(buffer: Buffer, …)`              | true             | Non-consuming `peek()` per write                               |
-| `create(file: Path, …)` / `FileRequestBody` | true          | Re-reads the file via `FileChannel.transferTo` per write       |
+| `create(file: Path, …)` / `FileRequestBody` | true          | Re-reads the file per write, in chunks of at most 64 KiB       |
 | `create(input: InputStream, length, …)` when `markSupported()` and `length <= MAX_BYTE_ARRAY_SIZE` | true | `mark()` at construction; `reset()` per write — zero memory copy |
 | `create(input: InputStream, length, …)` otherwise | false   | Single-use; `toReplayable` drains into an in-memory buffer     |
 | `create(source: BufferedSource, …)`      | false            | Single-use; `toReplayable` drains into an in-memory buffer     |
@@ -186,13 +186,14 @@ its underlying source has been drained. Continue with the returned value.
 
 ## FileRequestBody and transports
 
-`FileRequestBody` is its own public type so transports can recognize file-backed bodies and
-read them directly from disk without buffering the whole payload in memory. There is no
-`toByteBuffer()` method (deleted; SD-106). Neither built-in transport issues a kernel
-`sendfile(2)` syscall: OkHttp's adapter reads the file slice in an Okio loop via
-`FileRequestBodyAdapter`, and the JDK transport pipes `writeTo` through a writer thread. The
-default `writeTo` uses `FileChannel.transferTo` against `Channels.newChannel(sink.outputStream())`
-and raises an `IOException` on a short write.
+`FileRequestBody` is its own public type so a transport can recognize a file and send it its own
+way. There is no `toByteBuffer()` method (deleted; SD-106). Neither built-in transport treats a file
+specially or issues a kernel `sendfile(2)` syscall: OkHttp calls `writeTo` on the thread that sends,
+and the JDK transport pipes a file over 64 KiB through a writer thread. `writeTo` copies the slice in
+chunks of at most 64 KiB, so a large file is never held in memory whole, and throws an `IOException` when
+the file ends early. It does not use `FileChannel.transferTo` into
+`Channels.newChannel(sink.outputStream())`: interrupting the writing thread would then close the
+transport's sink from the interrupting thread while it is still in use.
 
 ## MAX_BYTE_ARRAY_SIZE
 

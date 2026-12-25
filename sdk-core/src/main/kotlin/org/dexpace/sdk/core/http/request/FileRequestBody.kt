@@ -30,14 +30,12 @@ import java.nio.file.StandardOpenOption
  *
  * ## Transport handling
  *
- * [FileRequestBody] is a distinct public type so transports can stream directly from disk
- * without buffering the full payload in memory. Neither built-in transport issues a kernel
- * `sendfile(2)` syscall: OkHttp's adapter reads the file slice in an Okio loop, and the JDK
- * transport pipes [writeTo] through a writer thread.
+ * [FileRequestBody] is a distinct public type so a transport can recognize a file and send it its
+ * own way. Neither built-in transport does: OkHttp calls [writeTo] on the thread that sends, and
+ * the JDK transport pipes a file over 64 KiB through a writer thread.
  *
- * The default [writeTo] uses `FileChannel.transferTo` against a
- * `Channels.newChannel(sink.outputStream())` target and raises an [IOException] on a short
- * write.
+ * [writeTo] copies the slice in chunks of at most 64 KiB, so a large file is never held in memory
+ * whole, and throws an [IOException] when the file ends before [count] bytes.
  *
  * ## Thread-safety
  *
@@ -92,24 +90,13 @@ public class FileRequestBody
 
         @Throws(IOException::class)
         override fun writeTo(sink: BufferedSink) {
+            // Not `transferTo` into `Channels.newChannel(sink.outputStream())`: that channel is interruptible, so
+            // interrupting this thread would close the transport's sink, still in use, from the interrupting thread.
             FileChannel.open(file, StandardOpenOption.READ).use { channel ->
-                // `Channels.newChannel(OutputStream)` returns a WritableByteChannel whose
-                // `close()` ALSO closes the underlying OutputStream (per JDK docs). We do NOT
-                // close `target` explicitly here because doing so would close `sink.outputStream()`,
-                // which is owned by the caller. The wrapper is not AutoCloseable-managed; it will
-                // be reclaimed by GC normally.
-                val target = Channels.newChannel(sink.outputStream())
-                var transferred = 0L
-                while (transferred < count) {
-                    val n = channel.transferTo(position + transferred, count - transferred, target)
-                    if (n <= 0) break
-                    transferred += n
-                }
-                if (transferred < count) {
-                    throw IOException(
-                        "FileRequestBody short-write for $file: transferred $transferred of $count bytes",
-                    )
-                }
+                copyExactly(Channels.newInputStream(channel.position(position)), sink, count, FILE_CHUNK_BYTES)
             }
         }
     }
+
+// Every chunk is a system call here, and 8 KiB ones measurably slow a large upload.
+private const val FILE_CHUNK_BYTES = 64 * 1024

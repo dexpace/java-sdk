@@ -11,14 +11,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.dexpace.sdk.core.http.request.FileRequestBody
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.instrumentation.UrlRedactor
 import org.dexpace.sdk.core.internal.OutboundHeaderPolicy
 import org.dexpace.sdk.core.internal.UrlParts
 import org.dexpace.sdk.core.http.request.Request as SdkRequest
-import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
 
 /**
  * Adapts an SDK [SdkRequest] into OkHttp's [Request].
@@ -33,9 +31,9 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  *     XCUT-19).
  *  2. Headers: copied via [OutboundHeaderPolicy], dropping [restrictedHeaders] (which OkHttp
  *     computes from the body / connection) and logging any header OkHttp's grammar rejects.
- *  3. Method + body: a [FileRequestBody] is wrapped in [FileRequestBodyAdapter]; any other SDK
- *     body is wrapped in [SdkRequestBodyAdapter]. Body-less POST/PUT/PATCH requests receive an
- *     empty zero-length body per [OutboundHeaderPolicy.requiresEmptyBodyWhenAbsent] (TRANSPORT-26).
+ *  3. Method + body: an SDK body is wrapped in [SdkRequestBodyAdapter]. Body-less POST/PUT/PATCH
+ *     requests receive an empty zero-length body per
+ *     [OutboundHeaderPolicy.requiresEmptyBodyWhenAbsent] (TRANSPORT-26).
  *
  * Stateless beyond [headerPolicy]'s bounded dedup set and safe to share across threads.
  */
@@ -76,22 +74,13 @@ internal class RequestAdapter(
         val explicitContentType = request.headers.get("Content-Type")
         val okhttpBody =
             when {
-                body != null -> toOkHttpBody(body, explicitContentType)
+                body != null -> SdkRequestBodyAdapter(body, explicitContentType)
                 OutboundHeaderPolicy.requiresEmptyBodyWhenAbsent(request.method) -> emptyBody
                 else -> null
             }
         builder.method(methodToken, okhttpBody)
         return builder.build()
     }
-
-    private fun toOkHttpBody(
-        body: SdkRequestBody,
-        explicitContentType: String?,
-    ): RequestBody =
-        when (body) {
-            is FileRequestBody -> FileRequestBodyAdapter(body, explicitContentType)
-            else -> SdkRequestBodyAdapter(body, explicitContentType)
-        }
 
     private companion object {
         // Headers OkHttp recomputes from the body or connection. `Connection` is intentionally

@@ -176,7 +176,7 @@ change and its evidence).
 |---|---|---|---|---|---|---|
 | #448 | Record response bodies for logging as the caller reads them, not by reading ahead | partly done | **Comment** after merge, recording the decline | SD-63, §6.8 | `LoggingTest`'s SSE row: the caller receives event 1 while the server withholds event 2 | Deleting the opt-in read-ahead: declined (approved design §7.3) |
 | #453 | Delete unused I/O and file-body surface, and keep the file fast path working under logging | partly done | **Referenced** | SD-63, SD-106 | `LoggingTest`'s file-body row: a `FileRequestBody` reaches the transport unwrapped under body logging | `BufferedSource.slice` and `IoProvider.underlying` blocked on #474; `BodyPublishers.ofFile` not adopted, recorded on the issue |
-| #455 | Write the transport rules once in core and publish a transport conformance suite (TCK) | partly done | **Referenced** | SD-29, SD-34, SD-105 | `HttpTransportContract`; `OutboundHeaderPolicyTest`; the `toProxySelector()` test | Publishing the suite blocked on #457; #391's OkHttp adapter fold left open |
+| #455 | Write the transport rules once in core and publish a transport conformance suite (TCK) | partly done | **Referenced** | SD-29, SD-34, SD-105 | `HttpTransportContract`; `OutboundHeaderPolicyTest`; the `toProxySelector()` test | Publishing the suite blocked on #457 |
 | #458 | Make execute(request, options) the single abstract transport method | done | **Closes** | SD-29, SD-103, SD-104 | The dump diff (abstract member `execute(Request, Call)`); §10.3's read-timeout rows | — |
 | #460 | Auth: named Authenticators and a per-call SecurityRequirement instead of the descriptor ladder and AuthStep subclasses | done | **Closes** if SD-60 is confirmed, else referenced | SD-41, SD-56, SD-57, SD-60, SD-61 | `AuthTest`; §10.5's carriers | If SD-60 is refused: the descriptor ladder's deletion |
 | #463 | OAuth2: move token caching into a scope-keyed TokenCredential and ship client-credentials | partly done | **Comment** after merge, recording the decline | SD-57 | `AuthTest`'s bearer-cache rows | A public `CachingTokenCredential`: declined (one cache, in the authenticator); client-credentials: to #214 (closed #32) |
@@ -368,6 +368,7 @@ same input (the issue's own reproduction).
 | #283 | Sync retry with zero delay never checks the interrupt flag and keeps re-sending | fixed | **Closes** | SD-55 | `RetryTest`: zero delay, thread interrupted between attempts → no further send. At `a204323`, probed (design §B.19; `HttpRetryOptions.fixed(5, ZERO)`, the thread interrupted during the first send of a 503): six sends, the 503 returned, the flag still set | — |
 | #284 | Sync retry leaks the response when logging or sleep throws, and a throwing predicate drops the failure trail | fixed | **Closes** | SD-23, SD-55 | `RetryTest`: a `RetryDelay` returning `ChronoUnit.FOREVER.getDuration()` is clamped; a throwing predicate or delay closes the response (SD-23) and surfaces its exception with every earlier attempt's failure, the one it was judging included, as suppressed (SD-55, RETRY-34). At `a204323`, probed (design §B.19): the `FOREVER` delay surfaced `ArithmeticException: long overflow` with the 503 closed 0 times; a predicate throwing on the second failure surfaced its `IllegalStateException` with nothing suppressed | — |
 | #297 | An interrupt during FileRequestBody.writeTo surfaces as a retryable IOException | fixed | **Closes** | SD-29, SD-55 | §10.3's `FileRequestBody` interrupt row: `InterruptedIOException`, flag kept, one attempt. At `a204323`, probed (design §B.19; `HttpRetryOptions.fixed(2, ZERO)`, the thread interrupted as the first send writes the body): the `ClosedByInterruptException` is classified retryable, the upload sent three times, and that exception surfaced with the flag set | — |
+| #327 | OkHttp file upload reopens the path on the default filesystem (zipfs/Jimfs paths upload the wrong file) | fixed | **Closes** | SD-106 | `OkHttpTransportTest.fileRequestBodyIsReadFromItsOwnFileSystem`: the bytes of a zip archive's entry reach the server. At `a204323`, probed: the upload failed with `FileNotFoundException`, or, where a file with the entry's path was on disk, sent that file's bytes | — |
 | #230 | UrlRedactor leaks credentials when the URL's userinfo contains more than one '@' | fixed | **Closes** | SD-70 | `UrlRedactorTest`: `redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))` keeps no secret and names `api.example`, with a query too (OBS-14); `redactUrlValue("//u:S3CR3T@h.example/x")`, the issue's second path, keeps no secret. At `a204323`, probed (design §B.19; JDK 8u514): both are returned verbatim, `S3CR3T` included (M19) | Fixed where `Logging`, every event payload and SD-29's messages carry URLs |
 | #313 | UrlRedactor: a ';' separator gets past an allow-listed query parameter | fixed | **Closes** | SD-70 | `UrlRedactorTest`: an allow-listed `api-version=1;sig=S3CR3T` is redacted whole. At `a204323`, probed (design §B.19): `redact` of `https://api.example/x?api-version=1;sig=S3CR3T` returns it verbatim (M19) | As #230 |
 | #302 | HttpHeaderName.fromString interns header names without bound when logging is on | fixed | **Closes** | SD-64, SD-70 | `LoggingTest` at HEADERS: 1,000 responses each with a distinct header name leave `HttpHeaderName`'s intern map (read reflectively) the same size. At `a204323`, probed (design §B.19): the map grew from 76 to 1,076 entries, since `InstrumentationEmitter.kt:224` interns every name | The new header comparisons never call `HttpHeaderName.fromString` per response header |
@@ -385,6 +386,7 @@ same input (the issue's own reproduction).
 | #291 | Configuration.getDuration can throw ArithmeticException, violating CFG-5's never-throw rule | fixed | **Closes** | SD-98 | `ConfigurationTest`: `getDuration` of `200000000000000d` returns the default. At `a204323`, probed (design §B.19): `ArithmeticException: long overflow` | — |
 | #376 | Tracer KDoc names an OpenTelemetry module that doesn't exist | done | **Closes** | SD-102 | The `Tracer` KDoc names `sdk-instrumentation-otel` | — |
 | #390 | Move the duplicated dropped-header logging from both transports into sdk-core | done | **Closes** | SD-105 | `OutboundHeaderPolicyTest` replaces the two byte-identical tests | — |
+| #391 | OkHttp: fold FileRequestBodyAdapter and ContentTypeResolver into SdkRequestBodyAdapter | done | **Closes** | SD-105, SD-106 | `git grep -n -e FileRequestBodyAdapter -e ContentTypeResolver -- '*.kt'` prints nothing at the head | Shape: `SdkRequestBodyAdapter` has no file branch; `FileRequestBody.writeTo` reads the file |
 | #392 | Deduplicate NonProxyHostSelector across both transports (ProxyOptions.toProxySelector()) | done | **Closes** | SD-105 | One `ProxyOptions.toProxySelector()` test replaces both selector tests | — |
 | #418 | Delete util/Annotations.kt and drop kotlin-reflect from sdk-core's runtime dependencies | done | **Closes** | SD-100 | `:sdk-core:dependencies --configuration runtimeClasspath` lists no `kotlin-reflect` | — |
 | #476 | http/response: body-read loops spin forever when a source returns 0 bytes | fixed | **Closes** | SD-107 | `ZeroReadBodyLoopTest`'s first three tests, extended with `buffered` and `peek`, end within the failsafe. At `a204323`, probed (design §B.19): all four time out after 2 s | Its fourth test spins inside the Okio adapter, which #476's Out of scope leaves to #323 |
@@ -462,7 +464,6 @@ Each is named in the PR body with the reason here, so a reader of the diff does 
 | #362 | Simplify Configuration.parseDuration | left open | **Referenced** | SD-98 | — | SD-98 adds only #291's catch to `Configuration.parseDuration`; its simplification is its own |
 | #372 | ClientLogger cleanups (duplicate MDC constants, single-use helpers, KClass constructor overloads, stale KDoc) | left open | **Referenced** | SD-101 | — | SD-101 removes `ClientLogger`'s `KClass` constructors; its other cleanups are untouched |
 | #373 | Span.NOOP and NoopSpan are two public names for one singleton | left open | **Referenced** | SD-102 | — | SD-102 replaces `Span.context` with `traceId` and `spanId`; `Span.NOOP` and `NoopSpan` both stay |
-| #391 | OkHttp: fold FileRequestBodyAdapter and ContentTypeResolver into SdkRequestBodyAdapter | left open | **Referenced** | SD-105 | — | SD-105 deletes `ContentTypeResolver.kt`; folding `FileRequestBodyAdapter` into `SdkRequestBodyAdapter` stays |
 | #408 | Fix retry docs that describe behaviour the code no longer has | left open | **Referenced** | SD-89, SD-90 | — | The documents it corrects are partly rewritten; it keeps the items outside the rewritten sections |
 | #495 | docs/codegen: fix the SERDE-27, redirect, PIPE-citation and overload claims in the service-layer docs | left open | **Referenced** | SD-90 | — | As #408 |
 | #496 | Spec: fix the §18 SEAM-17 pointer, the requirement-format legend, and Appendix B's stated scope | left open | **Referenced** | SD-89 | — | As #408 |
@@ -517,7 +518,6 @@ names as left untouched.
 | #306 | One bad ServiceLoader entry aborts all IoProvider discovery | unaffected | **Untouched** | — | — | `IoProvider` discovery |
 | #307 | The same IoProvider loaded by two classloaders is reported as ambiguous | unaffected | **Untouched** | — | — | `IoProvider` discovery |
 | #311 | TeeSink.write(Buffer, n) throws IndexOutOfBoundsException instead of IOException when n exceeds the source | unaffected | **Untouched** | — | — | `TeeSink` |
-| #327 | OkHttp file upload reopens the path on the default filesystem (zipfs/Jimfs paths upload the wrong file) | unaffected | **Untouched** | — | — | OkHttp's file-body adapter |
 | #328 | JDK streaming upload: the writer thread can be stranded when the JDK abandons the upload | unaffected | **Untouched** | — | — | JDK body publisher |
 | #330 | build-logic cannot auto-provision its JDK 21 toolchain (foojay resolver missing from its settings) | unaffected | **Untouched** | — | — | `build-logic` toolchain |
 | #342 | MediaType.parse re-implements of(); remove the empty isHeaderUnsafe wrapper | unaffected | **Untouched** | — | — | `MediaType` |
@@ -607,11 +607,11 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # row
 
 | Verdict | Rows |
 |---|---|
-| left open | 78 |
-| unaffected | 69 |
-| done | 66 |
+| left open | 77 |
+| unaffected | 68 |
+| done | 67 |
 | moot | 54 |
-| fixed | 44 |
+| fixed | 45 |
 | followed | 18 |
 | partly done | 14 |
 | out of scope | 8 |
@@ -621,9 +621,9 @@ grep -E '^\| #[0-9]+ \|' "$F" | awk -F' \\| ' '$4 ~ /if SD-/' | wc -l      # row
 
 | How it closes | Rows |
 |---|---|
-| **Closes** | 132 |
-| **Referenced** | 98 |
-| **Untouched** | 69 |
+| **Closes** | 134 |
+| **Referenced** | 97 |
+| **Untouched** | 68 |
 | **Closed already** | 45 |
 | **Not planned** | 8 |
 | **Comment** | 6 |
@@ -700,6 +700,7 @@ Closes #318 — deleted: `RetryRecovery`
 Closes #320 — deleted: `RequestRecoveryChain`
 Closes #324
 Closes #325 — deleted: `sdk-async-virtualthreads`
+Closes #327
 Closes #331
 Closes #339
 Closes #341
@@ -712,6 +713,7 @@ Closes #374
 Closes #376
 Closes #379
 Closes #390
+Closes #391
 Closes #392
 Closes #394
 Closes #396 — public only inside the opt-in internal tier (SD-99)
@@ -780,7 +782,7 @@ Closes #565
 - Left open, partly done (the remainder named in the issue ledger): #332, #333, #334, #335, #453, #455, #464, #470, #547
 - Left open on a symbol or mechanism this pull request touches: #41, #159, #212, #213, #214, #215, #216, #217, #231,
   #232, #242, #253, #255, #256, #274, #275, #278, #286, #287, #289, #298, #303, #304, #305, #308, #309, #319, #321,
-  #322, #323, #326, #329, #336, #338, #348, #350, #362, #372, #373, #391, #393, #398, #399, #400, #408, #417, #419,
+  #322, #323, #326, #329, #336, #338, #348, #350, #362, #372, #373, #393, #398, #399, #400, #408, #417, #419,
   #421, #422, #423, #425, #427, #428, #429, #432, #450, #451, #452, #454, #465, #466, #478, #482, #485, #494, #495,
   #496, #497, #499, #502, #503, #505, #506, #507, #508, #512, #523
 - Out of scope, open decisions and prerequisites: #449, #456, #457, #461, #462, #473, #474

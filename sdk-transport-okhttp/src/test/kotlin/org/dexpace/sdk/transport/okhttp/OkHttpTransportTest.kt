@@ -16,6 +16,9 @@ import okhttp3.EventListener
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okio.Buffer
+import okio.Sink
+import okio.Timeout
+import okio.buffer
 import org.dexpace.sdk.core.auth.BasicChallengeHandler
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
@@ -32,15 +35,19 @@ import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.plugin.testing.assertDroppedHeaderLoggingModes
+import org.dexpace.sdk.transport.okhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.okhttp.internal.SdkRequestBodyAdapter
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.net.ServerSocket
+import java.net.URI
 import java.net.URL
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -974,7 +981,41 @@ class OkHttpTransportTest {
         }
     }
 
-    // -------- FileRequestBody zero-copy fast path --------
+    // -------- FileRequestBody --------
+
+    @Test
+    fun fileRequestBodyIsNeverHeldWhole(
+        @TempDir tmp: Path,
+    ) {
+        val file = tmp.resolve("large.bin")
+        Files.write(file, ByteArray(4 * 1024 * 1024))
+        val request =
+            Request.builder()
+                .method(Method.POST)
+                .url(URL("https://api.example/upload"))
+                .body(FileRequestBody(file))
+                .build()
+        val body = checkNotNull(RequestAdapter(ClientLogger("test")).adapt(request).body)
+        var largestWrite = 0L
+        val socket =
+            object : Sink {
+                override fun write(
+                    source: Buffer,
+                    byteCount: Long,
+                ) {
+                    largestWrite = maxOf(largestWrite, source.size)
+                    source.skip(byteCount)
+                }
+
+                override fun flush() = Unit
+
+                override fun timeout(): Timeout = Timeout.NONE
+
+                override fun close() = Unit
+            }
+        socket.buffer().use { body.writeTo(it) }
+        assertTrue(largestWrite <= 64 * 1024, "the adapter buffered $largestWrite bytes of the file at once")
+    }
 
     @Test
     fun fileRequestBodyIsSentInFull(
@@ -1036,6 +1077,28 @@ class OkHttpTransportTest {
         val received = recorded.body?.toByteArray() ?: ByteArray(0)
         val expected = bytes.copyOfRange(position.toInt(), (position + count).toInt())
         assertContentEquals(expected, received, "only the requested byte range must be uploaded")
+    }
+
+    @Test
+    fun fileRequestBodyIsReadFromItsOwnFileSystem(
+        @TempDir tmp: Path,
+    ) {
+        val archive = URI.create("jar:" + tmp.resolve("bundle.zip").toUri())
+        FileSystems.newFileSystem(archive, mapOf("create" to "true")).use { zip ->
+            val file = zip.getPath("/entry.txt")
+            Files.write(file, "from the archive".toByteArray())
+            server.enqueue(MockResponse.Builder().code(200).build())
+            val request =
+                Request.builder()
+                    .method(Method.POST)
+                    .url(server.url("/zip-entry").toUrl())
+                    .body(FileRequestBody(file))
+                    .build()
+            transport.execute(request).use { response ->
+                assertEquals(200, response.status.code)
+            }
+        }
+        assertEquals("from the archive", server.takeRequest().body?.utf8())
     }
 
     // -------- helpers --------

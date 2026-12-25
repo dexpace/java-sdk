@@ -169,8 +169,8 @@ See [I/O Module](io.md) for full design documentation.
 The core HTTP models live under `org.dexpace.sdk.core.http.*`:
 
 - **`http.request`**: `Request`, `Request.Builder`, `RequestOptions`, `AttributeKey`,
-  `RequestBody` (`isReplayable()` / `toReplayable()`), `FileRequestBody` (replayable file-backed
-  body for zero-copy dispatch), `MultipartBody`, `LoggableRequestBody` (internal), `Method`.
+  `RequestBody` (`isReplayable()` / `toReplayable()`), `FileRequestBody` (replayable, streamed from
+  disk on each write), `MultipartBody`, `LoggableRequestBody` (internal), `Method`.
 - **`http.response`**: `Response`, `Response.Builder` (`Closeable`), `ResponseBody`,
   `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `Status` (total `fromCode(code)` never
   throws), and `ResponseExtensions`.
@@ -699,7 +699,7 @@ keys on `Configuration`:
 | `sdk-async-coroutines` | `Sender.sendAwait`, `Sender.serverSentEvents` (`Coroutines.kt`) |
 | `sdk-async-reactor` | `Sender.sendMono`, `Sender.serverSentEvents`, `ServerSentEventReader.toFlux` (`Reactor.kt`) |
 | `sdk-async-netty` | `Sender.sendNetty` (`Netty.kt`) |
-| `sdk-transport-okhttp` | `OkHttpTransport` (public), internal `RequestAdapter`, `ResponseAdapter`, `FileRequestBodyAdapter`, `SdkRequestBodyAdapter`, `TunnelGatedProxyAuthenticator` |
+| `sdk-transport-okhttp` | `OkHttpTransport` (public), internal `RequestAdapter`, `ResponseAdapter`, `SdkRequestBodyAdapter`, `TunnelGatedProxyAuthenticator` |
 | `sdk-transport-jdkhttp` | `JdkHttpTransport` (public), internal `AsyncResponseBridge`, `BodyPublishers`, `IdleTimeoutInputStream`, `InterruptibleInputStream`, `RequestAdapter`, `ResponseAdapter` |
 | `sdk-serde-jackson` | `JacksonSerde`, `JacksonObjectMappers`, `TristateModule`, `OpenEnumModule`, `JsonFieldModule`, `JsonResponseHandler`, `Extensions` |
 | `sdk-instrumentation-otel` | `OpenTelemetryTracing` (public), internal `OpenTelemetryTracer`, `OpenTelemetrySpan` |

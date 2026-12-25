@@ -138,7 +138,7 @@ single-use body into an in-memory `Buffer` when needed.
 | `create(bytes, mediaType?)`                   | Yes             | `ByteArray` written directly             | `bytes.size`      |
 | `create(content, mediaType?, charset?)`       | Yes             | String encoded to `ByteArray`            | Computed          |
 | `create(input, length, mediaType?)`           | Conditional     | `InputStream`; replayable iff `mark/reset` is supported and `length` fits the readLimit | `length` |
-| `create(file, mediaType?, position?, count?)` | Yes             | `FileRequestBody` (transports may `sendfile`) | `count` or file size |
+| `create(file, mediaType?, position?, count?)` | Yes             | `FileRequestBody`, read from disk on each write | `count` or file size |
 | `create(formData, charset?)`                  | Yes             | URL-encoded map to `ByteArray`           | Computed          |
 
 The `InputStream`-based copy uses a manual 8 KiB scratch loop rather than

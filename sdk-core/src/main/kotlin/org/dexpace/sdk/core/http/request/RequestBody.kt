@@ -177,8 +177,7 @@ public abstract class RequestBody {
 
         /**
          * Creates a replayable file-backed request body. Equivalent to constructing
-         * [FileRequestBody] directly. Transports may recognize [FileRequestBody] to
-         * dispatch a zero-copy `sendfile(2)` syscall.
+         * [FileRequestBody] directly.
          */
         @JvmStatic
         @JvmOverloads
@@ -356,21 +355,22 @@ private class BufferedSourceRequestBody(
 private const val COPY_CHUNK_BYTES = 8 * 1024
 
 /**
- * Reads exactly [length] bytes from [input] and writes them to [sink]. Uses an 8 KiB scratch
- * array — small enough to stay in L1 cache, large enough to avoid per-byte syscall cost.
+ * Reads exactly [length] bytes from [input] and writes them to [sink] through a scratch array of
+ * at most [chunkBytes].
  *
  * Treats a `read` return value of `0` as a stream contract violation rather than spinning —
  * `InputStream.read(byte[], off, len)` is required to read at least one byte when `len > 0`,
  * so a zero-return means the stream is broken.
  */
 @Throws(IOException::class)
-private fun copyExactly(
+internal fun copyExactly(
     input: InputStream,
     sink: BufferedSink,
     length: Long,
+    chunkBytes: Int = COPY_CHUNK_BYTES,
 ) {
     if (length == 0L) return // legitimate empty body — avoid the scratch allocation
-    val chunk = ByteArray(COPY_CHUNK_BYTES)
+    val chunk = ByteArray(minOf(chunkBytes.toLong(), length).toInt())
     var remaining = length
     while (remaining > 0) {
         val toRead = minOf(chunk.size.toLong(), remaining).toInt()

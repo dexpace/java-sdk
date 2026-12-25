@@ -106,8 +106,8 @@ They are treated in the classes below; the issue ledger holds the row for each (
 | Bugs moot by deletion | `Closes #N`: the defective code is gone at the head; the PR body names the deleted symbol, and #234, #238 and #259 have regression tests on the code that replaces theirs (§10.5; #259's: `Sender`'s default `sendAsync` on a direct executor leaves an interrupted caller's flag set, SD-14) | #219, #234, #238, #252, #259, #265, #279, #281, #285, #316, #318, #320, #325, #487 (SD-104's watchdog, the one thread the PR adds, sets its context class loader as #487 asks); #292 only if SD-60 is confirmed; #263 (the code recording the metric goes with the steps whether or not SD-69 is confirmed, #545); #294 (SD-61) |
 | Other issues moot by deletion | Closed after merge as not planned, each comment naming the deleted symbol, as #552 §3 closed its moot issues (SD-92) | #225, #371 (SD-102 deletes `TraceIdType`), #488; #356, #360 only if SD-60 is confirmed; and the bug #317, whose `RetryRecovery` is deleted while SD-26 keeps the stage retry's rule it asks to reverse (a rejected backoff fails the call), the comment recording that decision |
 | Enhancement met in substance | Closed after merge by a comment recording the declined parts (SD-92) | #27: per-call options are `RequestOptions` (SD-16, SD-17); a per-call credential is declined (SD-57 keeps credentials out of options), and so is a per-call response-validation switch (`ThrowOnHttpError` is installed per pipeline; a derived pipeline gives a call another policy), and its "transport SPI unchanged" is superseded by SPI v2 |
-| Defects in mechanisms the PR rewrites | Constraints the new code must meet; each has a proving test in §10.5 or the issue ledger and closes with the PR, but #249, closed after merge by a comment recording the scenario it declines (SD-92) | #107, #108, #230, #236, #237, #239, #243, #244, #245, #246, #248, #249, #254, #257, #258, #260, #262, #266, #268, #270, #271, #276, #282, #283, #284, #297, #302, #312, #313, #314, #397, #477 |
-| Fixed by the #552 work of §4.15 | Closed with the decision that fixes each, its test in that decision | #221 (SD-104), #264 (SD-102), #291 (SD-98), #376 (SD-102), #390 and #392 (SD-105), #418 (SD-100), #476 (SD-107) |
+| Defects in mechanisms the PR rewrites | Constraints the new code must meet; each has a proving test in §10.5 or the issue ledger and closes with the PR, but #249, closed after merge by a comment recording the scenario it declines (SD-92) | #107, #108, #230, #236, #237, #239, #243, #244, #245, #246, #248, #249, #254, #257, #258, #260, #262, #266, #268, #270, #271, #276, #282, #283, #284, #297, #302, #312, #313, #314, #327, #397, #477 |
+| Fixed by the #552 work of §4.15 | Closed with the decision that fixes each, its test in that decision | #221 (SD-104), #264 (SD-102), #291 (SD-98), #376 (SD-102), #390, #391 and #392 (SD-105), #418 (SD-100), #476 (SD-107) |
 | Unaffected or deliberately left | Left open; the PR body names, with the reason, the ones a reader might expect closed (the issue ledger's **Referenced**) and not the others (its **Untouched**) | #255 (`throwOnError` not rewritten), #274 (OkHttp's 503 follow-up: no client setting controls it, SD-31), #305, #322, #338 (only its rows in rewritten sections are settled), #505 (SD-87), the rest of the issue ledger's section 13.7, and the remaining build, serde, I/O, codegen and Digest issues |
 
 Test-gap issues (#331–#335, #484, #514, #515) are classed by whether the new suites carry their scenarios; #514's
@@ -1698,7 +1698,7 @@ caller reads them (bounded preview, total count, truncation flag, read error), l
 caller reaches the end or closes; no read-ahead by default. With `readAheadPreview` at BODY level and a known length ≤
 `bodyPreviewMaxBytes` and a media type other than `text/event-stream`, Logging previews through `peek` before returning.
 A response Retry or Redirect supersedes is logged before it is closed. Requests: a replayable body is previewed by a
-separate bounded write and sent unwrapped (so `FileRequestBody` reaches the transport's fast path, #453); a
+separate bounded write and sent unwrapped (so `FileRequestBody` reaches the transport as itself, #453); a
 non-replayable body is teed through `LoggableRequestBody`, constructed directly (#341), whose `toReplayable()` keeps
 writing into the same capture, so a transport that makes the body replayable still has it logged (#254: at `a204323`
 the copy it returns captures into a buffer the step never reads). `LoggableResponseBody` is
@@ -2376,9 +2376,9 @@ which drops `onAbort` hooks (CALL-3), attaching the hook the transport built for
 (SD-27), so an SSE stream closed from another thread still aborts a blocked read (SD-83); a third-party transport
 attaches none. `ProxyOptions.toProxySelector()` replaces both transports'
 `NonProxyHostSelector` (#392). Classification is SD-29's `TransportFailures`. Left open, blocked on #457 as the kit is
-(SD-77): publishing the conformance suite as an artifact, for which #455 stays open; #391's OkHttp adapter fold also
-stays open. *Test:* the two byte-identical `RequestAdapterDroppedHeaderLoggingTest` files become one
-`OutboundHeaderPolicyTest` in `sdk-core`; `HttpTransportContract` gains TRANSPORT-26's body-less POST/PUT/PATCH case
+(SD-77): publishing the conformance suite as an artifact, for which #455 stays open. *Test:* the two
+byte-identical `RequestAdapterDroppedHeaderLoggingTest` files become one `OutboundHeaderPolicyTest` in `sdk-core`;
+`HttpTransportContract` gains TRANSPORT-26's body-less POST/PUT/PATCH case
 (only OkHttp's suite has it today) and TRANSPORT-10's explicit `Content-Type` case; `ProxyOptions.toProxySelector()`
 gets a test of its own (a bypassed host, another host, a URI with no host) and the contract a non-proxy-host case run
 through both transports, which neither selector had at `a204323` (`git grep -n NonProxyHostSelector --
@@ -2387,8 +2387,11 @@ kept, hold `ResponseAssembly`'s close through each transport). *Slice:* S5. *Evi
 
 **SD-106 — The file body's surface (#453's remainder).** `FileRequestBody.toByteBuffer()`, which only tests call, is
 deleted (with BODY-36, the MAY it realised), and the "Performance hint to transports" KDoc and `docs/io.md`'s
-zero-copy paragraph are rewritten to what the transports do: OkHttp's adapter reads the file in an Okio loop and the
-JDK transport pipes it through a writer thread; neither issues `sendfile(2)`. The fast path under logging is SD-63's.
+zero-copy paragraph are rewritten to what the transports do: both call `FileRequestBody.writeTo`, the JDK transport
+through a pipe for a file over 64 KiB; neither issues `sendfile(2)`. `writeTo` copies in 64 KiB chunks (BODY-12) and
+never closes the transport's sink (BODY-13), as `transferTo` into a channel over that sink did when its thread was
+interrupted. OkHttp's `FileRequestBodyAdapter` is deleted (#391): it read the path on the default file system whatever
+the path's own (#327) and buffered the whole slice before OkHttp sent a byte.
 Left open, blocked on #474: deleting `BufferedSource.slice` (with IO-20…24 and IO-38) and `IoProvider.underlying` —
 #474's 2026-12-14 maintainer comment keeps the I/O layer's shape open and lists #453 as affected work, and deleting part
 of that surface would settle part of #474 as a side effect (`CLAUDE.md`, "A line you were forced onto…"); #421 waits
@@ -3758,7 +3761,7 @@ ids).
 | `core/http/request/RequestOptions.kt` (SD-16, SD-11) | `tags` and `Builder.tag(…)`, in S9 |
 | `core/http/response/exception/HttpExceptionFactory.kt` (SD-68, #339) | the 20 private `SC_*` ints and `isErrorStatus(Int)`, in S9 |
 | `core/instrumentation/ClientLogger.kt`, `core/util/ProxyOptions.kt` (SD-101) | `ClientLogger`'s three `KClass` constructors; `ProxyOptions`' positional constructors |
-| `sdk-transport-okhttp` | the async path (SD-30), the builder's `followRedirects`; `shouldWarnForDroppedHeader`, `addInboundHeader`, `resolveOkHttpContentType` (`ContentTypeResolver.kt`) and `NonProxyHostSelector` (SD-105) |
+| `sdk-transport-okhttp` | the async path (SD-30), the builder's `followRedirects`; `shouldWarnForDroppedHeader`, `addInboundHeader`, `resolveOkHttpContentType` (`ContentTypeResolver.kt`) and `NonProxyHostSelector` (SD-105); `FileRequestBodyAdapter` (SD-106) |
 | `sdk-transport-jdkhttp` | `internal/TransportFailures.kt` (moved to core), the options overloads, the builder's `followRedirects`; the private `closeQuietly` copies (SD-99), `shouldWarnForDroppedHeader`, `addInboundHeader`, `attachDerivedContentType` and `NonProxyHostSelector` (SD-105) |
 | `sdk-async-coroutines` | `execute`, `send`, `completableFutureOf`, `asAsyncCoroutines`, the internal late-response handoff (replaced) |
 | `sdk-async-reactor`, `sdk-async-netty` | `executeMono`, `sendMono(AsyncHttpPipeline, …)`, `readServerSentEventsAsFlux`; `executeNetty`, `sendNetty(AsyncHttpPipeline, …)` |

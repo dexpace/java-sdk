@@ -10,9 +10,16 @@ package org.dexpace.sdk.core.http.request
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.io.OkioIoProvider
+import java.io.IOException
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -199,5 +206,55 @@ class FileRequestBodyTest {
         assertFailsWith<IllegalArgumentException> {
             FileRequestBody(dir)
         }
+    }
+
+    @Test
+    fun `interrupting a writer leaves its sink to it`() {
+        val file = tempFile()
+        Files.write(file, ByteArray(1 shl 20))
+        val inWrite = CountDownLatch(1)
+        val release = Semaphore(0)
+        val closedBy = AtomicReference<Thread?>()
+        val out =
+            object : OutputStream() {
+                override fun write(b: Int) = Unit
+
+                override fun write(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ) {
+                    if (inWrite.count > 0) {
+                        inWrite.countDown()
+                        release.acquireUninterruptibly()
+                    }
+                }
+
+                override fun close() {
+                    closedBy.compareAndSet(null, Thread.currentThread())
+                }
+            }
+        val writer = thread { runCatching { Io.provider.sink(out).use { FileRequestBody(file).writeTo(it) } } }
+        assertTrue(inWrite.await(5, TimeUnit.SECONDS))
+        try {
+            writer.interrupt()
+            assertNull(closedBy.get(), "the interrupting thread must not close the stream the writer is using")
+        } finally {
+            release.release()
+            writer.join(5_000)
+        }
+        assertSame(writer, closedBy.get())
+    }
+
+    @Test
+    fun `a file that ends early fails the write naming how much of it was sent`() {
+        val file = tempFile()
+        Files.write(file, ByteArray(100))
+        val body = FileRequestBody(file = file, position = 10L, explicitCount = 80L)
+        Files.write(file, ByteArray(40))
+
+        val failure = assertFailsWith<IOException> { body.writeTo(Io.provider.buffer()) }
+
+        assertTrue("30 of 80" in failure.message.orEmpty(), "got: ${failure.message}")
     }
 }
