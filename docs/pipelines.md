@@ -273,6 +273,21 @@ Four functional interfaces live in `org.dexpace.sdk.core.http.pipeline`:
   interceptor invocation automatically closes the previous `Response` quietly before dispatching
   the new request, and re-runs the position's hooks and downstream stages. There is no cursor or
   copy method to forget.
+- **Close a response you do not return.** The pipeline closes the previous response only when
+  `proceed` is called again. An interceptor or `ResponseHook` that returns a different response in
+  place of the one it received must close that one, or its connection stays open (`PIPE-53`):
+
+  ```kotlin
+  .intercept(Position.CALL) { request, chain ->
+      val response = chain.proceed(request)
+      if (response.status.code == 503) {
+          response.close()
+          cachedResponse(request)
+      } else {
+          response
+      }
+  }
+  ```
 - **`chain.with(key, value)` / `chain.attribute(key)`** attach and read scoped `AttributeKey<T>`
   values on a persistent singly-linked chain visible only downstream (never upstream).
 - **Lifetime and thread guards**: Using a `Chain` after its interceptor invocation or call ends,

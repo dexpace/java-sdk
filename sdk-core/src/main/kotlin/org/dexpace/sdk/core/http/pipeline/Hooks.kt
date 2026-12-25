@@ -36,7 +36,11 @@ public fun interface RequestHook {
  * `sendAsync` (`PIPE-61`); side work goes through [Call.send], [Call.sideSender], or [Call.fork].
  */
 public fun interface ResponseHook {
-    /** Inspects or transforms [response] for [call], returning the response to propagate upstream. */
+    /**
+     * Inspects or transforms [response] for [call], returning the response to propagate upstream. A hook
+     * that returns another one in its place, not a copy that still reads [response]'s body, MUST close
+     * [response], or its connection stays open (PIPE-53).
+     */
     @Throws(IOException::class)
     public fun onResponse(
         response: Response,
@@ -77,7 +81,11 @@ public fun interface FailureHook {
  * through [Call.send], [Call.sideSender], or [Call.fork].
  */
 public fun interface Interceptor {
-    /** Handles [request] by invoking [Chain.proceed] zero or more times and returning a [Response]. */
+    /**
+     * Handles [request] by invoking [Chain.proceed] zero or more times and returning a [Response]. An
+     * interceptor that returns another response than the one [Chain.proceed] last gave it, not a copy that
+     * still reads its body, MUST close that one, or its connection stays open (PIPE-53).
+     */
     @Throws(IOException::class)
     public fun intercept(
         request: Request,

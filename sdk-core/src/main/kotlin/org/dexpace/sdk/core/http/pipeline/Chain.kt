@@ -42,7 +42,8 @@ public class Chain private constructor(
      * downstream stages) with [request].
      *
      * Calling [proceed] again within the same interceptor invocation closes the [Response]
-     * returned by the previous invocation before dispatching [request] (PIPE-51).
+     * returned by the previous invocation before dispatching [request] (PIPE-51). The last one is the
+     * interceptor's to return or to close (PIPE-53).
      *
      * @throws IllegalStateException if this chain is no longer active, called from a thread
      *   other than the one running its interceptor, or called from inside [Call.fork].
