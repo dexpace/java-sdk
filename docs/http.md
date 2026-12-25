@@ -370,9 +370,10 @@ open class NetworkException(message: String? = null, cause: Throwable? = null) :
 }
 ```
 
-The `isRetryable` flag is always `true`: nothing reached the server, so the SDK can safely
-attempt the request again. Whether the request itself is *safe* to retry (HTTP method
-idempotency, replayable body) is the retry policy's call, not this class's.
+The `isRetryable` flag is always `true`: no complete response arrived, so another attempt may
+succeed. The server may still have handled the request, as after a read timeout. Whether the
+request itself is *safe* to retry (HTTP method idempotency, replayable body) is the retry
+policy's call, not this class's.
 
 ### DeadlineExceededException
 

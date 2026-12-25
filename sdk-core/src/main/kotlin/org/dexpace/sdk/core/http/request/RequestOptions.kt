@@ -175,6 +175,7 @@ public class RequestOptions private constructor(
 
         /**
          * Sets the per-attempt timeout override, or clears it when [attemptTimeout] is `null`.
+         * It can shorten a transport's own timeouts, such as OkHttp's read timeout, but not extend them.
          *
          * @throws IllegalArgumentException if [attemptTimeout] is zero or negative.
          */

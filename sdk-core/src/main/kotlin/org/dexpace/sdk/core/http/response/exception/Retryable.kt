@@ -20,7 +20,7 @@ package org.dexpace.sdk.core.http.response.exception
  *  - [HttpException] — a response was received; [isRetryable] is derived once at construction
  *    from the status code via [org.dexpace.sdk.core.internal.RetryUtils.isRetryable].
  *  - [NetworkException] — the transport failed before any response arrived; [isRetryable] is
- *    always `true` (nothing reached the server, so a fresh attempt is safe at the SDK level).
+ *    always `true` (another attempt may succeed, though the server may have handled this one).
  *  - [DeadlineExceededException] — the call deadline passed; [isRetryable] is always `false`.
  *
  * A `true` flag means the *condition* is transient. Whether a specific request is *safe* to

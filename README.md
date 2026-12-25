@@ -88,6 +88,8 @@ pipeline.send(Request.post("https://api.example.com/v1/users", body)).use { resp
 }
 ```
 
+`Retry`, installed by default, sends this `POST` again, up to twice, when an attempt times out, the connection fails, or the answer is 408, 429 or 5xx (except 501 and 505). The server may already have handled the earlier one. The same goes for any request with a replayable body, as in-memory and file bodies are. If a duplicate would do harm, install `Idempotency.builder().build()`, which sends the same `Idempotency-Key` with every attempt of a call. If the API does not honour that header, turn retries off for the call with `RequestOptions.builder().maxRetries(0).build()`.
+
 For a complete, runnable version of this wiring — an `IoProvider`, a transport, a serde, and a full pipeline driven against an embedded HTTPS server — see the `sdk-example` module and run `./gradlew :sdk-example:run`.
 
 ## Installation
@@ -157,7 +159,7 @@ Async runtime adapters (`sdk-async-coroutines`, `sdk-async-reactor`, `sdk-async-
 
 - **Immutable models with nested builders.** Private constructors, `data class` models, nested `Builder` classes implementing `org.dexpace.sdk.core.Builder<T>`, `newBuilder()` copies, and Java-friendly factories (`@JvmOverloads`, `@JvmStatic`, `@JvmField` where applicable).
 - **One engine, plugin composition.** `HttpPipeline` implements `Sender` and runs both blocking (`send`) and asynchronous (`sendAsync`) calls through one engine. Plugins install hooks, interceptors (with re-callable `Chain.proceed`), and runtime-owned slots (`Redirect`, `Retry`, `Auth`, `Logging`) ordered by `Position` (`CALL` / `ATTEMPT`) and `Order`.
-- **Resilience in the box.** `HttpPipeline.builder(transport)` installs `Redirect` and `Retry` by default. `Retry` honours `Retry-After`, backs off exponentially with jitter, and re-sends body-less non-idempotent requests only when they carry the configured idempotency header. `Redirect` strips `Authorization` on every hop, strips cross-origin secrets against the trusted origin set, follows only `http`/`https`, and rejects HTTPS→HTTP downgrades by default.
+- **Resilience in the box.** `HttpPipeline.builder(transport)` installs `Redirect` and `Retry` by default. `Retry` honours `Retry-After`, backs off exponentially with jitter, and re-sends any request with a replayable body, a `POST` included (see [Quick start](#quick-start)), but a body-less non-idempotent one only when it carries the configured idempotency header. `Redirect` strips `Authorization` on every hop, strips cross-origin secrets against the trusted origin set, follows only `http`/`https`, and rejects HTTPS→HTTP downgrades by default.
 - **Scoped authentication.** `Auth` runs `Authenticator` implementations (`ApiKeyAuthenticator`, `HttpBearerAuthenticator`, `HttpBasicAuthenticator`) selected by `SecurityRequirement` only on trusted HTTPS origins. Digest authentication is **not** wired into `Auth` and is not supported out of the box (see [Auth](#auth)).
 - **Non-blocking body logging.** Under `HttpLogLevel.BODY_AND_HEADERS`, response bodies are observed as the caller reads (opt-in read-ahead only via `Logging.Builder.readAheadPreview(true)`). Replayable request bodies are previewed separately and sent unwrapped; only non-replayable request bodies are teed.
 - **Two dependency-free seams.** `IoProvider` abstracts streams, and `HttpTransport` / `Sender` abstract transport. `sdk-core` has zero opinion about how bytes reach the wire.
@@ -513,6 +515,8 @@ pipeline.send(Request.get("https://api.example.com/slow"), opts).use { response 
     // ...
 }
 ```
+
+`attemptTimeout` can shorten the transport's own limit on the wait for an answer, but not extend it: a transport from `OkHttpTransport.builder()` gives up after its `readTimeout` (10 s by default), one from `JdkHttpTransport.builder()` after its `responseTimeout` (30 s by default). For a slower endpoint, raise that limit on the builder too.
 
 ### Page through a cursor-based resource
 

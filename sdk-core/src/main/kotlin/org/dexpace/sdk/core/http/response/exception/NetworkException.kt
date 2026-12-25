@@ -24,10 +24,10 @@ import java.io.IOException
  * ## Retryability
  *
  * Implements [Retryable] with [isRetryable] always `true`. A transport-level failure with no
- * response on the wire is by definition transient from the SDK's standpoint: nothing was
- * processed by the server, so a retry can attempt the request from scratch. Whether the
- * operation is *safe* to retry still depends on idempotency (HTTP method + replayable body) —
- * that decision lives in the Retry plugin, not here.
+ * response on the wire is by definition transient from the SDK's standpoint, so a retry can
+ * attempt the request from scratch. The server may still have processed it, as after a read
+ * timeout. Whether the operation is *safe* to retry depends on idempotency (HTTP method +
+ * replayable body) — that decision lives in the Retry plugin, not here.
  *
  * @property isRetryable Always `true`; satisfies [Retryable] so the retry classifier treats
  *   transport failures uniformly with retryable [HttpException]s.

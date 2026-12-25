@@ -354,12 +354,17 @@ All built-in plugins live in `org.dexpace.sdk.core.http.pipeline.plugins`:
 
 In `RetryStage.isRetrySafe(request)`:
 
-1. If the request carries a body, it must be resendable (`TransportFailures.isBodyResendable(request)` — i.e., replayable). Non-replayable bodies are never re-sent.
+1. If the request carries a body, it is eligible when that body is resendable (`TransportFailures.isBodyResendable(request)` — i.e., replayable), whatever its method. Non-replayable bodies are never re-sent.
 2. If the request has **no body**, it is eligible when either:
    - its method is in `IDEMPOTENT_METHODS`, **or**
    - it carries the configured `idempotencyHeader` (default `Idempotency-Key`).
 
-So a **body-less `POST` IS re-sent when it carries the configured idempotency header** (e.g.
+So a **`POST` with a replayable body, such as JSON, IS re-sent without an idempotency header**,
+although the server may already have handled it (a departure from RFC 9110 §9.2.2, #566). Where a
+second one would do harm, install `Idempotency` if the API honours the key, or set `maxRetries(0)`
+in the call's `RequestOptions`.
+
+A **body-less `POST` IS re-sent when it carries the configured idempotency header** (e.g.
 stamped by `Idempotency` or supplied by the caller). A body-less non-idempotent request without
 that header is never re-sent.
 
