@@ -13,13 +13,22 @@ import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -318,4 +327,59 @@ class RequestBodyTest {
         val expected = "k=%E9".toByteArray(Charsets.ISO_8859_1)
         assertContentEquals(expected, drain(body))
     }
+
+    @Test
+    fun `a write that rewinds a mark-reset stream ends the write before it`() {
+        val part = Random(1).nextBytes(200_000)
+        val body = RequestBody.create(ByteArrayInputStream(part + ByteArray(200_000)), part.size.toLong())
+        val firstInSink = CountDownLatch(1)
+        val secondInSink = CountDownLatch(1)
+        val firstDone = CountDownLatch(1)
+        val firstOutcome = AtomicReference<Throwable?>()
+        val abandoned =
+            thread {
+                val sink =
+                    Io.provider.sink(
+                        onFirstWrite {
+                            firstInSink.countDown()
+                            secondInSink.await(5, TimeUnit.SECONDS)
+                        },
+                    )
+                firstOutcome.set(runCatching { body.writeTo(sink) }.exceptionOrNull())
+                firstDone.countDown()
+            }
+        assertTrue(firstInSink.await(5, TimeUnit.SECONDS))
+        val written = ByteArrayOutputStream()
+        val retried =
+            onFirstWrite(written) {
+                secondInSink.countDown()
+                firstDone.await(5, TimeUnit.SECONDS)
+            }
+        Io.provider.sink(retried).use { body.writeTo(it) }
+        abandoned.join(5_000)
+        assertContentEquals(part, written.toByteArray())
+        assertIs<IOException>(firstOutcome.get())
+    }
+
+    private fun onFirstWrite(
+        target: ByteArrayOutputStream = ByteArrayOutputStream(),
+        action: () -> Unit,
+    ): OutputStream =
+        object : OutputStream() {
+            private var isFirst = true
+
+            override fun write(b: Int) = target.write(b)
+
+            override fun write(
+                b: ByteArray,
+                off: Int,
+                len: Int,
+            ) {
+                target.write(b, off, len)
+                if (isFirst) {
+                    isFirst = false
+                    action()
+                }
+            }
+        }
 }

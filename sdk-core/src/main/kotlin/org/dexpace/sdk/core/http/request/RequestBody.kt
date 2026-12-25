@@ -22,6 +22,8 @@ import java.net.URLEncoder
 import java.nio.charset.Charset
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * The payload portion of an HTTP request.
@@ -269,16 +271,17 @@ private class ByteArrayRequestBody(
  * marked at construction time; each [writeTo] after the first calls `reset()` to rewind
  * before reading.
  *
- * The `firstWrite` toggle is an [AtomicBoolean] so concurrent `writeTo` calls cannot both
- * skip (or both perform) the `reset()` — at most one transitions the flag, ensuring exactly
- * one reset between any two writes.
+ * The stream has one cursor, so only the latest write may read it. A transport can abandon a write
+ * that is still running and start another; the abandoned one then fails at its next read instead of
+ * taking bytes the new one needs.
  */
 private class ResettableInputStreamRequestBody(
     private val input: InputStream,
     private val length: Long,
     private val mediaType: MediaType?,
 ) : RequestBody() {
-    private val hasWritten = AtomicBoolean(false)
+    private val lock = ReentrantLock()
+    private var writes = 0
 
     override fun mediaType(): MediaType? = mediaType
 
@@ -288,10 +291,30 @@ private class ResettableInputStreamRequestBody(
 
     @Throws(IOException::class)
     override fun writeTo(sink: BufferedSink) {
-        if (hasWritten.getAndSet(true)) {
-            input.reset()
-        }
-        copyExactly(input, sink, length)
+        val write =
+            lock.withLock {
+                if (writes > 0) {
+                    input.reset()
+                }
+                ++writes
+            }
+        val rewound =
+            object : InputStream() {
+                override fun read(): Int = throw UnsupportedOperationException("read in chunks")
+
+                override fun read(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Int =
+                    lock.withLock {
+                        if (write != writes) {
+                            throw IOException("A later write of this body has rewound its stream")
+                        }
+                        input.read(b, off, len)
+                    }
+            }
+        copyExactly(rewound, sink, length)
     }
 }
 
