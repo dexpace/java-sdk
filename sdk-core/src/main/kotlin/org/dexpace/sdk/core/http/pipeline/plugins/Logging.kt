@@ -99,7 +99,7 @@ public class Logging private constructor(
      */
     public class Builder private constructor() : SdkBuilder<Logging> {
         private var level: HttpLogLevel = HttpLogLevel.NONE
-        private var allowedHeaderNames: Set<HttpHeaderName> = defaultAllowedHeaders
+        private var allowedHeaderNames: Set<HttpHeaderName> = DEFAULT_ALLOWED_HEADERS
         private var allowedQueryParamNames: Set<String> = UrlRedactor.DEFAULT_ALLOWED
         private var redactedHeaderNamesLogged: Boolean = true
         private var tracer: Tracer? = null
@@ -114,15 +114,17 @@ public class Logging private constructor(
         public fun level(value: HttpLogLevel): Builder = apply { level = value }
 
         /**
-         * Sets the header names allowed to be logged verbatim (unless registered as secrets).
+         * Sets the header names allowed to be logged verbatim (unless registered as secrets), in place of
+         * [DEFAULT_ALLOWED_HEADERS]. To add a name to those, pass `DEFAULT_ALLOWED_HEADERS + name`, or from
+         * Java a copy of the set with the name added.
          *
          * Copies [value] defensively so later caller mutations never affect the built plugin.
          */
         public fun allowedHeaderNames(value: Set<HttpHeaderName>): Builder =
             apply {
                 allowedHeaderNames =
-                    if (value === defaultAllowedHeaders) {
-                        defaultAllowedHeaders
+                    if (value === DEFAULT_ALLOWED_HEADERS) {
+                        DEFAULT_ALLOWED_HEADERS
                     } else {
                         Collections.unmodifiableSet(LinkedHashSet(value))
                     }
@@ -201,7 +203,7 @@ public class Logging private constructor(
             require(bodyPreviewMaxBytes >= 0) { "bodyPreviewMaxBytes must be non-negative, was $bodyPreviewMaxBytes" }
             val copiedHeaders = allowedHeaderNames
             val lowerHeaders =
-                if (copiedHeaders === defaultAllowedHeaders) {
+                if (copiedHeaders === DEFAULT_ALLOWED_HEADERS) {
                     defaultAllowedHeaderLowerNames
                 } else {
                     Collections.unmodifiableSet(
@@ -258,8 +260,12 @@ public class Logging private constructor(
 
         private const val DEFAULT_BODY_PREVIEW_MAX_BYTES: Int = 8 * 1024
 
-        @get:JvmSynthetic
-        internal val defaultAllowedHeaders: Set<HttpHeaderName> =
+        /**
+         * Header names logged verbatim unless [Builder.allowedHeaderNames] replaces them: diagnostic
+         * ones that carry no credential or session state. Unmodifiable.
+         */
+        @JvmField
+        public val DEFAULT_ALLOWED_HEADERS: Set<HttpHeaderName> =
             Collections.unmodifiableSet(
                 linkedSetOf(
                     HttpHeaderName.ACCEPT,
@@ -291,7 +297,7 @@ public class Logging private constructor(
         @get:JvmSynthetic
         internal val defaultAllowedHeaderLowerNames: Set<String> =
             Collections.unmodifiableSet(
-                defaultAllowedHeaders.mapTo(HashSet(defaultAllowedHeaders.size)) { it.caseInsensitiveName },
+                DEFAULT_ALLOWED_HEADERS.mapTo(HashSet(DEFAULT_ALLOWED_HEADERS.size)) { it.caseInsensitiveName },
             )
 
         private val defaultLogger: ClientLogger? by lazy(LazyThreadSafetyMode.PUBLICATION) {

@@ -1703,8 +1703,10 @@ consumers are the deleted steps and `sdk-example`; `TokenCredential` and the aut
 stays (no supertype). #361 and #294 become moot. *Evidence:* #460, #463.
 
 **SD-62 — Logging options and tracing.** `Logging.builder()`: `level` (`HttpLogLevel.NONE | HEADERS | BODY_AND_HEADERS`,
-default NONE), `allowedHeaderNames`, `allowedQueryParamNames` (`UrlRedactor.DEFAULT_ALLOWED`),
-`redactedHeaderNamesLogged` true, `tracer` (none), `bodyPreviewMaxBytes` 8 KiB, `readAheadPreview` false. The tracer is
+default NONE), `allowedHeaderNames` (`Logging.DEFAULT_ALLOWED_HEADERS`, public as the constant of the deleted
+`HttpInstrumentationOptions` was, so a caller can add a name to it), `allowedQueryParamNames`
+(`UrlRedactor.DEFAULT_ALLOWED`), `redactedHeaderNamesLogged` true, `tracer` (none), `bodyPreviewMaxBytes` 8 KiB,
+`readAheadPreview` false. The tracer is
 a Logging option: when set, the runtime opens one call span (name `operationName ?: "HTTP <method>"`) around the whole
 call and Logging opens one child span per attempt, named `http <method>` as the step's span is at `a204323`, carrying
 the attributes OpenTelemetry requires of an HTTP client span (`http.request.method`, `url.full` redacted,

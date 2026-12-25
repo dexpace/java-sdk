@@ -923,6 +923,18 @@ class LoggingTest {
     // ---- Builder, SD-75, describe(), HttpLogLevel.fromConfiguration ----------------------------
 
     @Test
+    fun `DEFAULT_ALLOWED_HEADERS is the unmodifiable default a caller can add a name to`() {
+        val requestId = HttpHeaderName.fromString("X-Vendor-Request-Id")
+
+        assertEquals(Logging.DEFAULT_ALLOWED_HEADERS, Logging.builder().build().allowedHeaderNames)
+        assertFailsWith<UnsupportedOperationException> {
+            (Logging.DEFAULT_ALLOWED_HEADERS as MutableSet<HttpHeaderName>).add(requestId)
+        }
+        val extended = Logging.builder().allowedHeaderNames(Logging.DEFAULT_ALLOWED_HEADERS + requestId).build()
+        assertEquals(Logging.DEFAULT_ALLOWED_HEADERS + requestId, extended.allowedHeaderNames)
+    }
+
+    @Test
     fun `Logging builder defensively copies sets, validates preview cap, and supports newBuilder`() {
         val headers = mutableSetOf(HttpHeaderName.CONTENT_TYPE)
         val queryParams = mutableSetOf("page")
