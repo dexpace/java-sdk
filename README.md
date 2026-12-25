@@ -412,7 +412,7 @@ val logging = Logging.builder()
     .build()
 ```
 
-This opens one `INTERNAL` call span per call and one `CLIENT` child span per transport attempt. The call span starts on the thread that calls `send` or `sendAsync`, so your span current there is its parent. Other thread-bound context, such as baggage, crosses to the executor's threads with `HttpPipeline.Builder.propagate(...)`.
+This opens one `INTERNAL` call span per call and one `CLIENT` child span per transport attempt. The call span starts on the thread that calls `send` or `sendAsync`, so your span current there is its parent. Other thread-bound context, such as baggage, crosses to the executor's threads with `HttpPipeline.Builder.propagate(...)`. An `AsyncPaginator` sends its pages from the executor, so its spans need such a propagator too: one that captures OpenTelemetry's `Context.current()`.
 
 #### OpenTelemetry metrics recipe (`Monitor` + `CoreEvents`)
 

@@ -13,11 +13,14 @@ import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.Position
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
+import org.dexpace.sdk.core.instrumentation.ContextScope
+import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.core.testing.withMdcAdapter
@@ -1363,6 +1366,50 @@ class AsyncPaginatorTest {
                 ioPool.shutdownNow()
                 MDC.clear()
             }
+        }
+    }
+
+    @Test
+    fun `a pipeline's registered propagators reach every page's hooks, the strategy and the consumer`() {
+        val tenant = ThreadLocal<String?>()
+        val pool = Executors.newSingleThreadExecutor()
+        val transport =
+            HttpTransport { request, _ ->
+                val next = mapOf("Link" to "<https://api.example.com/items?page=2>; rel=\"next\"")
+                textResponse(request, "a", extraHeaders = if (request.url.query == null) next else emptyMap())
+            }
+        val seen = CopyOnWriteArrayList<String>()
+        try {
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .executor(pool)
+                    .propagate {
+                        val captured = tenant.get()
+                        Restorer {
+                            val prior = tenant.get()
+                            tenant.set(captured)
+                            ContextScope { tenant.set(prior) }
+                        }
+                    }
+                    .onRequest(Position.CALL) { request, _ -> request.also { seen.add("hook ${tenant.get()}") } }
+                    .build()
+            val observing =
+                PaginationStrategy<String> { response, template ->
+                    seen.add("strategy ${tenant.get()}")
+                    strategy().parse(response, template)
+                }
+            tenant.set("acme")
+            val walk =
+                AsyncPaginator(pipeline, initialRequest(), observing)
+                    .forEachAsync { seen.add("item ${tenant.get()}") }
+            tenant.remove()
+            walk.get(10, TimeUnit.SECONDS)
+
+            val page = listOf("hook acme", "strategy acme", "item acme")
+            assertEquals(page + page, seen)
+            assertEquals(null, pool.submit<String?> { tenant.get() }.get(10, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
         }
     }
 

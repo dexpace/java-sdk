@@ -9,12 +9,13 @@ package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.pipeline.EventLoopCheck
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.asForeignCancellation
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.instrumentation.CapturedContext
 import org.dexpace.sdk.core.instrumentation.MdcPropagator
-import org.dexpace.sdk.core.instrumentation.Restorer
 import org.dexpace.sdk.core.instrumentation.closeAfter
 import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.closeQuietly
@@ -94,6 +95,12 @@ import java.util.function.Consumer
  * it in the result future and does not rethrow it on the executor's thread, as PIPE-57's rethrow
  * covers only the future `sendAsync` returns (#603). One the executor throws as the walk starts is
  * rethrown to the caller of the method that started it.
+ *
+ * The walk carries the context of the thread that started it to its page requests, the strategy and
+ * the consumer: the MDC, and with an [HttpPipeline] as [sender] whatever the pipeline's registered
+ * [ContextPropagator][org.dexpace.sdk.core.instrumentation.ContextPropagator]s capture. Pages are
+ * sent from the executor, so a tracer sees the caller's current span as the parent of a page's call
+ * span only when a propagator carries it.
  *
  * ## Cancellation
  *
@@ -247,17 +254,25 @@ public class AsyncPaginator<T>
             completeResult: (CompletableFuture<R>) -> Unit,
         ): CompletableFuture<R> {
             val walkExecutor = resolveExecutor()
-            val capturedMdc =
+            val captured =
                 try {
-                    MdcPropagator.instance?.capture()
+                    captureContext()
                 } catch (vm: VirtualMachineError) {
                     throw vm
                 } catch (t: Throwable) {
                     return Futures.failed(asForeignCancellation(t))
                 }
             val result = CompletableFuture<R>()
-            Walk(pageSink, walkExecutor, capturedMdc, result, completeResult).start()
+            Walk(pageSink, walkExecutor, captured, result, completeResult).start()
             return result
+        }
+
+        /** What a pipeline's own `sendAsync` would capture here; of any other sender only the MDC is known. */
+        private fun captureContext(): CapturedContext {
+            val propagators =
+                (sender as? HttpPipeline)?.plan?.propagators
+                    ?: listOfNotNull(MdcPropagator.instance).toTypedArray()
+            return CapturedContext.capture(propagators, bindCallSpan = false)
         }
 
         /**
@@ -266,7 +281,7 @@ public class AsyncPaginator<T>
         private inner class Walk<R>(
             private val pageSink: (Page<T>) -> Unit,
             private val walkExecutor: Executor,
-            private val capturedMdc: Restorer?,
+            private val captured: CapturedContext,
             private val result: CompletableFuture<R>,
             private val completeResult: (CompletableFuture<R>) -> Unit,
         ) {
@@ -333,7 +348,7 @@ public class AsyncPaginator<T>
             private fun runWalkTask() {
                 val scope =
                     try {
-                        capturedMdc?.restore()
+                        captured.restore()
                     } catch (t: Throwable) {
                         failWalkTask(t)
                         return
@@ -344,7 +359,7 @@ public class AsyncPaginator<T>
                 } catch (t: Throwable) {
                     thrown = t
                 }
-                val failure = scope?.closeAfter(thrown) ?: thrown
+                val failure = scope.closeAfter(thrown) ?: thrown
                 if (failure != null) {
                     failWalkTask(failure)
                 }
