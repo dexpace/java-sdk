@@ -274,7 +274,8 @@ class OkHttpTransportContractTest : HttpTransportContract() {
 
     /**
      * Over HTTP/2 closing OkHttp's request sink ends the stream normally, so a body of unknown length that fails
-     * part-way must leave the sink open, or the server takes the part it received for the whole body (#277).
+     * part-way must leave the sink open, or the server takes the part it received for the whole body (#277). A body
+     * often closes the stream it writes to itself, also when it fails.
      */
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
@@ -287,6 +288,12 @@ class OkHttpTransportContractTest : HttpTransportContract() {
                     sink.write(ByteArray(4096))
                     throw IOException("producer failed")
                 }
+            }
+        val closing =
+            object : RequestBody() {
+                override fun mediaType(): MediaType? = null
+
+                override fun writeTo(sink: BufferedSink) = sink.outputStream().use { _ -> failing.writeTo(sink) }
             }
         MockWebServer().use { h2 ->
             val dispatched = CopyOnWriteArrayList<String>()
@@ -301,13 +308,15 @@ class OkHttpTransportContractTest : HttpTransportContract() {
             h2.start()
             val byo = OkHttpClient.Builder().protocols(listOf(Protocol.H2_PRIOR_KNOWLEDGE)).build()
             OkHttpTransport.create(byo).use { transport ->
-                val upload = Request.post(h2.url("/upload").toString(), failing)
-                val failure = catchFailure { transport.execute(upload, Call.NONE).close() }
-                assertEquals("producer failed", failure.message)
+                for (body in listOf(failing, closing)) {
+                    val upload = Request.post(h2.url("/upload").toString(), body)
+                    val failure = catchFailure { transport.execute(upload, Call.NONE).close() }
+                    assertEquals("producer failed", failure.message)
+                }
                 transport.execute(Request.get(h2.url("/next").toString()), Call.NONE).close()
             }
-            // The server records both requests, the upload as one that failed: it is dispatched only when complete.
-            repeat(2) { h2.takeRequest() }
+            // The server records every request, an upload as one that failed: it is dispatched only when complete.
+            repeat(3) { h2.takeRequest() }
             assertEquals(listOf("/next"), dispatched)
         }
     }
