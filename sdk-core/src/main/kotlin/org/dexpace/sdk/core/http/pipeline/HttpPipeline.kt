@@ -657,6 +657,9 @@ public class HttpPipeline private constructor(
     }
 }
 
+/** Runs each task on the thread that hands it over (PIPE-58), where a call has no executor to run on. */
+internal val directExecutor: Executor = Executor { it.run() }
+
 private open class BlockingPipelineTransport(
     protected val pipeline: HttpPipeline,
 ) : HttpTransport {
@@ -734,9 +737,5 @@ private class AsyncPipelineTransport(
             }
             AsyncDriver.start(nestedCall, exec)
         }
-    }
-
-    private companion object {
-        private val directExecutor: Executor = Executor { it.run() }
     }
 }

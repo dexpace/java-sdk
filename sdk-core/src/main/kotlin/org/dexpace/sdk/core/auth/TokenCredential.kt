@@ -48,6 +48,9 @@ public fun interface TokenCredential {
      *
      * Return a non-null [CompletionStage] ONLY when this path never blocks the calling thread;
      * returning `null` (the default) falls back to [getToken].
+     *
+     * It serves blocking calls too. On one with no executor, `sender.sendAsync` starts the token
+     * request on the calling thread, and what follows the response may run on the transport's thread.
      */
     public fun getTokenAsync(
         request: TokenRequest,

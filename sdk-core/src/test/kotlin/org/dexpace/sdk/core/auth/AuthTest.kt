@@ -2341,12 +2341,12 @@ class AuthTest {
         }
 
     /**
-     * A credential answering through `getTokenAsync` with a stage [newStage] makes for each fetch,
-     * whose `getToken` fails.
+     * A credential answering through `getTokenAsync` with a stage [newStage] makes from each fetch's
+     * sender, whose `getToken` fails.
      */
     private fun asyncTokenCredential(
         fetches: AtomicInteger,
-        newStage: () -> CompletionStage<BearerToken>,
+        newStage: (Sender) -> CompletionStage<BearerToken>,
     ): TokenCredential =
         object : TokenCredential {
             override fun getToken(
@@ -2359,7 +2359,7 @@ class AuthTest {
                 sender: Sender,
             ): CompletionStage<BearerToken> {
                 fetches.incrementAndGet()
-                return newStage()
+                return newStage(sender)
             }
         }
 
@@ -2995,6 +2995,40 @@ class AuthTest {
             }
         } finally {
             perCallExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a blocking call with no executor fetches its token through the sender's sendAsync`() {
+        val tokenUrl = "https://api.example/token"
+        for (nonBlocking in listOf(false, true)) {
+            val fetches = AtomicInteger(0)
+            val cred =
+                asyncTokenCredential(fetches) { sender ->
+                    sender.sendAsync(getRequest(tokenUrl), { resp -> BearerToken(resp.body!!.string(), null) })
+                }
+            val transport =
+                FakeHttpTransport(asyncMode = nonBlocking)
+                    .enqueueHandler { req, _ ->
+                        CompletableFuture.supplyAsync { okResponse(req, CloseCountingResponseBody.ofText("sent-tok")) }
+                    }
+                    .respond { req, _ -> okResponse(req) }
+            val pipeline =
+                HttpPipeline.builder(transport)
+                    .install(
+                        Auth.builder()
+                            .authenticator(HttpBearerAuthenticator("oauth", cred))
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
+                    )
+                    .build()
+
+            pipeline.send(getRequest()).use { resp -> assertEquals(200, resp.status.code) }
+
+            assertEquals(1, fetches.get(), "nonBlocking=$nonBlocking")
+            assertEquals(tokenUrl, transport.requests.first().url.toString())
+            assertEquals("Bearer sent-tok", transport.requests.last().headers.get(HttpHeaderName.AUTHORIZATION))
+            assertEquals(2, transport.requestCount)
         }
     }
 
