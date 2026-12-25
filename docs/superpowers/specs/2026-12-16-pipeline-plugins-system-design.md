@@ -1085,10 +1085,13 @@ for as long as the application kept the pool busy; only a failure before the hea
 closes the connection of a body it is told to stop reading, or resets its HTTP/2 stream, and even an empty body ends
 only some time after the headers, so a caller that reads just the status, and a redirect or a retry that drops the
 response, would mostly cost the call its connection. Closing the body therefore lets the client read on, unread bytes
-discarded, for at most 8 reads and 100 ms before it is stopped; `close` itself waits for nothing. Over HTTP/1.1, plain
-and TLS, on JDK 11, 17, 21 and 26, 400 sequential calls closed unread then open 1 to 4 connections, whatever the body's
-framing, against 69 to 400 before (JDK 11 and 21). *Rejected:* `execute` waiting up to 1 ms for a short body of declared
-length (the same for such a body, but 12 to 400 for a chunked one, and a body that comes later still costs the
+discarded, for at most 8 reads and 100 ms before it is stopped; `close` itself waits for nothing. The eighth read stops
+the body at once: until it is stopped, the client buffers up to 16 MB of an HTTP/2 body nobody asks for, which JDK 11
+and older updates of 17 and 21 never give back to the connection's 32 MB window, so a few abandoned downloads left every
+later response on that connection without a body. Over HTTP/1.1, plain and TLS, on JDK 11, 17, 21 and 26, 400 sequential
+calls closed unread then open 1 to 4 connections, whatever the body's framing, against 69 to 400 before (JDK 11 and 21).
+*Rejected:* `execute` waiting up to 1 ms for a short body of declared length (the same for such a body, but 12 to 400
+for a chunked one, and a body that comes later still costs the
 connection); OkHttp's way, the closing thread reading on (it blocks an event loop that closes a response). On
 `InterruptedException` it fails that future, so a
 response arriving later is closed, cancels the native future itself on JDK 16 and later (a caller on `Call.NONE`, as

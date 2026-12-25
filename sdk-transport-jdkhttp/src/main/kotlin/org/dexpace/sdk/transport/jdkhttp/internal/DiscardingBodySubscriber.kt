@@ -41,6 +41,9 @@ internal class DiscardingBodySubscriber(
     @Volatile
     private var isClosed = false
 
+    // Only `onNext` uses it, whose calls never overlap.
+    private var discardedReads = 0L
+
     // `ofInputStream`'s body is complete from the start: the stream blocks its reader until bytes arrive.
     private val stream: InputStream =
         object : FilterInputStream(delegate.body.toCompletableFuture().join()) {
@@ -71,6 +74,10 @@ internal class DiscardingBodySubscriber(
     override fun onNext(item: List<ByteBuffer>) {
         if (!isClosed) {
             delegate.onNext(item)
+        } else if (++discardedReads == DISCARDED_READS) {
+            // Now, not once the time is up: until it is stopped, an HTTP/2 client buffers up to 16 MB of a body nobody
+            // asks for, and JDK 11 and older updates of 17 and 21 never give the connection's window that much back.
+            subscription?.cancel()
         }
     }
 
@@ -92,7 +99,7 @@ internal class DiscardingBodySubscriber(
     }
 
     private companion object {
-        /** Each read brings at most 16 KiB, the client's buffer, so a long body is not drained at full speed. */
+        /** Each read brings at most 16 KiB, the client's buffer, so a long body is stopped after 128 KiB. */
         const val DISCARDED_READS: Long = 8L
 
         /** OkHttp's limit for the same discard. */

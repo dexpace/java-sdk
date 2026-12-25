@@ -73,9 +73,9 @@ import org.dexpace.sdk.core.Builder as SdkBuilder
  *
  * **Closing a response early.** The JDK client closes the connection of a body it is told to stop reading.
  * So that a call which reads only the status keeps its connection, closing a response whose body has not
- * ended lets the client read on for up to 100 ms, on its own threads, before it is told to stop: a short
- * body ends in that time. `close` itself does not wait, but the server of a long stream sees it end that
- * much later.
+ * ended lets the client read on for up to 100 ms and 128 KiB, on its own threads, before it is told to
+ * stop: a short body ends in that time. `close` itself does not wait, but the server of a long stream sees
+ * it end that much later.
  *
  * Construction:
  * - [create] — BYO factory: wrap a caller-supplied [java.net.http.HttpClient]. [close] is a no-op

@@ -15,6 +15,7 @@ import mockwebserver3.RecordedRequest
 import mockwebserver3.SocketEffect
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import okio.Buffer
 import okio.BufferedSink
 import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.client.HttpTransport
@@ -810,6 +811,33 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
             // Not one: a call may start before the client has read the body of the one before it to its end.
             val opened = connections.get()
             assertTrue(opened <= calls / 2, "async=$async: $calls calls opened $opened connections")
+        }
+    }
+
+    /**
+     * The client of JDK 11, and of older updates of 17 and 21, charges what it buffers of an abandoned HTTP/2 body
+     * to the connection's 32 MB receive window for good. A body closed early must therefore be stopped while the
+     * client is still taking it, or a few abandoned downloads stall every later call on that connection (TRANSPORT-25).
+     */
+    @Test
+    @Timeout(value = 60, unit = TimeUnit.SECONDS)
+    fun abandonedDownloadsLeaveTheHttp2ConnectionUsable() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        MockWebServer().use { https ->
+            https.useHttps(serverCerts.sslSocketFactory())
+            https.start()
+            val client = HttpClient.newBuilder().sslContext(clientCerts.sslContext()).build()
+            val transport = JdkHttpTransport.create(client, readTimeout = Duration.ofSeconds(3))
+            https.dispatcher = fixedAnswer(MockResponse.Builder().body(Buffer().write(ByteArray(4_000_000))).build())
+            repeat(30) {
+                transport.execute(Request.get(https.url("/large").toString()), Call.NONE).use { response ->
+                    response.body?.source()?.readByteArray(1_000)
+                }
+            }
+            https.dispatcher = fixedAnswer(MockResponse.Builder().body("small").build())
+            transport.execute(Request.get(https.url("/small").toString()), Call.NONE).use { response ->
+                assertEquals("small", response.body?.string())
+            }
         }
     }
 
