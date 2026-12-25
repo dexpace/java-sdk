@@ -104,6 +104,10 @@ public class SseStream private constructor(
         return SseIterator()
     }
 
+    /** Whether the iterator's next event is already parsed, so that pulling it reads nothing. */
+    @get:JvmSynthetic
+    internal val hasParsedEvent: Boolean get() = reader.hasParsedEvent
+
     /**
      * Closes the stream and the underlying [resource]. Idempotent: only the first call
      * transitions state and either closes [resource] directly (when no read is in progress) or

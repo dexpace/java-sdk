@@ -96,6 +96,9 @@ internal class ServerSentEventParser {
         }
     }
 
+    /** Whether [poll] has an event to return. */
+    val hasEvent: Boolean get() = pendingEvents.isNotEmpty()
+
     /** Returns the next completed [ServerSentEvent], or `null` if none is queued. */
     fun poll(): ServerSentEvent? = pendingEvents.pollFirst()
 

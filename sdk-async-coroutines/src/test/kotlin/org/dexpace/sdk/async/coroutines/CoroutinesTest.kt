@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -354,6 +355,56 @@ class CoroutinesTest {
                 collectorPool.shutdownNow()
                 ioPool.shutdownNow()
             }
+        }
+
+    @Test
+    fun `serverSentEvents queues on the executor once per read, not once per event`() =
+        runBlocking {
+            val pool = namedExecutor("sse-blocking-io")
+            val tasks = AtomicInteger(0)
+            try {
+                val sender =
+                    object : Sender {
+                        override fun executor(): Executor =
+                            Executor {
+                                tasks.incrementAndGet()
+                                pool.execute(it)
+                            }
+
+                        override fun send(
+                            request: Request,
+                            options: RequestOptions,
+                        ): Response {
+                            val text = (1..50).joinToString("") { "data: $it\n\n" }
+                            return responseWithBody(request, CloseCountingResponseBody.ofText(text))
+                        }
+                    }
+                val events = sender.serverSentEvents(getRequest()).toList()
+                assertEquals((1..50).map { listOf("$it") }, events.map { it.data })
+                assertEquals(3, tasks.get(), "the send, the read that brings all 50 events and the read of the end")
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+
+    @Test
+    fun `serverSentEvents ends between two events of one read on cancel and on take`() =
+        runBlocking {
+            val bodies = ArrayList<CloseCountingResponseBody>()
+            val sender =
+                Sender { request, _ ->
+                    val body = CloseCountingResponseBody.ofText((1..50).joinToString("") { "data: $it\n\n" })
+                    bodies.add(body)
+                    responseWithBody(request, body)
+                }
+            val flow = sender.serverSentEvents(getRequest())
+            assertEquals(listOf(listOf("1"), listOf("2")), flow.take(2).toList().map { it.data })
+            val seen = AtomicInteger(0)
+            launch {
+                flow.collect { if (seen.incrementAndGet() == 2) currentCoroutineContext().cancel() }
+            }.join()
+            assertEquals(2, seen.get(), "a cancel must stop the events that are already parsed too")
+            assertEquals(listOf(1, 1), bodies.map { it.closeCount })
         }
 
     @Test

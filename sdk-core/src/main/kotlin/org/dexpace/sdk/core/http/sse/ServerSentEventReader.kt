@@ -40,6 +40,10 @@ public class ServerSentEventReader(private val source: BufferedSource) {
     private var scratch: ByteArray? = null
     private var eof: Boolean = false
 
+    /** Whether [next] returns an event it has already parsed, reading nothing. */
+    @get:JvmSynthetic
+    internal val hasParsedEvent: Boolean get() = parser.hasEvent
+
     /**
      * Returns the next event from the stream, or `null` once the stream is exhausted.
      *

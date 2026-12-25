@@ -28,6 +28,7 @@ import org.dexpace.sdk.core.internal.Futures
 import org.dexpace.sdk.core.internal.abortExchange
 import org.dexpace.sdk.core.internal.closeQuietly
 import org.dexpace.sdk.core.internal.closeSuppressing
+import org.dexpace.sdk.core.internal.hasParsedEvent
 import org.dexpace.sdk.core.internal.requireSseSuccess
 import org.dexpace.sdk.core.internal.withLockYielding
 import java.util.concurrent.CompletableFuture
@@ -69,6 +70,10 @@ public suspend fun Sender.sendAwait(
  * normal completion, failure, or cancellation (aborting any in-flight call or blocked read). A
  * non-2xx response fails the flow, a 4xx or 5xx with its `HttpException`, rather than read its
  * body as events.
+ *
+ * Each read is a task of its own on that executor: the flow holds no thread while the collector works, but
+ * waits in the executor's queue before every read. When other calls keep that executor busy, collect from a
+ * pipeline with one of its own (`pipeline.newBuilder().executor(streams).build()`).
  */
 public fun Sender.serverSentEvents(
     request: Request,
@@ -84,7 +89,13 @@ public fun Sender.serverSentEvents(
         stream.use { sse ->
             val iterator = sse.iterator()
             while (true) {
-                val event = readNextEvent(iterator, sse, callExecutor) ?: break
+                // An event the last read already parsed needs no turn in the executor's queue.
+                val event =
+                    if (hasParsedEvent(sse)) {
+                        iterator.next()
+                    } else {
+                        readNextEvent(iterator, sse, callExecutor) ?: break
+                    }
                 emit(event)
             }
         }

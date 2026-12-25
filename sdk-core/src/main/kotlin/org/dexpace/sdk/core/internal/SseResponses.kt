@@ -12,6 +12,7 @@ package org.dexpace.sdk.core.internal
 import org.dexpace.sdk.core.InternalDexpaceApi
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.throwOnError
+import org.dexpace.sdk.core.http.sse.SseStream
 import java.io.IOException
 
 /**
@@ -50,3 +51,13 @@ public fun requireSseSuccess(response: Response) {
  */
 @InternalDexpaceApi
 public fun abortExchange(response: Response): Unit = response.fireAbortHandle()
+
+/**
+ * Whether [stream]'s next event is already parsed, so that pulling it reads nothing and may run on any
+ * thread, once the pull before it has returned.
+ *
+ * Internal SDK API (`org.dexpace.sdk.core.internal`): subject to change or removal without notice
+ * for both Kotlin and Java callers.
+ */
+@InternalDexpaceApi
+public fun hasParsedEvent(stream: SseStream): Boolean = stream.hasParsedEvent
