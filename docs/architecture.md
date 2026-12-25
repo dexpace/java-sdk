@@ -455,8 +455,10 @@ Application Code (response.body?.source()?.readUtf8(), then response.close())
 
 `sdk-core` has zero third-party runtime dependencies beyond the Kotlin stdlib:
 
-- `slf4j-api` is `compileOnly` (the SDK runs without SLF4J on the runtime classpath; MDC
-  propagation and logging degrade cleanly when absent).
+- `slf4j-api` is `compileOnly`, so no published POM lists it, but the application must supply 2.0 or
+  newer at runtime: `Io` and both transports create their loggers as they load, and fail with
+  `NoClassDefFoundError` without it (#232, #473). MDC propagation and the `Logging` plugin only do
+  nothing without it.
 - `kotlin-reflect` is not on `sdk-core`'s runtime classpath.
 - **No Okio**: `sdk-core` defines I/O contracts only; Okio 3.x lives in `sdk-io-okio3`.
 - **No Jackson/Moshi/kotlinx**: Serialization is abstract in `sdk-core`; Jackson 2.18 lives in

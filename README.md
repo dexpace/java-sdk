@@ -15,7 +15,7 @@
 
 A toolkit for building HTTP client libraries on the JVM. Dexpace is not an HTTP client: it is the machinery a client is made of. Immutable request and response models, a plugin-based single-engine pipeline runtime (`send` and `sendAsync`), built-in resilience plugins, and seams for transport, I/O, serialization, and async runtimes.
 
-Written in Kotlin, targeting JDK 8 bytecode. `sdk-core` has zero runtime dependencies beyond the Kotlin standard library and the SLF4J API (compile-only); every third-party library lives behind an adapter module, so consumers pay only for the runtime they use.
+Written in Kotlin, targeting JDK 8 bytecode. `sdk-core` has zero runtime dependencies beyond the Kotlin standard library and the SLF4J API, which the application supplies at runtime; every third-party library lives behind an adapter module, so consumers pay only for the runtime they use.
 
 Current version `0.0.1-alpha.1`. The public API is stabilising and breaking changes between alpha releases are expected. External pull requests are welcome.
 
@@ -110,6 +110,9 @@ dependencies {
     implementation("org.dexpace:sdk-transport-okhttp:0.0.1-alpha.1")
     // implementation("org.dexpace:sdk-transport-jdkhttp:0.0.1-alpha.1")   // JDK 11+
 
+    // Logging facade: required at runtime, 2.0 or newer (no SDK POM brings it, #473)
+    implementation("org.slf4j:slf4j-api:2.0.18")
+
     // Serialization (optional — skip if you manage raw bytes yourself)
     implementation("org.dexpace:sdk-serde-jackson:0.0.1-alpha.1")
 }
@@ -132,6 +135,12 @@ dependencies {
   <groupId>org.dexpace</groupId>
   <artifactId>sdk-transport-okhttp</artifactId>
   <version>0.0.1-alpha.1</version>
+</dependency>
+<!-- Logging facade: required at runtime, 2.0 or newer (no SDK POM brings it, #473) -->
+<dependency>
+  <groupId>org.slf4j</groupId>
+  <artifactId>slf4j-api</artifactId>
+  <version>2.0.18</version>
 </dependency>
 <dependency>
   <groupId>org.dexpace</groupId>
@@ -157,7 +166,7 @@ Every Gradle module in `settings.gradle.kts`:
 
 | Module | Maven coordinate | Purpose | JVM target |
 |---|---|---|---|
-| `sdk-core` | `org.dexpace:sdk-core` | Public contracts, single-engine `HttpPipeline`, built-in plugins and events. Zero runtime deps beyond SLF4J API (compile-only) and Kotlin stdlib. | Java 8 |
+| `sdk-core` | `org.dexpace:sdk-core` | Public contracts, single-engine `HttpPipeline`, built-in plugins and events. Zero runtime deps beyond the Kotlin stdlib and the SLF4J API, which the application supplies at runtime. | Java 8 |
 | `sdk-io-okio3` | `org.dexpace:sdk-io-okio3` | Okio 3.x implementation of `IoProvider`. Auto-registers via `ServiceLoader`. | Java 8 |
 | `sdk-async-coroutines` | `org.dexpace:sdk-async-coroutines` | Kotlin coroutines adapter: `Sender.sendAwait` and `Sender.serverSentEvents` (`Flow`). | Java 8 |
 | `sdk-async-reactor` | `org.dexpace:sdk-async-reactor` | Reactor adapter: `Sender.sendMono`, `Sender.serverSentEvents` (`Flux`), and `ServerSentEventReader.toFlux()`. | Java 8 |
@@ -638,7 +647,7 @@ All of these break the build:
 |---|---|---|
 | Kotlin | 2.4.0 | All modules |
 | Gradle | 9.5.0 | Build |
-| SLF4J API | 2.0.18 | `sdk-core` (compileOnly) |
+| SLF4J API | 2.0.18 | All modules (compileOnly); required at runtime, 2.0 or newer |
 | Okio | 3.17.0 | `sdk-io-okio3` |
 | kotlinx-coroutines | 1.11.0 | `sdk-async-coroutines` |
 | Reactor Core | 3.8.5 | `sdk-async-reactor` |
