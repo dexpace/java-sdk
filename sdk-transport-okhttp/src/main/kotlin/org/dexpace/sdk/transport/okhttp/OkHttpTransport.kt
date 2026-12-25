@@ -264,6 +264,14 @@ public class OkHttpTransport private constructor(
          * (TRANSPORT-1, TRANSPORT-35). [close] will NOT shut down the caller's client (the caller
          * owns its lifecycle).
          *
+         * **Stale pooled connections.** Without `retryOnConnectionFailure`, OkHttp does not send a
+         * request again when the pooled connection it picked turns out to have been closed by the
+         * server, and the attempt fails with a `NetworkException`. The Retry slot covers a request it
+         * may send again; one it may not, such as a `POST` with no body or a one-shot one, fails
+         * after an idle gap longer than the server keeps connections. Give [client] a pool that drops
+         * them sooner, such as `ConnectionPool(5, 4, TimeUnit.SECONDS)` for a server that keeps them
+         * 5 s.
+         *
          * Interceptors installed on [client] run beneath the SDK's secret check on every request
          * the pipeline sends. OkHttp's own follow-up on a `503` response carrying `Retry-After: 0`
          * (#274) is not controlled by any client setting and remains OkHttp's native behaviour.
