@@ -1818,7 +1818,6 @@ class JdkHttpTransportTest {
     private fun uploadOf(publisher: HttpRequest.BodyPublisher): HttpRequest =
         HttpRequest.newBuilder(server.url("/upload").toUri()).POST(publisher).build()
 
-    /** The failed read is thrown straight out of the subscription's request on JDK 11, else through `onError`. */
     private fun assertReadFailed(failure: Throwable) {
         val chain = generateSequence(failure) { it.cause }.toList()
         assertTrue(chain.any { it is UncheckedIOException }, "the read must fail unchecked, chain was: $chain")

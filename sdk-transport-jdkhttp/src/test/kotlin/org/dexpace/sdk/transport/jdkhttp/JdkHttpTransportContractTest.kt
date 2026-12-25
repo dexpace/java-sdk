@@ -1006,6 +1006,54 @@ class JdkHttpTransportContractTest : HttpTransportContract() {
     }
 
     /**
+     * The client asks an HTTP/2 upload for its next bytes on the thread that reads the connection's frames, once the
+     * server has granted more window: here it always does, as the server takes the body slower than it is sent. A body
+     * slow to produce them must not hold up the other calls (TRANSPORT-19).
+     */
+    @Test
+    @Timeout(value = 60, unit = TimeUnit.SECONDS)
+    fun aSlowUploadLeavesItsHttp2ConnectionToOtherCalls() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        val pool = Executors.newCachedThreadPool()
+        MockWebServer().use { https ->
+            https.useHttps(serverCerts.sslSocketFactory())
+            https.start()
+            val answer = MockResponse.Builder().body("small").throttleBody(32_768, 10, TimeUnit.MILLISECONDS)
+            https.dispatcher = fixedAnswer(answer.build())
+            val client = HttpClient.newBuilder().sslContext(clientCerts.sslContext()).build()
+            val transport = JdkHttpTransport.create(client)
+            val getSmall = Request.get(https.url("/small").toString())
+            val small = Callable { transport.execute(getSmall, Call.NONE).use { it.body?.string() } }
+            assertEquals("small", small.call())
+            val resume = CountDownLatch(1)
+            val paused = CountDownLatch(1)
+            val body =
+                object : RequestBody() {
+                    override fun mediaType() = CommonMediaTypes.APPLICATION_OCTET_STREAM
+
+                    override fun writeTo(sink: SdkBufferedSink) {
+                        sink.write(ByteArray(300_000))
+                        sink.flush()
+                        paused.countDown()
+                        resume.await(30, TimeUnit.SECONDS)
+                        sink.write(ByteArray(300_000))
+                    }
+                }
+            val postLarge = Request.post(https.url("/large").toString(), body)
+            val upload = pool.submit(Callable { transport.execute(postLarge, Call.NONE).use { it.status.code } })
+            try {
+                assertTrue(paused.await(10, TimeUnit.SECONDS))
+                Thread.sleep(200) // lets the client run out of body
+                assertEquals("small", pool.submit(small).get(5, TimeUnit.SECONDS))
+            } finally {
+                resume.countDown()
+                pool.shutdown()
+            }
+            assertEquals(200, upload.get(10, TimeUnit.SECONDS))
+        }
+    }
+
+    /**
      * A response timeout of the transport's own ends an upload that stalls, not one that is long: it counts from the
      * last time the client took some of the body. The call's own deadline ends either (TRANSPORT-31).
      */

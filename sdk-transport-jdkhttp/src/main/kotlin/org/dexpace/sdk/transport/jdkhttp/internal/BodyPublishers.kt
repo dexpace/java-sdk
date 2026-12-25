@@ -54,12 +54,12 @@ import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
  *  - **Streaming path (`contentLength > 64 KiB` or `-1L` (unknown))** — return a
  *    `BodyPublishers.ofInputStream` whose supplier creates a [PipedOutputStream] /
  *    [PipedInputStream] pair and a writer task for the subscription: a daemon writer thread drains
- *    `body.writeTo(...)` into the OutputStream while the publisher reads from the InputStream, so
- *    the body is never buffered whole. A replayable body gets a fresh pipe and writer on every
- *    subscription; a one-shot body only on the first (see "Per-subscription pipes and one-shot
- *    bodies" below). A known length is declared to the JDK (`BodyPublishers.fromPublisher(publisher,
- *    length)`) so the request is framed with `Content-Length`; only an unknown length is sent
- *    chunked (HTTP/1.1).
+ *    `body.writeTo(...)` into the OutputStream while the publisher reads from the InputStream, on
+ *    another thread of the same pool, so the body is never buffered whole. A replayable body gets a
+ *    fresh pipe and writer on every subscription; a one-shot body only on the first (see
+ *    "Per-subscription pipes and one-shot bodies" below). A known length is declared to the JDK
+ *    (`BodyPublishers.fromPublisher(publisher, length)`) so the request is framed with
+ *    `Content-Length`; only an unknown length is sent chunked (HTTP/1.1).
  *
  * The 64 KiB threshold is this transport's choice of the small fixed bound TRANSPORT-18 allows;
  * not exposed via the builder. Justification: the pipe coordination overhead measurably exceeds
@@ -162,13 +162,14 @@ internal object BodyPublishers {
 
     /**
      * Daemon-thread executor shared across all `JdkHttpTransport` instances. Used only by the
-     * streaming-body path. The executor is created lazily on first use and never shut down —
-     * threads are daemon, so JVM shutdown reaps any survivors.
+     * streaming-body path, to write each body into its pipe and to read it out for the client. The
+     * executor is created lazily on first use and never shut down — threads are daemon, so JVM
+     * shutdown reaps any survivors.
      *
-     * `newCachedThreadPool` is the right pool shape for a fan-in of bounded-life producer
-     * tasks: idle threads time out after 60 s, peak concurrency is bounded only by request
-     * concurrency (one thread per concurrent large body), and there is no head-of-line
-     * blocking from a fixed pool.
+     * `newCachedThreadPool` is the right pool shape for tasks that wait for each other: a bounded
+     * pool full of writers would leave no thread to read what they write. Idle threads time out
+     * after 60 s, and peak concurrency is bounded only by request concurrency (two to three threads
+     * per concurrent large body).
      */
     private val bodyWriterExecutor: ExecutorService by lazy {
         Executors.newCachedThreadPool { r ->
@@ -350,27 +351,55 @@ internal object BodyPublishers {
     ) : HttpRequest.BodyPublisher {
         private val current = AtomicReference<SubscriptionInputStream?>()
 
+        /** The `hasResponse` of a [release] that has happened. */
         @Volatile
-        private var isReleased = false
+        private var releasedWith: Boolean? = null
 
         private val source =
             HttpRequest.BodyPublishers.ofInputStream {
                 open().also {
                     current.getAndSet(it as? SubscriptionInputStream)?.abandon()
-                    if (isReleased) {
-                        release(hasResponse = false)
-                    }
+                    releasedWith?.let(::release)
                 }
             }
 
         override fun contentLength(): Long = length
 
-        override fun subscribe(subscriber: Flow.Subscriber<in ByteBuffer>) = source.subscribe(subscriber)
+        /**
+         * Hands each `request` to [bodyWriterExecutor], as the source then waits for the body's bytes on the thread
+         * that asks. For an HTTP/2 upload the client asks on the thread that reads the connection's frames, so a body
+         * slow to produce them would hold up every other exchange on the connection (TRANSPORT-19).
+         */
+        override fun subscribe(subscriber: Flow.Subscriber<in ByteBuffer>) =
+            source.subscribe(
+                object : Flow.Subscriber<ByteBuffer> {
+                    override fun onSubscribe(subscription: Flow.Subscription) =
+                        subscriber.onSubscribe(
+                            object : Flow.Subscription by subscription {
+                                override fun request(n: Long) =
+                                    bodyWriterExecutor.execute {
+                                        try {
+                                            subscription.request(n)
+                                        } catch (e: UncheckedIOException) {
+                                            // JDK 11 lets a failed read out of `request`; later ones call `onError`.
+                                            subscriber.onError(e)
+                                        }
+                                    }
+                            },
+                        )
+
+                    override fun onNext(item: ByteBuffer) = subscriber.onNext(item)
+
+                    override fun onError(throwable: Throwable) = subscriber.onError(throwable)
+
+                    override fun onComplete() = subscriber.onComplete()
+                },
+            )
 
         fun lastReadNanos(): Long? = current.get()?.lastReadNanos
 
         fun release(hasResponse: Boolean) {
-            isReleased = true
+            releasedWith = hasResponse
             val stream = current.getAndSet(null) ?: return
             if (hasResponse) stream.close() else stream.abandon()
         }
@@ -579,8 +608,7 @@ internal object BodyPublishers {
      * Stand-in stream handed to a **resent** subscription of a one-shot body. A consumed one-shot
      * body cannot be replayed, so rather than ship a truncated/empty body the stream fails its
      * first read with an [UncheckedIOException] (unchecked for the reason given on
-     * [SubscriptionInputStream]): on JDK 11 it surfaces on the subscriber's `request` stack, on
-     * later JDKs through the subscriber's `onError`, and either way the send fails.
+     * [SubscriptionInputStream]), which reaches the subscriber's `onError` and fails the send.
      */
     private class ResendRefusedInputStream : InputStream() {
         override fun read(): Int = throw resendError()
