@@ -16,6 +16,8 @@ import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.testing.FixedClock
 import java.net.URL
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -88,5 +90,79 @@ class HttpTransportSpiTest {
         assertTrue(asTransport.canSend(URL("https://allowed.example/ok")))
         assertFalse(asTransport.canSend(URL("http://allowed.example/plain")))
         assertFalse(asTransport.canSend(URL("https://other.example/no")))
+    }
+
+    @Test
+    fun `isNonBlocking is false for a transport that only implements execute`() {
+        // TRANSPORT-34: Kotlin's default -jvm-default mode gives such a class an executeAsync bridge of its own.
+        val executeAsync = executeAsyncOf(ExecuteOnly())
+        assertEquals(ExecuteOnly::class.java, executeAsync.declaringClass)
+        assertTrue(executeAsync.isBridge)
+
+        assertFalse(ExecuteOnly().isNonBlocking())
+        assertFalse(ExecuteOnlySubclass().isNonBlocking())
+        assertFalse(ExecuteOnlyThroughInterface().isNonBlocking())
+        assertFalse(HttpTransport { _, _ -> error("not sent") }.isNonBlocking())
+
+        val pipeline = HttpPipeline.builder(ExecuteOnly()).build()
+        assertTrue("ExecuteOnly (blocking)" in pipeline.describe(), pipeline.describe())
+        assertFalse(pipeline.asTransport().isNonBlocking())
+    }
+
+    @Test
+    fun `isNonBlocking is true for a transport with an executeAsync of its own or an inherited one`() {
+        assertTrue(Async().isNonBlocking())
+        assertTrue(CovariantAsync().isNonBlocking())
+        assertTrue(AsyncSubclass().isNonBlocking())
+
+        // A bridge again, but to an override rather than to HttpTransport's default.
+        assertTrue(executeAsyncOf(AsyncThroughInterface()).isBridge)
+        assertTrue(AsyncThroughInterface().isNonBlocking())
+    }
+
+    private fun executeAsyncOf(transport: HttpTransport): java.lang.reflect.Method =
+        transport.javaClass.getMethod("executeAsync", Request::class.java, Call::class.java)
+
+    private open class ExecuteOnly : HttpTransport {
+        override fun execute(
+            request: Request,
+            call: Call,
+        ): Response = error("not sent")
+    }
+
+    private class ExecuteOnlySubclass : ExecuteOnly()
+
+    private interface TransportWithoutOverride : HttpTransport
+
+    private class ExecuteOnlyThroughInterface : ExecuteOnly(), TransportWithoutOverride
+
+    private open class Async : ExecuteOnly() {
+        override fun executeAsync(
+            request: Request,
+            call: Call,
+        ): CompletionStage<Response>? = CompletableFuture()
+    }
+
+    private class AsyncSubclass : Async()
+
+    private class CovariantAsync : ExecuteOnly() {
+        override fun executeAsync(
+            request: Request,
+            call: Call,
+        ): CompletableFuture<Response> = CompletableFuture()
+    }
+
+    private interface AsyncTransport : HttpTransport {
+        override fun executeAsync(
+            request: Request,
+            call: Call,
+        ): CompletionStage<Response>? = CompletableFuture()
+    }
+
+    private class AsyncThroughInterface : AsyncTransport {
+        override fun execute(
+            request: Request,
+            call: Call,
+        ): Response = error("not sent")
     }
 }

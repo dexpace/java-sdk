@@ -75,16 +75,15 @@ public fun interface HttpTransport : AutoCloseable {
      * Returns `true` when this transport offers a non-blocking [executeAsync] path, or `false`
      * when it falls back to blocking [execute].
      *
-     * By default, inspects whether this concrete class overrides [executeAsync] (whose default on
-     * [HttpTransport] returns `null`). A delegating transport that forwards both [execute] and
-     * [executeAsync] to a wrapped transport should override this method to delegate as well
-     * (`override fun isNonBlocking(): Boolean = delegate.isNonBlocking()`) so pipeline description,
-     * fast-path selection, and nested `asTransport()` classify it accurately.
+     * By default, inspects whether this concrete class overrides [executeAsync], or inherits an
+     * override of it (the default on [HttpTransport] returns `null`). A delegating transport that
+     * forwards both [execute] and [executeAsync] to a wrapped transport should override this method
+     * to delegate as well (`override fun isNonBlocking(): Boolean = delegate.isNonBlocking()`) so
+     * pipeline description, fast-path selection, and nested `asTransport()` classify it accurately.
      */
     public fun isNonBlocking(): Boolean =
         try {
-            javaClass.getMethod("executeAsync", Request::class.java, Call::class.java).declaringClass !=
-                HttpTransport::class.java
+            overridesExecuteAsync(javaClass)
         } catch (_: NoSuchMethodException) {
             false
         }
@@ -104,4 +103,22 @@ public fun interface HttpTransport : AutoCloseable {
     override fun close() {
         // Default no-op.
     }
+}
+
+/**
+ * Whether [type] has an `executeAsync` other than [HttpTransport]'s default.
+ *
+ * A bridge a compiler added is no override: it only calls the method [type] would otherwise inherit, so
+ * that method decides. Kotlin's default `-jvm-default` mode adds one to each class that implements an
+ * interface with default methods, [HttpTransport]'s own included, and javac adds one to a public class
+ * that inherits the method from a package-private class.
+ */
+private fun overridesExecuteAsync(type: Class<*>): Boolean {
+    val method = type.getMethod("executeAsync", Request::class.java, Call::class.java)
+    val owner = method.declaringClass
+    if (!method.isBridge) {
+        return owner != HttpTransport::class.java
+    }
+    return (listOfNotNull(owner.superclass) + owner.interfaces)
+        .any { HttpTransport::class.java.isAssignableFrom(it) && overridesExecuteAsync(it) }
 }
