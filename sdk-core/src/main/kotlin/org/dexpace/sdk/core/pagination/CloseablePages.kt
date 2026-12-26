@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.pagination
 
+import org.dexpace.sdk.core.internal.closeSuppressing
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.util.stream.Stream
@@ -138,9 +139,10 @@ public class CloseablePages<T>
 
         /**
          * Closes the page currently held open (the one being inspected) **and** any page fetched by
-         * a `hasNext()` probe but never returned by `next()`. Safe to call repeatedly. If both
-         * closes fail, the first failure propagates with the second attached as a suppressed
-         * exception, so neither page's connection is leaked.
+         * a `hasNext()` probe but never returned by `next()`. Safe to call repeatedly. Whatever
+         * closing the first page throws, the second is closed too, so neither page's connection is
+         * leaked. If both closes fail, the first failure propagates with the second attached as a
+         * suppressed exception.
          *
          * @throws IOException If a held page's [Page.close] (and thus its [Page.response] close)
          *   fails.
@@ -153,22 +155,12 @@ public class CloseablePages<T>
             current = null
             prefetched = null
 
-            var failure: IOException? = null
-            if (held != null) {
-                try {
-                    held.close()
-                } catch (e: IOException) {
-                    failure = e
-                }
+            try {
+                held?.close()
+            } catch (t: Throwable) {
+                throw closeSuppressing(pending, t)
             }
-            if (pending != null) {
-                try {
-                    pending.close()
-                } catch (e: IOException) {
-                    if (failure == null) failure = e else failure.addSuppressed(e)
-                }
-            }
-            failure?.let { throw it }
+            pending?.close()
         }
 
         private fun closeCurrent() {

@@ -103,6 +103,76 @@ class PagedIterableTest {
     }
 
     @Test
+    fun `close releases the prefetched page whatever closing the held page throws`() {
+        // PAGE-12: close() releases both pages. A caller's ResponseBody may throw an unchecked exception
+        // or an Error from close(), not only an IOException.
+        val failures = listOf(IOException("held"), IllegalStateException("held"), AssertionError("held"))
+        for (heldFailure in failures) {
+            val heldCloses = AtomicInteger(0)
+            val prefetchedCloses = AtomicInteger(0)
+            val view = viewWithPrefetchedPage(heldCloses, prefetchedCloses, heldFailure)
+
+            val thrown = assertFailsWith<Throwable> { view.close() }
+            assertSame(heldFailure, thrown)
+            assertEquals(emptyList(), thrown.suppressed.toList())
+            assertEquals(1, heldCloses.get(), "held page, failing with $heldFailure")
+            assertEquals(1, prefetchedCloses.get(), "prefetched page, after the held page failed with $heldFailure")
+
+            view.close()
+            assertEquals(1, heldCloses.get(), "a second close() must not close the held page again")
+            assertEquals(1, prefetchedCloses.get(), "a second close() must not close the prefetched page again")
+        }
+    }
+
+    @Test
+    fun `close reports the held page's failure with the prefetched page's attached`() {
+        val heldFailure = IllegalStateException("held")
+        val prefetchedFailure = IOException("prefetched")
+        val view = viewWithPrefetchedPage(AtomicInteger(0), AtomicInteger(0), heldFailure, prefetchedFailure)
+
+        val thrown = assertFailsWith<IllegalStateException> { view.close() }
+        assertSame(heldFailure, thrown)
+        assertEquals(listOf<Throwable>(prefetchedFailure), thrown.suppressed.toList())
+    }
+
+    @Test
+    fun `close reports the prefetched page's failure when the held page closes cleanly`() {
+        val heldCloses = AtomicInteger(0)
+        val prefetchedFailure = IllegalStateException("prefetched")
+        val view = viewWithPrefetchedPage(heldCloses, AtomicInteger(0), null, prefetchedFailure)
+
+        assertSame(prefetchedFailure, assertFailsWith<IllegalStateException> { view.close() })
+        assertEquals(1, heldCloses.get())
+    }
+
+    /** A page-level view holding page 1 open with page 2 fetched by a `hasNext()` probe. */
+    private fun viewWithPrefetchedPage(
+        heldCloses: AtomicInteger,
+        prefetchedCloses: AtomicInteger,
+        heldFailure: Throwable?,
+        prefetchedFailure: Throwable? = null,
+    ): CloseablePages<String> {
+        fun page(
+            closes: AtomicInteger,
+            failure: Throwable?,
+            nextLink: String?,
+        ) = Page(
+            closeRecordingResponse(request(), closes, onClose = { failure?.let { throw it } }),
+            listOf("item"),
+            nextLink = nextLink,
+        )
+        val view =
+            PagedIterable(
+                firstPage = { page(heldCloses, heldFailure, nextLink = "n1") },
+                nextPage = { _, _ -> page(prefetchedCloses, prefetchedFailure, nextLink = null) },
+            ).byPage()
+        val pages = view.iterator()
+        pages.next()
+        assertTrue(pages.hasNext())
+        return view
+    }
+
+    @Test
     fun `raw access -- current page response and headers are live inside the loop body`() {
         val closes = AtomicInteger(0)
         threePageIterable(closes, body = "raw-bytes").byPage().use { pages ->
