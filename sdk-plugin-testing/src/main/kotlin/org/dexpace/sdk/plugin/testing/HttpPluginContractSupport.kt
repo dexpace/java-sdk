@@ -46,6 +46,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URL
 import java.net.URLDecoder
+import java.util.EnumSet
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -99,11 +100,12 @@ internal object ContractDefaults {
     fun redirectResponse(
         request: Request,
         location: String,
+        status: Status = Status.FOUND,
     ): Response =
         Response.builder()
             .request(request)
             .protocol(Protocol.HTTP_1_1)
-            .status(Status.FOUND)
+            .status(status)
             .setHeader(HttpHeaderName.LOCATION.caseSensitiveName, location)
             .body(CloseCountingResponseBody.ofText("redirect"))
             .build()
@@ -889,11 +891,15 @@ internal object ContractScenarios {
                 if (req.url.host == ContractDefaults.UNTRUSTED_HOST) {
                     ContractDefaults.okResponse(req)
                 } else {
-                    ContractDefaults.redirectResponse(req, "https://${ContractDefaults.UNTRUSTED_HOST}/redirected")
+                    // A followed 302 re-sends the body, which a one-shot one cannot be; a followed 303 is a GET.
+                    val status = if (req.body == null) Status.FOUND else Status.SEE_OTHER
+                    val location = "https://${ContractDefaults.UNTRUSTED_HOST}/redirected"
+                    ContractDefaults.redirectResponse(req, location, status)
                 }
             }
+            val redirect = Redirect.builder().allowedMethods(EnumSet.allOf(Method::class.java)).follow303(true).build()
             val builder =
-                harness.pipeline(Redirect.builder().build(), plugin)
+                harness.pipeline(redirect, plugin)
                     .secretHeader(ContractDefaults.CONTRACT_SECRET_HEADER)
                     .secretQueryParameter(ContractDefaults.CONTRACT_SECRET_QUERY)
             val pipeline = ContractHelpers.buildOrAssume(builder)
@@ -901,6 +907,7 @@ internal object ContractScenarios {
             ContractHelpers.awaitResponse(route.start(pipeline, request, options), harness).close()
             val untrusted =
                 harness.transport.requests.filter { it.url.host == ContractDefaults.UNTRUSTED_HOST }
+            assertTrue(untrusted.isNotEmpty(), "Expected the redirect to the untrusted origin to be followed")
             for (recorded in untrusted) {
                 assertRequestCarriesNoSecrets(recorded, secretHeaders, secretQueryParams, plantedSecrets)
             }
