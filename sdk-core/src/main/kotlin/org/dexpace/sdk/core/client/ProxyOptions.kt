@@ -18,6 +18,7 @@ import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
+import java.net.URISyntaxException
 import java.util.Collections
 import java.util.regex.Pattern
 import org.dexpace.sdk.core.Builder as SdkBuilder
@@ -244,7 +245,13 @@ public class ProxyOptions private constructor(
     }
 
     public companion object {
-        private val logger = ClientLogger(ProxyOptions::class.java)
+        /**
+         * Logger seam. `internal var` (not `private val`) so tests can inject a fake SLF4J-backed
+         * [ClientLogger] to assert what the invalid-configuration warnings hold. Not part of the public API.
+         */
+        @get:JvmSynthetic
+        @set:JvmSynthetic
+        internal var logger: ClientLogger = ClientLogger(ProxyOptions::class.java)
 
         /** Returns a fresh [Builder] for [ProxyOptions]. */
         @JvmStatic
@@ -334,6 +341,10 @@ public class ProxyOptions private constructor(
         /**
          * Parses a full proxy URL (`http://user:pass@proxy:8080`) into a [ProxyOptions].
          * Returns null on any parse/validation failure (proxies are optional — never throw).
+         *
+         * The warnings never hold [url], nor the [URISyntaxException] that quotes it, as it may carry a
+         * password (XCUT-19). Nor do they pass it through `UrlRedactor`, which masks userinfo only where it
+         * finds an authority and so keeps the password of a value such as `user:pass`.
          */
         private fun parseProxyUrl(
             url: String,
@@ -342,11 +353,10 @@ public class ProxyOptions private constructor(
             val uri =
                 try {
                     URI(url)
-                } catch (t: Exception) {
+                } catch (e: URISyntaxException) {
                     logger.atWarning()
                         .event("proxy.config.invalid")
-                        .field("url", url)
-                        .cause(t)
+                        .field("reason", e.reason)
                         .log("Could not parse proxy URL; ignoring")
                     return null
                 }
@@ -355,7 +365,6 @@ public class ProxyOptions private constructor(
             if (host.isNullOrEmpty()) {
                 logger.atWarning()
                     .event("proxy.config.invalid")
-                    .field("url", url)
                     .log("Proxy URL has no host; ignoring")
                 return null
             }
@@ -367,9 +376,9 @@ public class ProxyOptions private constructor(
             if (rawPort !in 0..MAX_PORT) {
                 logger.atWarning()
                     .event("proxy.config.invalid")
-                    .field("url", url)
+                    .field("host", host)
                     .field("port", rawPort)
-                    .log("Proxy URL port out of range; ignoring")
+                    .log("Proxy URL port missing or out of range; ignoring")
                 return null
             }
 
