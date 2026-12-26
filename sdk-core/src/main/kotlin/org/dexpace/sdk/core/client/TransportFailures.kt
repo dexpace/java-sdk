@@ -1,0 +1,239 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.client
+
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
+import org.dexpace.sdk.core.http.response.exception.NetworkException
+import org.dexpace.sdk.core.http.response.exception.Retryable
+import org.dexpace.sdk.core.internal.Futures
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.io.UncheckedIOException
+import java.net.SocketTimeoutException
+import java.util.IdentityHashMap
+import java.util.concurrent.CancellationException
+
+/**
+ * Shared pre-send checks and failure classification for [HttpTransport] implementations.
+ *
+ * Every transport checks [checkBeforeSend] before writing bytes to the wire and routes native
+ * failures through [classify] or [interrupted], reading [Call]'s flags before exception types so
+ * cancellations and deadlines are classified identically across transports. A non-blocking
+ * [HttpTransport.executeAsync] calls [checkBeforeSendAsync] and [classifyAsync] instead, which
+ * ignore the submitting thread's interrupt flag: that thread is not the call's (TRANSPORT-32).
+ */
+public object TransportFailures {
+    private const val JDK_HTTP_TIMEOUT_CLASS = "java.net.http.HttpTimeoutException"
+
+    /**
+     * Checks [call]'s cancellation flag, deadlines, and the current thread's interrupt status
+     * before a transport dispatches a request.
+     *
+     * @throws InterruptedIOException if [call] is cancelled or the current thread is interrupted.
+     * @throws DeadlineExceededException if [call]'s call deadline has passed.
+     * @throws NetworkException if an attempt deadline has passed while call time remains.
+     */
+    @JvmStatic
+    @Throws(IOException::class)
+    public fun checkBeforeSend(call: Call) {
+        if (call === Call.NONE) {
+            if (Thread.currentThread().isInterrupted) {
+                throw InterruptedIOException(CALL_INTERRUPTED)
+            }
+            return
+        }
+        call.checkFlagsAndDeadlines()
+    }
+
+    /**
+     * Non-blocking pre-send check for [HttpTransport.executeAsync]: enforces [call]'s cancellation
+     * flag and call/attempt deadlines without inspecting the submitting thread's interrupt flag,
+     * which belongs to whichever thread submitted the call, not to the call.
+     *
+     * @throws InterruptedIOException if [call] is cancelled.
+     * @throws DeadlineExceededException if [call]'s call deadline has passed.
+     * @throws NetworkException if an attempt deadline has passed while call time remains.
+     */
+    @JvmStatic
+    @Throws(IOException::class)
+    public fun checkBeforeSendAsync(call: Call) {
+        if (call === Call.NONE) {
+            return
+        }
+        call.checkFlagsAndDeadlinesAsync()
+    }
+
+    /**
+     * Classifies a transport [IOException] against [call]'s state in strict priority order:
+     * 1. [call] cancelled → [InterruptedIOException] (preserving [error] as cause).
+     * 2. Call deadline passed → [DeadlineExceededException].
+     * 3. Current thread interrupted (blocking calls only) → [InterruptedIOException] (flag kept).
+     * 4. Timeout ([SocketTimeoutException], `HttpTimeoutException`, or attempt deadline passed) →
+     *    retryable [NetworkException].
+     * 5. An [IOException] already implementing [Retryable] or carrying a non-retryable [Retryable]
+     *    cause → preserved unchanged; any other [IOException] → retryable [NetworkException].
+     */
+    @JvmStatic
+    public fun classify(
+        error: IOException,
+        call: Call,
+    ): IOException = classify(error, call, isInterrupted = !call.isAsync && Thread.currentThread().isInterrupted)
+
+    private fun classify(
+        error: IOException,
+        call: Call,
+        isInterrupted: Boolean,
+    ): IOException =
+        when {
+            call.isCancelled -> asCancellationException(error, CALL_CANCELLED)
+            call.isCallDeadlineExceededNow() ->
+                if (error is DeadlineExceededException) {
+                    error
+                } else {
+                    DeadlineExceededException(CALL_DEADLINE_EXCEEDED, error)
+                }
+            isInterrupted -> asCancellationException(error, error.message ?: CALL_INTERRUPTED)
+            isTimeoutFailure(error) || call.isAttemptDeadlineExceededNow() ->
+                if (error is NetworkException) {
+                    error
+                } else {
+                    NetworkException(messageOf(error) ?: ATTEMPT_DEADLINE_EXCEEDED, error)
+                }
+            error is Retryable || hasNonRetryableCause(error) -> error
+            else -> NetworkException(messageOf(error), error)
+        }
+
+    /**
+     * Classifies an asynchronously delivered transport failure (potentially wrapped in
+     * `CompletionException` / `ExecutionException`, or arriving as [UncheckedIOException] or
+     * [CancellationException]) against [call]'s flags, returning non-I/O failures untouched. Use it
+     * for the failure an [HttpTransport.executeAsync] stage completes with.
+     *
+     * Unlike [classify], it leaves out the current thread's interrupt flag: the failure arrives on
+     * whichever thread completed the stage or submitted the call, and that thread's interrupt says
+     * nothing about the call.
+     */
+    @JvmStatic
+    public fun classifyAsync(
+        error: Throwable,
+        call: Call,
+    ): Throwable =
+        when (val cause = Futures.unwrap(error)) {
+            is IOException -> classify(cause, call, isInterrupted = false)
+            is UncheckedIOException -> classifyUncheckedIo(cause, call)
+            is CancellationException ->
+                when {
+                    call.isCancelled -> InterruptedIOException(CALL_CANCELLED).apply { initCause(cause) }
+                    call.isCallDeadlineExceededNow() -> DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
+                    else -> error
+                }
+            else -> error
+        }
+
+    /**
+     * Converts an [InterruptedException] caught during a blocking transport call into an
+     * [InterruptedIOException], restoring the current thread's interrupt status first.
+     */
+    @JvmStatic
+    public fun interrupted(
+        error: InterruptedException,
+        call: Call,
+    ): InterruptedIOException {
+        Thread.currentThread().interrupt()
+        val message = if (call.isCancelled) CALL_CANCELLED else (error.message ?: CALL_INTERRUPTED)
+        return InterruptedIOException(message).apply { initCause(error) }
+    }
+
+    /**
+     * Shared re-sendability predicate (SD-55): `true` when [request] has no body or a replayable
+     * body. Shared by Retry, Redirect (REDIR-6), and Auth challenge replay.
+     */
+    @JvmSynthetic
+    internal fun isBodyResendable(request: Request): Boolean {
+        val body = request.body
+        return body == null || body.isReplayable()
+    }
+
+    /**
+     * Shared rules 1 and 2 of the default retry predicate and transport failure classification:
+     * `true` when [call] is cancelled or, for a synchronous call, the current thread is
+     * interrupted, meaning no retry may proceed regardless of exception type or status code.
+     * Asynchronous calls ignore the executing thread's interrupt flag because that thread is not
+     * the caller's (TRANSPORT-32, RETRY-47).
+     */
+    @JvmSynthetic
+    internal fun isCancelledOrInterrupted(call: Call): Boolean =
+        call.isCancelled || (!call.isAsync && Thread.currentThread().isInterrupted)
+
+    private fun classifyUncheckedIo(
+        cause: UncheckedIOException,
+        call: Call,
+    ): IOException =
+        when {
+            call.isCancelled -> InterruptedIOException(CALL_CANCELLED).apply { initCause(cause) }
+            call.isCallDeadlineExceededNow() -> DeadlineExceededException(CALL_DEADLINE_EXCEEDED, cause)
+            else -> NetworkException(cause.message, cause)
+        }
+
+    /**
+     * Newer JDKs (e.g. 27) deliver an unchecked body failure on the async path wrapped in an
+     * `IOException(cause)`, whose message is the cause's `toString()`. Taking the
+     * [UncheckedIOException]'s own message keeps the `java.io.UncheckedIOException: ` prefix out,
+     * so the surfaced message reads the same on every JDK and on both paths.
+     */
+    private fun messageOf(failure: IOException): String? {
+        val wrapped = failure.cause
+        return if (wrapped is UncheckedIOException && failure.message == wrapped.toString()) {
+            wrapped.message
+        } else {
+            failure.message
+        }
+    }
+
+    private fun asCancellationException(
+        error: IOException,
+        fallbackMessage: String,
+    ): InterruptedIOException =
+        // A SocketTimeoutException extends InterruptedIOException but is a timeout, not a
+        // cancellation, so it is wrapped rather than surfaced as the cancellation itself.
+        if (error is InterruptedIOException && error !is SocketTimeoutException) {
+            error
+        } else {
+            InterruptedIOException(fallbackMessage).apply { initCause(error) }
+        }
+
+    private fun isTimeoutFailure(error: IOException): Boolean =
+        error is SocketTimeoutException || error.javaClass.name == JDK_HTTP_TIMEOUT_CLASS
+
+    private fun hasNonRetryableCause(error: Throwable): Boolean {
+        val first = error.cause
+        return when {
+            first == null || first === error -> false
+            first is Retryable -> !first.isRetryable
+            else -> hasNonRetryableDeepCause(error, first)
+        }
+    }
+
+    private fun hasNonRetryableDeepCause(
+        root: Throwable,
+        first: Throwable,
+    ): Boolean {
+        var cur: Throwable? = first.cause ?: return false
+        val seen = IdentityHashMap<Throwable, Boolean>()
+        seen[root] = true
+        seen[first] = true
+        while (cur != null && seen.put(cur, true) == null) {
+            if (cur is Retryable) {
+                return !cur.isRetryable
+            }
+            cur = cur.cause
+        }
+        return false
+    }
+}

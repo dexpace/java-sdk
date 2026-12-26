@@ -708,13 +708,81 @@ class LintTest(unittest.TestCase):
                  ("- **HTTP-36 / BODY-1** (**MUST**): x", "BODY-1", True),
                  ("  - **RETRY-7** (**MUST**): an indented bullet", "RETRY-7", True),
                  # A row of the specification's requirement index.
-                 ("| RECOV-20 | MUST | Recovery | x |", "RECOV-20", True),
+                 ("| RETRY-20 | MUST | Retry and resilience | x |", "RETRY-20", True),
                  # A bold ID in a prose paragraph is a cross-reference.
                  ("Retries back off (**RETRY-7**), as\n**RETRY-7** says.\n", "RETRY-7", False),
                  ("| x | RETRY-7 | y |", "RETRY-7", False)]
         for spec, rid, want in cases:
             with self.subTest(spec=spec, rid=rid):
                 self.assertEqual(skills_lint.defines_requirement(spec, rid), want)
+
+    def test_retired_appendix_d_requirements_are_rejected(self):
+        spec = (
+            "## 9. Retry\n\n"
+            "- **RETRY-7** (**MUST**): active\n\n"
+            "## Appendix C — Consolidated Normative Requirement Index\n\n"
+            "| ID | Level | Subsystem | Requirement |\n"
+            "|---|---|---|---|\n"
+            "| CFG-29 | MUST | Configuration | active |\n\n"
+            "## Appendix Data\n\n"
+            "| ID | Level | Subsystem | Requirement |\n"
+            "|---|---|---|---|\n"
+            "| DATA-1 | MUST | Data | active |\n\n"
+            "## Appendix D — Retired requirements\n\n"
+            "| ID | Successor | Reason |\n"
+            "|---|---|---|\n"
+            "| RECOV-20 | CALL-4 | retired |\n"
+            "| CTX-1 | CALL-1 | retired |\n"
+            "| ASYNC-12 | CALL-10 | retired |\n"
+            "| CFG-30 | RETRY-15 | retired |\n"
+            "| CFG-31 | RETRY-15, RETRY-16 | retired |\n"
+        )
+        self.assertEqual(skills_lint.requirements(spec), {"RETRY-7", "CFG-29", "DATA-1"})
+        for retired in ("RECOV-20", "CTX-1", "ASYNC-12", "CFG-30", "CFG-31"):
+            with self.subTest(retired=retired):
+                self.assertFalse(skills_lint.defines_requirement(spec, retired))
+        self.assertEqual(
+            skills_lint.requirements("## Appendix D — Retired\n\n| CTX-1 | CALL-1 | x |\n"),
+            set(),
+        )
+        # End-to-end lint keeps an active requirement under a heading sharing the Appendix D prefix
+        # (## Appendix Data) and rejects both a retired ID under an active prefix (RETRY-14) and one
+        # whose entire prefix moved to Appendix D (CTX-1).
+        spec_path = self.root / "docs" / "product-spec.md"
+        spec_path.write_text(
+            spec_path.read_text()
+            + "\n## Appendix Data\n\n"
+            "| ID | Level | Subsystem | Requirement |\n|---|---|---|---|\n"
+            "| DATA-1 | MUST | Data | active |\n"
+            "\n## Appendix D — Retired requirements\n\n"
+            "| ID | Successor | Reason |\n|---|---|---|\n"
+            "| RETRY-14 | — | retired |\n| CTX-1 | CALL-1 | retired |\n"
+        )
+        skill = ".claude/skills/java-sdk-good/SKILL.md"
+        write(self.root, skill, GOOD_SKILL + "Per `RETRY-7` and `DATA-1`, not `RETRY-14` or `CTX-1`.\n")
+        n = GOOD_SKILL.count("\n") + 1
+        self.assertEqual(self.lint()[1], [
+            f"{skill}:{n}: requirement RETRY-14 is not defined in docs/product-spec.md",
+            f"{skill}:{n}: requirement CTX-1 is not defined in docs/product-spec.md",
+        ])
+
+    def test_multiline_index_table_and_bold_id_alphanumeric_boundary(self):
+        # Multi-line table not starting at offset 0 requires re.M on INDEX_ROW.
+        table = (
+            "## Appendix C — Consolidated Normative Requirement Index\n\n"
+            "| ID | Level | Subsystem | Requirement |\n"
+            "|---|---|---|---|\n"
+            "| RETRY-20 | MUST | Retry and resilience | x |\n"
+            "| CFG-29 | MUST | Configuration | y |\n"
+        )
+        self.assertEqual(skills_lint.requirements(table), {"RETRY-20", "CFG-29"})
+        # A trailing letter after the digits must not match as a prefix ID (requires
+        # (?![A-Za-z0-9]) on BOLD_IDS).
+        for spec, rid in (("- **RETRY-7a** (**MUST**): x", "RETRY-7"),
+                          ("- **RETRY-7X** (**MUST**): x", "RETRY-7"),
+                          ("- **HTTP-2 / RETRY-7b** (**MUST**): x", "RETRY-7")):
+            with self.subTest(spec=spec, rid=rid):
+                self.assertFalse(skills_lint.defines_requirement(spec, rid))
 
     def test_a_requirement_with_no_spec_to_hold_it_to(self):
         skill = ".claude/skills/java-sdk-good/SKILL.md"

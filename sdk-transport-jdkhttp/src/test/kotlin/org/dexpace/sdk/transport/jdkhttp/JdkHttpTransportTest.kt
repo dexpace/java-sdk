@@ -13,22 +13,28 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import mockwebserver3.junit5.StartStop
 import okio.Buffer
-import org.dexpace.sdk.core.config.Configuration
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.ProxyOptions
+import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.exception.DeadlineExceededException
 import org.dexpace.sdk.core.http.response.exception.NetworkException
-import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
 import org.dexpace.sdk.core.io.BufferedSink
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.io.IoProvider
+import org.dexpace.sdk.core.testing.FixedClock
 import org.dexpace.sdk.core.testing.withProvider
-import org.dexpace.sdk.core.util.ProxyOptions
 import org.dexpace.sdk.io.OkioIoProvider
+import org.dexpace.sdk.plugin.testing.assertDroppedHeaderLoggingModes
 import org.dexpace.sdk.transport.jdkhttp.internal.BodyPublishers
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -51,12 +57,15 @@ import java.util.Optional
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.Flow
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
@@ -73,8 +82,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * MockWebServer-driven matrix exercising [JdkHttpTransport] over the sync [HttpClient] and
- * async [org.dexpace.sdk.core.client.AsyncHttpClient] paths.
+ * MockWebServer-driven matrix exercising [JdkHttpTransport] over [org.dexpace.sdk.core.client.HttpTransport].
  *
  * `Io.installProvider(OkioIoProvider)` is invoked once in `@BeforeTest` — install is
  * idempotent for the same provider so repeated invocations across tests are a no-op.
@@ -138,6 +146,22 @@ class JdkHttpTransportTest {
         assertEquals("/echo", recorded.url.encodedPath)
     }
 
+    @Test
+    fun `a URL naming port 65535 is sent with that port`() {
+        // 65535 is the top of the TCP port range: canSend accepts it, so execute must send it rather
+        // than refuse it (TRANSPORT-38). Through an HTTP proxy the absolute-form target keeps the port.
+        server.enqueue(MockResponse.Builder().code(200).body("top-port").build())
+        val url = URL("http://downstream.example:65535/top-port")
+        assertTrue(transport.canSend(url), "canSend must accept port 65535")
+        proxiedTransport().use { proxied ->
+            proxied.execute(Request.builder().method(Method.GET).url(url).build()).use { response ->
+                assertEquals("top-port", response.body?.string())
+            }
+        }
+        val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        assertEquals("http://downstream.example:65535/top-port", recorded.target)
+    }
+
     // -------- body on a body-forbidden method (GET/HEAD/TRACE/CONNECT) --------
 
     @Test
@@ -145,7 +169,7 @@ class JdkHttpTransportTest {
         // The JDK builder ignores a body on GET/HEAD/TRACE, silently dropping it — and the eager
         // BodyPublishers path would already have drained a small consume-once body into a byte
         // array that is then discarded. The SDK rejects the body at request construction
-        // (Request.RequestBuilder.build), so such a request is never built and never reaches the
+        // (Request.Builder.build), so such a request is never built and never reaches the
         // transport, and no body is consumed for nothing.
         for (method in listOf(Method.GET, Method.HEAD, Method.TRACE, Method.CONNECT)) {
             assertFailsWith<IllegalArgumentException>("expected rejection for $method") {
@@ -181,7 +205,7 @@ class JdkHttpTransportTest {
     fun `executeAsyncReturnsBody`() {
         server.enqueue(MockResponse.Builder().code(200).body("async-hello").build())
         val request = simpleGet("/async-get")
-        val future = transport.executeAsync(request)
+        val future = transport.executeAsync(request, Call.NONE).toCompletableFuture()
         val response = future.get(5, TimeUnit.SECONDS)
         response.use {
             assertEquals(200, it.status.code)
@@ -199,7 +223,7 @@ class JdkHttpTransportTest {
                 .url(server.url("/async-echo").toUrl())
                 .body(RequestBody.create(payload, CommonMediaTypes.TEXT_PLAIN))
                 .build()
-        val response = transport.executeAsync(request).get(5, TimeUnit.SECONDS)
+        val response = transport.executeAsync(request, Call.NONE).toCompletableFuture().get(5, TimeUnit.SECONDS)
         response.use {
             assertEquals(202, it.status.code)
         }
@@ -211,9 +235,9 @@ class JdkHttpTransportTest {
 
     @Test
     fun `perCallTimeoutFiresOnSlowResponse`() {
-        // A short per-call timeout replaces the transport's 30s default response timeout for this
+        // A short per-attempt timeout replaces the transport's 30s default response timeout for this
         // request only. The headers delay comfortably exceeds the 200ms budget, so the JDK's
-        // per-request timeout fires and surfaces as an IOException (HttpTimeoutException).
+        // per-request timeout fires and surfaces as an IOException (NetworkException).
         server.enqueue(
             MockResponse.Builder()
                 .code(200)
@@ -221,10 +245,10 @@ class JdkHttpTransportTest {
                 .headersDelay(800, TimeUnit.MILLISECONDS)
                 .build(),
         )
-        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
+        val options = RequestOptions.builder().attemptTimeout(Duration.ofMillis(200)).build()
         val ex =
             assertFails {
-                transport.execute(simpleGet("/slow-percall"), options).close()
+                Sender.of(transport).send(simpleGet("/slow-percall"), options).close()
             }
         assertTrue(ex is IOException, "expected IOException, got ${ex::class}")
     }
@@ -242,14 +266,14 @@ class JdkHttpTransportTest {
                 .headersDelay(150, TimeUnit.MILLISECONDS)
                 .build(),
         )
-        val generous = RequestOptions.builder().timeout(Duration.ofSeconds(10)).build()
-        transport.execute(simpleGet("/generous-percall"), generous).use { response ->
+        val generous = RequestOptions.builder().attemptTimeout(Duration.ofSeconds(10)).build()
+        Sender.of(transport).send(simpleGet("/generous-percall"), generous).use { response ->
             assertEquals(200, response.status.code)
             assertEquals("on-time", response.body?.source()?.readUtf8())
         }
 
         server.enqueue(MockResponse.Builder().code(200).body("empty-opts").build())
-        transport.execute(simpleGet("/empty-opts"), RequestOptions.EMPTY).use { response ->
+        Sender.of(transport).send(simpleGet("/empty-opts"), RequestOptions.EMPTY).use { response ->
             assertEquals(200, response.status.code)
             assertEquals("empty-opts", response.body?.source()?.readUtf8())
         }
@@ -266,11 +290,16 @@ class JdkHttpTransportTest {
                 .headersDelay(800, TimeUnit.MILLISECONDS)
                 .build(),
         )
-        val options = RequestOptions.builder().timeout(Duration.ofMillis(200)).build()
-        val future = transport.executeAsync(simpleGet("/slow-percall-async"), options)
-        val ex = assertFails { future.get(5, TimeUnit.SECONDS) }
-        assertTrue(ex is ExecutionException, "expected ExecutionException, got ${ex::class}")
-        assertTrue(ex.cause is IOException, "expected IOException cause, got ${ex.cause?.let { it::class }}")
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val options = RequestOptions.builder().attemptTimeout(Duration.ofMillis(200)).build()
+            val future = Sender.of(transport).sendAsync(simpleGet("/slow-percall-async"), options, executor)
+            val ex = assertFails { future.get(5, TimeUnit.SECONDS) }
+            assertTrue(ex is ExecutionException, "expected ExecutionException, got ${ex::class}")
+            assertTrue(ex.cause is IOException, "expected IOException cause, got ${ex.cause?.let { it::class }}")
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     // -------- async adaptation failures --------
@@ -288,7 +317,7 @@ class JdkHttpTransportTest {
                 .url(server.url("/async-adapt-fail").toUrl())
                 .build()
         // Must return a future rather than throwing on the caller's thread.
-        val future = transport.executeAsync(request)
+        val future = transport.executeAsync(request, Call.NONE).toCompletableFuture()
         // Completion is synchronous, not merely eventual: the future is already completed
         // exceptionally on return, before anything is awaited.
         assertTrue(
@@ -323,7 +352,7 @@ class JdkHttpTransportTest {
         val throwingTransport = JdkHttpTransport.create(SyncThrowingDispatchClient(boom))
 
         // Must return a future rather than throwing on the caller's thread.
-        val future = throwingTransport.executeAsync(simpleGet("/async-dispatch-throw"))
+        val future = throwingTransport.executeAsync(simpleGet("/async-dispatch-throw"), Call.NONE).toCompletableFuture()
         // Completion is synchronous, not merely eventual: the future is already completed
         // exceptionally on return, before anything is awaited.
         assertTrue(
@@ -458,32 +487,38 @@ class JdkHttpTransportTest {
     }
 
     @Test
-    fun `droppedHeaderLoggingPolicyIsWiredThroughTheBuilder`() {
-        // Wiring smoke test: a transport built with a non-default DroppedHeaderLogging still adapts
-        // the request, drops the non-token header, and dispatches. The log *level* is not asserted
-        // (tests run on slf4j-nop); the policy decision itself is unit-tested in
-        // RequestAdapterDroppedHeaderLoggingTest.
-        val space = 32.toChar() // 0x20: model-valid printable ASCII, not an RFC 7230 token char
-        server.enqueue(MockResponse.Builder().code(200).body("ok").build())
-        val request =
-            Request.builder()
-                .method(Method.GET)
-                .url(server.url("/policy-wiring").toUrl())
-                .addHeader("X-Uni" + space + "code", "plain")
-                .addHeader("X-Pass-Through", "kept")
+    fun `isNonBlockingReturnsTrue`() {
+        assertTrue(transport.isNonBlocking(), "JdkHttpTransport provides non-blocking executeAsync")
+    }
+
+    @Test
+    fun `droppedHeaderLoggingPolicyIsWiredThroughBuilderAndCreate`() {
+        // End-to-end forwarding test for DroppedHeaderLogging across Builder and create(); the
+        // per-mode dedup rules themselves are also unit-tested in OutboundHeaderPolicyTest.
+        val byoClient =
+            HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build()
-        JdkHttpTransport.builder()
-            .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
-            .droppedHeaderLogging(DroppedHeaderLogging.VERBOSE_ONLY)
-            .build()
-            .use { policyTransport ->
-                policyTransport.execute(request).use { response ->
-                    assertEquals(200, response.status.code)
-                }
-            }
-        val recorded = server.takeRequest()
-        assertNull(recorded.headers["X-Uni" + space + "code"], "non-token name must be dropped under any policy")
-        assertEquals("kept", recorded.headers["X-Pass-Through"])
+        try {
+            assertDroppedHeaderLoggingModes(
+                server = server,
+                loggerName = "test.jdkhttp.dropped-header",
+                eventName = "transport.jdkhttp.header.rejected",
+                factories =
+                    linkedMapOf(
+                        "builder" to { policy ->
+                            JdkHttpTransport.builder()
+                                .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
+                                .droppedHeaderLogging(policy)
+                                .build()
+                        },
+                        "create" to { policy -> JdkHttpTransport.create(byoClient, droppedHeaderLogging = policy) },
+                    ),
+            )
+        } finally {
+            (byoClient as? AutoCloseable)?.close()
+        }
     }
 
     @Test
@@ -501,7 +536,7 @@ class JdkHttpTransportTest {
                 .addHeader("X-Uni" + space + "code", "plain")
                 .addHeader("X-Pass-Through", "kept")
                 .build()
-        val response = transport.executeAsync(request).get(5, TimeUnit.SECONDS)
+        val response = transport.executeAsync(request, Call.NONE).toCompletableFuture().get(5, TimeUnit.SECONDS)
         response.use {
             assertEquals(200, it.status.code)
         }
@@ -514,7 +549,7 @@ class JdkHttpTransportTest {
     fun `expectHeaderDoesNotCrashTheRequest`() {
         // `Expect` is in the JDK's disallowed-header set — setting it directly on
         // HttpRequest.Builder throws IllegalArgumentException. The adapter must pre-drop it
-        // (RestrictedHeaders) so a user-set `Expect: 100-continue` never reaches the builder
+        // (`RequestAdapter.restrictedHeaders`) so a user-set `Expect: 100-continue` never reaches the builder
         // and the request completes normally.
         server.enqueue(MockResponse.Builder().code(200).body("ok").build())
         val request =
@@ -978,7 +1013,7 @@ class JdkHttpTransportTest {
                 Thread.currentThread().interrupt()
                 val future =
                     try {
-                        transport.executeAsync(request)
+                        transport.executeAsync(request, Call.NONE).toCompletableFuture()
                     } finally {
                         // Reads and clears the flag, so the wait below and later tests run uninterrupted.
                         interruptedAfterDispatch = Thread.interrupted()
@@ -1279,28 +1314,28 @@ class JdkHttpTransportTest {
     }
 
     @Test
-    fun `subscriptionStreamFailsCheckedOnceClosed`() {
-        // The other half of the pipe-failure contract: the JDK 11 reader closes the stream at a
-        // normal end-of-stream and then reads it once more, relying on that read's checked "Pipe
-        // closed" being swallowed as end-of-stream. Raised unchecked, it would fail every successful
-        // unknown-length send. So after close() a read must fail with a checked IOException (which
-        // UncheckedIOException is not) — both after a full read and for an abandoned stream.
+    fun `subscriptionStreamReadsAsEndedOnceClosed`() {
+        // The JDK 11 reader closes the stream at a normal end-of-stream and then reads it once more, and
+        // the transport closes the stream of an HTTP/2 upload the server refused early, which a client
+        // that is then granted more window on the connection may read once more. A failure of either read
+        // would fail the exchange, and with it the response the caller may be reading. So a closed stream
+        // is at its end, whether it was read whole, cut off with its writer failed, or never read.
         val bytes = randomBytes(128 * 1024, seed = 1100L)
-        val drained =
-            BodyPublishers.openSubscriptionStreamForTest(
-                RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM),
-            )
-        assertContentEquals(bytes, drained.readBytes())
-        drained.close()
-        assertFailsWith<IOException>("read() after close") { drained.read() }
-        assertFailsWith<IOException>("read(ByteArray) after close") { drained.read(ByteArray(16)) }
 
-        val abandoned =
+        fun open() =
             BodyPublishers.openSubscriptionStreamForTest(
                 RequestBody.create(bytes, CommonMediaTypes.APPLICATION_OCTET_STREAM),
             )
-        abandoned.close()
-        assertFailsWith<IOException>("read() of an abandoned, closed stream") { abandoned.read() }
+
+        val drained = open()
+        assertContentEquals(bytes, drained.readBytes())
+        val cutOff = open()
+        assertContentEquals(bytes.copyOf(16), cutOff.readNBytes(16))
+        for ((label, stream) in listOf("drained" to drained, "cut off" to cutOff, "never read" to open())) {
+            stream.close()
+            assertEquals(-1, stream.read(), "$label: read()")
+            assertEquals(-1, stream.read(ByteArray(16)), "$label: read(ByteArray)")
+        }
     }
 
     @Test
@@ -1715,98 +1750,18 @@ class JdkHttpTransportTest {
     }
 
     @Test
-    fun `jdkFollowedRedirectReplaysOrRefusesTheBody`() {
-        // The JDK also re-sends the body itself when it follows a redirect that keeps the method (here
-        // a 307 to a PUT), which it does with followRedirects(true) or a BYO client's redirect policy,
-        // re-subscribing the body publisher. A replayable streaming body must arrive whole on both
-        // requests. A large one-shot body streams the first request and then cannot be replayed: the
-        // call must fail with the transport-failure type naming the fix, the documented limit, rather
-        // than send an empty body. Paths are unique per case, so a refused redirect's partial request
-        // cannot be mistaken for another case's.
-        val dispatched = java.util.concurrent.LinkedBlockingQueue<RecordedRequest>()
-        server.dispatcher =
-            object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest): MockResponse {
-                    dispatched.add(request)
-                    val path = request.url.encodedPath
-                    return if (path.endsWith("/from")) {
-                        MockResponse.Builder()
-                            .code(307)
-                            .addHeader("Location", path.removeSuffix("/from") + "/to")
-                            .build()
-                    } else {
-                        MockResponse.Builder().code(200).build()
-                    }
-                }
-            }
-        val size = 256 * 1024
-        val bytes = randomBytes(size, seed = 307L)
-        val octets = CommonMediaTypes.APPLICATION_OCTET_STREAM
-        val followers =
-            listOf(
-                "followRedirects(true)" to {
-                    JdkHttpTransport.builder()
-                        .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
-                        .followRedirects(true)
-                        .build()
-                },
-                "BYO Redirect.NORMAL" to {
-                    JdkHttpTransport.create(
-                        HttpClient.newBuilder()
-                            .version(HttpClient.Version.HTTP_1_1)
-                            .followRedirects(HttpClient.Redirect.NORMAL)
-                            .build(),
-                    )
-                },
-            )
-        for ((index, follower) in followers.withIndex()) {
-            val (label, newTransport) = follower
-            newTransport().use { redirecting ->
-                val replayable =
-                    Request.builder()
-                        .method(Method.PUT)
-                        .url(server.url("/redirect-$index-replayable/from").toUrl())
-                        .body(RequestBody.create(bytes, octets))
-                        .build()
-                redirecting.execute(replayable).use { assertEquals(200, it.status.code, label) }
-                val received = dispatched.filter { it.url.encodedPath.startsWith("/redirect-$index-replayable/") }
-                assertEquals(
-                    listOf("/redirect-$index-replayable/from", "/redirect-$index-replayable/to"),
-                    received.map { it.url.encodedPath },
-                    "$label: the JDK must follow the 307 itself",
-                )
-                for (recorded in received) {
-                    assertEquals(size.toString(), recorded.headers["Content-Length"], "$label: length")
-                    assertContentEquals(bytes, recorded.body?.toByteArray(), "$label: identical bytes")
-                }
-
-                val body = CountingNonReplayableBody(size.toLong(), octets)
-                val oneShot =
-                    Request.builder()
-                        .method(Method.PUT)
-                        .url(server.url("/redirect-$index-one-shot/from").toUrl())
-                        .body(body)
-                        .build()
-                assertSendFailsPromptlyWith("supply a replayable body", "$label: one-shot", exact = false) {
-                    redirecting.execute(oneShot).close()
-                }
-                assertEquals(size.toLong(), body.bytesWritten(), "$label: the first request streams the body once")
-            }
-        }
-    }
-
-    @Test
     fun `abandonedStreamingPublisherDoesNotStrandWriter`() {
         // A subscription that is acquired but never drained (connect failure, cancellation
         // before body send) would otherwise leave the writer thread blocked forever in
         // PipedOutputStream.write once the 8 KiB pipe fills. Closing the supplied InputStream must
-        // cancel/interrupt the writer. (The JDK closes it at end-of-stream; a subscription the JDK
-        // cancels without closing the stream is not yet covered, see #328.) We open one
-        // subscription's stream via the test seam, let the writer fill the pipe and park in
-        // write(), then close the stream and assert the writer is released. The stream is closed
-        // only once the body is running: a close that cancels the writer before a pool thread has
-        // started it leaves the body never invoked (correctly: nothing is stranded), so there would
-        // be no running body to release and the release check would fail spuriously.
+        // cancel/interrupt the writer. (The JDK closes it at end-of-stream; the transport closes that
+        // of an upload the JDK gives up on, see `uploadTheServerEndsEarlyReleasesItsWriter` in
+        // JdkHttpTransportContractTest.) We open one subscription's stream via the test seam, let
+        // the writer fill the pipe and park in write(), then close the stream and assert the writer
+        // is released. The stream is closed only once the body is running: a close that cancels the
+        // writer before a pool thread has started it leaves the body never invoked (correctly:
+        // nothing is stranded), so there would be no running body to release and the release check
+        // would fail spuriously.
         val writerEntered = CountDownLatch(1)
         val writerExited = CountDownLatch(1)
         val bytes = randomBytes(512 * 1024, seed = 99L)
@@ -1827,6 +1782,47 @@ class JdkHttpTransportTest {
         )
     }
 
+    @Test
+    fun `releasedUploadEndsForItsReaderOnlyWhenTheExchangeHasAResponse`() {
+        // The JDK 11 client reports a timeout before it closes the connection, while it may still be reading
+        // the body: an end-of-stream there would complete a chunked body that was cut short. A client whose
+        // HTTP/2 upload was refused early may read on too, where a failed read would fail that response.
+        for (hasResponse in listOf(false, true)) {
+            val entered = CountDownLatch(1)
+            val exited = CountDownLatch(1)
+            val publisher = BodyPublishers.adaptBody(SilentWaitingBody(entered, CountDownLatch(1), exited))
+            val drained = CompletableFuture.supplyAsync({ drainPublisher(publisher) }) { Thread(it).start() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "the writer must be running before the release")
+
+            BodyPublishers.release(uploadOf(publisher), hasResponse)
+
+            assertTrue(exited.await(5, TimeUnit.SECONDS), "hasResponse=$hasResponse: the writer must be released")
+            if (hasResponse) {
+                assertEquals(0, drained.get(5, TimeUnit.SECONDS).size)
+            } else {
+                assertReadFailed(assertFails("the body must not read as ended") { drained.get(5, TimeUnit.SECONDS) })
+            }
+        }
+    }
+
+    @Test
+    fun `subscriptionOpenedAfterTheReleaseIsAbandonedAtOnce`() {
+        // A client still connecting when its exchange is cancelled may subscribe to the body afterwards.
+        val body = RequestBody.create(randomBytes(512 * 1024, seed = 98L), CommonMediaTypes.APPLICATION_OCTET_STREAM)
+        val publisher = BodyPublishers.adaptBody(body)
+        BodyPublishers.release(uploadOf(publisher), hasResponse = false)
+
+        assertReadFailed(assertFails("a subscription left open would strand its writer") { drainPublisher(publisher) })
+    }
+
+    private fun uploadOf(publisher: HttpRequest.BodyPublisher): HttpRequest =
+        HttpRequest.newBuilder(server.url("/upload").toUri()).POST(publisher).build()
+
+    private fun assertReadFailed(failure: Throwable) {
+        val chain = generateSequence(failure) { it.cause }.toList()
+        assertTrue(chain.any { it is UncheckedIOException }, "the read must fail unchecked, chain was: $chain")
+    }
+
     // -------- proxy challengeHandler --------
 
     @Test
@@ -1839,14 +1835,14 @@ class JdkHttpTransportTest {
         server.enqueue(MockResponse.Builder().code(200).body("ok").build())
         val proxyAddress = InetSocketAddress("127.0.0.1", freePort())
         val options =
-            ProxyOptions(
-                type = ProxyOptions.Type.HTTP,
-                address = proxyAddress,
-                username = "u",
-                password = "p",
-                challengeHandler = NoopChallengeHandler,
-                bypassAllHosts = true,
-            )
+            ProxyOptions.builder()
+                .type(ProxyOptions.Type.HTTP)
+                .address(proxyAddress)
+                .username("u")
+                .password("p")
+                .challengeHandler(NoopChallengeHandler)
+                .bypassAllHosts(true)
+                .build()
         val proxiedTransport =
             JdkHttpTransport.builder()
                 .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
@@ -1863,20 +1859,45 @@ class JdkHttpTransportTest {
 
     // -------- proxy: opt-in proxyFromEnvironment() --------
 
+    private fun withProxySystemProperties(
+        host: String,
+        port: Int,
+        block: () -> Unit,
+    ) {
+        val entries =
+            listOf(
+                "https.proxyHost" to host,
+                "https.proxyPort" to port.toString(),
+                "http.nonProxyHosts" to "non-matching.invalid",
+                "no.proxy" to null,
+            )
+        val saved = entries.associate { (k, _) -> k to System.getProperty(k) }
+        try {
+            for ((k, v) in entries) {
+                if (v == null) {
+                    System.clearProperty(k)
+                } else {
+                    System.setProperty(k, v)
+                }
+            }
+            block()
+        } finally {
+            for ((k, v) in saved) {
+                if (v == null) {
+                    System.clearProperty(k)
+                } else {
+                    System.setProperty(k, v)
+                }
+            }
+        }
+    }
+
     @Test
     fun `proxyFromEnvironmentAppliesConfiguredProxy`() {
-        // With HTTPS_PROXY pointed at MockWebServer, proxyFromEnvironment() must apply it: a
-        // request to an unresolvable `.example` host still reaches MockWebServer, which is only
-        // possible via the forward proxy (a direct connect would fail DNS).
-        val previous = Configuration.getGlobalConfiguration()
-        try {
-            Configuration.setGlobalConfiguration(
-                Configuration.builder()
-                    .envSource { null }
-                    .propsSource { null }
-                    .put(Configuration.HTTPS_PROXY, "http://${server.hostName}:${server.port}")
-                    .build(),
-            )
+        // With https.proxyHost/https.proxyPort pointed at MockWebServer, proxyFromEnvironment()
+        // must apply it: a request to an unresolvable `.example` host still reaches MockWebServer,
+        // which is only possible via the forward proxy (a direct connect would fail DNS).
+        withProxySystemProperties(server.hostName, server.port) {
             server.enqueue(MockResponse.Builder().code(200).body("via-proxy").build())
             JdkHttpTransport.builder()
                 .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
@@ -1902,25 +1923,15 @@ class JdkHttpTransportTest {
                 recorded.target.contains("downstream.example"),
                 "request must have been forwarded via the env-configured proxy, target was: ${recorded.target}",
             )
-        } finally {
-            Configuration.setGlobalConfiguration(previous)
         }
     }
 
     @Test
     fun `proxyFromEnvironmentIsOptIn`() {
-        // The very same global config carries a proxy, but a builder that does NOT call
-        // proxyFromEnvironment() must ignore it: a direct request lands on MockWebServer with an
+        // The very same proxy system properties are set, but a builder that does NOT call
+        // proxyFromEnvironment() must ignore them: a direct request lands on MockWebServer with an
         // origin-form target, proving no forward proxy was inserted.
-        val previous = Configuration.getGlobalConfiguration()
-        try {
-            Configuration.setGlobalConfiguration(
-                Configuration.builder()
-                    .envSource { null }
-                    .propsSource { null }
-                    .put(Configuration.HTTPS_PROXY, "http://${server.hostName}:${server.port}")
-                    .build(),
-            )
+        withProxySystemProperties(server.hostName, server.port) {
             server.enqueue(MockResponse.Builder().code(200).body("direct").build())
             JdkHttpTransport.builder()
                 .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
@@ -1936,8 +1947,6 @@ class JdkHttpTransportTest {
                 recorded.target,
                 "an opt-out transport must issue an origin-form request (no proxy applied)",
             )
-        } finally {
-            Configuration.setGlobalConfiguration(previous)
         }
     }
 
@@ -2045,7 +2054,7 @@ class JdkHttpTransportTest {
                 .method(Method.GET)
                 .url(URL("http://127.0.0.1:$deadPort/"))
                 .build()
-        val future = transport.executeAsync(request)
+        val future = transport.executeAsync(request, Call.NONE).toCompletableFuture()
         val ex = assertFailsWith<ExecutionException> { future.get(5, TimeUnit.SECONDS) }
         val cause = ex.cause
         assertTrue(cause is NetworkException, "expected NetworkException, got ${cause?.let { it::class }}")
@@ -2095,7 +2104,7 @@ class JdkHttpTransportTest {
                 .headersDelay(800, TimeUnit.MILLISECONDS)
                 .build(),
         )
-        val future = transport.executeAsync(simpleGet("/cancel-me"))
+        val future = transport.executeAsync(simpleGet("/cancel-me"), Call.NONE).toCompletableFuture()
         // give the JDK a moment to schedule the call onto its dispatcher
         Thread.sleep(100)
         val cancelled = future.cancel(true)
@@ -2198,7 +2207,7 @@ class JdkHttpTransportTest {
                     .executor(customExecutor)
                     .build()
             val byoTransport = JdkHttpTransport.create(customClient)
-            val future = byoTransport.executeAsync(simpleGet("/byo-redirect"))
+            val future = byoTransport.executeAsync(simpleGet("/byo-redirect"), Call.NONE).toCompletableFuture()
             // Chain via thenApplyAsync with the SAME executor to confirm the BYO executor is
             // hot-driving completion stages (rather than the JDK's default common pool).
             val response =
@@ -2278,7 +2287,7 @@ class JdkHttpTransportTest {
     ) {
         if (async) {
             try {
-                client.executeAsync(request).get(20, TimeUnit.SECONDS).close()
+                client.executeAsync(request, Call.NONE).toCompletableFuture().get(20, TimeUnit.SECONDS).close()
             } catch (e: ExecutionException) {
                 throw e.cause ?: e
             }
@@ -2316,12 +2325,12 @@ class JdkHttpTransportTest {
         JdkHttpTransport.builder()
             .httpVersion(JdkHttpTransport.HttpVersion.HTTP_1_1)
             .proxy(
-                ProxyOptions(
-                    type = ProxyOptions.Type.HTTP,
-                    address = InetSocketAddress(server.hostName, server.port),
-                    username = "u",
-                    password = "p",
-                ),
+                ProxyOptions.builder()
+                    .type(ProxyOptions.Type.HTTP)
+                    .address(InetSocketAddress(server.hostName, server.port))
+                    .username("u")
+                    .password("p")
+                    .build(),
             )
             .build()
 
@@ -2858,5 +2867,110 @@ class JdkHttpTransportTest {
             responseBodyHandler: HttpResponse.BodyHandler<T>,
             pushPromiseHandler: HttpResponse.PushPromiseHandler<T>?,
         ): CompletableFuture<HttpResponse<T>> = throw failure
+    }
+
+    @Test
+    fun `a deadline that passes on the way into the transport starts no JDK send`() {
+        // TRANSPORT-32: the server alone cannot tell, since a send started with the 1 ms floor
+        // a passed deadline gets also fails before the request reaches it.
+        val counting = SendCountingClient(HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build())
+        JdkHttpTransport.create(counting).use { transport ->
+            val clock = FixedClock()
+            val options = RequestOptions.builder().timeout(Duration.ofSeconds(1)).build()
+            val request = Request.builder().get().url(server.url("/expired").toUrl()).build()
+
+            val sync = HttpPipeline.builder(DeadlinePassingView(transport, clock, async = false)).clock(clock).build()
+            assertFailsWith<DeadlineExceededException> { sync.send(request, options) }
+
+            val async =
+                HttpPipeline.builder(DeadlinePassingView(transport, clock, async = true))
+                    .clock(clock)
+                    .executor { it.run() }
+                    .build()
+            val failure =
+                assertFailsWith<ExecutionException> {
+                    async.sendAsync(request, options).get(5, TimeUnit.SECONDS)
+                }
+            assertTrue(failure.cause is DeadlineExceededException, "async must fail on the deadline: ${failure.cause}")
+
+            assertEquals(0, counting.sends.get(), "no send may start once the deadline has passed")
+            assertEquals(0, server.requestCount)
+        }
+    }
+
+    /** Moves [clock] past the call's one-second deadline once the engine's own check has run. */
+    private class DeadlinePassingView(
+        private val delegate: HttpTransport,
+        private val clock: FixedClock,
+        private val async: Boolean,
+    ) : HttpTransport {
+        override fun execute(
+            request: Request,
+            call: Call,
+        ): Response {
+            clock.advance(Duration.ofSeconds(5))
+            return delegate.execute(request, call)
+        }
+
+        override fun executeAsync(
+            request: Request,
+            call: Call,
+        ): CompletionStage<Response>? {
+            if (!async) {
+                return null
+            }
+            clock.advance(Duration.ofSeconds(5))
+            return delegate.executeAsync(request, call)
+        }
+    }
+
+    /** Forwards to [delegate], counting every `send` and `sendAsync`. */
+    private class SendCountingClient(
+        private val delegate: HttpClient,
+    ) : HttpClient() {
+        val sends: AtomicInteger = AtomicInteger(0)
+
+        override fun cookieHandler(): Optional<CookieHandler> = delegate.cookieHandler()
+
+        override fun connectTimeout(): Optional<Duration> = delegate.connectTimeout()
+
+        override fun followRedirects(): HttpClient.Redirect = delegate.followRedirects()
+
+        override fun proxy(): Optional<ProxySelector> = delegate.proxy()
+
+        override fun sslContext(): SSLContext = delegate.sslContext()
+
+        override fun sslParameters(): SSLParameters = delegate.sslParameters()
+
+        override fun authenticator(): Optional<Authenticator> = delegate.authenticator()
+
+        override fun version(): HttpClient.Version = delegate.version()
+
+        override fun executor(): Optional<Executor> = delegate.executor()
+
+        override fun <T> send(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+        ): HttpResponse<T> {
+            sends.incrementAndGet()
+            return delegate.send(request, responseBodyHandler)
+        }
+
+        override fun <T> sendAsync(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+        ): CompletableFuture<HttpResponse<T>> {
+            sends.incrementAndGet()
+            return delegate.sendAsync(request, responseBodyHandler)
+        }
+
+        override fun <T> sendAsync(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+            pushPromiseHandler: HttpResponse.PushPromiseHandler<T>?,
+        ): CompletableFuture<HttpResponse<T>> {
+            sends.incrementAndGet()
+            return delegate.sendAsync(request, responseBodyHandler, pushPromiseHandler)
+        }
     }
 }

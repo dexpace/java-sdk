@@ -90,8 +90,10 @@ SPEC = "docs/product-spec.md"
 BULLET_LINE = re.compile(r"^[ \t]*- \*\*.*$", re.M)
 BOLD_IDS = re.compile(rf"\*\*({REQUIREMENT_ID}(?: / {REQUIREMENT_ID})*)(?![A-Za-z0-9])")
 # A row of the spec's requirement index, which defines some IDs no bullet line holds:
-# | RECOV-20 | MUST | ... |.
+# | RETRY-20 | MUST | ... |.
 INDEX_ROW = re.compile(rf"^\| ({REQUIREMENT_ID}) \|", re.M)
+# Appendix D lists retired requirements, whose IDs are never reused and no longer defined.
+RETIRED_SECTION = re.compile(r"^## Appendix D\b", re.M)
 SECTION = re.compile(r"(product-spec)(?:\.md)? ?§ ?([0-9]+(?:\.[0-9]+)*)")
 # A § after the name of a document it can be in, a line break between them allowed: the product
 # specification, whose sections SECTION holds to the tree, or an RFC. Any other names no document.
@@ -189,11 +191,13 @@ def path_word(word: str) -> str:
 
 
 def requirements(spec: str) -> set[str]:
-    """Return the ID of each requirement spec defines: one in bold on a bullet line, or one heading
-    a row of its index. A bold ID in a prose paragraph is a cross-reference and defines none."""
-    bold = {rid for line in BULLET_LINE.findall(spec) for ids in BOLD_IDS.findall(line)
+    """Return the ID of each active requirement spec defines: one in bold on a bullet line, or one
+    heading a row of its index, stopping before Appendix D's retired requirements. A bold ID in a
+    prose paragraph is a cross-reference and defines none."""
+    active = RETIRED_SECTION.split(spec, maxsplit=1)[0]
+    bold = {rid for line in BULLET_LINE.findall(active) for ids in BOLD_IDS.findall(line)
             for rid in ids.split(" / ")}
-    return bold | set(INDEX_ROW.findall(spec))
+    return bold | set(INDEX_ROW.findall(active))
 
 
 def defines_requirement(spec: str, rid: str) -> bool:
@@ -322,8 +326,11 @@ class Linter:
         # first one says so.
         spec = root / SPEC
         self.has_spec, self.told_no_spec = spec.is_file(), False
-        self.requirements = requirements(spec.read_text() if self.has_spec else "")
-        self.prefixes = {rid.rsplit("-", 1)[0] for rid in self.requirements}
+        spec_text = spec.read_text() if self.has_spec else ""
+        self.requirements = requirements(spec_text)
+        parts = RETIRED_SECTION.split(spec_text, maxsplit=1)
+        retired = set(INDEX_ROW.findall(parts[1])) if len(parts) > 1 else set()
+        self.prefixes = {rid.rsplit("-", 1)[0] for rid in self.requirements | retired}
         # The tree a clone holds, as load_tree lists it, with each directory above a file: a path
         # on disk that git ignores, such as a local plan or a built binary, is in no clone.
         self.names = {f.rsplit("/", 1)[-1] for f in known}

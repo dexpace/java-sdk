@@ -31,9 +31,9 @@ during initial adoption" and saying to "Tighten incrementally".
 - **Rule.** Rules 9.9 and kotlin-jvm 2.9 allow `synchronized` around a short critical section that
   cannot suspend. Here no code holds a `synchronized` block or `@Synchronized`: a lock is a
   `ReentrantLock` taken by `withLock` (`CLAUDE.md`, "Conventions (enforced …)"), as `lock` in
-  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/steps/BearerTokenAuthStep.kt` is.
-  #512 will forbid both.
-- **Why.** On JDK 21, the target of `sdk-async-virtualthreads`, a virtual thread blocking inside a
+  `sdk-core/src/main/kotlin/org/dexpace/sdk/core/http/pipeline/plugins/Monitor.kt`
+  is. #512 will forbid both.
+- **Why.** On JDK 21 (the runtime `testOnJdk21` exercises), a virtual thread blocking inside a
   monitor pins its carrier thread, where one blocking under a `ReentrantLock` unmounts; #6 set the
   convention for that reason. #13 replaced the published `RequestRecorder` fixture's
   `synchronized` with `withLock`.
@@ -48,41 +48,57 @@ during initial adoption" and saying to "Tighten incrementally".
   (`references/departures.md#no-synchronized-block`), so code passes `lazy` a mode, `PUBLICATION`
   where running the initializer twice is harmless or `NONE` inside a single-threaded scope, or else
   initializes under a `ReentrantLock`. #512 will forbid the default.
-- **Why.** `ccc72c7` moved `DefaultInstrumentationStep`'s metric handles to `PUBLICATION`;
+- **Why.** `ccc72c7` moved the old instrumentation step's metric handles to `PUBLICATION`;
   `sdk-transport-jdkhttp/src/main/kotlin/org/dexpace/sdk/transport/jdkhttp/internal/BodyPublishers.kt`
   still builds its writer executor under a default-mode `by lazy` (#478).
-- **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt' ':!*/RetryRecovery.kt'` lists
-  each default-mode `by lazy` in main sources but `RetryRecovery`'s, code #472 may retire: at
-  `941cb74`, `BodyPublishers.kt`'s alone.
+- **Probe.** `git grep -nE 'by lazy *\{' -- 'sdk-*/src/main/**.kt' 'sdk-*/src/jmh/**.kt'` lists
+  each default-mode `by lazy` in production and benchmark sources; only `BodyPublishers.kt`'s
+  remains until #478 lands.
 
 ## Keep a Java 8 module on its JDK 8 toolchain, not the 21 kotlin-jvm 8.10 asks
 `java-8-modules-on-jdk-8`
 
-- **Rule.** Rule kotlin-jvm 8.10 tests on a JDK 21+ toolchain, and a library on each JDK it supports.
-  Here each published module but `sdk-transport-jdkhttp` (11) and `sdk-async-virtualthreads` (21)
-  compiles Java 8 bytecode on a JDK 8 toolchain that also runs its tests
-  (`CLAUDE.md`, "Conventions (enforced …)"), and CI tests it on no other. A finding asking such a
-  module to compile on 21 or call a newer JDK's API is wrong; one asking to test it on a newer JDK
-  too stands (#523).
+- **Rule.** Rule kotlin-jvm 8.10 tests on JDK 21+. Here every published module but
+  `sdk-transport-jdkhttp` (11) builds and tests Java 8 bytecode on JDK 8 (`CLAUDE.md`); `sdk-core`
+  and the three async adapters also run `testOnJdk21`, while `sdk-io-okio3`,
+  `sdk-transport-okhttp` and `sdk-serde-jackson` test only on JDK 8. Asking a Java 8 module to
+  compile on 21 or call newer APIs is wrong; asking to test the rest on 21 stands (#523).
 - **Why.** #6 kept modules on `jvmToolchain(8)` so the compiler refuses Java 9+ APIs and JDK 8
-  consumers can load the bytecode.
+  consumers load the bytecode.
 - **Probe.** `./gradlew :sdk-io-okio3:test --rerun --info | grep "Starting process 'Gradle Test Executor"`
-  names a JDK 8 `java`, and `grep -c matrix .github/workflows/ci.yml` prints 0.
+  names a JDK 8 `java`, `grep -c matrix .github/workflows/ci.yml` prints 0, and
+  `git grep -l 'id("dexpace.jdk21-tests")' -- '*.kts'` omits `sdk-io-okio3`,
+  `sdk-transport-okhttp` and `sdk-serde-jackson`.
+
+## Compile interfaces with `JvmDefaultMode.NO_COMPATIBILITY`, not rule kotlin-jvm 1.10's compatibility mode
+`jvm-default-no-compatibility`
+
+- **Rule.** Rule kotlin-jvm 1.10 recommends `all-compatibility` for published libraries so callers
+  compiled under the legacy `disable` mode can still link against `DefaultImpls` shims. Here the
+  root `KotlinCompile` block in `build.gradle.kts` sets
+  `jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)` (Kotlin 2.2+'s `-jvm-default=no-compatibility`,
+  matching the guide's `all` mode) across every module, emitting JVM 8 interface default methods
+  without `DefaultImpls` compatibility bridges.
+- **Why.** No release or tag of `java-sdk` has been published, so no downstream bytecode compiled
+  against `DefaultImpls` shims exists, and compatibility mode kept the synthetic shims #469 and
+  #546 removed.
+- **Probe.** `grep -n 'JvmDefaultMode.NO_COMPATIBILITY' build.gradle.kts` names the root compiler
+  option, and `grep -c 'DefaultImpls' */api/*.api` prints 0 for every module.
 
 ## Review the modules detekt skips against the rules it holds elsewhere
 `detekt-skipped-modules-reviewed`
 
-- **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp`,
-  `sdk-async-virtualthreads` and `sdk-shrink-test` disable its task, so a line a change adds there is
-  held in review to detekt's defaults as amended by `config/detekt.yml`, or checked by running detekt
-  in a throwaway worktree with the module's disable block removed, on a JDK below 25, reading
-  findings on the change's lines only.
-- **Why.** `978b208`, `5085d74` and #106 disabled it for a crash detekt 1.23.x has on a JDK 25+ system
-  toolchain, and #8 wrote the skip into `CLAUDE.md`; it holds on CI's JDK 21 too (#326). At
-  `941cb74`, with the blocks removed, detekt crashes on JDK 27; on JDK 21 it runs and fails
-  `sdk-transport-jdkhttp` on findings already there, `sdk-shrink-test` too from `d9b4a86`.
-- **Probe.** Each task prints `SKIPPED` in
-  `./gradlew :sdk-transport-jdkhttp:detekt :sdk-async-virtualthreads:detekt :sdk-shrink-test:detekt --console=plain`.
+- **Rule.** Rule 1.1 has CI run detekt on every module. `sdk-transport-jdkhttp` and
+  `sdk-shrink-test` disable its task, and `:sdk-benchmarks:detekt` reports `NO-SOURCE` because
+  `sdk-benchmarks` holds only `src/jmh`, so lines added in those three modules are held in review
+  to `config/detekt.yml` (or, for the two disabled modules, checked in a throwaway worktree with
+  the disable block removed on a JDK below 25).
+- **Why.** `978b208`, `5085d74` and #106 disabled detekt on JDK 11 modules for a detekt 1.23.x
+  crash on JDK 25+ toolchains (#8, #326); `sdk-benchmarks` has only `src/jmh`, which detekt's
+  default task does not scan. At `941cb74`, removing the blocks crashes on JDK 27 and reports
+  findings on JDK 21 (`d9b4a86` for `sdk-shrink-test`).
+- **Probe.** `./gradlew :sdk-transport-jdkhttp:detekt :sdk-shrink-test:detekt :sdk-benchmarks:detekt --console=plain`
+  prints `SKIPPED` for the first two and `NO-SOURCE` for `sdk-benchmarks`.
 
 ## Hold a function to rule 1.5's 60 lines, though detekt allows 80
 `function-length-sixty-in-review`
@@ -103,7 +119,7 @@ during initial adoption" and saying to "Tighten incrementally".
 - **Rule.** Rules 8.3 and 9.4 name detekt's `TooGenericExceptionCaught` and `SwallowedException`, which
   `config/detekt.yml` turns off. A catch of `Exception` or `Throwable` a change adds, or one that drops
   what it caught, is held to them in review, bar one a requirement in `docs/product-spec.md` asks for,
-  such as `PIPE-29`'s failed future or `OBS-15`'s redaction sentinel.
+  such as `PIPE-57`'s failed future or `OBS-15`'s redaction sentinel.
 - **Why.** `5085d74` turned both off in a file that leaves the guide's value the target
   (`config/detekt.yml:1-3`). #518 asks to turn both on.
 - **Probe.** `grep -n -A1 -E 'SwallowedException:|TooGenericExceptionCaught:' config/detekt.yml` prints

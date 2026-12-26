@@ -55,7 +55,7 @@ public class PagedIterable<T>
             var previous: Page<T>? = null
             return PageWalker(
                 source = {
-                    val page: Page<T>? =
+                    val page =
                         if (!started) {
                             started = true
                             firstPage.fetch(options)

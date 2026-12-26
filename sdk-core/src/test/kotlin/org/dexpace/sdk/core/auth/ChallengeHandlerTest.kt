@@ -21,7 +21,7 @@ class ChallengeHandlerTest {
      * A handler that overrides ONLY the four-argument `handleChallenges` so the
      * three-argument default-method overload exercises the interface's delegating
      * implementation. This is what wires up coverage on `ChallengeHandler.handleChallenges`
-     * (3-arg) and `ChallengeHandler$DefaultImpls`.
+     * (3-arg interface default method).
      */
     private class CapturingHandler(
         private val acceptable: Boolean = true,
@@ -79,5 +79,42 @@ class ChallengeHandlerTest {
         val b = CapturingHandler(acceptable = true)
         val composite = ChallengeHandler.of(a, b)
         assertTrue(composite.canHandle(emptyList()))
+    }
+
+    @Test
+    fun `AuthenticateChallenge implements value equality, hashCode, and toString`() {
+        val a = AuthenticateChallenge("digest", mapOf("realm" to "api", "nonce" to "n1"))
+        val b = AuthenticateChallenge("digest", mapOf("realm" to "api", "nonce" to "n1"))
+        val diffScheme = AuthenticateChallenge("basic", mapOf("realm" to "api", "nonce" to "n1"))
+        val diffParams = AuthenticateChallenge("digest", mapOf("realm" to "other"))
+
+        assertEquals(a, a)
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+        assertFalse(a == diffScheme)
+        assertFalse(a == diffParams)
+        assertFalse(a.equals("not-a-challenge"))
+        assertEquals("AuthenticateChallenge(scheme=digest, parameters={realm=api, nonce=n1})", a.toString())
+    }
+
+    @Test
+    fun `AuthorizationHeader implements value equality, hashCode, and redacts value in toString`() {
+        val secret = "Basic dXNlcjpzdXBlci1zZWNyZXQ="
+        val a = AuthorizationHeader("Authorization", secret)
+        val b = AuthorizationHeader("Authorization", secret)
+        val diffName = AuthorizationHeader("Proxy-Authorization", secret)
+        val diffValue = AuthorizationHeader("Authorization", "Bearer other-token")
+
+        assertEquals(a, a)
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+        assertFalse(a == diffName)
+        assertFalse(a == diffValue)
+        assertFalse(a.equals("not-a-header"))
+
+        val rendered = a.toString()
+        assertFalse(rendered.contains(secret), "toString must not contain the raw credential value")
+        assertFalse(rendered.contains("dXNlcjpzdXBlci1zZWNyZXQ="), "toString must not leak secret payload")
+        assertEquals("AuthorizationHeader(name=Authorization, value=***)", rendered)
     }
 }

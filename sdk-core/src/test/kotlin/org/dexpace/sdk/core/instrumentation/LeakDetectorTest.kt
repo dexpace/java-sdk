@@ -9,7 +9,6 @@ package org.dexpace.sdk.core.instrumentation
 
 import com.sun.management.ThreadMXBean
 import org.dexpace.sdk.core.config.Configuration
-import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.instrumentation.LeakTesting.assertOnlyControlReported
 import org.dexpace.sdk.core.instrumentation.LeakTesting.awaitUntil
 import org.dexpace.sdk.core.instrumentation.LeakTesting.hermeticConfig
@@ -17,9 +16,8 @@ import org.dexpace.sdk.core.instrumentation.LeakTesting.keepAlive
 import org.dexpace.sdk.core.instrumentation.LeakTesting.leakWarnings
 import org.dexpace.sdk.core.instrumentation.LeakTesting.recordingSettings
 import org.dexpace.sdk.core.instrumentation.LeakTesting.resourceOf
-import org.dexpace.sdk.core.instrumentation.LeakTesting.withGlobalConfiguration
 import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakDetection
-import org.dexpace.sdk.core.io.BufferedSource
+import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakSystemProperties
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.slf4j.Logger
 import org.slf4j.MDC
@@ -116,7 +114,7 @@ class LeakDetectorTest {
         // The detector has already resolved its settings, so this change comes after the one-time
         // resolution and must never be read.
         withLeakDetection(null) {
-            withGlobalConfiguration(hermeticConfig(Configuration.DEXPACE_LEAK_DETECTION to "true")) {
+            withLeakSystemProperties("dexpace.leak.detection" to "true") {
                 val tracker = LeakDetector.track(resource, "Late")
                 tracker?.closed()
                 assertNull(tracker, "enablement is read once; a later configuration change must not enable it")
@@ -321,85 +319,47 @@ class LeakDetectorTest {
     }
 
     @Test
-    fun `resolveGlobal contains a failing global configuration`() {
-        val throwing =
-            Configuration(
-                emptyMap(),
-                envSource = Function { throw StackOverflowError("simulated") },
-                propsSource = Function { null },
-            )
-        withGlobalConfiguration(throwing) {
-            assertNull(LeakDetector.resolveGlobal())
-        }
-    }
+    fun `keys set before the first resource enable detection and stack capture in a fresh copy`() {
+        // The whole enable path, from system properties through class initialisation, in a fresh
+        // copy of sdk-core. It stops short of creating a resource: that would start the copy's own
+        // reaper thread, which the single-reaper test above would then count.
+        withLeakSystemProperties(
+            "dexpace.leak.detection" to "true",
+            "dexpace.leak.detection.capture.stack" to "true",
+        ) {
+            IsolatedSdkCoreLoader().use { loader ->
+                val detector = Class.forName(LeakDetector::class.java.name, true, loader)
+                assertSame(loader, detector.classLoader, "the copy under test must be isolated")
+                val settingsField = detector.getDeclaredField("settings").apply { isAccessible = true }
+                val settings = assertNotNull(settingsField.get(null), "the keys must enable detection")
+                assertEquals(true, settings.javaClass.getMethod("getCaptureStack").invoke(settings))
 
-    @Test
-    fun `a fatal error during the one-time resolution cannot break ResponseBody create`() {
-        // The resolution runs in the detector's class initialiser, which has already run in this JVM,
-        // so this drives a fresh copy of sdk-core in its own class loader. Before the fix, one
-        // StackOverflowError there failed the first create() and left the detector class unusable,
-        // so every later create() failed with NoClassDefFoundError.
-        val lookups = AtomicInteger()
-        IsolatedSdkCoreLoader().use { loader ->
-            val envFailsOnce =
-                Function<String, String?> {
-                    if (lookups.getAndIncrement() == 0) throw StackOverflowError("simulated") else null
-                }
-            installGlobalConfiguration(loader, envSource = envFailsOnce)
-
-            val sourceClass = loader.loadClass(BufferedSource::class.java.name)
-            val source = Proxy.newProxyInstance(loader, arrayOf(sourceClass)) { _, _, _ -> error("never read") }
-            val responseBodyClass = loader.loadClass(ResponseBody::class.java.name)
-            assertSame(loader, responseBodyClass.classLoader, "the copy under test must be isolated")
-            val create = responseBodyClass.getMethod("create", sourceClass)
-
-            repeat(CREATES_AFTER_FAILURE) { attempt ->
-                assertNotNull(create.invoke(null, source), "create() attempt ${attempt + 1} must succeed")
+                // A reaper that cannot be started turns the copy off, back to the single-read path.
+                val instance = detector.getField("INSTANCE").get(null)
+                detector.getDeclaredMethod("stopTracking").apply { isAccessible = true }.invoke(instance)
+                assertNull(settingsField.get(null))
+                val track = detector.getMethod("track", Any::class.java, String::class.java)
+                assertNull(track.invoke(null, Any(), "AfterStop"), "a stopped detector must track nothing")
             }
         }
-        // The failing lookup ran (in class initialisation) and nothing read the configuration again.
-        assertEquals(1, lookups.get())
     }
 
     @Test
-    fun `keys set before the first resource enable detection and stack capture in a fresh copy`() {
-        // The whole enable path, from configuration through class initialisation, in a fresh copy of
-        // sdk-core. It stops short of creating a resource: that would start the copy's own reaper
-        // thread, which the single-reaper test above would then count.
-        IsolatedSdkCoreLoader().use { loader ->
-            installGlobalConfiguration(
-                loader,
-                Configuration.DEXPACE_LEAK_DETECTION to "true",
-                Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK to "true",
-            )
-
-            val detector = Class.forName(LeakDetector::class.java.name, true, loader)
-            assertSame(loader, detector.classLoader, "the copy under test must be isolated")
-            val settingsField = detector.getDeclaredField("settings").apply { isAccessible = true }
-            val settings = assertNotNull(settingsField.get(null), "the keys must enable detection")
-            assertEquals(true, settings.javaClass.getMethod("getCaptureStack").invoke(settings))
-
-            // A reaper that cannot be started turns the copy off, back to the single-read path.
-            val instance = detector.getField("INSTANCE").get(null)
-            detector.getDeclaredMethod("stopTracking").apply { isAccessible = true }.invoke(instance)
-            assertNull(settingsField.get(null))
-            val track = detector.getMethod("track", Any::class.java, String::class.java)
-            assertNull(track.invoke(null, Any(), "AfterStop"), "a stopped detector must track nothing")
-        }
-    }
-
-    @Test
-    fun `resolveGlobal reads the global configuration`() {
-        val enabled =
-            hermeticConfig(
-                Configuration.DEXPACE_LEAK_DETECTION to "true",
-                Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK to "true",
-            )
-        withGlobalConfiguration(enabled) {
+    fun `resolveGlobal reads the configured environment and system properties`() {
+        withLeakSystemProperties(
+            "dexpace.leak.detection" to "true",
+            "dexpace.leak.detection.capture.stack" to "true",
+        ) {
             assertTrue(assertNotNull(LeakDetector.resolveGlobal()).captureStack)
         }
-        withGlobalConfiguration(hermeticConfig()) {
-            assertNull(LeakDetector.resolveGlobal())
+        withLeakSystemProperties(
+            "dexpace.leak.detection" to null,
+            "dexpace.leak.detection.capture.stack" to null,
+        ) {
+            assertEquals(
+                LeakDetector.resolve(Configuration.builder().build())?.captureStack,
+                LeakDetector.resolveGlobal()?.captureStack,
+            )
         }
     }
 
@@ -696,30 +656,6 @@ class LeakDetectorTest {
         assertTrue(cpu < wall / 2, "${thread.name} used $usage: spinning, not blocked")
     }
 
-    /**
-     * Installs, as the global configuration of the sdk-core copy in [loader], a configuration that
-     * holds only [overrides] and whose system-property seam finds nothing. Its environment seam is
-     * [envSource], which by default finds nothing either. It goes through reflection because that
-     * copy's `Configuration` is a different class from the one this test compiles against.
-     */
-    private fun installGlobalConfiguration(
-        loader: ClassLoader,
-        vararg overrides: Pair<String, String>,
-        envSource: Function<String, String?> = Function { null },
-    ) {
-        val configClass = loader.loadClass(Configuration::class.java.name)
-        val builder = configClass.getMethod("builder").invoke(null)
-        val builderClass = builder.javaClass
-        builderClass.getMethod("envSource", Function::class.java).invoke(builder, envSource)
-        builderClass.getMethod("propsSource", Function::class.java).invoke(builder, Function<String, String?> { null })
-        val put = builderClass.getMethod("put", String::class.java, String::class.java)
-        for ((name, value) in overrides) {
-            put.invoke(builder, name, value)
-        }
-        val config = builderClass.getMethod("build").invoke(builder)
-        configClass.getMethod("setGlobalConfiguration", configClass).invoke(null, config)
-    }
-
     /** An SLF4J logger whose every method runs [onCall] and then throws. */
     private fun throwingLogger(onCall: () -> Unit): Logger =
         Proxy.newProxyInstance(Logger::class.java.classLoader, arrayOf(Logger::class.java)) { _, _, _ ->
@@ -742,7 +678,9 @@ class LeakDetectorTest {
             name: String,
             resolve: Boolean,
         ): Class<*> {
-            if (!name.startsWith(ISOLATED_PREFIX)) return super.loadClass(name, resolve)
+            if (!name.startsWith(ISOLATED_PREFIX)) {
+                return super.loadClass(name, resolve)
+            }
             val loaded =
                 findLoadedClass(name)
                     ?: try {
@@ -750,7 +688,9 @@ class LeakDetectorTest {
                     } catch (_: ClassNotFoundException) {
                         return super.loadClass(name, resolve)
                     }
-            if (resolve) resolveClass(loaded)
+            if (resolve) {
+                resolveClass(loaded)
+            }
             return loaded
         }
     }
@@ -758,7 +698,6 @@ class LeakDetectorTest {
     private companion object {
         const val RACERS = 8
         const val RACE_TIMEOUT_SECONDS = 30L
-        const val CREATES_AFTER_FAILURE = 3
         const val IDLE_PROBE_MILLIS = 200L
         const val NANOS_PER_MILLI = 1_000_000L
         const val ISOLATED_PREFIX = "org.dexpace.sdk.core."

@@ -18,6 +18,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -62,20 +63,28 @@ class ResponseHandlerTest {
         return ResponseBody.create(source, mediaType, payload.length.toLong())
     }
 
-    // A body that records how many times it was closed and exposes a single-use source.
+    // A body that records resource closes (idempotently per ResponseBody.close() contract)
+    // and source() accesses.
     private class CountingBody(payload: String) : ResponseBody() {
         val closeCount = AtomicInteger(0)
+        val sourceCalls = AtomicInteger(0)
+        private val closed = AtomicBoolean(false)
         private val source = Io.provider.source(payload.toByteArray())
 
         override fun mediaType(): MediaType? = null
 
         override fun contentLength(): Long = -1L
 
-        override fun source(): BufferedSource = source
+        override fun source(): BufferedSource {
+            sourceCalls.incrementAndGet()
+            return source
+        }
 
         override fun close() {
-            closeCount.incrementAndGet()
-            source.close()
+            if (closed.compareAndSet(false, true)) {
+                closeCount.incrementAndGet()
+                source.close()
+            }
         }
     }
 
@@ -190,7 +199,8 @@ class ResponseHandlerTest {
 
         assertEquals("once", parsed.value())
         assertEquals("once", parsed.value())
-        // The string handler closes the body when it parses; parse-once means only one close.
+        // The string handler closes the body when it parses; parse-once means one source read and one close.
+        assertEquals(1, body.sourceCalls.get())
         assertEquals(1, body.closeCount.get())
     }
 

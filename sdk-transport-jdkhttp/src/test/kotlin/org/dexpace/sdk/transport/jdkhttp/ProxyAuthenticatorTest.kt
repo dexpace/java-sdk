@@ -18,7 +18,7 @@ import kotlin.test.assertNull
 
 /**
  * Unit coverage for the proxy [Authenticator] installed by [JdkHttpTransport.Builder] when
- * [org.dexpace.sdk.core.util.ProxyOptions] carries credentials.
+ * [org.dexpace.sdk.core.client.ProxyOptions] carries credentials.
  *
  * The JDK invokes the installed authenticator for both proxy (407) and origin-server (401)
  * challenges. The authenticator must answer **only** proxy challenges whose host/port match

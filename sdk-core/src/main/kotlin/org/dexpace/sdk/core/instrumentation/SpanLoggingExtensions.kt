@@ -17,9 +17,10 @@ import org.slf4j.MDC
  * restores any previous MDC values for those keys (or removes them if previously unset),
  * then closes the underlying scope.
  *
- * For [non-recording spans][Span.isRecording] the MDC push is skipped — non-recording
- * spans have no trace/span identifiers worth attaching — and the call delegates straight
- * to [Span.makeCurrent].
+ * For a span whose [Span.traceId] or [Span.spanId] is all zeros (no trace identity, e.g.
+ * [Span.NOOP]), the MDC push is skipped and the call delegates straight to [Span.makeCurrent].
+ * A non-recording span carrying valid identifiers (such as a sampled-out OpenTelemetry span)
+ * still receives the MDC keys.
  *
  * ## Propagation caveat
  *
@@ -30,19 +31,18 @@ import org.slf4j.MDC
  * future chains, capture and restore manually.
  */
 public fun Span.makeCurrentWithLoggingContext(): TracingScope {
-    // Check isRecording BEFORE calling makeCurrent so that a non-recording span whose
-    // makeCurrent() is not a no-op (e.g. a real OTel non-sampled span that still pushes
-    // propagation context) still has its scope properly returned without the MDC wrapper.
-    // The caller sees the raw scope and is responsible for closing it.
-    if (!isRecording) return makeCurrent()
+    // Check ids BEFORE calling makeCurrent so a span with no trace identity whose
+    // makeCurrent() returns a distinct scope still returns that scope unwrapped.
+    val trace = traceId
+    val span = spanId
+    if (isAllZeros(trace) || isAllZeros(span)) {
+        return makeCurrent()
+    }
     val inner = makeCurrent()
-    val ctx = context
-    val traceId = ctx.traceId.value
-    val spanId = ctx.spanId.value
     val prevTraceId = MDC.get(MDC_TRACE_ID)
     val prevSpanId = MDC.get(MDC_SPAN_ID)
-    MDC.put(MDC_TRACE_ID, traceId)
-    MDC.put(MDC_SPAN_ID, spanId)
+    MDC.put(MDC_TRACE_ID, trace)
+    MDC.put(MDC_SPAN_ID, span)
     return TracingScope {
         try {
             restoreMdc(MDC_TRACE_ID, prevTraceId)
@@ -53,6 +53,8 @@ public fun Span.makeCurrentWithLoggingContext(): TracingScope {
     }
 }
 
+private fun isAllZeros(id: String): Boolean = id.all { it == '0' }
+
 /**
  * Restores a single MDC [key] to its [previous] value: removes the key when it was previously
  * unset, otherwise re-puts the captured value.
@@ -61,8 +63,18 @@ private fun restoreMdc(
     key: String,
     previous: String?,
 ) {
-    if (previous == null) MDC.remove(key) else MDC.put(key, previous)
+    if (previous == null) {
+        MDC.remove(key)
+    } else {
+        MDC.put(key, previous)
+    }
 }
+
+/** Reserved W3C invalid trace id (32 hex zeros). */
+internal const val INVALID_TRACE_ID: String = "00000000000000000000000000000000"
+
+/** Reserved W3C invalid span id (16 hex zeros). */
+internal const val INVALID_SPAN_ID: String = "0000000000000000"
 
 /** SLF4J MDC key for the W3C trace id. Lowercase-dotted to match the SDK's field-naming convention. */
 internal const val MDC_TRACE_ID: String = "trace.id"

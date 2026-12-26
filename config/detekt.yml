@@ -144,9 +144,9 @@ style:
     active: true
   MagicNumber:
     active: true
-    # HTTP status codes, RFC-defined bit masks, pipeline-stage priorities etc. all live as
-    # named property declarations (Status.kt companion-object constants, Stage.kt object
-    # priorities). Allow them; flag only inline-expression numbers.
+    # HTTP status codes, RFC-defined bit masks, retry/buffer limits etc. all live as named
+    # property declarations (e.g. Status.kt companion-object constants). Allow them; flag only
+    # inline-expression numbers.
     ignorePropertyDeclaration: true
     ignoreEnums: true
     ignoreAnnotation: true

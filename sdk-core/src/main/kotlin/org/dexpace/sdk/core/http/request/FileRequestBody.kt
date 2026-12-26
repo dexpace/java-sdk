@@ -10,7 +10,6 @@ package org.dexpace.sdk.core.http.request
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.BufferedSink
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -29,24 +28,14 @@ import java.nio.file.StandardOpenOption
  * construction time. The file's size is captured once and used for the body's lifetime;
  * callers must not modify the file while it is being uploaded.
  *
- * ## Performance hint to transports
+ * ## Transport handling
  *
- * Transports may type-check for [FileRequestBody] to dispatch a zero-copy `sendfile(2)`
- * syscall:
+ * [FileRequestBody] is a distinct public type so a transport can recognize a file and send it its
+ * own way. Neither built-in transport does: OkHttp calls [writeTo] on the thread that sends, and
+ * the JDK transport pipes a file over 64 KiB through a writer thread.
  *
- * ```
- * if (request.body is FileRequestBody) {
- *     FileChannel.open(body.file, READ).use { fc ->
- *         fc.transferTo(body.position, body.count, socketChannel)
- *     }
- * }
- * ```
- *
- * The default [writeTo] uses `FileChannel.transferTo` to a
- * `Channels.newChannel(sink.outputStream())` target — this skips at least one user-space
- * buffer copy and lets the JVM use `transferTo`'s internal fast paths where it can detect
- * them. Without the transport-side check the kernel sendfile is unreachable through the
- * generic [BufferedSink] surface, but the contract still beats a manual byte loop.
+ * [writeTo] copies the slice in chunks of at most 64 KiB, so a large file is never held in memory
+ * whole, and throws an [IOException] when the file ends before [count] bytes.
  *
  * ## Thread-safety
  *
@@ -101,57 +90,13 @@ public class FileRequestBody
 
         @Throws(IOException::class)
         override fun writeTo(sink: BufferedSink) {
+            // Not `transferTo` into `Channels.newChannel(sink.outputStream())`: that channel is interruptible, so
+            // interrupting this thread would close the transport's sink, still in use, from the interrupting thread.
             FileChannel.open(file, StandardOpenOption.READ).use { channel ->
-                // `Channels.newChannel(OutputStream)` returns a WritableByteChannel whose
-                // `close()` ALSO closes the underlying OutputStream (per JDK docs). We do NOT
-                // close `target` explicitly here because doing so would close `sink.outputStream()`,
-                // which is owned by the caller. The wrapper is not AutoCloseable-managed; it will
-                // be reclaimed by GC normally.
-                val target = Channels.newChannel(sink.outputStream())
-                var transferred = 0L
-                while (transferred < count) {
-                    val n = channel.transferTo(position + transferred, count - transferred, target)
-                    if (n <= 0) break
-                    transferred += n
-                }
-                if (transferred < count) {
-                    throw IOException(
-                        "FileRequestBody short-write for $file: transferred $transferred of $count bytes",
-                    )
-                }
-            }
-        }
-
-        /**
-         * Returns a read-only memory-mapped view of the file region `[position, position + count)`.
-         * Useful for local hashing / signature computation without copying bytes onto the heap.
-         *
-         * The returned [ByteBuffer] survives the underlying [FileChannel] close — its lifetime is
-         * tied to GC of the buffer itself, not to any channel. On Linux the unmap is
-         * non-deterministic (it depends on the GC observing the buffer becoming unreachable); on
-         * Windows the mapping is invalidated when the underlying file is deleted while the channel
-         * is open. Hold the buffer reference for as long as you need to read from it, and drop it
-         * promptly to allow the OS to release the file/page mapping.
-         *
-         * **Windows note.** On Windows the file-backed mapping additionally prevents exclusive open
-         * of the file (e.g. by other processes expecting exclusive access) while it exists — another
-         * reason to drop the buffer promptly.
-         *
-         * @throws IllegalStateException if [count] exceeds [Int.MAX_VALUE] (a single ByteBuffer
-         *   cannot address more than ~2 GiB). Map smaller slices manually for larger files.
-         * @throws java.nio.file.NoSuchFileException if the file no longer exists.
-         * @throws java.nio.file.AccessDeniedException if the file is unreadable.
-         * @throws IOException if mapping fails (for example the file was truncated after this body
-         *   was constructed so `position + count` now exceeds the on-disk size).
-         */
-        @Throws(IOException::class)
-        public fun toByteBuffer(): ByteBuffer {
-            check(count <= Integer.MAX_VALUE.toLong()) {
-                "FileRequestBody.toByteBuffer(): mapped region must fit in Int range " +
-                    "(count=$count > ${Integer.MAX_VALUE}). Map a smaller slice manually for larger files."
-            }
-            return FileChannel.open(file, StandardOpenOption.READ).use { ch ->
-                ch.map(FileChannel.MapMode.READ_ONLY, position, count).asReadOnlyBuffer()
+                copyExactly(Channels.newInputStream(channel.position(position)), sink, count, FILE_CHUNK_BYTES)
             }
         }
     }
+
+// Every chunk is a system call here, and 8 KiB ones measurably slow a large upload.
+private const val FILE_CHUNK_BYTES = 64 * 1024

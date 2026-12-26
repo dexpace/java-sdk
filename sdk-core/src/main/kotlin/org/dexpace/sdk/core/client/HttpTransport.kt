@@ -1,0 +1,107 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.client
+
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.internal.UrlParts
+import java.io.IOException
+import java.net.URL
+import java.util.concurrent.CompletionStage
+
+/**
+ * Low-level HTTP transport Service Provider Interface (SPI) invoked by `HttpPipeline`.
+ *
+ * Implementations execute a single HTTP exchange on the wire without following redirects,
+ * performing retries, or answering origin authentication challenges. A delegating transport MUST
+ * pass [Call] unchanged to its delegate (never substituting [Call.NONE]) and delegate [canSend]
+ * and [isNonBlocking] so nested trust roots, abort cascades, and execution-mode classification
+ * remain intact.
+ *
+ * ## Timeouts and cancellation
+ * Transports call [TransportFailures.checkBeforeSend] before sending, bound time-to-headers by
+ * `call.remaining()`, register an abort action via `call.onAbort` where the native client supports
+ * cancellation, and classify native failures through [TransportFailures.classify] and
+ * [TransportFailures.interrupted].
+ *
+ * ## Non-blocking execution
+ * Override [executeAsync] ONLY when the transport starts the exchange without blocking the
+ * calling thread; the default returns `null`, signaling the pipeline engine to run [execute] on
+ * the call's executor instead. The engine calls [executeAsync] only where awaiting its stage frees
+ * the thread: a blocking call, and what an interceptor proceeds to, run [execute] on the thread
+ * they hold, so a non-blocking transport implements both. An [executeAsync] calls
+ * [TransportFailures.checkBeforeSendAsync] before sending and completes its stage with failures
+ * classified by [TransportFailures.classifyAsync], which, unlike their blocking twins, ignore the
+ * submitting thread's interrupt flag.
+ */
+public fun interface HttpTransport : AutoCloseable {
+    /**
+     * Executes a single HTTP exchange for [request] under [call], blocking until response headers
+     * arrive or the exchange fails.
+     *
+     * @throws IOException on transport, timeout, cancellation, or deadline failure.
+     */
+    @Throws(IOException::class)
+    public fun execute(
+        request: Request,
+        call: Call,
+    ): Response
+
+    /**
+     * Executes [request] outside a pipeline using [Call.NONE].
+     *
+     * @throws IOException on transport, timeout, or interrupt failure.
+     */
+    @Throws(IOException::class)
+    public fun execute(request: Request): Response = execute(request, Call.NONE)
+
+    /**
+     * Starts a non-blocking HTTP exchange for [request] under [call] and returns a
+     * [CompletionStage] that completes with the [Response] once headers arrive, or `null` when
+     * this transport does not offer a non-blocking path. A blocking call, and what an interceptor
+     * proceeds to, use [execute] instead.
+     */
+    public fun executeAsync(
+        request: Request,
+        call: Call,
+    ): CompletionStage<Response>? = null
+
+    /**
+     * Returns `true` when this transport offers a non-blocking [executeAsync] path, or `false`
+     * when it falls back to blocking [execute].
+     *
+     * By default, inspects whether this concrete class overrides [executeAsync] (whose default on
+     * [HttpTransport] returns `null`). A delegating transport that forwards both [execute] and
+     * [executeAsync] to a wrapped transport should override this method to delegate as well
+     * (`override fun isNonBlocking(): Boolean = delegate.isNonBlocking()`) so pipeline description,
+     * fast-path selection, and nested `asTransport()` classify it accurately.
+     */
+    public fun isNonBlocking(): Boolean =
+        try {
+            javaClass.getMethod("executeAsync", Request::class.java, Call::class.java).declaringClass !=
+                HttpTransport::class.java
+        } catch (_: NoSuchMethodException) {
+            false
+        }
+
+    /**
+     * Returns `true` when this transport would attempt to send a request to [url] rather than
+     * refusing it before dispatch (for example, rejecting unsupported schemes, malformed hosts, or
+     * out-of-range ports). Defaults to `true`, except for URLs with a malformed authority or path
+     * boundary — an `http` or `https` URL with no authority (RFC 9110 section 4.2.1), a non-empty
+     * authority paired with a non-empty path not starting with `'/'` (RFC 3986 §3.3
+     * `path-abempty`), or an authority containing `'?'`, `'#'`, `'/'`, or `'\\'` — which every
+     * transport refuses (TRANSPORT-38).
+     */
+    public fun canSend(url: URL): Boolean = !UrlParts.hasMalformedAuthorityOrPath(url)
+
+    /** Releases transport-owned resources. Default implementation is a no-op. */
+    override fun close() {
+        // Default no-op.
+    }
+}

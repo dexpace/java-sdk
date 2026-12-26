@@ -7,70 +7,102 @@
 
 package org.dexpace.sdk.transport.jdkhttp.internal
 
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.TransportFailures
+import org.dexpace.sdk.core.internal.Futures
+import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.core.internal.closeSuppressing
+import java.io.IOException
 import java.io.InputStream
+import java.io.UncheckedIOException
 import java.net.http.HttpResponse
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import org.dexpace.sdk.core.http.response.Response as SdkResponse
 
 /**
- * Bridges a JDK `sendAsync` future into the SDK's response future with two cancellation
- * guarantees that a bare `inFlight.thenApply { adapt(it) }` does not provide:
+ * Bridges a JDK `sendAsync` future into an SDK response future under [call] (SD-32, #394, #401):
  *
- *  1. **Propagation** — cancelling the returned future cancels the in-flight JDK exchange, so the
- *     connection is released eagerly instead of running to completion unobserved. A plain
- *     `thenApply` future does not propagate cancellation to its upstream.
- *  2. **No leaked body** — if the JDK delivers the response *after* the consumer has cancelled
- *     (the race window where `thenApply`'s mapping function is simply skipped, orphaning the live
- *     `InputStream`), the adapted response is closed so its connection returns to the pool.
- *
- * @param inFlight the future from `HttpClient.sendAsync(..., BodyHandlers.ofInputStream())`.
- * @param mapError maps a failure delivered through [inFlight] onto the exception the returned
- *   future should complete with — e.g. wrapping a transport [java.io.IOException] as the SDK's
- *   `NetworkException`. Defaults to identity (surface the failure verbatim).
- * @param adapt converts the JDK response into an SDK [SdkResponse]; it must close the response
- *   body itself if it throws (the SDK [ResponseAdapter] does).
+ *  1. **Unified classification** — failures delivered through [inFlight] route through
+ *     [TransportFailures.classifyAsync] with [call], never silently falling back to an identity
+ *     mapper (#401).
+ *  2. **Runtime-aware cancellation** — cancelling the returned future cancels [inFlight] only when
+ *     [supportsNativeCancel] is `true` (JDK 16+); on JDK 11–15, cancelling the native future first
+ *     would complete it with [CancellationException] and prevent `whenComplete` from closing a
+ *     late-arriving response (#243, TRANSPORT-36).
+ *  3. **No leaked body** — any response arriving after the returned future has already settled
+ *     (cancelled or completed) is closed immediately so its connection returns to the pool.
  */
 internal fun bridgeAsyncResponse(
     inFlight: CompletableFuture<HttpResponse<InputStream>>,
-    mapError: (Throwable) -> Throwable = { it },
+    call: Call,
+    supportsNativeCancel: Boolean = Runtime.version().feature() >= NATIVE_CANCEL_MIN_JDK,
     adapt: (HttpResponse<InputStream>) -> SdkResponse,
 ): CompletableFuture<SdkResponse> {
     val result = CompletableFuture<SdkResponse>()
     inFlight.whenComplete { jdkResponse, error ->
-        if (error != null) {
-            result.completeExceptionally(mapError(error))
-        } else {
-            val adapted =
-                try {
-                    adapt(jdkResponse)
-                } catch (t: Throwable) {
-                    // adapt() closes the response body on its own failure; just surface the error.
-                    result.completeExceptionally(t)
-                    return@whenComplete
+        when {
+            error != null -> result.completeExceptionally(TransportFailures.classifyAsync(asIoFailure(error), call))
+            jdkResponse == null ->
+                result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
+            result.isDone -> closeQuietly(jdkResponse.body())
+            call.isCancelled -> {
+                val reported =
+                    closeSuppressing(
+                        jdkResponse.body(),
+                        TransportFailures.classifyAsync(IOException("Call cancelled"), call),
+                    )
+                result.completeExceptionally(reported)
+            }
+            else -> {
+                val adapted =
+                    try {
+                        adapt(jdkResponse)
+                    } catch (t: Throwable) {
+                        result.completeExceptionally(t)
+                        return@whenComplete
+                    }
+                if (!result.complete(adapted)) {
+                    closeQuietly(adapted)
                 }
-            // The consumer may have cancelled `result` while the exchange was completing. In that
-            // race complete() returns false and nothing else will ever close `adapted`, so close it
-            // here to release the connection.
-            if (!result.complete(adapted)) {
-                closeQuietly(adapted)
             }
         }
     }
-    // Propagate cancellation of the returned future to the in-flight JDK exchange.
     result.whenComplete { _, error ->
-        if (error is CancellationException) {
+        if (error is CancellationException && supportsNativeCancel) {
             inFlight.cancel(true)
         }
     }
     return result
 }
 
-/** Best-effort close on a discard path; a failure to close has nothing actionable to surface. */
-private fun closeQuietly(response: SdkResponse) {
-    try {
-        response.close()
-    } catch (_: Exception) {
-        // Intentionally ignored: the response is already being discarded.
+/**
+ * Classifies [error], what a JDK `sendAsync` future failed with, on the thread that called `execute` and
+ * awaited it. The JDK delivers it as it does to an async caller, but an interrupt of this thread is the
+ * caller's own and ends the call whatever the failure's type (TRANSPORT-32).
+ */
+internal fun classifyAwaited(
+    error: ExecutionException,
+    call: Call,
+): Throwable {
+    val cause = asIoFailure(error)
+    val io = cause as? IOException ?: (cause as? UncheckedIOException)?.let { IOException(it.message, it) }
+    return if (io != null && Thread.currentThread().isInterrupted) {
+        TransportFailures.classify(io, call)
+    } else {
+        Futures.unwrap(TransportFailures.classifyAsync(cause, call))
     }
 }
+
+/**
+ * What [error] wraps, with an [InternalError] as an [IOException] (TRANSPORT-20). The JDK client raises that error
+ * itself when an HTTP/2 upload takes window for its next bytes just after the server's early answer closed its
+ * stream. The answer is lost; a retry gets another.
+ */
+private fun asIoFailure(error: Throwable): Throwable {
+    val cause = Futures.unwrap(error)
+    return if (cause is InternalError) IOException(cause.message, cause) else cause
+}
+
+internal const val NATIVE_CANCEL_MIN_JDK: Int = 16

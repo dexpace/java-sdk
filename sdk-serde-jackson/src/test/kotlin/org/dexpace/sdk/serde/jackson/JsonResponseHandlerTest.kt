@@ -28,6 +28,8 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class JsonResponseHandlerTest {
     data class Dto(val name: String, val score: Int)
@@ -147,8 +149,8 @@ class JsonResponseHandlerTest {
         val serde = JacksonSerde.withDefaults()
         val handler = jsonHandlerOrThrow(serde, Dto::class.java)
         val resp = jsonResponse("""{"error":"boom"}""", status = Status.INTERNAL_SERVER_ERROR)
-        // Mirrors handleWith: the handler runs inside response.use { }, so the live response (and its
-        // body) is closed as the block unwinds via the thrown exception.
+        // Mirrors `Sender.sendAsync(request, handler)`: the handler runs inside response.use { }, so
+        // the live response (and its body) is closed as the block unwinds via the thrown exception.
         val ex =
             assertFailsWith<HttpException> {
                 resp.use { handler.handle(it) }
@@ -232,5 +234,22 @@ class JsonResponseHandlerTest {
         assertEquals(Dto("a", 7), parsed.value())
         assertEquals(Dto("a", 7), parsed.value())
         assertEquals(1, body.closeCount.get())
+    }
+
+    @Test
+    fun `jsonHandlerOrThrow quotes an unfollowed redirect's Location redacted`() {
+        val serde = JacksonSerde.withDefaults()
+        val handler = jsonHandlerOrThrow(serde, Dto::class.java)
+        val resp =
+            jsonResponse("", status = Status.FOUND).newBuilder()
+                .setHeader("Location", "https://user:pw@other.example/cb?access_token=SECRET123")
+                .build()
+
+        val failure = assertFailsWith<SerdeException> { handler.handle(resp) }
+
+        val message = failure.message.orEmpty()
+        assertTrue(message.contains("Location=https://"), message)
+        assertFalse(message.contains("pw@"), message)
+        assertFalse(message.contains("SECRET123"), message)
     }
 }

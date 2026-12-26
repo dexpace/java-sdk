@@ -7,13 +7,19 @@
 
 package org.dexpace.sdk.transport.jdkhttp.internal
 
+import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.io.BufferedSource
+import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
+import java.io.UncheckedIOException
+import java.net.ConnectException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpHeaders
@@ -23,28 +29,64 @@ import java.util.Optional
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSession
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.dexpace.sdk.core.http.request.Request as SdkRequest
 import org.dexpace.sdk.core.http.response.Response as SdkResponse
 
 /**
- * Tests for [bridgeAsyncResponse], the seam that gives `executeAsync` its two cancellation
- * guarantees: cancelling the returned future aborts the in-flight JDK exchange, and a response
- * delivered in the cancellation race window is closed rather than leaked.
+ * Tests for [bridgeAsyncResponse] under SD-32 (#243, #394, #401): runtime-gated cancellation
+ * propagation, late-response closure without leaking connections, and unified classification
+ * through `TransportFailures.classifyAsync`.
  */
 class AsyncResponseBridgeTest {
+    @Test
+    fun `a failure awaited on an interrupted caller's thread is the caller's interrupt`() {
+        for (failure in listOf(
+            ConnectException("refused"),
+            UncheckedIOException("body", IOException("body")),
+            InternalError("Expected entry for streamid: 7"),
+        )) {
+            Thread.currentThread().interrupt()
+            val interrupted = classifyAwaited(ExecutionException(failure), Call.NONE)
+            assertTrue(Thread.interrupted(), "the flag is the caller's and must stay set")
+            assertIs<InterruptedIOException>(interrupted, "$failure")
+            assertEquals(failure.message, interrupted.message)
+
+            assertIs<NetworkException>(classifyAwaited(ExecutionException(failure), Call.NONE), "$failure")
+        }
+    }
+
+    @Test
+    fun `the client's own InternalError is a transport failure that Retry can handle`() {
+        val lost = InternalError("Expected entry for streamid: 7")
+        val inFlight = CompletableFuture.failedFuture<HttpResponse<InputStream>>(lost)
+        val async = bridgeAsyncResponse(inFlight, Call.NONE) { trackingResponse(AtomicBoolean(false)) }
+
+        for (failure in listOf(
+            classifyAwaited(ExecutionException(lost), Call.NONE),
+            async.handle { _, e -> e }.get(),
+        )) {
+            assertIs<NetworkException>(failure)
+            assertEquals(lost.message, failure.message)
+        }
+    }
+
     @Test
     fun `normal completion yields the adapted response without closing it`() {
         val inFlight = CompletableFuture<HttpResponse<InputStream>>()
         val closed = AtomicBoolean(false)
         val adapted = trackingResponse(closed)
 
-        val result = bridgeAsyncResponse(inFlight) { adapted }
+        val result = bridgeAsyncResponse(inFlight, Call.NONE, supportsNativeCancel = true) { adapted }
         inFlight.complete(fakeJdkResponse())
 
         assertSame(adapted, result.get(), "consumer must receive the adapted response")
@@ -52,53 +94,78 @@ class AsyncResponseBridgeTest {
     }
 
     @Test
-    fun `cancelling the result cancels the in-flight exchange`() {
+    fun `cancelling the result cancels the in-flight exchange when native cancel is supported`() {
         val inFlight = CompletableFuture<HttpResponse<InputStream>>()
-        val result = bridgeAsyncResponse(inFlight) { trackingResponse(AtomicBoolean(false)) }
+        val result =
+            bridgeAsyncResponse(inFlight, Call.NONE, supportsNativeCancel = true) {
+                trackingResponse(AtomicBoolean(false))
+            }
 
         result.cancel(true)
 
-        assertTrue(inFlight.isCancelled, "cancelling the returned future must abort the JDK exchange")
+        assertTrue(inFlight.isCancelled, "cancelling the returned future must abort the JDK exchange on JDK 16+")
+    }
+
+    @Test
+    fun `cancelling on JDK 11-15 leaves inFlight uncancelled so the late response is closed`() {
+        val inFlight = CompletableFuture<HttpResponse<InputStream>>()
+        val bodyClosed = AtomicBoolean(false)
+        val result =
+            bridgeAsyncResponse(inFlight, Call.NONE, supportsNativeCancel = false) {
+                trackingResponse(AtomicBoolean(false))
+            }
+
+        result.cancel(true)
+        assertFalse(
+            inFlight.isCancelled,
+            "JDK 11-15 must not cancel the native future before the late response arrives",
+        )
+        inFlight.complete(fakeJdkResponse(trackingInputStream(bodyClosed)))
+
+        assertTrue(result.isCancelled)
+        assertTrue(bodyClosed.get(), "late response body must be closed on arrival")
     }
 
     @Test
     fun `a response delivered after cancellation is closed to avoid a leak`() {
-        // A future whose cancel() is a no-op simulates the race where the JDK has already produced
-        // the body when the consumer cancels: the exchange can no longer be aborted, so the bridge
-        // must close the adapted response instead of orphaning its connection.
         val inFlight =
             object : CompletableFuture<HttpResponse<InputStream>>() {
                 override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
             }
-        val closed = AtomicBoolean(false)
-        val adapted = trackingResponse(closed)
+        val bodyClosed = AtomicBoolean(false)
 
-        val result = bridgeAsyncResponse(inFlight) { adapted }
+        val result =
+            bridgeAsyncResponse(inFlight, Call.NONE, supportsNativeCancel = true) {
+                trackingResponse(AtomicBoolean(false))
+            }
         result.cancel(true)
-        // The body arrives after the consumer has already given up.
-        inFlight.complete(fakeJdkResponse())
+        inFlight.complete(fakeJdkResponse(trackingInputStream(bodyClosed)))
 
         assertTrue(result.isCancelled)
-        assertTrue(closed.get(), "a response delivered after cancellation must be closed, not leaked")
+        assertTrue(bodyClosed.get(), "a response delivered after cancellation must be closed, not leaked")
     }
 
     @Test
-    fun `an exceptional exchange completes the result exceptionally`() {
+    fun `an exceptional exchange classifies IOException into retryable NetworkException`() {
         val inFlight = CompletableFuture<HttpResponse<InputStream>>()
-        val result = bridgeAsyncResponse(inFlight) { error("adapt must not run on a failed exchange") }
-        val boom = java.io.IOException("boom")
+        val result =
+            bridgeAsyncResponse(inFlight, Call.NONE, supportsNativeCancel = true) {
+                error("adapt must not run on a failed exchange")
+            }
+        val boom = IOException("boom")
 
         inFlight.completeExceptionally(boom)
 
         val ex = assertFailsWith<ExecutionException> { result.get() }
-        assertSame(boom, ex.cause)
+        val cause = assertIs<NetworkException>(ex.cause)
+        assertSame(boom, cause.cause)
     }
 
     @Test
     fun `an adapt failure on a delivered response completes the result exceptionally`() {
         val inFlight = CompletableFuture<HttpResponse<InputStream>>()
-        val boom = java.io.IOException("adapt failed")
-        val result = bridgeAsyncResponse(inFlight) { throw boom }
+        val boom = IOException("adapt failed")
+        val result = bridgeAsyncResponse(inFlight, Call.NONE, supportsNativeCancel = true) { throw boom }
 
         inFlight.complete(fakeJdkResponse())
 
@@ -106,9 +173,42 @@ class AsyncResponseBridgeTest {
         assertSame(boom, ex.cause, "an adaptation failure must surface to the caller")
     }
 
+    @Test
+    fun `a response adapted after the result settled is closed exactly once`() {
+        val inFlight = CompletableFuture<HttpResponse<InputStream>>()
+        val closes = AtomicInteger()
+        val bridged = AtomicReference<CompletableFuture<SdkResponse>>()
+        val result =
+            bridgeAsyncResponse(inFlight, Call.NONE, supportsNativeCancel = true) {
+                // The caller cancels while the response is being adapted, so the adapted response
+                // loses the completion race and no caller will receive it (TRANSPORT-9, SEAM-30).
+                bridged.get().cancel(true)
+                countingResponse(closes)
+            }
+        bridged.set(result)
+
+        inFlight.complete(fakeJdkResponse())
+
+        assertTrue(result.isCancelled, "the caller's cancel must settle the result")
+        assertEquals(1, closes.get(), "the adapted response that lost the race must be closed exactly once")
+    }
+
     // ----------------- Helpers -----------------
 
-    private fun trackingResponse(closed: AtomicBoolean): SdkResponse =
+    private fun trackingInputStream(closed: AtomicBoolean): InputStream =
+        object : InputStream() {
+            override fun read(): Int = -1
+
+            override fun close() {
+                closed.set(true)
+            }
+        }
+
+    private fun trackingResponse(closed: AtomicBoolean): SdkResponse = responseClosing { closed.set(true) }
+
+    private fun countingResponse(closes: AtomicInteger): SdkResponse = responseClosing { closes.incrementAndGet() }
+
+    private fun responseClosing(onClose: () -> Unit): SdkResponse =
         SdkResponse.builder()
             .request(
                 SdkRequest.builder().url("https://api.example.test/x").method(Method.GET).build(),
@@ -124,14 +224,13 @@ class AsyncResponseBridgeTest {
                     override fun source(): BufferedSource = error("body must not be read in this test")
 
                     override fun close() {
-                        closed.set(true)
+                        onClose()
                     }
                 },
             )
             .build()
 
-    /** Minimal [HttpResponse]; the test [adapt] ignores it, so only the type needs to be satisfied. */
-    private fun fakeJdkResponse(): HttpResponse<InputStream> =
+    private fun fakeJdkResponse(bodyStream: InputStream = InputStream.nullInputStream()): HttpResponse<InputStream> =
         object : HttpResponse<InputStream> {
             override fun statusCode(): Int = SC_OK
 
@@ -141,7 +240,7 @@ class AsyncResponseBridgeTest {
 
             override fun headers(): HttpHeaders = HttpHeaders.of(emptyMap<String, List<String>>()) { _, _ -> true }
 
-            override fun body(): InputStream = InputStream.nullInputStream()
+            override fun body(): InputStream = bodyStream
 
             override fun sslSession(): Optional<SSLSession> = Optional.empty()
 

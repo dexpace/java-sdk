@@ -86,8 +86,10 @@ class BasicChallengeHandlerTest {
     }
 
     @Test
-    fun `empty password is rejected at construction`() {
-        assertFailsWith<IllegalArgumentException> { BasicChallengeHandler("u", "") }
+    fun `empty password is accepted`() {
+        val handler = BasicChallengeHandler("sk_test_123", "")
+        val result = handler.handleChallenges(Method.GET, uri, listOf(basicChallenge))
+        assertEquals("Basic c2tfdGVzdF8xMjM6", result?.value)
     }
 
     @Test
@@ -100,7 +102,7 @@ class BasicChallengeHandlerTest {
     }
 
     @Test
-    fun `whitespace-only password is accepted (RFC 7617 allows empty password)`() {
+    fun `whitespace-only password is accepted`() {
         // RFC 7617 permits a colon-separated pair where the password may be blank.
         val handler = BasicChallengeHandler("u", " ")
         val result = handler.handleChallenges(Method.GET, uri, listOf(basicChallenge))
@@ -115,5 +117,15 @@ class BasicChallengeHandlerTest {
         // Same reference would be ideal but a String equality assertion is what
         // we need to verify — handler shouldn't recompute base64 each call.
         assertEquals(first, second)
+    }
+
+    @Test
+    fun `a username containing a colon is refused`() {
+        // RFC 7617 section 2: the server splits user-pass at the first colon, so it would read
+        // user "al" with password "ice:pw".
+        val failure = kotlin.test.assertFailsWith<IllegalArgumentException> { BasicChallengeHandler("al:ice", "pw") }
+        kotlin.test.assertTrue(failure.message.orEmpty().contains("':'"), failure.message)
+        // A colon in the password is the RFC's own example of a valid credential.
+        BasicChallengeHandler("aladdin", "open:sesame")
     }
 }

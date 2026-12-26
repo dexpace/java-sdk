@@ -110,11 +110,8 @@ public abstract class OpenEnum<K : Enum<K>, V : Enum<V>> protected constructor(
      * Equal when [other] is an instance of the same concrete class carrying the same [rawValue].
      * Different open-enum types never compare equal, even when their wire strings match.
      */
-    final override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is OpenEnum<*, *> || other.javaClass != javaClass) return false
-        return rawValue == other.rawValue
-    }
+    final override fun equals(other: Any?): Boolean =
+        this === other || (other is OpenEnum<*, *> && other.javaClass == javaClass && rawValue == other.rawValue)
 
     // The class name, not the Class identity hash, so the hash (and hash-ordered iteration) is the
     // same on every run.
@@ -150,10 +147,9 @@ public abstract class OpenEnum<K : Enum<K>, V : Enum<V>> protected constructor(
     public class Descriptor<K : Enum<K>, V : Enum<V>>(
         known: List<K>,
         values: List<V>,
-        unknown: V,
+        private val unknown: V,
         wireValue: Function<in K, String>,
     ) {
-        private val unknown: V = unknown
         private val knownByWire: Map<String, K>
         private val valueByKnown: Map<K, V>
 

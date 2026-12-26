@@ -22,6 +22,9 @@ import org.dexpace.sdk.core.serde.TypeRef
 import org.dexpace.sdk.core.serde.deserialize
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.SequenceInputStream
 import java.time.Instant
 import java.util.Optional
 import kotlin.test.Test
@@ -29,6 +32,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class JacksonSerdeTest {
@@ -237,6 +241,33 @@ class JacksonSerdeTest {
         val dto: Inner = serde.deserializeAs(tracker, object : TypeReference<Inner>() {})
         assertEquals(Inner("s", 5), dto)
         assertEquals(0, tracker.closeCount, "deserializeAs(InputStream, TypeReference) must not close the stream")
+    }
+
+    @Test
+    fun `an I-O error of the stream while a list element is read propagates unwrapped`() {
+        // Jackson wraps whatever is thrown while it reads an element of a collection in a JsonMappingException.
+        val serde = JacksonSerde.withDefaults()
+        val reads =
+            listOf<Pair<String, (InputStream) -> Any>>(
+                "Class" to { serde.deserializer.deserialize(it, Batch::class.java) },
+                "TypeRef" to { serde.deserializer.deserialize(it, object : TypeRef<List<Inner>>() {}) },
+                "TypeReference" to { serde.deserializeAs(it, object : TypeReference<List<Inner>>() {}) },
+            )
+        for ((overload, read) in reads) {
+            val list = """[{"tag":"a","score":1},{"tag":"b","sc"""
+            val json = if (overload == "Class") """{"items":$list""" else list
+            val reset = IOException("Connection reset")
+            val broken = SequenceInputStream(json.byteInputStream(), FailingInputStream(reset))
+            assertSame(reset, assertFailsWith<IOException>(overload) { read(broken) }, overload)
+            // The same text with no I/O error is malformed input.
+            assertFailsWith<DeserializationException>(overload) { read(json.byteInputStream()) }
+        }
+    }
+
+    data class Batch(val items: List<Inner>)
+
+    private class FailingInputStream(private val failure: IOException) : InputStream() {
+        override fun read(): Int = throw failure
     }
 
     // ----- T10: from(mapper) must register TristateModule (silent-corruption fix) -----

@@ -21,7 +21,7 @@ package org.dexpace.sdk.core.http.request
  *   and is discouraged rather than illegal. The SDK rejects a body on all four as one consistent
  *   policy, because the reference transports otherwise diverge on the case — OkHttp throws
  *   `IllegalArgumentException`, the JDK builder silently ignores the body — so it is rejected once
- *   at request construction (see `Request.RequestBuilder.build`) rather than left to behave
+ *   at request construction (see `Request.Builder.build`) rather than left to behave
  *   differently per transport.
  */
 @Suppress("unused")
@@ -50,9 +50,8 @@ public enum class Method(public val permitsRequestBody: Boolean) {
 
 /**
  * HTTP methods that are idempotent per RFC 9110 §9.2.2 and therefore safe to replay without a
- * replayable request body. Single canonical source both retry defaults derive from:
- * `RetrySettings.DEFAULT_RETRYABLE_METHODS` (the configurable retry allow-list) and the inherent
- * replay-safety gate in `RetryPolicySupport`. `linkedSetOf` fixes a stable iteration order.
+ * replayable request body. Single canonical source read by the inherent replay-safety gate in
+ * `RetryStage` (HTTP-9, RETRY-5). `linkedSetOf` fixes a stable iteration order.
  */
 internal val IDEMPOTENT_METHODS: Set<Method> =
     linkedSetOf(Method.GET, Method.HEAD, Method.OPTIONS, Method.PUT, Method.DELETE)

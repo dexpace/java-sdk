@@ -27,10 +27,19 @@ include("sdk-io-okio3")
 include("sdk-async-coroutines")
 include("sdk-async-reactor")
 include("sdk-async-netty")
-include("sdk-async-virtualthreads")
 include("sdk-transport-okhttp")
 include("sdk-transport-jdkhttp")
 include("sdk-serde-jackson")
+
+// Unpublished conformance kit (HttpTransportContract, PluginHarness, HttpPluginContract).
+// Targets Java 8 so every module's test suite can depend on it; excluded from publication and
+// binary-compatibility snapshots, included in the root Kover aggregate (SD-76, SD-77).
+include("sdk-plugin-testing")
+
+// Unpublished OpenTelemetry tracer bridge (SD-102). Targets Java 8; excluded from publication
+// and binary-compatibility snapshots until the BOM/support-matrix work lands, included in the
+// root Kover aggregate.
+include("sdk-instrumentation-otel")
 
 // Test-only, unpublished: runs R8 against a consumer of the SDK to verify the toolkit survives
 // downstream shrinking with its shipped consumer keep-rules. Kept out of the kover aggregate and
@@ -41,3 +50,7 @@ include("sdk-shrink-test")
 // a transport, a serde, and a full HTTP pipeline against an embedded server. Unpublished,
 // excluded from the binary-compatibility and coverage gates (see root build.gradle.kts).
 include("sdk-example")
+
+// Unpublished JMH benchmarks and per-call allocation gate for sdk-core call paths. Kept out of
+// the kover aggregate and the binary-compatibility snapshot (see root build.gradle.kts).
+include("sdk-benchmarks")

@@ -58,7 +58,7 @@ class ResponseExtensionsTest {
         return builder.build()
     }
 
-    // ---- throwOnError (T3) -----------------------------------------------------------
+    // ---- throwOnError ----------------------------------------------------------------
 
     @Test
     fun `throwOnError returns same instance for 2xx`() {
@@ -171,6 +171,50 @@ class ResponseExtensionsTest {
         assertEquals(Status.INTERNAL_SERVER_ERROR, ex.status)
     }
 
+    @Test
+    fun `throwOnError releases response abortHandle for both body and null-body error responses`() {
+        for (bodyText in listOf("error payload", null)) {
+            val call =
+                org.dexpace.sdk.core.client.Call(
+                    id = 42L,
+                    options = org.dexpace.sdk.core.http.request.RequestOptions.EMPTY,
+                    clock = org.dexpace.sdk.core.config.Clock.SYSTEM,
+                )
+            var abortHookFired = false
+            call.onAbort { abortHookFired = true }
+            val r = response(Status.INTERNAL_SERVER_ERROR, bodyText)
+            r.abortHandle = call
+
+            val ex = assertFailsWith<HttpException> { r.throwOnError() }
+            assertEquals(Status.INTERNAL_SERVER_ERROR, ex.status)
+            assertNull(
+                r.abortHandle,
+                "throwOnError must close original response and release abortHandle (body=$bodyText)",
+            )
+            // Cancelling the call after throwOnError must not fire the released attempt abort hook (CALL-7).
+            call.cancel(byDeadline = false)
+            assertTrue(!abortHookFired, "attempt abort hook must have been reset by response.close() (body=$bodyText)")
+        }
+    }
+
+    @Test
+    fun `peek replays prefix then streams tail and isolates preview copies`() {
+        val fullPayload = "prefix-and-tail-bytes"
+        val r = response(Status.OK, fullPayload)
+        val peeked = r.peek(6L)
+        val preview = peeked.preview()
+        assertEquals("prefix", preview.decodeToString())
+        // Mutating the returned preview must not disturb future preview() calls or the response body.
+        preview[0] = 'X'.code.toByte()
+        assertEquals("prefix", peeked.preview().decodeToString())
+
+        peeked.response.use { resp ->
+            val src = assertNotNull(resp.body).source()
+            assertEquals("pre", src.readUtf8(3L))
+            assertEquals("fix-and-tail-bytes", src.readUtf8())
+        }
+    }
+
     // ---- throwOnError truncation -------------------------------------------------
 
     @Test
@@ -191,7 +235,7 @@ class ResponseExtensionsTest {
         assertEquals(oneMib, bytes.size)
     }
 
-    // ---- HttpException.bodyAs (T3) ---------------------------------------------------
+    // ---- HttpException.bodyAs --------------------------------------------------------
 
     data class ErrorPayload(val code: String)
 
@@ -252,7 +296,7 @@ class ResponseExtensionsTest {
         assertTrue(closed, "ResponseBody.close() must be called even when the deserializer throws")
     }
 
-    // ---- Response.deserialize (T9) ---------------------------------------------------
+    // ---- Response.deserialize --------------------------------------------------------
 
     data class User(val id: Int)
 

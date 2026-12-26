@@ -1,0 +1,336 @@
+/*
+ * Copyright (c) 2026 dexpace and Omar Aljarrah
+ *
+ * Licensed under the MIT License. See LICENSE in the project root.
+ * SPDX-License-Identifier: MIT
+ */
+
+package org.dexpace.sdk.core.http.pipeline
+
+import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
+import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.testing.FakeHttpTransport
+import org.dexpace.sdk.core.testing.ManualScheduler
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.Executor
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class DescribeTest {
+    private class BlockingFakeTransport : HttpTransport {
+        override fun execute(
+            request: Request,
+            call: Call,
+        ): Response =
+            Response.builder()
+                .request(request)
+                .status(Status.OK)
+                .protocol(Protocol.HTTP_1_1)
+                .build()
+    }
+
+    private class NonBlockingFakeTransport : HttpTransport {
+        override fun execute(
+            request: Request,
+            call: Call,
+        ): Response =
+            Response.builder()
+                .request(request)
+                .status(Status.OK)
+                .protocol(Protocol.HTTP_1_1)
+                .build()
+
+        override fun executeAsync(
+            request: Request,
+            call: Call,
+        ): CompletionStage<Response> = CompletableFuture.completedFuture(execute(request, call))
+    }
+
+    @Test
+    fun `golden text 1 - empty blocking pipeline via Sender of and after removing defaults`() {
+        val emptyViaSender = Sender.of(BlockingFakeTransport()) as HttpPipeline
+        val emptyViaRemove =
+            HttpPipeline.builder(BlockingFakeTransport())
+                .remove(Redirect.ID)
+                .remove(Retry.ID)
+                .build()
+        val expected =
+            """
+            HttpPipeline
+              transport: BlockingFakeTransport (blocking)
+              executor: none
+              scheduler: none
+              plugins: none
+              interceptors (hold threads): none
+              slots: none
+              trusted origins: call trust root only
+              secret headers: Authorization, Cookie, Proxy-Authorization
+              secret query parameters: none
+              side pipeline: built on first use (inherits transport, executor, scheduler, clock, trust)
+            """.trimIndent() + "\n"
+        assertEquals(expected, emptyViaSender.describe())
+        assertEquals(expected, emptyViaRemove.describe())
+    }
+
+    @Test
+    fun `golden text 2 - default pipeline installs Redirect and Retry`() {
+        val pipeline = HttpPipeline.builder(BlockingFakeTransport()).build()
+        val expectedSlots =
+            "Redirect: maxHops=3, follow303=false, allowSchemeDowngrade=false, " +
+                "Retry: Retry(maxRetries=2, baseDelay=PT0.2S, maxDelay=PT8S, maxWait=PT1M, " +
+                "idempotencyHeader=Idempotency-Key)"
+        val expected =
+            """
+            HttpPipeline
+              transport: BlockingFakeTransport (blocking)
+              executor: none
+              scheduler: none
+              plugins:
+                - dexpace.redirect (version=none, requires=[])
+                - dexpace.retry (version=none, requires=[])
+              interceptors (hold threads): none
+              slots: $expectedSlots
+              trusted origins: call trust root only
+              secret headers: Authorization, Cookie, Proxy-Authorization
+              secret query parameters: none
+              side pipeline: built on first use (inherits transport, executor, scheduler, clock, trust)
+            """.trimIndent() + "\n"
+        assertEquals(expected, pipeline.describe())
+    }
+
+    @Test
+    fun `golden text 3 - configured pipeline with plugins, constraints, interceptors, mismatch warning, and secrets`() {
+        val plantedKey = "PLANTED_DESCRIBE_SECRET_9918"
+        val pipeline = buildConfiguredMismatchPipeline(plantedKey)
+        val expectedSlots =
+            "Redirect: maxHops=3, follow303=false, allowSchemeDowngrade=false, " +
+                "Retry: Retry(maxRetries=2, baseDelay=PT0.2S, maxDelay=PT8S, maxWait=PT1M, " +
+                "idempotencyHeader=Idempotency-Key), " +
+                "Auth: authenticators=[ApiKeyAuthenticator(scheme=apiKey, header=X-Api-Key)], defaultSecurity=none"
+        val expected =
+            """
+            HttpPipeline
+              transport: BlockingFakeTransport (blocking)
+              executor: configured
+              scheduler: configured
+              plugins:
+                - dexpace.redirect (version=none, requires=[])
+                - dexpace.retry (version=none, requires=[])
+                - dexpace.idempotency (version=none, requires=[])
+                - dexpace.auth (version=none, requires=[])
+                - acme.metrics (version=2.0.0, requires=[acme.trace])
+                - acme.trace (version=1.2.0, requires=[])
+              CALL.intercept:
+                - acme.metrics (entry order)
+              CALL.onRequest:
+                - dexpace.idempotency (entry order)
+                - acme.trace (entry order)
+                - acme.metrics (constraint after acme.trace)
+              CALL.onResponse:
+                - acme.trace (entry order)
+              ATTEMPT.onRequest:
+                - acme.metrics (entry order)
+              interceptors (hold threads):
+                - CALL: acme.metrics
+              slots: $expectedSlots
+              unmatched constraints:
+                - ATTEMPT.onRequest: acme.metrics after acme.optional
+              warnings:
+                - Idempotency header 'X-Request-Id' differs from Retry idempotencyHeader 'Idempotency-Key'
+              trusted origins: call trust root only
+              secret headers: Authorization, Cookie, Proxy-Authorization, X-Api-Key
+              secret query parameters: none
+              side pipeline: built on first use (inherits transport, executor, scheduler, clock, trust)
+            """.trimIndent() + "\n"
+        val actual = pipeline.describe()
+        assertEquals(expected, actual)
+        assertFalse(actual.contains(plantedKey), "describe() must never contain a planted secret value")
+    }
+
+    @Test
+    fun `executor and scheduler lines each report their own setting`() {
+        val executorOnly = HttpPipeline.builder(BlockingFakeTransport()).executor(Executor { it.run() }).build()
+        val schedulerOnly = HttpPipeline.builder(BlockingFakeTransport()).scheduler(ManualScheduler()).build()
+
+        val executorLines = executorOnly.describe().lines()
+        assertTrue("  executor: configured" in executorLines, executorOnly.describe())
+        assertTrue("  scheduler: none" in executorLines, executorOnly.describe())
+        val schedulerLines = schedulerOnly.describe().lines()
+        assertTrue("  executor: none" in schedulerLines, schedulerOnly.describe())
+        assertTrue("  scheduler: configured" in schedulerLines, schedulerOnly.describe())
+    }
+
+    @Test
+    fun `derived pipeline after replace-in-place and remove preserves order and omits removed defaults`() {
+        val v1 = simpleCallPlugin("acme.alpha", "1.0.0")
+        val v2 = simpleCallPlugin("acme.alpha", "2.0.0")
+        val beta = simpleCallPlugin("acme.beta", null)
+        val gamma = simpleCallPlugin("acme.gamma", null)
+
+        val original =
+            HttpPipeline.builder(BlockingFakeTransport())
+                .remove(Redirect.ID)
+                .remove(Retry.ID)
+                .install(v1)
+                .install(beta)
+                .install(gamma)
+                .build()
+        val derived =
+            original.newBuilder()
+                .install(v2) // replaces v1 in place at entry 0
+                .remove("acme.beta")
+                .build()
+
+        val expectedDerived =
+            """
+            HttpPipeline
+              transport: BlockingFakeTransport (blocking)
+              executor: none
+              scheduler: none
+              plugins:
+                - acme.alpha (version=2.0.0, requires=[])
+                - acme.gamma (version=none, requires=[])
+              CALL.onRequest:
+                - acme.alpha (entry order)
+                - acme.gamma (entry order)
+              interceptors (hold threads): none
+              slots: none
+              trusted origins: call trust root only
+              secret headers: Authorization, Cookie, Proxy-Authorization
+              secret query parameters: none
+              side pipeline: built on first use (inherits transport, executor, scheduler, clock, trust)
+            """.trimIndent() + "\n"
+        assertEquals(expectedDerived, derived.describe())
+        assertTrue(original.describe().contains("acme.beta"))
+        assertTrue(original.describe().contains("version=1.0.0"))
+    }
+
+    @Test
+    fun `idempotency header mismatch warning is absent when headers match case-insensitively or Retry is removed`() {
+        val matchingCase =
+            HttpPipeline.builder(BlockingFakeTransport())
+                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("idempotency-key")).build())
+                .build()
+        assertFalse(matchingCase.describe().contains("warnings:"), "case-only difference must not warn")
+
+        val matchingCustom =
+            HttpPipeline.builder(BlockingFakeTransport())
+                .install(Retry.builder().idempotencyHeader(HttpHeaderName.fromString("X-Idem")).build())
+                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("x-idem")).build())
+                .build()
+        assertFalse(matchingCustom.describe().contains("warnings:"), "matching custom headers must not warn")
+
+        val noRetry =
+            HttpPipeline.builder(BlockingFakeTransport())
+                .remove(Retry.ID)
+                .install(Idempotency.builder().headerName(HttpHeaderName.fromString("X-Custom-Key")).build())
+                .build()
+        assertFalse(noRetry.describe().contains("warnings:"), "absent Retry must not emit mismatch warning")
+    }
+
+    @Test
+    fun `transport overriding executeAsync is reported as non-blocking in describe`() {
+        val nonBlocking = HttpPipeline.builder(NonBlockingFakeTransport()).build()
+        assertTrue(
+            nonBlocking.describe().contains("transport: NonBlockingFakeTransport (non-blocking)"),
+            "Expected non-blocking transport line:\n${nonBlocking.describe()}",
+        )
+
+        val fakeNonBlocking = HttpPipeline.builder(FakeHttpTransport(asyncMode = true)).build()
+        assertTrue(
+            fakeNonBlocking.describe().contains("transport: FakeHttpTransport (non-blocking)"),
+            "Expected FakeHttpTransport(asyncMode = true) to report non-blocking:\n${fakeNonBlocking.describe()}",
+        )
+
+        val fakeBlocking = HttpPipeline.builder(FakeHttpTransport()).build()
+        assertTrue(
+            fakeBlocking.describe().contains("transport: FakeHttpTransport (blocking)"),
+            "Expected default FakeHttpTransport() to report blocking:\n${fakeBlocking.describe()}",
+        )
+
+        val blocking = HttpPipeline.builder(BlockingFakeTransport()).build()
+        assertTrue(
+            blocking.describe().contains("transport: BlockingFakeTransport (blocking)"),
+            "Expected blocking transport line:\n${blocking.describe()}",
+        )
+    }
+
+    private fun buildConfiguredMismatchPipeline(plantedKey: String): HttpPipeline {
+        val tracePlugin =
+            object : HttpPlugin {
+                override val id: String = "acme.trace"
+                override val version: String = "1.2.0"
+
+                override fun install(builder: HttpPipeline.Builder) {
+                    builder.onRequest(Position.CALL) { req, _ -> req }
+                    builder.onResponse(Position.CALL) { resp, _ -> resp }
+                }
+            }
+        val metricsPlugin =
+            object : HttpPlugin {
+                override val id: String = "acme.metrics"
+                override val version: String = "2.0.0"
+                override val requires: Set<String> = setOf("acme.trace")
+
+                override fun install(builder: HttpPipeline.Builder) {
+                    builder.intercept(Position.CALL) { req, chain -> chain.proceed(req) }
+                    builder.onRequest(Position.CALL, Order.after("acme.trace")) { req, _ -> req }
+                    builder.onRequest(Position.ATTEMPT, Order.after("acme.optional")) { req, _ -> req }
+                }
+            }
+        val apiKeyAuth =
+            Auth.builder()
+                .authenticator(
+                    ApiKeyAuthenticator.header("apiKey", HttpHeaderName.fromString("X-Api-Key"), plantedKey),
+                )
+                .build()
+        return HttpPipeline.builder(BlockingFakeTransport())
+            .executor(Executor { it.run() })
+            .scheduler(ManualScheduler())
+            .install(Idempotency.builder().headerName(HttpHeaderName.X_REQUEST_ID).build())
+            .install(apiKeyAuth)
+            .install(metricsPlugin)
+            .install(tracePlugin)
+            .build()
+    }
+
+    private fun simpleCallPlugin(
+        pluginId: String,
+        pluginVersion: String?,
+    ): HttpPlugin =
+        object : HttpPlugin {
+            override val id: String = pluginId
+            override val version: String? = pluginVersion
+
+            override fun install(builder: HttpPipeline.Builder) {
+                builder.onRequest(Position.CALL) { req, _ -> req }
+            }
+        }
+
+    @Test
+    fun `a lambda transport is named by the class that wrote it, with no per-run suffix`() {
+        // A SAM-converted lambda compiles to a hidden class whose name ends in an address that
+        // differs on each run; describe() must not print it (PIPE-50).
+        val transport = HttpTransport { _, _ -> error("not called") }
+        assertTrue(transport.javaClass.name.contains("\$\$Lambda"), transport.javaClass.name)
+
+        val described = HttpPipeline.builder(transport).build().describe()
+
+        val line = described.lines().first { it.trimStart().startsWith("transport:") }
+        assertEquals("  transport: DescribeTest lambda (blocking)", line)
+    }
+}

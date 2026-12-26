@@ -1,5 +1,7 @@
 # Implementation Plan — Tier 1 + Tier 2 Features
 
+> **Historical snapshot (revision `a204323`):** This document describes the SDK's symbols and architecture as of `a204323`, before the pipeline plugins redesign.
+
 Drives the [refs-comparison](refs-comparison.md) backlog. Optimized for parallel subagent
 execution: each work unit (WU) is sized so a single subagent can land it independently, with
 explicit dependencies, file scopes, and conflict surfaces.

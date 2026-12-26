@@ -10,13 +10,12 @@ package org.dexpace.sdk.core.operation
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.QueryParams
-import org.dexpace.sdk.core.http.context.ContextStore
-import org.dexpace.sdk.core.http.context.DispatchContext
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.RequestBody
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -131,41 +130,11 @@ class OperationParamsTest {
     }
 
     @Test
-    fun `toRequestContext feeds the request into the context chain`() {
-        val dispatch = DispatchContext.default()
-        val op = TestOp(Method.GET, "/pets")
-        val ctx = op.toRequestContext(base, dispatch)
-        try {
-            assertEquals(op.toRequest(base), ctx.request)
-            assertEquals(dispatch.callKey, ctx.callKey)
-            assertSame(dispatch.instrumentationContext, ctx.instrumentationContext)
-            assertSame(ctx, ContextStore.get(ctx.callKey))
-        } finally {
-            ctx.close()
-        }
-    }
-
-    @Test
-    fun `toRequestContext carries the operation name onto the context for the tracing seam`() {
-        val dispatch = DispatchContext.default()
-        val op = TestOp(Method.GET, "/pets", operationName = "ListPets")
-        val ctx = op.toRequestContext(base, dispatch)
-        try {
-            assertEquals("ListPets", ctx.operationName)
-        } finally {
-            ctx.close()
-        }
-    }
-
-    @Test
-    fun `toRequestContext leaves the operation name null when the operation declares none`() {
-        val dispatch = DispatchContext.default()
-        val ctx = TestOp(Method.GET, "/pets").toRequestContext(base, dispatch)
-        try {
-            assertNull(ctx.operationName)
-        } finally {
-            ctx.close()
-        }
+    fun `operationName does not affect the assembled request`() {
+        val unnamed = TestOp(Method.GET, "/pets").toRequest(base)
+        val named = TestOp(Method.GET, "/pets", operationName = "ListPets")
+        assertEquals("ListPets", named.operationName)
+        assertEquals(unnamed, named.toRequest(base))
     }
 
     @Test
@@ -216,5 +185,27 @@ class OperationParamsTest {
         assertFailsWith<IllegalArgumentException> {
             TestOp(Method.GET, "/pets").toRequest("api.example.com")
         }
+    }
+
+    @Test
+    fun `toRequest's base URL errors never echo the base URL's userinfo or query`() {
+        // The messages quote the base URL and the URL it resolved to, redacted (OBS-11, XCUT-19).
+        val withFragment =
+            assertFailsWith<IllegalArgumentException> {
+                TestOp(Method.GET, "/pets").toRequest("https://user:s3cret@api.example.com/v1?sig=s3cret#frag")
+            }
+        assertTrue(
+            withFragment.message.orEmpty().startsWith("Base URL must not contain a fragment"),
+            withFragment.message,
+        )
+        assertFalse(withFragment.stackTraceToString().contains("s3cret"), withFragment.stackTraceToString())
+
+        val malformed =
+            assertFailsWith<IllegalArgumentException> {
+                // Scheme-relative, so java.net.URL's own message quotes the whole URL, secrets included.
+                TestOp(Method.GET, "/pets").toRequest("//user:s3cret@api.example.com/v1?sig=s3cret")
+            }
+        assertTrue(malformed.message.orEmpty().startsWith("Cannot assemble a request"), malformed.message)
+        assertFalse(malformed.stackTraceToString().contains("s3cret"), malformed.stackTraceToString())
     }
 }

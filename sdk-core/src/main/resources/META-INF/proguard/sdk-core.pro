@@ -26,10 +26,10 @@
 -keep class org.dexpace.sdk.core.io.Io { *; }
 -keep class org.dexpace.sdk.core.io.IoProvider { *; }
 
-# Transport SPIs. Concrete transports (e.g. OkHttpTransport) are reached only through these
-# interfaces, so the methods a caller invokes must survive.
--keep class org.dexpace.sdk.core.client.HttpClient { *; }
--keep class org.dexpace.sdk.core.client.AsyncHttpClient { *; }
+# Transport SPI. Concrete transports (e.g. OkHttpTransport) are reached only through this
+# interface, and the default HttpTransport.isNonBlocking() inspects executeAsync(Request, Call)
+# by reflection, so its member names must survive.
+-keep class org.dexpace.sdk.core.client.HttpTransport { *; }
 
 # Serde SPI. JacksonSerde and any other implementation are reached through these interfaces.
 -keep class org.dexpace.sdk.core.serde.Serde { *; }
@@ -42,11 +42,11 @@
 # serializers and assertion frameworks; preserving every member keeps the public surface
 # (factories, builder fluents, component accessors) callable after shrinking.
 -keep class org.dexpace.sdk.core.http.request.Request { *; }
--keep class org.dexpace.sdk.core.http.request.Request$RequestBuilder { *; }
+-keep class org.dexpace.sdk.core.http.request.Request$Builder { *; }
 -keep class org.dexpace.sdk.core.http.request.RequestBody { *; }
 -keep class org.dexpace.sdk.core.http.request.Method { *; }
 -keep class org.dexpace.sdk.core.http.response.Response { *; }
--keep class org.dexpace.sdk.core.http.response.Response$ResponseBuilder { *; }
+-keep class org.dexpace.sdk.core.http.response.Response$Builder { *; }
 -keep class org.dexpace.sdk.core.http.response.ResponseBody { *; }
 -keep class org.dexpace.sdk.core.http.response.Status { *; }
 -keep class org.dexpace.sdk.core.http.common.Headers { *; }

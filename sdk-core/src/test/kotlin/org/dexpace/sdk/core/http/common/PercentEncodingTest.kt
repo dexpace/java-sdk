@@ -91,6 +91,12 @@ class PercentEncodingTest {
     }
 
     @Test
+    fun `decode keeps a literal plus alongside valid percent-escapes`() {
+        assertEquals("a+b c", PercentEncoding.decodeComponent("a+b%20c"))
+        assertEquals("a+b_c", PercentEncoding.decodeComponent("a+b%5Fc"))
+    }
+
+    @Test
     fun `decode reconstructs multibyte utf8`() {
         assertEquals("é", PercentEncoding.decodeComponent("%C3%A9"))
     }

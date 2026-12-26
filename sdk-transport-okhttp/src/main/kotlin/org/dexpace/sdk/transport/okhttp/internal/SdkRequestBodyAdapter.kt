@@ -7,9 +7,13 @@
 
 package org.dexpace.sdk.transport.okhttp.internal
 
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody
 import okio.BufferedSink
+import org.dexpace.sdk.core.internal.OutboundHeaderPolicy
 import org.dexpace.sdk.core.io.Io
+import java.io.FilterOutputStream
+import java.io.OutputStream
 import org.dexpace.sdk.core.http.request.RequestBody as SdkRequestBody
 
 /**
@@ -43,20 +47,33 @@ internal class SdkRequestBodyAdapter(
     private val sdkBody: SdkRequestBody,
     private val explicitContentType: String? = null,
 ) : RequestBody() {
-    override fun contentType(): okhttp3.MediaType? = resolveOkHttpContentType(explicitContentType, sdkBody.mediaType())
+    override fun contentType(): okhttp3.MediaType? =
+        OutboundHeaderPolicy.resolveContentType(explicitContentType, sdkBody.mediaType())?.toMediaTypeOrNull()
 
     override fun contentLength(): Long = sdkBody.contentLength()
 
     override fun isOneShot(): Boolean = !sdkBody.isReplayable()
 
     override fun writeTo(sink: BufferedSink) {
-        // The outer .use closes the OkHttp-supplied okio sink wrapper only — OkHttp itself
-        // is responsible for the underlying network sink. The inner .use closes the SDK
-        // BufferedSink we created via IoProvider, which flushes any staged bytes through.
-        sink.outputStream().use { os ->
-            Io.provider.sink(os).use { sdkSink ->
-                sdkBody.writeTo(sdkSink)
-            }
-        }
+        // OkHttp closes its sink itself once this returns. Closing it earlier ends an HTTP/2 request normally, so a
+        // server would take what it received of a failed body of unknown length for the whole one (TRANSPORT-17).
+        val sdkSink = Io.provider.sink(UnclosedOutputStream(sink.outputStream()))
+        sdkBody.writeTo(sdkSink)
+        sdkSink.close()
+    }
+
+    /**
+     * Ignores [close]: a body often closes the stream it writes to, also when its write fails. It does not flush
+     * either: that would send the end of the body in a packet of its own, which waits until the server has
+     * acknowledged the one before it (some 40 ms with a server that delays its acknowledgements).
+     */
+    private class UnclosedOutputStream(target: OutputStream) : FilterOutputStream(target) {
+        override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ) = out.write(b, off, len)
+
+        override fun close() = Unit
     }
 }

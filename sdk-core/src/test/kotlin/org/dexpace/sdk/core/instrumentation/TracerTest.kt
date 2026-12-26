@@ -14,10 +14,9 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Verifies the [Tracer] interface's default-parameter `attributes` path — the
- * Kotlin-only one-arg invocation that delegates to the two-arg method with
- * `emptyMap()`. Exercises both [NoopTracer] and a hand-rolled implementation
- * to confirm the default is plumbed through correctly.
+ * Verifies the [Tracer] interface's default [Tracer.startSpan] one-arg overload, which
+ * delegates to the two-arg method with `emptyMap()`. Exercises both [NoopTracer] and a
+ * hand-rolled implementation to confirm the default is plumbed through correctly.
  */
 class TracerTest {
     @Test
@@ -69,7 +68,8 @@ class TracerTest {
         val customSpan: Span =
             object : Span {
                 override val isRecording: Boolean = true
-                override val context: InstrumentationContext = NoopInstrumentationContext
+                override val traceId: String = INVALID_TRACE_ID
+                override val spanId: String = INVALID_SPAN_ID
 
                 override fun setAttribute(
                     key: String,

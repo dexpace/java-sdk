@@ -138,15 +138,16 @@ explicit installation, no global magic.
 
 ```kotlin
 object Io {
-    val provider: IoProvider                          // throws if not installed
+    val provider: IoProvider                          // explicit install, then ServiceLoader; throws if 0 or >1
     fun installProvider(provider: IoProvider)
 }
 ```
 
-The provider is installed once at startup (`Io.installProvider(OkioIoProvider)`). After
-installation, every call site that needs a stream reads `Io.provider`. Failure mode is
-loud: `Io.provider` throws an `IllegalStateException` with the install instruction when
-no provider has been installed.
+An explicit `Io.installProvider(OkioIoProvider)` always wins. When no explicit provider has been
+installed, `Io.provider` auto-discovers a single `IoProvider` on the classpath via
+`ServiceLoader` (checking the thread-context classloader first), caches it process-wide, and
+throws `IllegalStateException` with an actionable message when zero or multiple providers are
+found.
 
 `installProvider` is idempotent for the same instance: re-installing the provider that is
 already installed is a no-op, while installing a *different* provider over an existing one
@@ -158,9 +159,10 @@ the original even on exception, all over the same `internal` swap seam.
 
 ## Replayability
 
-`RequestBody` exposes `isReplayable()` and `toReplayable(provider)`. The pipeline's retry
-machinery — and any caller that may need to resend a body — calls `toReplayable()` to get
-a body whose `writeTo` can be invoked any number of times producing identical bytes.
+`RequestBody` exposes `isReplayable()` and `toReplayable(provider)`. The pipeline's retry,
+redirect, and auth-replay slots check `isReplayable()` and never buffer a single-use body
+automatically; callers that may need to resend a single-use body call `toReplayable()` before
+sending to get a body whose `writeTo` can be invoked any number of times producing identical bytes.
 
 Built-in bodies and their replayability:
 
@@ -170,7 +172,7 @@ Built-in bodies and their replayability:
 | `create(content: String, …)`             | true             | Encodes once, reuses the byte array                            |
 | `create(formData: Map, …)`               | true             | Pre-encodes the form payload as bytes                          |
 | `create(buffer: Buffer, …)`              | true             | Non-consuming `peek()` per write                               |
-| `create(file: Path, …)` / `FileRequestBody` | true          | Re-reads the file via `FileChannel.transferTo` per write       |
+| `create(file: Path, …)` / `FileRequestBody` | true          | Re-reads the file per write, in chunks of at most 64 KiB       |
 | `create(input: InputStream, length, …)` when `markSupported()` and `length <= MAX_BYTE_ARRAY_SIZE` | true | `mark()` at construction; `reset()` per write — zero memory copy |
 | `create(input: InputStream, length, …)` otherwise | false   | Single-use; `toReplayable` drains into an in-memory buffer     |
 | `create(source: BufferedSource, …)`      | false            | Single-use; `toReplayable` drains into an in-memory buffer     |
@@ -182,23 +184,24 @@ so the cost of calling `toReplayable` on a byte-array body is zero.
 After `toReplayable` returns on a non-replayable body, **the original body is consumed** —
 its underlying source has been drained. Continue with the returned value.
 
-## FileRequestBody and sendfile
+## FileRequestBody and transports
 
-`FileRequestBody` is its own public type so transports can `instanceof` / `is`-check it and
-dispatch a kernel `sendfile(2)` via `FileChannel.transferTo(position, count, socketChannel)`
-when the destination is a `SocketChannel`. The default `writeTo` in this class uses
-`FileChannel.transferTo` against `Channels.newChannel(sink.outputStream())` — that path
-skips at least one user-space buffer copy but does not reach the syscall fast path through
-a generic `BufferedSink`. Transports that need the syscall fast path should pattern-match
-the body type before falling back to the generic `RequestBody.writeTo`.
+`FileRequestBody` is its own public type so a transport can recognize a file and send it its own
+way. There is no `toByteBuffer()` method (deleted; SD-106). Neither built-in transport treats a file
+specially or issues a kernel `sendfile(2)` syscall: OkHttp calls `writeTo` on the thread that sends,
+and the JDK transport pipes a file over 64 KiB through a writer thread. `writeTo` copies the slice in
+chunks of at most 64 KiB, so a large file is never held in memory whole, and throws an `IOException` when
+the file ends early. It does not use `FileChannel.transferTo` into
+`Channels.newChannel(sink.outputStream())`: interrupting the writing thread would then close the
+transport's sink from the interrupting thread while it is still in use.
 
 ## MAX_BYTE_ARRAY_SIZE
 
 `Buffer.MAX_BYTE_ARRAY_SIZE` (`Int.MAX_VALUE - 8`) is the JVM's effective single-byte-array
 limit. `Buffer.snapshot()` throws `IllegalStateException` with an actionable message when
 the buffer exceeds it; callers should stream via `inputStream()` or `copyTo(out)` instead.
-`LoggableRequestBody.snapshot(maxBytes)` and `LoggableResponseBody.snapshot(maxBytes)`
-remain safe at any body size because they cap the materialized byte array.
+`Response.buffered(maxBytes)` and `Response.peek(maxBytes)` enforce bounds within
+`0..Buffer.MAX_BYTE_ARRAY_SIZE`.
 
 ## Lifecycle Integration
 
@@ -217,21 +220,22 @@ typed values from the source.
 
 ## Body Logging
 
-Two wrappers live alongside the immutable body types:
+Under `HttpLogLevel.BODY_AND_HEADERS`, the `Logging` plugin uses two `internal` wrappers:
 
-- **`LoggableRequestBody`** (in `http/request/`) wraps a `RequestBody` and a `TeeSink`.
-  During `writeTo`, every byte is mirrored into an internal `Buffer` while still being
-  forwarded to the primary sink. After write, `snapshot(): ByteArray` returns the captured
-  bytes for log preview.
+- **`LoggableRequestBody`** (in `http/request/`, `internal`) wraps only **non-replayable**
+  request bodies with a `TeeSink` (via `TeeSink.Tap`) into a `ReentrantLock`-guarded
+  `BoundedPreviewBuffer` capped at `bodyPreviewMaxBytes`, switching to lock-free `AtomicLong`
+  byte counting once full so concurrent snapshot reads stay thread-safe (`BODY-17`, `XCUT-11`).
+  Replayable bodies (including `FileRequestBody`) are previewed separately and sent unwrapped
+  (`BODY-41`).
 
-- **`LoggableResponseBody`** (in `http/response/`) wraps a `ResponseBody`. On first access
-  it eagerly drains the wrapped body into an internal `Buffer`. `source()` returns a fresh
-  non-consuming `peek()` view each call, giving repeatable reads. `snapshot()` returns the
-  captured bytes.
+- **`ObservedResponseBody`** (in `http/pipeline/plugins/`, `internal`) wraps response bodies
+  and records up to `bodyPreviewMaxBytes` **as the caller reads**, emitting `http.response.body`
+  once on EOF, read error, or close (`BODY-38`). Opt-in read-ahead runs only via
+  `Response.peek(maxBytes)` when `Logging.Builder.readAheadPreview(true)` is enabled.
 
-Both wrappers take `IoProvider` in their constructor (default `Io.provider`) so tests can
-swap in a fake. `TeeSink` lives in `io/` as an `internal` helper — implementation detail of
-the logging story.
+`TeeSink` lives in `io/` as an `internal` helper — an implementation detail of request logging.
+See [HTTP Body Logging and Concurrency](http-body-logging-and-concurrency.md) for details.
 
 ## Writing an Adapter
 
@@ -242,7 +246,8 @@ To add a new I/O implementation:
 3. Implement `IoProvider`. The whole surface is six methods.
 4. Expose a single public type (recommended: a Kotlin `object` named `<Library>IoProvider`).
 5. Mark every adapter class `internal` so callers see only the contracts.
-6. Document `Io.installProvider(YourProvider)` in your README.
+6. Register the provider via `META-INF/services/org.dexpace.sdk.core.io.IoProvider` for
+   `ServiceLoader` auto-discovery and document `Io.installProvider(YourProvider)` in your README.
 
 `sdk-io-okio3` is the reference implementation — see `OkioIoProvider.kt` and the
 `internal/` package next to it.
@@ -260,27 +265,32 @@ copies** when both sides of an operation use the same adapter. With the bundled
 - **`BufferedSink.writeAll(source: Source)`** — when the source is also Okio-backed,
   delegates directly to `okio.BufferedSink.writeAll(okio.Source)` which drains in a single
   segment-transferring loop.
-- **`BufferedSource.peek()`** — non-consuming view backed by segment refs. Logging multiple
-  previews of the same body costs O(viewers), not O(bytes × viewers).
+- **`BufferedSource.peek()`** — non-consuming view backed by segment refs. Multiple previews of
+  a buffered source cost O(viewers), not O(bytes × viewers).
 
 The HTTP integration code is built to use these fast paths:
 
-- `LoggableResponseBody` drains the wrapped body with a single `writeAll`, then serves
-  `source()` calls via `peek()` for repeatable reads at near-zero cost.
-- `LoggableRequestBody` uses [`TeeSink`][TeeSink], which encodes each typed write **once**
-  into a reused scratch buffer, then `copyTo(tap)` (segment-share) plus
-  `primary.write(scratch, n)` (segment-move). One encoding step plus two
-  segment-level operations, regardless of payload size.
+- `ObservedResponseBody` copies only up to the remaining preview cap from the caller's read
+  buffer using `sink.copyTo(scratch, offset, toCapture)` and allocates no scratch buffer once
+  the cap is reached.
+- `LoggableRequestBody` (for non-replayable bodies) uses [`TeeSink`][TeeSink] with a
+  `TeeSink.Tap` backed by a `ReentrantLock`-guarded `BoundedPreviewBuffer`. String writes
+  (`writeUtf8`, `writeString`) encode **once** into a lazily allocated, reused scratch buffer,
+  mirror up to the remaining `tapLimit` budget (segment-share `copyTo(tap)` for `Buffer` taps
+  per `IO-27`..`IO-29`, or prefix copy into `BoundedPreviewBuffer`'s `ByteArray` for
+  `TeeSink.Tap`), and drain the full staged chunk to `primary.write(scratch, n)` (segment-move);
+  whereas `write(ByteArray)` and `OutputStream` writes mirror directly into the tap and forward
+  directly to `primary` without staging. Once `tapLimit` is reached, mirroring stops and
+  `LoggableRequestBody`'s tap bypasses the lock to update only an `AtomicLong` byte counter.
 - `RequestBody.create(formData, …)` percent-encodes the payload into a byte array at
   construction, so the send path is a plain `write(bytes)` with no provider lookup at all.
 
-### Bounded snapshots
+### Bounded previews
 
-Logging multi-MB bodies as a single `ByteArray` is wasteful when you only want a 256-byte
-preview. Both `Loggable*Body` types expose `snapshot(maxBytes: Int)` which caps the
-materialized byte array via `peek().readByteArray(maxBytes)` — the captured buffer is
-untouched, and Okio's segment-sharing means the cap is enforced before bytes are copied
-out.
+Logging multi-MB bodies as a single `ByteArray` is wasteful when you only want a small preview.
+`Logging` caps both request and response previews at `bodyPreviewMaxBytes` (default 8 KiB), and
+`LoggableRequestBody.snapshot(maxBytes: Int)` (and `snapshotWithTotal(maxBytes: Int)`) copies
+at most `maxBytes` from the `ReentrantLock`-guarded `BoundedPreviewBuffer` without mutating it.
 
 ### Adapter implementation guidance
 
@@ -300,20 +310,14 @@ If you're writing a new `IoProvider`:
 
 ## Design Decisions
 
-### Explicit install over ServiceLoader
+### Explicit override with ServiceLoader fallback
 
-The previous design used `ServiceLoader` to discover the implementation. That has three
-problems:
-
-1. **Failure is silent.** Missing `META-INF/services` resolves to `null` (or `.first()`
-   throws a `NoSuchElementException` deep in a stack trace), not a clear actionable
-   message.
-2. **Two implementations on the classpath pick non-deterministically.** `.first()` orders
-   by URL order.
-3. **Tests can't swap.** No standard way to install a fake without crafting class-loader
-   tricks.
-
-`Io.installProvider(...)` plus the test-fixtures `withProvider(...)` helper solves all three.
+Earlier versions relied on bare `ServiceLoader` discovery alone (silent failures and
+non-deterministic `.first()` selection when multiple providers were present). `Io.provider` now
+combines both: an explicit `Io.installProvider(...)` always wins, and when none is installed,
+`ServiceLoader` resolves a single provider on the classpath and fails loudly with
+`IllegalStateException` if zero or multiple providers are found. Tests use `withProvider(...)`
+for scoped overrides.
 
 ### Single IoProvider over separate source/sink factories
 

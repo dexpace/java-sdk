@@ -10,6 +10,7 @@ package org.dexpace.sdk.core.pagination
 import org.dexpace.sdk.core.http.common.PercentEncoding
 import org.dexpace.sdk.core.http.common.QueryParams
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.internal.UrlParts
 import java.net.URL
 
 /**
@@ -50,24 +51,19 @@ internal object RequestRebuilder {
         request: Request,
         name: String,
         value: String?,
-    ): Request {
-        val newUrl = setQueryParam(request.url, name, value)
-        return request.newBuilder().url(newUrl).build()
-    }
+    ): Request = request.newBuilder().url(setQueryParam(request.url, name, value)).build()
 
     /**
-     * Returns a new [Request] cloned from [request] but with [newUrl] as the URL. Headers,
-     * method, and body are preserved from the original request.
-     *
-     * Used by strategies that follow an absolute next-page URL (e.g. `Link` header) — the
-     * server has already encoded the paging state into the URL, so the rebuilder just
-     * swaps the target while keeping all client-side context (auth headers, accept type,
-     * idempotency key, etc.) intact.
+     * Returns a new [Request] cloned from [request] with [newUrl] as the URL, preserving the
+     * template's method, body, and non-secret headers. When [newUrl] has a different origin from
+     * [request] (or no origin on a different scheme or authority, per TRUST-1), built-in secret
+     * headers (`Authorization`, `Proxy-Authorization`, `Cookie`) and URL userinfo are dropped
+     * (PAGE-23, PAGE-37, SD-44). Returns `null` when [newUrl]'s scheme is not `http` or `https`.
      */
     fun withUrl(
         request: Request,
         newUrl: URL,
-    ): Request = request.newBuilder().url(newUrl).build()
+    ): Request? = sanitizeNextPageRequest(request.newBuilder().url(newUrl).build(), request)
 
     /**
      * Returns a copy of [url] with the query parameter [name] set to [value]. Passing
@@ -80,12 +76,12 @@ internal object RequestRebuilder {
         value: String?,
     ): URL {
         val existing = url.query
-        val outParams: MutableList<String> = ArrayList()
+        val outParams = mutableListOf<String>()
         var replaced = false
         if (!existing.isNullOrEmpty()) {
             for (segment in existing.split('&')) {
                 if (segment.isEmpty()) continue
-                val key = segment.substringBefore('=', segment)
+                val key = segment.substringBefore('=')
                 if (PercentEncoding.decodeComponent(key) == name) {
                     if (!replaced && value != null) {
                         outParams.add(encodeParam(name, value))
@@ -101,8 +97,7 @@ internal object RequestRebuilder {
         if (!replaced && value != null) {
             outParams.add(encodeParam(name, value))
         }
-        val newQuery: String? = if (outParams.isEmpty()) null else outParams.joinToString("&")
-        return rebuildUrl(url, newQuery)
+        return rebuildUrl(url, outParams.joinToString("&"))
     }
 
     private fun encodeParam(
@@ -124,11 +119,8 @@ internal object RequestRebuilder {
         if (existing.isNullOrEmpty()) return null
         for (segment in existing.split('&')) {
             if (segment.isEmpty()) continue
-            val eq = segment.indexOf('=')
-            val key = if (eq < 0) segment else segment.substring(0, eq)
-            if (PercentEncoding.decodeComponent(key) == name) {
-                val rawValue = if (eq < 0) "" else segment.substring(eq + 1)
-                return PercentEncoding.decodeComponent(rawValue)
+            if (PercentEncoding.decodeComponent(segment.substringBefore('=')) == name) {
+                return PercentEncoding.decodeComponent(segment.substringAfter('=', missingDelimiterValue = ""))
             }
         }
         return null
@@ -136,28 +128,13 @@ internal object RequestRebuilder {
 
     private fun rebuildUrl(
         source: URL,
-        query: String?,
-    ): URL {
-        val sb = StringBuilder()
-        sb.append(source.protocol).append("://")
-        val userInfo = source.userInfo
-        if (!userInfo.isNullOrEmpty()) {
-            sb.append(userInfo).append('@')
-        }
-        sb.append(source.host)
-        val port = source.port
-        if (port >= 0) {
-            sb.append(':').append(port)
-        }
-        val path = source.path ?: ""
-        sb.append(path)
-        if (!query.isNullOrEmpty()) {
-            sb.append('?').append(query)
-        }
-        val ref = source.ref
-        if (!ref.isNullOrEmpty()) {
-            sb.append('#').append(ref)
-        }
-        return URL(sb.toString())
-    }
+        query: String,
+    ): URL =
+        UrlParts.rebuildUrl(
+            url = source,
+            authority = source.authority,
+            atIndex = -1,
+            query = query.ifEmpty { null },
+            fallbackOnMalformed = false,
+        )
 }

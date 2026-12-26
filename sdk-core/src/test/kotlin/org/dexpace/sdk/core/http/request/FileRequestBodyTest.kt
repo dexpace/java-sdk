@@ -10,16 +10,19 @@ package org.dexpace.sdk.core.http.request
 import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.io.OkioIoProvider
-import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.nio.ReadOnlyBufferException
+import java.io.IOException
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -56,137 +59,6 @@ class FileRequestBodyTest {
         val p = Files.createTempFile(prefix, suffix)
         tempFiles.add(p)
         return p
-    }
-
-    @Test
-    fun `toByteBuffer of small file has remaining equal to file size`() {
-        val file = tempFile()
-        val bytes = ByteArray(64) { it.toByte() }
-        Files.write(file, bytes)
-
-        val body = FileRequestBody(file)
-        val mapped = body.toByteBuffer()
-
-        assertEquals(bytes.size, mapped.remaining())
-    }
-
-    @Test
-    fun `returned buffer is read-only`() {
-        val file = tempFile()
-        Files.write(file, ByteArray(16) { it.toByte() })
-
-        val mapped = FileRequestBody(file).toByteBuffer()
-
-        assertTrue(mapped.isReadOnly, "mapped buffer should report isReadOnly = true")
-        assertFailsWith<ReadOnlyBufferException> {
-            mapped.put(0, 0xFF.toByte())
-        }
-    }
-
-    @Test
-    fun `mapping a slice returns only the requested region`() {
-        val file = tempFile()
-        // Bytes [0, 1, 2, ..., 31].
-        val bytes = ByteArray(32) { it.toByte() }
-        Files.write(file, bytes)
-
-        // Map [8, 8+16) → bytes 8..23.
-        val body = FileRequestBody(file = file, position = 8L, explicitCount = 16L)
-        val mapped = body.toByteBuffer()
-
-        assertEquals(16, mapped.remaining())
-        val readBack = ByteArray(16)
-        mapped.get(readBack)
-        for (i in 0 until 16) {
-            assertEquals((8 + i).toByte(), readBack[i], "byte $i mismatch")
-        }
-    }
-
-    @Test
-    fun `empty file maps to a buffer with remaining zero`() {
-        val file = tempFile()
-        // Files.createTempFile creates a zero-byte file already, but write to be explicit.
-        Files.write(file, ByteArray(0))
-
-        val mapped = FileRequestBody(file).toByteBuffer()
-
-        assertEquals(0, mapped.remaining())
-    }
-
-    @Test
-    fun `count greater than Int MAX VALUE throws IllegalStateException`() {
-        val file = tempFile()
-        Files.write(file, ByteArray(1) { 0 })
-
-        val body = FileRequestBody(file)
-        // Force `count` past the Int boundary via reflection — the constructor's bounds
-        // check would otherwise reject any value that exceeds the on-disk file size.
-        val countField = FileRequestBody::class.java.getDeclaredField("count")
-        countField.isAccessible = true
-        countField.setLong(body, Integer.MAX_VALUE.toLong() + 1L)
-
-        val ex = assertFailsWith<IllegalStateException> { body.toByteBuffer() }
-        assertContains(ex.message ?: "", "count=${Integer.MAX_VALUE.toLong() + 1L}")
-        assertContains(ex.message ?: "", "smaller slice")
-    }
-
-    @Test
-    fun `buffer survives channel close and is still readable`() {
-        val file = tempFile()
-        val payload = "hello mapped file".toByteArray(Charsets.UTF_8)
-        Files.write(file, payload)
-
-        // After this call returns, the FileChannel.open(...).use { } block has closed
-        // the channel. The mapping must still be readable.
-        val mapped: ByteBuffer = FileRequestBody(file).toByteBuffer()
-
-        val readBack = ByteArray(payload.size)
-        mapped.get(readBack)
-        assertEquals(payload.toList(), readBack.toList())
-    }
-
-    @Test
-    fun `deletion between construction and toByteBuffer throws NoSuchFileException`() {
-        val file = tempFile()
-        Files.write(file, ByteArray(8) { it.toByte() })
-
-        val body = FileRequestBody(file)
-        Files.delete(file)
-        // The temp-cleanup AfterTest hook tolerates an already-deleted path.
-
-        assertFailsWith<NoSuchFileException> { body.toByteBuffer() }
-    }
-
-    @Test
-    fun `reading the mapping returns the actual file content`() {
-        val file = tempFile()
-        val payload = ByteArray(256) { (it * 7 + 3).toByte() }
-        Files.write(file, payload)
-
-        val mapped = FileRequestBody(file).toByteBuffer()
-
-        val readBack = ByteArray(payload.size)
-        mapped.get(readBack)
-        assertEquals(payload.toList(), readBack.toList())
-    }
-
-    @Test
-    fun `mapping is independent of subsequent file truncation after read`() {
-        // Once we've copied bytes out of the mapping into a heap ByteArray, mutating the
-        // underlying file must not corrupt that array. This is a defensive sanity check on
-        // the read path, not a guarantee about the live mapping after truncation (Linux:
-        // surviving copy-on-write semantics; Windows: undefined).
-        val file = tempFile()
-        val payload = ByteArray(64) { it.toByte() }
-        Files.write(file, payload)
-
-        val mapped = FileRequestBody(file).toByteBuffer()
-        val snapshot = ByteArray(payload.size)
-        mapped.get(snapshot)
-
-        RandomAccessFile(file.toFile(), "rw").use { raf -> raf.setLength(0L) }
-
-        assertEquals(payload.toList(), snapshot.toList())
     }
 
     // ---------------------------------------------------------------------
@@ -334,5 +206,55 @@ class FileRequestBodyTest {
         assertFailsWith<IllegalArgumentException> {
             FileRequestBody(dir)
         }
+    }
+
+    @Test
+    fun `interrupting a writer leaves its sink to it`() {
+        val file = tempFile()
+        Files.write(file, ByteArray(1 shl 20))
+        val inWrite = CountDownLatch(1)
+        val release = Semaphore(0)
+        val closedBy = AtomicReference<Thread?>()
+        val out =
+            object : OutputStream() {
+                override fun write(b: Int) = Unit
+
+                override fun write(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ) {
+                    if (inWrite.count > 0) {
+                        inWrite.countDown()
+                        release.acquireUninterruptibly()
+                    }
+                }
+
+                override fun close() {
+                    closedBy.compareAndSet(null, Thread.currentThread())
+                }
+            }
+        val writer = thread { runCatching { Io.provider.sink(out).use { FileRequestBody(file).writeTo(it) } } }
+        assertTrue(inWrite.await(5, TimeUnit.SECONDS))
+        try {
+            writer.interrupt()
+            assertNull(closedBy.get(), "the interrupting thread must not close the stream the writer is using")
+        } finally {
+            release.release()
+            writer.join(5_000)
+        }
+        assertSame(writer, closedBy.get())
+    }
+
+    @Test
+    fun `a file that ends early fails the write naming how much of it was sent`() {
+        val file = tempFile()
+        Files.write(file, ByteArray(100))
+        val body = FileRequestBody(file = file, position = 10L, explicitCount = 80L)
+        Files.write(file, ByteArray(40))
+
+        val failure = assertFailsWith<IOException> { body.writeTo(Io.provider.buffer()) }
+
+        assertTrue("30 of 80" in failure.message.orEmpty(), "got: ${failure.message}")
     }
 }

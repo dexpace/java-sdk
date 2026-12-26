@@ -19,9 +19,9 @@ import java.nio.charset.StandardCharsets
 import java.time.Duration
 
 /**
- * Canned response returned by [FakeHttpClient]. Construct via [Builder].
+ * Canned response returned by [FakeHttpTransport]. Construct via [Builder].
  *
- * Holds the data needed to materialize a [Response] when the fake client receives a
+ * Holds the data needed to materialize a [Response] when the fake transport receives a
  * request — [statusCode], [headers], optional [body], and an optional [delay] that the
  * fake honors with `Thread.sleep` to simulate latency. Tests that want deterministic
  * timing should pair with [FixedClock] and read elapsed time from the clock rather than

@@ -209,6 +209,16 @@ class SliceTest {
     }
 
     @Test
+    fun `slice readByteArray with byteCount spends the window it reads`() {
+        val parent = source(byteArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9))
+        val slice = parent.slice(offset = 2, byteCount = 5)
+        assertContentEquals(byteArrayOf(2, 3), slice.readByteArray(2L))
+        // Only the three bytes left in the window remain; nothing past it is read.
+        assertContentEquals(byteArrayOf(4, 5, 6), slice.readByteArray())
+        assertTrue(slice.exhausted())
+    }
+
+    @Test
     fun `slice readByteArray with byteCount greater than slice window throws EOFException`() {
         val parent = source("0123456789")
         val slice = parent.slice(offset = 0, byteCount = 3)

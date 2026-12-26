@@ -9,23 +9,27 @@ package org.dexpace.sdk.core.auth
 
 import java.time.Duration
 import java.time.Instant
+import java.util.Objects
 
 /**
  * OAuth-style access token + optional expiry.
  *
- * A null [expiresAt] models a long-lived token that never expires (a refresh would have to
- * be triggered manually by the application). When [expiresAt] is non-null, callers can
- * pre-emptively refresh by passing a `marginBefore` to [isExpiredAt] — useful for avoiding
- * mid-flight expiries during long requests.
+ * A null [expiresAt] models a long-lived token that never expires ([HttpBearerAuthenticator] does
+ * not refresh it, but replaces it after a `401` with a `Bearer` challenge). When [expiresAt] is
+ * non-null, callers can pre-emptively refresh by passing a `marginBefore` to [isExpiredAt] — useful
+ * for avoiding mid-flight expiries during long requests.
  *
- * Value semantics via `data class` gives value-based [equals]/[hashCode], so tokens diff
- * cheaply in tests.
+ * Value semantics ([equals]/[hashCode]) compare [token] and [expiresAt], while [toString]
+ * redacts [token].
  *
- * @param token the bearer token string; must not be blank.
- * @param expiresAt the instant the token becomes invalid, or null for a non-expiring token.
+ * @property token the bearer token string; must not be blank.
+ * @property expiresAt the instant the token becomes invalid, or null for a non-expiring token.
  * @throws IllegalArgumentException if [token] is blank.
  */
-public data class BearerToken(val token: String, val expiresAt: Instant?) : Credential {
+public class BearerToken(
+    public val token: String,
+    public val expiresAt: Instant?,
+) {
     init {
         require(token.isNotBlank()) { "token must not be blank" }
     }
@@ -46,11 +50,17 @@ public data class BearerToken(val token: String, val expiresAt: Instant?) : Cred
         marginBefore: Duration = Duration.ZERO,
     ): Boolean = expiresAt != null && now.plus(marginBefore).isAfter(expiresAt)
 
+    /** Value equality on [token] and [expiresAt]. */
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is BearerToken && token == other.token && expiresAt == other.expiresAt)
+
+    /** Hash consistent with [equals]. */
+    override fun hashCode(): Int = Objects.hash(token, expiresAt)
+
     /**
-     * Redacts the secret token. The compiler-generated `data class` `toString()` would
-     * print `token=<secret>` in clear text, so any log line, exception message, or
-     * debugger that stringifies a token would leak it; this override emits `token=***`
-     * instead. Value [equals]/[hashCode] are unaffected.
+     * Redacts the secret token so any log line, exception message, or debugger that stringifies
+     * a token emits `token=***` instead of the clear-text secret. Value [equals]/[hashCode] are
+     * unaffected.
      */
     override fun toString(): String = "BearerToken(token=***, expiresAt=$expiresAt)"
 }

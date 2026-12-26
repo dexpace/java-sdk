@@ -12,20 +12,26 @@ import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
-import org.dexpace.sdk.core.auth.KeyCredential
-import org.dexpace.sdk.core.client.HttpClient
+import org.dexpace.sdk.core.auth.ApiKeyAuthenticator
+import org.dexpace.sdk.core.auth.SecurityRequirement
+import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
-import org.dexpace.sdk.core.http.pipeline.HttpPipelineBuilder
-import org.dexpace.sdk.core.http.pipeline.steps.DefaultInstrumentationStep
-import org.dexpace.sdk.core.http.pipeline.steps.DefaultRedirectStep
-import org.dexpace.sdk.core.http.pipeline.steps.DefaultRetryStep
-import org.dexpace.sdk.core.http.pipeline.steps.HttpInstrumentationOptions
-import org.dexpace.sdk.core.http.pipeline.steps.HttpLogLevel
-import org.dexpace.sdk.core.http.pipeline.steps.KeyCredentialAuthStep
+import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
+import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
+import org.dexpace.sdk.core.http.pipeline.plugins.Idempotency
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
+import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
+import org.dexpace.sdk.core.http.pipeline.plugins.Retry
+import org.dexpace.sdk.core.http.pipeline.plugins.UserAgent
+import org.dexpace.sdk.core.http.request.AttributeKey
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.response.parsedWith
 import org.dexpace.sdk.core.http.response.throwOnError
 import org.dexpace.sdk.core.io.Io
@@ -34,40 +40,45 @@ import org.dexpace.sdk.serde.jackson.JacksonSerde
 import org.dexpace.sdk.serde.jackson.jsonHandler
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
 import java.net.URL
+import java.time.Duration
 
 /*
  * End-to-end usage sample for the dexpace SDK.
  *
- * This module exists as an executable smoke test of the assembled toolkit: it wires the four
- * pluggable seams together and proves they cooperate over a real HTTP exchange —
+ * Wires the toolkit together over an embedded HTTPS MockWebServer so `./gradlew :sdk-example:run`
+ * executes deterministically with zero external network access:
  *
- *   - an OkioIoProvider installed into the Io seam,
- *   - the OkHttpTransport as the terminal HttpClient,
- *   - an HttpPipeline carrying one step per user-installable pillar (REDIRECT, RETRY, AUTH,
- *     LOGGING),
- *   - and JacksonSerde for typed request/response bodies.
- *
- * The request targets an embedded MockWebServer, so the sample is fully deterministic and needs
- * no network access — `./gradlew :sdk-example:run` produces the same output everywhere.
- *
- * The AUTH pillar refuses to stamp credentials over plaintext HTTP, so the embedded server speaks
- * HTTPS with a self-signed certificate (newTlsServer) and the transport is configured to trust it
- * (TlsServer.newTransportTrusting) — the sample uses TLS exactly as a production caller would.
- *
- * The wiring is deliberately split out of main() into small functions so the smoke test can
- * exercise the exact same code paths the sample runs.
+ *   - OkioIoProvider installed into the Io seam,
+ *   - OkHttpTransport as the terminal HttpTransport,
+ *   - HttpPipeline.builder(transport) with default Redirect and Retry plus Auth (API key),
+ *     Idempotency, UserAgent, Logging, Monitor, and an inline request hook reading an AttributeKey,
+ *   - a derived pipeline created via pipeline.newBuilder() with overridden defaults and Retry removed,
+ *   - per-call RequestOptions (timeout, attemptTimeout, operationName, Logging.LEVEL, AttributeKey),
+ *   - and JacksonSerde for typed JSON request/response bodies.
  */
 
-/** HTTP 201 Created — the status the embedded server returns for the sample POST. */
-private const val HTTP_CREATED = 201
+/** Header where the sample's [ApiKeyAuthenticator] stamps the API key. */
+public val API_KEY_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-API-Key")
 
-/** A typed request payload, serialized to JSON by the [JacksonSerde]. */
+/** Header stamped from the per-call [REQUEST_TAG] attribute by the pipeline's call hook. */
+public val REQUEST_TAG_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Example-Tag")
+
+/** Typed per-call attribute carried via [RequestOptions.Builder.attribute]. */
+public val REQUEST_TAG: AttributeKey<String> =
+    AttributeKey.of("com.example.requestTag", String::class.java)
+
+private val DEFAULT_CALL_TIMEOUT: Duration = Duration.ofSeconds(10)
+private val DEFAULT_ATTEMPT_TIMEOUT: Duration = Duration.ofSeconds(5)
+private val CREATE_USER_CALL_TIMEOUT: Duration = Duration.ofSeconds(5)
+private val CREATE_USER_ATTEMPT_TIMEOUT: Duration = Duration.ofSeconds(2)
+
+/** A typed request payload, serialized to JSON by [JacksonSerde]. */
 public data class CreateUserRequest(
     val name: String,
     val email: String,
 )
 
-/** A typed response payload, deserialized from JSON by the [JacksonSerde]. */
+/** A typed response payload, deserialized from JSON by [JacksonSerde]. */
 public data class User(
     val id: Long,
     val name: String,
@@ -85,7 +96,7 @@ public fun installIoProvider() {
 /**
  * Generates a self-signed certificate for `localhost` and starts an HTTPS [MockWebServer] serving it.
  * The matching client trust material is returned alongside so the caller can build a transport
- * that trusts this exact certificate — see [newTransportTrusting].
+ * that trusts this exact certificate — see [TlsServer.newTransportTrusting].
  */
 public fun newTlsServer(): TlsServer {
     val certificate =
@@ -113,14 +124,13 @@ public class TlsServer internal constructor(
 ) {
     /**
      * Builds an [OkHttpTransport] over a BYO [OkHttpClient] that trusts this server's self-signed
-     * certificate. The transport is SDK-managed, so closing it shuts the underlying client down.
+     * certificate.
      */
     public fun newTransportTrusting(): OkHttpTransport {
         val client =
             OkHttpClient.Builder()
                 // Demo only: trusts a single self-signed certificate so the sample needs no
-                // network. Production callers should rely on the default system trust store and
-                // not configure custom trust material here.
+                // network. Production callers should rely on the default system trust store.
                 .sslSocketFactory(
                     clientCertificates.sslSocketFactory(),
                     clientCertificates.trustManager,
@@ -131,51 +141,84 @@ public class TlsServer internal constructor(
 }
 
 /**
- * Assembles an [HttpPipeline] over [transport] with exactly one step on each user-installable
- * pillar stage. The SERDE pillar is reserved by the runtime and carries no user step — typed
- * (de)serialization happens explicitly at the call site via [JacksonSerde], as shown in
- * [createUser].
+ * Builds an [HttpPipeline] over [transport].
+ *
+ * [HttpPipeline.builder] installs [org.dexpace.sdk.core.http.pipeline.plugins.Redirect] and
+ * [Retry] by default; this function adds [Auth] (API key), [Idempotency], [UserAgent], [Logging],
+ * an optional [Monitor], default timeouts, and a `CALL` hook reading [REQUEST_TAG].
  */
-public fun buildPipeline(transport: HttpClient): HttpPipeline =
-    HttpPipelineBuilder(transport)
-        // REDIRECT pillar — follow 3xx responses within a hop budget.
-        .append(DefaultRedirectStep())
-        // RETRY pillar — exponential backoff that honours `Retry-After`. This re-sends a request
-        // when its method is idempotent or its body is replayable; the sample's POST carries a
-        // replayable (in-memory) body, so it qualifies. A real caller retrying a non-idempotent
-        // write should pair this with an idempotency key (see `IdempotencyKeyStep`) so a retried
-        // POST cannot create a duplicate server-side.
-        .append(DefaultRetryStep())
-        // AUTH pillar — stamp a static API key into the `Authorization` header.
-        .append(
-            KeyCredentialAuthStep(
-                KeyCredential(
-                    apiKey = "example-api-key",
-                    headerName = HttpHeaderName.AUTHORIZATION,
-                    prefix = "Bearer",
-                ),
-            ),
-        )
-        // LOGGING pillar — emit request/response diagnostics at header granularity.
-        .append(
-            DefaultInstrumentationStep(
-                HttpInstrumentationOptions(logLevel = HttpLogLevel.HEADERS),
-            ),
+@JvmOverloads
+public fun buildPipeline(
+    transport: HttpTransport,
+    monitor: Monitor? = null,
+): HttpPipeline {
+    val auth =
+        Auth.builder()
+            .authenticator(ApiKeyAuthenticator.header("apiKey", API_KEY_HEADER, "example-api-key"))
+            .defaultSecurity(SecurityRequirement.of("apiKey"))
+            .build()
+    val defaults =
+        RequestOptions.builder()
+            .timeout(DEFAULT_CALL_TIMEOUT)
+            .attemptTimeout(DEFAULT_ATTEMPT_TIMEOUT)
+            .build()
+    val builder =
+        HttpPipeline.builder(transport)
+            .defaults(defaults)
+            .install(auth)
+            .install(Idempotency.builder().build())
+            .install(UserAgent.builder().addToken("dexpace-example/1.0").build())
+            .install(Logging.builder().level(HttpLogLevel.HEADERS).build())
+            .onRequest(Position.CALL) { request, call ->
+                val tag = call.options.attribute(REQUEST_TAG)
+                if (tag != null) {
+                    request.newBuilder().setHeader(REQUEST_TAG_HEADER, tag).build()
+                } else {
+                    request
+                }
+            }
+    if (monitor != null) {
+        builder.install(monitor)
+    }
+    return builder.build()
+}
+
+/**
+ * Derives a quieter pipeline from [base] using [HttpPipeline.newBuilder]: removes [Retry] and
+ * overrides defaults to suppress logging and label calls as `"healthCheck"`.
+ *
+ * The derived pipeline shares [base]'s transport and plugin instances (including any [Monitor])
+ * without mutating [base].
+ */
+public fun deriveQuietPipeline(base: HttpPipeline): HttpPipeline =
+    base.newBuilder()
+        .remove(Retry.ID)
+        .defaults(
+            RequestOptions.builder()
+                .operationName("healthCheck")
+                .attribute(Logging.LEVEL, HttpLogLevel.NONE)
+                .build(),
         )
         .build()
 
 /**
- * Serializes [request] to a JSON body, POSTs it through [pipeline] to [endpoint], and deserializes
- * the JSON response into a typed [User]. Throws if the server does not answer with a 2xx status.
- *
- * The returned [User] is fully materialized before the response is closed, so the caller does not
- * own any streaming resource.
+ * Serializes [request] to JSON, POSTs it through [pipeline] to [endpoint] with per-call [options],
+ * and deserializes the JSON response into a typed [User].
  */
+@JvmOverloads
 public fun createUser(
     pipeline: HttpPipeline,
     serde: JacksonSerde,
     endpoint: URL,
     request: CreateUserRequest,
+    options: RequestOptions =
+        RequestOptions.builder()
+            .timeout(CREATE_USER_CALL_TIMEOUT)
+            .attemptTimeout(CREATE_USER_ATTEMPT_TIMEOUT)
+            .operationName("createUser")
+            .attribute(Logging.LEVEL, HttpLogLevel.BODY_AND_HEADERS)
+            .attribute(REQUEST_TAG, "onboarding")
+            .build(),
 ): User =
     pipeline
         .send(
@@ -184,51 +227,78 @@ public fun createUser(
                 .post(RequestBody.create(request, serde))
                 .addHeader(HttpHeaderName.ACCEPT, CommonMediaTypes.APPLICATION_JSON)
                 .build(),
+            options,
         )
         .use { response ->
             response.throwOnError()
             response.parsedWith(jsonHandler(serde, User::class.java)).value()
         }
 
+/** Issues a GET health probe through [pipeline] and returns its HTTP [Status]. */
+public fun checkHealth(
+    pipeline: HttpPipeline,
+    endpoint: URL,
+): Status =
+    pipeline
+        .send(Request.get(endpoint.toExternalForm()))
+        .use { response ->
+            response.throwOnError()
+            response.status
+        }
+
+private fun enqueueSampleResponses(server: MockWebServer) {
+    server.enqueue(
+        MockResponse.Builder()
+            .code(Status.CREATED.code)
+            .addHeader(
+                HttpHeaderName.CONTENT_TYPE.toString(),
+                CommonMediaTypes.APPLICATION_JSON.toString(),
+            )
+            .body("""{"id":1,"name":"Ada Lovelace","email":"ada@example.org"}""")
+            .build(),
+    )
+    server.enqueue(
+        MockResponse.Builder()
+            .code(Status.OK.code)
+            .body("ok")
+            .build(),
+    )
+}
+
 /**
- * Runs the full sample against an embedded HTTPS [MockWebServer] and prints the typed round-trip.
- *
- * No arguments are read; nothing touches the network. The single canned response makes the output
- * stable across runs and machines.
+ * Runs the sample against an embedded HTTPS [MockWebServer] and prints both round-trips plus the
+ * events observed via [Monitor].
  */
 public fun main() {
     installIoProvider()
     val serde = JacksonSerde.withDefaults()
+    val monitor = Monitor.create()
+    val observed = mutableListOf<String>()
+    val subscription =
+        monitor.subscribe(CoreEvents.CALL_FINISHED) { event, _ ->
+            observed.add("${event.operationName ?: "unnamed"} -> ${event.status}")
+        }
 
-    // ---- Demo scaffolding: fake the server so the sample is deterministic and network-free. ----
-    // Everything in this `tls.server.use { ... }` block stands in for a real backend; a caller
-    // wiring the SDK against a live API would not write any of it.
     val tls = newTlsServer()
-    tls.server.use { server ->
-        // Canned JSON the SDK will deserialize back into a typed `User`.
-        server.enqueue(
-            MockResponse.Builder()
-                .code(HTTP_CREATED)
-                .addHeader(
-                    HttpHeaderName.CONTENT_TYPE.toString(),
-                    CommonMediaTypes.APPLICATION_JSON.toString(),
-                )
-                .body("""{"id":1,"name":"Ada Lovelace","email":"ada@example.org"}""")
-                .build(),
-        )
-        server.start()
+    subscription.use {
+        tls.server.use { server ->
+            enqueueSampleResponses(server)
+            server.start()
 
-        // ---- SDK wiring: this is the copyable part a real caller would actually write. ----
-        tls.newTransportTrusting().use { transport ->
-            val pipeline = buildPipeline(transport)
-            val endpoint = server.url("/v1/users").toUrl()
-            val payload = CreateUserRequest(name = "Ada Lovelace", email = "ada@example.org")
+            tls.newTransportTrusting().use { transport ->
+                val pipeline = buildPipeline(transport, monitor)
+                val quietPipeline = deriveQuietPipeline(pipeline)
+                val usersEndpoint = server.url("/v1/users").toUrl()
+                val healthEndpoint = server.url("/health").toUrl()
+                val payload = CreateUserRequest(name = "Ada Lovelace", email = "ada@example.org")
 
-            println("POST $endpoint")
-            println("  request : $payload")
-            val user = createUser(pipeline, serde, endpoint, payload)
-            println("  response: $user")
-            println("Created user #${user.id} (${user.name}).")
+                val user = createUser(pipeline, serde, usersEndpoint, payload)
+                println("POST $usersEndpoint -> Created user #${user.id} (${user.name}).")
+
+                val health = checkHealth(quietPipeline, healthEndpoint)
+                println("GET $healthEndpoint -> ${health.code} ${health.statusName.orEmpty()}.")
+                println("Observed calls: ${observed.joinToString(", ")}")
+            }
         }
     }
 }

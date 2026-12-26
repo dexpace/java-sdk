@@ -8,12 +8,12 @@ defines the target shape of generated code and how it binds to the runtime on `m
 [product spec](../product-spec.md), which "does not define a code-generation layer or DTO model; it
 specifies the runtime primitives generated code would rely on". These docs are design notes built
 on those primitives. Where a doc disagrees with the product spec or with the runtime, the doc is
-wrong. Requirement ids cited here (`HTTP-44`, `SERDE-28`, `PIPE-13`, …) refer to the product spec.
+wrong. Requirement ids cited here (`HTTP-44`, `SERDE-28`, `PIPE-41`, `PIPE-50`, `CALL-1`, …) refer
+to the product spec.
 
 Every Kotlin snippet is illustrative target output and is not compiled by the build. The
-snippets were checked to compile with kotlinc 2.4 against `sdk-core` on `main` when they were
-written, using stub params and model classes. They name no `sdk-serde-jackson` type: generated
-decoding goes through the core `Serde`.
+snippets were checked against `sdk-core`'s API surface. They name no `sdk-serde-jackson` type:
+generated decoding goes through the core `Serde`.
 
 ## Docs
 
@@ -39,13 +39,25 @@ type-count claim), these docs supersede it.
 Typed page classes (#56) are not designed here. The codegen-facing pagination shape is being
 decided in #461 and #462.
 
-## Open decisions these docs depend on
+## Runtime contract and open decisions
+
+Settled by the plugin pipeline runtime:
+
+- **Services hold a `Sender`.** `HttpPipeline` implements `Sender` (`send(request, options)` and
+  `sendAsync(request, options)`). Generated async mirrors use `Sender.sendAsync` directly — there
+  is no separate async pipeline or async transport SPI.
+- **No context promotion chain.** Generated operations call `OperationParams.toRequest(baseUrl)`
+  and carry `operationName` via `RequestOptions.Builder.operationName(...)`.
+- **Root pipeline constraints.** A root client's pipeline must not install `ThrowOnHttpError`
+  (otherwise raw-tier errors become eager). Closing a transport is the root client's own
+  responsibility; `HttpPipeline` is not `Closeable` and never closes the underlying transport.
+- **Per-call redirect control.** An operation that declares a 1xx/3xx success stays unsupported
+  until per-call options can opt out of redirect following.
+
+Still open:
 
 | Decision | What it affects here |
 |---|---|
-| #471: async execution strategy | Whether the async mirror of each tier and of the tree is generated |
-| #472: retire the recovery chain and the context chain | Whether generated operations promote a per-call context (`toRequestContext`) or only call `toRequest` |
-| #467: one configuration model, richer per-call `RequestOptions` | What the trailing `options` argument carries, and how the root client is configured and closed. Whatever it decides, the root's pipeline must not include `ThrowOnHttpErrorStep` (nor the async pipeline `AsyncThrowOnHttpErrorStep`; otherwise the root rejects or strips it), and closing the pipeline never closes the transport. An operation that declares a 1xx/3xx success stays unsupported until per-call options can control redirect following |
 | #466: Serde-encoded body at assembly, per-operation metadata | Whether body encoding moves out of the params class into assembly against the client's `Serde` (`toRequest(baseUrl, serde)`). That changes the generated dispatch line, not the public tier or overload shape |
 
 ## Settled decisions

@@ -30,8 +30,9 @@ jobs:
       # Install a single Corretto JDK 21. The build's Gradle daemon runs on this JVM, and the
       # foojay-resolver-convention plugin (settings.gradle.kts) auto-provisions the JDK 8 and
       # JDK 11 toolchains the Java-8 and JDK-11 modules require. JDK 21 also satisfies the
-      # virtual-threads module's toolchain. JDK 21 (rather than the newest LTS) is deliberate:
-      # detekt 1.23.x crashes on JDK 25+, so keeping the daemon on 21 keeps the detekt gate green.
+      # JDK-21 verification and benchmark tasks (`testOnJdk21`, `sdk-benchmarks`). JDK 21 (rather
+      # than the newest LTS) is deliberate: detekt 1.23.x crashes on JDK 25+, so keeping the
+      # daemon on 21 keeps the detekt gate green.
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -42,6 +43,9 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # Full `./gradlew build` runs the module test suites (including the JDK-21 suites and
+      # Lincheck `interleavingTest`), R8 shrink-survival, and the JMH allocation gate (~9–11 min
+      # on ubuntu-latest), so 20 min leaves headroom without hiding hangs.
       - name: Build
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: ./gradlew build

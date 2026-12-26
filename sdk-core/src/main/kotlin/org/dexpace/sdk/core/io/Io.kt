@@ -81,7 +81,7 @@ public object Io {
      * Logger seam. `internal var` (not `private val`) so tests can inject a fake SLF4J-backed
      * [ClientLogger] to assert the install-after-resolve WARN. Not part of the public API.
      */
-    internal var logger: ClientLogger = ClientLogger(Io::class)
+    internal var logger: ClientLogger = ClientLogger(Io::class.java)
 
     /**
      * Returns the active provider: explicit install first, then ServiceLoader resolution.
@@ -239,13 +239,12 @@ public object Io {
             .event("io.provider.install_after_resolve")
             .field("resolved", previouslyResolved::class.qualifiedName ?: previouslyResolved::class.toString())
             .field("installed", incoming::class.qualifiedName ?: incoming::class.toString())
-            .field(
-                "message",
+            .log(
                 "An IoProvider was auto-resolved via ServiceLoader and already handed out before " +
                     "Io.installProvider(...) was called; objects created earlier may reference the " +
                     "previously-resolved provider. Install the provider at application startup, before " +
                     "any I/O, to avoid mixed-provider state.",
-            ).log()
+            )
     }
 
     /**

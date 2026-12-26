@@ -11,8 +11,10 @@ import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
 import org.dexpace.sdk.core.http.response.Status
+import org.dexpace.sdk.core.internal.RetryUtils
 import org.dexpace.sdk.core.io.Buffer
-import org.dexpace.sdk.core.util.RetryUtils
+import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.readNonZero
 import java.io.IOException
 
 /**
@@ -116,21 +118,23 @@ public abstract class HttpException
             val cap = minOf(maxBytes, Buffer.MAX_BYTE_ARRAY_SIZE)
             if (cap == 0) return ByteArray(0)
             // `peek()` returns a non-consuming view of the underlying source; reading from
-            // it does NOT advance the primary source's position. `inputStream().read(buf, ..)`
-            // returns up-to-N bytes (no EOF when the source is shorter than the request),
-            // which matches the "snapshot whatever is available, no more than maxBytes"
-            // contract — unlike `readByteArray(byteCount)` which insists on exactly that many.
+            // it does NOT advance the primary source's position. Reading via `readNonZero`
+            // rejects a broken source returning `0` bytes for a positive request (IO-1)
+            // instead of spinning, and growing a Buffer avoids pre-allocating `cap` bytes.
             val peek = b.source().peek()
-            val out = ByteArray(cap)
-            var read = 0
-            peek.inputStream().use { stream ->
-                while (read < cap) {
-                    val n = stream.read(out, read, cap - read)
-                    if (n < 0) break
-                    read += n
+            return peek.use { p ->
+                Io.provider.buffer().use { buffer ->
+                    var remaining = cap.toLong()
+                    while (remaining > 0L) {
+                        val n = p.readNonZero(buffer, remaining)
+                        if (n < 0L) {
+                            break
+                        }
+                        remaining -= n
+                    }
+                    buffer.readByteArray()
                 }
             }
-            return if (read == cap) out else out.copyOf(read)
         }
 
         public companion object {

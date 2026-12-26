@@ -6,7 +6,7 @@
 # Consumer ProGuard/R8 keep rules for sdk-transport-okhttp.
 #
 # OkHttpTransport is the public entry point; callers construct it through builder() / create()
-# and then use it only through the HttpClient / AsyncHttpClient interfaces. Keep the class, its
+# and then use it only through the HttpTransport interface. Keep the class, its
 # Builder, and the static factories so the construction path survives shrinking.
 -keep class org.dexpace.sdk.transport.okhttp.OkHttpTransport { *; }
 -keep class org.dexpace.sdk.transport.okhttp.OkHttpTransport$Builder { *; }

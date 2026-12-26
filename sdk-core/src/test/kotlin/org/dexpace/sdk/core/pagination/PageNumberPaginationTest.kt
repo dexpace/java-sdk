@@ -28,7 +28,7 @@ class PageNumberPaginationTest {
 
     private val itemsExtractor =
         ItemsExtractor<String> { resp ->
-            val body = resp.body!!.source().use { it.readUtf8() }
+            val body = checkNotNull(resp.body).source().use { it.readUtf8() }
             if (body.isEmpty()) {
                 emptyList()
             } else {
@@ -38,7 +38,7 @@ class PageNumberPaginationTest {
 
     @Test
     fun `page-number strategy accepts a Java-style SAM extractor and walks two pages`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/things") { req ->
             textResponse(req, "a,b")
         }
@@ -52,7 +52,7 @@ class PageNumberPaginationTest {
         val javaStyle =
             object : ItemsExtractor<String> {
                 override fun extract(response: Response): List<String> {
-                    val body = response.body!!.source().use { it.readUtf8() }
+                    val body = checkNotNull(response.body).source().use { it.readUtf8() }
                     return if (body.isEmpty()) emptyList() else body.split(",")
                 }
             }
@@ -63,7 +63,7 @@ class PageNumberPaginationTest {
 
     @Test
     fun `page-number pagination walks pages 1 2 3 then stops on empty page 4`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/things") { req ->
             textResponse(req, "a,b,c")
         }
@@ -97,7 +97,7 @@ class PageNumberPaginationTest {
 
     @Test
     fun `custom pageParam and startPage are honored`() {
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/things") { req ->
             textResponse(req, "x")
         }
@@ -128,7 +128,7 @@ class PageNumberPaginationTest {
                 .url("https://api.example.com/things?page=5")
                 .method(Method.GET)
                 .build()
-        val client = StubHttpClient()
+        val client = StubSender()
         client.on("https://api.example.com/things?page=5") { req ->
             textResponse(req, "p,q,r")
         }

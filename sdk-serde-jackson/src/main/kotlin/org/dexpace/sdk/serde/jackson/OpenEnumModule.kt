@@ -109,7 +109,7 @@ internal class OpenEnumDeserializers internal constructor() : Deserializers.Base
         val factory =
             try {
                 type.getMethod(FACTORY_NAME, String::class.java)
-            } catch (e: NoSuchMethodException) {
+            } catch (_: NoSuchMethodException) {
                 null
             }
         require(factory != null && Modifier.isStatic(factory.modifiers) && type.isAssignableFrom(factory.returnType)) {

@@ -10,9 +10,9 @@ one implementation and where code lives.
    library that could own each piece that is not the SDK's concern, where the module's
    dependencies admit one: `sdk-core` admits none beyond SLF4J (`CLAUDE.md`), and an adapter
    module, the library it adapts.
-2. For each behaviour two sites share, such as the sync and async forms of a step, the two
-   pipeline layers or the two transports, weigh one implementation against two, by whether the
-   sites mean the same thing (`java-sdk-designing-code`).
+2. For each behaviour two sites share, such as the sync and async paths of a plugin or hook, the
+   main and side pipelines, or the two transports, weigh one implementation against two, by whether
+   the sites mean the same thing (`java-sdk-designing-code`).
 3. Hold each piece the change writes in `sdk-core` to its layer (`CLAUDE.md`, "Architecture — Big
    Picture"): no concrete I/O, transport or codec there.
 

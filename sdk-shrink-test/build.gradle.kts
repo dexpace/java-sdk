@@ -48,7 +48,7 @@ tasks.withType<KotlinCompile>().configureEach {
     }
 }
 
-// Detekt is disabled here for the same reason as sdk-transport-jdkhttp and sdk-async-virtualthreads:
+// Detekt is disabled here for the same reason as sdk-transport-jdkhttp:
 // detekt 1.23.x crashes parsing the JDK 25+ system toolchain version when a module targets a non-8
 // toolchain (detekt/detekt#8714). Re-enable when detekt 1.23.x embeds Kotlin >= 2.1.20 or the build
 // moves to detekt 2.x. ktlint and explicit-API strict mode stay on.
@@ -72,12 +72,16 @@ dependencies {
     implementation(project(":sdk-transport-jdkhttp"))
     implementation(project(":sdk-serde-jackson"))
     implementation(libs.okhttp.mockwebserver.junit5)
+    implementation(libs.okhttp.tls)
 
     // SLF4J is compileOnly in the SDK, so a real consumer supplies the API plus a binding at
     // runtime. The no-op binding (which transitively brings slf4j-api) is the lightest choice and
     // matches what every transport test runtime already uses; it must be bundled into the shrink
     // input jar or the shrunk program fails with NoClassDefFoundError: org/slf4j/LoggerFactory.
     runtimeOnly(libs.slf4j.nop)
+
+    testImplementation(project(":sdk-plugin-testing"))
+    testRuntimeOnly(libs.slf4j.nop)
 
     // R8 itself runs as an external tool (see the r8Shrink task), so it lives in its own resolvable
     // configuration rather than on the program classpath.
@@ -263,6 +267,10 @@ val r8Run by tasks.registering(JavaExec::class) {
         }
         resultMarker.get().asFile.writeText("ok\n")
     }
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 // Make the shrink-survival check part of the normal build: `./gradlew build` (which runs `check`)

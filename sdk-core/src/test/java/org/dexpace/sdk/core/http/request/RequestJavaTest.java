@@ -20,7 +20,7 @@ final class RequestJavaTest {
 
     @Test
     void builderViaJavaStatic() throws java.net.MalformedURLException {
-        Request.RequestBuilder b = Request.builder();
+        Request.Builder b = Request.builder();
         assertNotNull(b);
         Request r = b.url("https://example.test")
                 .method(Method.GET)

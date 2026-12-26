@@ -403,8 +403,8 @@ class OkioBufferTest {
         val b = bufferWith("payload".toByteArray())
         val slice = b.slice(0, 7)
         b.close()
-        // Closing an in-memory okio Buffer is a no-op for the buffer itself, but TeeSink /
-        // LoggableResponseBody relies on slice.parentClosed propagation; verify a slice over
+        // Closing an in-memory okio Buffer is a no-op for the buffer itself, but TeeSink and
+        // buffer slice consumers rely on slice.parentClosed propagation; verify a slice over
         // a closed buffer surfaces the close via IllegalStateException on read.
         assertFailsWith<IllegalStateException> { slice.readByte() }
     }
@@ -425,11 +425,11 @@ class OkioBufferTest {
         assertFailsWith<IllegalArgumentException> { dst.write(src, -1) }
     }
 
-    // ----- DefaultImpls bridge for copyTo (one-arg form) -----
+    // ----- Default-argument bridge for copyTo (one-arg form) -----
 
     @Test
     fun `copyTo with default arguments copies the whole buffer`() {
-        // Exercises the kotlin DefaultImpls bridge for copyTo(out) -> copyTo(out, 0, size).
+        // Exercises the synthetic `Buffer.copyTo$default` bridge for copyTo(out) -> copyTo(out, 0, size).
         val src = bufferWith("whole".toByteArray())
         val dst = freshBuffer()
         src.copyTo(dst)

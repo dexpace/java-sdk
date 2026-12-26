@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.instrumentation
 
 import org.dexpace.sdk.core.config.Configuration
+import org.dexpace.sdk.core.testing.FakeSlf4jLogger
 import org.slf4j.event.Level
 import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
@@ -74,23 +75,34 @@ internal object LeakTesting {
     }
 
     /**
-     * Runs [block] with [config] installed as the global configuration, then restores the previous
-     * one. The detector is initialised first, so its one-time resolution never sees [config]:
-     * otherwise a test that happened to be the first to touch the detector would leave detection
-     * resolved from [config] (enabled, say) for the rest of the test JVM.
+     * Sets each system property in [entries] (clearing when `null`), runs [block], and restores
+     * the previous values in `finally`. The detector is initialised first so its one-time
+     * resolution never observes temporary test properties.
      */
-    fun <T> withGlobalConfiguration(
-        config: Configuration,
+    fun <T> withLeakSystemProperties(
+        vararg entries: Pair<String, String?>,
         block: () -> T,
     ): T {
         // Any access to the object runs its class initialiser, and with it the one-time resolution.
         LeakDetector.reaperThread()
-        val previous = Configuration.getGlobalConfiguration()
-        Configuration.setGlobalConfiguration(config)
+        val saved = entries.associate { (k, _) -> k to System.getProperty(k) }
         try {
+            for ((k, v) in entries) {
+                if (v == null) {
+                    System.clearProperty(k)
+                } else {
+                    System.setProperty(k, v)
+                }
+            }
             return block()
         } finally {
-            Configuration.setGlobalConfiguration(previous)
+            for ((k, v) in saved) {
+                if (v == null) {
+                    System.clearProperty(k)
+                } else {
+                    System.setProperty(k, v)
+                }
+            }
         }
     }
 

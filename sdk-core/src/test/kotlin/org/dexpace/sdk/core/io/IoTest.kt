@@ -8,7 +8,7 @@
 package org.dexpace.sdk.core.io
 
 import org.dexpace.sdk.core.instrumentation.ClientLogger
-import org.dexpace.sdk.core.instrumentation.FakeSlf4jLogger
+import org.dexpace.sdk.core.testing.FakeSlf4jLogger
 import org.dexpace.sdk.core.testing.withProvider
 import org.dexpace.sdk.io.OkioIoProvider
 import org.slf4j.event.Level
@@ -279,6 +279,7 @@ class IoTest {
                 warn.keyValues.any { it.key == "installed" },
                 "warning should name the newly-installed provider",
             )
+            assertTrue(warn.message.orEmpty().startsWith("An IoProvider was auto-resolved"), "message: ${warn.message}")
         } finally {
             Io.logger = savedLogger
             Io.swapProvider(savedInstalled)

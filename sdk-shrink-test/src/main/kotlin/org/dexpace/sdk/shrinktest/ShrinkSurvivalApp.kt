@@ -9,11 +9,27 @@ package org.dexpace.sdk.shrinktest
 
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
-import org.dexpace.sdk.core.client.HttpClient
+import okhttp3.OkHttpClient
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import org.dexpace.sdk.core.auth.Authenticator
+import org.dexpace.sdk.core.auth.SecurityRequirement
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
 import org.dexpace.sdk.core.http.common.CommonMediaTypes
+import org.dexpace.sdk.core.http.common.HttpHeaderName
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.HttpPlugin
+import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
+import org.dexpace.sdk.core.http.pipeline.plugins.Auth
+import org.dexpace.sdk.core.http.pipeline.plugins.Monitor
+import org.dexpace.sdk.core.http.request.AttributeKey
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
+import org.dexpace.sdk.core.http.request.RequestOptions
+import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.io.Io
 import org.dexpace.sdk.core.serde.JsonField
@@ -24,108 +40,250 @@ import org.dexpace.sdk.io.OkioIoProvider
 import org.dexpace.sdk.serde.jackson.JacksonSerde
 import org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport
 import org.dexpace.sdk.transport.okhttp.OkHttpTransport
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.net.http.HttpClient as JdkHttpClient
 
 /**
- * A small but representative SDK consumer, used as the input program for the R8 shrink-survival
- * check. It deliberately drives the toolkit only through its documented public surface and SPI
- * seams — the same surface the shipped `META-INF/proguard` consumer rules protect — and prints
+ * Representative SDK consumer shrunk by R8 using only the shipped `META-INF/proguard` rules.
+ * Drives both [OkHttpTransport] and [JdkHttpTransport] through [HttpPipeline] with a third-party
+ * [HttpPlugin] (hook + interceptor), a custom [Authenticator], [Monitor], `send`, `sendAsync`,
+ * `describe()`, default [HttpTransport.isNonBlocking], and [JacksonSerde] round-trips, printing
  * [SUCCESS_SENTINEL] on a clean run.
- *
- * The harness runs this from the R8-shrunk jar. Because that run performs a real HTTP round-trip
- * and a real JSON round-trip, it proves not merely that the kept classes still exist after R8's
- * tree-shaking but that their members remain wired correctly and functional. The harness runs R8
- * in shrink-only mode (obfuscation is disabled in `src/r8/app-rules.pro`, see the rationale there),
- * so it guards against dead-code elimination of the SDK's reflective and SPI surface — not against
- * member renaming, which a downstream that also obfuscates would additionally need its own rules
- * for the third-party libraries on its classpath.
  */
 public object ShrinkSurvivalApp {
     /** Printed verbatim to stdout once every exercise below has passed. */
     public const val SUCCESS_SENTINEL: String = "SHRINK-SURVIVAL-OK"
 
+    private const val TOTAL_EXCHANGES: Int = 4
+    private const val ASYNC_TIMEOUT_SECONDS: Long = 10L
+    private const val CALL_TIMEOUT_SECONDS: Long = 10L
+    private const val ATTEMPT_TIMEOUT_SECONDS: Long = 5L
+    private const val SECRET_TOKEN: String = "shrink-secret-token"
+    private val TOKEN_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Shrink-Token")
+
+    private data class TransportCase(
+        val label: String,
+        val expectedMode: String,
+    )
+
     @JvmStatic
     public fun main(args: Array<String>) {
-        // 1. I/O provider seam — install the only adapter through the documented entry point.
+        // Explicit install: the fat jar does not merge META-INF/services files.
         Io.installProvider(OkioIoProvider)
 
         exerciseTransportRoundTrips()
+        exerciseDefaultIsNonBlocking()
         exerciseSerdeRoundTrip()
         exerciseOpenEnumRoundTrip()
         exerciseJsonFieldRoundTrip()
 
-        // Reaching here means every kept surface resolved and behaved. Emit the sentinel the
-        // harness greps for.
         println(SUCCESS_SENTINEL)
     }
 
-    /**
-     * Drives a full request/response exchange through each reference transport — [OkHttpTransport]
-     * and [JdkHttpTransport] — against an in-process [MockWebServer]. Exercises the request builder,
-     * [RequestBody], the transport's sync `execute` path, and reading the
-     * [org.dexpace.sdk.core.http.response.Response] body via the I/O seam. Both transports are
-     * driven so the harness guards each module's shipped keep-rules; the construction path of either
-     * being stripped would surface here.
-     */
-    private fun exerciseTransportRoundTrips() {
-        MockWebServer().use { server ->
-            // One queued response per transport — they each issue a single request below.
-            repeat(2) {
-                server.enqueue(
-                    MockResponse.Builder()
-                        .code(Status.OK.code)
-                        .addHeader("Content-Type", "application/json")
-                        .body("""{"echo":"pong"}""")
-                        .build(),
-                )
+    private fun exerciseDefaultIsNonBlocking() {
+        val blockingCustom = HttpTransport { _, _ -> throw UnsupportedOperationException("not executed") }
+        val asyncCustom =
+            object : HttpTransport {
+                override fun execute(
+                    request: Request,
+                    call: Call,
+                ): Response = throw UnsupportedOperationException("not executed")
+
+                override fun executeAsync(
+                    request: Request,
+                    call: Call,
+                ): CompletionStage<Response> =
+                    CompletableFuture.failedFuture(UnsupportedOperationException("not executed"))
             }
-            server.start()
 
-            val baseUrl = server.url("/echo").toString()
-
-            OkHttpTransport.builder().build().use { roundTrip(it, baseUrl) }
-            JdkHttpTransport.builder().build().use { roundTrip(it, baseUrl) }
+        check(!blockingCustom.isNonBlocking()) {
+            "default HttpTransport.isNonBlocking() must return false for a blocking SAM lambda"
+        }
+        check(asyncCustom.isNonBlocking()) {
+            "default HttpTransport.isNonBlocking() must return true when executeAsync is overridden"
+        }
+        val blockingDesc = HttpPipeline.builder(blockingCustom).build().describe()
+        check(blockingDesc.contains("(blocking)")) {
+            "describe() must report custom blocking transport as blocking: $blockingDesc"
+        }
+        val asyncDesc = HttpPipeline.builder(asyncCustom).build().describe()
+        check(asyncDesc.contains("(non-blocking)")) {
+            "describe() must report custom async transport as non-blocking: $asyncDesc"
         }
     }
 
-    /**
-     * Issues one POST through [transport] (typed as the core [HttpClient] SPI, so the exercise stays
-     * transport-agnostic) and asserts the response came back intact through the I/O seam.
-     */
-    private fun roundTrip(
-        transport: HttpClient,
-        baseUrl: String,
-    ) {
-        val request =
-            Request.builder()
-                .method(Method.POST)
-                .url(baseUrl)
-                .addHeader("Accept", "application/json")
-                .body(
-                    RequestBody.create(
-                        """{"ping":"ping"}""",
-                        CommonMediaTypes.APPLICATION_JSON,
-                    ),
-                )
+    private fun exerciseTransportRoundTrips() {
+        val (serverCerts, clientCerts) = localhostCerts()
+        val executor = Executors.newSingleThreadExecutor()
+        val okClient =
+            OkHttpClient.Builder()
+                .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+                .build()
+        val jdkClient =
+            JdkHttpClient.newBuilder()
+                .followRedirects(JdkHttpClient.Redirect.NEVER)
+                .sslContext(clientCerts.sslContext())
                 .build()
 
-        val response = transport.execute(request)
-        val status = response.status.code
-        val payload = response.body?.source()?.readUtf8().orEmpty()
-        response.close()
+        try {
+            MockWebServer().use { server ->
+                server.useHttps(serverCerts.sslSocketFactory())
+                repeat(TOTAL_EXCHANGES) {
+                    server.enqueue(
+                        MockResponse.Builder()
+                            .code(Status.OK.code)
+                            .addHeader("Content-Type", "application/json")
+                            .body("""{"echo":"pong"}""")
+                            .build(),
+                    )
+                }
+                server.start()
+                val baseUrl = server.url("/echo").toString()
 
-        check(status == Status.OK.code) { "unexpected status from transport: $status" }
-        check(payload.contains("pong")) { "unexpected body from transport: $payload" }
+                OkHttpTransport.create(okClient).use {
+                    exercisePipeline(TransportCase("okhttp", "blocking"), it, server, baseUrl, executor)
+                }
+                JdkHttpTransport.create(jdkClient).use {
+                    exercisePipeline(TransportCase("jdkhttp", "non-blocking"), it, server, baseUrl, executor)
+                }
+            }
+        } finally {
+            okClient.dispatcher.executorService.shutdown()
+            okClient.connectionPool.evictAll()
+            executor.shutdownNow()
+        }
     }
 
-    /**
-     * Round-trips a model carrying a [Tristate] field through [JacksonSerde]. This is the most
-     * shrink-fragile path: Jackson binds the model reflectively and the custom Tristate module
-     * branches on the runtime type of each variant, so a shrinker that stripped the Tristate
-     * hierarchy or the data-class metadata would surface here.
-     */
+    private fun exercisePipeline(
+        case: TransportCase,
+        transport: HttpTransport,
+        server: MockWebServer,
+        baseUrl: String,
+        executor: ExecutorService,
+    ) {
+        val monitor = Monitor.create()
+        val observed = CopyOnWriteArrayList<String>()
+        val subscription =
+            monitor.subscribe(CoreEvents.CALL_FINISHED) { event, _ ->
+                observed.add("${event.operationName}:${event.status}")
+            }
+        val auth =
+            Auth.builder()
+                .authenticator(SampleAuthenticator("sampleToken", TOKEN_HEADER, SECRET_TOKEN))
+                .defaultSecurity(SecurityRequirement.of("sampleToken"))
+                .build()
+        val pipeline =
+            HttpPipeline.builder(transport)
+                .install(SampleThirdPartyPlugin())
+                .install(auth)
+                .install(monitor)
+                .build()
+
+        verifyDescription(pipeline.describe(), transport, case.expectedMode)
+
+        subscription.use {
+            val syncOp = "${case.label}-sync"
+            pipeline.send(buildEchoRequest(baseUrl), buildCallOptions(syncOp)).use { response ->
+                val body = response.body?.source()?.readUtf8()
+                verifyResponse(syncOp, response.status.code, response.headers, body)
+            }
+            verifyRecordedRequest(syncOp, server)
+
+            val asyncOp = "${case.label}-async"
+            val asyncResponse =
+                pipeline.sendAsync(buildEchoRequest(baseUrl), buildCallOptions(asyncOp), executor)
+                    .get(ASYNC_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            asyncResponse.use { response ->
+                val body = response.body?.source()?.readUtf8()
+                verifyResponse(asyncOp, response.status.code, response.headers, body)
+            }
+            verifyRecordedRequest(asyncOp, server)
+        }
+
+        val expectedEvents = listOf("${case.label}-sync:200", "${case.label}-async:200")
+        check(observed == expectedEvents) { "unexpected Monitor events for ${case.label}: $observed" }
+    }
+
+    private fun verifyDescription(
+        description: String,
+        transport: HttpTransport,
+        expectedMode: String,
+    ) {
+        val expectedTransport = "${transport.javaClass.simpleName} ($expectedMode)"
+        check(description.contains(SampleThirdPartyPlugin.ID)) { "describe() missing plugin id: $description" }
+        check(description.contains(Auth.ID)) { "describe() missing Auth id: $description" }
+        check(description.contains(Monitor.ID)) { "describe() missing Monitor id: $description" }
+        check(description.contains(expectedTransport)) {
+            "describe() missing '$expectedTransport': $description"
+        }
+    }
+
+    private fun buildEchoRequest(baseUrl: String): Request =
+        Request.builder()
+            .method(Method.POST)
+            .url(baseUrl)
+            .addHeader("Accept", "application/json")
+            .body(RequestBody.create("""{"ping":"ping"}""", CommonMediaTypes.APPLICATION_JSON))
+            .build()
+
+    private fun buildCallOptions(operation: String): RequestOptions =
+        RequestOptions.builder()
+            .timeout(Duration.ofSeconds(CALL_TIMEOUT_SECONDS))
+            .attemptTimeout(Duration.ofSeconds(ATTEMPT_TIMEOUT_SECONDS))
+            .operationName(operation)
+            .attribute(SampleThirdPartyPlugin.REQUEST_TAG, operation)
+            .build()
+
+    private fun verifyResponse(
+        label: String,
+        status: Int,
+        headers: org.dexpace.sdk.core.http.common.Headers,
+        payload: String?,
+    ) {
+        check(status == Status.OK.code) { "unexpected status for $label: $status" }
+        check(payload.orEmpty().contains("pong")) { "unexpected body for $label: $payload" }
+        val responseMarker = headers.get(SampleThirdPartyPlugin.RESPONSE_HEADER)
+        check(responseMarker == "seen") { "missing plugin response header for $label: $responseMarker" }
+    }
+
+    private fun verifyRecordedRequest(
+        label: String,
+        server: MockWebServer,
+    ) {
+        val recorded = server.takeRequest()
+        check(recorded.headers[SampleThirdPartyPlugin.PLUGIN_HEADER.toString()] == "active") {
+            "missing plugin request header for $label"
+        }
+        check(recorded.headers[SampleThirdPartyPlugin.INTERCEPT_HEADER.toString()] == "wrapped") {
+            "missing interceptor chain marker header for $label"
+        }
+        check(recorded.headers[SampleThirdPartyPlugin.TAG_HEADER.toString()] == label) {
+            "missing tag header for $label"
+        }
+        check(recorded.headers[TOKEN_HEADER.toString()] == SECRET_TOKEN) {
+            "missing authenticator token header for $label"
+        }
+    }
+
+    private fun localhostCerts(): Pair<HandshakeCertificates, HandshakeCertificates> {
+        val held =
+            HeldCertificate.Builder()
+                .addSubjectAlternativeName("localhost")
+                .addSubjectAlternativeName("127.0.0.1")
+                .build()
+        val serverCerts = HandshakeCertificates.Builder().heldCertificate(held).build()
+        val clientCerts = HandshakeCertificates.Builder().addTrustedCertificate(held.certificate).build()
+        return serverCerts to clientCerts
+    }
+
     private fun exerciseSerdeRoundTrip() {
         val serde = JacksonSerde.withDefaults()
-
         val original =
             ConsumerModel(
                 name = "widget",
@@ -133,42 +291,24 @@ public object ShrinkSurvivalApp {
                 cleared = Tristate.nullValue(),
                 untouched = Tristate.absent(),
             )
-
-        // Drive the round-trip through the core Serde SPI (Serializer / Deserializer) rather than a
-        // Jackson-specific helper, so the consumer touches only sdk-core's serde surface. Jackson
-        // still recovers each field's declared type (including Tristate<String>) from the model's
-        // Kotlin metadata, which is exactly the reflective path the shipped keep-rules protect.
         val json = serde.serializer.serialize(original)
         val restored = serde.deserializer.deserialize(json, ConsumerModel::class.java)
 
         check(restored.name == "widget") { "name did not survive serde round-trip: ${restored.name}" }
-
-        // Present carries its payload across the wire.
         val replacement = restored.replacement
         check(replacement is Tristate.Present && replacement.value == "gadget") {
             "present Tristate did not survive serde round-trip: $replacement"
         }
-        // An explicit JSON null stays Null.
         check(restored.cleared is Tristate.Null) {
             "null Tristate did not survive serde round-trip: ${restored.cleared}"
         }
-        // Absent is omitted on serialize; on deserialize the model's Tristate.Absent default keeps
-        // the missing key Absent rather than collapsing it to Null. Exercising all three variants
-        // forces every branch of the custom Tristate (de)serializer the keep-rules protect.
         check(restored.untouched is Tristate.Absent) {
             "absent Tristate did not survive serde round-trip: ${restored.untouched}"
         }
     }
 
-    /**
-     * Round-trips a [ConsumerTier] open enum, known and unknown, through [JacksonSerde]. The SDK's
-     * open-enum module decodes it by reflectively invoking `ConsumerTier.of(String)`, which this
-     * program never calls directly: the only thing keeping that factory alive through R8 is the
-     * keep-rule `sdk-serde-jackson` ships, so dropping the rule fails this exercise.
-     */
     private fun exerciseOpenEnumRoundTrip() {
         val serde = JacksonSerde.withDefaults()
-
         val json = serde.serializer.serialize(ConsumerAccount(tier = ConsumerTier.GOLD))
         check(json == """{"tier":"gold"}""") { "open enum did not encode as its raw string: $json" }
 
@@ -177,7 +317,6 @@ public object ShrinkSurvivalApp {
             "known open-enum value did not survive serde round-trip: $known"
         }
 
-        // A value this build has never seen decodes without throwing and keeps its wire string.
         val unknownJson = """{"tier":"platinum"}"""
         val unknown = serde.deserializer.deserialize(unknownJson, ConsumerAccount::class.java)
         check(unknown.tier.isUnknown && unknown.tier.value() == ConsumerTier.Value.UNKNOWN) {
@@ -187,16 +326,9 @@ public object ShrinkSurvivalApp {
         check(reencoded == unknownJson) { "unknown open-enum value did not re-encode verbatim: $reencoded" }
     }
 
-    /**
-     * Round-trips a forward-compatible model carrying [JsonField] fields and a map of [RawJson] through
-     * [JacksonSerde]. The JsonField module binds each field reflectively and branches on the runtime
-     * type of every JsonField and RawJson variant, so a shrinker that stripped either hierarchy, or the
-     * module itself, would surface here; the exact re-emitted text proves numbers stayed verbatim.
-     */
     private fun exerciseJsonFieldRoundTrip() {
         val serde = JacksonSerde.withDefaults()
         val json = """{"id":9007199254740993,"label":{"unexpected":1.000000000000000001},"extra":{"price":1e400}}"""
-
         val restored = serde.deserializer.deserialize(json, ForwardCompatibleModel::class.java)
 
         check(restored.id == JsonField.known(9007199254740993L)) { "Known JsonField did not survive: ${restored.id}" }
@@ -205,19 +337,93 @@ public object ShrinkSurvivalApp {
         check(restored.extra["price"] == RawJson.Num.of("1e400")) {
             "RawJson member did not survive: ${restored.extra}"
         }
-
         val reEmitted = serde.serializer.serialize(restored)
         check(reEmitted == json) { "JsonField model did not re-emit verbatim: $reEmitted" }
     }
 }
 
-/**
- * Stand-in for an application model that a consumer would (de)serialize with the SDK's Jackson
- * serde. The [Tristate] fields force the custom module's reflective binding into play. Each
- * defaults to [Tristate.Absent] so that a JSON key missing entirely deserializes as Absent rather
- * than collapsing to Null via Jackson's missing-property handling — the contract documented on the
- * SDK's own Tristate module.
- */
+/** Sample third-party [HttpPlugin] exercising hooks, an interceptor, metadata, and attributes under R8. */
+public class SampleThirdPartyPlugin : HttpPlugin {
+    override val id: String = ID
+    override val version: String = "1.0.0"
+    override val requires: Set<String> = emptySet()
+    override val requiresSdk: String = "0.0.1-alpha.0"
+
+    override fun install(builder: HttpPipeline.Builder) {
+        builder.intercept(Position.CALL) { request, chain ->
+            chain.with(CHAIN_MARKER, "wrapped").proceed(request)
+        }
+        builder.intercept(Position.ATTEMPT) { request, chain ->
+            val marker = chain.attribute(CHAIN_MARKER)
+            val outgoing =
+                if (marker != null) {
+                    request.newBuilder().setHeader(INTERCEPT_HEADER, marker).build()
+                } else {
+                    request
+                }
+            chain.proceed(outgoing)
+        }
+        builder.onRequest(Position.ATTEMPT) { request, call ->
+            val reqBuilder = request.newBuilder().setHeader(PLUGIN_HEADER, "active")
+            val tag = call.options.attribute(REQUEST_TAG)
+            if (tag != null) {
+                reqBuilder.setHeader(TAG_HEADER, tag)
+            }
+            reqBuilder.build()
+        }
+        builder.onResponse(Position.ATTEMPT) { response, _ ->
+            response.newBuilder().setHeader(RESPONSE_HEADER.toString(), "seen").build()
+        }
+    }
+
+    public companion object {
+        /** Plugin id for [SampleThirdPartyPlugin]. */
+        public const val ID: String = "com.example.shrinktest.sample"
+
+        /** Header written by the plugin's `ATTEMPT` request hook. */
+        @JvmField
+        public val PLUGIN_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Shrink-Plugin")
+
+        /** Header written by the plugin's `ATTEMPT` interceptor from the derived `CALL` chain attribute. */
+        @JvmField
+        public val INTERCEPT_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Shrink-Intercept")
+
+        /** Header written from [REQUEST_TAG] when present on call options. */
+        @JvmField
+        public val TAG_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Shrink-Tag")
+
+        /** Header written by the plugin's `ATTEMPT` response hook. */
+        @JvmField
+        public val RESPONSE_HEADER: HttpHeaderName = HttpHeaderName.fromString("X-Shrink-Response")
+
+        /** Typed call-options attribute stamped onto [TAG_HEADER]. */
+        @JvmField
+        public val REQUEST_TAG: AttributeKey<String> =
+            AttributeKey.of("com.example.shrinktest.requestTag", String::class.java)
+
+        private val CHAIN_MARKER: AttributeKey<String> =
+            AttributeKey.of("com.example.shrinktest.chainMarker", String::class.java)
+    }
+}
+
+/** Sample custom [Authenticator] declaring a secret header and never printing its token in [toString]. */
+public class SampleAuthenticator(
+    override val scheme: String,
+    private val headerName: HttpHeaderName,
+    private val token: String,
+) : Authenticator {
+    override val secretHeaders: Set<HttpHeaderName> = setOf(headerName)
+
+    override fun authenticate(
+        request: Request,
+        call: Call,
+        scopes: List<String>,
+    ): Request = request.newBuilder().setHeader(headerName, token).build()
+
+    override fun toString(): String = "SampleAuthenticator(scheme=$scheme, header=$headerName)"
+}
+
+/** Stand-in for an application model carrying [Tristate] fields. */
 public data class ConsumerModel(
     val name: String,
     val replacement: Tristate<String> = Tristate.absent(),
@@ -225,11 +431,7 @@ public data class ConsumerModel(
     val untouched: Tristate<String> = Tristate.absent(),
 )
 
-/**
- * Stand-in for an application model carrying a forward-compatible enum. Kept by the app-side rules
- * like [ConsumerModel]; the [ConsumerTier] it references is deliberately NOT, so its decode factory
- * survives only through the SDK's shipped keep-rules.
- */
+/** Stand-in for an application model carrying a forward-compatible enum. */
 public data class ConsumerAccount(
     val tier: ConsumerTier,
 )
@@ -264,10 +466,7 @@ public class ConsumerTier private constructor(
     }
 }
 
-/**
- * Stand-in for a forward-compatible generated model: [JsonField] fields default to Missing, and
- * unknown or free-form members are carried as [RawJson].
- */
+/** Stand-in for a forward-compatible generated model carrying [JsonField] and [RawJson]. */
 public data class ForwardCompatibleModel(
     val id: JsonField<Long> = JsonField.missing(),
     val label: JsonField<String> = JsonField.missing(),

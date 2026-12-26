@@ -7,19 +7,20 @@
 
 package org.dexpace.sdk.core.http.response
 
-import org.dexpace.sdk.core.generics.Builder
-import org.dexpace.sdk.core.generics.checkRequired
+import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.common.Headers
 import org.dexpace.sdk.core.http.common.HttpHeaderName
 import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.internal.checkRequired
 import java.io.Closeable
 import java.io.IOException
+import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
  * Immutable HTTP response produced by a transport.
  *
- * Constructed exclusively through [ResponseBuilder]; the private constructor combined with
+ * Constructed exclusively through [Builder]; the private constructor combined with
  * `@ConsistentCopyVisibility` gates the data-class `copy` too. Use [newBuilder] for
  * non-destructive mutation.
  *
@@ -47,6 +48,21 @@ public data class Response private constructor(
     val headers: Headers,
     val body: ResponseBody?,
 ) : Closeable {
+    /**
+     * Internal abort handle attached before delivery: the owning [Call] on a pipeline call, a
+     * [ForeignExchange] when that call got the response elsewhere, or a transport's [Runnable] on
+     * `Call.NONE`. Shared with [body], which a stream may be opened over alone. Declared in the class
+     * body so it stays outside `equals`, `hashCode`, `toString`, and `copy` (SD-27).
+     */
+    @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
+    internal var abortHandle: Any? = null
+        set(value) {
+            field = value
+            body?.abortHandle = value
+        }
+
     /** True when [status] is in the 1xx informational range. */
     public val isInformational: Boolean get() = status.isInformational
 
@@ -65,8 +81,8 @@ public data class Response private constructor(
     /** True when [status] is in the 4xx–5xx error range. */
     public val isError: Boolean get() = status.isError
 
-    /** Returns a new [ResponseBuilder] initialized with this response's data. */
-    public fun newBuilder(): ResponseBuilder = ResponseBuilder(this)
+    /** Returns a new [Builder] initialized with this response's data. */
+    public fun newBuilder(): Builder = Builder(this)
 
     /**
      * Closes the response body and releases any transport resources. Idempotent — the
@@ -77,20 +93,36 @@ public data class Response private constructor(
      */
     @Throws(IOException::class)
     override fun close() {
-        body?.close()
+        try {
+            body?.close()
+        } finally {
+            val handle = abortHandle
+            if (handle != null) {
+                abortHandle = null
+                releaseAbortHandle(handle)
+            }
+        }
     }
 
     /**
-     * Mutable builder for [Response]. Implements the generic [Builder] contract so it can be
-     * driven by builder-folding pipeline steps.
+     * Fires the delivered response's abort handle, if any, without clearing the response body
+     * (used by cross-thread SSE close, SD-83, and nested-pipeline abort tests, SD-45).
      */
-    public class ResponseBuilder : Builder<Response> {
+    @JvmSynthetic
+    internal fun fireAbortHandle() = fireAbortHandle(abortHandle)
+
+    /**
+     * Mutable builder for [Response]. Implements the generic [SdkBuilder] contract so it can be
+     * driven by builder-folding helpers.
+     */
+    public class Builder : SdkBuilder<Response> {
         private var request: Request? = null
         private var protocol: Protocol? = null
         private var status: Status? = null
         private var message: String? = null
         private var headersBuilder: Headers.Builder = Headers.Builder()
         private var body: ResponseBody? = null
+        private var source: Response? = null
 
         /**
          * Creates an empty builder.
@@ -103,34 +135,35 @@ public data class Response private constructor(
          * @param response The response to copy data from.
          */
         public constructor(response: Response) {
-            this.request = response.request
-            this.protocol = response.protocol
-            this.status = response.status
-            this.message = response.message
-            this.headersBuilder = response.headers.newBuilder()
-            this.body = response.body
+            request = response.request
+            protocol = response.protocol
+            status = response.status
+            message = response.message
+            headersBuilder = response.headers.newBuilder()
+            body = response.body
+            source = response
         }
 
         /** Sets the request that initiated this response. */
-        public fun request(request: Request): ResponseBuilder =
+        public fun request(request: Request): Builder =
             apply {
                 this.request = request
             }
 
         /** Sets the protocol used for the response (e.g., HTTP/1.1). */
-        public fun protocol(protocol: Protocol): ResponseBuilder =
+        public fun protocol(protocol: Protocol): Builder =
             apply {
                 this.protocol = protocol
             }
 
         /** Sets the HTTP status code. */
-        public fun status(status: Status): ResponseBuilder =
+        public fun status(status: Status): Builder =
             apply {
                 this.status = status
             }
 
         /** Sets the HTTP reason phrase. */
-        public fun message(message: String): ResponseBuilder =
+        public fun message(message: String): Builder =
             apply {
                 this.message = message
             }
@@ -139,7 +172,7 @@ public data class Response private constructor(
         public fun addHeader(
             name: String,
             value: String,
-        ): ResponseBuilder =
+        ): Builder =
             apply {
                 headersBuilder.add(name, value)
             }
@@ -148,7 +181,7 @@ public data class Response private constructor(
         public fun addHeader(
             name: String,
             values: List<String>,
-        ): ResponseBuilder =
+        ): Builder =
             apply {
                 headersBuilder.add(name, values)
             }
@@ -157,7 +190,7 @@ public data class Response private constructor(
         public fun setHeader(
             name: String,
             value: String,
-        ): ResponseBuilder =
+        ): Builder =
             apply {
                 headersBuilder.set(name, value)
             }
@@ -166,31 +199,31 @@ public data class Response private constructor(
         public fun setHeader(
             name: String,
             values: List<String>,
-        ): ResponseBuilder =
+        ): Builder =
             apply {
                 headersBuilder.set(name, values)
             }
 
         /** Removes all headers with the specified name. */
-        public fun removeHeader(name: String): ResponseBuilder =
+        public fun removeHeader(name: String): Builder =
             apply {
                 headersBuilder.remove(name)
             }
 
         /** Removes all headers with the specified typed name. */
-        public fun removeHeader(name: HttpHeaderName): ResponseBuilder =
+        public fun removeHeader(name: HttpHeaderName): Builder =
             apply {
                 headersBuilder.remove(name)
             }
 
         /** Sets the response headers. */
-        public fun headers(headers: Headers): ResponseBuilder =
+        public fun headers(headers: Headers): Builder =
             apply {
                 headersBuilder = headers.newBuilder()
             }
 
         /** Sets the response body, or null if none. */
-        public fun body(body: ResponseBody?): ResponseBuilder =
+        public fun body(body: ResponseBody?): Builder =
             apply {
                 this.body = body
             }
@@ -208,15 +241,22 @@ public data class Response private constructor(
                 message = message,
                 headers = headersBuilder.build(),
                 body = body,
-            )
+            ).also { copy ->
+                // A copy with the same body reads the same exchange. One given another body, or none, may
+                // outlive that exchange or be kept beyond it, so it holds nothing of the call behind it.
+                val original = source
+                if (original != null && original.body === body && original.abortHandle != null) {
+                    copy.abortHandle = original.abortHandle
+                }
+            }
     }
 
     public companion object {
         /**
-         * Returns a fresh empty [ResponseBuilder]. Java-friendly entry point matching the
+         * Returns a fresh empty [Builder]. Java-friendly entry point matching the
          * `Response.builder()` idiom.
          */
         @JvmStatic
-        public fun builder(): ResponseBuilder = ResponseBuilder()
+        public fun builder(): Builder = Builder()
     }
 }

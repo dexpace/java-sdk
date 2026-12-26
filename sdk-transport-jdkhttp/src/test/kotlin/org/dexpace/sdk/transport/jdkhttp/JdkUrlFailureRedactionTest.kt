@@ -52,12 +52,12 @@ class JdkUrlFailureRedactionTest {
 
     @Test
     fun `a URL with an empty host is named by the malformed-url sentinel`() {
-        // java.net.URL reads an empty host, and no userinfo, for a URL with no authority and for an
-        // authority with two '@', so neither is passed to UrlRedactor.
+        // An http/https URL with no authority uses UrlRedactor's malformed-url sentinel; a two-'@'
+        // authority is masked by UrlRedactor directly without leaking any userinfo.
         assertRejected("http:/u:S3CR3T@localhost:1/p", "Unsupported request URI (missing host): [malformed url]")
         assertRejected(
             "https://bob@corp.com:S3CR3T@api.example/x",
-            "Unsupported request URI (missing host): [malformed url]",
+            "Unsupported request URI (missing host): https://***:***@api.example/x",
         )
     }
 
@@ -69,19 +69,16 @@ class JdkUrlFailureRedactionTest {
         )
         assertRejected(
             "file:/etc/passwd?api_key=planted",
-            "Unsupported request URI (scheme 'file' is not http or https): [malformed url]",
+            "Unsupported request URI (scheme 'file' is not http or https): file:/etc/passwd?api_key=***",
         )
     }
 
     @Test
-    fun `a semicolon pair after an allow-listed parameter still reaches the message (#313)`() {
-        // Pins the limitation RequestAdapter.safeRedactUrl states: UrlRedactor splits the query on '&'
-        // alone, so a ';' pair rides an allow-listed value. Reddens once #313 is fixed.
+    fun `a semicolon pair after an allow-listed parameter is redacted in the message`() {
         assertRejected(
             "https://localhost:1/p?api-version=1;sig=S3CR3T&q=a b",
             "Invalid request URI (Illegal character in query at index 50 of the unredacted URL): " +
-                "https://localhost:1/p?api-version=1;sig=S3CR3T&q=***",
-            secrets = emptyList(),
+                "https://localhost:1/p?api-version=***&q=***",
         )
     }
 
@@ -95,7 +92,7 @@ class JdkUrlFailureRedactionTest {
             val sync = assertFailsWith<IllegalArgumentException>("execute($url)") { transport.execute(request) }
             assertRedacted(sync, expectedMessage, secrets, "execute($url)")
 
-            val future = transport.executeAsync(request)
+            val future = transport.executeAsync(request, org.dexpace.sdk.core.client.Call.NONE).toCompletableFuture()
             assertTrue(future.isCompletedExceptionally, "executeAsync($url) must return an already-failed future")
             val failure = assertFailsWith<ExecutionException>("executeAsync($url)") { future.get(5, TimeUnit.SECONDS) }
             val async = assertIs<IllegalArgumentException>(failure.cause, "executeAsync($url) cause")

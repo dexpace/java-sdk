@@ -19,6 +19,7 @@ import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerializationException
 import org.dexpace.sdk.core.serde.Serializer
 import org.dexpace.sdk.core.serde.TypeRef
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -87,15 +88,7 @@ public class JacksonSerde private constructor(
     public fun <T> deserializeAs(
         inputStream: InputStream,
         type: TypeReference<T>,
-    ): T {
-        // The caller owns closing the stream. Drive a per-call parser with AUTO_CLOSE_SOURCE off so
-        // a caller-supplied mapper (see JacksonSerde.from, whose copy inherits AUTO_CLOSE_SOURCE=true)
-        // is not mutated and the stream is read to EOF but left open — matching this method's KDoc.
-        val parser = mapper.factory.createParser(inputStream).disable(JsonParser.Feature.AUTO_CLOSE_SOURCE)
-        return parser.use { p ->
-            nonNull(deserializing { mapper.readValue(p, type) }, type.type.typeName)
-        }
-    }
+    ): T = mapper.decodeStream(inputStream, type.type.typeName) { mapper.readValue(it, type) }
 
     public companion object {
         /** Build a [JacksonSerde] backed by an [ObjectMapper] with the SDK-correct defaults. */
@@ -174,7 +167,7 @@ public class JacksonSerde private constructor(
             val engine =
                 try {
                     mapper.copy()
-                } catch (e: IllegalStateException) {
+                } catch (_: IllegalStateException) {
                     // ObjectMapper.copy() throws for a subclass that does not override copy(). Rather than
                     // fail construction, fall back to the supplied mapper, which we then mutate by registering
                     // the SDK modules (TristateModule only when requested), as documented above.
@@ -230,7 +223,7 @@ internal class JacksonSerializer internal constructor(
         // the caller can slice the valid prefix. Overflow / bad offset throws IndexOutOfBoundsException
         // per the Serializer contract; bounds-check is cheap — and stays outside the encode wrapper so
         // a bounds error is never re-wrapped as a SerializationException.
-        if (offset < 0 || offset > buffer.size) {
+        if (offset !in 0..buffer.size) {
             throw IndexOutOfBoundsException(
                 "offset $offset out of bounds for buffer of size ${buffer.size}.",
             )
@@ -276,14 +269,7 @@ internal class JacksonDeserializer internal constructor(
     override fun <T> deserialize(
         inputStream: InputStream,
         type: Class<T>,
-    ): T {
-        // The caller owns closing the stream. Drive a per-call parser with AUTO_CLOSE_SOURCE off so
-        // a caller-supplied mapper (see JacksonSerde.from) is not mutated and the stream stays open.
-        val parser = mapper.factory.createParser(inputStream).disable(JsonParser.Feature.AUTO_CLOSE_SOURCE)
-        return parser.use { p ->
-            nonNull(deserializing { mapper.readValue(p, type) }, type.typeName)
-        }
-    }
+    ): T = mapper.decodeStream(inputStream, type.typeName) { mapper.readValue(it, type) }
 
     /**
      * Resolves the parametric target via `mapper.constructType(ref.type)`, so a `List<MyDto>` decodes
@@ -316,12 +302,7 @@ internal class JacksonDeserializer internal constructor(
     override fun <T> deserialize(
         inputStream: InputStream,
         ref: TypeRef<T>,
-    ): T {
-        val parser = mapper.factory.createParser(inputStream).disable(JsonParser.Feature.AUTO_CLOSE_SOURCE)
-        return parser.use { p ->
-            nonNull(deserializing { mapper.readValue(p, mapper.constructType(ref.type)) }, ref.type.typeName)
-        }
-    }
+    ): T = mapper.decodeStream(inputStream, ref.type.typeName) { mapper.readValue(it, mapper.constructType(ref.type)) }
 }
 
 /**
@@ -348,7 +329,7 @@ private inline fun <T> serializing(block: () -> T): T =
  *
  * As with [serializing], only [JsonProcessingException] (malformed input, shape/type mismatch) is
  * wrapped; a genuine stream [IOException] propagates unchanged so existing `catch (IOException)`
- * sites on the read path keep working.
+ * sites on the read path keep working (see [decodeStream] for one Jackson itself wraps).
  */
 private inline fun <T> deserializing(block: () -> T): T =
     try {
@@ -356,6 +337,50 @@ private inline fun <T> deserializing(block: () -> T): T =
     } catch (e: JsonProcessingException) {
         throw DeserializationException(e.originalMessage ?: e.message, e)
     }
+
+/**
+ * Decodes [input] with [read], leaving it open: the caller owns closing it, so a per-call parser reads it with
+ * AUTO_CLOSE_SOURCE off, as a caller-supplied mapper (see [JacksonSerde.from]) may have it on and is not mutated.
+ *
+ * An [IOException] that [input] itself threw is rethrown unwrapped (SERDE-12). Jackson lets most of them through but
+ * wraps one raised while it reads an element of a collection, a map or an array in a [JsonProcessingException].
+ */
+private inline fun <T> ObjectMapper.decodeStream(
+    input: InputStream,
+    typeName: String,
+    read: (JsonParser) -> T,
+): T {
+    val source = FailureRecordingStream(input)
+    return factory.createParser(source).disable(JsonParser.Feature.AUTO_CLOSE_SOURCE).use { parser ->
+        try {
+            nonNull(deserializing { read(parser) }, typeName)
+        } catch (e: DeserializationException) {
+            throw source.failure ?: e
+        }
+    }
+}
+
+/** Remembers the [failure] of a read of [input], to tell it from what Jackson or a model threw. */
+private class FailureRecordingStream(input: InputStream) : FilterInputStream(input) {
+    var failure: IOException? = null
+        private set
+
+    override fun read(): Int = recording { `in`.read() }
+
+    override fun read(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ): Int = recording { `in`.read(b, off, len) }
+
+    private inline fun recording(read: () -> Int): Int =
+        try {
+            read()
+        } catch (e: IOException) {
+            failure = e
+            throw e
+        }
+}
 
 /**
  * Guards the non-null return contract of the `deserialize`/`deserializeAs` overloads. Jackson's

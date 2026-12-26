@@ -67,7 +67,7 @@ public class QueryParams private constructor(
      * if the name is absent. The returned list is a point-in-time snapshot exposed through
      * Kotlin's read-only [List] type.
      */
-    public fun values(name: String): List<String> = paramsMap[name] ?: emptyList()
+    public fun values(name: String): List<String> = paramsMap[name].orEmpty()
 
     /**
      * Returns `true` if any value is present for the given parameter name.
@@ -117,15 +117,17 @@ public class QueryParams private constructor(
      */
     public fun encode(): String {
         if (paramsMap.isEmpty()) return ""
-        val sb = StringBuilder()
-        paramsMap.forEach { (name, valueList) ->
-            val encodedName = PercentEncoding.encodeComponent(name)
-            valueList.forEach { value ->
-                if (sb.isNotEmpty()) sb.append('&')
-                sb.append(encodedName).append('=').append(PercentEncoding.encodeComponent(value))
+        return buildString {
+            paramsMap.forEach { (name, valueList) ->
+                val encodedName = PercentEncoding.encodeComponent(name)
+                valueList.forEach { value ->
+                    if (isNotEmpty()) {
+                        append('&')
+                    }
+                    append(encodedName).append('=').append(PercentEncoding.encodeComponent(value))
+                }
             }
         }
-        return sb.toString()
     }
 
     /**
@@ -269,7 +271,7 @@ public class QueryParams private constructor(
         @JvmStatic
         public fun parse(query: String?): QueryParams {
             if (query.isNullOrEmpty()) return empty()
-            val raw = if (query.startsWith("?")) query.substring(1) else query
+            val raw = query.removePrefix("?")
             if (raw.isEmpty()) return empty()
             val builder = Builder()
             for (segment in raw.split('&')) {

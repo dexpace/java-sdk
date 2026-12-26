@@ -166,7 +166,7 @@ class DigestChallengeHandlerTest {
                     "opaque" to "op-val",
                 ),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         assertEquals("u", parsed["username"])
         assertEquals("r", parsed["realm"])
@@ -198,7 +198,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `nc starts at 1 for each distinct server nonce`() {
-        // S-5: nc is tracked per server nonce, so the first request against any fresh
+        // nc is tracked per server nonce, so the first request against any fresh
         // nonce must be nc=00000001 regardless of how many other nonces were used before.
         val handler = DigestChallengeHandler("u", "p")
 
@@ -222,7 +222,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `nc reflects stale=true nonce rotation by restarting at 1`() {
-        // S-5: after the server rotates its nonce (stale=true), the new nonce is a fresh
+        // After the server rotates its nonce (stale=true), the new nonce is a fresh
         // counter — the client must send nc=1, not a continuation of the old counter.
         val handler = DigestChallengeHandler("u", "p")
         val oldNonce =
@@ -242,7 +242,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `per-nonce counter map is bounded by eviction`() {
-        // S-5: tracking nc per nonce must not grow without bound. Drive far more distinct
+        // Tracking nc per nonce must not grow without bound. Drive far more distinct
         // nonces than the cap and assert the map stays at or below MAX_TRACKED_NONCES.
         val handler = DigestChallengeHandler("u", "p")
         val cap =
@@ -280,7 +280,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `cnonce is 32 hex chars carrying 128 bits of entropy`() {
-        // S-3: the cnonce is drawn from SecureRandom as 16 bytes (128 bits) → 32 hex chars.
+        // The cnonce is drawn from SecureRandom as 16 bytes (128 bits) → 32 hex chars.
         val handler = DigestChallengeHandler("u", "p")
         val challenge =
             AuthenticateChallenge(
@@ -296,7 +296,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `cnonce is high-entropy and distinct across many calls`() {
-        // S-3: a non-cryptographic / low-entropy source would collide or expose structure.
+        // A non-cryptographic / low-entropy source would collide or expose structure.
         // Assert all cnonces over many calls are distinct, full-length, and that the
         // aggregate nibble distribution is not degenerate (every hex digit observed).
         val handler = DigestChallengeHandler("u", "p")
@@ -321,7 +321,7 @@ class DigestChallengeHandlerTest {
 
     @Test
     fun `cnonce is sourced from SecureRandom`() {
-        // S-3: the handler must hold a java.security.SecureRandom as its cnonce source,
+        // The handler must hold a java.security.SecureRandom as its cnonce source,
         // never a ThreadLocalRandom / Uuids-derived value. Verify the static field's type.
         val secureRandomField =
             DigestChallengeHandler::class.java
@@ -345,7 +345,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         assertEquals("MD5", parsed["algorithm"])
     }
@@ -364,7 +364,7 @@ class DigestChallengeHandlerTest {
                     mapOf("realm" to "r", "nonce" to "n2", "qop" to "auth", "algorithm" to "SHA-256"),
                 ),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, challenges)!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, challenges)).value
         val parsed = parseDigestHeader(value)
         assertEquals("SHA-256", parsed["algorithm"])
         // Should also have used the SHA-256 challenge's nonce.
@@ -390,7 +390,7 @@ class DigestChallengeHandlerTest {
                     mapOf("realm" to "r", "nonce" to "n2", "qop" to "auth", "algorithm" to "SHA-256"),
                 ),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, challenges)!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, challenges)).value
         val parsed = parseDigestHeader(value)
         assertEquals("MD5", parsed["algorithm"])
     }
@@ -411,7 +411,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "the-nonce", "qop" to "auth", "algorithm" to "MD5-sess"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         assertEquals("MD5-sess", parsed["algorithm"])
         val cnonce = parsed["cnonce"]!!
@@ -438,7 +438,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "the-nonce", "qop" to "auth", "algorithm" to "SHA-256"),
             )
-        val (_, value) = handler.handleChallenges(Method.POST, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.POST, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         val cnonce = parsed["cnonce"]!!
         val nc = parsed["nc"]!!
@@ -485,12 +485,14 @@ class DigestChallengeHandlerTest {
                     "opaque" to "5ccc069c403ebaf9f0171e9517f40e41",
                 ),
             )
-        val (_, value) =
-            handler.handleChallenges(
-                Method.GET,
-                URI.create("http://www.example.com/dir/index.html"),
-                listOf(challenge),
-            )!!
+        val value =
+            assertNotNull(
+                handler.handleChallenges(
+                    Method.GET,
+                    URI.create("http://www.example.com/dir/index.html"),
+                    listOf(challenge),
+                ),
+            ).value
         val parsed = parseDigestHeader(value)
         assertEquals(username, parsed["username"])
         assertEquals(realm, parsed["realm"])
@@ -548,7 +550,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth, auth-int", "algorithm" to "MD5"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         assertEquals("auth", parsed["qop"])
     }
@@ -574,7 +576,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         assertNull(parsed["qop"])
         assertNull(parsed["nc"])
@@ -591,7 +593,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "the-nonce"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         val ha1 = md5Hex("u:r:p")
         val ha2 = md5Hex("GET:${parsed["uri"]}")
@@ -609,7 +611,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5", "charset" to "UTF-8"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         // HA1 should be MD5("ué:r:p") with UTF-8 encoding (two bytes for é).
         val ha1 = md5HexUtf8("ué:r:p")
@@ -627,7 +629,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5", "charset" to "utf-8"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         val ha1 = md5HexUtf8("ué:r:p")
         val ha2 = md5HexUtf8("GET:${parsed["uri"]}")
@@ -644,7 +646,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5", "charset" to "ISO-8859-1"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         val ha1 = md5Hex("ué:r:p") // helper uses ISO-8859-1 already
         val ha2 = md5Hex("GET:${parsed["uri"]}")
@@ -660,7 +662,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "algorithm" to "MD5"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         val ha1 = md5Hex("ué:r:p")
         val ha2 = md5Hex("GET:${parsed["uri"]}")
@@ -679,7 +681,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uriWithQuery, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uriWithQuery, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         assertEquals("/dir/index.html?a=1&b=2", parsed["uri"])
     }
@@ -693,7 +695,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uriRoot, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uriRoot, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         assertEquals("/", parsed["uri"])
     }
@@ -708,9 +710,27 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth", "opaque" to "the-opaque-value"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         assertEquals("the-opaque-value", parsed["opaque"])
+    }
+
+    @Test
+    fun `quoted fields escape a backslash and a quote as quoted-pairs`() {
+        // AUTH-22: quoted fields are escaped, so a server value carrying `\` or `"` reaches the
+        // server unchanged once it unquotes the field (RFC 9110 section 5.6.4).
+        val handler = DigestChallengeHandler("u", "p")
+        val challenge =
+            AuthenticateChallenge(
+                "Digest",
+                mapOf("realm" to "a\\b\"c", "nonce" to "n", "qop" to "auth", "opaque" to "o\\"),
+            )
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
+        assertTrue(value.contains("realm=\"a\\\\b\\\"c\""), value)
+        assertTrue(value.contains("opaque=\"o\\\\\""), value)
+        val parsed = parseDigestHeader(value)
+        assertEquals("a\\b\"c", parsed["realm"])
+        assertEquals("o\\", parsed["opaque"])
     }
 
     @Test
@@ -721,7 +741,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         assertFalse(parsed.containsKey("opaque"))
     }
@@ -736,7 +756,7 @@ class DigestChallengeHandlerTest {
                 "Digest",
                 mapOf("realm" to "r", "nonce" to "n", "qop" to "auth"),
             )
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         val nc = parsed["nc"]
         assertNotNull(nc)
@@ -815,7 +835,7 @@ class DigestChallengeHandlerTest {
         // Seed to just below Int.MAX_VALUE so the next increment crosses the boundary.
         counters[nonce]!!.set(Int.MAX_VALUE.toLong())
 
-        val (_, value) = handler.handleChallenges(Method.GET, uri, listOf(challenge))!!
+        val value = assertNotNull(handler.handleChallenges(Method.GET, uri, listOf(challenge))).value
         val parsed = parseDigestHeader(value)
         val ncStr = parsed["nc"]!!
 

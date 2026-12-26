@@ -1,8 +1,8 @@
 # HTTP Layer
 
 This document covers the design and API of the SDK's HTTP abstractions — requests, responses,
-headers, media types, protocols, the typed exception hierarchy, and the context system that
-carries metadata through the request/response lifecycle.
+headers, media types, protocols, the typed exception hierarchy, the transport SPI
+(`HttpTransport`), and the caller-facing `Sender` seam.
 
 ## Table of Contents
 
@@ -18,26 +18,22 @@ carries metadata through the request/response lifecycle.
 - [Exceptions](#exceptions)
     - [HttpException Hierarchy](#httpexception-hierarchy)
     - [NetworkException](#networkexception)
+    - [DeadlineExceededException](#deadlineexceededexception)
     - [HttpExceptionFactory](#httpexceptionfactory)
 - [Common Types](#common-types)
     - [Headers](#headers)
+    - [QueryParams](#queryparams)
     - [MediaType](#mediatype)
     - [CommonMediaTypes](#commonmediatypes)
     - [Protocol](#protocol)
-- [Context System](#context-system)
-    - [Context Hierarchy](#context-hierarchy)
-    - [CallContext](#callcontext)
-    - [DispatchContext](#dispatchcontext)
-    - [RequestContext](#requestcontext)
-    - [ExchangeContext](#exchangecontext)
-    - [ContextStore](#contextstore)
-    - [Context Flow](#context-flow)
-- [HttpClient Interface](#httpclient-interface)
+- [HttpTransport Interface](#httptransport-interface)
+- [Operation Input Projection](#operation-input-projection)
 - [Design Decisions](#design-decisions)
     - [Bodies Over the SDK's I/O Abstraction](#bodies-over-the-sdks-io-abstraction)
     - [Immutable Models With Builders](#immutable-models-with-builders)
     - [Single-Use vs Replayable Bodies](#single-use-vs-replayable-bodies)
     - [JDK 8 Compatibility](#jdk-8-compatibility)
+    - [Request URL Model](#request-url-model)
 - [Usage Examples](#usage-examples)
 - [File Index](#file-index)
 
@@ -51,24 +47,25 @@ and responses, targeting **JDK 8+**.
 Bodies are read and written through the SDK's own Okio-inspired I/O abstraction: a
 `RequestBody` writes to a `BufferedSink` and a `ResponseBody` exposes a `BufferedSource`.
 Those interfaces live in `sdk-core` with zero runtime dependencies; the concrete
-implementation is supplied at startup by an `IoProvider` (the only adapter today is Okio
-3.x in `sdk-io-okio3`). See [I/O Module](io.md) for the seam itself.
+implementation is supplied by an `IoProvider` (the only adapter today is Okio 3.x in
+`sdk-io-okio3`). See [I/O Module](io.md) for the seam itself.
 
 The layer is split into the following sub-packages:
 
-| Package         | Contents                                                                              |
-|-----------------|---------------------------------------------------------------------------------------|
-| `http.request`  | `Request`, `RequestBody`, `Method`, `LoggableRequestBody`                             |
-| `http.response` | `Response`, `ResponseBody`, `Status`, `LoggableResponseBody`                          |
-| `http.response.exception` | `HttpException` + concrete subclasses, `NetworkException`, `HttpExceptionFactory` |
-| `http.common`   | `Headers`, `MediaType`, `CommonMediaTypes`, `Protocol`                                |
-| `http.context`  | `CallContext`, `DispatchContext`, `RequestContext`, `ExchangeContext`, `ContextStore` |
+| Package                   | Contents                                                                              |
+|---------------------------|---------------------------------------------------------------------------------------|
+| `http.request`            | `Request`, `RequestBody`, `FileRequestBody`, `MultipartBody`, `RequestOptions`, `AttributeKey`, `Method` |
+| `http.response`           | `Response`, `ResponseBody`, `Status`, `ResponseHandler`, `ParsedResponse`, `PeekedResponse`, `ResponseExtensions` |
+| `http.response.exception` | `HttpException` + concrete subclasses, `NetworkException`, `DeadlineExceededException`, `HttpExceptionFactory`, `Retryable` |
+| `http.common`             | `Headers`, `HttpHeaderName`, `QueryParams`, `MediaType`, `CommonMediaTypes`, `Protocol`, `HttpRange`, `ETag`, `RequestConditions` |
 
-The transport SPIs `HttpClient` / `AsyncHttpClient` live one level up, in the `client`
-package.
+The transport SPI (`HttpTransport`), the per-call handle (`Call`), failure classification
+(`TransportFailures`), proxy settings (`ProxyOptions`), and the caller-facing send seam (`Sender`)
+live one level up, in the `client` package.
 
-Most model classes follow the same pattern: **immutable data classes with builder APIs** and
-full Java interop via `@JvmStatic`, `@JvmOverloads`, and the generic `Builder<T>` interface.
+Most model classes follow the same pattern: **immutable data classes with nested `Builder` APIs**
+and full Java interop via `@JvmStatic`, `@JvmOverloads`, and the root-package
+`org.dexpace.sdk.core.Builder<T>` interface.
 
 ---
 
@@ -127,8 +124,10 @@ abstract class RequestBody {
 
 The body produces bytes on demand: the transport drives the write by calling `writeTo(sink)`.
 `isReplayable()` reports whether the body can be written more than once and produce the same
-bytes — retry logic queries it before deciding whether to buffer. `toReplayable()` returns a
-replayable equivalent, draining a single-use body into an in-memory `Buffer` when needed.
+bytes — retry, redirect, and auth-replay logic query it before deciding whether a request is safe
+to re-send (the runtime never buffers a single-use body automatically; call `toReplayable()` up
+front if retries are needed). `toReplayable()` returns a replayable equivalent, draining a
+single-use body into an in-memory `Buffer` when needed.
 
 **Factory methods:**
 
@@ -139,7 +138,7 @@ replayable equivalent, draining a single-use body into an in-memory `Buffer` whe
 | `create(bytes, mediaType?)`                   | Yes             | `ByteArray` written directly             | `bytes.size`      |
 | `create(content, mediaType?, charset?)`       | Yes             | String encoded to `ByteArray`            | Computed          |
 | `create(input, length, mediaType?)`           | Conditional     | `InputStream`; replayable iff `mark/reset` is supported and `length` fits the readLimit | `length` |
-| `create(file, mediaType?, position?, count?)` | Yes             | `FileRequestBody` (transports may `sendfile`) | `count` or file size |
+| `create(file, mediaType?, position?, count?)` | Yes             | `FileRequestBody`, read from disk on each write | `count` or file size |
 | `create(formData, charset?)`                  | Yes             | URL-encoded map to `ByteArray`           | Computed          |
 
 The `InputStream`-based copy uses a manual 8 KiB scratch loop rather than
@@ -150,8 +149,10 @@ same instance is undefined. The stream-backed bodies use atomic consume-guards s
 `writeTo` on a single-use body fails loudly (`IllegalStateException`) rather than silently
 emitting zero bytes.
 
-**Logging**: Wrap with `LoggableRequestBody` to capture written bytes for diagnostics
-without consuming the write. See [HTTP Body Logging](http-body-logging-and-concurrency.md).
+**Logging**: Under `HttpLogLevel.BODY_AND_HEADERS`, the `Logging` plugin previews replayable
+bodies separately and sends them unwrapped (`BODY-41`); only non-replayable bodies are wrapped
+in the internal `LoggableRequestBody` tee wrapper (`BODY-17`). See
+[HTTP Body Logging](http-body-logging-and-concurrency.md).
 
 ### Method
 
@@ -195,8 +196,9 @@ data class Response private constructor(
 | `headers`  | `Headers`       | Response headers                               |
 | `body`     | `ResponseBody?` | Response body (null for 204, HEAD, etc.)       |
 
-There is no `isSuccessful` property on `Response`. The 2xx check lives on the status:
-`response.status.isSuccess` is `true` when the code is in 200..299.
+`Response` exposes convenience boolean properties delegating to `status`: `isInformational`,
+`isSuccessful` (`status.isSuccess`, 200..299), `isRedirect`, `isClientError`, `isServerError`,
+and `isError` (`status.isError`, 400..599).
 
 **Closing**: `response.close()` closes the body, releasing the underlying connection.
 Always use `response.use { }` or try-with-resources:
@@ -232,9 +234,10 @@ ResponseBody.create(source, mediaType?, contentLength?)
 Wraps an existing `BufferedSource` in a single-use body. Intended for transport adapters
 and test code that already hold a source.
 
-**Repeatable reads**: Wrap with `LoggableResponseBody` for repeatable, thread-safe access.
-It drains the wrapped body once into an internal `Buffer`, then serves a fresh
-non-consuming `source()` view on each call. See
+**Repeatable reads and previews**: Use `response.buffered(maxBytes)` for a bounded, replayable
+in-memory copy, or `response.peek(maxBytes)` for an opt-in prefix preview ahead of the live
+tail. Under `HttpLogLevel.BODY_AND_HEADERS`, the `Logging` plugin wraps response bodies in the
+internal `ObservedResponseBody` to record previews as the caller reads (`BODY-38`). See
 [HTTP Body Logging](http-body-logging-and-concurrency.md).
 
 ### Status
@@ -314,7 +317,7 @@ abstract class HttpException(
 not hardcoded per subclass and not a constructor parameter. This guarantees the baked flag
 can never disagree with the live retry policy: 408 / 429 and the 5xx range except 501 and 505
 are retryable, everything else is not. It satisfies the `Retryable` interface (shared with
-`NetworkException`), which is what the retry step keys off.
+`NetworkException`), which is what the `Retry` plugin keys off.
 
 `value` is a slot for a deserialized error payload, left `null` here — `sdk-core` does not
 parse bodies. The generated service layer populates it on a per-operation typed subclass.
@@ -367,33 +370,51 @@ open class NetworkException(message: String? = null, cause: Throwable? = null) :
 }
 ```
 
-The `isRetryable` flag is always `true`: nothing reached the server, so the SDK can safely
-attempt the request again. Whether the request itself is *safe* to retry (HTTP method
-idempotency, replayable body) is the retry policy's call, not this class's.
+The `isRetryable` flag is always `true`: no complete response arrived, so another attempt may
+succeed. The server may still have handled the request, as after a read timeout. Whether the
+request itself is *safe* to retry (HTTP method idempotency, replayable body) is the retry
+policy's call, not this class's.
+
+### DeadlineExceededException
+
+`DeadlineExceededException` is thrown when a call's overall `RequestOptions.timeout` deadline
+expires before final response headers arrive. It extends `IOException` directly and implements
+`Retryable` with `isRetryable = false` — retrying after the whole-call deadline has expired is
+pointless. By contrast, an individual `RequestOptions.attemptTimeout` expiring while call time
+remains surfaces as a retryable `NetworkException`.
 
 ### HttpExceptionFactory
 
-`HttpExceptionFactory.fromResponse(response)` maps a 4xx/5xx `Response` to the right subclass.
-It is the one seam that turns an error response into a typed exception, so the family is
-produced consistently rather than re-derived at each call site:
+`HttpExceptionFactory` is the single seam that turns a 4xx/5xx `Response` into the matching
+typed `HttpException` subclass:
+
+- `HttpExceptionFactory.fromResponse(response)` maps a 4xx/5xx `Response` and throws
+  `IllegalArgumentException` if called with a status outside 400..599 (1xx/2xx/3xx outcomes are
+  not exceptions).
+- `HttpExceptionFactory.fromResponseOrNull(response)` checks `response.status.isError` first,
+  returning `null` for 1xx/2xx/3xx and delegating to `fromResponse(response)` otherwise.
 
 ```kotlin
-val response = httpClient.execute(request)
-if (!response.status.isSuccess) {
+val response = sender.send(request)
+if (response.status.isError) {
     throw HttpExceptionFactory.fromResponse(response)
 }
 ```
 
-The factory throws `IllegalArgumentException` if called with a status outside 400..599 —
-1xx/2xx/3xx outcomes are not exceptions and should not be funneled through this path.
+In a pipeline, install the `ThrowOnHttpError` plugin (`org.dexpace.sdk.core.http.pipeline.plugins`):
 
-For the recovery-aware pipeline, `ThrowOnHttpErrorRecovery` packages this mapping as a
-`ResponsePipelineStep`: drop it into a `ResponseRecoveryChain.responseSteps` list and it calls
-`fromResponse` on a 4xx/5xx response and throws the result. `ResponseRecoveryChain` converts that
-throw into a `ResponseOutcome.Failure`, which then flows through the recovery chain (e.g.
-`RetryRecovery`) exactly like a transport failure — and because the thrown `HttpException` is
-`Retryable`, retry classification keys off it uniformly. The step is a building block; no
-default pipeline in `sdk-core` assembles it for you.
+```kotlin
+val pipeline = HttpPipeline.builder(transport)
+    .install(ThrowOnHttpError.create())
+    .build()
+```
+
+`ThrowOnHttpError` runs at `Position.CALL` `onResponse` (outside `Redirect` and `Retry`), so it
+inspects only the final response and delegates to `response.throwOnError()`. Non-error responses
+(1xx, 2xx, and unfollowed 3xx such as 304) pass through untouched; 4xx/5xx responses buffer up to
+1 MiB of the error body into a replayable copy, close the original transport body, and throw the
+mapped `HttpException`. `HttpPipeline.builder(transport)` does **not** install
+`ThrowOnHttpError` by default.
 
 ---
 
@@ -569,195 +590,126 @@ Protocol.get("http/1.1") // Protocol.HTTP_1_1 (case-insensitive)
 
 ---
 
-## Context System
+## HttpTransport Interface
 
-The context system carries metadata — instrumentation, tracing, and request/response
-references — through the HTTP lifecycle.
+The SDK separates the caller-facing send seam from the low-level transport SPI (both in
+`org.dexpace.sdk.core.client`):
 
-### Context Hierarchy
-
-```
-              CallContext (interface)
-                  │
-        ┌─────────┼──────────┐
-        ▼         ▼          ▼
- DispatchContext  RequestContext  ExchangeContext
- (pre-request)   (has request)   (has request + response)
-```
-
-All contexts implement `CallContext`, which provides an `InstrumentationContext` for tracing,
-a per-call `callKey`, and `AutoCloseable` for cleanup (evicts the context from the store on
-close).
-
-### CallContext
-
-The base interface:
+- **`HttpTransport`** is the single-exchange transport SPI invoked by `HttpPipeline`. It does
+  not follow redirects, perform retries, or answer origin authentication challenges:
 
 ```kotlin
-interface CallContext : AutoCloseable {
-    val instrumentationContext: InstrumentationContext
-    val callKey: String
+fun interface HttpTransport : AutoCloseable {
+    @Throws(IOException::class)
+    fun execute(request: Request, call: Call): Response
 
-    override fun close() {
-        ContextStore.remove(callKey, this)
-    }
-}
-```
+    @Throws(IOException::class)
+    fun execute(request: Request): Response = execute(request, Call.NONE)
 
-Each call is registered in `ContextStore` under its `callKey`. The key is **per call**, not
-per trace: the trace id alone is not call-unique (the no-op instrumentation context shares one
-constant trace id, and an inbound W3C trace shares a trace id across spans), so keying by it
-would let concurrent calls collide.
+    fun executeAsync(request: Request, call: Call): CompletionStage<Response>? = null
 
-Closing a context evicts the chain's entry from `ContextStore` — but only when the closing
-context is still the registered occupant (identity-conditional eviction). An earlier link in a
-promotion chain whose live child has already replaced it in the store therefore does not evict
-that child. Only the **terminal** context of a chain needs to be closed.
+    fun isNonBlocking(): Boolean // true when concrete class overrides executeAsync
 
-### DispatchContext
+    fun canSend(url: URL): Boolean = !UrlParts.hasMalformedAuthorityOrPath(url)
 
-Created at dispatch time — before the request exists:
-
-```kotlin
-data class DispatchContext(
-    override val instrumentationContext: InstrumentationContext,
-    override val callKey: String = deriveCallKey(instrumentationContext)
-) : CallContext
-```
-
-**Promotion**: `toRequestContext(request)` creates a `RequestContext`, carries the same
-`callKey` forward, and stores it in `ContextStore`.
-
-**Default factory**: `DispatchContext.default()` creates a context with
-`NoopInstrumentationContext` for non-instrumented calls. Because the no-op context's trace and
-span ids are shared constants, `default()` generates a process-unique `callKey` so two untraced
-calls cannot collide in the store.
-
-### RequestContext
-
-Created when the `Request` is available:
-
-```kotlin
-data class RequestContext(
-    override val instrumentationContext: InstrumentationContext,
-    val request: Request,
-    override val callKey: String = DispatchContext.deriveCallKey(instrumentationContext)
-) : CallContext
-```
-
-**Promotion**: `toExchangeContext(response)` creates an `ExchangeContext` under the same
-`callKey` and updates the `ContextStore` entry.
-
-### ExchangeContext
-
-The terminal context with both request and response:
-
-```kotlin
-data class ExchangeContext(
-    override val instrumentationContext: InstrumentationContext,
-    val request: Request,
-    val response: Response,
-    override val callKey: String = DispatchContext.deriveCallKey(instrumentationContext)
-) : CallContext
-```
-
-This is used by retry logic, response pipeline steps, and post-execution instrumentation.
-As the terminal link, it is the context whose `close()` should be called to evict the chain.
-
-### ContextStore
-
-A process-wide, `callKey`-keyed registry for retrieving the latest context of a call:
-
-```kotlin
-object ContextStore {
-    fun get(callKey: String): CallContext?
-    fun put(callKey: String, context: CallContext)              // rejects a duplicate key
-    fun set(callKey: String, context: CallContext)               // overwrites
-    fun remove(callKey: String)                                  // no-op if absent
-    fun remove(callKey: String, expected: CallContext): Boolean  // identity-conditional
-}
-```
-
-| Method                  | Behavior                                                                                |
-|-------------------------|-----------------------------------------------------------------------------------------|
-| `put`                   | Throws `IllegalArgumentException` if the key already exists (CAS via `putIfAbsent`)     |
-| `set`                   | Overwrites silently (used during context promotion)                                     |
-| `remove(key)`           | Removes the entry; **no-op (does not throw)** when the key is absent                     |
-| `remove(key, expected)` | Removes only if the slot still maps to `expected`; returns whether an entry was removed  |
-
-The backing map is a `ConcurrentHashMap`, so calls with distinct keys need no external
-synchronization. The `remove(key)` no-op makes the close contract easy to honour from cleanup
-paths — closing a context twice, or closing one that was never registered, is well defined.
-
-**Lifecycle**: Context is stored on `toRequestContext()` / `toExchangeContext()` and removed
-on `close()`. This keeps contexts available for the duration of the HTTP call and cleaned up
-afterwards.
-
-### Context Flow
-
-```
-1. DispatchContext.default()              → DispatchContext created (generates a unique callKey)
-2. dispatchCtx.toRequestContext(request)  → RequestContext stored in ContextStore
-3. httpClient.execute(request)            → HTTP call happens
-4. requestCtx.toExchangeContext(response) → ExchangeContext replaces it in ContextStore
-5. // Pipeline steps, retry logic, instrumentation use the ExchangeContext
-6. exchangeCtx.close()                    → Removed from ContextStore
-```
-
----
-
-## HttpClient Interface
-
-The SDK's transport abstraction (in the `client` package) is a single-method functional
-interface that also extends `AutoCloseable`:
-
-```kotlin
-fun interface HttpClient : AutoCloseable {
-    fun execute(request: Request): Response
     override fun close() { /* no-op default */ }
 }
 ```
 
-An asynchronous sibling, `AsyncHttpClient`, exposes
-`executeAsync(request): CompletableFuture<Response>`.
+  - `execute(request, call)` is the single abstract method, blocking until response headers
+    arrive or the exchange fails. `execute(request)` defaults to `execute(request, Call.NONE)`
+    for standalone use outside a pipeline.
+  - `executeAsync(request, call)` is overridden **only** when the transport starts the exchange
+    without blocking the calling thread; the default returns `null`, signaling the pipeline
+    engine to run `execute(request, call)` on the call's executor. The engine calls it only where
+    awaiting its stage frees the thread: a blocking call, and what an interceptor proceeds to, run
+    `execute(request, call)` on the thread they hold (`SEAM-16`).
+  - `isNonBlocking()` reports whether the transport offers a non-blocking `executeAsync` path.
+    Its reflective default checks whether the concrete class overrides `executeAsync(Request, Call)`
+    outside `HttpTransport` (returning `false` if not); built-in transports override it explicitly
+    (`OkHttpTransport` returns `false`, `JdkHttpTransport` returns `true`, and
+    `HttpPipeline.asTransport()` returns its inner transport's mode). Delegating transports MUST
+    delegate `isNonBlocking()` alongside `canSend(url)` and pass `Call` unchanged (`SEAM-11`,
+    `TRANSPORT-34`).
+  - `canSend(url)` defaults to `!UrlParts.hasMalformedAuthorityOrPath(url)`, returning `false`
+    for `http`/`https` URLs with no authority, URLs pairing a non-empty authority with a non-empty
+    path not starting with `'/'`, and URLs whose authority contains `'?'`, `'#'`, `'/'`, or `'\\'`,
+    and `true` otherwise (`TRANSPORT-38`). Transports override it to also refuse unsupported
+    schemes, malformed hosts, or out-of-range ports before dispatch.
+  - Transports call `TransportFailures.checkBeforeSend(call)` before sending, bound
+    time-to-headers by `call.remaining()`, register cancellation hooks with `call.onAbort(...)`,
+    and classify failures through `TransportFailures.classify(error, call)` and
+    `TransportFailures.interrupted(error, call)`. An `executeAsync` calls
+    `TransportFailures.checkBeforeSendAsync(call)` and completes its stage with failures
+    classified by `TransportFailures.classifyAsync(error, call)`, which ignore the submitting
+    thread's interrupt flag.
+  - `close()` defaults to a no-op so SAM literals stay valid; transports that own threads,
+    pools, or executors override it to release them (BYO clients are never closed by the SDK).
 
-Consuming libraries implement these against their chosen HTTP transport:
+- **`Sender`** is the caller-facing seam implemented by `HttpPipeline`, paginators, adapters, and
+  caller decorators:
 
-| Transport           | Implementation                    |
-|---------------------|-----------------------------------|
-| `HttpURLConnection` | JDK built-in, zero-dependency     |
-| Apache HttpClient   | Full-featured, connection pooling |
-| Jetty HttpClient    | HTTP/2 native support             |
-| OkHttp              | Okio-based, interceptors          |
-| Netty               | Async, high-performance           |
+```kotlin
+fun interface Sender {
+    @Throws(IOException::class)
+    fun send(request: Request, options: RequestOptions): Response
 
-The SDK provides everything around this interface — body abstractions, logging, pipelines,
-contexts, serialization — but **not the transport itself**. This separation ensures the
-SDK core has zero transport dependencies. The default `close()` is a no-op so SAM literals
-(`HttpClient { request -> ... }`) remain valid; transports that own threads, pools, or
-executors override it to release them (BYO clients are never closed by the SDK).
+    @Throws(IOException::class)
+    fun send(request: Request): Response = send(request, RequestOptions.EMPTY)
+
+    fun sendAsync(request: Request, options: RequestOptions, executor: Executor): CompletableFuture<Response>
+    fun sendAsync(request: Request, options: RequestOptions): CompletableFuture<Response>
+    fun sendAsync(request: Request): CompletableFuture<Response>
+    // plus ResponseHandler overloads closing the response on every exit
+
+    fun executor(): Executor? = null
+
+    companion object {
+        @JvmStatic
+        fun of(transport: HttpTransport): Sender
+    }
+}
+```
+
+  `Sender.of(transport)` wraps a bare `HttpTransport` with no plugins when you only need the
+  minimal send seam. `HttpPipeline` implements `Sender` and exposes `asTransport()` when you
+  want to nest a pipeline as an `HttpTransport`.
+
+Consuming libraries implement `HttpTransport` against their chosen HTTP stack:
+
+| Transport             | Implementation                    |
+|-----------------------|-----------------------------------|
+| `HttpURLConnection`   | JDK built-in, zero-dependency     |
+| Apache HttpClient     | Full-featured, connection pooling |
+| Jetty HttpClient      | HTTP/2 native support             |
+| OkHttp                | Okio-based, interceptors          |
+| Netty                 | Async, high-performance           |
 
 Two reference transport implementations ship with the project:
 
-- **`sdk-transport-okhttp`** — OkHttp 5.x; Java 8 bytecode; sync (`Call.execute`) and async (`Call.enqueue`) paths with native cancellation propagation.
-- **`sdk-transport-jdkhttp`** — `java.net.http.HttpClient` (JEP 321, JDK 11+); Java 11 bytecode; sync and async via JDK-native APIs; `CompletableFuture.cancel()` propagates to the underlying exchange natively.
+- **`sdk-transport-okhttp`** — OkHttp 5.x; Java 8 bytecode; blocking `execute(request, call)`
+  with `call.onAbort` cancelling `okhttp3.Call`.
+- **`sdk-transport-jdkhttp`** — `java.net.http.HttpClient` (JEP 321, JDK 11+); Java 11
+  bytecode; implements both `execute(request, call)` and non-blocking `executeAsync(request,
+  call)`, propagating cancellation natively.
 
-Both implement `HttpClient` and `AsyncHttpClient` on a single class. See the README's Usage section for instantiation examples.
+See the README's Usage section for instantiation examples (including `readTimeout(Duration.ZERO)`
+for SSE / long-lived streams).
 
 ---
 
 ## Operation Input Projection
 
-`OperationParams` (`org.dexpace.sdk.core.operation`) is the SPI a thin generated service implements
-once per operation to declare where each typed input belongs on the wire — **path**, **query**,
-**header**, or **body** — so generated code (and typed pagination) never splices a URL string. The
-runtime assembles the `Request` and feeds it into the context chain.
+`OperationParams` (`org.dexpace.sdk.core.operation`) is the SPI a thin generated service
+implements once per operation to declare where each typed input belongs on the wire — **path**,
+**query**, **header**, or **body** — so generated code (and typed pagination) never splices a
+URL string.
 
 ```kotlin
 interface OperationParams {
     val method: Method
     val pathTemplate: String                 // "/pets/{petId}"; leading "/" optional
-    val operationName: String?               // for the tracing seam; default null
+    val operationName: String?               // passed via RequestOptions.operationName; default null
 
     fun pathParams(): Map<String, String>    // default emptyMap()
     fun queryParams(): QueryParams           // default empty
@@ -765,7 +717,6 @@ interface OperationParams {
     fun body(): RequestBody?                 // default null
 
     fun toRequest(baseUrl: String): Request
-    fun toRequestContext(baseUrl: String, dispatch: DispatchContext): RequestContext
 }
 ```
 
@@ -778,34 +729,36 @@ parameterless operation overrides almost nothing.
   percent-encoded as a path segment (`/` → `%2F`), so a value cannot inject extra segments. A
   `{name}` with no value throws `IllegalArgumentException`.
 - **Query** — `queryParams().encode()` (RFC 3986) is appended after `?`.
-- **Base URL** — the scheme/host/port/base-path carry through unchanged; a trailing `/` is trimmed
-  and exactly one `/` joins it to the resolved path, so `https://api.example.com/v1` + `/pets` →
-  `…/v1/pets`. A query already on the base URL is preserved: the resolved path is inserted **before**
-  it and the operation's query is appended after it, so a signed base
-  `https://host/c?sig=…` + `/pets?limit=20` → `https://host/c/pets?sig=…&limit=20`. A **fragment**
-  on the base URL is rejected (`IllegalArgumentException`) — it cannot be composed with a path/query
-  and is never sent on the wire — and a base URL that resolves to a malformed URL (e.g. no scheme)
-  also throws `IllegalArgumentException` rather than leaking a checked `MalformedURLException`.
+- **Base URL** — the scheme/host/port/base-path carry through unchanged; a trailing `/` is
+  trimmed and exactly one `/` joins it to the resolved path, so `https://api.example.com/v1` +
+  `/pets` → `…/v1/pets`. A query already on the base URL is preserved: the resolved path is
+  inserted **before** it and the operation's query is appended after it, so a signed base
+  `https://host/c?sig=…` + `/pets?limit=20` → `https://host/c/pets?sig=…&limit=20`. A
+  **fragment** on the base URL is rejected (`IllegalArgumentException`) — it cannot be composed
+  with a path/query and is never sent on the wire — and a base URL that resolves to a malformed
+  URL (e.g. no scheme) also throws `IllegalArgumentException` rather than leaking a checked
+  `MalformedURLException`.
 - **Headers / body / method** — set verbatim from the projections; `Request.build()` validates
   body/method compatibility.
 
-`toRequestContext` builds the `Request` and promotes a `DispatchContext` into a `RequestContext`
-carrying it, in one step. `operationName` (when set) is carried onto that `RequestContext` and
-forwarded down the chain to the `ExchangeContext`, so the tracing seam can label the operation; it
-never alters the assembled request. Execution stays the pipeline's job — the SPI stops at producing
-the request/context (error-mapping and deserialization compose at the service layer, not as pipeline
-stages).
+There is no context promotion chain: callers carry `operationName` on `RequestOptions`
+(`RequestOptions.builder().operationName(params.operationName).build()`), where the pipeline
+runtime reads it for call spans and `CoreEvents` payloads. Execution stays the pipeline's job
+via `Sender.send` / `Sender.sendAsync`.
 
 ```kotlin
 class ListPets(private val limit: Int?) : OperationParams {
     override val method = Method.GET
     override val pathTemplate = "/pets"
+    override val operationName = "ListPets"
     override fun queryParams() =
         QueryParams.builder().apply { limit?.let { set("limit", it.toString()) } }.build()
 }
 
-val request = ListPets(limit = 20).toRequest("https://api.example.com")  // GET …/pets?limit=20
-val response = httpClient.execute(request)
+val params = ListPets(limit = 20)
+val request = params.toRequest("https://api.example.com")  // GET …/pets?limit=20
+val options = RequestOptions.builder().operationName(params.operationName).build()
+val response = sender.send(request, options)
 ```
 
 ---
@@ -819,11 +772,11 @@ abstraction — `BufferedSink` for writes, `BufferedSource` for reads — rather
 `java.io.OutputStream` / `InputStream`. The motivation:
 
 1. **Zero `sdk-core` runtime dependency**: the `io` package is interfaces only. The concrete
-   implementation arrives via an `IoProvider` installed at startup (Okio 3.x today, in
-   `sdk-io-okio3`), so the core artifact stays dependency-free.
+   implementation arrives via an `IoProvider` (Okio 3.x today, in `sdk-io-okio3`), so the core
+   artifact stays dependency-free.
 2. **Segment-based buffering where it pays**: the abstraction provides zero-copy segment
-   transfers (e.g. `writeAll`, non-consuming `peek()`) used by the body-logging and
-   replay paths without forcing every transport onto a heavyweight type.
+   transfers (e.g. `writeAll`, non-consuming `peek()`) without forcing every transport onto a
+   heavyweight type.
 3. **A clean `java.io` bridge at the edges**: `BufferedSource.inputStream()` and
    `BufferedSink.outputStream()` adapt to the `java.io` surface that transports and callers
    already speak, so integration boundaries stay simple.
@@ -838,41 +791,45 @@ All HTTP model classes use the same pattern:
 - **`data class`**: Free `equals()`, `hashCode()`, `toString()`
 - **`@ConsistentCopyVisibility`**: Prevents `copy()` from bypassing the private constructor
 - **`newBuilder()`**: Creates a pre-filled builder for modification without mutation
-- **`Builder<T>`**: Generic interface (in `org.dexpace.sdk.core.generics`) ensuring all
-  builders expose `fun build(): T`
+- **Nested `Builder`**: `Request.Builder`, `Response.Builder`, `Configuration.Builder`,
+  `org.dexpace.sdk.core.client.ProxyOptions.Builder`, etc., implementing
+  `org.dexpace.sdk.core.Builder<T>` (exposing `fun build(): T`). Shared runtime utilities live
+  in their owning packages (for example `org.dexpace.sdk.core.client.ProxyOptions` and
+  `org.dexpace.sdk.core.config.Clock`).
 
 This pattern ensures models are always in a valid state, modifications produce new instances
 (safe for concurrent use), and Java interop is clean.
 
 ### Single-Use vs Replayable Bodies
 
-| Body type                          | Replayable? | Why                                                          |
-|------------------------------------|-------------|--------------------------------------------------------------|
-| `RequestBody.create(bytes)`        | Yes         | `ByteArray` is a flat copy, can be written many times        |
-| `RequestBody.create(content)`      | Yes         | Delegates to the byte-array body                             |
-| `RequestBody.create(buffer)`       | Yes         | Read via non-consuming `peek()` on every write               |
-| `RequestBody.create(formData)`     | Yes         | Encoded once at construction; delegates to the byte-array body |
-| `RequestBody.create(file)`         | Yes         | Re-reads the file on each write                              |
-| `RequestBody.create(input, length)`| Conditional | Replayable iff the stream supports `mark/reset` within `length` |
-| `RequestBody.create(source)`       | No          | `BufferedSource` is drained and closed on first `writeTo`    |
-| `ResponseBody.create(source)`      | No          | `BufferedSource` is consumed on first read                   |
-| `LoggableResponseBody`             | Yes         | Drains once into a `Buffer`, serves a fresh `source()` view each call |
+| Body type                           | Replayable? | Why                                                          |
+|-------------------------------------|-------------|--------------------------------------------------------------|
+| `RequestBody.create(bytes)`         | Yes         | `ByteArray` is a flat copy, can be written many times        |
+| `RequestBody.create(content)`       | Yes         | Delegates to the byte-array body                             |
+| `RequestBody.create(buffer)`        | Yes         | Read via non-consuming `peek()` on every write               |
+| `RequestBody.create(value, serde)`  | Yes         | Serialized eagerly to `ByteArray` at construction            |
+| `RequestBody.create(formData)`      | Yes         | Encoded once at construction; delegates to the byte-array body |
+| `RequestBody.create(file)`          | Yes         | Re-reads the file on each write (`FileRequestBody`)          |
+| `RequestBody.create(input, length)` | Conditional | Replayable iff the stream supports `mark/reset` within `length` |
+| `RequestBody.create(source)`        | No          | `BufferedSource` is drained and closed on first `writeTo`    |
+| `ResponseBody.create(source)`       | No          | `BufferedSource` is consumed on first read                   |
+| `Response.buffered(maxBytes)`       | Yes         | Copies body into memory up to `maxBytes` (fails if larger)   |
 
 The single-use contract for stream-backed bodies is intentional: it avoids hidden buffering
 costs and makes the consumption model explicit. When replay is needed, call `toReplayable()`
-on a request body **before** the first write, or wrap a response body with
-`LoggableResponseBody` so the buffering cost is visible and controlled.
+on a request body **before** the first write, or call `response.buffered(maxBytes)` so the
+buffering cost is visible and bounded.
 
 ### JDK 8 Compatibility
 
 Specific API choices driven by JDK 8 targeting:
 
-| Modern API (unavailable)              | SDK alternative                             |
-|---------------------------------------|---------------------------------------------|
-| `InputStream.transferTo()` (Java 9+)  | Manual 8 KiB copy loop                      |
-| `Thread.threadId()` (Java 19+)        | `Thread.currentThread().id`                 |
-| `java.net.http.HttpClient` (Java 11+) | `HttpClient` interface (transport-agnostic) |
-| `HttpHeaders` (Java 11+)              | Custom `Headers` class                      |
+| Modern API (unavailable)               | SDK alternative                              |
+|----------------------------------------|----------------------------------------------|
+| `InputStream.transferTo()` (Java 9+)   | Manual 8 KiB copy loop                       |
+| `Thread.threadId()` (Java 19+)         | `Thread.currentThread().id`                  |
+| `java.net.http.HttpClient` (Java 11+)  | `HttpTransport` interface (transport-agnostic) |
+| `HttpHeaders` (Java 11+)               | Custom `Headers` class                       |
 
 ### Request URL Model
 
@@ -887,7 +844,7 @@ manipulation.**
   pure string comparison with no network I/O — because `java.net.URL.equals` / `hashCode`
   resolve the host via DNS (blocking, and wrong for virtual hosts sharing an address). Keeping
   the resolved-URL container carries that contract over unchanged.
-- **The query is where the manipulation pressure is.** Pagination and (later) operation-input
+- **The query is where the manipulation pressure is.** Pagination and operation-input
   projection manipulate the query, not the host or path. `QueryParams` puts a structured,
   multi-valued, well-tested model exactly there, without forcing a rewrite of how transports
   consume a URL.
@@ -914,7 +871,7 @@ not require it.
 // Build a JSON POST request
 val body = RequestBody.create(
     """{"name": "Alice", "email": "alice@example.com"}""",
-    MediaType.parse("application/json")
+    MediaType.parse("application/json"),
 )
 
 val request = Request.builder()
@@ -925,8 +882,8 @@ val request = Request.builder()
     .body(body)
     .build()
 
-// Execute and consume
-httpClient.execute(request).use { response ->
+// Execute through an HttpPipeline (or Sender.of(transport)) and consume
+pipeline.send(request).use { response ->
     if (response.status.isSuccess) {
         val json = response.body?.source()?.use(BufferedSource::readUtf8)
         // parse json...
@@ -943,8 +900,8 @@ val body = RequestBody.create(
     mapOf(
         "username" to "alice",
         "password" to "secret",
-        "grant_type" to "password"
-    )
+        "grant_type" to "password",
+    ),
 )
 
 val request = Request.builder()
@@ -975,59 +932,40 @@ val updated = headers.newBuilder()
     .build()
 ```
 
-### Context lifecycle
-
-```kotlin
-val context = DispatchContext.default()
-
-// Promote to request context
-val requestCtx = context.toRequestContext(request)
-
-// Execute
-val response = httpClient.execute(request)
-
-// Promote to exchange context
-val exchangeCtx = requestCtx.toExchangeContext(response)
-
-// Use in pipeline steps, logging, etc.
-logger.info("Trace: {}", exchangeCtx.instrumentationContext.traceId)
-
-// Cleanup — close the terminal context to evict the chain
-exchangeCtx.close()
-```
-
 ---
 
 ## File Index
 
-| File                       | Package                  | Visibility | Description                                  |
-|----------------------------|--------------------------|------------|----------------------------------------------|
-| `Request.kt`               | `http.request`           | public     | Immutable request data class + builder       |
-| `RequestBody.kt`           | `http.request`           | public     | Abstract request body + factory methods      |
-| `LoggableRequestBody.kt`   | `http.request`           | public     | TeeSink-mirroring body for write logging     |
-| `Method.kt`                | `http.request`           | public     | HTTP method enum                             |
-| `Response.kt`              | `http.response`          | public     | Immutable response data class + builder      |
-| `ResponseBody.kt`          | `http.response`          | public     | Abstract response body over `BufferedSource` |
-| `LoggableResponseBody.kt`  | `http.response`          | public     | Buffering wrapper for repeatable reads       |
-| `Status.kt`                | `http.response`          | public     | Total HTTP status type (class)               |
-| `HttpException.kt`         | `http.response.exception`| public     | Abstract base for typed HTTP exceptions      |
-| `HttpExceptions.kt`        | `http.response.exception`| public     | One concrete subclass per canonical status   |
-| `NetworkException.kt`      | `http.response.exception`| public     | Transport-level failure (IOException sibling)|
-| `HttpExceptionFactory.kt`  | `http.response.exception`| public     | `Response` → typed exception dispatcher      |
-| `Headers.kt`               | `http.common`            | public     | Immutable multi-map + builder                |
-| `QueryParams.kt`           | `http.common`            | public     | Immutable query-string multi-map + builder   |
-| `PercentEncoding.kt`       | `http.common`            | internal   | RFC 3986 URL-component percent-encoding (query + path) |
-| `OperationParams.kt`       | `operation`              | public     | SPI: project operation inputs → `Request` + context  |
-| `OperationRequestAssembler.kt` | `operation`          | internal   | Assembles a `Request` from an `OperationParams`       |
-| `MediaType.kt`             | `http.common`            | public     | Parsed MIME type with charset extraction     |
-| `CommonMediaTypes.kt`      | `http.common`            | public     | Media type constants                         |
-| `Protocol.kt`              | `http.common`            | public     | HTTP protocol version enum                   |
-| `CallContext.kt`           | `http.context`           | public     | Base context interface                       |
-| `DispatchContext.kt`       | `http.context`           | public     | Pre-request context                          |
-| `RequestContext.kt`        | `http.context`           | public     | Request-scoped context                       |
-| `ExchangeContext.kt`       | `http.context`           | public     | Full exchange context (request + response)   |
-| `ContextStore.kt`          | `http.context`           | public     | Process-wide callKey-keyed context store     |
-| `HttpClient.kt`            | `client`                 | public     | Synchronous transport SPI                    |
-| `AsyncHttpClient.kt`       | `client`                 | public     | Asynchronous transport SPI                   |
-</content>
-</invoke>
+| File                           | Package                   | Visibility | Description                                          |
+|--------------------------------|---------------------------|------------|------------------------------------------------------|
+| `Request.kt`                   | `http.request`            | public     | Immutable request data class + `Request.Builder`     |
+| `RequestBody.kt`               | `http.request`            | public     | Abstract request body + factory methods              |
+| `FileRequestBody.kt`           | `http.request`            | public     | Replayable file-backed request body                  |
+| `MultipartBody.kt`             | `http.request`            | public     | Multipart form-data request body                     |
+| `RequestOptions.kt`            | `http.request`            | public     | Per-call options (`timeout`, `attemptTimeout`, `maxRetries`, `security`, `operationName`, attributes) |
+| `LoggableRequestBody.kt`       | `http.request`            | internal   | TeeSink-mirroring wrapper for non-replayable bodies  |
+| `Method.kt`                    | `http.request`            | public     | HTTP method enum                                     |
+| `Response.kt`                  | `http.response`           | public     | Immutable response data class + `Response.Builder`   |
+| `ResponseBody.kt`              | `http.response`           | public     | Abstract response body over `BufferedSource`         |
+| `ResponseExtensions.kt`        | `http.response`           | public     | `throwOnError`, `deserialize`, `buffered`, `peek`, `bodyAs` |
+| `Status.kt`                    | `http.response`           | public     | Total HTTP status type (class) with `isError`        |
+| `HttpException.kt`             | `http.response.exception` | public     | Abstract base for typed HTTP exceptions              |
+| `HttpExceptions.kt`            | `http.response.exception` | public     | One concrete subclass per canonical status           |
+| `NetworkException.kt`          | `http.response.exception` | public     | Transport-level failure (`IOException` sibling)      |
+| `DeadlineExceededException.kt` | `http.response.exception` | public     | Non-retryable whole-call deadline expiration         |
+| `HttpExceptionFactory.kt`      | `http.response.exception` | public     | `Response` → typed exception dispatcher              |
+| `Headers.kt`                   | `http.common`             | public     | Immutable multi-map + `Headers.Builder`              |
+| `QueryParams.kt`               | `http.common`             | public     | Immutable query-string multi-map + builder           |
+| `PercentEncoding.kt`           | `http.common`             | internal   | RFC 3986 URL-component percent-encoding              |
+| `MediaType.kt`                 | `http.common`             | public     | Parsed MIME type with charset extraction             |
+| `CommonMediaTypes.kt`          | `http.common`             | public     | Media type constants                                 |
+| `Protocol.kt`                  | `http.common`             | public     | HTTP protocol version enum                           |
+| `OperationParams.kt`           | `operation`               | public     | SPI: project operation inputs → `Request`            |
+| `OperationRequestAssembler.kt` | `operation`               | internal   | Assembles a `Request` from an `OperationParams`      |
+| `HttpTransport.kt`             | `client`                  | public     | Low-level single-exchange transport SPI              |
+| `Sender.kt`                    | `client`                  | public     | Caller-facing sync/async send seam                   |
+| `Call.kt`                      | `client`                  | public     | Per-call state passed to hooks, auth, and transports |
+| `TransportFailures.kt`         | `client`                  | public     | Shared pre-send checks and failure classification    |
+| `ProxyOptions.kt`              | `client`                  | public     | Proxy configuration and environment parsing          |
+| `Clock.kt`                     | `config`                  | public     | Monotonic / wall clock and sleep seam                |
+| `Builder.kt`                   | `core` (root)             | public     | Generic `Builder<T>` interface                       |

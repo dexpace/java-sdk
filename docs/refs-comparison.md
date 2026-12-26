@@ -1,5 +1,7 @@
 # Reference SDK Comparison & Codegen Strategy
 
+> **Historical snapshot (revision `a204323`):** This document describes the SDK's symbols and architecture as of `a204323`, before the pipeline plugins redesign.
+
 A consolidated read of four reference SDKs (Expedia Group, Square, Airbyte, Google Cloud / gax)
 plus the AWS Smithy 2.0 and Microsoft Kiota ecosystems, mapped against our `dexpace/java-sdk`
 design. This document captures **what to copy, what to avoid, and what to build next**.

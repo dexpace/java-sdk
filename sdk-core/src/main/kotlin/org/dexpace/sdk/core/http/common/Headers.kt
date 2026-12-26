@@ -52,12 +52,12 @@ public data class Headers private constructor(
      * @param name the header name (case-insensitive)
      * @return a read-only list of header values, or an empty list if none
      */
-    public fun values(name: String): List<String> = headersMap[sanitizeName(name)] ?: emptyList()
+    public fun values(name: String): List<String> = headersMap[sanitizeName(name)].orEmpty()
 
     /**
      * Returns all header values for the given typed name.
      */
-    public fun values(name: HttpHeaderName): List<String> = headersMap[name.caseInsensitiveName] ?: emptyList()
+    public fun values(name: HttpHeaderName): List<String> = headersMap[name.caseInsensitiveName].orEmpty()
 
     /**
      * Returns true if any value is present for the given name.
@@ -91,6 +91,12 @@ public data class Headers private constructor(
         }
         return snapshot.entries
     }
+
+    @JvmSynthetic
+    internal fun isEmpty(): Boolean = headersMap.isEmpty()
+
+    @JvmSynthetic
+    internal fun rawEntries(): Set<Map.Entry<String, List<String>>> = headersMap.entries
 
     /** Returns a new [Builder] initialized with the existing headers. */
     public fun newBuilder(): Builder = Builder(this)
@@ -309,5 +315,20 @@ public data class Headers private constructor(
          * does for raw input) would be redundant. `Locale.US` per [sanitizeName]'s rationale.
          */
         private fun canonicalKey(validatedName: String): String = validatedName.lowercase(Locale.US)
+    }
+}
+
+/**
+ * Iterates the internal header map directly without allocating a defensive [LinkedHashMap]
+ * snapshot. Keys are canonical lower-case header names.
+ *
+ * Kept top-level (outside [Headers]) because `sdk-core.pro` retains all members of [Headers]
+ * (`-keep class ...Headers { *; }`); an uncalled `inline` member on a kept class keeps its
+ * unshrunk body referencing `kotlin.jvm.functions.Function2` after R8 renames `Function2`.
+ */
+@JvmSynthetic
+internal inline fun Headers.forEachEntry(action: (name: String, values: List<String>) -> Unit) {
+    for ((name, values) in rawEntries()) {
+        action(name, values)
     }
 }

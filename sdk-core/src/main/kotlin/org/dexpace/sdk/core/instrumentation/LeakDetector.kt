@@ -32,8 +32,8 @@ import kotlin.concurrent.withLock
  * ## Enablement
  *
  * Detection is off by default. It is resolved **once**, when this class initialises (on the first
- * response body or SSE stream the process creates), from the global [Configuration]:
- * [Configuration.DEXPACE_LEAK_DETECTION] turns it on, and
+ * response body or SSE stream the process creates), from the environment and system properties
+ * (a [Configuration] with no overrides): [Configuration.DEXPACE_LEAK_DETECTION] turns it on, and
  * [Configuration.DEXPACE_LEAK_DETECTION_CAPTURE_STACK] additionally records each resource's creation
  * stack (an allocation per tracked resource, so it is a separate flag). Changing the configuration
  * afterwards has no effect. When detection is off, [track] is a single static read that returns
@@ -65,11 +65,10 @@ import kotlin.concurrent.withLock
  *
  * Reports depend on the garbage collector. A leak is reported only after a GC finds the resource
  * unreachable, which can be late or never on a quiet heap. A resource that something else still
- * reaches is not reported until that reference is gone. For example, a response whose call context
- * was never closed stays pinned by the bounded context store until that context is evicted
- * (CTX-19). Only resources created through the two wired factories are tracked: a custom
- * `ResponseBody` subclass is not. A stream is tracked on its own, so an [org.dexpace.sdk.core.http.sse.SseStream]
- * dropped without its own `close()` is reported even when the response it wraps was closed directly.
+ * reaches is not reported until that reference is gone. Only resources created through the two
+ * wired factories are tracked: a custom `ResponseBody` subclass is not. A stream is tracked on its
+ * own, so an [org.dexpace.sdk.core.http.sse.SseStream] dropped without its own `close()` is
+ * reported even when the response it wraps was closed directly.
  */
 internal object LeakDetector {
     /** Name of the shared reaper daemon thread. */
@@ -99,9 +98,9 @@ internal object LeakDetector {
 
     /**
      * Reporting policy for newly tracked resources, or `null` while detection is disabled.
-     * Resolved once from the global configuration by [resolveGlobal], which never throws, so this
-     * class initialiser cannot fail. Changed afterwards only by [stopTracking], when the reaper
-     * cannot be started, and by the [swapSettings] test seam.
+     * Resolved once from the environment and system properties by [resolveGlobal], which never
+     * throws, so this class initialiser cannot fail. Changed afterwards only by [stopTracking],
+     * when the reaper cannot be started, and by the [swapSettings] test seam.
      */
     @Volatile
     private var settings: Settings? = resolveGlobal()
@@ -151,9 +150,9 @@ internal object LeakDetector {
     @JvmSynthetic
     internal fun resolve(config: Configuration): Settings? = resolveContained { config }
 
-    /** Resolves the settings from the current global configuration, as class initialisation does. Never throws. */
+    /** Resolves the settings from the environment and system properties, as class initialisation does. Never throws. */
     @JvmSynthetic
-    internal fun resolveGlobal(): Settings? = resolveContained { Configuration.getGlobalConfiguration() }
+    internal fun resolveGlobal(): Settings? = resolveContained { Configuration.builder().build() }
 
     /** Test seam: installs [replacement] (or `null` to disable) and returns the previous settings. */
     @JvmSynthetic

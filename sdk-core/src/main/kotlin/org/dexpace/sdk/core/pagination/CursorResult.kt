@@ -8,6 +8,7 @@
 package org.dexpace.sdk.core.pagination
 
 import org.dexpace.sdk.core.http.response.Response
+import java.util.Objects
 
 /**
  * Result of a single-pass cursor extraction: the items on a page together with the cursor
@@ -33,7 +34,17 @@ import org.dexpace.sdk.core.http.response.Response
  * @property nextCursor Opaque cursor to send on the next request, or `null` (or empty) when
  *   the response signals end-of-stream.
  */
-public data class CursorResult<out T>(
+public class CursorResult<out T>(
     public val items: List<T>,
     public val nextCursor: String?,
-)
+) {
+    /** Value equality on [items] and [nextCursor]. */
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is CursorResult<*> && items == other.items && nextCursor == other.nextCursor)
+
+    /** Hash consistent with [equals]. */
+    override fun hashCode(): Int = Objects.hash(items, nextCursor)
+
+    /** Diagnostic representation showing [items] and [nextCursor]. */
+    override fun toString(): String = "CursorResult(items=$items, nextCursor=$nextCursor)"
+}

@@ -2,8 +2,8 @@
 
 The angle that reads the change from outside, as each consumer meets it: the public and protected
 declarations of each published module, their binary compatibility, the Java caller's view of them,
-the SPIs a third party implements (`HttpClient` in
-`sdk-core/src/main/kotlin/org/dexpace/sdk/core/client/HttpClient.kt`, `AsyncHttpClient`,
+the SPIs a third party implements (`HttpTransport` in
+`sdk-core/src/main/kotlin/org/dexpace/sdk/core/client/HttpTransport.kt`,
 `IoProvider`, `Serde`), `ServiceLoader` registration, the consumer shrink rules, and each module's
 JVM target. Each changes on purpose or not at all. It loads `java-sdk-changing-the-public-api` and
 `java-sdk-shipping-prs`.

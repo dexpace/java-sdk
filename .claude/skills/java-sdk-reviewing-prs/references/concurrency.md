@@ -30,8 +30,8 @@ transports and the async adapters, and the order of steps, callbacks, events and
    released, and the call completes exactly once.
 5. Race each check-then-act, close and completion the change writes against its neighbour: a close
    during a read, two completions of one future, a callback after cancel, a retry's wait against a
-   cancel. Read each order the change relies on (steps by `Stage`, SSE events, pages, listeners) in
-   both orders where two can arrive together.
+   cancel. Read each order the change relies on (hooks and interceptors by `Position` and `Order`,
+   SSE events, pages, listeners) in both orders where two can arrive together.
 6. Follow what a thread-local or the logging MDC carries across each thread hop the change adds.
 
 The matrix is each shared state, lock, blocking call and asynchronous boundary, with the

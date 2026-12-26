@@ -1,5 +1,9 @@
 # Pipeline plugins — `docs/product-spec.md` ledger
 
+> **A record, not a source.** #601 applied every text below to `docs/product-spec.md`, which is
+> normative and has since moved on wherever the two differ. Read a requirement there; this file keeps
+> the verdicts and the reasons behind them as they stood when the change was designed.
+
 **Date:** 2026-12-16 · **Checked against:** `a204323` (`git diff --stat a204323 -- docs/product-spec.md`
 prints nothing at the design's head) · **Status:** confirmed by maintainer 2026-12-17 with the system design it
 belongs to (every recommended answer confirmed, so every "waits on SD-n" row below applies) ·
@@ -740,7 +744,7 @@ and which reads `SecurityRequirement` either way; SD-60 decides only whether the
 | TRANSPORT-13 | keep | SD-105 | Unchanged; the bounded dedup is shared. |
 | TRANSPORT-14 | keep | SD-105 | Unchanged. |
 | TRANSPORT-15 | keep | SD-31, SD-104 | Unchanged; the JDK transport's read-timeout executor, its own, lets its one thread end a second after the last armed read, closed or not (SEAM-14). |
-| TRANSPORT-16 | keep | §10.3 | Unchanged (an open breach on JDK 21 is #242's). |
+| TRANSPORT-16 | keep | §10.3 | Unchanged (its breach on JDK 21, #242, is fixed). |
 | TRANSPORT-17 | amend | SD-24 | **TRANSPORT-17 (MUST).** A non-replayable (single-use) request body's write operation MUST be invoked at most once (exactly once on a send that dispatches the body); the transport MUST prevent the native client from re-writing the body (e.g. by reporting it as one-shot) and MUST NOT itself trigger a second write. A replayable body MAY be re-written. Taking a transport-owned in-memory copy under TRANSPORT-18's small-body allowance uses that one invocation, so the copy is not a re-write, and the native client MAY re-send it. BODY-4 and REDIR-6 govern the SDK's own Retry, Redirect and Auth slots; a native-internal resend of a transport-owned copy is governed here. *Conformance: send a single-use body successfully and count invocations of the body's write == 1.* |
 | TRANSPORT-18 | keep | — | Unchanged. |
 | TRANSPORT-19 | keep | — | Unchanged. |

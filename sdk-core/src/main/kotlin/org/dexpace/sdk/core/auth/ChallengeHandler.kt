@@ -9,17 +9,33 @@ package org.dexpace.sdk.core.auth
 
 import org.dexpace.sdk.core.http.request.Method
 import java.net.URI
+import java.util.Objects
 
 /**
  * A named authorization header (name + value) returned by [ChallengeHandler.handleChallenges].
  *
  * Replaces the raw `Pair<String, String>` return type to make call sites self-documenting:
  * `header.name` and `header.value` read clearly compared to `.first` and `.second`.
+ *
+ * [toString] redacts [value] so accidental stringification never leaks credentials.
+ *
+ * @property name Header name (for example, `Authorization` or `Proxy-Authorization`).
+ * @property value Header value produced for the challenge (redacted by [toString]).
  */
-public data class AuthorizationHeader(
-    val name: String,
-    val value: String,
-)
+public class AuthorizationHeader(
+    public val name: String,
+    public val value: String,
+) {
+    /** Value equality on [name] and [value]. */
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is AuthorizationHeader && name == other.name && value == other.value)
+
+    /** Hash consistent with [equals]. */
+    override fun hashCode(): Int = Objects.hash(name, value)
+
+    /** Renders the header name while redacting the secret credential [value]. */
+    override fun toString(): String = "AuthorizationHeader(name=$name, value=***)"
+}
 
 /**
  * Strategy for handling `WWW-Authenticate` (or `Proxy-Authenticate`) challenges.

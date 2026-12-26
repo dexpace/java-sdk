@@ -9,7 +9,6 @@ package org.dexpace.sdk.core.auth
 
 import org.dexpace.sdk.core.http.request.Method
 import java.net.URI
-import java.util.Base64
 
 /**
  * RFC 7617 `Basic` authentication handler.
@@ -21,23 +20,16 @@ import java.util.Base64
  *
  * Security: `Basic` transmits the password in a trivially reversible form. Use only
  * over HTTPS or trusted-network tunnels.
+ *
+ * An empty [password] is valid, as for an API that takes its key as the user name.
+ *
+ * @throws IllegalArgumentException if [username] is empty or contains `:`, which RFC 7617 section 2
+ *   makes invalid.
  */
 public class BasicChallengeHandler(username: String, password: String) : ChallengeHandler {
-    private val authHeaderValue: String
-
-    init {
-        // isNotEmpty (not isNotBlank) is intentional: RFC 7617 (Basic auth) permits
-        // whitespace-only credentials; the user-supplied string is transmitted as-is
-        // inside the Base64-encoded `username:password` pair. DigestChallengeHandler uses
-        // the stricter isNotBlank because RFC 7616 Digest credentials must be meaningful
-        // tokens. The inconsistency between the two handlers is per-spec.
-        require(username.isNotEmpty()) { "username must not be empty" }
-        require(password.isNotEmpty()) { "password must not be empty" }
-        val encoded =
-            Base64.getEncoder()
-                .encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
-        authHeaderValue = "Basic $encoded"
-    }
+    // RFC 7617 permits a whitespace-only username and any password, where DigestChallengeHandler's
+    // isNotBlank follows RFC 7616. basicCredential refuses an empty username and one holding ':'.
+    private val authHeaderValue = basicCredential("username", username, password)
 
     override fun canHandle(challenges: List<AuthenticateChallenge>): Boolean =
         challenges.any { it.scheme.equals("Basic", ignoreCase = true) }

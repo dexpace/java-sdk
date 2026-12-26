@@ -61,27 +61,20 @@ class ServerSentEventExtensionsTest {
 
     @Test
     fun `exception in stream propagates from the next element pull`() {
-        // Build a BufferedSource that throws IOException after the first readByte call
-        // after the event boundary, simulating a mid-stream connection drop.
+        // Build a BufferedSource that throws IOException from read once the initial bytes are
+        // drained, simulating a mid-stream connection drop.
         val goodPart = "data: good\n\n".toByteArray(Charsets.UTF_8)
         val backing = Io.provider.buffer().also { it.write(goodPart) }
-        // Wrap in a source that injects an IOException when exhausted before the read.
         val failingSource =
             object : BufferedSource by backing {
-                override fun exhausted(): Boolean {
-                    // After the good bytes are consumed the buffer is empty — report not-exhausted
-                    // so the reader attempts another readByte, then throw from readByte.
-                    return false
-                }
-
-                override fun readByte(): Byte {
-                    if (backing.size == 0L) throw IOException("simulated connection drop")
-                    return backing.readByte()
-                }
-
-                override fun peek(): BufferedSource {
-                    // Return a peek over the original backing for BOM detection.
-                    return backing.peek()
+                override fun read(
+                    sink: org.dexpace.sdk.core.io.Buffer,
+                    byteCount: Long,
+                ): Long {
+                    if (backing.size == 0L) {
+                        throw IOException("simulated connection drop")
+                    }
+                    return backing.read(sink, byteCount)
                 }
             }
 

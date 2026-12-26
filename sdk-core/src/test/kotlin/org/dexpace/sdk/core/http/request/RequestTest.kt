@@ -14,6 +14,7 @@ import java.net.URLStreamHandler
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
@@ -70,7 +71,7 @@ class RequestTest {
     }
 
     @Test
-    fun `RequestBuilder copy constructor copies all fields`() {
+    fun `Request Builder copy constructor copies all fields`() {
         val source =
             Request.builder()
                 .url("https://api.example.test/path")
@@ -79,7 +80,7 @@ class RequestTest {
                 .body(RequestBody.create("body", null))
                 .build()
 
-        val rebuilt = Request.RequestBuilder(source).build()
+        val rebuilt = Request.Builder(source).build()
 
         assertEquals(source.method, rebuilt.method)
         assertEquals(source.url, rebuilt.url)
@@ -411,5 +412,31 @@ class RequestTest {
         assertEquals(a, b)
         assertEquals(a.hashCode(), b.hashCode())
         assertTrue(a == b)
+    }
+
+    @Test
+    fun `an invalid URL's error and its causes never echo its userinfo or query`() {
+        val fromString =
+            assertFailsWith<IllegalArgumentException> { Request.builder().url("htp://user:s3cret@h.example/?k=s3cret") }
+        assertFalse(fromString.stackTraceToString().contains("s3cret"), fromString.stackTraceToString())
+        assertTrue(fromString.message.orEmpty().startsWith("Invalid URL: "), fromString.message)
+
+        // `URL` quotes the whole input when it finds no scheme: "no protocol: h.example/?k=s3cret".
+        val noScheme = assertFailsWith<IllegalArgumentException> { Request.builder().url("h.example/?k=s3cret") }
+        assertFalse(noScheme.stackTraceToString().contains("s3cret"), noScheme.stackTraceToString())
+
+        val fromUri =
+            assertFailsWith<IllegalArgumentException> {
+                Request.builder().url(java.net.URI("bogus://user:s3cret@h.example/?k=s3cret"))
+            }
+        assertFalse(fromUri.stackTraceToString().contains("s3cret"), fromUri.stackTraceToString())
+
+        // A URI with no scheme fails `toURL()` with an IllegalArgumentException, not a MalformedURLException.
+        val relativeUri =
+            assertFailsWith<IllegalArgumentException> {
+                Request.builder().url(java.net.URI("//user:s3cret@h.example/?k=s3cret"))
+            }
+        assertTrue(relativeUri.message.orEmpty().startsWith("Invalid URL: "), relativeUri.message)
+        assertFalse(relativeUri.stackTraceToString().contains("s3cret"), relativeUri.stackTraceToString())
     }
 }

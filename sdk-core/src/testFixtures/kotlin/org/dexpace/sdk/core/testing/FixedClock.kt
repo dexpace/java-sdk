@@ -7,44 +7,69 @@
 
 package org.dexpace.sdk.core.testing
 
-import org.dexpace.sdk.core.util.Clock
+import org.dexpace.sdk.core.config.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
- * Test [Clock] that advances time only when [advance] is called or [sleep] is invoked.
+ * Thread-safe test [Clock] that advances time only when [advance], [sleep], or a coupled
+ * [ManualScheduler] advances it.
  *
- * Replaces real `Thread.sleep` in tests of time-dependent code (retry back-off, token
- * expiry). Pair with [FakeHttpClient]: a step that calls `clock.sleep(d)` advances the
- * clock instantly, the test then asserts on `clock.now()` to verify the requested delay.
- *
- * Not thread-safe: tests run on a single thread.
+ * Replaces real `Thread.sleep` in tests of time-dependent code (retry back-off, token expiry,
+ * deadlines). Safe to share across executor threads during async pipeline tests.
  */
 class FixedClock
     @JvmOverloads
     constructor(
-        /** The current instant returned by [now]. Mutated by [advance] and [sleep]. */
-        var current: Instant = Instant.EPOCH,
+        initial: Instant = Instant.EPOCH,
     ) : Clock {
-        /** Captured at construction so [monotonic] can report nanos elapsed from `current`. */
-        private val start: Instant = current
+        private val lock = ReentrantLock()
+        private val start: Instant = initial
+        private var currentInstant: Instant = initial
+        private val readCounter = AtomicLong(0L)
 
-        override fun now(): Instant = current
+        /** The current wall-clock instant returned by [now]. */
+        var current: Instant
+            get() = lock.withLock { currentInstant }
+            set(value) {
+                lock.withLock { currentInstant = value }
+            }
+
+        /** Total number of calls to [now] or [monotonic]. Useful for asserting zero clock reads (PIPE-56). */
+        val readCount: Long
+            get() = readCounter.get()
+
+        override fun now(): Instant {
+            readCounter.incrementAndGet()
+            return lock.withLock { currentInstant }
+        }
 
         /**
          * Returns the number of nanoseconds elapsed between the clock's construction-time
-         * `current` and the present `current`. Monotonically non-decreasing while [advance]
-         * and [sleep] only move `current` forward (the contract — see those methods).
+         * instant and the present [current]. Monotonically non-decreasing while [advance]
+         * and [sleep] only move [current] forward.
          */
-        override fun monotonic(): Long = Duration.between(start, current).toNanos()
+        override fun monotonic(): Long {
+            readCounter.incrementAndGet()
+            return lock.withLock { Duration.between(start, currentInstant).toNanos() }
+        }
 
         /**
-         * Advances [current] by [duration] without blocking the calling thread. Negative
-         * durations are rejected to match [Clock.SYSTEM] semantics.
+         * Advances [current] by [duration] without blocking the calling thread. Rejects negative
+         * durations and respects a pre-set interrupt flag to match [Clock.SYSTEM] semantics.
          */
         override fun sleep(duration: Duration) {
             require(!duration.isNegative) { "duration must be non-negative (got $duration)" }
-            current = current.plus(duration)
+            if (Thread.interrupted()) {
+                Thread.currentThread().interrupt()
+                throw InterruptedException("FixedClock.sleep interrupted")
+            }
+            lock.withLock {
+                currentInstant = currentInstant.plus(duration)
+            }
         }
 
         /**
@@ -53,6 +78,18 @@ class FixedClock
          */
         fun advance(duration: Duration) {
             require(!duration.isNegative) { "duration must be non-negative (got $duration)" }
-            current = current.plus(duration)
+            lock.withLock {
+                currentInstant = currentInstant.plus(duration)
+            }
+        }
+
+        /** Advances [current] so [monotonic] reaches at least [targetMonotonicNanos]. */
+        internal fun advanceMonotonicTo(targetMonotonicNanos: Long) {
+            lock.withLock {
+                val nowNanos = Duration.between(start, currentInstant).toNanos()
+                if (targetMonotonicNanos > nowNanos) {
+                    currentInstant = currentInstant.plusNanos(targetMonotonicNanos - nowNanos)
+                }
+            }
         }
     }

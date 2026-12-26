@@ -7,8 +7,17 @@
 
 package org.dexpace.sdk.core.pagination
 
+import org.dexpace.sdk.core.client.Sender
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.Origin
+import org.dexpace.sdk.core.http.pipeline.SecretCheck
 import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
+import org.dexpace.sdk.core.internal.UrlParts
+import org.dexpace.sdk.core.internal.closeSuppressing
+import java.net.MalformedURLException
+import java.util.Objects
 import java.util.Spliterator
 import java.util.Spliterators
 import java.util.stream.Stream
@@ -50,26 +59,119 @@ internal fun <E> orderedStream(
     return if (onClose == null) stream else stream.onClose(onClose)
 }
 
+/** A parsed page paired with the sanitized next-page request (`null` at end of stream). */
+internal class PreparedPage<T>(
+    val page: Page<T>,
+    val nextRequest: Request?,
+)
+
 /**
- * Parses [response] with this strategy, closing [response] and rethrowing if `parse` fails. A page
- * whose parse throws never becomes a [Page], so nothing else will ever close its live response —
- * releasing it here is the close-on-parse-failure invariant both paginators must keep identical.
+ * Parses [response] with this strategy and prepares the next-page request for [sender], closing
+ * [response] and rethrowing if `parse` fails, returns `null` from a Java implementation (#477), or
+ * [prepareNextPageRequest] (including a user transport's `canSend`) throws before [Page] ownership
+ * is established (PAGE-13, PAGE-27).
  */
 @JvmSynthetic
-internal fun <T> PaginationStrategy<T>.parseOrClose(
+internal fun <T> PaginationStrategy<T>.parseAndPrepareOrClose(
     response: Response,
     initialRequest: Request,
-): PageInfo<T> =
+    sender: Sender,
+): PreparedPage<T> =
     try {
-        parse(response, initialRequest)
+        val info: PageInfo<T> =
+            Objects.requireNonNull(parse(response, initialRequest)) {
+                "PaginationStrategy ${javaClass.name} returned null from parse()"
+            }
+        val nextRequest = prepareNextPageRequest(info.nextRequest, initialRequest, sender)
+        PreparedPage(Page(response, info.items), nextRequest)
     } catch (t: Throwable) {
-        // parse failed → this page never becomes a Page; release it now. A failure closing the
-        // response must not mask the parse failure that is actually propagating, so attach it as
-        // suppressed rather than letting it replace `t`.
-        try {
-            response.close()
-        } catch (closeFailure: Throwable) {
-            t.addSuppressed(closeFailure)
-        }
-        throw t
+        // Parse or next-page preparation failed -> this response never becomes a Page; release it
+        // now, attaching any close failure as suppressed (or promoting a VirtualMachineError).
+        throw closeSuppressing(response, t)
     }
+
+/**
+ * Derives per-page [RequestOptions] carrying [initialRequest]'s URL as the internal trust anchor
+ * so every page shares the seed request's trust root (SD-44, TRUST-9, PAGE-36, PAGE-37).
+ */
+@JvmSynthetic
+internal fun anchoredOptions(
+    options: RequestOptions,
+    initialRequest: Request,
+): RequestOptions = options.newBuilder().trustAnchor(initialRequest.url).build()
+
+/**
+ * Enforces SD-44 / PAGE-19 / PAGE-23 / PAGE-37 / TRUST-9 on a next-page [Request]:
+ * - Non-`http`/`https` schemes return `null` (end of stream).
+ * - Targets judged same-origin (or scheme-and-raw-authority identical for origin-less URLs)
+ *   against [initialRequest] via SD-40's [Origin.isSameOriginOrIdentity] are returned unchanged.
+ * - Cross-origin or origin-less targets on another scheme or authority have every header in
+ *   [SecretCheck.builtInHeaders] removed and URL userinfo stripped via SD-41's
+ *   [UrlParts.stripUserinfo].
+ */
+@Suppress("ReturnCount")
+@JvmSynthetic
+internal fun sanitizeNextPageRequest(
+    nextRequest: Request,
+    initialRequest: Request,
+): Request? {
+    val targetUrl = nextRequest.url
+    if (!UrlParts.isHttpScheme(targetUrl.protocol)) {
+        return null
+    }
+    if (Origin.isSameOriginOrIdentity(targetUrl, initialRequest.url)) {
+        return nextRequest
+    }
+    val strippedUrl =
+        try {
+            UrlParts.stripUserinfo(targetUrl)
+        } catch (_: MalformedURLException) {
+            return null
+        }
+    val urlChanged = strippedUrl !== targetUrl
+    val hasBuiltInSecret = SecretCheck.builtInHeaders.any { nextRequest.headers.contains(it) }
+    if (!urlChanged && !hasBuiltInSecret) {
+        return nextRequest
+    }
+    val builder = nextRequest.newBuilder()
+    if (urlChanged) {
+        builder.url(strippedUrl)
+    }
+    if (hasBuiltInSecret) {
+        for (header in SecretCheck.builtInHeaders) {
+            if (nextRequest.headers.contains(header)) {
+                builder.removeHeader(header)
+            }
+        }
+    }
+    return builder.build()
+}
+
+/**
+ * Prepares a strategy's next-page request for dispatch through [sender]: sanitizes built-in
+ * secrets and userinfo via [sanitizeNextPageRequest] and, when [sender] is an [HttpPipeline],
+ * consults its transport's `canSend` (SD-59, PAGE-19, TRANSPORT-38) so unaddressable targets end
+ * the stream cleanly rather than aborting iteration with a transport argument error.
+ */
+@Suppress("ReturnCount")
+@JvmSynthetic
+internal fun prepareNextPageRequest(
+    nextRequest: Request?,
+    initialRequest: Request,
+    sender: Sender,
+): Request? {
+    val candidate = nextRequest ?: return null
+    val sanitized = sanitizeNextPageRequest(candidate, initialRequest) ?: return null
+    if (sender is HttpPipeline) {
+        val urlForTransport =
+            try {
+                UrlParts.stripUserinfo(sanitized.url)
+            } catch (_: MalformedURLException) {
+                return null
+            }
+        if (!sender.plan.transport.canSend(urlForTransport)) {
+            return null
+        }
+    }
+    return sanitized
+}

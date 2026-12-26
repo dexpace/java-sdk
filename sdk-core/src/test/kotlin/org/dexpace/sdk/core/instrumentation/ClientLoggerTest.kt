@@ -7,6 +7,7 @@
 
 package org.dexpace.sdk.core.instrumentation
 
+import org.dexpace.sdk.core.testing.FakeSlf4jLogger
 import org.slf4j.event.Level
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -74,11 +75,6 @@ class ClientLoggerTest {
     @Test
     fun `constructor accepts String name`() {
         ClientLogger("org.dexpace.test")
-    }
-
-    @Test
-    fun `constructor accepts KClass name`() {
-        ClientLogger(ClientLoggerTest::class)
     }
 
     @Test

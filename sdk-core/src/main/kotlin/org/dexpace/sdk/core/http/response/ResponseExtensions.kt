@@ -13,20 +13,206 @@ import org.dexpace.sdk.core.http.common.MediaType
 import org.dexpace.sdk.core.http.response.exception.HttpException
 import org.dexpace.sdk.core.http.response.exception.HttpExceptionFactory
 import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.internal.closeSuppressing
+import org.dexpace.sdk.core.io.Buffer
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
+import org.dexpace.sdk.core.io.READ_CHUNK_BYTES
+import org.dexpace.sdk.core.io.Source
+import org.dexpace.sdk.core.io.readNonZero
 import org.dexpace.sdk.core.serde.Deserializer
 import org.dexpace.sdk.core.serde.Serde
 import org.dexpace.sdk.core.serde.SerdeException
 import org.dexpace.sdk.core.serde.TypeRef
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val logger = ClientLogger("org.dexpace.sdk.core.http.response.ResponseExtensions")
 
 /**
- * Maximum bytes buffered from an error body by [throwOnError] and the pipeline's error-mapping
- * recovery so the two share one bound. Bodies exceeding this limit are truncated.
+ * Maximum bytes buffered from an error body by [throwOnError]. Bodies exceeding this limit are
+ * truncated.
  */
-internal const val MAX_BUFFERED_ERROR_BODY_BYTES: Long = 1L * 1024 * 1024
+private const val MAX_BUFFERED_ERROR_BODY_BYTES: Long = 1L * 1024 * 1024
+
+/**
+ * Reads the entire response body into memory (up to [maxBytes]), closes the original response
+ * body, and returns a copy whose body is an untracked, replayable in-memory [ResponseBody].
+ *
+ * Unlike [throwOnError]'s diagnostic buffer, this function NEVER silently truncates: if the body
+ * contains more than [maxBytes] bytes, the original body is closed and an [IOException] is thrown.
+ * Buffers grow incrementally with arriving bytes rather than pre-allocating to the declared
+ * `Content-Length`. Returns this response unchanged when it has no body.
+ *
+ * @param maxBytes maximum permitted body size, in `0..(Int.MAX_VALUE - 8)`.
+ * @throws IllegalArgumentException if [maxBytes] is outside `0..(Int.MAX_VALUE - 8)`.
+ * @throws IOException if reading fails, the body exceeds [maxBytes], or the source returns `0`
+ *   bytes for a positive read request.
+ */
+@Throws(IOException::class)
+public fun Response.buffered(maxBytes: Long): Response {
+    requireValidMaxBytes(maxBytes)
+    val original = body ?: return this
+    val mediaType: MediaType?
+    val bytes: ByteArray
+    try {
+        mediaType = original.mediaType()
+        val buffer = Io.provider.buffer()
+        val src = original.source()
+        var total = 0L
+        val limit = maxBytes + 1L
+        while (total < limit) {
+            val toRead = minOf(READ_CHUNK_BYTES, limit - total)
+            val n = src.readNonZero(buffer, toRead)
+            if (n < 0L) {
+                break
+            }
+            total += n
+            if (total > maxBytes) {
+                throw IOException("Response body exceeded maxBytes limit of $maxBytes")
+            }
+        }
+        bytes = buffer.readByteArray()
+    } catch (t: Throwable) {
+        throw closeSuppressing(this, t)
+    }
+    close()
+    val replayable = ReplayableBytesResponseBody(mediaType, bytes)
+    return newBuilder().body(replayable).build()
+}
+
+/**
+ * Reads up to [maxBytes] bytes ahead from this response's body without consuming the rest of the
+ * stream, returning a [PeekedResponse] that exposes a copy of the prefix alongside a single-use
+ * response whose body replays the prefix before continuing from the live tail.
+ *
+ * Buffers grow incrementally with arriving bytes rather than pre-allocating to the declared
+ * `Content-Length`. If an error occurs while reading the prefix, the original response is closed
+ * and the error propagates. If this response has no body, returns an empty preview with this
+ * response.
+ *
+ * @param maxBytes maximum number of prefix bytes to read ahead, in `0..(Int.MAX_VALUE - 8)`.
+ * @throws IllegalArgumentException if [maxBytes] is outside `0..(Int.MAX_VALUE - 8)`.
+ * @throws IOException if reading fails or the source returns `0` bytes for a positive read request.
+ */
+@Throws(IOException::class)
+public fun Response.peek(maxBytes: Long): PeekedResponse {
+    requireValidMaxBytes(maxBytes)
+    val original = body ?: return PeekedResponse(this, ByteArray(0))
+    val src: BufferedSource
+    val prefix: ByteArray
+    try {
+        src = original.source()
+        if (maxBytes == 0L) {
+            prefix = ByteArray(0)
+        } else {
+            val buffer = Io.provider.buffer()
+            var remaining = maxBytes
+            while (remaining > 0L) {
+                val toRead = minOf(READ_CHUNK_BYTES, remaining)
+                val n = src.readNonZero(buffer, toRead)
+                if (n < 0L) {
+                    break
+                }
+                remaining -= n
+            }
+            prefix = buffer.readByteArray()
+        }
+    } catch (t: Throwable) {
+        throw closeSuppressing(this, t)
+    }
+    val peekedBody = PeekedResponseBody(original, src, prefix)
+    val peekedResponse = newBuilder().body(peekedBody).build()
+    val handle = this.abortHandle
+    if (handle != null) {
+        peekedResponse.abortHandle = handle
+        this.abortHandle = null
+    }
+    return PeekedResponse(peekedResponse, prefix)
+}
+
+private fun requireValidMaxBytes(maxBytes: Long) {
+    require(maxBytes in 0L..Buffer.MAX_BYTE_ARRAY_SIZE.toLong()) {
+        "maxBytes must be in 0..${Buffer.MAX_BYTE_ARRAY_SIZE}, was $maxBytes"
+    }
+}
+
+private class ReplayableBytesResponseBody(
+    private val type: MediaType?,
+    private val bytes: ByteArray,
+) : ResponseBody() {
+    override fun mediaType(): MediaType? = type
+
+    override fun contentLength(): Long = bytes.size.toLong()
+
+    override fun source(): BufferedSource = Io.provider.source(bytes)
+
+    override fun close() {
+        // Untracked in-memory copy; no transport resource to release.
+    }
+}
+
+private class PeekedResponseBody(
+    private val original: ResponseBody,
+    tail: BufferedSource,
+    prefix: ByteArray,
+) : ResponseBody() {
+    private val closed = AtomicBoolean(false)
+    private val source = Io.provider.bufferedSource(PrefixThenTailSource(prefix, tail, closed, ::close))
+
+    override fun mediaType(): MediaType? = original.mediaType()
+
+    override fun contentLength(): Long = original.contentLength()
+
+    override fun source(): BufferedSource = source
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) {
+            original.close()
+        }
+    }
+}
+
+private class PrefixThenTailSource(
+    prefix: ByteArray,
+    private val tail: BufferedSource,
+    private val closed: AtomicBoolean,
+    private val onClose: () -> Unit,
+) : Source {
+    private var prefix: ByteArray? = if (prefix.isEmpty()) null else prefix
+    private var offset: Int = 0
+
+    override fun read(
+        sink: Buffer,
+        byteCount: Long,
+    ): Long {
+        if (closed.get()) {
+            throw IOException("Response body is closed")
+        }
+        require(byteCount >= 0L) { "byteCount < 0: $byteCount" }
+        if (byteCount == 0L) {
+            return 0L
+        }
+        val bytes = prefix
+        if (bytes != null) {
+            val avail = bytes.size - offset
+            val toWrite = minOf(byteCount, avail.toLong()).toInt()
+            sink.write(bytes, offset, toWrite)
+            offset += toWrite
+            if (offset == bytes.size) {
+                prefix = null
+            }
+            return toWrite.toLong()
+        }
+        return tail.read(sink, byteCount)
+    }
+
+    override fun close() {
+        prefix = null
+        onClose()
+    }
+}
 
 /**
  * Returns this response unchanged when its status is not an error ([Status.isError] is `false` —
@@ -35,7 +221,7 @@ internal const val MAX_BUFFERED_ERROR_BODY_BYTES: Long = 1L * 1024 * 1024
  * [HttpExceptionFactory.fromResponse].
  *
  * Only 4xx/5xx responses are mapped, so a non-error, non-2xx response (e.g. a `304 Not Modified`
- * from a conditional request, or a `3xx` that no redirect step followed) is returned with its body
+ * from a conditional request, or a `3xx` the Redirect plugin did not follow) is returned with its body
  * intact rather than having it consumed and an exception raised.
  *
  * The error body is buffered in memory (up to 1 MiB; bytes beyond that limit are dropped)
@@ -46,51 +232,50 @@ internal const val MAX_BUFFERED_ERROR_BODY_BYTES: Long = 1L * 1024 * 1024
  * @throws HttpException for any 4xx or 5xx response.
  */
 public fun Response.throwOnError(): Response {
-    if (!status.isError) return this
-    throw HttpExceptionFactory.fromResponse(bufferErrorBody(this, MAX_BUFFERED_ERROR_BODY_BYTES))
+    if (!status.isError) {
+        return this
+    }
+    throw HttpExceptionFactory.fromResponse(bufferErrorBody(this))
 }
 
 /**
- * Returns a copy of [response] whose body has been drained (up to [maxBytes]; further bytes are
- * dropped) into memory and made **replayable** — every [ResponseBody.source] call reads the full
- * buffered bytes again — so the body survives the original transport connection being released and
- * can be read more than once (e.g. decode via [HttpException.bodyAs], then log a snapshot). Returns
- * [response] unchanged when it has no body.
+ * Returns a copy of [response] whose body has been drained (up to [MAX_BUFFERED_ERROR_BODY_BYTES];
+ * further bytes are dropped) into memory and made **replayable** — every [ResponseBody.source] call
+ * reads the full buffered bytes again — so the body survives the original transport connection
+ * being released and can be read more than once (e.g. decode via [HttpException.bodyAs], then log a
+ * snapshot). Returns [response] unchanged (after closing it to release any attached abort handle)
+ * when it has no body.
  *
- * The in-memory buffer is acquired inside the original body's `use` block, so a failure to resolve
- * an [Io] provider still closes the original body rather than leaking the connection. Shared by
- * [throwOnError] and the pipeline's error-mapping recovery step so the two cannot drift.
+ * The in-memory buffer is acquired inside the error-closing block (closing [response] via
+ * [closeSuppressing] on failure), so a failure to resolve an [Io] provider still closes the
+ * original body and releases any abort handle rather than leaking the connection (CALL-7, BODY-30).
  */
-internal fun bufferErrorBody(
-    response: Response,
-    maxBytes: Long,
-): Response {
-    val original = response.body ?: return response
-    val mediaType = original.mediaType()
-    val bytes =
-        original.use { b ->
-            val buffer = Io.provider.buffer()
-            val src = b.source()
-            var remaining = maxBytes
-            while (remaining > 0L) {
-                val n = src.read(buffer, remaining)
-                if (n < 0L) break
-                remaining -= n
+private fun bufferErrorBody(response: Response): Response {
+    val original = response.body
+    if (original == null) {
+        response.close()
+        return response
+    }
+    val mediaType: MediaType?
+    val bytes: ByteArray
+    try {
+        mediaType = original.mediaType()
+        val buffer = Io.provider.buffer()
+        val src = original.source()
+        var remaining = MAX_BUFFERED_ERROR_BODY_BYTES
+        while (remaining > 0L) {
+            val n = src.readNonZero(buffer, remaining)
+            if (n < 0L) {
+                break
             }
-            buffer.readByteArray()
+            remaining -= n
         }
-    val replayable =
-        object : ResponseBody() {
-            override fun mediaType(): MediaType? = mediaType
-
-            override fun contentLength(): Long = bytes.size.toLong()
-
-            override fun source(): BufferedSource = Io.provider.source(bytes)
-
-            override fun close() {
-                // In-memory copy; no transport resource to release.
-            }
-        }
+        bytes = buffer.readByteArray()
+    } catch (t: Throwable) {
+        throw closeSuppressing(response, t)
+    }
+    response.close()
+    val replayable = ReplayableBytesResponseBody(mediaType, bytes)
     return response.newBuilder().body(replayable).build()
 }
 
@@ -133,14 +318,7 @@ public fun <T> HttpException.bodyAs(
 public fun <T> Response.deserialize(
     serde: Serde,
     type: Class<T>,
-): T {
-    val b = body ?: throw SerdeException("Response body is null — cannot deserialize into $type")
-    return try {
-        serde.deserializer.deserialize(b.source().inputStream(), type)
-    } finally {
-        close()
-    }
-}
+): T = decodeAndClose(type) { serde.deserializer.deserialize(it, type) }
 
 /**
  * Decodes the response body as the parametric type captured by [ref] using [serde]'s deserializer,
@@ -154,18 +332,26 @@ public fun <T> Response.deserialize(
  *
  * @param serde The [Serde] bundle whose [Serde.deserializer] is used for decoding.
  * @param ref The captured generic target type.
- * @throws IllegalStateException if the response body is `null`.
+ * @throws SerdeException if the response body is `null`.
  */
 public fun <T> Response.deserialize(
     serde: Serde,
     ref: TypeRef<T>,
+): T = decodeAndClose(ref.type) { serde.deserializer.deserialize(it, ref) }
+
+private inline fun <T> Response.decodeAndClose(
+    target: Any,
+    decode: (InputStream) -> T,
 ): T {
-    val b = body ?: throw SerdeException("Response body is null — cannot deserialize into ${ref.type}")
-    return try {
-        serde.deserializer.deserialize(b.source().inputStream(), ref)
-    } finally {
-        close()
-    }
+    val result =
+        try {
+            val b = body ?: throw SerdeException("Response body is null — cannot deserialize into $target")
+            decode(b.source().inputStream())
+        } catch (t: Throwable) {
+            throw closeSuppressing(this, t)
+        }
+    close()
+    return result
 }
 
 /**

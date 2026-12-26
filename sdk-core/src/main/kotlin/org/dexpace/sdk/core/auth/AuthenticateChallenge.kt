@@ -7,6 +7,8 @@
 
 package org.dexpace.sdk.core.auth
 
+import java.util.Objects
+
 /**
  * A single challenge parsed from a `WWW-Authenticate` or `Proxy-Authenticate` header.
  *
@@ -22,7 +24,17 @@ package org.dexpace.sdk.core.auth
  * @property scheme the auth scheme, normalised to lower case.
  * @property parameters auth-param map; keys are lower-cased, values are stored verbatim.
  */
-public data class AuthenticateChallenge(
-    val scheme: String,
-    val parameters: Map<String, String>,
-)
+public class AuthenticateChallenge(
+    public val scheme: String,
+    public val parameters: Map<String, String>,
+) {
+    /** Value equality on [scheme] and [parameters]. */
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is AuthenticateChallenge && scheme == other.scheme && parameters == other.parameters)
+
+    /** Hash consistent with [equals]. */
+    override fun hashCode(): Int = Objects.hash(scheme, parameters)
+
+    /** Diagnostic representation showing [scheme] and [parameters]. */
+    override fun toString(): String = "AuthenticateChallenge(scheme=$scheme, parameters=$parameters)"
+}

@@ -127,6 +127,9 @@ public class HttpHeaderName private constructor(
 
         @JvmField public val HOST: HttpHeaderName = fromString("Host")
 
+        /** Standard idempotency header (`Idempotency-Key`) for safely retrying non-idempotent requests. */
+        @JvmField public val IDEMPOTENCY_KEY: HttpHeaderName = fromString("Idempotency-Key")
+
         @JvmField public val IF_MATCH: HttpHeaderName = fromString("If-Match")
 
         @JvmField public val IF_MODIFIED_SINCE: HttpHeaderName = fromString("If-Modified-Since")
@@ -197,9 +200,12 @@ public class HttpHeaderName private constructor(
 
         @JvmField public val X_REQUEST_ID: HttpHeaderName = fromString("X-Request-Id")
 
+        /** Server retry-override header (`X-Should-Retry`) indicating whether a response should be retried. */
+        @JvmField public val X_SHOULD_RETRY: HttpHeaderName = fromString("X-Should-Retry")
+
         @JvmField public val X_XSS_PROTECTION: HttpHeaderName = fromString("X-XSS-Protection")
 
-        // Microsoft retry headers — consumed by RetryRecovery (Phase B).
+        // Microsoft retry headers — consumed by Retry.
         @JvmField public val RETRY_AFTER_MS: HttpHeaderName = fromString("retry-after-ms")
 
         @JvmField public val X_MS_RETRY_AFTER_MS: HttpHeaderName = fromString("x-ms-retry-after-ms")

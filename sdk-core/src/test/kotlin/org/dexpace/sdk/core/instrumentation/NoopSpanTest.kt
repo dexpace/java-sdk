@@ -28,9 +28,11 @@ class NoopSpanTest {
     }
 
     @Test
-    fun `context is the NoopInstrumentationContext singleton`() {
-        assertSame(NoopInstrumentationContext, NoopSpan.context)
-        assertSame(NoopInstrumentationContext, Span.NOOP.context)
+    fun `traceId and spanId are the W3C all-zero invalid sentinels`() {
+        assertEquals("00000000000000000000000000000000", NoopSpan.traceId)
+        assertEquals("0000000000000000", NoopSpan.spanId)
+        assertEquals("00000000000000000000000000000000", Span.NOOP.traceId)
+        assertEquals("0000000000000000", Span.NOOP.spanId)
     }
 
     @Test

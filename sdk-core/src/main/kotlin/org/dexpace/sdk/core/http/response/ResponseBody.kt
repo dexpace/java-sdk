@@ -32,19 +32,22 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ## Thread safety
  *
  * Instances are **not** thread-safe. The [BufferedSource] returned by [source] should be read
- * from a single thread only. For concurrent or repeatable access, wrap with
- * [LoggableResponseBody], which buffers the content and provides thread-safe, repeatable reads.
+ * from a single thread only. For repeatable in-memory access, materialize the response with
+ * [Response.buffered].
  *
  * ## Single-use contract
  *
  * The base `ResponseBody` can only be read once — [source] returns the same [BufferedSource] on
- * every call, and once that source is consumed, the bytes are gone. Wrap with
- * [LoggableResponseBody] for repeatable access.
- *
- * @see LoggableResponseBody for a buffered wrapper that
- *      supports repeatable reads and non-destructive logging.
+ * every call, and once that source is consumed, the bytes are gone. Use [Response.buffered] for
+ * repeatable access, or [Response.peek] for a bounded lookahead preview.
  */
 public abstract class ResponseBody : Closeable {
+    /** The abort handle of the [Response] delivered with this body, which sets it (SD-27). */
+    @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
+    internal var abortHandle: Any? = null
+
     /**
      * Returns the media type of the response body, or null if unknown.
      */
@@ -113,8 +116,7 @@ public abstract class ResponseBody : Closeable {
     public companion object {
         /**
          * Creates a new response body wrapping [source]. The returned body is single-use
-         * (single underlying [BufferedSource]); wrap with `LoggableResponseBody` for
-         * repeatable reads.
+         * (single underlying [BufferedSource]); use [Response.buffered] for repeatable reads.
          *
          * When the opt-in leak detector is enabled
          * ([org.dexpace.sdk.core.config.Configuration.DEXPACE_LEAK_DETECTION]), a body from this factory

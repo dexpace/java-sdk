@@ -9,6 +9,10 @@ package org.dexpace.sdk.serde.jackson
 
 import com.fasterxml.jackson.databind.exc.MismatchedInputException
 import com.fasterxml.jackson.module.kotlin.readValue
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
+import java.io.FilterOutputStream
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -59,6 +63,33 @@ class JacksonObjectMappersTest {
     }
 
     // ----- Coercion lockdown (#24): mismatched scalar shapes must fail, not coerce silently -----
+
+    @Test
+    fun `default mapper leaves the caller's streams open on write and read`() {
+        // Jackson closes a stream it writes to or reads from unless told not to; the SDK's mapper
+        // leaves a caller-owned stream open, so the caller can keep using it.
+        val mapper = JacksonObjectMappers.defaultObjectMapper()
+        val sink = ByteArrayOutputStream()
+        var outputCloses = 0
+        val output =
+            object : FilterOutputStream(sink) {
+                override fun close() {
+                    outputCloses++
+                }
+            }
+        mapper.writeValue(output, Simple("alice", 3))
+        assertEquals(0, outputCloses, "writeValue must not close the caller's OutputStream")
+
+        var inputCloses = 0
+        val input =
+            object : FilterInputStream(ByteArrayInputStream(sink.toByteArray())) {
+                override fun close() {
+                    inputCloses++
+                }
+            }
+        assertEquals(Simple("alice", 3), mapper.readValue<Simple>(input))
+        assertEquals(0, inputCloses, "readValue must not close the caller's InputStream")
+    }
 
     @Test
     fun `string for an integer field is rejected, not coerced`() {

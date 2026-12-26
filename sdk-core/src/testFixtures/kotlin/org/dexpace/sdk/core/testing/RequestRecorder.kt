@@ -12,7 +12,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * Thread-safe captured-request log used by [FakeHttpClient] and any other test fixture
+ * Thread-safe captured-request log used by [FakeHttpTransport] and any other test fixture
  * that needs to observe the exact request a pipeline produced.
  *
  * Backed by a `mutableListOf` guarded with a [ReentrantLock] — adequate for the modest

@@ -7,22 +7,32 @@
 
 package org.dexpace.sdk.core.pagination
 
-import org.dexpace.sdk.core.client.HttpClient
+import org.dexpace.sdk.core.client.Sender
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import java.util.stream.Stream
 
 /**
- * Generic, strategy-driven paginator over an [HttpClient].
+ * Generic, strategy-driven paginator over a [Sender].
  *
- * A `Paginator` executes [initialRequest] against [httpClient], delegates response parsing
- * to [strategy], and exposes the result two ways: as a stream of items — [iterateAll] (a lazy
+ * A `Paginator` executes [initialRequest] through [sender], delegates response parsing to
+ * [strategy], and exposes the result two ways: as a stream of items — [iterateAll] (a lazy
  * `Iterable<T>`) / [streamAll] (a Java 8 `Stream<T>`) — or as a stream of whole pages —
  * [byPage] (an auto-closing [CloseablePages] view), where each [Page] holds the live transport
  * [Response] plus its materialized items and per-page status/headers/request. Pagination state —
- * cursor, page number, link URL — is derived from each response by the strategy; the
- * paginator itself stays stateless.
+ * cursor, page number, link URL — is derived from each response by the strategy; the paginator
+ * itself stays stateless.
+ *
+ * ## Trust anchor and cross-origin hygiene
+ *
+ * Every page is sent with [initialRequest]'s URL set as the call's internal trust anchor (SD-44,
+ * TRUST-9, PAGE-37), so a cross-origin next page is untrusted by the pipeline: Auth skips it and
+ * the secret check strips every registered secret. The paginator also strips built-in secret
+ * headers (`Authorization`, `Proxy-Authorization`, `Cookie`) and URL userinfo itself before
+ * dispatching a cross-origin or origin-less page (so even a non-pipeline `Sender` lambda is
+ * protected), keeps non-secret headers, and ends the stream on non-`http(s)` targets or targets
+ * refused by a pipeline transport's `canSend` (PAGE-19, PAGE-23).
  *
  * ## Laziness
  *
@@ -56,8 +66,8 @@ import java.util.stream.Stream
  * the response or its body past the call. The SDK closes each page's response for you: the item
  * views ([iterateAll]/[streamAll]) eager-close each page after copying its items, and [byPage]
  * returns an auto-closing [CloseablePages] view. The materialized items outlive the response. A
- * response is closed immediately if `parse(...)` throws, so a failing strategy never strands a
- * connection.
+ * response is closed immediately if `parse(...)` throws or returns `null`, so a failing strategy
+ * never strands a connection.
  *
  * ## Thread-safety
  *
@@ -70,32 +80,34 @@ import java.util.stream.Stream
  *
  * Java callers use this class directly:
  * ```
- * Paginator<Item> paginator = new Paginator<>(client, request, strategy);
+ * Paginator<Item> paginator = new Paginator<>(sender, request, strategy);
  * for (Item item : paginator.iterateAll()) { ... }
  * paginator.streamAll().forEach(...);
  * ```
  *
  * @param T Element type yielded by the paginator.
- * @property httpClient Transport used to execute each page request.
+ * @property sender Sender used to execute each page request (an `HttpPipeline`, `Sender.of(...)`,
+ *   or a custom `Sender`).
  * @property initialRequest Request used to fetch the first page; also passed to the
- *   strategy as a template for building subsequent page requests.
+ *   strategy as a template for building subsequent page requests and used as the trust anchor.
  * @property strategy Strategy that parses each response into a [PageInfo].
  * @property maxPages Safety cap on the total number of pages (HTTP exchanges) the iterator
  *   will fetch. Defaults to `Long.MAX_VALUE` (unbounded). Must be positive.
  * @property options Per-call overrides applied to every page fetch (passed to
- *   `HttpClient.execute(request, options)`). Defaults to [RequestOptions.EMPTY], i.e. no overrides.
- *   Set a timeout, retry budget, or tags here to have them reach each page request — without it a
- *   caller's per-operation options could never influence the paginator's own exchanges.
+ *   `Sender.send(request, options)`). Each page is its own call, so `timeout` bounds each page,
+ *   not the walk. Defaults to [RequestOptions.EMPTY].
  */
 public class Paginator<T>
     @JvmOverloads
     constructor(
-        private val httpClient: HttpClient,
+        private val sender: Sender,
         private val initialRequest: Request,
         private val strategy: PaginationStrategy<T>,
         private val maxPages: Long = Long.MAX_VALUE,
         private val options: RequestOptions = RequestOptions.EMPTY,
     ) {
+        private val pageOptions: RequestOptions = anchoredOptions(options, initialRequest)
+
         init {
             requirePositiveMaxPages(maxPages)
         }
@@ -119,10 +131,10 @@ public class Paginator<T>
                 source = {
                     val request = nextRequest ?: return@PageWalker null
                     nextRequest = null
-                    val response: Response = httpClient.execute(request, options)
-                    val info: PageInfo<T> = strategy.parseOrClose(response, initialRequest)
-                    nextRequest = info.nextRequest
-                    Page(response, info.items)
+                    val response = sender.send(request, pageOptions)
+                    val prepared = strategy.parseAndPrepareOrClose(response, initialRequest, sender)
+                    nextRequest = prepared.nextRequest
+                    prepared.page
                 },
                 maxPages = maxPages,
             )

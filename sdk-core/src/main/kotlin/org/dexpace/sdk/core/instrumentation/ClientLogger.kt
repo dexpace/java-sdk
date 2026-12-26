@@ -76,14 +76,6 @@ public class ClientLogger private constructor(
         mdcKeys: Set<String>? = DEFAULT_MDC_KEYS,
     ) : this(LoggerFactory.getLogger(requireNonEmpty(name)), globalContext, mdcKeys)
 
-    /** Secondary constructor for the common `ClientLogger(MyClass::class)` Kotlin form. */
-    @JvmOverloads
-    public constructor(
-        klass: kotlin.reflect.KClass<*>,
-        globalContext: Map<String, Any?> = emptyMap(),
-        mdcKeys: Set<String>? = DEFAULT_MDC_KEYS,
-    ) : this(klass.java.name, globalContext, mdcKeys)
-
     /** Secondary constructor for the common `new ClientLogger(MyClass.class)` Java form. */
     @JvmOverloads
     public constructor(

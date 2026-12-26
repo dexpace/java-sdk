@@ -86,6 +86,15 @@ class UrlRedactorTest {
     }
 
     @Test
+    fun `allow-list name given in mixed case matches the param name`() {
+        val url = URL("https://api.example.com/x?api-version=2024-01")
+        assertEquals(
+            "https://api.example.com/x?api-version=2024-01",
+            UrlRedactor.redact(url, setOf("Api-Version")),
+        )
+    }
+
+    @Test
     fun `empty allow-list redacts every value`() {
         val url = URL("https://api.example.com/x?api-version=2024-01&token=abc")
         val out = UrlRedactor.redact(url, emptySet())
@@ -250,5 +259,81 @@ class UrlRedactorTest {
         val out = UrlRedactor.redact(URL("https://user:pass@/x"))
         assertEquals("https://***:***@/x", out)
         assertTrue(!out.contains("pass"), "password leaked: $out")
+    }
+
+    @Test
+    fun `two-at userinfo is redacted while preserving host and path`() {
+        val out = UrlRedactor.redact(URL("https://bob@corp.com:S3CR3T@api.example/v1/items"))
+        assertEquals("https://***:***@api.example/v1/items", out)
+        assertTrue(!out.contains("S3CR3T"), "password leaked: $out")
+        assertTrue(!out.contains("bob"), "username leaked: $out")
+        assertTrue(out.contains("api.example"), "host lost: $out")
+    }
+
+    @Test
+    fun `redactUrlValue redacts scheme-relative userinfo and empty-authority scheme-relative values`() {
+        val schemeRel = UrlRedactor.redactUrlValue("//u:S3CR3T@h.example/x")
+        assertEquals("//***:***@h.example/x", schemeRel)
+        assertTrue(!schemeRel.contains("S3CR3T"), "password leaked: $schemeRel")
+
+        val emptyAuth = UrlRedactor.redactUrlValue("///u:S3CR3T@h.example/x")
+        assertEquals("[malformed url]", emptyAuth)
+        assertTrue(!emptyAuth.contains("S3CR3T"), "password leaked: $emptyAuth")
+    }
+
+    @Test
+    fun `redactUrlValue masks userinfo on unknown-scheme URLs with and without query`() {
+        val withQuery = UrlRedactor.redactUrlValue("wss://u:S3CR3T@h.example/x?a=1")
+        assertEquals("wss://***:***@h.example/x?***", withQuery)
+        assertTrue(!withQuery.contains("S3CR3T"), "password leaked: $withQuery")
+
+        val plain = UrlRedactor.redactUrlValue("wss://bob@corp:S3CR3T@h.example/x")
+        assertEquals("wss://***:***@h.example/x", plain)
+        assertTrue(!plain.contains("S3CR3T"), "password leaked: $plain")
+    }
+
+    @Test
+    fun `redactUrlValue masks userinfo in values with no scheme and in slash and backslash spellings`() {
+        val expected =
+            mapOf(
+                "user:S3CR3T@h.example" to "***:***@h.example",
+                "user:S3CR3T@h.example/x" to "***:***@h.example/x",
+                "S3CR3T@h.example/x?a=1" to "***:***@h.example/x?***",
+                "bob@corp:S3CR3T@h.example:8443/x" to "***:***@h.example:8443/x",
+                // A client that reads '\\' as '/' finds an authority behind any two of them.
+                "\\\\user:S3CR3T@h.example/x" to "\\\\***:***@h.example/x",
+                "/\\user:S3CR3T@h.example/x" to "/\\***:***@h.example/x",
+                "\\/user:S3CR3T@h.example\\x" to "\\/***:***@h.example\\x",
+                "\\\\\\user:S3CR3T@h.example" to "[malformed url]",
+                "wss:\\\\user:S3CR3T@h.example" to "[malformed url]",
+                // Leading blanks and control characters, which `URL` ignores, hide no authority.
+                " //user:S3CR3T@h.example/x" to "//***:***@h.example/x",
+                "\t\n wss://user:S3CR3T@h.example/x" to "wss://***:***@h.example/x",
+                " user:S3CR3T@h.example/x" to "***:***@h.example/x",
+                // Nor does a mistyped scheme.
+                "https//user:S3CR3T@h.example/x" to "https//***:***@h.example/x",
+                "https///user:S3CR3T@h.example/x" to "https///***:***@h.example/x",
+                "ht tp://user:S3CR3T@h.example/x" to "ht tp://***:***@h.example/x",
+                "user:S3CR3T@h.example//x@y" to "***:***@h.example//x@y",
+            )
+        for ((value, redacted) in expected) {
+            assertEquals(redacted, UrlRedactor.redactUrlValue(value), value)
+        }
+    }
+
+    @Test
+    fun `redactUrlValue keeps an at sign that belongs to a relative path`() {
+        val paths =
+            listOf("/users/@me", "/a@b.example/x", "./a@b", "users/a@b.example", "/x:y@z", "../@me", " /a", "a/b//c@d")
+        for (path in paths) {
+            assertEquals(path, UrlRedactor.redactUrlValue(path))
+        }
+    }
+
+    @Test
+    fun `allow-listed query parameter value containing semicolon is redacted whole`() {
+        val out = UrlRedactor.redact(URL("https://api.example/x?api-version=1;sig=S3CR3T"))
+        assertEquals("https://api.example/x?api-version=***", out)
+        assertTrue(!out.contains("S3CR3T"), "semicolon-joined secret leaked: $out")
     }
 }

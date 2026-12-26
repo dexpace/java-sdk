@@ -7,30 +7,29 @@
 
 package org.dexpace.sdk.core.instrumentation
 
-import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.common.MediaType
-import org.dexpace.sdk.core.http.pipeline.HttpPipelineBuilder
-import org.dexpace.sdk.core.http.pipeline.steps.DefaultInstrumentationStep
-import org.dexpace.sdk.core.http.pipeline.steps.HttpInstrumentationOptions
-import org.dexpace.sdk.core.http.pipeline.steps.HttpLogLevel
+import org.dexpace.sdk.core.http.common.Protocol
+import org.dexpace.sdk.core.http.pipeline.HttpPipeline
+import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
+import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.http.response.LoggableResponseBody
+import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.ResponseBody
+import org.dexpace.sdk.core.http.response.Status
 import org.dexpace.sdk.core.http.sse.SseStream
 import org.dexpace.sdk.core.instrumentation.LeakTesting.assertOnlyControlReported
 import org.dexpace.sdk.core.instrumentation.LeakTesting.awaitUntil
-import org.dexpace.sdk.core.instrumentation.LeakTesting.hermeticConfig
 import org.dexpace.sdk.core.instrumentation.LeakTesting.keepAlive
 import org.dexpace.sdk.core.instrumentation.LeakTesting.leakWarnings
 import org.dexpace.sdk.core.instrumentation.LeakTesting.recordingSettings
 import org.dexpace.sdk.core.instrumentation.LeakTesting.settle
 import org.dexpace.sdk.core.instrumentation.LeakTesting.trackerOf
-import org.dexpace.sdk.core.instrumentation.LeakTesting.withGlobalConfiguration
 import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakDetection
+import org.dexpace.sdk.core.instrumentation.LeakTesting.withLeakSystemProperties
 import org.dexpace.sdk.core.io.BufferedSource
 import org.dexpace.sdk.core.io.Io
-import org.dexpace.sdk.core.testing.FakeHttpClient
+import org.dexpace.sdk.core.testing.FakeHttpTransport
 import org.dexpace.sdk.io.OkioIoProvider
 import java.io.ByteArrayInputStream
 import java.io.Closeable
@@ -129,7 +128,7 @@ class LeakDetectionEndToEndTest {
     fun `enabling detection in the configuration after the first body has no effect`() {
         // The detector has already resolved its settings; enablement is read once, then never again.
         withLeakDetection(null) {
-            withGlobalConfiguration(hermeticConfig(Configuration.DEXPACE_LEAK_DETECTION to "true")) {
+            withLeakSystemProperties("dexpace.leak.detection" to "true") {
                 ResponseBody.create(Io.provider.source(PAYLOAD)).use { body ->
                     assertNull(trackerOf(body), "a configuration change after initialisation must not enable tracking")
                 }
@@ -159,34 +158,28 @@ class LeakDetectionEndToEndTest {
         keepAlive(stream)
     }
 
-    // --- LoggableResponseBody over a tracked body ------------------------------------------
+    // --- Logging body observation over a tracked body --------------------------------------
 
     @Test
-    fun `a fully captured LoggableResponseBody releases its tracked delegate`() {
+    fun `a body observed by Logging and read to end releases its tracked delegate`() {
         val (fake, settings) = recordingSettings()
 
-        val delegates =
+        val delegate =
             withLeakDetection(settings) {
-                // The bounded wrapper the instrumentation steps use, and the public unbounded one.
-                val bounded = ResponseBody.create(Io.provider.source(PAYLOAD), null, PAYLOAD.size.toLong())
-                val boundedWrapper = LoggableResponseBody.bounded(bounded, Io.provider, PREVIEW_BYTES.toLong())
-                assertContentEquals(PAYLOAD, boundedWrapper.snapshot(PREVIEW_BYTES))
-                boundedWrapper.close()
-
-                val unbounded = ResponseBody.create(Io.provider.source(PAYLOAD))
-                val unboundedWrapper = LoggableResponseBody(unbounded)
-                assertContentEquals(PAYLOAD, unboundedWrapper.source().readByteArray())
-                unboundedWrapper.close()
-
-                listOf(WeakReference(bounded), WeakReference(unbounded))
+                val body = ResponseBody.create(Io.provider.source(PAYLOAD), null, PAYLOAD.size.toLong())
+                val pipeline = loggingPipelineFor(body)
+                val response = pipeline.send(leakRequest())
+                assertContentEquals(PAYLOAD, assertNotNull(response.body).source().readByteArray())
+                response.close()
+                WeakReference(body)
             }
-        assertEquals(0, LeakDetector.liveCount(settings), "a closed wrapper must leave its body deregistered")
+        assertEquals(0, LeakDetector.liveCount(settings), "reading to end and closing must deregister the body")
 
-        assertOnlyControlReported(fake, settings, delegates) { dropUnclosedBody(settings) }
+        assertOnlyControlReported(fake, settings, listOf(delegate)) { dropUnclosedBody(settings) }
     }
 
     @Test
-    fun `a LoggableResponseBody whose drain fails releases its tracked delegate`() {
+    fun `a body observed by Logging whose read fails releases its tracked delegate`() {
         val (fake, settings) = recordingSettings()
 
         val delegate =
@@ -196,30 +189,31 @@ class LeakDetectionEndToEndTest {
                         override fun read(): Int = throw IOException("connection reset")
                     }
                 val body = ResponseBody.create(Io.provider.source(failing))
-                val wrapper = LoggableResponseBody.bounded(body, Io.provider, PREVIEW_BYTES.toLong())
-                // A failed drain keeps the (here empty) partial capture instead of throwing.
-                assertEquals(0, wrapper.snapshot(PREVIEW_BYTES).size)
-                assertNotNull(wrapper.captureException)
-                wrapper.close()
+                val pipeline = loggingPipelineFor(body)
+                pipeline.send(leakRequest()).use { response ->
+                    assertFailsWith<IOException> { assertNotNull(response.body).source().readByteArray() }
+                }
                 WeakReference(body)
             }
-        assertEquals(0, LeakDetector.liveCount(settings), "a failed drain must release the body through its close")
+        assertEquals(0, LeakDetector.liveCount(settings), "a failed read must release the body through its close")
 
         assertOnlyControlReported(fake, settings, listOf(delegate)) { dropUnclosedBody(settings) }
     }
 
     @Test
-    fun `an over-cap LoggableResponseBody releases its tracked delegate on close`() {
+    fun `a body observed by Logging closed mid-read releases its tracked delegate`() {
         val (fake, settings) = recordingSettings()
 
         val delegate =
             withLeakDetection(settings) {
                 val large = ByteArray(PREVIEW_BYTES * 4) { 'x'.code.toByte() }
                 val body = ResponseBody.create(Io.provider.source(large), null, large.size.toLong())
-                val wrapper = LoggableResponseBody.bounded(body, Io.provider, PREVIEW_BYTES.toLong())
-                assertEquals(PREVIEW_BYTES, wrapper.snapshot(PREVIEW_BYTES).size)
-                assertEquals(1, LeakDetector.liveCount(settings), "an over-cap capture leaves the body open")
-                wrapper.close()
+                val pipeline = loggingPipelineFor(body)
+                val response = pipeline.send(leakRequest())
+                val prefix = assertNotNull(response.body).source().readByteArray(16L)
+                assertEquals(16, prefix.size)
+                assertEquals(1, LeakDetector.liveCount(settings), "a half-read observed body stays open until closed")
+                response.close()
                 WeakReference(body)
             }
         assertEquals(0, LeakDetector.liveCount(settings))
@@ -235,11 +229,8 @@ class LeakDetectionEndToEndTest {
             withLeakDetection(settings) {
                 val textPlain = MediaType.parse("text/plain")
                 val body = ResponseBody.create(Io.provider.source(PAYLOAD), textPlain, PAYLOAD.size.toLong())
-                val client = FakeHttpClient().enqueue { status(200).body(body) }
-                val options = HttpInstrumentationOptions(logLevel = HttpLogLevel.BODY_AND_HEADERS)
-                val pipeline = HttpPipelineBuilder(client).append(DefaultInstrumentationStep(options)).build()
-                val request = Request.builder().method(Method.GET).url("https://api.example.com/leak").build()
-                pipeline.send(request).use { response ->
+                val pipeline = loggingPipelineFor(body)
+                pipeline.send(leakRequest()).use { response ->
                     assertContentEquals(PAYLOAD, assertNotNull(response.body).source().readByteArray())
                 }
                 WeakReference(body)
@@ -248,6 +239,27 @@ class LeakDetectionEndToEndTest {
 
         assertOnlyControlReported(fake, settings, listOf(delegate)) { dropUnclosedBody(settings) }
     }
+
+    private fun loggingPipelineFor(body: ResponseBody): HttpPipeline {
+        val transport =
+            FakeHttpTransport().respond { request, _ ->
+                Response.builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .status(Status.OK)
+                    .body(body)
+                    .build()
+            }
+        val logging =
+            Logging.builder()
+                .level(HttpLogLevel.BODY_AND_HEADERS)
+                .bodyPreviewMaxBytes(PREVIEW_BYTES)
+                .build()
+        return HttpPipeline.builder(transport).install(logging).build()
+    }
+
+    private fun leakRequest(): Request =
+        Request.builder().method(Method.GET).url("https://api.example.com/leak").build()
 
     // --- SseStream ------------------------------------------------------------------------
 

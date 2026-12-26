@@ -1,5 +1,7 @@
 # openai-java — Deep-Dive Reference Study
 
+> **Historical snapshot (revision `a204323`):** This document describes the SDK's symbols and architecture as of `a204323`, before the pipeline plugins redesign.
+
 > A line-level study of [openai-java](https://github.com/openai/openai-java) (the Stainless-generated OpenAI SDK) to extract concrete learnings for the dexpace SDK toolkit. Companion to `refs-comparison.md`.
 >
 > **Method.** 17 subsystems, each read line-by-line by a dedicated agent, then every finding re-checked by a second adversarial agent against our *actual* source (claims re-verified, "we already do this better" items dropped, constraint conflicts flagged), then synthesized. 35 agents · ~3.3M tokens · 977 tool calls. Every claim about our code below was independently spot-checked before publication (the A1 transport bug, the dead `fromResponse`, the two pagination stacks, the `QueryParam` TODO stub, the missing serde exception — all confirmed in-tree).

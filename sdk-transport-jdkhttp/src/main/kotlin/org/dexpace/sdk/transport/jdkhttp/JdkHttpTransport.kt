@@ -7,86 +7,98 @@
 
 package org.dexpace.sdk.transport.jdkhttp
 
-import org.dexpace.sdk.core.client.AsyncHttpClient
-import org.dexpace.sdk.core.client.HttpClient
+import org.dexpace.sdk.core.client.Call
+import org.dexpace.sdk.core.client.HttpTransport
+import org.dexpace.sdk.core.client.ProxyOptions
+import org.dexpace.sdk.core.client.TransportFailures
 import org.dexpace.sdk.core.http.request.Request
-import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.exception.NetworkException
 import org.dexpace.sdk.core.instrumentation.ClientLogger
 import org.dexpace.sdk.core.instrumentation.DroppedHeaderLogging
-import org.dexpace.sdk.core.util.ProxyOptions
+import org.dexpace.sdk.core.internal.ResponseAssembly
+import org.dexpace.sdk.core.internal.ceilMillisAtLeastOne
+import org.dexpace.sdk.core.internal.closeQuietly
+import org.dexpace.sdk.transport.jdkhttp.internal.BodyPublishers
+import org.dexpace.sdk.transport.jdkhttp.internal.DiscardingBodySubscriber
+import org.dexpace.sdk.transport.jdkhttp.internal.JdkExchange
+import org.dexpace.sdk.transport.jdkhttp.internal.NATIVE_CANCEL_MIN_JDK
 import org.dexpace.sdk.transport.jdkhttp.internal.RequestAdapter
 import org.dexpace.sdk.transport.jdkhttp.internal.ResponseAdapter
 import org.dexpace.sdk.transport.jdkhttp.internal.bridgeAsyncResponse
-import org.dexpace.sdk.transport.jdkhttp.internal.mapTransportFailure
+import org.dexpace.sdk.transport.jdkhttp.internal.classifyAwaited
 import java.io.IOException
 import java.io.InputStream
-import java.io.InterruptedIOException
 import java.net.Authenticator
 import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
-import java.net.Proxy
-import java.net.ProxySelector
-import java.net.SocketAddress
-import java.net.SocketTimeoutException
-import java.net.URI
+import java.net.URL
+import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.time.Duration
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
-import org.dexpace.sdk.core.generics.Builder as SdkBuilder
+import java.util.concurrent.atomic.AtomicInteger
+import org.dexpace.sdk.core.Builder as SdkBuilder
 
 /**
- * `java.net.http.HttpClient` implementation of [HttpClient] and [AsyncHttpClient].
+ * `java.net.http.HttpClient` implementation of [HttpTransport].
  *
- * Synchronous calls dispatch via `HttpClient.send`. Asynchronous calls use
- * `HttpClient.sendAsync` — the returned [CompletableFuture] already propagates
- * `cancel(true)` to the underlying exchange in JDK 11+, so this adapter does not need
- * an additional cancellation hook (unlike the OkHttp adapter, which has to wire
- * `future.whenComplete { call.cancel() }` manually).
+ * Both [execute] and [executeAsync] run over `HttpClient.sendAsync`. On JDK 16 and later,
+ * cancelling the call cancels the in-flight `sendAsync` future natively; on JDK 11–15, `sendAsync`
+ * cancellation does not abort the underlying exchange and cancelling the future first would drop
+ * any late-arriving response, so the transport leaves the native future uncancelled and closes the
+ * late response on arrival via `whenComplete` (#243, TRANSPORT-36). Once headers have arrived, the
+ * single per-attempt abort hook closes the response body `InputStream` directly on every JDK so
+ * stalled body reads unblock promptly (SD-32).
+ *
+ * **Waiting for headers.** `sendAsync` completes its future on `ForkJoinPool.commonPool()`, and so does
+ * the stage of [executeAsync]. [execute] instead waits on a future of its own that the client completes
+ * on its own thread as the headers arrive, so blocking calls finish while the application keeps that
+ * pool busy, as when a parallel stream makes them on the pool's own threads. A failure before the
+ * headers, such as a refused connection, still arrives through the pool: with none of its threads free,
+ * a blocking call reports one only when its wait for the headers ends. From JDK 16 the transport bounds
+ * that wait itself, cancelling the exchange when it ends, because from JDK 26 `HttpRequest.timeout` also
+ * bounds the body read (TRANSPORT-31); on JDK 11–15 it sets that timeout, which there is all that closes
+ * the connection of an unanswered request. A response timeout includes sending the request body only on
+ * JDK 11–15; see [Builder.responseTimeout].
+ *
+ * **Closing a response early.** The JDK client closes the connection of a body it is told to stop reading.
+ * So that a call which reads only the status keeps its connection, closing a response whose body has not
+ * ended lets the client read on for up to 100 ms and 128 KiB, on its own threads, before it is told to
+ * stop: a short body ends in that time. `close` itself does not wait, but the server of a long stream sees
+ * it end that much later.
  *
  * Construction:
- * - [create] — BYO factory: hand the transport a fully-configured
- *   [java.net.http.HttpClient]. The SDK does not clone or rebuild the supplied client.
- *   `responseTimeout` is captured separately because the JDK applies the per-request
- *   timeout on [java.net.http.HttpRequest.Builder.timeout], not on the client itself.
- *   The transport's [close] is a no-op for BYO-supplied clients — the caller owns the
- *   client's lifecycle.
- * - [builder] — SDK-managed config: only the knobs the SDK pipeline cares about
- *   (connect/response timeout, proxy, follow-redirects, HTTP version). Internally
- *   constructs a [java.net.http.HttpClient]. The transport owns the resulting client and
- *   will close it on [close] when the JDK runtime supports it (JDK 21+ adds
- *   [AutoCloseable] to `java.net.http.HttpClient`).
+ * - [create] — BYO factory: wrap a caller-supplied [java.net.http.HttpClient]. [close] is a no-op
+ *   because the caller owns the client's lifecycle.
+ * - [builder] — SDK-managed config: constructs and owns a [java.net.http.HttpClient], which [close]
+ *   shuts down on JDK 21+.
  *
- * The default for `followRedirects` is `false` because the SDK pipeline already has
- * `DefaultRedirectStep`; letting the JDK follow redirects underneath would double-handle
- * them. The default `httpVersion` is [HttpVersion.HTTP_2] — matching the JDK client's
- * own default and the SDK spec.
+ * **Request bodies and the JDK's own resends.** Any body of at most 64 KiB is copied once before
+ * dispatch; replayable bodies above that threshold stream fresh on each subscription; one-shot
+ * bodies above that threshold cannot be resent and fail with a [NetworkException] if the JDK
+ * attempts a native resend (such as a plaintext-proxy 407 or an HTTP/2 `GOAWAY`).
  *
- * **Request bodies and the JDK's own resends.** The JDK client can resend a request by itself,
- * re-reading its body. Examples:
- *  - it follows a redirect that keeps the method: 307/308, and 301/302 for methods other than
- *    POST. The JDK does this only with [Builder.followRedirects] set to `true` or a BYO client's
- *    redirect policy;
- *  - it answers an authentication challenge: a 407 from a plaintext HTTP proxy, or a 401/407
- *    handled by a BYO client's own [java.net.Authenticator];
- *  - on newer JDKs (not JDK 11), it replays a stream the server left unprocessed when it sent an
- *    HTTP/2 `GOAWAY`.
+ * **Uploads an HTTP/2 server answers early.** The client returns a response only once it has sent the
+ * whole request body or the server has ended the stream. JDK 11's client, and that of older updates of 17
+ * (such as 17.0.9), never returns the second kind: a 401 or 413 sent before a body of more than 64 KiB was
+ * read ends the call there only when its response timeout or deadline passes.
  *
- * Any body of at most 64 KiB (the copy threshold), replayable or one-shot, is copied once before
- * dispatch and the copy is resent. A replayable body above the copy threshold or of unknown length
- * is streamed again from its source. A one-shot (non-replayable) body above the copy threshold or
- * of unknown length is streamed once, straight from its source and never buffered whole, so it
- * cannot be resent: such a resend fails the call with a [NetworkException] asking for a replayable
- * body. Supply a replayable body whenever such a resend may happen.
+ * **JDK 11+ bytecode.** Consumers on Java 8 / 9 / 10 cannot use this module; `sdk-transport-okhttp`
+ * covers JDK 8+.
  *
- * **JDK 11+ bytecode**. Consumers on Java 8 / 9 / 10 cannot use this module; the
- * OkHttp transport (`sdk-transport-okhttp`) covers JDK 8+ scenarios.
- *
- * Both transports are immutable after construction. The underlying
- * [java.net.http.HttpClient] is documented thread-safe.
+ * Immutable after construction and thread-safe.
  */
 public class JdkHttpTransport private constructor(
     private val client: java.net.http.HttpClient,
@@ -100,179 +112,274 @@ public class JdkHttpTransport private constructor(
     private val owned: Boolean,
     /**
      * The executor passed to [java.net.http.HttpClient.Builder.executor], when SDK-owned.
-     * `null` when the JDK is using its default internal executor (which the JDK manages
-     * itself) or when the transport was built via the BYO [create] factory. Only this
-     * field's executor — if any — is shut down by [close]; user-supplied executors are
-     * left untouched.
+     * `null` when the JDK is using its default internal executor or when built via [create].
      */
     private val ownedExecutor: ExecutorService?,
     droppedHeaderLogging: DroppedHeaderLogging,
-) : HttpClient, AsyncHttpClient {
-    private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport")
-    private val requestAdapter: RequestAdapter = RequestAdapter(log, droppedHeaderLogging)
-    private val responseAdapter: ResponseAdapter = ResponseAdapter(log)
+    readTimeoutNanos: Long,
+) : HttpTransport {
+    private val log = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport")
+    private val requestAdapter = RequestAdapter(log, droppedHeaderLogging)
+    private val readTimeoutScheduler: ScheduledThreadPoolExecutor? =
+        if (readTimeoutNanos > 0L) createReadTimeoutScheduler() else null
+    private val responseAdapter = ResponseAdapter(log, readTimeoutNanos, readTimeoutScheduler)
+    private val supportsNativeCancel: Boolean = Runtime.version().feature() >= NATIVE_CANCEL_MIN_JDK
 
     /**
-     * Latches `true` on the first [close] so subsequent calls are no-ops. `AtomicBoolean`
-     * keeps the latch lock-free and virtual-thread-friendly per the SDK's concurrency rules.
+     * Latches `true` on the first [close] so subsequent calls are no-ops.
      */
-    private val closed: AtomicBoolean = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
 
     /**
-     * Synchronously executes [request] on the caller's thread. Delegates to the per-call overload
-     * with [RequestOptions.EMPTY], so the configured [responseTimeout] applies unchanged.
-     */
-    @Throws(IOException::class)
-    override fun execute(request: Request): Response = execute(request, RequestOptions.EMPTY)
-
-    /**
-     * Synchronously executes [request] with per-call [options] on the caller's thread. When
-     * [RequestOptions.timeout] is non-null it replaces the configured [responseTimeout] on this
-     * request's [java.net.http.HttpRequest.Builder.timeout] for this call only; a null timeout
-     * keeps the configured default. Honours `Thread.interrupt` via [InterruptedIOException]: the
-     * JDK client surfaces a thread-interrupt mid-call as a wrapped [InterruptedException]; the
-     * adapter unwraps that, re-asserts the thread interrupt status, and rethrows as
-     * [InterruptedIOException] so callers see a consistent interrupt surface.
-     *
-     * Throws [IllegalArgumentException], before anything is sent, for a request the JDK client
-     * cannot carry: a `CONNECT` request, or a URL that `java.net.URI` rejects or that has a scheme
-     * other than http or https or no host. The message names such a URL only redacted, and no
-     * native cause is attached.
+     * Executes a single HTTP exchange for [request] under [call] over `client.sendAsync`, awaiting
+     * headers interruptibly for the smaller of `call.remaining()` and the response timeout, and
+     * classifying failures via [TransportFailures] (SD-32).
      */
     @Throws(IOException::class)
     override fun execute(
         request: Request,
-        options: RequestOptions,
+        call: Call,
     ): Response {
-        val jdkRequest = requestAdapter.adapt(request, effectiveTimeout(options))
-        // The dispatch is guarded on its own so only a `client.send` failure maps onto the
-        // transport-error contract — a later `responseAdapter.adapt` failure keeps its own type.
-        val jdkResponse: HttpResponse<InputStream> =
-            try {
-                client.send(jdkRequest, HttpResponse.BodyHandlers.ofInputStream())
-            } catch (e: InterruptedException) {
-                // `HttpClient.send` declares `InterruptedException` — the JDK throws it when the
-                // calling thread is interrupted mid-call. Re-assert the interrupt flag so the
-                // caller's surrounding code can observe interrupt status, then surface as the
-                // SDK's documented `InterruptedIOException`.
-                Thread.currentThread().interrupt()
-                val wrapped = InterruptedIOException("interrupted while waiting for response")
-                wrapped.initCause(e)
-                throw wrapped
-            } catch (e: SocketTimeoutException) {
-                // `SocketTimeoutException` extends `InterruptedIOException`, but a response/read
-                // timeout is a retryable transport failure, not a thread interrupt. Letting it fall
-                // into the `InterruptedIOException` branch below would spuriously set the caller's
-                // interrupt flag. Classify it exactly like a generic transport IOException so it
-                // surfaces as a retryable `NetworkException`, matching the retry steps' carve-out
-                // (`is InterruptedIOException && !is SocketTimeoutException`, treating a socket
-                // timeout as a retryable timeout). This catch must precede the
-                // `InterruptedIOException` one to stay reachable, since it is a subtype.
-                throw NetworkException(e.message, e)
-            } catch (e: InterruptedIOException) {
-                Thread.currentThread().interrupt()
-                throw e
-            } catch (e: IOException) {
-                // A non-interrupt transport failure — connect refused, DNS lookup failure, peer
-                // reset, TLS handshake failure, a non-interrupt (Http)timeout — produced no
-                // response. Surface it as the SDK's NetworkException; because that is itself an
-                // IOException, existing `catch (IOException)` sites keep matching while the retry
-                // classifier now sees the retryable transport-failure contract. The two interrupt
-                // branches above run first, so an interrupt-derived failure is never wrapped here.
-                throw NetworkException(e.message, e)
-            }
-        return responseAdapter.adapt(request, jdkResponse)
+        TransportFailures.checkBeforeSend(call)
+        val bound = toJdkRequestTimeout(call.remaining(), responseTimeout)
+        val jdkRequest = adaptRequestForCall(request, call, bound, async = false)
+        val exchange = JdkExchange(jdkRequest, supportsNativeCancel)
+        exchange.send(client)
+        val abortHook = Runnable { exchange.abort(CancellationException()) }
+        call.onAbort(abortHook)
+        val adapted = responseAdapter.adapt(request, awaitHead(exchange, bound, call))
+        return ResponseAssembly.attachAbortHook(adapted, call, abortHook)
     }
 
     /**
-     * Asynchronously executes [request]. Returns a [CompletableFuture] that completes with
-     * the [Response] on success or completes exceptionally with the transport failure on
-     * error — including a request-adaptation failure (the [IllegalArgumentException] `execute`
-     * throws), which runs on the calling thread but is delivered through the future rather than
-     * thrown synchronously.
-     *
-     * Cancelling the returned future cancels the underlying JDK exchange, and a response that
-     * arrives in the cancellation race window is closed so its connection is not leaked (see
-     * [bridgeAsyncResponse]). The intermediate `thenApply`-style future the JDK hands back does
-     * not propagate cancellation to the `sendAsync` exchange on its own, so the bridge wires that
-     * through explicitly. Consumers should still call `Response.close()` on success-path
-     * completions to release the body's connection back to the pool. Delegates to the per-call
-     * overload with [RequestOptions.EMPTY], so the configured [responseTimeout] applies unchanged.
-     */
-    override fun executeAsync(request: Request): CompletableFuture<Response> =
-        executeAsync(request, RequestOptions.EMPTY)
-
-    /**
-     * Asynchronously executes [request] with per-call [options]. When [RequestOptions.timeout] is
-     * non-null it replaces the configured [responseTimeout] on this request's per-request timeout
-     * for this call only; a null timeout keeps the configured default. Otherwise identical to
-     * [executeAsync]: the returned future completes with the [Response] or the transport failure,
-     * and cancelling it cancels the underlying JDK exchange.
+     * Starts a non-blocking HTTP exchange for [request] under [call] over `client.sendAsync` and
+     * returns a [CompletionStage] completing with the adapted [Response] or classified failure
+     * (SD-32). Never throws synchronously except for fatal [Error]s (TRANSPORT-21).
      */
     override fun executeAsync(
         request: Request,
-        options: RequestOptions,
-    ): CompletableFuture<Response> {
-        // Held outside the try so the catch can release the JDK exchange if dispatch succeeded but a
-        // later step threw (see the catch). Null until `sendAsync` returns: a throw at or before
-        // dispatch leaves nothing to clean up.
+        call: Call,
+    ): CompletionStage<Response> {
         var inFlight: CompletableFuture<HttpResponse<InputStream>>? = null
         return try {
-            val jdkRequest = requestAdapter.adapt(request, effectiveTimeout(options))
-            // `sendAsync` is inside the guard too. Its contract does not promise that every failure
-            // is delivered through the returned future: the JDK's own Javadoc permits a synchronous
-            // `IllegalArgumentException` for a request it rejects, and a custom or future
-            // `HttpClient` is free to throw on the caller's thread instead of returning a failed
-            // future. Guarding the dispatch keeps the error-delivery contract documented above
-            // intact whichever way a failure surfaces. (Today's stock JDK client packages such
-            // failures into an already-failed future — e.g. on a closed client — which the bridge
-            // propagates and so never reaches this catch; the guard is for the throwing case.)
-            inFlight = client.sendAsync(jdkRequest, HttpResponse.BodyHandlers.ofInputStream())
-            // `mapTransportFailure` maps a non-interrupt transport IOException delivered through the
-            // exchange future onto the SDK's NetworkException contract (interrupt-derived failures
-            // pass through untouched), mirroring the sync `execute` path.
-            bridgeAsyncResponse(inFlight, ::mapTransportFailure) { jdkResponse ->
-                responseAdapter.adapt(request, jdkResponse)
+            TransportFailures.checkBeforeSendAsync(call)
+            val bound = toJdkRequestTimeout(call.remaining(), responseTimeout)
+            val jdkRequest = adaptRequestForCall(request, call, bound, async = true)
+            val headersWait = CompletableFuture<Unit>()
+            val sent =
+                client.sendAsync(jdkRequest) { _ ->
+                    headersWait.complete(Unit)
+                    DiscardingBodySubscriber()
+                }
+            inFlight = sent
+            val abortHook = createAbortHook(inFlight)
+            val bridged =
+                bridgeAsyncResponse(inFlight, call, supportsNativeCancel) { jdkResponse ->
+                    ResponseAssembly.attachAbortHook(responseAdapter.adapt(request, jdkResponse), call, abortHook)
+                }
+            // Added after the bridge, so it runs before the bridge does, and the caller's continuations.
+            sent.whenComplete { response, _ -> BodyPublishers.release(jdkRequest, hasResponse = response != null) }
+            call.onAbort {
+                abortHook.run()
+                bridged.completeExceptionally(TransportFailures.classifyAsync(IOException("Call cancelled"), call))
             }
+            if (bound != null && supportsNativeCancel) {
+                // A failure or a cancel before the headers ends the wait too.
+                bridged.whenComplete { _, _ -> headersWait.complete(Unit) }
+                boundHeaders(jdkRequest, headersWait, bound, bridged, sent, call)
+            }
+            bridged
         } catch (e: Exception) {
-            // The async contract is that errors arrive through the returned future. The dispatch
-            // path above runs on the caller's thread and can throw — request adaptation rejecting a
-            // CONNECT request, a synchronous `sendAsync` rejection, or an unexpected adapter bug
-            // such as an NPE — so route any of these into a failed future instead of throwing
-            // synchronously where a future-composing caller's .exceptionally/.handle would never
-            // observe it. The breadth is intentional: catching `Exception` (not `RuntimeException`)
-            // keeps a future adapter step's checked exception on the future too. Only `Error` (OOM
-            // and other JVM-fatal conditions) is left to propagate up the caller's stack rather
-            // than be packaged into a future that may never be awaited.
-            //
-            // If `sendAsync` already returned an in-flight exchange, the only way control reaches
-            // here is `bridgeAsyncResponse` throwing before it wired that future's cancellation
-            // propagation — its result is never returned, so cancel the exchange directly to release
-            // its connection rather than leak it on a future nothing will await. The cancel is a
-            // no-op when `inFlight` is null (the throw happened at or before dispatch).
-            inFlight?.cancel(true)
+            if (inFlight != null) {
+                abandonInFlight(inFlight)
+            }
             CompletableFuture.failedFuture<Response>(e)
         }
     }
 
     /**
-     * The per-request timeout to apply for this call: [RequestOptions.timeout] when the caller
-     * supplied one, otherwise the transport's configured [responseTimeout] (which may itself be
-     * null, i.e. no per-request timeout). The JDK client has no global response-timeout knob, so
-     * the resolved value is handed to [RequestAdapter.adapt] and set via
-     * [java.net.http.HttpRequest.Builder.timeout].
+     * Fails [bridged] and cancels [inFlight] when [bound], and what [boundLeft] adds to it, passes before
+     * [headersWait] completes. The failure is delivered on the pool `sendAsync` delivers on, not on the JDK's one
+     * timer thread, where a caller's blocking continuation would hold up every other timer.
      */
-    private fun effectiveTimeout(options: RequestOptions): Duration? = options.timeout ?: responseTimeout
+    private fun boundHeaders(
+        jdkRequest: HttpRequest,
+        headersWait: CompletableFuture<Unit>,
+        bound: Duration,
+        bridged: CompletableFuture<Response>,
+        inFlight: CompletableFuture<HttpResponse<InputStream>>,
+        call: Call,
+    ) {
+        // Completed, never cancelled: on older JDKs, such as 17.0.9, a future that ends in an exception leaves its
+        // timer queued until it is due.
+        val timer = CompletableFuture<Boolean>()
+        timer.thenAccept { hasPassed ->
+            if (hasPassed) {
+                CompletableFuture.runAsync {
+                    val left = boundLeft(jdkRequest, call)
+                    if (left != null) {
+                        boundHeaders(jdkRequest, headersWait, left, bridged, inFlight, call)
+                        return@runAsync
+                    }
+                    // A response that arrived at the bound may have been delivered first; it is the caller's then.
+                    if (bridged.completeExceptionally(TransportFailures.classifyAsync(headersTimedOut(), call))) {
+                        inFlight.cancel(true)
+                    }
+                }
+            }
+        }
+        timer.completeOnTimeout(true, bound.toMillis(), TimeUnit.MILLISECONDS)
+        headersWait.whenComplete { _, _ -> timer.complete(false) }
+    }
+
+    /**
+     * What is left of the bound on the headers once a wait for them has run out, or `null` for nothing. The call's
+     * deadlines are absolute, but [responseTimeout] counts from the last time the client took some of a streamed
+     * request body: an upload may take longer than it, though not stall for as long.
+     */
+    private fun boundLeft(
+        jdkRequest: HttpRequest,
+        call: Call,
+    ): Duration? {
+        val lastRead = BodyPublishers.lastReadNanos(jdkRequest)
+        if (!supportsNativeCancel || responseTimeout == null || lastRead == null) {
+            return null
+        }
+        val left = responseTimeout.minusNanos(System.nanoTime() - lastRead)
+        val remaining = call.remaining()
+        return if (left <= Duration.ZERO || remaining == Duration.ZERO) null else toJdkRequestTimeout(remaining, left)
+    }
+
+    /**
+     * Adapts [request], giving the JDK [bound] as the request's own timeout only on JDK 11-15, where that timeout
+     * is all that can abort an exchange. From JDK 16 the transport bounds the wait for headers itself, since from
+     * JDK 26 `HttpRequest.timeout` also bounds reading the body (TRANSPORT-31).
+     */
+    private fun adaptRequestForCall(
+        request: Request,
+        call: Call,
+        bound: Duration?,
+        async: Boolean,
+    ): HttpRequest =
+        try {
+            requestAdapter.adapt(request, if (supportsNativeCancel) null else bound)
+        } catch (e: IOException) {
+            if (!isCallAbortedOrExpired(call, async)) {
+                throw e
+            }
+            throw if (async) {
+                TransportFailures.classifyAsync(e, call)
+            } else {
+                TransportFailures.classify(e, call)
+            }
+        }
+
+    private fun isCallAbortedOrExpired(
+        call: Call,
+        async: Boolean,
+    ): Boolean =
+        try {
+            if (async) {
+                TransportFailures.checkBeforeSendAsync(call)
+            } else {
+                TransportFailures.checkBeforeSend(call)
+            }
+            false
+        } catch (_: IOException) {
+            true
+        }
+
+    /**
+     * Returns `true` because this transport provides a non-blocking [executeAsync] implementation.
+     */
+    override fun isNonBlocking(): Boolean = true
+
+    /**
+     * Returns `true` when [url] has an ASCII `http` or `https` scheme, a valid authority/path
+     * boundary, converts to a [java.net.URI] with a host, and has a port of at most 65535
+     * (SD-29, TRANSPORT-38).
+     */
+    override fun canSend(url: URL): Boolean = RequestAdapter.canSend(url)
+
+    private fun awaitHead(
+        exchange: JdkExchange,
+        bound: Duration?,
+        call: Call,
+    ): HttpResponse<InputStream> =
+        try {
+            if (bound == null) exchange.head.get() else getWithin(exchange, bound, call)
+        } catch (e: InterruptedException) {
+            exchange.abort(e)
+            throw TransportFailures.interrupted(e, call)
+        } catch (_: TimeoutException) {
+            val timedOut = headersTimedOut()
+            exchange.abort(timedOut)
+            throw TransportFailures.classify(timedOut, call)
+        } catch (e: CancellationException) {
+            throw TransportFailures.classify(IOException("Request cancelled", e), call)
+        } catch (e: ExecutionException) {
+            throw when (val classified = classifyAwaited(e, call)) {
+                is IOException, is RuntimeException, is Error -> classified
+                else -> NetworkException(classified.message, classified)
+            }
+        }
+
+    private fun getWithin(
+        exchange: JdkExchange,
+        bound: Duration,
+        call: Call,
+    ): HttpResponse<InputStream> {
+        var wait = bound
+        while (true) {
+            try {
+                return exchange.head.get(wait.toMillis(), TimeUnit.MILLISECONDS)
+            } catch (e: TimeoutException) {
+                wait = boundLeft(exchange.request, call) ?: throw e
+            }
+        }
+    }
+
+    private fun headersTimedOut(): HttpTimeoutException = HttpTimeoutException("request timed out")
+
+    private fun createAbortHook(inFlight: CompletableFuture<HttpResponse<InputStream>>): Runnable =
+        Runnable {
+            if (supportsNativeCancel && !inFlight.isDone && inFlight.cancel(true)) {
+                return@Runnable
+            }
+            closeInFlightBody(inFlight)
+        }
+
+    private fun closeInFlightBody(inFlight: CompletableFuture<HttpResponse<InputStream>>) {
+        if (inFlight.isDone && !inFlight.isCompletedExceptionally) {
+            val response =
+                try {
+                    inFlight.getNow(null)
+                } catch (_: CancellationException) {
+                    // Future was cancelled, so it holds no response body to close.
+                    null
+                } catch (_: CompletionException) {
+                    // Future completed exceptionally, so it holds no response body to close.
+                    null
+                }
+            closeQuietly(response?.body())
+        }
+    }
+
+    private fun abandonInFlight(inFlight: CompletableFuture<HttpResponse<InputStream>>) {
+        inFlight.whenComplete { lateResponse, _ -> closeQuietly(lateResponse?.body()) }
+        if (supportsNativeCancel) {
+            inFlight.cancel(true)
+        }
+    }
 
     /**
      * Releases SDK-owned JDK HTTP resources. When this transport was built via [builder]:
      *
-     *  1. The underlying [java.net.http.HttpClient] is closed when the JDK runtime exposes
-     *     [AutoCloseable] on it. The interface was added in JDK 21 (JEP 461) along with
-     *     `shutdown()` / `shutdownNow()` / `awaitTermination`; on JDK 11–20 the JDK client
-     *     has no public close hook, so the close is skipped (the client's internal selector
-     *     and daemon executor are released by the GC when the transport reference is
-     *     dropped).
+     *  1. The underlying [java.net.http.HttpClient] is shut down on JDK 21 and later: it takes no new
+     *     request, and releases its threads and connections once the calls in flight and the open
+     *     response bodies have ended. `close` does not wait for them. On JDK 11–20 the JDK client has
+     *     no public hook for this, so its internal selector and daemon executor are released by the GC
+     *     when the transport reference is dropped.
      *  2. Any [ExecutorService] the SDK created and passed to the JDK client builder is
      *     shut down. Today the [Builder] does not expose an executor knob, so this branch
      *     is unreachable from public API; the field is wired in advance so a future
@@ -281,6 +388,10 @@ public class JdkHttpTransport private constructor(
      * When the caller supplied the [java.net.http.HttpClient] via [create] this method is a
      * no-op: the caller owns the client's lifecycle and may continue using it after the
      * transport is closed.
+     *
+     * Either way the read-timeout scheduler is left running: a response body obtained before
+     * close may still be read, and each blocking read arms its idle timer there. Its one daemon
+     * thread exits once no timer has been pending for a second.
      *
      * Idempotent — repeated calls latch on the first invocation. Interrupt-safe — the close
      * path uses non-blocking shutdown semantics so `Thread.interrupt()` is preserved as-is.
@@ -292,20 +403,17 @@ public class JdkHttpTransport private constructor(
         if (!owned) {
             return
         }
-        // `java.net.http.HttpClient` became `AutoCloseable` in JDK 21 (JEP 461). The
-        // `is AutoCloseable` check emits an `instanceof` bytecode that is valid on JDK 11
-        // (where it always evaluates `false`) and on JDK 21+ (where the interface is
-        // present). This keeps the module compilable on Java 11 while still releasing
-        // resources promptly when the runtime supports it.
-        val closeableClient: AutoCloseable? = client as? AutoCloseable
-        if (closeableClient != null) {
+        // JDK 21 made the client `AutoCloseable` and gave it `shutdown()`, called by reflection as this module compiles
+        // against JDK 11. Its `close()` would wait for every open exchange, and for ever once a cancelled HTTP/1.1 call
+        // has left the client's count of them too high (#242).
+        if (client is AutoCloseable) {
             try {
-                closeableClient.close()
-            } catch (e: RuntimeException) {
+                java.net.http.HttpClient::class.java.getMethod("shutdown").invoke(client)
+            } catch (e: ReflectiveOperationException) {
                 log.atWarning()
                     .event("jdkhttp.close.client.failed")
                     .cause(e)
-                    .log("java.net.http.HttpClient close failed")
+                    .log("java.net.http.HttpClient shutdown failed")
             }
         }
         ownedExecutor?.let { exec ->
@@ -322,36 +430,38 @@ public class JdkHttpTransport private constructor(
 
     public companion object {
         /**
-         * BYO factory: wrap a fully-configured [java.net.http.HttpClient]. The supplied
-         * client is used verbatim — the SDK does not override connect timeout, redirect
-         * policy, version, or executor, and [close] will NOT shut down this client (the
-         * caller owns its lifecycle).
+         * BYO factory: wrap a caller-supplied [java.net.http.HttpClient]. [close] will NOT shut
+         * down this client (the caller owns its lifecycle).
          *
-         * [responseTimeout], when non-`null`, is applied to every outgoing request via
-         * [java.net.http.HttpRequest.Builder.timeout] — the JDK client does not expose a
-         * global response-timeout knob. Defaults to `null` (no per-request timeout).
+         * Because a `java.net.http.HttpClient` cannot be derived after construction, [client] MUST
+         * have [java.net.http.HttpClient.Redirect.NEVER]; a client that follows redirects is
+         * rejected with [IllegalArgumentException] so the SDK's Redirect slot and secret check see
+         * every hop (TRANSPORT-1, TRANSPORT-35).
          *
-         * If the client's redirect policy is not `NEVER`, or it has its own
-         * [java.net.Authenticator], the JDK may resend a request by itself: on a redirect that keeps
-         * the method, or on a 401/407 its authenticator answers. A one-shot request body above the
-         * copy threshold or of unknown length cannot be resent, so such a call fails with a
-         * [NetworkException]; supply a replayable body (see the class documentation).
+         * [responseTimeout], when non-`null`, bounds each request's wait for response headers as
+         * [Builder.responseTimeout] does — the JDK client does not expose a global response-timeout
+         * knob. Defaults to `null` (no bound but the call's own deadlines).
          *
          * **Proxy authentication stays the caller's.** The client asks its own
-         * [java.net.Authenticator] about the 401s and 407s it receives, so one holding proxy
+         * [java.net.Authenticator] about every 401 and 407 it receives, so one holding proxy
          * credentials should return them only when `getRequestorType()` is `PROXY`, as the one
-         * [Builder.proxy] installs does: one that answers a `SERVER` request too sends them to any
-         * origin that answers 401, as `Authorization`. With any authenticator, the client also
-         * fails a Basic 401 it leaves unanswered and, on JDK 17 and 21, drops the request's own
-         * `Authorization` (#562). The client sends `Proxy-Authorization` to no origin: not for a
-         * 407 an origin returns inside a tunnel, which it asks the authenticator about as a `PROXY`
-         * request and then re-sends without the header, nor when a request carries the header
-         * itself, which the client puts on the tunnel's `CONNECT` (in a scheme
-         * `jdk.http.auth.tunneling.disabledSchemes` allows) or on the request a plain proxy
-         * forwards.
+         * [Builder.proxy] installs does: one that answers `SERVER` challenges sends credentials to
+         * every host that challenges (untrusted redirect targets included, beneath the secret
+         * check). With any authenticator, the client drops the request's own `Authorization` header
+         * on JDK 17 and 21, and on JDK 11, 17 and 21 a Basic 401 left unanswered fails the attempt
+         * with a retryable [NetworkException] (#562). An unanswered `CONNECT` 407 is returned as a `407`
+         * [Response] with an empty body and its `Proxy-Authenticate` header intact (#563).
          *
+         * `java.net.http` also natively re-sends an idempotent request (such as `GET`) when a
+         * pooled connection closes before any response byte arrives, and re-sends after a 407 an
+         * origin returns inside a tunnel when an authenticator is installed; neither is controlled
+         * by a client setting.
+         * @throws IllegalArgumentException if [client] follows redirects (`followRedirects() != NEVER`)
+         *   or [readTimeout] is negative.
          * @param droppedHeaderLogging how the transport logs a model-valid header the JDK client
          *   cannot encode and therefore drops. Defaults to [DroppedHeaderLogging.ONCE_PER_HEADER].
+         * @param readTimeout longest idle gap allowed between response-body bytes (default 10 s,
+         *   matching OkHttp; `Duration.ZERO` disables the bound for quiet streams; SD-104).
          */
         @JvmStatic
         @JvmOverloads
@@ -359,18 +469,25 @@ public class JdkHttpTransport private constructor(
             client: java.net.http.HttpClient,
             responseTimeout: Duration? = null,
             droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER,
-        ): JdkHttpTransport =
-            JdkHttpTransport(
+            readTimeout: Duration = Duration.ofSeconds(DEFAULT_READ_TIMEOUT_SECONDS),
+        ): JdkHttpTransport {
+            require(client.followRedirects() == java.net.http.HttpClient.Redirect.NEVER) {
+                "JdkHttpTransport.create requires HttpClient.Redirect.NEVER so the SDK pipeline owns redirects " +
+                    "(got ${client.followRedirects()})"
+            }
+            return JdkHttpTransport(
                 client,
                 responseTimeout,
                 owned = false,
                 ownedExecutor = null,
                 droppedHeaderLogging = droppedHeaderLogging,
+                readTimeoutNanos = toReadTimeoutNanos(readTimeout),
             )
+        }
 
         /** Returns a fresh [Builder] for SDK-managed [java.net.http.HttpClient] construction. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
 
         /**
          * Default per-request response timeout in seconds. Matches the SDK spec
@@ -393,6 +510,73 @@ public class JdkHttpTransport private constructor(
          * on the [Builder]'s default rather than reading this constant.
          */
         internal const val DEFAULT_CONNECT_TIMEOUT_SECONDS: Long = 10L
+
+        /**
+         * Default idle response-body read timeout in seconds (matches OkHttp's 10 s default;
+         * SD-104, #467).
+         */
+        internal const val DEFAULT_READ_TIMEOUT_SECONDS: Long = 10L
+
+        internal const val READ_TIMEOUT_THREAD_PREFIX: String = "dexpace-jdkhttp-read-timeout-"
+        private const val READ_TIMEOUT_THREAD_KEEP_ALIVE_SECONDS: Long = 1L
+        private val readTimeoutThreadId = AtomicInteger(0)
+
+        /**
+         * Validates and converts [duration] to nanoseconds for `IdleTimeoutInputStream`: rejects
+         * negative values, maps `Duration.ZERO` and `toNanos()` overflow to `0L` (unbounded, per
+         * SD-21 / SD-104).
+         */
+        @JvmSynthetic
+        internal fun toReadTimeoutNanos(duration: Duration): Long {
+            require(!duration.isNegative) { "readTimeout must not be negative, got $duration" }
+            if (duration.isZero) {
+                return 0L
+            }
+            return try {
+                duration.toNanos()
+            } catch (_: ArithmeticException) {
+                0L
+            }
+        }
+
+        private fun createReadTimeoutScheduler(): ScheduledThreadPoolExecutor =
+            ScheduledThreadPoolExecutor(
+                1,
+                ReadTimeoutThreadFactory(JdkHttpTransport::class.java.classLoader),
+            ).apply {
+                removeOnCancelPolicy = true
+                setKeepAliveTime(READ_TIMEOUT_THREAD_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS)
+                allowCoreThreadTimeOut(true)
+            }
+
+        private class ReadTimeoutThreadFactory(
+            private val classLoader: ClassLoader?,
+        ) : ThreadFactory {
+            override fun newThread(r: Runnable): Thread =
+                Thread(r, "$READ_TIMEOUT_THREAD_PREFIX${readTimeoutThreadId.incrementAndGet()}").apply {
+                    isDaemon = true
+                    contextClassLoader = classLoader
+                }
+        }
+
+        /**
+         * Computes the bound on a request's wait for headers: `min(remaining, responseTimeout)`
+         * rounded up to at least 1 ms, never zero or negative (SD-32, TRANSPORT-6), or `null` for none.
+         */
+        @JvmSynthetic
+        internal fun toJdkRequestTimeout(
+            remaining: Duration?,
+            responseTimeout: Duration?,
+        ): Duration? {
+            val chosen =
+                when {
+                    remaining == null -> responseTimeout
+                    responseTimeout == null -> remaining
+                    remaining <= responseTimeout -> remaining
+                    else -> responseTimeout
+                } ?: return null
+            return Duration.ofMillis(ceilMillisAtLeastOne(chosen))
+        }
     }
 
     /**
@@ -417,16 +601,19 @@ public class JdkHttpTransport private constructor(
      *  - `connectTimeout`: 10 seconds (TCP + TLS handshake budget). Pass `null` to
      *    `connectTimeout(null)` to disable and fall back to the JDK platform default.
      *  - `responseTimeout`: 30 seconds (applied per-request).
+     *  - `readTimeout`: 10 seconds (idle gap between response-body bytes; `Duration.ZERO` disables).
      *  - `proxy`: none.
-     *  - `followRedirects`: `false` (SDK has `DefaultRedirectStep`).
      *  - `httpVersion`: [HttpVersion.HTTP_2].
+     *
+     * Native redirect following is always disabled (`Redirect.NEVER`) so the SDK pipeline owns
+     * redirect handling (TRANSPORT-1).
      */
-    public class Builder internal constructor() : SdkBuilder<JdkHttpTransport> {
-        private val log: ClientLogger = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport.Builder")
+    public class Builder private constructor() : SdkBuilder<JdkHttpTransport> {
+        private val log = ClientLogger("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransport.Builder")
         private var connectTimeout: Duration? = Duration.ofSeconds(DEFAULT_CONNECT_TIMEOUT_SECONDS)
         private var responseTimeout: Duration? = Duration.ofSeconds(DEFAULT_RESPONSE_TIMEOUT_SECONDS)
+        private var readTimeout: Duration = Duration.ofSeconds(DEFAULT_READ_TIMEOUT_SECONDS)
         private var proxy: ProxyOptions? = null
-        private var followRedirects: Boolean = false
         private var httpVersion: HttpVersion = HttpVersion.HTTP_2
         private var droppedHeaderLogging: DroppedHeaderLogging = DroppedHeaderLogging.ONCE_PER_HEADER
 
@@ -434,20 +621,26 @@ public class JdkHttpTransport private constructor(
          * Sets the connect timeout (TCP + TLS handshake). Pass `null` to disable the
          * timeout and fall back to the JDK's platform default (effectively infinite).
          */
-        public fun connectTimeout(d: Duration?): Builder =
-            apply {
-                this.connectTimeout = d
-            }
+        public fun connectTimeout(d: Duration?): Builder = apply { connectTimeout = d }
 
         /**
-         * Sets the per-request response timeout. Applied via
-         * [java.net.http.HttpRequest.Builder.timeout] on every outgoing request — the JDK
-         * client itself does not differentiate between connect/read/write timeouts.
+         * Sets the per-request response timeout, which bounds the wait for response headers, not body
+         * reads (see [readTimeout]). Defaults to 30 s.
+         *
+         * For a request body of more than 64 KiB, or of unknown length, it counts from the last time the
+         * client took some of that body, so it ends an upload that stalls and not one that takes long. On
+         * JDK 11 to 15 it counts from the start and includes the whole upload: raise it there for one that
+         * takes longer.
          */
-        public fun responseTimeout(d: Duration): Builder =
-            apply {
-                this.responseTimeout = d
-            }
+        public fun responseTimeout(d: Duration): Builder = apply { responseTimeout = d }
+
+        /**
+         * Sets the idle read timeout (longest gap allowed between response-body bytes). Defaults
+         * to 10 s (matching OkHttp). Pass [Duration.ZERO] for no idle read timeout (e.g. a quiet
+         * SSE stream). Negative durations are rejected by [build] with [IllegalArgumentException];
+         * durations overflowing nanosecond precision saturate to unbounded (SD-104, TRANSPORT-37).
+         */
+        public fun readTimeout(d: Duration): Builder = apply { readTimeout = d }
 
         /**
          * Configures the proxy. Pass `null` to clear a previously-set proxy.
@@ -456,11 +649,15 @@ public class JdkHttpTransport private constructor(
          * the request itself. A one-shot request body above the copy threshold or of unknown length
          * cannot be resent, so that call fails; supply a replayable body (see the class
          * documentation).
+         *
+         * **With proxy credentials, JDK 17 and 21 drop the request's own `Authorization` header**
+         * from every request, one to a host the proxy is bypassed for included, so `Auth`'s bearer
+         * and Basic credentials never reach the server (#562). JDK 11 and 26 send the header, as
+         * `sdk-transport-okhttp` does on any JDK, and a credential in another header, such as an API
+         * key, is sent everywhere. On JDK 11, 17 and 21 a Basic 401 from the server then also fails
+         * the attempt with a retryable [NetworkException] instead of returning.
          */
-        public fun proxy(p: ProxyOptions?): Builder =
-            apply {
-                this.proxy = p
-            }
+        public fun proxy(p: ProxyOptions?): Builder = apply { proxy = p }
 
         /**
          * Reads proxy settings from the process-wide environment via [ProxyOptions.fromEnvironment]
@@ -473,42 +670,18 @@ public class JdkHttpTransport private constructor(
          *
          * If the resolved proxy carries Basic credentials, note the HTTPS CONNECT-tunnel caveat
          * documented on [applyProxy]: the JDK client does not send Basic proxy credentials on an
-         * HTTPS tunnel unless `jdk.http.auth.tunneling.disabledSchemes` is cleared. The one-shot
-         * body caveat on [proxy] applies too: on a plaintext HTTP proxy with credentials, the JDK
-         * answers a 407 by resending the request, which a one-shot body above the copy threshold or
-         * of unknown length cannot survive.
+         * HTTPS tunnel unless `jdk.http.auth.tunneling.disabledSchemes` is cleared. What [proxy]
+         * says of credentials applies too: the dropped `Authorization` header, and the one-shot body
+         * that cannot survive the JDK's own resend.
          */
-        public fun proxyFromEnvironment(): Builder =
-            apply {
-                ProxyOptions.fromEnvironment()?.let { this.proxy = it }
-            }
-
-        /**
-         * Whether the JDK should follow 3xx redirects automatically. `true` →
-         * [java.net.http.HttpClient.Redirect.NORMAL]; `false` (default) →
-         * [java.net.http.HttpClient.Redirect.NEVER]. Defaults to `false` because the SDK
-         * pipeline owns redirect handling via `DefaultRedirectStep`.
-         *
-         * With `true`, a redirect that keeps the method (307/308, and 301/302 for methods other
-         * than POST) makes the JDK re-send the request body itself. A one-shot request body above
-         * the copy threshold or of unknown length cannot be re-sent, so such a call fails with a
-         * [NetworkException]. Supply a replayable body, or leave redirects to the SDK's
-         * `DefaultRedirectStep` (see the class documentation).
-         */
-        public fun followRedirects(enabled: Boolean): Builder =
-            apply {
-                this.followRedirects = enabled
-            }
+        public fun proxyFromEnvironment(): Builder = apply { ProxyOptions.fromEnvironment()?.let { proxy = it } }
 
         /**
          * Selects the HTTP protocol version for outgoing exchanges. Defaults to
          * [HttpVersion.HTTP_2]; falls back to HTTP/1.1 automatically when ALPN negotiation
          * with the server fails.
          */
-        public fun httpVersion(v: HttpVersion): Builder =
-            apply {
-                this.httpVersion = v
-            }
+        public fun httpVersion(v: HttpVersion): Builder = apply { httpVersion = v }
 
         /**
          * How the transport logs a model-valid header the JDK client cannot encode and therefore
@@ -516,29 +689,29 @@ public class JdkHttpTransport private constructor(
          * [DroppedHeaderLogging.ONCE_PER_HEADER] — one `WARN` the first time each such header is
          * seen, the rest at verbose.
          */
-        public fun droppedHeaderLogging(policy: DroppedHeaderLogging): Builder =
-            apply {
-                this.droppedHeaderLogging = policy
-            }
+        public fun droppedHeaderLogging(policy: DroppedHeaderLogging): Builder = apply { droppedHeaderLogging = policy }
 
         /**
          * Builds a [JdkHttpTransport]. The underlying [java.net.http.HttpClient] is created
          * with the knobs configured above; unconfigured knobs fall through to the JDK's
          * library defaults. The transport owns the resulting client, so
-         * [JdkHttpTransport.close] will release it on JDK 21+ (where the JDK client gained
-         * [AutoCloseable]) and is a no-op on JDK 11–20 (where the JDK client has no public
-         * close hook).
+         * [JdkHttpTransport.close] will shut it down on JDK 21+ and is a no-op on JDK 11–20 (where
+         * the JDK client has no public hook for it).
+         *
+         * @throws IllegalArgumentException if [readTimeout] or [connectTimeout] is invalid.
          */
-        override fun build(): JdkHttpTransport {
-            val clientBuilder = java.net.http.HttpClient.newBuilder()
+        override fun build(): JdkHttpTransport = buildWith(java.net.http.HttpClient.newBuilder())
+
+        /**
+         * Builds the transport on [clientBuilder] instead of a fresh `HttpClient.Builder`,
+         * applying the same settings [build] does. A test seam for injecting custom TLS trust
+         * material (`HandshakeCertificates`) into SDK-managed clients.
+         */
+        @JvmSynthetic
+        internal fun buildWith(clientBuilder: java.net.http.HttpClient.Builder): JdkHttpTransport {
+            val readTimeoutNanos = toReadTimeoutNanos(readTimeout)
             connectTimeout?.let { clientBuilder.connectTimeout(it) }
-            clientBuilder.followRedirects(
-                if (followRedirects) {
-                    java.net.http.HttpClient.Redirect.NORMAL
-                } else {
-                    java.net.http.HttpClient.Redirect.NEVER
-                },
-            )
+            clientBuilder.followRedirects(java.net.http.HttpClient.Redirect.NEVER)
             clientBuilder.version(
                 when (httpVersion) {
                     HttpVersion.HTTP_2 -> java.net.http.HttpClient.Version.HTTP_2
@@ -556,6 +729,7 @@ public class JdkHttpTransport private constructor(
                 owned = true,
                 ownedExecutor = null,
                 droppedHeaderLogging = droppedHeaderLogging,
+                readTimeoutNanos = readTimeoutNanos,
             )
         }
 
@@ -568,9 +742,9 @@ public class JdkHttpTransport private constructor(
          *     leave [ProxyOptions.type] as HTTP from the SDK builder. This adapter silently
          *     returns without applying SOCKS — it does not throw, so callers who pass SOCKS
          *     via this builder see direct connections, not failures.
-         *  2. Non-proxy hosts are honoured via a [ProxySelector] subclass that returns
+         *  2. Non-proxy hosts are honoured via a [java.net.ProxySelector] subclass that returns
          *     `Proxy.NO_PROXY` for matching hosts and the configured proxy otherwise.
-         *  3. Credentials (when present) are wired through a process-scoped
+         *  3. Credentials (when present) are wired through a per-client
          *     [ProxyAuthenticator]. The JDK client picks up this authenticator at request
          *     time; it answers **only** proxy (407) challenges whose host/port match the
          *     configured proxy, returning `null` for origin-server (401) challenges so the
@@ -619,24 +793,22 @@ public class JdkHttpTransport private constructor(
                 // applying. See KDoc above for the system-wide workaround.
                 return
             }
-            val proxy = Proxy(Proxy.Type.HTTP, options.address)
-            val selector =
-                if (options.nonProxyHosts.isEmpty() && !options.bypassAllHosts) {
-                    ProxySelector.of(options.address)
-                } else {
-                    NonProxyHostSelector(options, proxy)
-                }
-            clientBuilder.proxy(selector)
+            clientBuilder.proxy(options.toProxySelector())
             val user = options.username
             val pass = options.password
             if (user != null && pass != null) {
                 clientBuilder.authenticator(ProxyAuthenticator(options.address, user, pass))
             }
         }
+
+        internal companion object {
+            @JvmSynthetic
+            internal fun create(): Builder = Builder()
+        }
     }
 
     /**
-     * Process-scoped [Authenticator] that answers **only** proxy (407) challenges with the
+     * Per-client [Authenticator] that answers **only** proxy (407) challenges with the
      * configured proxy credentials. The JDK invokes the installed authenticator for both
      * `PROXY` (407) and `SERVER` (401) challenges; returning the proxy credentials for a
      * `SERVER` challenge would leak them to any origin host that emits a 401, so this
@@ -674,36 +846,6 @@ public class JdkHttpTransport private constructor(
                 return null
             }
             return PasswordAuthentication(username, password.copyOf())
-        }
-    }
-
-    /**
-     * Wraps the JDK client's default proxy-selector semantics so non-proxy-host patterns
-     * from [ProxyOptions] are honoured: hosts the [ProxyOptions] would bypass return
-     * `Proxy.NO_PROXY`, everything else returns the configured proxy.
-     *
-     * Defined as a private nested class so the builder closure stays clean.
-     */
-    private class NonProxyHostSelector(
-        private val options: ProxyOptions,
-        private val proxy: Proxy,
-    ) : ProxySelector() {
-        override fun select(uri: URI): List<Proxy> {
-            val host = uri.host ?: return listOf(Proxy.NO_PROXY)
-            return if (options.bypassesProxy(host)) {
-                listOf(Proxy.NO_PROXY)
-            } else {
-                listOf(proxy)
-            }
-        }
-
-        override fun connectFailed(
-            uri: URI,
-            sa: SocketAddress,
-            ioe: IOException,
-        ) {
-            // No-op: the SDK doesn't track per-proxy failure backoff at the transport layer.
-            // Connection retries are driven by the pipeline's retry step instead.
         }
     }
 }

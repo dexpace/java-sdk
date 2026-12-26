@@ -14,6 +14,8 @@ plugins {
     // Publishing, signing, POM metadata, and coordinates come from this convention plugin
     // (build-logic/src/main/kotlin/dexpace.published-module.gradle.kts).
     id("dexpace.published-module")
+    // Registers `testOnJdk21` and runs it in `check` (build-logic/src/main/kotlin/dexpace.jdk21-tests.gradle.kts).
+    id("dexpace.jdk21-tests")
 }
 
 // `java.net.http.HttpClient` was finalised in JEP 321 / Java 11. The root build script
@@ -22,11 +24,10 @@ plugins {
 // and Java compile tasks must agree on the target; Gradle's JVM-target-validation rejects
 // mismatches between `compileJava` and `compileKotlin`.
 //
-// Follow the same override pattern documented on `sdk-async-virtualthreads/build.gradle.kts`
-// (S2.12 — Toolchain discipline): set `kotlin { jvmToolchain(11) }`,
-// `java { sourceCompatibility / targetCompatibility = VERSION_11 + toolchain }`, AND override
-// `compilerOptions { jvmTarget.set(JvmTarget.JVM_11) }` so the root build's JVM_1_8 default
-// is replaced for every Kotlin compile task in this module.
+// Follow the cross-compile toolchain discipline documented in `docs/architecture.md`: set
+// `kotlin { jvmToolchain(11) }`, `java { sourceCompatibility / targetCompatibility = VERSION_11 +
+// toolchain }`, AND override `compilerOptions { jvmTarget.set(JvmTarget.JVM_11) }` so the root
+// build's JVM_1_8 default is replaced for every Kotlin compile task in this module.
 kotlin {
     jvmToolchain(11)
 }
@@ -42,6 +43,7 @@ java {
 tasks.withType<KotlinCompile>().configureEach {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_11)
+        optIn.add("org.dexpace.sdk.core.InternalDexpaceApi")
     }
 }
 
@@ -51,17 +53,35 @@ dependencies {
     testImplementation(kotlin("test"))
     // `withProvider { ... }` and the other scoped test seams.
     testImplementation(testFixtures(project(":sdk-core")))
+    testImplementation(project(":sdk-plugin-testing"))
     testImplementation(project(":sdk-io-okio3"))
     // MockWebServer ships in the OkHttp project but is a generic HTTP test server — it works
     // with any HTTP client, including `java.net.http.HttpClient`. The transport module under
     // test does NOT depend on OkHttp itself; only the test harness does.
     testImplementation(libs.okhttp.mockwebserver.junit5)
+    testImplementation(libs.okhttp.tls)
     testImplementation(libs.slf4j.api)
     testRuntimeOnly(libs.slf4j.nop)
 }
 
 tasks.test {
     useJUnitPlatform()
+}
+
+// The JDK reads this property once per JVM, so a test cannot set it. Pin its default here: an
+// inherited JAVA_TOOL_OPTIONS that clears it would change what the CONNECT 407 test sees.
+tasks.withType<Test>().configureEach {
+    systemProperty("jdk.http.auth.tunneling.disabledSchemes", "Basic")
+}
+
+// Exercises the JDK >= 16 native-cancel branch and JDK 21 authenticator/close behaviour on a
+// JDK 21 toolchain while keeping the published module compiled to Java 11 bytecode (§10.3).
+tasks.named<Test>("testOnJdk21") {
+    description = "Runs the JDK transport contract suite on a JDK 21 toolchain."
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("org.dexpace.sdk.transport.jdkhttp.JdkHttpTransportContractTest")
+    }
 }
 
 // Detekt analysis is disabled on this module because detekt 1.23.x (incl. 1.23.6 and 1.23.8)

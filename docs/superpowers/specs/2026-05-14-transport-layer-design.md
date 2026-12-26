@@ -1,5 +1,7 @@
 # Transport Layer Design — OkHttp 5.x + java.net.http.HttpClient
 
+> **Historical snapshot (revision `a204323`):** This document describes the SDK's symbols and architecture as of `a204323`, before the pipeline plugins redesign.
+
 ## Goal
 
 Ship two production-ready transport implementations behind the SDK's existing `HttpClient` / `AsyncHttpClient` SPIs:

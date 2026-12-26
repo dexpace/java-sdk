@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import java.net.URI
@@ -53,10 +54,11 @@ dependencies {
     kover(project(":sdk-async-coroutines"))
     kover(project(":sdk-async-reactor"))
     kover(project(":sdk-async-netty"))
-    kover(project(":sdk-async-virtualthreads"))
     kover(project(":sdk-transport-okhttp"))
     kover(project(":sdk-transport-jdkhttp"))
     kover(project(":sdk-serde-jackson"))
+    kover(project(":sdk-plugin-testing"))
+    kover(project(":sdk-instrumentation-otel"))
 }
 
 kover {
@@ -77,25 +79,35 @@ kover {
     }
 }
 
-// Make the aggregate coverage floor real: hang the root-aggregate `koverVerify` (the only
-// task carrying the `minBound(80)` rule above) off the root `check` lifecycle task. Because
-// the `base` plugin wires `build` → `check`, a plain `./gradlew build` (or `check`) now runs
-// the aggregate verification and fails when the floor is breached. The per-module `koverVerify`
-// tasks carry no rule and pass trivially, so the floor is enforced exactly once — no
-// double-counting.
+// Make the aggregate coverage floor and per-call allocation gate real: hang both the
+// root-aggregate `koverVerify` (the only task carrying `minBound(80)`) and
+// `:sdk-benchmarks:verifyAllocations` off the root `check` lifecycle task. Because the `base`
+// plugin wires `build` → `check`, a plain `./gradlew build` (or `check`) runs both and fails when
+// either floor is breached. The per-module `koverVerify` tasks carry no rule and pass trivially,
+// so the coverage floor is enforced exactly once — no double-counting.
 tasks.named("check") {
     dependsOn(tasks.named("koverVerify"))
+    dependsOn(":sdk-benchmarks:verifyAllocations")
 }
 
-// Keep the unpublished modules out of the binary-compatibility snapshot. Neither ships a public
-// artifact, so neither needs a committed `.api` file; without these exclusions apiCheck would
-// demand one (and apiDump would generate a spurious snapshot for an unpublished module). Both are
-// also left out of the kover aggregate above.
-//   - `sdk-shrink-test`: the test-only R8 shrink-survival guard.
-//   - `sdk-example`: the runnable end-to-end usage sample (an `application` module, no stable ABI).
+// Keep the unpublished modules out of the binary-compatibility snapshot. None ships a public
+// artifact, so none needs a committed `.api` file; without these exclusions apiCheck would
+// demand one (and apiDump would generate a spurious snapshot for an unpublished module).
+//   - `sdk-plugin-testing`: the unpublished internal contract-test kit (included in Kover).
+//   - `sdk-instrumentation-otel`: the unpublished OpenTelemetry tracer bridge (included in Kover).
+//   - `sdk-shrink-test`: the test-only R8 shrink-survival guard (excluded from Kover).
+//   - `sdk-example`: the runnable end-to-end usage sample (an `application` module, no stable ABI;
+//     excluded from Kover).
+//   - `sdk-benchmarks`: the JMH allocation-gate module (no published artifact or ABI; excluded
+//     from Kover).
 apiValidation {
+    ignoredProjects += "sdk-plugin-testing"
+    ignoredProjects += "sdk-instrumentation-otel"
     ignoredProjects += "sdk-shrink-test"
     ignoredProjects += "sdk-example"
+    ignoredProjects += "sdk-benchmarks"
+    nonPublicMarkers += "org.dexpace.sdk.core.InternalDexpaceApi"
+    ignoredPackages += "org.dexpace.sdk.core.internal"
 }
 
 allprojects {
@@ -127,15 +139,20 @@ allprojects {
             explicitApi = org.jetbrains.kotlin.gradle.dsl.ExplicitApiMode.Strict
         }
 
-        // NOTE: Any new module that REQUIRES JDK 21+ APIs (e.g. virtual threads, sequenced
-        // collections) MUST override both `jvmToolchain(21)` in its kotlin/java extension
-        // blocks AND set `compilerOptions { jvmTarget.set(JvmTarget.JVM_21) }` in its own
-        // build script. Failing to do so produces bytecode that references Java 21 stdlib
-        // symbols but targets JVM_1_8 format — consumers on JDK 8 will see NoSuchMethodError
-        // at runtime, and Gradle's JVM-target-validation will reject the mismatch.
+        // NOTE: Any new module that REQUIRES a newer JDK's APIs (e.g. virtual threads, sequenced
+        // collections) MUST override all three of `jvmToolchain(N)`, the `java { sourceCompatibility
+        // / targetCompatibility + toolchain }` block, and `compilerOptions { jvmTarget.set(...) }`
+        // in its own build script (CLAUDE.md, "Conventions"). Overriding only the toolchain
+        // produces bytecode that references newer stdlib symbols but targets JVM_1_8 format —
+        // consumers on JDK 8 will see NoSuchMethodError at runtime — and omitting the `java {}`
+        // block trips Gradle's JVM-target validation.
         tasks.withType<KotlinCompile>().configureEach {
             compilerOptions {
                 jvmTarget.set(JvmTarget.JVM_1_8)
+                // Interface default methods compile to real JVM defaults with no `DefaultImpls`
+                // shims: nothing has been published that compiled against the shims
+                // (.claude/skills/java-sdk-checking-style/references/departures.md#jvm-default-no-compatibility).
+                jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)
                 allWarningsAsErrors.set(true)
             }
         }
@@ -171,8 +188,9 @@ allprojects {
     }
 
     // Stamp the SDK coordinates into every Jar manifest so `SdkInfo.sdkVersion` (which reads
-    // `Package.getImplementationVersion()`) resolves to the project version instead of the
-    // "unknown" fallback. Without this the User-Agent emits `dexpace-sdk/unknown`.
+    // `Package.getImplementationVersion()` beside the title `sdk-core`) resolves to the project
+    // version instead of the "unknown" fallback. Without this the User-Agent emits
+    // `dexpace-sdk/unknown`.
     tasks.withType<Jar>().configureEach {
         manifest {
             attributes(
