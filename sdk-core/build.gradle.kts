@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
@@ -55,6 +56,15 @@ dependencies {
 
     // Model-checking concurrency verifier for `CallStateInterleavingTest` (design §10.9).
     testImplementation(libs.lincheck)
+}
+
+// The tests implement the SDK's interfaces as a caller does, so they are compiled as a caller compiles:
+// in Kotlin's default mode, which adds bridges for inherited interface defaults that the root script's
+// NO_COMPATIBILITY leaves out (TRANSPORT-34).
+tasks.named<KotlinCompile>("compileTestKotlin") {
+    compilerOptions {
+        jvmDefault.set(JvmDefaultMode.ENABLE)
+    }
 }
 
 tasks.test {

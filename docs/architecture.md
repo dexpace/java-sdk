@@ -318,8 +318,9 @@ public fun interface HttpTransport : AutoCloseable {
   executor. The engine calls it only where awaiting its stage frees the thread: a blocking call,
   and what an interceptor proceeds to, run `execute` on the thread they hold (`SEAM-16`).
 - `isNonBlocking()` reports whether the transport offers a non-blocking `executeAsync` path. Its
-  reflective default inspects whether the concrete class declares `executeAsync(Request, Call)`
-  outside `HttpTransport` (returning `false` if not); built-in transports override it explicitly
+  reflective default checks whether the concrete class overrides `executeAsync(Request, Call)` or
+  inherits an override of it, following compiler-generated bridges to the method they call
+  (returning `false` if neither); built-in transports override it explicitly
   (`OkHttpTransport` returns `false`, `JdkHttpTransport` returns `true`, and
   `HttpPipeline.asTransport()` returns its inner transport's mode). Delegating transports MUST
   delegate `isNonBlocking()` alongside `canSend(url)` and pass `Call` unchanged (`SEAM-11`,
