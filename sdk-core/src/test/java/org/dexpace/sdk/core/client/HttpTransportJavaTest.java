@@ -36,6 +36,35 @@ final class HttpTransportJavaTest {
 
     public static final class ExposedAsync extends HiddenAsync {}
 
+    /** Has an executeAsync, but is no transport itself. */
+    static class HiddenAsyncSupport {
+        public CompletionStage<Response> executeAsync(Request request, Call call) {
+            return new CompletableFuture<>();
+        }
+    }
+
+    public static class NarrowAsyncSupport {
+        public CompletableFuture<Response> executeAsync(Request request, Call call) {
+            return new CompletableFuture<>();
+        }
+    }
+
+    public static final class AsyncFromHiddenSupport extends HiddenAsyncSupport
+            implements HttpTransport {
+        @Override
+        public Response execute(Request request, Call call) {
+            throw new IllegalStateException("not sent");
+        }
+    }
+
+    public static final class AsyncFromNarrowSupport extends NarrowAsyncSupport
+            implements HttpTransport {
+        @Override
+        public Response execute(Request request, Call call) {
+            throw new IllegalStateException("not sent");
+        }
+    }
+
     @Test
     void executeOnlyTransportIsBlocking() {
         assertFalse(new HiddenBlocking().isNonBlocking());
@@ -51,5 +80,15 @@ final class HttpTransportJavaTest {
                         .isBridge());
         assertTrue(new HiddenAsync().isNonBlocking());
         assertTrue(new ExposedAsync().isNonBlocking());
+    }
+
+    /**
+     * The superclass that declares executeAsync need not be a transport. javac also adds a bridge where it
+     * declares a narrower return type than HttpTransport does.
+     */
+    @Test
+    void overrideFromASuperclassThatIsNoTransportIsNonBlocking() {
+        assertTrue(new AsyncFromHiddenSupport().isNonBlocking());
+        assertTrue(new AsyncFromNarrowSupport().isNonBlocking());
     }
 }

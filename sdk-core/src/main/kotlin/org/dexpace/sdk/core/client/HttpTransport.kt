@@ -81,12 +81,7 @@ public fun interface HttpTransport : AutoCloseable {
      * to delegate as well (`override fun isNonBlocking(): Boolean = delegate.isNonBlocking()`) so
      * pipeline description, fast-path selection, and nested `asTransport()` classify it accurately.
      */
-    public fun isNonBlocking(): Boolean =
-        try {
-            overridesExecuteAsync(javaClass)
-        } catch (_: NoSuchMethodException) {
-            false
-        }
+    public fun isNonBlocking(): Boolean = overridesExecuteAsync(javaClass)
 
     /**
      * Returns `true` when this transport would attempt to send a request to [url] rather than
@@ -110,15 +105,20 @@ public fun interface HttpTransport : AutoCloseable {
  *
  * A bridge a compiler added is no override: it only calls the method [type] would otherwise inherit, so
  * that method decides. Kotlin adds one, in every `-jvm-default` mode but `no-compatibility`, to each class
- * that implements an interface with default methods, [HttpTransport]'s own included, and javac adds one to
- * a public class that inherits the method from a package-private class.
+ * that implements an interface with default methods, [HttpTransport]'s own included. javac adds one to a
+ * public class that inherits the method from a package-private class, and to a class whose superclass, a
+ * transport or not, declares it with a narrower return type.
  */
 private fun overridesExecuteAsync(type: Class<*>): Boolean {
-    val method = type.getMethod("executeAsync", Request::class.java, Call::class.java)
+    val method =
+        try {
+            type.getMethod("executeAsync", Request::class.java, Call::class.java)
+        } catch (_: NoSuchMethodException) {
+            return false
+        }
     val owner = method.declaringClass
     if (!method.isBridge) {
         return owner != HttpTransport::class.java
     }
-    return (listOfNotNull(owner.superclass) + owner.interfaces)
-        .any { HttpTransport::class.java.isAssignableFrom(it) && overridesExecuteAsync(it) }
+    return (listOfNotNull(owner.superclass) + owner.interfaces).any(::overridesExecuteAsync)
 }
