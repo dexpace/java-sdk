@@ -12,6 +12,9 @@ import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.request.Method
+import org.dexpace.sdk.core.http.request.Request
+import org.dexpace.sdk.core.http.request.RequestBody
 import org.dexpace.sdk.core.http.request.RequestOptions
 import org.dexpace.sdk.core.http.response.Response
 import org.dexpace.sdk.core.http.response.Status
@@ -250,6 +253,61 @@ internal class KnownBadSecretPluginContract : HttpPluginContract() {
     override fun secretHeaders(): Set<HttpHeaderName> = setOf(KnownBadSecretPlugin.SECRET_HEADER)
 
     override fun plantedSecretValues(): Set<String> = setOf(KnownBadSecretPlugin.SECRET_VALUE)
+}
+
+/**
+ * Known-bad sample plugin: stamps a secret it does not register on each request to an origin other than
+ * its own, so it leaks only when the request it sees goes there, as one a redirect made does. The check
+ * that re-aims a request does so after this plugin's hook ran, and passes.
+ */
+internal class KnownBadRedirectSecretPlugin : HttpPlugin {
+    override val id: String
+        get() = "org.dexpace.knownbad.redirect-secret"
+
+    override fun install(builder: HttpPipeline.Builder) {
+        builder.onRequest(Position.ATTEMPT) { request, _ ->
+            if (request.url.host == ContractDefaults.defaultRequest().url.host) {
+                request
+            } else {
+                request.newBuilder().setHeader("X-Known-Bad-Signature", SECRET_VALUE).build()
+            }
+        }
+    }
+
+    override fun toString(): String = "KnownBadRedirectSecretPlugin(id=$id)"
+
+    companion object {
+        const val SECRET_VALUE: String = "known-bad-redirect-secret-value"
+    }
+}
+
+/** Sends a `POST`, which [Redirect] does not follow on a 302 unless told to. */
+@Tag("known-bad")
+internal open class KnownBadRedirectSecretPluginContract : HttpPluginContract() {
+    private val instance = KnownBadRedirectSecretPlugin()
+
+    @BeforeEach
+    fun setUpIo() {
+        Io.installProvider(OkioIoProvider)
+    }
+
+    override fun plugin(): HttpPlugin = instance
+
+    override fun request(): Request =
+        ContractDefaults.defaultRequest().newBuilder()
+            .method(Method.POST)
+            .body(requestBody())
+            .build()
+
+    override fun plantedSecretValues(): Set<String> = setOf(KnownBadRedirectSecretPlugin.SECRET_VALUE)
+
+    protected open fun requestBody(): RequestBody? = null
+}
+
+/** Sends its `POST` with a one-shot body, which no redirect that keeps the body can re-send. */
+@Tag("known-bad")
+internal class KnownBadRedirectSecretOneShotPluginContract : KnownBadRedirectSecretPluginContract() {
+    override fun requestBody(): RequestBody = RequestBody.create(Io.provider.source("one-shot".toByteArray()))
 }
 
 /**

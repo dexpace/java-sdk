@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInfo
 import org.junit.platform.engine.TestDescriptor
+import org.junit.platform.engine.TestExecutionResult
 import org.junit.platform.engine.discovery.DiscoverySelectors.selectClass
 import org.junit.platform.engine.support.descriptor.MethodSource
 import org.junit.platform.testkit.engine.EngineExecutionResults
@@ -128,6 +129,28 @@ class HttpPluginContractSelfTest {
             KnownBadSecretPluginContract::class.java,
             "noSecretReachesAnUntrustedOrigin",
         )
+    }
+
+    @Test
+    fun knownBadRedirectSecretPluginFailsOnlyNoSecretReachesUntrustedOriginCase() {
+        // The redirect must be followed for a POST too, or the check would read no request and pass.
+        assertFailsExactly(
+            KnownBadRedirectSecretPluginContract::class.java,
+            "noSecretReachesAnUntrustedOrigin",
+        )
+    }
+
+    @Test
+    fun redirectSecretCheckFollowsTheRedirectOfAOneShotBody() {
+        val results = executeContract(KnownBadRedirectSecretOneShotPluginContract::class.java)
+        val failures =
+            results.testEvents().failed().list()
+                .filter { methodNameOf(it.testDescriptor) == "noSecretReachesAnUntrustedOrigin" }
+                .map { it.getRequiredPayload(TestExecutionResult::class.java).throwable.get().message.orEmpty() }
+        assertTrue(failures.isNotEmpty(), "The known-bad plugin must fail the case")
+        for (message in failures) {
+            assertTrue(message.contains(KnownBadRedirectSecretPlugin.SECRET_VALUE), message)
+        }
     }
 
     @Test
