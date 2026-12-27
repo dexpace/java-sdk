@@ -111,7 +111,10 @@ class HttpTransportContractSelfTest {
             }
 }
 
-/** Known-bad transport: [execute] works, while [executeAsync] returns [stage], a failure no transport may give. */
+/**
+ * Known-bad transport: [execute] works, while [executeAsync] returns [stage], by default a failure no transport
+ * may give.
+ */
 internal class KnownBadAsyncTransport(
     private val delegate: HttpTransport,
     private val stage: CompletionStage<Response>? = Futures.failed(IllegalStateException(FAILURE)),
