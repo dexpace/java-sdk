@@ -322,7 +322,7 @@ internal class KnownBadRedirectSecretReplayablePluginContract : KnownBadRedirect
     override fun requestBody(): RequestBody = RequestBody.create("replayable")
 }
 
-/** Tests the default [Redirect], which does not follow the redirect of a `POST`, so no request reaches the origin. */
+/** Tests the default [Redirect], which does not follow the redirect of a `POST`. */
 @Tag("known-bad")
 internal class RedirectThatFollowsNoPostContract : KnownBadRedirectSecretPluginContract() {
     override val instance: HttpPlugin = Redirect.builder().build()
