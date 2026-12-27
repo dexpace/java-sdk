@@ -38,12 +38,12 @@ class ResponseAdapterInboundTest {
     @Test
     fun `adapt drops a malformed inbound response header instead of failing the response`() {
         // DEL (0x7F) is rejected by the model layer yet allowed past OkHttp's lenient
-        // addInbound, standing in for a control byte a server delivers over the wire.
+        // addUnsafeNonAscii, standing in for a control byte a server delivers over the wire.
         val del = 127.toChar()
         val headers =
             Headers.Builder()
                 .add("X-Good", "fine")
-                .addInbound("X-Bad", "a" + del + "b")
+                .addUnsafeNonAscii("X-Bad", "a" + del + "b")
                 .build()
         val okResponse =
             Response.Builder()
