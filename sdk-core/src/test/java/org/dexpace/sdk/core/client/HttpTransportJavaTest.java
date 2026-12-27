@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Future;
 import org.dexpace.sdk.core.http.request.Request;
 import org.dexpace.sdk.core.http.response.Response;
 import org.junit.jupiter.api.Test;
@@ -64,6 +65,39 @@ final class HttpTransportJavaTest {
 
     public static final class AsyncFromGenericResult
             extends GenericResultSupport<CompletionStage<Response>> implements HttpTransport {
+        @Override
+        public Response execute(Request request, Call call) {
+            throw new IllegalStateException("not sent");
+        }
+    }
+
+    /** Its result erases to Future, which is unrelated to CompletionStage. */
+    public static class BoundedResultSupport<
+            S extends Future<Response> & CompletionStage<Response>> {
+        public S executeAsync(Request request, Call call) {
+            return null;
+        }
+    }
+
+    public static final class AsyncFromBoundedResult
+            extends BoundedResultSupport<CompletableFuture<Response>> implements HttpTransport {
+        @Override
+        public Response execute(Request request, Call call) {
+            throw new IllegalStateException("not sent");
+        }
+    }
+
+    /** A final result type that is a CompletionStage. */
+    public static final class Stage extends CompletableFuture<Response> {}
+
+    public static class FinalResultSupport {
+        public Stage executeAsync(Request request, Call call) {
+            return new Stage();
+        }
+    }
+
+    public static final class AsyncFromFinalResult extends FinalResultSupport
+            implements HttpTransport {
         @Override
         public Response execute(Request request, Call call) {
             throw new IllegalStateException("not sent");
@@ -128,5 +162,7 @@ final class HttpTransportJavaTest {
         assertTrue(new AsyncFromNarrowSupport().isNonBlocking());
         assertTrue(new AsyncFromGenericSupport().isNonBlocking());
         assertTrue(new AsyncFromGenericResult().isNonBlocking());
+        assertTrue(new AsyncFromBoundedResult().isNonBlocking());
+        assertTrue(new AsyncFromFinalResult().isNonBlocking());
     }
 }

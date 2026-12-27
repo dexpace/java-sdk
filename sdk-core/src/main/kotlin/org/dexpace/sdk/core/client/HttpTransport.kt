@@ -82,8 +82,9 @@ public fun interface HttpTransport : AutoCloseable {
      * forwards both [execute] and [executeAsync] to a wrapped transport should override this method
      * to delegate as well (`override fun isNonBlocking(): Boolean = delegate.isNonBlocking()`) so
      * pipeline description, fast-path selection, and nested `asTransport()` classify it accurately.
-     * Override it too where a supertype has an unrelated method that takes a [Request] and a [Call] and
-     * returns a [CompletionStage], which can be taken for an [executeAsync].
+     * Override it too where a supertype has an unrelated method that could take a [Request] and a [Call] and
+     * return a [CompletionStage], as a generic one such as `BiFunction.apply` can: it may be taken for an
+     * [executeAsync].
      */
     public fun isNonBlocking(): Boolean =
         try {
@@ -119,8 +120,8 @@ public fun interface HttpTransport : AutoCloseable {
  * and declares it with a narrower return type or with type parameters.
  *
  * Reflection does not say which method a bridge calls. It counts as an override unless every method above it
- * can be read and none but [HttpTransport]'s default could be the one. So an unrelated method there that takes
- * and returns the same types counts, and so does a supertype naming a class missing at run time.
+ * can be read and none but [HttpTransport]'s default could be the one. So an unrelated method there whose types
+ * allow it counts, and so does a supertype naming a class missing at run time.
  */
 private fun isExecuteAsyncOverride(method: Method): Boolean {
     val owner = method.declaringClass
@@ -142,14 +143,12 @@ private fun mayOverrideExecuteAsync(supertype: Class<*>): Boolean =
 
 /**
  * Whether an `executeAsync` bridge could call this method. The name is not asked for, as a shrinker renames an
- * inherited method that [HttpTransport] does not declare. Type parameters can widen each type.
+ * inherited method that [HttpTransport] does not declare. Type parameters can widen each type, and one for the
+ * result may erase to any bound of it, so only a final type that is no [CompletionStage] rules a method out.
  */
 private fun Method.fitsExecuteAsync(): Boolean =
     !Modifier.isStatic(modifiers) &&
         parameterCount == 2 &&
         parameterTypes[0].isAssignableFrom(Request::class.java) &&
         parameterTypes[1].isAssignableFrom(Call::class.java) &&
-        (
-            CompletionStage::class.java.isAssignableFrom(returnType) ||
-                returnType.isAssignableFrom(CompletionStage::class.java)
-        )
+        (CompletionStage::class.java.isAssignableFrom(returnType) || !Modifier.isFinal(returnType.modifiers))
