@@ -342,9 +342,10 @@ public class ProxyOptions private constructor(
          * Parses a full proxy URL (`http://user:pass@proxy:8080`) into a [ProxyOptions].
          * Returns null on any parse/validation failure (proxies are optional — never throw).
          *
-         * The warnings never hold [url], nor the [URISyntaxException] that quotes it, as it may carry a
-         * password (XCUT-19). Nor do they pass it through `UrlRedactor`, which masks userinfo only where it
-         * finds an authority and so keeps the password of a value such as `user:pass`.
+         * The warnings here hold no part of [url], nor the [URISyntaxException] that quotes it, as any part may
+         * be a credential (XCUT-19): `http://user:12345678`, a value without its host, parses as the host
+         * `user` and a port. Nor do they pass it through `UrlRedactor`, which masks userinfo only where it finds
+         * an authority and so keeps the password of a value such as `user:pass`.
          */
         private fun parseProxyUrl(
             url: String,
@@ -376,8 +377,6 @@ public class ProxyOptions private constructor(
             if (rawPort !in 0..MAX_PORT) {
                 logger.atWarning()
                     .event("proxy.config.invalid")
-                    .field("host", host)
-                    .field("port", rawPort)
                     .log("Proxy URL port missing or out of range; ignoring")
                 return null
             }

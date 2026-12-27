@@ -543,6 +543,10 @@ class ProxyOptionsTest {
                 // No port, or one out of range.
                 "http://alice:hunter2@proxy.corp",
                 "http://alice:hunter2@proxy.corp:99999",
+                // The same, read by the parser as a host and a port.
+                "http://alice:99999",
+                "http://alice:99999/hunter2@proxy.corp:8080",
+                "http://alice:#hunter2@proxy.corp:8080",
                 // No host.
                 "http://alice:hunter2@:8080",
                 "http://alice:x@hunter2@proxy.corp:8080",
@@ -559,18 +563,10 @@ class ProxyOptionsTest {
             val record = proxyWarningFor(url)
             val causes = generateSequence(record.cause) { it.cause }.toList()
             val logged = "${record.message} ${record.keyValues} $causes"
-            assertFalse("hunter2" in logged, "password of $url logged: $logged")
-            assertFalse("alice" in logged, "username of $url logged: $logged")
+            for (credential in listOf("alice", "hunter2", "99999")) {
+                assertFalse(credential in logged, "$credential of $url logged: $logged")
+            }
         }
-    }
-
-    @Test
-    fun `the warning for a proxy URL without a port names the host`() {
-        val record = proxyWarningFor("http://alice:hunter2@proxy.corp")
-        assertEquals(
-            mapOf("event" to "proxy.config.invalid", "host" to "proxy.corp", "port" to "-1"),
-            record.keyValues.associate { it.key to it.value.toString() },
-        )
     }
 
     /** The one record logged when `HTTPS_PROXY` is [url], which must configure no proxy. */
