@@ -891,8 +891,10 @@ internal object ContractScenarios {
                 if (req.url.host == ContractDefaults.UNTRUSTED_HOST) {
                     ContractDefaults.okResponse(req)
                 } else {
-                    // A followed 302 re-sends the body, which a one-shot one cannot be; a followed 303 is a GET.
-                    val status = if (req.body == null) Status.FOUND else Status.SEE_OTHER
+                    // A followed 302 keeps the method and re-sends the body, which a one-shot body cannot be; a
+                    // followed 303 is a GET without one.
+                    val isOneShot = req.body?.isReplayable() == false
+                    val status = if (isOneShot) Status.SEE_OTHER else Status.FOUND
                     val location = "https://${ContractDefaults.UNTRUSTED_HOST}/redirected"
                     ContractDefaults.redirectResponse(req, location, status)
                 }

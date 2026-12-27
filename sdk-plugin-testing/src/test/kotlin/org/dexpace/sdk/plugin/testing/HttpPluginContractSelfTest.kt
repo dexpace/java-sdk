@@ -142,14 +142,36 @@ class HttpPluginContractSelfTest {
 
     @Test
     fun redirectSecretCheckFollowsTheRedirectOfAOneShotBody() {
-        val results = executeContract(KnownBadRedirectSecretOneShotPluginContract::class.java)
+        assertSecretCaseFailsWith(
+            KnownBadRedirectSecretOneShotPluginContract::class.java,
+            KnownBadRedirectSecretPlugin.SECRET_VALUE,
+        )
+    }
+
+    @Test
+    fun redirectSecretCheckKeepsTheMethodOfAReplayableBody() {
+        assertSecretCaseFailsWith(
+            KnownBadRedirectSecretReplayablePluginContract::class.java,
+            KnownBadRedirectSecretPlugin.SECRET_VALUE,
+        )
+    }
+
+    @Test
+    fun redirectSecretCheckFailsWhenNoRedirectIsFollowed() {
+        assertSecretCaseFailsWith(RedirectThatFollowsNoPostContract::class.java, "to be followed")
+    }
+
+    private fun assertSecretCaseFailsWith(
+        contractClass: Class<out HttpPluginContract>,
+        text: String,
+    ) {
         val failures =
-            results.testEvents().failed().list()
+            executeContract(contractClass).testEvents().failed().list()
                 .filter { methodNameOf(it.testDescriptor) == "noSecretReachesAnUntrustedOrigin" }
                 .map { it.getRequiredPayload(TestExecutionResult::class.java).throwable.get().message.orEmpty() }
-        assertTrue(failures.isNotEmpty(), "The known-bad plugin must fail the case")
+        assertTrue(failures.isNotEmpty(), "${contractClass.simpleName} must fail the case")
         for (message in failures) {
-            assertTrue(message.contains(KnownBadRedirectSecretPlugin.SECRET_VALUE), message)
+            assertTrue(message.contains(text), message)
         }
     }
 

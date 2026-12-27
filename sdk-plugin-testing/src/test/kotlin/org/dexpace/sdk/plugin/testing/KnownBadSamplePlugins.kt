@@ -12,6 +12,7 @@ import org.dexpace.sdk.core.http.common.Protocol
 import org.dexpace.sdk.core.http.pipeline.HttpPipeline
 import org.dexpace.sdk.core.http.pipeline.HttpPlugin
 import org.dexpace.sdk.core.http.pipeline.Position
+import org.dexpace.sdk.core.http.pipeline.plugins.Redirect
 import org.dexpace.sdk.core.http.request.Method
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestBody
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import java.net.URL
+import java.util.EnumSet
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -260,13 +262,15 @@ internal class KnownBadSecretPluginContract : HttpPluginContract() {
  * its own, so it leaks only when the request it sees goes there, as one a redirect made does. The check
  * that re-aims a request does so after this plugin's hook ran, and passes.
  */
-internal class KnownBadRedirectSecretPlugin : HttpPlugin {
+internal class KnownBadRedirectSecretPlugin(
+    private val signedMethods: Set<Method> = EnumSet.allOf(Method::class.java),
+) : HttpPlugin {
     override val id: String
         get() = "org.dexpace.knownbad.redirect-secret"
 
     override fun install(builder: HttpPipeline.Builder) {
         builder.onRequest(Position.ATTEMPT) { request, _ ->
-            if (request.url.host == ContractDefaults.defaultRequest().url.host) {
+            if (request.url.host == ContractDefaults.defaultRequest().url.host || request.method !in signedMethods) {
                 request
             } else {
                 request.newBuilder().setHeader("X-Known-Bad-Signature", SECRET_VALUE).build()
@@ -284,7 +288,7 @@ internal class KnownBadRedirectSecretPlugin : HttpPlugin {
 /** Sends a `POST`, which [Redirect] does not follow on a 302 unless told to. */
 @Tag("known-bad")
 internal open class KnownBadRedirectSecretPluginContract : HttpPluginContract() {
-    private val instance = KnownBadRedirectSecretPlugin()
+    protected open val instance: HttpPlugin = KnownBadRedirectSecretPlugin()
 
     @BeforeEach
     fun setUpIo() {
@@ -308,6 +312,20 @@ internal open class KnownBadRedirectSecretPluginContract : HttpPluginContract() 
 @Tag("known-bad")
 internal class KnownBadRedirectSecretOneShotPluginContract : KnownBadRedirectSecretPluginContract() {
     override fun requestBody(): RequestBody = RequestBody.create(Io.provider.source("one-shot".toByteArray()))
+}
+
+/** Leaks on a `POST` alone, so a redirect that turned its replayable `POST` into a `GET` would hide the leak. */
+@Tag("known-bad")
+internal class KnownBadRedirectSecretReplayablePluginContract : KnownBadRedirectSecretPluginContract() {
+    override val instance: HttpPlugin = KnownBadRedirectSecretPlugin(setOf(Method.POST))
+
+    override fun requestBody(): RequestBody = RequestBody.create("replayable")
+}
+
+/** Tests the default [Redirect], which does not follow the redirect of a `POST`, so no request reaches the origin. */
+@Tag("known-bad")
+internal class RedirectThatFollowsNoPostContract : KnownBadRedirectSecretPluginContract() {
+    override val instance: HttpPlugin = Redirect.builder().build()
 }
 
 /**
