@@ -12,6 +12,9 @@ import org.dexpace.sdk.core.auth.AuthorizationHeader
 import org.dexpace.sdk.core.auth.ChallengeHandler
 import org.dexpace.sdk.core.config.Configuration
 import org.dexpace.sdk.core.http.request.Method
+import org.dexpace.sdk.core.instrumentation.ClientLogger
+import org.dexpace.sdk.core.testing.FakeSlf4jLogger
+import org.slf4j.event.Level
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -530,6 +533,64 @@ class ProxyOptionsTest {
                 .propsSource { null }
                 .build()
         assertNull(ProxyOptions.fromConfiguration(cfg))
+    }
+
+    @Test
+    fun `the warning for an unusable proxy URL holds none of its credentials`() {
+        // XCUT-19: each URL fails a different check, or hides its userinfo from a different URL parser.
+        val urls =
+            listOf(
+                // No port, or one out of range.
+                "http://alice:hunter2@proxy.corp",
+                "http://alice:hunter2@proxy.corp:99999",
+                // No host.
+                "http://alice:hunter2@:8080",
+                "http://alice:x@hunter2@proxy.corp:8080",
+                "alice:hunter2@proxy.corp:8080",
+                "alice:hunter2",
+                "/alice:hunter2@proxy.corp:8080",
+                "http://alice:hunter2",
+                // Not a URI, which `URISyntaxException` quotes.
+                "http://alice:hunter2 @proxy.corp:8080",
+                "http://alice:%zzhunter2@proxy.corp:8080",
+                "http://alice:hunter2@[::1",
+            )
+        for (url in urls) {
+            val record = proxyWarningFor(url)
+            val causes = generateSequence(record.cause) { it.cause }.toList()
+            val logged = "${record.message} ${record.keyValues} $causes"
+            assertFalse("hunter2" in logged, "password of $url logged: $logged")
+            assertFalse("alice" in logged, "username of $url logged: $logged")
+        }
+    }
+
+    @Test
+    fun `the warning for a proxy URL without a port names the host`() {
+        val record = proxyWarningFor("http://alice:hunter2@proxy.corp")
+        assertEquals(
+            mapOf("event" to "proxy.config.invalid", "host" to "proxy.corp", "port" to "-1"),
+            record.keyValues.associate { it.key to it.value.toString() },
+        )
+    }
+
+    /** The one record logged when `HTTPS_PROXY` is [url], which must configure no proxy. */
+    private fun proxyWarningFor(url: String): FakeSlf4jLogger.Recorded {
+        val fake = FakeSlf4jLogger()
+        val savedLogger = ProxyOptions.logger
+        ProxyOptions.logger = ClientLogger.forTesting(fake)
+        try {
+            val cfg =
+                Configuration.Builder()
+                    .envSource { name -> if (name == "HTTPS_PROXY") url else null }
+                    .propsSource { null }
+                    .build()
+            assertNull(ProxyOptions.fromConfiguration(cfg), url)
+        } finally {
+            ProxyOptions.logger = savedLogger
+        }
+        val record = fake.records.single()
+        assertEquals(Level.WARN, record.level)
+        return record
     }
 
     // ----- fromConfiguration: nonProxyHosts -----
