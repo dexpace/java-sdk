@@ -79,29 +79,42 @@ class HttpTransportContractSelfTest {
                 "hostHeaderIsDroppedInFavourOfUrlAuthority",
                 "defaultPipelineResolvesRelativeRedirectLocationsPerRfc3986",
             )
-        val results =
-            cases
-                .fold(EngineTestKit.engine("junit-jupiter")) { kit, case ->
-                    kit.selectors(selectMethod(KnownBadAsyncTransportContract::class.java, case))
-                }
-                .execute()
-
-        val messages =
-            results.testEvents().failed().list().associate { event ->
-                val thrown = event.getRequiredPayload(TestExecutionResult::class.java).throwable.get()
-                val causes = generateSequence(thrown) { it.cause }.joinToString()
-                event.testDescriptor.displayName.removeSuffix("()") to causes
-            }
+        val messages = failuresOf(KnownBadAsyncTransportContract::class.java, cases)
         assertEquals(cases.toSet(), messages.keys, "Each case must fail")
         for ((case, message) in messages) {
             assertTrue(message.contains(KnownBadAsyncTransport.FAILURE), "$case failed without executeAsync: $message")
         }
     }
+
+    @Test
+    fun aCaseOverExecuteAsyncFailsWhereExecuteRunsInstead() {
+        val case = "hostHeaderIsDroppedInFavourOfUrlAuthority"
+        val message = failuresOf(KnownBadNullStageTransportContract::class.java, listOf(case))[case].orEmpty()
+        assertTrue(message.contains("execute ran where the case exercises executeAsync"), message)
+    }
+
+    /** Runs [cases] of [contract] and returns each that failed, with its failure and causes. */
+    private fun failuresOf(
+        contract: Class<out HttpTransportContract>,
+        cases: List<String>,
+    ): Map<String, String> =
+        cases
+            .fold(EngineTestKit.engine("junit-jupiter")) { kit, case -> kit.selectors(selectMethod(contract, case)) }
+            .execute()
+            .testEvents()
+            .failed()
+            .list()
+            .associate { event ->
+                val thrown = event.getRequiredPayload(TestExecutionResult::class.java).throwable.get()
+                val causes = generateSequence(thrown) { it.cause }.joinToString()
+                event.testDescriptor.displayName.removeSuffix("()") to causes
+            }
 }
 
-/** Known-bad transport: [execute] works, while [executeAsync] fails each request as no transport may. */
+/** Known-bad transport: [execute] works, while [executeAsync] returns [stage], a failure no transport may give. */
 internal class KnownBadAsyncTransport(
     private val delegate: HttpTransport,
+    private val stage: CompletionStage<Response>? = Futures.failed(IllegalStateException(FAILURE)),
 ) : HttpTransport {
     override fun execute(
         request: Request,
@@ -111,7 +124,7 @@ internal class KnownBadAsyncTransport(
     override fun executeAsync(
         request: Request,
         call: Call,
-    ): CompletionStage<Response> = Futures.failed(IllegalStateException(FAILURE))
+    ): CompletionStage<Response>? = stage
 
     override fun canSend(url: URL): Boolean = delegate.canSend(url)
 
@@ -123,7 +136,7 @@ internal class KnownBadAsyncTransport(
 }
 
 @Tag("known-bad")
-internal class KnownBadAsyncTransportContract : HttpTransportContract() {
+internal open class KnownBadAsyncTransportContract : HttpTransportContract() {
     override val supportsNonBlockingAsync: Boolean = true
 
     @BeforeEach
@@ -141,4 +154,11 @@ internal class KnownBadAsyncTransportContract : HttpTransportContract() {
     override fun deliveriesOnDroppedConnection(method: Method): Int = 1
 
     override fun expectedRejectedProbeUrls(port: Int): Set<String> = emptySet()
+}
+
+/** Declares a non-blocking path its transport never offers, so the engine runs `execute` in its place. */
+@Tag("known-bad")
+internal class KnownBadNullStageTransportContract : KnownBadAsyncTransportContract() {
+    override fun managedTransport(readTimeout: Duration?): HttpTransport =
+        KnownBadAsyncTransport(OkHttpTransport.builder().build(), stage = null)
 }

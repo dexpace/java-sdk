@@ -108,7 +108,10 @@ public abstract class HttpTransportContract {
      */
     protected abstract fun deliveriesOnDroppedConnection(method: Method): Int
 
-    /** Whether this transport implements a non-blocking [HttpTransport.executeAsync]. */
+    /**
+     * Whether this transport implements a non-blocking [HttpTransport.executeAsync]. It must then return a
+     * stage, not `null`, for every request of a case that exercises that member.
+     */
     protected open val supportsNonBlockingAsync: Boolean = false
 
     /**
