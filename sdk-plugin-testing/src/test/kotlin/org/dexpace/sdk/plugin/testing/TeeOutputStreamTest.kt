@@ -47,7 +47,7 @@ class TeeOutputStreamTest {
                 }
             }
         val lines = CopyOnWriteArrayList<String>()
-        val tee = TeeOutputStream(downstream, { lines.add(it) })
+        val tee = AsyncTeeOutputStream(downstream, { lines.add(it) })
         try {
             tee.write("first\n".toByteArray(StandardCharsets.UTF_8))
             assertTrue(entered.await(5, TimeUnit.SECONDS), "the capture's thread must reach the original stream")
@@ -87,7 +87,7 @@ class TeeOutputStreamTest {
                 override fun flush(): Unit = error("runner stream failed")
             }
         val lines = CopyOnWriteArrayList<String>()
-        val tee = TeeOutputStream(downstream, { lines.add(it) }, drainTimeoutMillis = TimeUnit.SECONDS.toMillis(5))
+        val tee = AsyncTeeOutputStream(downstream, { lines.add(it) }, drainTimeoutMillis = TimeUnit.SECONDS.toMillis(5))
         try {
             tee.write("a\n".toByteArray(StandardCharsets.UTF_8))
             tee.write("b\n".toByteArray(StandardCharsets.UTF_8))
@@ -107,7 +107,7 @@ class TeeOutputStreamTest {
                     release.await()
                 }
             }
-        val tee = TeeOutputStream(downstream, {}, drainTimeoutMillis = DRAIN_WAIT_MILLIS)
+        val tee = AsyncTeeOutputStream(downstream, {}, drainTimeoutMillis = DRAIN_WAIT_MILLIS)
         try {
             tee.write('x'.code)
             assertFailsWith<IllegalStateException> { tee.drain() }
@@ -121,7 +121,7 @@ class TeeOutputStreamTest {
     fun `single-byte and offset writes reach the original stream and the recorded lines`() {
         val copied = ByteArrayOutputStream()
         val lines = CopyOnWriteArrayList<String>()
-        val tee = TeeOutputStream(copied, { lines.add(it) })
+        val tee = AsyncTeeOutputStream(copied, { lines.add(it) })
         try {
             tee.write('a'.code)
             tee.write('\n'.code)
@@ -138,7 +138,7 @@ class TeeOutputStreamTest {
     fun `a write outside its array throws and records nothing`() {
         val copied = ByteArrayOutputStream()
         val lines = CopyOnWriteArrayList<String>()
-        val tee = TeeOutputStream(copied, { lines.add(it) })
+        val tee = AsyncTeeOutputStream(copied, { lines.add(it) })
         try {
             val bytes = "a\n".toByteArray(StandardCharsets.UTF_8)
             for ((off, len) in listOf(-1 to 1, 0 to -1, 1 to 2, 3 to 0)) {
