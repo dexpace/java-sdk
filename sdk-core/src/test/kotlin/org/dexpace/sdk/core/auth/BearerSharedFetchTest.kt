@@ -295,7 +295,12 @@ class BearerSharedFetchTest {
         val bearer = HttpBearerAuthenticator("oauth", credential)
         val pipeline =
             HttpPipeline.builder(transport)
-                .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
                 .build()
         val short = RequestOptions.builder().attemptTimeout(Duration.ofMillis(500)).maxRetries(0).build()
         val runner = pool.submit<Response> { pipeline.send(sampleReq, short) }

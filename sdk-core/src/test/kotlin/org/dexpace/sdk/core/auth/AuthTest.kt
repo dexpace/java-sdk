@@ -176,7 +176,11 @@ class AuthTest {
             val bothPipeline =
                 HttpPipeline.builder(transport)
                     .install(
-                        Auth.builder().addAuthenticator(apiKey).addAuthenticator(oauth).defaultSecurity(requirement).build(),
+                        Auth.builder()
+                            .addAuthenticator(apiKey)
+                            .addAuthenticator(oauth)
+                            .defaultSecurity(requirement)
+                            .build(),
                     )
                     .build()
             execute(driver, bothPipeline, getRequest()).close()
@@ -670,7 +674,10 @@ class AuthTest {
             val pipeline =
                 HttpPipeline.builder(transport)
                     .install(
-                        Auth.builder().addAuthenticator(auth).defaultSecurity(SecurityRequirement.of("myScheme")).build(),
+                        Auth.builder()
+                            .addAuthenticator(auth)
+                            .defaultSecurity(SecurityRequirement.of("myScheme"))
+                            .build(),
                     )
                     .build()
 
@@ -695,7 +702,12 @@ class AuthTest {
             val apiKey = ApiKeyAuthenticator.header("k", HttpHeaderName.of("X-Key"), "secret")
             val pipeline =
                 HttpPipeline.builder(transport)
-                    .install(Auth.builder().addAuthenticator(apiKey).defaultSecurity(SecurityRequirement.of("k")).build())
+                    .install(
+                        Auth.builder()
+                            .addAuthenticator(apiKey)
+                            .defaultSecurity(SecurityRequirement.of("k"))
+                            .build(),
+                    )
                     .build()
 
             execute(driver, pipeline, getRequest("HTTPS://api.example/v1")).close()
@@ -820,7 +832,12 @@ class AuthTest {
                     .onRequest(Position.ATTEMPT) { req, _ ->
                         req.newBuilder().url("https://partner.example/data").build()
                     }
-                    .install(Auth.builder().addAuthenticator(apiKey).defaultSecurity(SecurityRequirement.of("k")).build())
+                    .install(
+                        Auth.builder()
+                            .addAuthenticator(apiKey)
+                            .defaultSecurity(SecurityRequirement.of("k"))
+                            .build(),
+                    )
                     .build()
 
             execute(driver, pipeline, getRequest("https://api.example/start")).close()
@@ -1117,7 +1134,9 @@ class AuthTest {
                     .addAuthenticator(signer)
                     .defaultSecurity(
                         SecurityRequirement.builder()
-                            .addAlternative(listOf("oauth", "session", "signature").associateWith { emptyList<String>() })
+                            .addAlternative(
+                                listOf("oauth", "session", "signature").associateWith { emptyList<String>() },
+                            )
                             .build(),
                     ).build()
             val pipeline = HttpPipeline.builder(transport).install(auth).build()
@@ -1508,7 +1527,12 @@ class AuthTest {
 
         val pipeline =
             HttpPipeline.builder(FakeHttpTransport())
-                .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth2")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("oauth2"))
+                        .build(),
+                )
                 .build()
         val described = pipeline.describe()
         assertTrue(described.contains("oauth2"))
@@ -1659,7 +1683,12 @@ class AuthTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .clock(clock)
-                .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
                 .build()
 
         pipeline.send(getRequest()).close()
@@ -1686,7 +1715,12 @@ class AuthTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .clock(clock)
-                .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
                 .build()
 
         pipeline.send(getRequest()).close()
@@ -1816,7 +1850,10 @@ class AuthTest {
                     .remove(Retry.ID)
                     .clock(clock)
                     .install(
-                        Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                        Auth.builder()
+                            .addAuthenticator(bearer)
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
                     )
                     .build()
 
@@ -1836,7 +1873,12 @@ class AuthTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .clock(clock)
-                .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
                 .build()
 
         pipeline.send(getRequest()).use { assertEquals(200, it.status.code) }
@@ -2036,7 +2078,10 @@ class AuthTest {
                     .executor(executor)
                     .scheduler(scheduler)
                     .install(
-                        Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                        Auth.builder()
+                            .addAuthenticator(bearer)
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
                     )
                     .build()
 
@@ -2122,7 +2167,10 @@ class AuthTest {
                 HttpPipeline.builder(transport)
                     .executor(executor)
                     .install(
-                        Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                        Auth.builder()
+                            .addAuthenticator(bearer)
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
                     )
                     .build()
 
@@ -2217,7 +2265,10 @@ class AuthTest {
                 HttpPipeline.builder(transport)
                     .executor(singleThread)
                     .install(
-                        Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                        Auth.builder()
+                            .addAuthenticator(bearer)
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
                     )
                     .build()
             saturateExecutor(singleThread, releaseBlocker)
@@ -2263,7 +2314,10 @@ class AuthTest {
                 HttpPipeline.builder(transport)
                     .executor(singleThread)
                     .install(
-                        Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                        Auth.builder()
+                            .addAuthenticator(bearer)
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
                     )
                     .build()
             saturateExecutor(singleThread, releaseBlocker)
@@ -2324,7 +2378,10 @@ class AuthTest {
                 HttpPipeline.builder(transport)
                     .executor(refusesTheSecond)
                     .install(
-                        Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                        Auth.builder()
+                            .addAuthenticator(bearer)
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
                     )
                     .build()
             saturateExecutor(singleThread, releaseBlocker)
@@ -2538,7 +2595,10 @@ class AuthTest {
                 HttpPipeline.builder(transport)
                     .executor(singleThread)
                     .install(
-                        Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                        Auth.builder()
+                            .addAuthenticator(bearer)
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
                     )
                     .build()
 
@@ -2580,7 +2640,10 @@ class AuthTest {
             val pipeline =
                 HttpPipeline.builder(transport)
                     .install(
-                        Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build(),
+                        Auth.builder()
+                            .addAuthenticator(bearer)
+                            .defaultSecurity(SecurityRequirement.of("oauth"))
+                            .build(),
                     )
                     .build()
 
@@ -2611,7 +2674,12 @@ class AuthTest {
         val transport = FakeHttpTransport().respond { req, _ -> okResponse(req) }
         val pipeline =
             HttpPipeline.builder(transport)
-                .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
                 .build()
 
         // Populate cache with v-1.
@@ -2994,7 +3062,12 @@ class AuthTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .clock(clock)
-                .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
                 .build()
 
         // Cold fetch -> tok-1 (expires at +60s).
@@ -3031,7 +3104,12 @@ class AuthTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .remove(Retry.ID)
-                .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
                 .build()
 
         assertFailsWith<DeadlineExceededException> { pipeline.send(getRequest()) }
@@ -3058,7 +3136,12 @@ class AuthTest {
         val pipeline =
             HttpPipeline.builder(transport)
                 .clock(clock)
-                .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("oauth")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("oauth"))
+                        .build(),
+                )
                 .build()
 
         pipeline.send(getRequest()).close()
@@ -3325,7 +3408,11 @@ class AuthTest {
                         return request.newBuilder().setHeader(xKey, "SECRET_KEY").build()
                     }
                 }
-            val auth = Auth.builder().addAuthenticator(countingAuth).defaultSecurity(SecurityRequirement.of("k")).build()
+            val auth =
+                Auth.builder()
+                    .addAuthenticator(countingAuth)
+                    .defaultSecurity(SecurityRequirement.of("k"))
+                    .build()
             val redirect =
                 org.dexpace.sdk.core.http.pipeline.plugins.Redirect.builder()
                     .allowSchemeDowngrade(true)

@@ -153,7 +153,12 @@ class QueuedDeadlineTest {
         configure: (HttpPipeline.Builder) -> HttpPipeline.Builder,
     ): Call {
         val pipeline =
-            configure(HttpPipeline.builder(transport).clock(clock).scheduler(scheduler).addEventSink(namingSink(events)))
+            configure(
+                HttpPipeline.builder(transport)
+                    .clock(clock)
+                    .scheduler(scheduler)
+                    .addEventSink(namingSink(events)),
+            )
                 .build()
         return Call(
             id = Call.nextId(),

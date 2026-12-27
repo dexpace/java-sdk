@@ -140,7 +140,11 @@ class WaitsTest {
             // Sleep within parent budget succeeds and advances parent clock by 3s.
             child.sleep(Duration.ofSeconds(3))
             assertEquals(listOf(Duration.ofSeconds(3)), slept, "childClock=$childReading: sleep 3s")
-            assertEquals(Duration.ofSeconds(7), child.remainingTime(), "childClock=$childReading: 7s left after 3s sleep")
+            assertEquals(
+                Duration.ofSeconds(7),
+                child.remainingTime(),
+                "childClock=$childReading: 7s left after 3s sleep",
+            )
 
             // Exceeding parent budget during awaitUntil throws DeadlineExceededException, never attempt timeout.
             val expiredInAwait =
@@ -1139,7 +1143,7 @@ class WaitsTest {
     }
 
     @Test
-    fun `ManualClock call await and awaitStageBlocking throw DeadlineExceededException when only call timeout is set`() {
+    fun `ManualClock await and awaitStageBlocking throw DeadlineExceededException with only call timeout`() {
         val clock = ManualClock()
         val call =
             Call(

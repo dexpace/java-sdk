@@ -94,7 +94,8 @@ class RedirectTest {
     private fun newTransport(
         mode: DriverMode,
         canSendPredicate: (URL) -> Boolean = { true },
-    ): FakeHttpTransport = FakeHttpTransport(nonBlocking = mode == DriverMode.ASYNC, canSendPredicate = canSendPredicate)
+    ): FakeHttpTransport =
+        FakeHttpTransport(nonBlocking = mode == DriverMode.ASYNC, canSendPredicate = canSendPredicate)
 
     private fun execute(
         mode: DriverMode,
@@ -364,7 +365,10 @@ class RedirectTest {
                     assertEquals("sid=secret", second.headers.get(HttpHeaderName.COOKIE), "REDIR-10 ($row)")
                     assertEquals("Basic proxy", second.headers.get(HttpHeaderName.PROXY_AUTHORIZATION), row)
                 } else {
-                    assertNull(second.headers.get(HttpHeaderName.COOKIE), "cross-origin Cookie stripped by OutboundSecretFilter")
+                    assertNull(
+                        second.headers.get(HttpHeaderName.COOKIE),
+                        "cross-origin Cookie stripped by OutboundSecretFilter",
+                    )
                     assertNull(second.headers.get(HttpHeaderName.PROXY_AUTHORIZATION), row)
                 }
                 assertNull(second.headers.get("Content-Type"))

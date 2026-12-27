@@ -568,7 +568,8 @@ class PaginatorSecurityTest {
             assertEquals("EMPTY_PIPE_SECRET", secretTransport.requests[0].headers.get(xCustomSecret))
             assertNull(
                 secretTransport.requests[1].headers.get(xCustomSecret),
-                "empty pipeline must stand down fast path under paginator anchor so OutboundSecretFilter strips X-Custom-Secret",
+                "empty pipeline must stand down fast path under paginator anchor so " +
+                    "OutboundSecretFilter strips X-Custom-Secret",
             )
             assertEquals("application/json", secretTransport.requests[1].headers.get(HttpHeaderName.ACCEPT))
         }

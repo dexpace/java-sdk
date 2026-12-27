@@ -652,7 +652,10 @@ class CallStateInterleavingTest {
             val body = CloseCountingResponseBody.ofText("lc14")
             val kept = AtomicReference<Runnable?>()
             val handled = AtomicInteger(0)
-            val sender = StubAsyncSender { CompletableFuture.completedFuture(TestExecutors.okResponse(sampleReq, body)) }
+            val sender =
+                StubAsyncSender {
+                    CompletableFuture.completedFuture(TestExecutors.okResponse(sampleReq, body))
+                }
             val future = AtomicReference<CompletableFuture<Int>>()
 
             val t1 =

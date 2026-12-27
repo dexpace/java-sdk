@@ -72,7 +72,9 @@ public sealed class JsonValue {
                 val copy = LinkedHashMap<String, JsonValue>()
                 for ((name, value) in untyped) {
                     require(name is String) { "JsonValue.JsonObject member name must be a String, got $name" }
-                    require(value is JsonValue) { "JsonValue.JsonObject member \"$name\" must be a JsonValue, got $value" }
+                    require(value is JsonValue) {
+                        "JsonValue.JsonObject member \"$name\" must be a JsonValue, got $value"
+                    }
                     copy[name] = value
                 }
                 return JsonObject(Collections.unmodifiableMap(copy))
@@ -117,7 +119,9 @@ public sealed class JsonValue {
                 val untyped: List<*> = elements
                 val copy = ArrayList<JsonValue>(untyped.size)
                 untyped.forEachIndexed { index, element ->
-                    require(element is JsonValue) { "JsonValue.JsonArray element $index must be a JsonValue, got $element" }
+                    require(element is JsonValue) {
+                        "JsonValue.JsonArray element $index must be a JsonValue, got $element"
+                    }
                     copy.add(element)
                 }
                 return JsonArray(Collections.unmodifiableList(copy))

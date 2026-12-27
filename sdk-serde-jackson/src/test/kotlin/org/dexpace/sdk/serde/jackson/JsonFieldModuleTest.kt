@@ -538,7 +538,12 @@ class JsonFieldModuleTest {
         val parsed: IntHolder = mapper.readValue("""{"n":{"unexpected":[1,2.50]}}""")
         val expected =
             JsonValue.JsonObject.of(
-                mapOf("unexpected" to JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("1"), JsonValue.JsonNumber.of("2.50")))),
+                mapOf(
+                    "unexpected" to
+                        JsonValue.JsonArray.of(
+                            listOf(JsonValue.JsonNumber.of("1"), JsonValue.JsonNumber.of("2.50")),
+                        ),
+                ),
             )
         assertEquals(JsonField.Raw(expected), parsed.n)
         assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("1.5")), mapper.readValue<IntHolder>("""{"n":1.5}""").n)
@@ -602,7 +607,10 @@ class JsonFieldModuleTest {
         val float: FloatHolder = lenient.readValue("""{"f":Infinity}""")
         assertEquals(JsonField.Known(Float.POSITIVE_INFINITY), float.f)
         // Under the same mapper a finite literal that overflows is still Raw: the token decides, not the feature.
-        assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("1e400")), lenient.readValue<DoubleHolder>("""{"d":1e400}""").d)
+        assertEquals(
+            JsonField.Raw(JsonValue.JsonNumber.of("1e400")),
+            lenient.readValue<DoubleHolder>("""{"d":1e400}""").d,
+        )
 
         // Jackson's -INF / +INF spellings bind like the others, and the sibling field still decodes.
         for ((token, expected) in listOf("-INF" to Double.NEGATIVE_INFINITY, "+INF" to Double.POSITIVE_INFINITY)) {
@@ -642,8 +650,14 @@ class JsonFieldModuleTest {
         val json = """{"ts":[1e20],"ds":[-9223372036854775808.5],"box":{"d":1e9999999999},"other":"x"}"""
         val parsed: Wrapped = mapper.readValue(json)
         assertEquals(JsonField.Raw(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("1e20")))), parsed.ts)
-        assertEquals(JsonField.Raw(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("-9223372036854775808.5")))), parsed.ds)
-        assertEquals(JsonField.Raw(JsonValue.JsonObject.of(mapOf("d" to JsonValue.JsonNumber.of("1e9999999999")))), parsed.box)
+        assertEquals(
+            JsonField.Raw(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("-9223372036854775808.5")))),
+            parsed.ds,
+        )
+        assertEquals(
+            JsonField.Raw(JsonValue.JsonObject.of(mapOf("d" to JsonValue.JsonNumber.of("1e9999999999")))),
+            parsed.box,
+        )
         assertEquals("x", parsed.other)
         assertEquals(json, mapper.writeValueAsString(parsed))
     }
@@ -654,7 +668,10 @@ class JsonFieldModuleTest {
             JsonField.Known(LocalDate.of(2026, 12, 14)),
             mapper.readValue<Dated>("""{"d":"14/12/2026"}""").d,
         )
-        assertEquals(JsonField.Raw(JsonValue.JsonString("2026-12-14")), mapper.readValue<Dated>("""{"d":"2026-12-14"}""").d)
+        assertEquals(
+            JsonField.Raw(JsonValue.JsonString("2026-12-14")),
+            mapper.readValue<Dated>("""{"d":"2026-12-14"}""").d,
+        )
     }
 
     @Test
@@ -862,7 +879,12 @@ class JsonFieldModuleTest {
             mapper.writeValueAsString(mapper.readValue<IntHolder>(json)),
         )
         val known = mapper.readValue<JsonField<JsonValue>>("[-0,-0.0]")
-        assertEquals(JsonField.Known(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of(0), JsonValue.JsonNumber.of("-0.0")))), known)
+        assertEquals(
+            JsonField.Known(
+                JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of(0), JsonValue.JsonNumber.of("-0.0"))),
+            ),
+            known,
+        )
         assertEquals(JsonField.Raw(JsonValue.JsonNumber.of("-0")), mapper.readValue<AnyHolder>("""{"v":-0}""").v)
         assertEquals("-0", mapper.writeValueAsString(mapper.readValue("-0", JsonValue::class.java)))
     }
@@ -1135,7 +1157,10 @@ class JsonFieldModuleTest {
         assertEquals("""{}""", mapper.writeValueAsString(Holder(JsonField.Absent)))
         assertEquals("""{"x":null}""", mapper.writeValueAsString(Holder(JsonField.Null)))
         assertEquals("""{"x":"hello"}""", mapper.writeValueAsString(Holder(JsonField.known("hello"))))
-        val raw = JsonValue.JsonObject.of(mapOf("a" to JsonValue.JsonNumber.of("9007199254740993"), "b" to JsonValue.JsonNull))
+        val raw =
+            JsonValue.JsonObject.of(
+                mapOf("a" to JsonValue.JsonNumber.of("9007199254740993"), "b" to JsonValue.JsonNull),
+            )
         val encoded = mapper.writeValueAsString(IntHolder(JsonField.Raw(raw)))
         assertEquals("""{"n":{"a":9007199254740993,"b":null}}""", encoded)
     }
@@ -1296,7 +1321,12 @@ class JsonFieldModuleTest {
     @Test
     fun `decoding can resume inside an object whose start token was already consumed`() {
         val expected =
-            JsonValue.JsonObject.of(mapOf("a" to JsonValue.JsonNumber.of(1), "b" to JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("2.0")))))
+            JsonValue.JsonObject.of(
+                mapOf(
+                    "a" to JsonValue.JsonNumber.of(1),
+                    "b" to JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("2.0"))),
+                ),
+            )
         assertEquals(expected, readAfterStart("""{"a":1,"b":[2.0]}""", object : TypeReference<JsonValue>() {}))
         assertSame(JsonValue.JsonObject.EMPTY, readAfterStart("""{}""", object : TypeReference<JsonValue>() {}))
 
@@ -1310,7 +1340,11 @@ class JsonFieldModuleTest {
         // Every remaining member is buffered, not just the one the parser stands on.
         assertEquals(JsonField.Known(mapOf("a" to 1, "b" to 2)), readAfterStart("""{"a":1,"b":2}""", mapField))
         assertEquals(
-            JsonField.Raw(JsonValue.JsonObject.of(mapOf("a" to JsonValue.JsonNumber.of(1), "b" to JsonValue.JsonString("x")))),
+            JsonField.Raw(
+                JsonValue.JsonObject.of(
+                    mapOf("a" to JsonValue.JsonNumber.of(1), "b" to JsonValue.JsonString("x")),
+                ),
+            ),
             readAfterStart("""{"a":1,"b":"x"}""", mapField),
         )
     }
@@ -1323,7 +1357,11 @@ class JsonFieldModuleTest {
         assertEquals(
             listOf(
                 JsonField.Known(mapOf("a" to 1, "b" to 2)),
-                JsonField.Raw(JsonValue.JsonObject.of(mapOf("a" to JsonValue.JsonNumber.of(1), "b" to JsonValue.JsonString("x")))),
+                JsonField.Raw(
+                    JsonValue.JsonObject.of(
+                        mapOf("a" to JsonValue.JsonNumber.of(1), "b" to JsonValue.JsonString("x")),
+                    ),
+                ),
                 JsonField.Known(mapOf("c" to 3)),
                 JsonField.Known(emptyMap<String, Int>()),
             ),
@@ -1395,22 +1433,35 @@ class JsonFieldModuleTest {
         assertTrue(tree["E"].isFloatingPointNumber)
         assertTrue(tree["e"].isFloatingPointNumber)
         assertEquals(obj, mapper.convertValue(obj, JsonValue::class.java))
-        assertEquals(mapper.readTree("[7]"), mapper.valueToTree<JsonNode>(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of(7)))))
+        assertEquals(
+            mapper.readTree("[7]"),
+            mapper.valueToTree<JsonNode>(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of(7)))),
+        )
     }
 
     @Test
     fun `a TokenBuffer holding a Raw value replays as JSON`() {
-        val raw = JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of(5), JsonValue.JsonNumber.of("-0"), JsonValue.JsonNumber.of("1.10")))
+        val raw =
+            JsonValue.JsonArray.of(
+                listOf(JsonValue.JsonNumber.of(5), JsonValue.JsonNumber.of("-0"), JsonValue.JsonNumber.of("1.10")),
+            )
         val buffer = TokenBuffer(mapper, false)
         mapper.writeValue(buffer, IntHolder(JsonField.Raw(raw)))
         // Negative zero is integral but unsigned in Jackson's own representation.
         assertEquals("""{"n":[5,0,1.10]}""", mapper.writeValueAsString(buffer))
 
-        val converted = mapper.convertValue(JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of(7))), TokenBuffer::class.java)
+        val converted =
+            mapper.convertValue(
+                JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of(7))),
+                TokenBuffer::class.java,
+            )
         assertEquals("[7]", mapper.writeValueAsString(converted))
 
         // Exponent-only literals are floats, replayed verbatim.
-        val exponents = JsonValue.JsonObject.of(mapOf("e" to JsonValue.JsonNumber.of("1e400"), "E" to JsonValue.JsonNumber.of("1E+2")))
+        val exponents =
+            JsonValue.JsonObject.of(
+                mapOf("e" to JsonValue.JsonNumber.of("1e400"), "E" to JsonValue.JsonNumber.of("1E+2")),
+            )
         val replayed = mapper.convertValue(exponents, TokenBuffer::class.java)
         assertEquals("""{"e":1e400,"E":1E+2}""", mapper.writeValueAsString(replayed))
     }

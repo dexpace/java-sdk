@@ -22,7 +22,10 @@ class RawJsonTest {
 
     @Test
     fun `Obj preserves insertion order and exposes member lookups`() {
-        val obj = JsonValue.JsonObject.of(linkedMapOf("b" to JsonValue.JsonString("1"), "a" to JsonValue.JsonString("2")))
+        val obj =
+            JsonValue.JsonObject.of(
+                linkedMapOf("b" to JsonValue.JsonString("1"), "a" to JsonValue.JsonString("2")),
+            )
         assertEquals(listOf("b", "a"), obj.members.keys.toList())
         assertEquals(2, obj.size)
         assertFalse(obj.isEmpty())
@@ -51,8 +54,14 @@ class RawJsonTest {
 
     @Test
     fun `Obj equality is structural and ignores member order`() {
-        val a = JsonValue.JsonObject.of(linkedMapOf("x" to JsonValue.JsonNumber.of(1), "y" to JsonValue.JsonNumber.of(2)))
-        val b = JsonValue.JsonObject.of(linkedMapOf("y" to JsonValue.JsonNumber.of(2), "x" to JsonValue.JsonNumber.of(1)))
+        val a =
+            JsonValue.JsonObject.of(
+                linkedMapOf("x" to JsonValue.JsonNumber.of(1), "y" to JsonValue.JsonNumber.of(2)),
+            )
+        val b =
+            JsonValue.JsonObject.of(
+                linkedMapOf("y" to JsonValue.JsonNumber.of(2), "x" to JsonValue.JsonNumber.of(1)),
+            )
         assertEquals(a, b)
         assertEquals(a.hashCode(), b.hashCode())
         assertNotEquals<JsonValue>(a, JsonValue.JsonObject.EMPTY)
@@ -112,7 +121,10 @@ class RawJsonTest {
                 "NaN", "Infinity", "-Infinity", "0x10", " 1", "1 ", "1_000", "1,5", "--1", "1e5.0", "abc",
             )
         for (literal in invalid) {
-            val error = assertFailsWith<IllegalArgumentException>("literal '$literal'") { JsonValue.JsonNumber.of(literal) }
+            val error =
+                assertFailsWith<IllegalArgumentException>("literal '$literal'") {
+                    JsonValue.JsonNumber.of(literal)
+                }
             assertTrue(error.message!!.contains("RFC 8259"))
         }
     }
@@ -163,7 +175,10 @@ class RawJsonTest {
         assertEquals(JsonValue.JsonNumber.of("1.0").hashCode(), JsonValue.JsonNumber.of("1.0").hashCode())
         assertNotEquals(JsonValue.JsonNumber.of("1.0"), JsonValue.JsonNumber.of("1.00"))
         assertNotEquals<Any>(JsonValue.JsonNumber.of("1"), JsonValue.JsonString("1"))
-        assertEquals(0, JsonValue.JsonNumber.of("1.0").toBigDecimal().compareTo(JsonValue.JsonNumber.of("1.00").toBigDecimal()))
+        assertEquals(
+            0,
+            JsonValue.JsonNumber.of("1.0").toBigDecimal().compareTo(JsonValue.JsonNumber.of("1.00").toBigDecimal()),
+        )
     }
 
     @Test
@@ -206,7 +221,10 @@ class RawJsonTest {
             JsonValue.JsonObject.of(
                 linkedMapOf(
                     "name" to JsonValue.JsonString("a\"b\\c\nd\re\tf\bg\u000Ch\u0001"),
-                    "list" to JsonValue.JsonArray.of(listOf(JsonValue.JsonNumber.of("1.50"), JsonValue.JsonBoolean.TRUE, JsonValue.JsonNull)),
+                    "list" to
+                        JsonValue.JsonArray.of(
+                            listOf(JsonValue.JsonNumber.of("1.50"), JsonValue.JsonBoolean.TRUE, JsonValue.JsonNull),
+                        ),
                 ),
             )
         assertEquals(

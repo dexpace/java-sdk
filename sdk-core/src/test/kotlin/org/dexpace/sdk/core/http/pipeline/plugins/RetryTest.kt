@@ -1721,7 +1721,7 @@ class RetryTest {
     }
 
     @Test
-    fun `transport and nested asTransport throwing RetryClassifiable false or DeadlineExceededException do not retry`() {
+    fun `transport and nested asTransport with RetryClassifiable false or DeadlineExceededException do not retry`() {
         val retry = Retry.builder().maxRetries(2).fixedDelay(Duration.ZERO).build()
         for (mode in drivers) {
             val cases: List<() -> IOException> =
@@ -1941,7 +1941,12 @@ class RetryTest {
             val postReq = request(method = Method.POST, body = replayableBody("order"))
             runCall(mode, transport, retry, request = postReq) {
                 install(Idempotency.builder().build())
-                install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("bearer")).build())
+                install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("bearer"))
+                        .build(),
+                )
             }.use { assertEquals(200, it.status.code, "[$mode]") }
 
             assertEquals(2, sent.size, "[$mode] POST with Idempotency-Key must retry once")
@@ -2026,7 +2031,7 @@ class RetryTest {
         }
 
     @Test
-    fun `cancelling call inside custom shouldRetry or RetryDelayStrategy emits no RetryScheduled and aborts immediately`() {
+    fun `cancelling call inside retryPredicate or RetryDelayStrategy emits no RetryScheduled and aborts`() {
         for (mode in drivers) {
             for (cancelInDelay in listOf(false, true)) {
                 for (onError in listOf(false, true)) {

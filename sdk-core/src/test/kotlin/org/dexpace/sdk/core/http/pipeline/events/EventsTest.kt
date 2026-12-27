@@ -969,7 +969,9 @@ class EventsTest {
         val ex = assertFailsWith<java.util.concurrent.ExecutionException> { future.get(5, TimeUnit.SECONDS) }
         assertIs<DeadlineExceededException>(ex.cause)
         val deadlineEvt =
-            assertIs<CallDeadlineExceeded>(sink.events.first { it.definition === CoreEvents.CALL_DEADLINE_EXCEEDED }.payload)
+            assertIs<CallDeadlineExceeded>(
+                sink.events.first { it.definition === CoreEvents.CALL_DEADLINE_EXCEEDED }.payload,
+            )
         assertEquals(CallPhase.QUEUED, deadlineEvt.phase)
     }
 
@@ -1054,7 +1056,12 @@ class EventsTest {
                 .clock(ManualClock())
                 .addSecretHeader(xSecret)
                 .addEventSink(sink)
-                .install(Auth.builder().addAuthenticator(bearer).defaultSecurity(SecurityRequirement.of("bearer")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(bearer)
+                        .defaultSecurity(SecurityRequirement.of("bearer"))
+                        .build(),
+                )
                 .onRequest(Position.ATTEMPT) { req, _ -> req.newBuilder().setHeader(xSecret, "SECRET_H").build() }
                 .build()
 

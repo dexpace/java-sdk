@@ -295,7 +295,10 @@ class SenderTest {
 
         // 2. Underlying sendAsync completes with a foreign CancellationException
         val innerCancel = CancellationException("foreign-inner-cancel")
-        val customSender = StubAsyncSender { CompletableFuture<Response>().apply { completeExceptionally(innerCancel) } }
+        val customSender =
+            StubAsyncSender {
+                CompletableFuture<Response>().apply { completeExceptionally(innerCancel) }
+            }
         val innerFuture =
             customSender.sendAsync(
                 sampleReq,

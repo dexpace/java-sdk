@@ -140,7 +140,8 @@ internal object LeakTesting {
         }
 
     /** The `resource` field of a leak report. */
-    fun resourceOf(record: RecordingSlf4jLogger.LogRecord): Any? = record.keyValues.single { it.key == "resource" }.value
+    fun resourceOf(record: RecordingSlf4jLogger.LogRecord): Any? =
+        record.keyValues.single { it.key == "resource" }.value
 
     /**
      * Asserts that nothing but an unclosed control resource reports a leak to [fake] once every

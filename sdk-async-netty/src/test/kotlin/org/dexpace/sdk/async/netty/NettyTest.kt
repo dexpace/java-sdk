@@ -213,7 +213,12 @@ class NettyTest {
         // with a message naming that, rather than succeeding with null.
         val sourceFuture = CompletableFuture<Response>()
         val nettyFuture =
-            StubAsyncSender { sourceFuture }.sendNettyFuture(getRequest(), promiseExecutor, RequestOptions.EMPTY, workerExecutor)
+            StubAsyncSender { sourceFuture }.sendNettyFuture(
+                getRequest(),
+                promiseExecutor,
+                RequestOptions.EMPTY,
+                workerExecutor,
+            )
         sourceFuture.complete(null)
         assertTrue(nettyFuture.await(FAILSAFE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         val cause = assertIs<IllegalStateException>(nettyFuture.cause())

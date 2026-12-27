@@ -562,7 +562,9 @@ class CoroutinesTest {
         try {
             val errorBody = StalledResponseBody()
             val pipeline =
-                HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) })
+                HttpPipeline.builder(
+                    FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) },
+                )
                     .executor(ioPool)
                     .build()
             runBlocking {
@@ -591,7 +593,9 @@ class CoroutinesTest {
             val errorBody = StalledResponseBody()
             val queued = LinkedBlockingQueue<Runnable>()
             val pipeline =
-                HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) })
+                HttpPipeline.builder(
+                    FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) },
+                )
                     .executor { queued.add(it) }
                     .build()
             val collecting = launch(Dispatchers.IO) { pipeline.sseFlow(getRequest()).toList() }

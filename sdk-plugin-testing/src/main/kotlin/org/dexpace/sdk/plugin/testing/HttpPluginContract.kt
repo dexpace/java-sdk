@@ -145,7 +145,14 @@ public abstract class HttpPluginContract {
     @TestFactory
     public fun contextVisibleInEveryHandlerOnAnExecutorThread(): List<DynamicTest> =
         routeDynamicTests(includeBlocking = false) { routeName, route ->
-            ContractScenarios.runContextPropagation(plugin(), request(), options(), ::configureHarness, routeName, route)
+            ContractScenarios.runContextPropagation(
+                plugin(),
+                request(),
+                options(),
+                ::configureHarness,
+                routeName,
+                route,
+            )
         }
 
     /** Verifies building and running the plugin on the blocking path leaves no extra live thread behind. */

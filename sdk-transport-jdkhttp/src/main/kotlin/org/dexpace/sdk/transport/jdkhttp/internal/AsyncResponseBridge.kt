@@ -43,7 +43,10 @@ internal fun bridgeAsyncResponse(
     val result = CompletableFuture<SdkResponse>()
     inFlight.whenComplete { jdkResponse, error ->
         when {
-            error != null -> result.completeExceptionally(TransportFailures.classifyAsync(normalizeTransportFailure(error), call))
+            error != null ->
+                result.completeExceptionally(
+                    TransportFailures.classifyAsync(normalizeTransportFailure(error), call),
+                )
             jdkResponse == null ->
                 result.completeExceptionally(IllegalStateException("JDK client delivered null response"))
             result.isDone -> closeQuietly(jdkResponse.body())

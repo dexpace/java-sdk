@@ -417,7 +417,9 @@ class ReactorTest {
         val scheduler = Schedulers.newSingle("sse-reader")
         try {
             val pipeline =
-                HttpPipeline.builder(FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) })
+                HttpPipeline.builder(
+                    FakeHttpTransport().respond { req, call -> errorBody.toNotFoundResponse(req, call) },
+                )
                     .executor(pool)
                     .build()
             val subscription =

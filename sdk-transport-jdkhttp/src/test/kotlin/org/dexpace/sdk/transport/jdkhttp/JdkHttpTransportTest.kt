@@ -1357,7 +1357,8 @@ class JdkHttpTransportTest {
             val entered = CountDownLatch(1)
             val proceed = CountDownLatch(1)
             val exited = CountDownLatch(1)
-            val stream = JdkRequestBodyAdapter.openSubscriptionStreamForTest(SilentWaitingBody(entered, proceed, exited))
+            val stream =
+                JdkRequestBodyAdapter.openSubscriptionStreamForTest(SilentWaitingBody(entered, proceed, exited))
             val failure = AtomicReference<Throwable?>()
             val interruptedAfter = AtomicBoolean(false)
             try {
@@ -1488,7 +1489,8 @@ class JdkHttpTransportTest {
         for (fails in listOf(true, false)) {
             val proceed = CountDownLatch(1)
             val failure = if (fails) IOException("failed after writing every declared byte") else null
-            val stream = JdkRequestBodyAdapter.openSubscriptionStreamForTest(WriteAllThenWaitBody(bytes, proceed, failure))
+            val stream =
+                JdkRequestBodyAdapter.openSubscriptionStreamForTest(WriteAllThenWaitBody(bytes, proceed, failure))
             val lastRead = CompletableFuture<Int>()
             try {
                 assertContentEquals(
@@ -2207,7 +2209,8 @@ class JdkHttpTransportTest {
                     .executor(customExecutor)
                     .build()
             val unmanagedClientTransport = JdkHttpTransport.create(customClient)
-            val future = unmanagedClientTransport.executeAsync(simpleGet("/byo-redirect"), Call.NONE).toCompletableFuture()
+            val future =
+                unmanagedClientTransport.executeAsync(simpleGet("/byo-redirect"), Call.NONE).toCompletableFuture()
             // Chain via thenApplyAsync with the SAME executor to confirm the BYO executor is
             // hot-driving completion stages (rather than the JDK's default common pool).
             val response =

@@ -675,7 +675,7 @@ class SecurityWireSuiteTest {
     // ---- Named row #246: 303 after POST with custom shouldRedirect & 307 one-shot body --------
 
     @Test
-    fun `issue 246 303 with custom shouldRedirect and followSeeOther false sends body-less GET and 307 one-shot fails`() {
+    fun `issue 246 303 with custom redirectPredicate and followSeeOther false sends GET and 307 one-shot fails`() {
         runBothDrivers { async ->
             startHttpsServer().use { serverA ->
                 httpsTransport().use { transport ->

@@ -357,7 +357,7 @@ class SidePipelineTest {
     }
 
     @Test
-    fun `side call redirect hop strips secrets instead of throwing and nested detachedSideSender inherits outer trust`() {
+    fun `side call redirect strips secrets instead of throwing and nested detachedSideSender inherits trust`() {
         val strippedEvents = CopyOnWriteArrayList<SecretStripped>()
         val sink =
             object : EventSink {

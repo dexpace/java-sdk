@@ -178,7 +178,9 @@ public class JdkHttpTransport private constructor(
                     ResponseAssembly.attachAbortHook(responseAdapter.adapt(request, jdkResponse), call, abortHook)
                 }
             // Added after the bridge, so it runs before the bridge does, and the caller's continuations.
-            sent.whenComplete { response, _ -> JdkRequestBodyAdapter.release(jdkRequest, hasResponse = response != null) }
+            sent.whenComplete { response, _ ->
+                JdkRequestBodyAdapter.release(jdkRequest, hasResponse = response != null)
+            }
             call.onAbort {
                 abortHook.run()
                 bridged.completeExceptionally(TransportFailures.classifyAsync(IOException("Call cancelled"), call))
@@ -222,7 +224,8 @@ public class JdkHttpTransport private constructor(
                         return@runAsync
                     }
                     // A response that arrived at the bound may have been delivered first; it is the caller's then.
-                    if (bridged.completeExceptionally(TransportFailures.classifyAsync(headersTimeoutException(), call))) {
+                    val timeoutFailure = TransportFailures.classifyAsync(headersTimeoutException(), call)
+                    if (bridged.completeExceptionally(timeoutFailure)) {
                         inFlight.cancel(true)
                     }
                 }
@@ -247,7 +250,11 @@ public class JdkHttpTransport private constructor(
         }
         val left = responseTimeout.minusNanos(System.nanoTime() - lastRead)
         val remaining = call.remainingTime()
-        return if (left <= Duration.ZERO || remaining == Duration.ZERO) null else effectiveHeadersTimeout(remaining, left)
+        return if (left <= Duration.ZERO || remaining == Duration.ZERO) {
+            null
+        } else {
+            effectiveHeadersTimeout(remaining, left)
+        }
     }
 
     /**

@@ -595,7 +595,12 @@ private object JsonValueCodec {
             JsonToken.VALUE_FALSE -> JsonValue.JsonBoolean.FALSE
             JsonToken.VALUE_NULL -> JsonValue.JsonNull
             JsonToken.VALUE_EMBEDDED_OBJECT -> readEmbedded(p, ctxt)
-            else -> ctxt.reportInputMismatch(JsonValue::class.java, "Cannot read a %s token as JsonValue", p.currentToken())
+            else ->
+                ctxt.reportInputMismatch(
+                    JsonValue::class.java,
+                    "Cannot read a %s token as JsonValue",
+                    p.currentToken(),
+                )
         }
 
     /**

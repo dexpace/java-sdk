@@ -485,7 +485,7 @@ class AsyncAmbientInterruptSweepTest {
     // ---- sendDirectWithCall parity: onCallFinish throw closes response & failure refuses late abort hooks ----
 
     @Test
-    fun `sendDirectWithCall closes delivered response if onCallFinish throws and refuses late abort hooks on failure`() {
+    fun `sendDirectWithCall closes response if onCallFinish throws and refuses late abort hooks on failure`() {
         val body = CloseCountingResponseBody.ofText("fp2")
         val vmError = StackOverflowError("sink-oom-sim")
         val sink =

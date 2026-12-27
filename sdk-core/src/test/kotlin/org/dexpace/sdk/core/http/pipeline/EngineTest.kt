@@ -1389,7 +1389,7 @@ class EngineTest {
     }
 
     @Test
-    fun `fixed shape runs CALL, Redirect, Retry, ATTEMPT, Auth, OutboundSecretFilter, Logging, transport on both drivers`() {
+    fun `fixed shape runs CALL, Redirect, Retry, ATTEMPT, Auth, SecretFilter, Logging, transport on both drivers`() {
         val direct = Executor { it.run() }
         for (async in listOf(false, true)) {
             val withRedirect = runFixedShapeProbe(async, direct, removeRedirect = false)
@@ -1549,7 +1549,12 @@ class EngineTest {
                 .onResponse(Position.ATTEMPT) { resp, c ->
                     resp.also { timeline.add("ATTEMPT.onResponse:hop=${c.hop}:attempt=${c.attempt}") }
                 }
-                .install(Auth.builder().addAuthenticator(recAuth).defaultSecurity(SecurityRequirement.of("rec")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(recAuth)
+                        .defaultSecurity(SecurityRequirement.of("rec"))
+                        .build(),
+                )
                 .install(
                     Logging.builder()
                         .level(HttpLogLevel.HEADERS)

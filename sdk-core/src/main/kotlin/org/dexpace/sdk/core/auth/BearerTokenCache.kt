@@ -1285,7 +1285,11 @@ internal class BearerTokenCache(
                     null
                 } else {
                     val own =
-                        if (outcome.retryableByOtherWaiters) checkCallerTermination(waiterCall, isBlocking = false) else null
+                        if (outcome.retryableByOtherWaiters) {
+                            checkCallerTermination(waiterCall, isBlocking = false)
+                        } else {
+                            null
+                        }
                     own ?: fetch.failureForWaiter(outcome.error)
                 }
             val detached =

@@ -114,7 +114,7 @@ public data class MediaType private constructor(
             parameters.entries.joinToString(separator = ";") { (key, value) ->
                 "$key=${formatParameterValue(value)}"
             }
-        return if (formattedParams.isEmpty()) fullType else "$fullType;$formattedParams"
+        return if (formattedParams.isEmpty()) essence else "$essence;$formattedParams"
     }
 
     /**

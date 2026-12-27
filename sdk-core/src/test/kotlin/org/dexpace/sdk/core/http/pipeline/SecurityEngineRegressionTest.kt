@@ -340,7 +340,11 @@ class SecurityEngineRegressionTest {
 
         assertEquals(2, seenByLeaf.size)
         assertNull(seenByLeaf[1].headers.get(outerHeader), "inner OutboundSecretFilter must strip outer secret header")
-        assertEquals("api-version=1", seenByLeaf[1].url.query, "inner OutboundSecretFilter must strip outer secret query param")
+        assertEquals(
+            "api-version=1",
+            seenByLeaf[1].url.query,
+            "inner OutboundSecretFilter must strip outer secret query param",
+        )
         assertEquals(1, strippedEvents.size)
         assertTrue(outerHeader.rawName in strippedEvents.single().headerNames)
         assertTrue("outer_key" in strippedEvents.single().queryParameterNames)

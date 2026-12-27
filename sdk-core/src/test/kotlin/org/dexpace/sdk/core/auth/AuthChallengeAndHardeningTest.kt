@@ -1073,7 +1073,12 @@ class AuthChallengeAndHardeningTest {
                 .remove(Retry.ID)
                 .addTrustedOrigin("http://api.example")
                 .addEventSink(sink)
-                .install(Auth.builder().addAuthenticator(custom).defaultSecurity(SecurityRequirement.of("custom")).build())
+                .install(
+                    Auth.builder()
+                        .addAuthenticator(custom)
+                        .defaultSecurity(SecurityRequirement.of("custom"))
+                        .build(),
+                )
                 .build()
         return try {
             pipeline.send(getRequest()).close()

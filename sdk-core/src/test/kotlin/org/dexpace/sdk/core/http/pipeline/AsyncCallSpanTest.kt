@@ -144,7 +144,12 @@ class AsyncCallSpanTest {
 
     @Test
     fun `a call whose context cannot be restored ends its span`() {
-        val pipeline = tracedBuilder().addContextPropagator { ContextSnapshot { throw UnsupportedOperationException("restore") } }.build()
+        val pipeline =
+            tracedBuilder()
+                .addContextPropagator {
+                    ContextSnapshot { throw UnsupportedOperationException("restore") }
+                }
+                .build()
         val future = sendAsyncInCallerSpan(pipeline, pool)
         assertFailsWith<ExecutionException> { future.get(FAILSAFE_SECONDS, TimeUnit.SECONDS) }
         assertCallSpanEndedOnce(UnsupportedOperationException::class.java)

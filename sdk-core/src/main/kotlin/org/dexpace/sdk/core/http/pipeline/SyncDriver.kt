@@ -85,7 +85,12 @@ internal class SyncDriver(
         failure = scope.closeAfter(ownFailure)
         if (failure != null) {
             if (outcome !== COROUTINE_SUSPENDED) {
-                val primary = if (failure === ownFailure) normalizeCallerFailure(failure) else wrapForeignCancellation(failure)
+                val primary =
+                    if (failure === ownFailure) {
+                        normalizeCallerFailure(failure)
+                    } else {
+                        wrapForeignCancellation(failure)
+                    }
                 throw closeSuppressing(outcome as Response?, primary)
             }
             failSegmentExit(failure)
