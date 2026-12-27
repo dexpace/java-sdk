@@ -142,7 +142,7 @@ public class CloseablePages<T>
          * a `hasNext()` probe but never returned by `next()`. Safe to call repeatedly. Whatever
          * closing the first page throws, the second is closed too, so neither page's connection is
          * leaked. If both closes fail, the first failure propagates with the second attached as a
-         * suppressed exception.
+         * suppressed exception, except that a [VirtualMachineError] from either takes precedence.
          *
          * @throws IOException If a held page's [Page.close] (and thus its [Page.response] close)
          *   fails.
