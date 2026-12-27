@@ -20,6 +20,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -121,6 +122,43 @@ class HttpTransportSpiTest {
         assertTrue(AsyncThroughInterface().isNonBlocking())
     }
 
+    @Test
+    fun `isNonBlocking survives a supertype that names a class missing at run time`() {
+        // Such as a library's base class with a method for an optional dependency. The bridge may lead there,
+        // so it counts as an override, and building a pipeline over the transport must not fail.
+        val own = listOf(Bindable::class.java, ExecuteOnlyBindable::class.java)
+        val loader = HidingClassLoader(hidden = MissingDependency::class.java, own = own)
+        val type = loader.loadClass(ExecuteOnlyBindable::class.java.name)
+        assertFailsWith<NoClassDefFoundError> { type.superclass.methods }
+
+        val transport = type.getDeclaredConstructor().newInstance() as HttpTransport
+        assertTrue(transport.isNonBlocking())
+        HttpPipeline.builder(transport).build()
+    }
+
+    /** Loads the [own] classes itself, and finds [hidden] nowhere. */
+    private class HidingClassLoader(
+        private val hidden: Class<*>,
+        private val own: List<Class<*>>,
+    ) : ClassLoader(hidden.classLoader) {
+        override fun loadClass(
+            name: String,
+            resolve: Boolean,
+        ): Class<*> {
+            if (name == hidden.name) {
+                throw ClassNotFoundException(name)
+            }
+            val source = own.find { it.name == name } ?: return super.loadClass(name, resolve)
+            return findLoadedClass(name) ?: define(source)
+        }
+
+        private fun define(source: Class<*>): Class<*> {
+            val path = source.name.replace('.', '/') + ".class"
+            val bytes = checkNotNull(parent.getResourceAsStream(path)).use { it.readBytes() }
+            return defineClass(source.name, bytes, 0, bytes.size)
+        }
+    }
+
     private fun executeAsyncOf(transport: HttpTransport): java.lang.reflect.Method =
         transport.javaClass.getMethod("executeAsync", Request::class.java, Call::class.java)
 
@@ -180,4 +218,23 @@ class HttpTransportSpiTest {
             call: Call,
         ): Response = error("not sent")
     }
+}
+
+// Top-level, as a class loader of its own cannot load a nested class apart from the one around it.
+
+/** Stands for a class of an optional dependency. */
+internal class MissingDependency
+
+internal open class Bindable {
+    @Suppress("unused", "UNUSED_PARAMETER")
+    fun bindTo(dependency: MissingDependency) {
+        // Never called: only its signature matters.
+    }
+}
+
+internal class ExecuteOnlyBindable : Bindable(), HttpTransport {
+    override fun execute(
+        request: Request,
+        call: Call,
+    ): Response = error("not sent")
 }

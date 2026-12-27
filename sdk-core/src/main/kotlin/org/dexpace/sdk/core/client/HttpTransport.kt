@@ -110,23 +110,32 @@ public fun interface HttpTransport : AutoCloseable {
 private const val EXECUTE_ASYNC = "executeAsync"
 
 /**
- * Whether [method], an `executeAsync`, is or calls one other than [HttpTransport]'s default.
+ * Whether [method], an `executeAsync`, is or may call one other than [HttpTransport]'s default.
  *
- * A bridge a compiler added is no override: it only calls the method its class would otherwise inherit, so
- * that method decides. Kotlin adds one, in every `-jvm-default` mode but `no-compatibility`, to each class
- * that implements an interface with default methods, [HttpTransport]'s own included. javac adds one to a class
- * that inherits the method from a package-private superclass, or from a superclass that is no transport and
- * declares it with a narrower return type or with type parameters.
+ * A bridge a compiler added is no override: it only calls a method its class would otherwise inherit. Kotlin
+ * adds one, in every `-jvm-default` mode but `no-compatibility`, to each class that implements an interface
+ * with default methods, [HttpTransport]'s own included. javac adds one to a public class that inherits the
+ * method from a package-private one, and to a class that inherits it from a superclass that is no transport
+ * and declares it with a narrower return type or with type parameters.
+ *
+ * Reflection does not say which method a bridge calls. It counts as an override unless every method above it
+ * can be read and none but [HttpTransport]'s default could be the one. So an unrelated `executeAsync` there
+ * that would take the same arguments counts, and so does a supertype naming a class missing at run time.
  */
 private fun isExecuteAsyncOverride(method: Method): Boolean {
     val owner = method.declaringClass
     if (!method.isBridge) {
         return owner != HttpTransport::class.java
     }
-    return (listOfNotNull(owner.superclass) + owner.interfaces)
-        .flatMap { it.methods.asList() }
-        .any { it.canBackExecuteAsync() && isExecuteAsyncOverride(it) }
+    return (listOfNotNull(owner.superclass) + owner.interfaces).any(::mayOverrideExecuteAsync)
 }
+
+private fun mayOverrideExecuteAsync(supertype: Class<*>): Boolean =
+    try {
+        supertype.methods.any { it.canBackExecuteAsync() && isExecuteAsyncOverride(it) }
+    } catch (_: LinkageError) {
+        true
+    }
 
 /** Whether an `executeAsync` bridge may call this method, whose parameters a type parameter can widen. */
 private fun Method.canBackExecuteAsync(): Boolean =
