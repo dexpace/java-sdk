@@ -15,8 +15,6 @@ import org.dexpace.sdk.core.client.Call
 import org.dexpace.sdk.core.http.pipeline.events.CoreEvents
 import org.dexpace.sdk.core.http.pipeline.events.EventSink
 import org.dexpace.sdk.core.http.pipeline.plugins.Auth
-import org.dexpace.sdk.core.http.pipeline.plugins.HttpLogLevel
-import org.dexpace.sdk.core.http.pipeline.plugins.Logging
 import org.dexpace.sdk.core.http.pipeline.plugins.Tracing
 import org.dexpace.sdk.core.http.request.Request
 import org.dexpace.sdk.core.http.request.RequestOptions

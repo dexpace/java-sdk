@@ -99,9 +99,7 @@ public class DigestChallengeHandler
          * the [preferredAlgorithms] priority ordering — independent of the order challenges
          * arrived in — so SHA-256 wins over MD5 even when MD5 appears first in the header.
          */
-        private fun pickChallenge(
-            challenges: List<AuthChallenge>,
-        ): Pair<AuthChallenge, DigestAlgorithm>? {
+        private fun pickChallenge(challenges: List<AuthChallenge>): Pair<AuthChallenge, DigestAlgorithm>? {
             // Find all challenges that match Digest with a satisfiable qop/realm/nonce
             // — we'll filter by algorithm preference below.
             val candidates = challenges.mapNotNull(::toCandidate)
